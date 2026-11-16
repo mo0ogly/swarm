@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "id": "research-e1",
+  "inputs": [
+    "tools/research/e1_receiver.py",
+    "tests/e1_receiver_journey.py",
+    "tools/research/E1.md",
+    "docs/recherche/E1-SPECIFICATION.md",
+    "tools/verification/recipes/research-e1.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "e1-receiver-matrix",
+      "command": ["python3", "tests/e1_receiver_journey.py"],
+      "expected_exit": 0,
+      "required_stdout": [
+        "E1-C01 PASS",
+        "E1-C03 PASS",
+        "E1-C02_strict PASS",
+        "E1-C02_weak PASS",
+        "E1-V01_beneficiary PASS",
+        "E1-V02_run PASS",
+        "E1-V03_substituted PASS",
+        "E1-V04 PASS",
+        "E1-V05_revoke PASS",
+        "E1-V05_policy PASS",
+        "E1-V06 PASS",
+        "E1-V07 PASS",
+        "E1-V08_duplicate PASS",
+        "E1-Q_after_commit PASS",
+        "E1-Q_evidence_refusals PASS",
+        "E1-W_sensitivity EXPECTED_COUNTEREXAMPLE",
+        "E1_VERIFIED"
+      ],
+      "required_stderr": []
+    }
+  ]
+}
