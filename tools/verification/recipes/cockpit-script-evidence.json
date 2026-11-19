@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "id": "cockpit-script-evidence",
+  "inputs": [
+    "package-lock.json",
+    "web/cockpit-native-version.js",
+    "web/cockpit.css",
+    "web/cockpit-ux.css",
+    "web/swarm-design.css",
+    "web/wattson_themes.css",
+    "tests/cockpit_script_evidence_ui.cjs"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "protected-browser-fetch-and-export",
+      "command": ["node", "tests/cockpit_script_evidence_ui.cjs"],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS authenticated compressed body, exact hash, two fresh transfers, JSON download",
+        "PASS unauthorized response remains visible without a digest",
+        "PASS redirect refusal without hashing the target",
+        "PASS changed version invalidates previous export, retry succeeds, EN, Escape and focus"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

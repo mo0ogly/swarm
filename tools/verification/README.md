@@ -1,5 +1,42 @@
 # Recettes permanentes / Permanent verification recipes
 
+### Scripts servis du cockpit natif / Served native cockpit scripts
+
+Dans **Apparence et outils → Vérifier les scripts du cockpit**, lancez la
+mesure puis téléchargez `swarm-scripts.json`. Le navigateur effectue une
+nouvelle lecture des scripts déclarés dans la page, avec la session ouverte,
+en demandant une réponse hors cache et sans redirection. Le rapport contient
+les longueurs et SHA-256 des corps HTTP décodés, la provenance compilée avant
+et après et les observations Resource Timing disponibles. Chaque réponse
+inattendue ou donnée réseau manquante ou ambiguë reste identifiable. Le
+rapport ne contient ni corps ni données d’authentification. Un service worker
+actif ou un changement de provenance interrompt la mesure. La qualification
+exige toujours le rapprochement avec l’archive indépendante du build visé et
+le relevé du processus avant et après. Le rapport concerne les nouvelles
+lectures et les scripts déclarés dans ce cockpit.
+
+In **Appearance and tools → Verify cockpit scripts**, measure the responses
+then download `swarm-scripts.json`. The browser fetches the scripts declared
+by the page using the open session, requesting fresh responses with redirects
+disallowed. The report contains the decoded body lengths and SHA-256 hashes,
+the compiled provenance before and after, and available Resource Timing
+observations. Unexpected responses and missing or ambiguous network evidence
+remain visible. The report excludes bodies and authentication data. An active
+service worker or changed provenance stops the measurement. Qualification
+still requires comparison against the independent target build archive and
+before/after process evidence. The report covers the new fetches and the
+scripts declared by this cockpit.
+
+`recipes/cockpit-script-evidence.json` exerce le dialogue et le téléchargement
+dans Chrome sur un serveur HTTP isolé, avec des réponses de fixture. La recette
+nécessite les dépendances npm du dépôt et Chrome (`SWARM_CHROME` peut désigner
+son exécutable). Elle ne qualifie pas les ressources d’un binaire Swarm.
+
+`recipes/cockpit-script-evidence.json` exercises the dialog and download in
+Chrome against an isolated HTTP server with fixture responses. It requires the
+repository npm dependencies and Chrome (`SWARM_CHROME` can select its
+executable). The recipe does not qualify the assets of a Swarm binary.
+
 Recette capture PAEA : `recipes/paea-capture-reader.json` vérifie les gardes
 `paea_capture_*` du témoin approval-web (27 noms attendus dans la recette ;
 ce compte est une attente, pas une preuve d'exécution). Le refus d'attente du

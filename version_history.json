@@ -6,6 +6,10 @@
       "en": "Historical memory references and attributed instructions, with pre-launch checks and human rejection. Preparation prompt provenance. Bell-LaPadula reader frontier for the PAEA projections, startup statuses reduced to the boolean and consent projection purging. PAEA Git promotion: effect tracking, reconciliation and concurrent withdrawal. Local preparation: permission errors preserved. Shared version check before local replacement. Settings read through the owned current engine. Local build refused for a selected external binary. Qualification and cleanup causes retained. Owned image captures before and after local preparation."
     },
     "items": [
+   {
+    "fr": "Le cockpit natif permet de mesurer et d’exporter les empreintes des scripts reçus dans la session, depuis Apparence et outils.",
+    "en": "The native cockpit can measure and export hashes of scripts received in the current session from Appearance and tools."
+   },
       {
         "fr": "Vérifications PAEA et Sécurité et preuves : même habillage qu’Audit et Sécurité (rail commun, en-tête avec section, sélecteur Sombre/Clair, liens et sections en cartes). Aucun changement moteur.",
         "en": "PAEA checks and Security and evidence: same shell as Audit and Security (shared rail, sectioned header, Dark/Light switch, links and sections as cards). No engine change."
