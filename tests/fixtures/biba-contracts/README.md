@@ -18,3 +18,17 @@ synthétiques. Elles ne qualifient aucun producteur ou parcours déployé.
 Run the named recipe with the verification runner and use its verify command to
 check the retained evidence. Fixture identities, rules and effects are synthetic.
 They do not qualify a deployed producer or runtime path.
+
+D06 vérifie le champ projeté et sa destination. Un champ interdit produit le
+même diagnostic pour deux secrets différents. D07–D08 vérifie l’accord simulé
+au point d’engagement et relit un registre inerte. La recette couvre l’expiration,
+la révocation et la modification de destination. Elle exerce la répétition
+séquentielle, avec un seul enregistrement.
+
+D06 checks the projected field and its destination. A request for a forbidden
+field returns the same error for two different secret values. D07–D08 checks
+simulated approval at the engagement boundary and reads an inert ledger. The
+recipe covers expiration, revocation and changed destination. Sequential replay
+retains one record.
+
+Recette / Recipe: `tools/verification/recipes/biba-d06-d08-fixture.json`.
