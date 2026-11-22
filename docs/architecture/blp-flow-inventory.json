@@ -34,8 +34,8 @@
     {
       "id": "send",
       "path": "rust/crates/swarm-engine/src/root_store/preparation_call.rs",
-      "sha256": "81ad01278b03489e03da895b45b3fcdbeb6c515e36507b64d6784f04c657f0b5",
-      "line": 696,
+      "sha256": "056971681f9f1780630caf5e1a56df19eff3bc3c5a6bd72675bad88f17e1757e",
+      "line": 720,
       "anchor": "pub fn preparation_send<"
     },
     {
@@ -69,8 +69,8 @@
     {
       "id": "claim",
       "path": "rust/crates/swarm-engine/src/root_store/preparation_call.rs",
-      "sha256": "81ad01278b03489e03da895b45b3fcdbeb6c515e36507b64d6784f04c657f0b5",
-      "line": 1009,
+      "sha256": "056971681f9f1780630caf5e1a56df19eff3bc3c5a6bd72675bad88f17e1757e",
+      "line": 1033,
       "anchor": "pub fn preparation_worker_claim("
     },
     {
@@ -195,8 +195,8 @@
     {
       "id": "finish",
       "path": "rust/crates/swarm-engine/src/root_store/preparation_call.rs",
-      "sha256": "81ad01278b03489e03da895b45b3fcdbeb6c515e36507b64d6784f04c657f0b5",
-      "line": 1168,
+      "sha256": "056971681f9f1780630caf5e1a56df19eff3bc3c5a6bd72675bad88f17e1757e",
+      "line": 1192,
       "anchor": "pub fn preparation_worker_finish<"
     },
     {
@@ -307,8 +307,8 @@
     {
       "id": "prompt_provenance",
       "path": "rust/crates/swarm-engine/src/root_store/preparation_prompt.rs",
-      "sha256": "c312a4989114a924c06a4d6cebcbc85331e8b0cef96984935112ebd898b014d2",
-      "line": 174,
+      "sha256": "215eed1854a032e57fd0642f2e46173dd01ffc170ec3a08d343058b25fd8e3a2",
+      "line": 177,
       "anchor": "pub(super) fn assemble("
     },
     {
@@ -321,15 +321,22 @@
     {
       "id": "prompt_classifications",
       "path": "rust/crates/swarm-engine/src/root_store/preparation_prompt.rs",
-      "sha256": "c312a4989114a924c06a4d6cebcbc85331e8b0cef96984935112ebd898b014d2",
-      "line": 97,
+      "sha256": "215eed1854a032e57fd0642f2e46173dd01ffc170ec3a08d343058b25fd8e3a2",
+      "line": 100,
       "anchor": "pub(super) fn classifications("
+    },
+    {
+      "id": "prompt_engine_source",
+      "path": "rust/crates/swarm-engine/src/root_store/preparation_prompt.rs",
+      "sha256": "215eed1854a032e57fd0642f2e46173dd01ffc170ec3a08d343058b25fd8e3a2",
+      "line": 73,
+      "anchor": "pub(super) fn engine_source("
     },
     {
       "id": "preparation_blp_check",
       "path": "rust/crates/swarm-engine/src/root_store/preparation_call.rs",
-      "sha256": "81ad01278b03489e03da895b45b3fcdbeb6c515e36507b64d6784f04c657f0b5",
-      "line": 343,
+      "sha256": "056971681f9f1780630caf5e1a56df19eff3bc3c5a6bd72675bad88f17e1757e",
+      "line": 344,
       "anchor": "pub(super) fn confidentiality_check("
     },
     {
@@ -349,7 +356,7 @@
     {
       "id": "diagnostic_http_status",
       "path": "rust/crates/swarm-web/src/service.rs",
-      "sha256": "d27c7a793d1c5a29fb172067871ccf4e3af6e05ca140fa9e9801f470f620ab0f",
+      "sha256": "0051d1615074c6671780ed207dd5f71bab8421af08fd9908ffe6b6c19d9e9c6e",
       "line": 385,
       "anchor": "\"blp-access-denied\" if *operation==\"trust-command\""
     },
@@ -391,8 +398,8 @@
     {
       "id": "captured_source",
       "path": "rust/crates/swarm-engine/src/root_store/preparation_call.rs",
-      "sha256": "81ad01278b03489e03da895b45b3fcdbeb6c515e36507b64d6784f04c657f0b5",
-      "line": 421,
+      "sha256": "056971681f9f1780630caf5e1a56df19eff3bc3c5a6bd72675bad88f17e1757e",
+      "line": 445,
       "anchor": "pub(super) fn attribution_source("
     },
     {
@@ -412,15 +419,15 @@
     {
       "id": "shared_prompt_producer",
       "path": "rust/crates/swarm-engine/src/root_store/preparation_call.rs",
-      "sha256": "81ad01278b03489e03da895b45b3fcdbeb6c515e36507b64d6784f04c657f0b5",
-      "line": 773,
+      "sha256": "056971681f9f1780630caf5e1a56df19eff3bc3c5a6bd72675bad88f17e1757e",
+      "line": 797,
       "anchor": "fn capture_in_tx("
     },
     {
       "id": "pretransport_capture",
       "path": "rust/crates/swarm-engine/src/root_store/preparation_call.rs",
-      "sha256": "81ad01278b03489e03da895b45b3fcdbeb6c515e36507b64d6784f04c657f0b5",
-      "line": 826,
+      "sha256": "056971681f9f1780630caf5e1a56df19eff3bc3c5a6bd72675bad88f17e1757e",
+      "line": 850,
       "anchor": "pub(super) fn capture_admission_intent("
     },
     {
@@ -454,7 +461,7 @@
     {
       "id": "transport_http_map",
       "path": "rust/crates/swarm-web/src/service.rs",
-      "sha256": "d27c7a793d1c5a29fb172067871ccf4e3af6e05ca140fa9e9801f470f620ab0f",
+      "sha256": "0051d1615074c6671780ed207dd5f71bab8421af08fd9908ffe6b6c19d9e9c6e",
       "line": 395,
       "anchor": "\"blp-transport-invalid\"|\"blp-destination-invalid\"|\"blp-destination-echo-mismatch\""
     },
@@ -1076,10 +1083,13 @@
         "trust_cli_route",
         "trust_http_route",
         "diagnostic_http_status",
-        "trust_store"
+        "trust_store",
+        "prompt_engine_source",
+        "shared_prompt_producer",
+        "project"
       ],
-      "material": "joined classification, authenticated diagnostic actor, policy revision, prompt digest and part count; no prompt text",
-      "current_controls": "current Trust reservation/authentication/grant and BLP revision; physical Root/parent/provenance checks; every exact slice attributed, no default; conservative join/read clearance; typed HTTP refusals and explicit read-only rollback/close; runtime_authorized=false",
+      "material": "joined classification, authenticated diagnostic actor, policy revision, prompt digest and part count; optional selected origin evidence kind, slice digest, index and turn revision; no prompt text",
+      "current_controls": "current Trust reservation/authentication/grant and BLP revision; physical Root/parent/provenance checks; every exact slice attributed, no default; conservative join/read clearance; typed HTTP refusals and explicit read-only rollback/close; runtime_authorized=false; selected ProjectContext origin requires the same bound Root, historical settings digest, retained context metadata and exact bytes from the current project context reader",
       "missing_blp": [
         "BLP-04",
         "BLP-05"

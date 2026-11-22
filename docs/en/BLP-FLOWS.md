@@ -195,24 +195,39 @@ five checker tests with verified integrity. Stale inventory refusal remains in
 `20261101-preparation-flow-inventory-before-01`. Counts do not establish effective
 BLP controls or independent acceptance.
 
-#### D01 — compiled instruction evidence in the Trust diagnostic
+#### D01 — captured slice correspondence in the Trust diagnostic
 
 The `blp-preparation-check` request accepts an optional `engine_source_index`.
-The engine checks the turn, Root, current confidentiality attributions, and
-reader clearance first. The `engine_source_integrity` field reports the slice
-digest, index, and turn revision only if the slice has the engine-instructions
-origin and matches the compiled text inserted by the prompt producer. A plan
-contract slice reports kind `preparation_plan_contract` when the current renderer
-reproduces its bytes from the validated history entry identified by the settings
-digest captured with the turn. Engine-generated JSON delimiters and keys report
-kind `preparation_data_framing` after the full prompt grammar is checked. JSON
-values remain outside this evidence. Other origins, missing settings and different
-historical bytes refuse with HTTP 409. A
-malformed index refuses with HTTP 400.
-Historical turns without manifests retain their existing refusal. Omitting the
-selector preserves the earlier diagnostic. The correspondence supplies no Biba
-grade or send permission and does not resist same-UID storage rewriting.
-The `blp-preparation-check` recipe covers this check.
+The engine first checks the turn, Root, current confidentiality attributions
+for all slices, and reader clearance. The `engine_source_integrity` result
+reports the evidence kind, slice digest, index, and turn revision.
+
+- Engine instructions must match the compiled bytes.
+- A plan contract (`preparation_plan_contract`) is reproduced from the
+  validated settings history entry identified by the turn’s native digest.
+- Project context (`preparation_project_context`) requires the
+  `ProjectContext` origin in the manifest. The diagnostic calls
+  `read_project_context` for the bound Root and the `preparation` role,
+  using limits from that same historical entry. It compares the full
+  provenance of the reread context with the metadata retained in the turn
+  and native envelope, then compares the exact slice bytes.
+- Engine-generated JSON delimiters and keys (`preparation_data_framing`)
+  require the full prompt grammar check.
+
+Origin selects the check even when two slices share a digest. JSON values
+remain outside this evidence. A missing settings history entry, missing or
+different context provenance, and different bytes produce typed HTTP 409
+refusals. Read and validation failures retain their original causes.
+A malformed index refuses with HTTP 400. Turns without manifests retain
+their existing refusal. Omitting the selector runs the confidentiality
+diagnostic alone.
+
+This read-only comparison establishes correspondence between observations
+within the limits of the source reader and local storage. Historical physical
+file identity, immutability, and resistance to same-UID processes remain
+outside this evidence. The result grants no Biba grade or send permission.
+The Trust consumer and HTTP status cases are listed in the
+`blp-preparation-check` recipe.
 
 ### Revision: explicit preparation quarantine
 

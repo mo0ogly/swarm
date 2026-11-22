@@ -65,15 +65,17 @@ impl Manifest {
         Ok((&part.sha256, self.parts.len()))
     }
 
-    /// Bind a selected slice to the current engine renderer. The plan renderer
-    /// is called only for an observed plan contract and must use the settings
-    /// captured by the producer. JSON framing is established by the complete
-    /// grammar check above the selected origin. Other origins, missing indices,
-    /// unavailable
-    /// settings and differing bytes refuse. Returns the kind and digest without
-    /// assigning a Biba grade or granting permission.
+    /// Bind a selected slice to the renderer for its captured origin. The
+    /// project and plan readers run only for their respective origins and must
+    /// use the retained settings. Framing requires the full grammar check.
+    /// Unattested origins, unavailable provenance, missing indices and differing
+    /// bytes refuse. Returns only the kind and digest, with no authority grant.
     pub(super) fn engine_source(
-        &self, prompt: &str, index: usize, plan_contract: impl FnOnce() -> Result<String, E>,
+        &self,
+        prompt: &str,
+        index: usize,
+        plan_contract: impl FnOnce() -> Result<String, E>,
+        project_context: impl FnOnce() -> Result<String, E>,
     ) -> Result<(&'static str, &str), E> {
         self.verify(prompt)?;
         let part = self.parts.get(index).ok_or(E::Refused("blp-preparation-source-not-found"))?;
@@ -81,6 +83,7 @@ impl Manifest {
         let (kind, matches) = match part.origin {
             Origin::EngineInstructions => ("compiled_preparation_instructions", observed == ENGINE_INSTRUCTIONS),
             Origin::PlanContract => ("preparation_plan_contract", observed == plan_contract()?),
+            Origin::ProjectContext => ("preparation_project_context", observed == project_context()?),
             Origin::DataFraming => return Ok(("preparation_data_framing", &part.sha256)),
             _ => return Err(E::Refused("preparation-integrity-producer-not-attested")),
         };
@@ -205,17 +208,17 @@ mod tests {
     #[test]
     fn engine_integrity_requires_current_instruction_bytes() {
         let (prompt, manifest) = assemble(None, ENGINE_INSTRUCTIONS, None, &data()).unwrap();
-        assert_eq!(manifest.engine_source(&prompt, 0, || unreachable!()).unwrap().1, hash(ENGINE_INSTRUCTIONS.as_bytes()));
+        assert_eq!(manifest.engine_source(&prompt, 0, || unreachable!(), || unreachable!()).unwrap().1, hash(ENGINE_INSTRUCTIONS.as_bytes()));
         let (same_bytes, manifest) = assemble(
             Some(ENGINE_INSTRUCTIONS), ENGINE_INSTRUCTIONS, None, &data(),
         ).unwrap();
-        assert!(matches!(manifest.engine_source(&same_bytes, 0, || unreachable!()),
-            Err(E::Refused("preparation-integrity-producer-not-attested"))));
-        assert_eq!(manifest.engine_source(&same_bytes, 1, || unreachable!()).unwrap().1,
+        assert!(matches!(manifest.engine_source(&same_bytes, 0, || unreachable!(), || Err(E::Refused("preparation-integrity-project-context-unavailable"))),
+            Err(E::Refused("preparation-integrity-project-context-unavailable"))));
+        assert_eq!(manifest.engine_source(&same_bytes, 1, || unreachable!(), || unreachable!()).unwrap().1,
             hash(ENGINE_INSTRUCTIONS.as_bytes()));
         let (prior, manifest) = assemble(None, "historical engine instructions", None, &data()).unwrap();
         manifest.verify(&prior).unwrap();
-        assert!(matches!(manifest.engine_source(&prior, 0, || unreachable!()),
+        assert!(matches!(manifest.engine_source(&prior, 0, || unreachable!(), || unreachable!()),
             Err(E::Refused("preparation-integrity-engine-bytes-unavailable"))));
     }
 
@@ -225,10 +228,10 @@ mod tests {
     fn engine_integrity_attests_only_grammar_checked_framing() {
         let (prompt, mut manifest) = assemble(None, ENGINE_INSTRUCTIONS, None, &data()).unwrap();
         let index = 1;
-        assert_eq!(manifest.engine_source(&prompt, index, || unreachable!()).unwrap(),
+        assert_eq!(manifest.engine_source(&prompt, index, || unreachable!(), || unreachable!()).unwrap(),
             ("preparation_data_framing", manifest.parts[index].sha256.as_str()));
         let value = manifest.parts.iter().position(|part| matches!(part.origin, Origin::PreparationData { .. })).unwrap();
-        assert!(matches!(manifest.engine_source(&prompt, value, || unreachable!()),
+        assert!(matches!(manifest.engine_source(&prompt, value, || unreachable!(), || unreachable!()),
             Err(E::Refused("preparation-integrity-producer-not-attested"))));
 
         let part = &mut manifest.parts[index];
@@ -236,7 +239,7 @@ mod tests {
         changed.replace_range(part.end - 1..part.end, "[");
         part.sha256 = hash(changed[part.start..part.end].as_bytes());
         manifest.prompt_sha256 = hash(changed.as_bytes());
-        assert!(matches!(manifest.engine_source(&changed, index, || unreachable!()),
+        assert!(matches!(manifest.engine_source(&changed, index, || unreachable!(), || unreachable!()),
             Err(E::Refused("preparation-prompt-provenance-invalid"))));
     }
 
