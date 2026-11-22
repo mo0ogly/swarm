@@ -292,6 +292,26 @@ fn worker_gate_refuses_unauthorized_and_passes_bound_sends() {
     let turn = f.root.preparation_send(&bound, &mut SystemEnvironment, Some("fixture-sender-token")).unwrap();
     let token = f.register(&turn.id);
     let prompt = f.claim_prompt(&turn.id, &token);
+    // Exercise source integrity after the real producer writes the turn and
+    // the worker claims its prompt. The private row supplies only the selector
+    // and byte interval, which are checked against the actual claimed copy.
+    let raw: Vec<u8> = f.db.query_row(
+        "SELECT CAST(body AS BLOB) FROM preparation_turns WHERE id=?",
+        [&turn.id], |row| row.get(0),
+    ).unwrap();
+    let row: Value = serde_json::from_slice(&raw).unwrap();
+    let parts = row["_native"]["prompt_provenance"]["parts"].as_array().unwrap();
+    let engine_index = parts.iter().position(|p| p["origin"]["kind"] == "engine_instructions").unwrap();
+    let engine_slice = &parts[engine_index];
+    let start = engine_slice["start"].as_u64().unwrap() as usize;
+    let end = engine_slice["end"].as_u64().unwrap() as usize;
+    let expected_digest = format!("{:x}", Sha256::digest(prompt[start..end].as_bytes()));
+    let observed = call(&f.root, "blp-preparation-check", json!({
+        "schema_version":1,"expected_revision":1,"preparation_id":turn.preparation_id,
+        "turn_id":turn.id,"engine_source_index":engine_index,
+    }), "fixture-sender-token").unwrap();
+    assert_eq!(observed["engine_source_integrity"]["sha256"], expected_digest);
+    assert_eq!(observed["engine_source_integrity"]["source_revision"], turn.revision.to_string());
     // Wrong custody token: registration identity, never a BLP code.
     let err = codes(
         f.root

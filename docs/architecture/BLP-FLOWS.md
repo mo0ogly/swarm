@@ -203,6 +203,19 @@ vérificateur, avec intégrité vérifiée. Le refus de l’ancien inventaire re
 conservé dans `20261101-preparation-flow-inventory-before-01`. Ces comptes ne sont
 pas des comptes de contrôles BLP effectifs ni une acceptation indépendante.
 
+#### D01 — preuve des instructions compilées dans le diagnostic Trust
+
+La demande `blp-preparation-check` accepte `engine_source_index` en option.
+Le moteur vérifie d’abord le tour, la racine, les attributions de confidentialité
+courantes et l’habilitation du lecteur. Le champ `engine_source_integrity` donne
+l’empreinte de la tranche, son index et la révision du tour seulement si son origine
+est celle des instructions du moteur et ses octets correspondent au texte compilé
+qui assemble le prompt. Les autres origines et le texte historique différent
+refusent (HTTP 409). Un index mal formé refuse en HTTP 400. Un tour historique sans manifeste garde son refus existant.
+Omettre le sélecteur conserve le diagnostic précédent. Cette preuve de correspondance
+ne confère ni grade Biba ni droit d’envoi et ne résiste pas à une réécriture du stockage
+par un processus de même UID. La recette `blp-preparation-check` couvre le contrôle.
+
 ### Révision : quarantaine explicite des préparations
 
 BF-05/06/07 incluent le refus courant à l’admission, au claim et au transport API/CLI. Quatre ancrages supplémentaires suivent le verrou egress dédié et les mutations Trust locales/enrôlées ; le verrou métier est relâché avant l’IO. Les dix références dont les sources ont changé ont été relues et actualisées. Les 25 flux restent OPEN : une quarantaine optionnelle ne fournit ni autorisation classifiée de destinataire ni héritage de résultat ni confinement des descendants. Les preuves du nouveau parcours sont conservées dans le plan APEX.

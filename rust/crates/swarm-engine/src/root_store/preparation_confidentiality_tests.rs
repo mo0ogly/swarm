@@ -42,7 +42,8 @@ fn recorded_sources_authentication_join_refusal_and_recovery() {
             {"subject":"worker","integrity":1,"roles":["requester"],"token":"fixture-worker-token"},
             {"subject":"approver","integrity":2,"roles":["approver"],"token":"fixture-approver-token"}]}),"").unwrap();
     call(&root,"blp-policy-apply",policy(0),"fixture-admin-token").unwrap();
-    let (mut turn,mut native)=super::level_tests::provenance_row();
+    let instructions = super::super::preparation_prompt::ENGINE_INSTRUCTIONS;
+    let (mut turn,mut native)=super::level_tests::provenance_row_with_instructions(instructions);
     turn.revision=1;
     native.root=root.instance().unwrap();
     let original=encoded(&turn,&native).unwrap();
@@ -104,6 +105,25 @@ fn recorded_sources_authentication_join_refusal_and_recovery() {
     assert_eq!(witness["runtime_authorized"],false); assert_eq!(witness["diagnostic_only"],true);
     assert_eq!(witness["actor"],"admin");
     assert!(!witness.to_string().contains("fixture-user-message"));
+    let parts = manifest["parts"].as_array().unwrap();
+    let engine_index = parts.iter().position(|part| part["origin"]["kind"] == "engine_instructions").unwrap();
+    let other_index = parts.iter().position(|part| part["origin"]["field"] == "user_message").unwrap();
+    assert!(witness.get("engine_source_integrity").is_none());
+    let mut protected_source = request.clone();
+    protected_source["engine_source_index"] = engine_index.into();
+    let verified = call(&root,"blp-preparation-check",protected_source.clone(),"fixture-admin-token").unwrap();
+    assert_eq!(verified["engine_source_integrity"], json!({
+        "kind":"compiled_preparation_instructions",
+        "source_index":engine_index, "source_revision":"1",
+        "sha256":crate::trust::hash(instructions.as_bytes()),
+    }));
+    assert_eq!(verified["runtime_authorized"],false);
+    let mut other_source = protected_source.clone();
+    other_source["engine_source_index"] = other_index.into();
+    assert!(codes(call(&root,"blp-preparation-check",other_source,"fixture-admin-token").unwrap_err())
+        .contains("preparation-integrity-producer-not-attested"));
+    assert!(codes(call(&root,"blp-preparation-check",protected_source.clone(),"fixture-worker-token").unwrap_err())
+        .contains("blp-access-denied"));
     let before=std::fs::read(&state_path).unwrap();
     assert!(codes(call(&root,"blp-preparation-check",request.clone(),"fixture-worker-token").unwrap_err()).contains("blp-access-denied"));
     let mut bad=request.clone();bad["expected_revision"]=0.into();
@@ -121,9 +141,12 @@ fn recorded_sources_authentication_join_refusal_and_recovery() {
     let mut historical=sample_legacy(&native);
     root.db.execute("UPDATE preparation_turns SET body=?1",[encoded(&changed,&historical).unwrap()]).unwrap();
     assert!(codes(call(&root,"blp-preparation-check",request.clone(),"fixture-admin-token").unwrap_err()).contains("blp-preparation-provenance-required"));
+    assert!(codes(call(&root,"blp-preparation-check",protected_source.clone(),"fixture-admin-token").unwrap_err())
+        .contains("blp-preparation-provenance-required"));
     assert!(codes(call(&root,"blp-preparation-attribute",capture.clone(),"fixture-admin-token").unwrap_err()).contains("blp-preparation-provenance-required"));
     root.db.execute("UPDATE preparation_turns SET body=?1",[&original]).unwrap();
     assert_eq!(call(&root,"blp-preparation-check",request.clone(),"fixture-admin-token").unwrap(),witness);
+    assert_eq!(call(&root,"blp-preparation-check",protected_source,"fixture-admin-token").unwrap(),verified);
     historical=serde_json::from_slice(&serde_json::to_vec(&native).unwrap()).unwrap();
     historical.root.directory.0+=1;
     root.db.execute("UPDATE preparation_turns SET body=?1",[encoded(&changed,&historical).unwrap()]).unwrap();
