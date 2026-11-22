@@ -442,6 +442,16 @@ static safe codes only); this increment closes propositions and the list:
   readonly path for `list`. Budget views: counters only, no preparation
   bytes — out of scope (BF-16a choice unchanged).
 
+The D05 checkpoint adds a consistency check at first adoption. If the
+source turn's SQL status is `answered` and its decoded body status differs,
+`use-proposal` returns the static code
+`preparation-dialogue-row-status-mismatch` before writing the document,
+revision or receipt. Active turns remain ineligible, including historical
+Go cancellations that could update the SQL column alone. Receipt replay
+follows the existing branch, and the reader verdict still applies before
+commit on successful responses. Runtime verification of the checkpoint
+is pending.
+
 BF-16d verification: `preparation_dialogue_readers.rs` extended to 8/8 —
 the new
 `use_proposal_replay_and_list_adopt_classified_answer_without_reader_control`

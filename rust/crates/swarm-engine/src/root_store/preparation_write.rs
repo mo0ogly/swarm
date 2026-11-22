@@ -376,6 +376,9 @@ impl RootStore {
     /// It grants no start; another release is explicit. Automatic initial team
     /// modes remain unavailable. All failures roll back jointly
     /// or retain explicit unknown/known publication semantics as described above.
+    /// A first use-proposal refuses a SQL-answered turn whose decoded body has
+    /// a different status before staging any document, revision or receipt.
+    /// A recorded event still follows the existing receipt replay path.
     /// `reader_token` (BF-16d) is the caller's reader credential, extracted
     /// from SWARM_TRUST_TOKEN by the CLI and from the Bearer header by HTTP —
     /// never rendered, never persisted. The command frontier is a presentation

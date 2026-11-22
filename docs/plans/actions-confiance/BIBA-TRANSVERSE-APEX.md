@@ -60,3 +60,44 @@ Candidat d78b3c22ab989069f5d7ffc5cd7d184ebb5b96b88f9f4250513753c028b96087 : buil
 Correction de méthode : annonce de passage prématurée rétractée ; boundary-after était lié à une ancienne rlib, deux artefacts coexistaient par unification de features libc. Originaux conservés. boundary-linked-current utilise la sortie Cargo explicite debug/libswarm_biba_linux.rlib : témoin non confiné valide, puis Python/sortie I0 autorisés ; lecture privée, écriture privée/officielle, enfant et socket Unix refusés ; hardlink refusé. Recette permanente tests/rust_biba_linux_boundary.py/driver.rs ; cette preuve native autonome ne qualifie pas encore le candidat moteur.
 
 Propriétaire Codex ; reprise : nouveau candidat moteur incluant ce seul changement de profil puis nouveau worker public attribué. Planificateur/reviewer cwd Root, contrôles distincts, mémoire/promotions et identité du répertoire à la frontière restent ouverts ; aucune livraison globale ou installation revendiquée.
+
+## D05 — Cohérence du tour à la première adoption (22 novembre 2026)
+
+Checkpoint de code sur `b5fdbc1c0dac9b1572f6423da2287ea92b55b5b3`.
+Question D05 · T1.09–T1.10, tranche bornée au contrat de stockage de
+`use-proposal`. Dans Go historique `823479b318ead75513dc7bb70cbf002aa04dda51`,
+`internal/engine/prephase_dialogue.go:44–65,461–504` sérialise le champ
+`status` depuis le même tour que celui transmis au CAS de
+`internal/engine/prephase_budget.go:107–129`. L'arrêt historique
+(`prephase_dialogue.go:399–414`) peut désynchroniser un tour actif.
+Le producteur Rust (`preparation_call.rs`, `encoded`, `save`,
+`preparation_worker_finish`) écrit les deux représentations à partir du
+même tour et relit l'enregistrement avant commit. Ces ancrages établissent
+le contrat source des tours que la colonne présente comme répondus.
+
+- **Politique** — `answered` est une valeur persistée du protocole.
+  L'égalité est contrôlée uniquement sur le chemin de première adoption
+  des tours répondus selon SQL. Étendre la comparaison à toutes les
+  lectures ou aux états actifs affecterait l'arrêt Go historique.
+  Les données et noms de cas ajoutés sont propres à la fixture.
+- **Fonctions** — `preparation_proposal::edit` documente la précondition et
+  le refus. `RootStore::preparation_command` documente l'ordre par rapport
+  aux écritures et au rejeu. La régression documente le producteur, les
+  témoins et la restauration. [FR](../../architecture/BELL-LAPADULA.md#bf-16d--lecteurs-de-ladoption-de-proposition-de-la-rejeu-de-commande-et-de-la-liste-8-novembre-2026) /
+  [EN](../../en/BELL-LAPADULA.md).
+- **Erreurs** — le diagnostic statique
+  `preparation-dialogue-row-status-mismatch` remonte par `finished`
+  (finalisation puis rollback dans l'appelant). CLI et HTTP propagent la
+  cause sans construire de résultat d'adoption. Le code relève du
+  diagnostic serveur HTTP existant pour incohérence stockée. Le rejeu
+  passe par le reçu enregistré avant le contrôle ajouté, puis par le
+  verdict lecteur BLP avant commit.
+- **Preuve attendue** — `use_proposal_refuses_divergent_answered_turn_status`
+  dans `preparation_calls` exerce le producteur Rust sur des racines
+  inertes, puis la commande publique du moteur. Témoin natif, témoin au
+  format historique, divergence du champ JSON seul, état de préparation
+  identique et aucun ajout d'historique ni de reçu, restauration des
+  octets, adoption du même événement, rejeu idempotent. Recettes et
+  inventaire BF-16 actualisés. Effets, compilation et non-régression BLP
+  **non vérifiés en exécution**. Reprise par Swarm 00 lors de la campagne
+  de recettes groupée sur le candidat exact.
