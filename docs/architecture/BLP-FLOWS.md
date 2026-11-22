@@ -23,6 +23,11 @@ d'une divulgation**. Aucun appel fournisseur, donnée vivante, compte ou réglag
 de sécurité n'est modifié. Pour ce premier lot d’inventaire, aucun comportement de l'exécutable produit ne change ;
 build, installation et notes d'évolution ne sont donc pas requis pour ce lot.
 
+Le rapprochement D12 du 22 novembre couvre les références de publication locale,
+le garde d’envoi API et la prévisualisation d’attribution. Le vérificateur relit
+74 références pour 25 flux. Les limites d’autorité et les critères ouverts des
+flux restent inscrits dans l’inventaire.
+
 ## Frontières recensées
 
 | Flux | Sources → destinataires | Raccord restant |

@@ -76,8 +76,8 @@
     {
       "id": "storage",
       "path": "rust/crates/swarm-engine/src/local_storage.rs",
-      "sha256": "d6238533cc254dfe52bebd0500d6402d68e723670f472f00fd87dc893fd4d5e3",
-      "line": 804,
+      "sha256": "d1d19a830612dc78bb140877a110a99826a69025ec8ac309cb54f90687510c1b",
+      "line": 850,
       "anchor": "pub(crate) fn publish("
     },
     {
@@ -293,14 +293,14 @@
     {
       "id": "trust_store",
       "path": "rust/crates/swarm-engine/src/root_store/trust_store.rs",
-      "sha256": "92c4d973a953ffc95a454cb25d67baf7d4b3fa5d67879254301c885e36b12d9f",
+      "sha256": "685d986fc31adf709706b39adab353bfb5257cd51d6abbab89d8577ccfae27bf",
       "line": 54,
       "anchor": "pub fn trust("
     },
     {
       "id": "blp_diag",
       "path": "rust/crates/swarm-engine/src/trust/confidentiality.rs",
-      "sha256": "4041989318399cc60addbf28c41c38820edb86336ebcbf4269c8979304c92ecb",
+      "sha256": "855be91a77a2996461a4fae11aa802ce6ede146bfb2d0a98c753e55863a7b5a4",
       "line": 265,
       "anchor": "pub(crate) fn capability("
     },
@@ -335,15 +335,15 @@
     {
       "id": "trust_cli_route",
       "path": "rust/crates/swarm-cli/src/trust.rs",
-      "sha256": "7a3653535e638045d7e7500d1631a47335da9402697b7338278de684b301dba7",
-      "line": 15,
+      "sha256": "f5928c375245b18410d887e4e6a920ba6bdb0baeff7b2216ff203be03bda8a61",
+      "line": 17,
       "anchor": "pub(super) fn execute("
     },
     {
       "id": "trust_http_route",
       "path": "rust/crates/swarm-web/src/service/trust.rs",
-      "sha256": "3c88f2b98feaa8fd91ae985ebc075709ccd5b515ec916306bd6459c6926a5142",
-      "line": 14,
+      "sha256": "a0779d2778042212390698e84c546ba93c8e6c1333d6747b822cb407b7151813",
+      "line": 16,
       "anchor": "pub(super) fn trust_actions("
     },
     {
@@ -363,14 +363,14 @@
     {
       "id": "preparation_egress_lock",
       "path": "rust/crates/swarm-engine/src/local_storage.rs",
-      "sha256": "d6238533cc254dfe52bebd0500d6402d68e723670f472f00fd87dc893fd4d5e3",
+      "sha256": "d1d19a830612dc78bb140877a110a99826a69025ec8ac309cb54f90687510c1b",
       "line": 457,
       "anchor": "pub(crate) fn reserve_preparation_egress("
     },
     {
       "id": "preparation_control",
       "path": "rust/crates/swarm-engine/src/root_store/trust_store.rs",
-      "sha256": "92c4d973a953ffc95a454cb25d67baf7d4b3fa5d67879254301c885e36b12d9f",
+      "sha256": "685d986fc31adf709706b39adab353bfb5257cd51d6abbab89d8577ccfae27bf",
       "line": 81,
       "anchor": "pub(super) fn with_preparation_control("
     },
@@ -447,7 +447,7 @@
     {
       "id": "transport_dispatch",
       "path": "rust/crates/swarm-engine/src/root_store/trust_store.rs",
-      "sha256": "92c4d973a953ffc95a454cb25d67baf7d4b3fa5d67879254301c885e36b12d9f",
+      "sha256": "685d986fc31adf709706b39adab353bfb5257cd51d6abbab89d8577ccfae27bf",
       "line": 69,
       "anchor": "if matches!(operation,\"blp-preparation-admit\""
     },
@@ -510,15 +510,15 @@
     {
       "id": "attribution_ui",
       "path": "web/trust-native.html",
-      "sha256": "3b88046d101075727bed31bf328db62ccdeff65490edc921dbd6d7162b94d057",
+      "sha256": "2e8620d56f0733e91fb5d5cd173286d26a542c331d41fc731057c6ec3a5ef65d",
       "line": 1,
       "anchor": "Attribution d’un objet existant (migration)"
     },
     {
       "id": "attribution_js",
       "path": "web/trust-confidentiality.js",
-      "sha256": "598a2db9a0b0d56b8fb8346098550a16f85dffd6ca215ae5979a69cbbf2cb5e0",
-      "line": 70,
+      "sha256": "d51881cf04cb29fd1e430dbaf5b949ad01bb754c5e5fbc5f7b0c364b4c01f00b",
+      "line": 76,
       "anchor": "$('blp-attribute-preview').addEventListener('click',()=>guarded(async()=>{"
     }
   ],
@@ -687,7 +687,7 @@
         "worker_gate_cli"
       ],
       "material": "serialized prompt, model identifier and bearer key",
-      "current_controls": "saved deadline/cancellation, redirects/retries disabled; no classified-send BLP engagement reservation Explicit persisted preparation_quarantine blocks admission/claim and controlled API/CLI egress. A dedicated shared egress reservation serializes config/BLP mutations through actual IO while releasing the business Trust reservation. Absent/false retains legacy behavior; no classified destination/sender authorization, descendant confinement or output inheritance is established. The controlled last-use decision path (CLI/HTTP readonly) is typemapped 400/404/409/403/500 and publishes nothing; it still does not engage the real send, which remains legacy/quarantined. BF-07 hook delivered: the Api worker calls preparation_worker_transport_gate inside its egress reservation before building the request — zero matching admission receipts keeps the legacy path, >=1 triggers full re-verification, destination attribution, mandatory base_url/model echo and last-use no-write-down; fail-closed receipt scan, turn custody required; no socket without a decision. Still no result inheritance, OS confinement or production activation.",
+      "current_controls": "Saved deadline and cancellation, redirects and retries disabled. Persisted preparation_quarantine blocks admission, claim and controlled API/CLI egress. A shared egress reservation coordinates configuration and BLP writers with controlled IO. The CLI/HTTP transport decision is readonly. Before constructing an API request, the worker verifies custody and exact prompt equality with its owned turn. Zero matching admission receipts keeps the legacy path. With matching receipts, the gate re-verifies the capsules, compares captured source revision and prompt, requires current destination attribution for the effective base_url/model and checks no-write-down. Unreadable receipts refuse. The guard creates no classified-send engagement reservation and establishes no result inheritance, OS confinement or production activation.",
       "missing_blp": [
         "BLP-04",
         "BLP-05"
@@ -1028,7 +1028,7 @@
         "reader_guard"
       ],
       "material": "full proposal/context, exact terms, approver metadata and credential use",
-      "current_controls": "session/Host/CSRF, exact prepared action and approval channel; preview and approval presentation re-read current Trust identity, BLP policy and digest/project attribution before projection; attribution renewal cannot lower prior level/compartments. BF-23c (2026-11-08): the Admin dialog offers the explicit per-object attribution form (BLP-03): 64-hex digest, absolute project path, level/compartments chosen from the re-read policy (never invented by the page), non-empty reason; preview then apply replaying the exact previewed event bytes; apply disabled until preview passes; session-alone and weak-bearer refusals stay typed 403 without mutation; no unclassified-object enumeration or bulk scan. No human declassification or general source mediation.",
+      "current_controls": "session/Host/CSRF, exact prepared action and approval channel; preview and approval presentation re-read current Trust identity, BLP policy and digest/project attribution before projection; attribution renewal cannot lower prior level/compartments. BF-23c (2026-11-08): the Admin dialog offers the explicit per-object attribution form (BLP-03): 64-hex digest, absolute project path, level/compartments chosen from the re-read policy (never invented by the page), non-empty reason; readonly engine preview with no attribution or audit proof publication, then apply of the same event bytes; edits and stale preview responses disarm apply; apply disabled until preview passes; session-alone and weak-bearer refusals stay typed 403 without mutation; no unclassified-object enumeration or bulk scan. No human declassification or general source mediation.",
       "missing_blp": [
         "BLP-04",
         "BLP-05",
