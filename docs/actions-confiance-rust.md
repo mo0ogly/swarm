@@ -898,7 +898,7 @@ demandes, parité de digest Go), rappel Go `TestMemoryUsageBinding*` +
 lire/résumer/transmettre/compacter (droits opérateur M20, incrément
 distinct) et tout raccord public.
 
-**D10 · Unicité de la projection M25 — qualification ouverte.** Le producteur
+**D10 · Validation de la projection M25 — qualification ouverte.** Le producteur
 impose un identifiant unique par source et dérive la ressource de cet
 identifiant et de son contexte. `MemoryUsageBinding::requests` refuse aussi,
 sur une projection fournie par l'appelant, tout identifiant ou toute ressource
@@ -911,10 +911,17 @@ valides gardent le même code. Le producteur Go historique à la révision
 `f32b9f8fa6e99f75845f57872a7f8a56a0ef9dc6` imposait déjà l'unicité des
 identifiants. Son consommateur privé ne répétait pas ce contrôle.
 
+Le producteur exclut l'identifiant réservé `current-task-snapshot` des
+sources transmissibles. Sur une projection fournie par l'appelant,
+`requests` refuse aussi `transmit: true` pour cet identifiant avec
+`memory-usage-binding-invalid`, même si le digest correspond. La règle de
+transmission des autres sources garde le même code.
+
 Le cas `rejects_invalid_without_partial_result` part d'une liaison produite
 par M25, ajoute un doublon complet ou isolé par identifiant ou ressource,
-recalcule le digest et attend le refus exact puis les mêmes demandes après
-restauration. [Recette Rust ciblée](../tools/verification/recipes/memory-usage-projection-uniqueness-rust.json).
+ou, dans une variante distincte, active seulement `transmit` sur l'instantané
+réservé. Pour chaque variante, le cas recalcule le digest et attend le refus
+exact puis les mêmes demandes après restauration. [Recette Rust ciblée](../tools/verification/recipes/memory-usage-projection-uniqueness-rust.json).
 Le lot est limité à la projection pure et à la revue statique. L'exécution du
 cas, le raccord protégé IA3 et la révocation D10 restent à qualifier.
 
