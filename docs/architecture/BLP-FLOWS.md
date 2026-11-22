@@ -219,8 +219,11 @@ Le moteur vérifie d’abord le tour, la racine, les attributions de confidentia
 courantes et l’habilitation du lecteur. Le champ `engine_source_integrity` donne
 l’empreinte de la tranche, son index et la révision du tour seulement si son origine
 est celle des instructions du moteur et ses octets correspondent au texte compilé
-qui assemble le prompt. Les autres origines et le texte historique différent
-refusent (HTTP 409). Un index mal formé refuse en HTTP 400. Un tour historique sans manifeste garde son refus existant.
+qui assemble le prompt. Pour une tranche du contrat de plan, le diagnostic
+renvoie le type `preparation_plan_contract` après avoir retrouvé dans l’historique
+validé l’empreinte des réglages enregistrée lors de l’assemblage et reproduit les
+octets avec le moteur courant. Une autre origine, un réglage introuvable ou des
+octets différents refusent (HTTP 409). Un index mal formé refuse en HTTP 400. Un tour historique sans manifeste garde son refus existant.
 Omettre le sélecteur conserve le diagnostic précédent. Cette preuve de correspondance
 ne confère ni grade Biba ni droit d’envoi et ne résiste pas à une réécriture du stockage
 par un processus de même UID. La recette `blp-preparation-check` couvre le contrôle.

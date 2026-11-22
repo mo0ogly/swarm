@@ -43,9 +43,12 @@ fn recorded_sources_authentication_join_refusal_and_recovery() {
             {"subject":"approver","integrity":2,"roles":["approver"],"token":"fixture-approver-token"}]}),"").unwrap();
     call(&root,"blp-policy-apply",policy(0),"fixture-admin-token").unwrap();
     let instructions = super::super::preparation_prompt::ENGINE_INSTRUCTIONS;
-    let (mut turn,mut native)=super::level_tests::provenance_row_with_instructions(instructions);
+    let original_settings = root.settings().unwrap();
+    let plan = plan_contract(&original_settings.values).unwrap();
+    let (mut turn,mut native)=super::level_tests::provenance_row_with_plan(instructions, Some(&plan));
     turn.revision=1;
     native.root=root.instance().unwrap();
+    native.settings_digest = original_settings.history.last().unwrap().digest.clone();
     let original=encoded(&turn,&native).unwrap();
     root.db.execute("INSERT INTO preparations(id,revision,body) VALUES('preparation',1,'{}')",[]).unwrap();
     root.db.execute("INSERT INTO preparation_turns(id,preparation_id,status,body) VALUES('turn','preparation','pending',?1)",[&original]).unwrap();
@@ -118,6 +121,41 @@ fn recorded_sources_authentication_join_refusal_and_recovery() {
         "sha256":crate::trust::hash(instructions.as_bytes()),
     }));
     assert_eq!(verified["runtime_authorized"],false);
+    let plan_index = parts.iter().position(|part| part["origin"]["kind"] == "plan_contract").unwrap();
+    let mut plan_source = request.clone();
+    plan_source["engine_source_index"] = plan_index.into();
+    let verified_plan = call(&root,"blp-preparation-check",plan_source.clone(),"fixture-admin-token").unwrap();
+    assert_eq!(verified_plan["engine_source_integrity"], json!({
+        "kind":"preparation_plan_contract",
+        "source_index":plan_index, "source_revision":"1",
+        "sha256":crate::trust::hash(plan.as_bytes()),
+    }));
+    let mut settings_change = original_settings.history.last().unwrap().change.clone();
+    settings_change.event_id = "fixture-new-settings".into();
+    settings_change.expected_revision = original_settings.revision;
+    settings_change.values.task_max_attempts = Some(crate::engine_settings::SettingCount(
+        if settings_change.values.task_max_attempts.as_ref().is_some_and(|value| value.0 == 2) { 3 } else { 2 },
+    ));
+    settings_change.preview_token = root.preview_settings(&settings_change).unwrap().preview_token;
+    let (new_settings, _) = root.apply_settings(&settings_change, &mut crate::SystemEnvironment).unwrap();
+    assert_ne!(plan_contract(&new_settings.values).unwrap(), plan);
+    assert_eq!(call(&root,"blp-preparation-check",plan_source.clone(),"fixture-admin-token").unwrap(), verified_plan);
+    turn.target = "brief".into();
+    root.db.execute("UPDATE preparation_turns SET body=?1",[encoded(&turn,&native).unwrap()]).unwrap();
+    assert!(codes(call(&root,"blp-preparation-check",plan_source.clone(),"fixture-admin-token").unwrap_err())
+        .contains("preparation-prompt-provenance-invalid"));
+    turn.target = "plan".into();
+    let mut wrong_settings: Native = serde_json::from_value(serde_json::to_value(&native).unwrap()).unwrap();
+    wrong_settings.settings_digest = new_settings.history.last().unwrap().digest.clone();
+    root.db.execute("UPDATE preparation_turns SET body=?1",[encoded(&turn,&wrong_settings).unwrap()]).unwrap();
+    assert!(codes(call(&root,"blp-preparation-check",plan_source.clone(),"fixture-admin-token").unwrap_err())
+        .contains("preparation-integrity-engine-bytes-unavailable"));
+    wrong_settings.settings_digest = "0".repeat(64);
+    root.db.execute("UPDATE preparation_turns SET body=?1",[encoded(&turn,&wrong_settings).unwrap()]).unwrap();
+    assert!(codes(call(&root,"blp-preparation-check",plan_source.clone(),"fixture-admin-token").unwrap_err())
+        .contains("preparation-integrity-settings-unavailable"));
+    root.db.execute("UPDATE preparation_turns SET body=?1",[&original]).unwrap();
+    assert_eq!(call(&root,"blp-preparation-check",plan_source,"fixture-admin-token").unwrap(), verified_plan);
     let mut other_source = protected_source.clone();
     other_source["engine_source_index"] = other_index.into();
     assert!(codes(call(&root,"blp-preparation-check",other_source,"fixture-admin-token").unwrap_err())

@@ -201,8 +201,11 @@ The `blp-preparation-check` request accepts an optional `engine_source_index`.
 The engine checks the turn, Root, current confidentiality attributions, and
 reader clearance first. The `engine_source_integrity` field reports the slice
 digest, index, and turn revision only if the slice has the engine-instructions
-origin and matches the compiled text inserted by the prompt producer. Other
-origins and different historical instruction bytes refuse with HTTP 409. A
+origin and matches the compiled text inserted by the prompt producer. A plan
+contract slice reports kind `preparation_plan_contract` when the current renderer
+reproduces its bytes from the validated history entry identified by the settings
+digest captured with the turn. Other origins, missing settings and different
+historical bytes refuse with HTTP 409. A
 malformed index refuses with HTTP 400.
 Historical turns without manifests retain their existing refusal. Omitting the
 selector preserves the earlier diagnostic. The correspondence supplies no Biba

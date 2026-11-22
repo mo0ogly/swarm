@@ -335,9 +335,10 @@ fn record(db: &Connection, id: &str) -> Result<(PreparationTurn, Option<Native>)
 /// bind parent, physical Root, current policy revision and every source digest.
 /// Missing provenance/attribution or insufficient clearance refuses without
 /// prompt bytes. An optional slice index asks for exact equality with the
-/// current compiled engine instructions. Other origins or historical content
-/// without matching bytes refuse. No Biba grade, dispatch, destination or future
-/// authority. Request decoding and material/SQL/rollback/encoding failures
+/// current engine renderer, using validated captured settings for a plan. Other
+/// origins, missing captured settings or mismatched bytes refuse. The diagnostic
+/// grants no Biba grade, dispatch, destination or future authority. Settings,
+/// request decoding and material/SQL/rollback/encoding failures
 /// retain their original causes.
 pub(super) fn confidentiality_check(root: &RootStore, state: &crate::trust::state::State,
     raw: &[u8], source: crate::trust::authentication::Source<'_>) -> Result<Vec<u8>, E>
@@ -386,9 +387,20 @@ pub(super) fn confidentiality_check(root: &RootStore, state: &crate::trust::stat
                 "prompt_sha256":hash(turn.prompt.as_bytes()),"source_count":sources.len(),
                 "output_classification":domain.output_classification()});
             if let Some(index) = request.engine_source_index {
-                let digest = manifest.engine_source_digest(&turn.prompt, index)?;
+                let (kind, digest) = manifest.engine_source(&turn.prompt, index, || {
+                    if turn.target != "plan" {
+                        return Err(E::Refused("preparation-prompt-provenance-invalid"));
+                    }
+                    // Settings publish atomically. Select by the retained digest
+                    // from the validated history of this same Root, including
+                    // when the current entry was published after the turn.
+                    let settings = root.read_settings()?;
+                    let entry = settings.history.iter().find(|entry| entry.digest == native.settings_digest)
+                        .ok_or(E::Refused("preparation-integrity-settings-unavailable"))?;
+                    plan_contract(&entry.change.values)
+                })?;
                 observation["engine_source_integrity"] = serde_json::json!({
-                    "kind": "compiled_preparation_instructions",
+                    "kind": kind,
                     "source_index": index,
                     "source_revision": turn.revision.to_string(),
                     "sha256": digest,
@@ -1485,12 +1497,18 @@ mod level_tests {
     }
     /// Construct the same owned fixture with explicit instruction bytes.
     pub(super) fn provenance_row_with_instructions(instructions: &str) -> (PreparationTurn, Native) {
+        provenance_row_with_plan(instructions, None)
+    }
+    /// Create a native-row fixture using the production prompt assembler and
+    /// an optional plan contract. The caller supplies the fixture settings digest.
+    pub(super) fn provenance_row_with_plan(instructions: &str, plan: Option<&str>) -> (PreparationTurn, Native) {
         let data=serde_json::json!({"documents":null,"sources":[],"adopted_brief":null,
             "method":"apex","method_sources":[],"history":[],"history_mode":"full",
             "earlier_exchanges_not_sent":0,"user_message":"fixture-user-message"});
-        let (prompt,manifest)=super::super::preparation_prompt::assemble(Some("profile"),instructions,None,&data).unwrap();
+        let (prompt,manifest)=super::super::preparation_prompt::assemble(Some("profile"),instructions,plan,&data).unwrap();
         let mut n=sample();n.version=3;n.prompt_provenance=Some(manifest);
-        let t=PreparationTurn{id:"turn".into(),preparation_id:"preparation".into(),provider:"api-fixture".into(),status:"pending".into(),prompt,..Default::default()};
+        let t=PreparationTurn{id:"turn".into(),preparation_id:"preparation".into(),provider:"api-fixture".into(),status:"pending".into(),prompt,
+            target:if plan.is_some() { "plan".into() } else { String::new() },..Default::default()};
         (t,n)
     }
     #[test]

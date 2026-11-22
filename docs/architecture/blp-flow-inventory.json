@@ -34,8 +34,8 @@
     {
       "id": "send",
       "path": "rust/crates/swarm-engine/src/root_store/preparation_call.rs",
-      "sha256": "b039281c58e1d988a3eaaaf6dc0cda39d63b92788cee7235370fcc9fea9b4f71",
-      "line": 684,
+      "sha256": "81ad01278b03489e03da895b45b3fcdbeb6c515e36507b64d6784f04c657f0b5",
+      "line": 696,
       "anchor": "pub fn preparation_send<"
     },
     {
@@ -69,8 +69,8 @@
     {
       "id": "claim",
       "path": "rust/crates/swarm-engine/src/root_store/preparation_call.rs",
-      "sha256": "b039281c58e1d988a3eaaaf6dc0cda39d63b92788cee7235370fcc9fea9b4f71",
-      "line": 997,
+      "sha256": "81ad01278b03489e03da895b45b3fcdbeb6c515e36507b64d6784f04c657f0b5",
+      "line": 1009,
       "anchor": "pub fn preparation_worker_claim("
     },
     {
@@ -195,8 +195,8 @@
     {
       "id": "finish",
       "path": "rust/crates/swarm-engine/src/root_store/preparation_call.rs",
-      "sha256": "b039281c58e1d988a3eaaaf6dc0cda39d63b92788cee7235370fcc9fea9b4f71",
-      "line": 1156,
+      "sha256": "81ad01278b03489e03da895b45b3fcdbeb6c515e36507b64d6784f04c657f0b5",
+      "line": 1168,
       "anchor": "pub fn preparation_worker_finish<"
     },
     {
@@ -307,8 +307,8 @@
     {
       "id": "prompt_provenance",
       "path": "rust/crates/swarm-engine/src/root_store/preparation_prompt.rs",
-      "sha256": "03492a5e96562d0ae154fe328264f6de3cc5e7dab8b3d558dde2e0c3fde0022f",
-      "line": 165,
+      "sha256": "6554fe2f2a0cb870e6a81f2b5e97ff585a5939da9e8c8d4d8823183d40a38e7f",
+      "line": 171,
       "anchor": "pub(super) fn assemble("
     },
     {
@@ -321,15 +321,15 @@
     {
       "id": "prompt_classifications",
       "path": "rust/crates/swarm-engine/src/root_store/preparation_prompt.rs",
-      "sha256": "03492a5e96562d0ae154fe328264f6de3cc5e7dab8b3d558dde2e0c3fde0022f",
-      "line": 88,
+      "sha256": "6554fe2f2a0cb870e6a81f2b5e97ff585a5939da9e8c8d4d8823183d40a38e7f",
+      "line": 94,
       "anchor": "pub(super) fn classifications("
     },
     {
       "id": "preparation_blp_check",
       "path": "rust/crates/swarm-engine/src/root_store/preparation_call.rs",
-      "sha256": "b039281c58e1d988a3eaaaf6dc0cda39d63b92788cee7235370fcc9fea9b4f71",
-      "line": 342,
+      "sha256": "81ad01278b03489e03da895b45b3fcdbeb6c515e36507b64d6784f04c657f0b5",
+      "line": 343,
       "anchor": "pub(super) fn confidentiality_check("
     },
     {
@@ -349,7 +349,7 @@
     {
       "id": "diagnostic_http_status",
       "path": "rust/crates/swarm-web/src/service.rs",
-      "sha256": "d000397f120844027f7959b2129ed1423d5cef1631e00defac7b0e9354f11f73",
+      "sha256": "d27c7a793d1c5a29fb172067871ccf4e3af6e05ca140fa9e9801f470f620ab0f",
       "line": 385,
       "anchor": "\"blp-access-denied\" if *operation==\"trust-command\""
     },
@@ -391,8 +391,8 @@
     {
       "id": "captured_source",
       "path": "rust/crates/swarm-engine/src/root_store/preparation_call.rs",
-      "sha256": "b039281c58e1d988a3eaaaf6dc0cda39d63b92788cee7235370fcc9fea9b4f71",
-      "line": 409,
+      "sha256": "81ad01278b03489e03da895b45b3fcdbeb6c515e36507b64d6784f04c657f0b5",
+      "line": 421,
       "anchor": "pub(super) fn attribution_source("
     },
     {
@@ -412,15 +412,15 @@
     {
       "id": "shared_prompt_producer",
       "path": "rust/crates/swarm-engine/src/root_store/preparation_call.rs",
-      "sha256": "b039281c58e1d988a3eaaaf6dc0cda39d63b92788cee7235370fcc9fea9b4f71",
-      "line": 761,
+      "sha256": "81ad01278b03489e03da895b45b3fcdbeb6c515e36507b64d6784f04c657f0b5",
+      "line": 773,
       "anchor": "fn capture_in_tx("
     },
     {
       "id": "pretransport_capture",
       "path": "rust/crates/swarm-engine/src/root_store/preparation_call.rs",
-      "sha256": "b039281c58e1d988a3eaaaf6dc0cda39d63b92788cee7235370fcc9fea9b4f71",
-      "line": 814,
+      "sha256": "81ad01278b03489e03da895b45b3fcdbeb6c515e36507b64d6784f04c657f0b5",
+      "line": 826,
       "anchor": "pub(super) fn capture_admission_intent("
     },
     {
@@ -454,7 +454,7 @@
     {
       "id": "transport_http_map",
       "path": "rust/crates/swarm-web/src/service.rs",
-      "sha256": "d000397f120844027f7959b2129ed1423d5cef1631e00defac7b0e9354f11f73",
+      "sha256": "d27c7a793d1c5a29fb172067871ccf4e3af6e05ca140fa9e9801f470f620ab0f",
       "line": 395,
       "anchor": "\"blp-transport-invalid\"|\"blp-destination-invalid\"|\"blp-destination-echo-mismatch\""
     },

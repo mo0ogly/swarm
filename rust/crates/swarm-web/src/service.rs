@@ -383,7 +383,7 @@ impl HttpServiceError {
                 // Only these typed Trust diagnostic refusals are caller states.
                 // Corrupt provenance, storage and wrapped cleanup stay server errors.
                 "blp-access-denied" if *operation=="trust-command" && matches!(cause.as_ref(),RootStoreError::Refused(_))=>StatusCode::FORBIDDEN,
-                "blp-policy-required"|"blp-policy-stale"|"blp-classification-required"|"blp-preparation-provenance-required"|"preparation-integrity-producer-not-attested"|"preparation-integrity-engine-bytes-unavailable"|"blp-preparation-parent-mismatch"|"preparation-revision-conflict"|"blp-admission-event-conflict"|"blp-admission-policy-changed"
+                "blp-policy-required"|"blp-policy-stale"|"blp-classification-required"|"blp-preparation-provenance-required"|"preparation-integrity-producer-not-attested"|"preparation-integrity-engine-bytes-unavailable"|"preparation-integrity-settings-unavailable"|"blp-preparation-parent-mismatch"|"preparation-revision-conflict"|"blp-admission-event-conflict"|"blp-admission-policy-changed"
                     if *operation=="trust-command" && matches!(cause.as_ref(),RootStoreError::Refused(_))=>StatusCode::CONFLICT,
                 "preparation-send-invalid" if *operation=="trust-command" && matches!(cause.as_ref(),RootStoreError::Preparation(_))=>StatusCode::BAD_REQUEST,
                 "preparation-send-invalid"|"preparation-message-over-limit"|"preparation-context-over-limit"
@@ -1760,6 +1760,7 @@ mod tests {
             ("blp-preparation-provenance-required",StatusCode::CONFLICT),
             ("preparation-integrity-producer-not-attested",StatusCode::CONFLICT),
             ("preparation-integrity-engine-bytes-unavailable",StatusCode::CONFLICT),
+            ("preparation-integrity-settings-unavailable",StatusCode::CONFLICT),
             ("blp-preparation-parent-mismatch",StatusCode::CONFLICT),
             ("blp-preparation-check-invalid",StatusCode::BAD_REQUEST),
             ("blp-preparation-attribute-invalid",StatusCode::BAD_REQUEST),

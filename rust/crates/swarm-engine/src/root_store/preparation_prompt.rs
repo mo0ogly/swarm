@@ -65,20 +65,26 @@ impl Manifest {
         Ok((&part.sha256, self.parts.len()))
     }
 
-    /// Bind a selected slice to the current engine producer's literal bytes.
-    /// A verified structure and the engine-instructions origin are both
-    /// required. Missing indices, other producers and old engine text refuse.
-    /// Returns only the digest, without a Biba grade, a permission or any IO.
-    pub(super) fn engine_source_digest(&self, prompt: &str, index: usize) -> Result<&str, E> {
+    /// Bind a selected slice to the current engine renderer. The plan renderer
+    /// is called only for an observed plan contract and must use the settings
+    /// captured by the producer. Missing indices, other origins, unavailable
+    /// settings and differing bytes refuse. Returns the kind and digest without
+    /// assigning a Biba grade or granting permission.
+    pub(super) fn engine_source(
+        &self, prompt: &str, index: usize, plan_contract: impl FnOnce() -> Result<String, E>,
+    ) -> Result<(&'static str, &str), E> {
         self.verify(prompt)?;
         let part = self.parts.get(index).ok_or(E::Refused("blp-preparation-source-not-found"))?;
-        if !matches!(part.origin, Origin::EngineInstructions) {
-            return Err(E::Refused("preparation-integrity-producer-not-attested"));
-        }
-        if prompt.get(part.start..part.end) != Some(ENGINE_INSTRUCTIONS) {
+        let observed = &prompt[part.start..part.end];
+        let (kind, matches) = match part.origin {
+            Origin::EngineInstructions => ("compiled_preparation_instructions", observed == ENGINE_INSTRUCTIONS),
+            Origin::PlanContract => ("preparation_plan_contract", observed == plan_contract()?),
+            _ => return Err(E::Refused("preparation-integrity-producer-not-attested")),
+        };
+        if !matches {
             return Err(E::Refused("preparation-integrity-engine-bytes-unavailable"));
         }
-        Ok(&part.sha256)
+        Ok((kind, &part.sha256))
     }
 
     /// Resolve every exact transmitted slice against a validated current control
@@ -196,17 +202,17 @@ mod tests {
     #[test]
     fn engine_integrity_requires_current_instruction_bytes() {
         let (prompt, manifest) = assemble(None, ENGINE_INSTRUCTIONS, None, &data()).unwrap();
-        assert_eq!(manifest.engine_source_digest(&prompt, 0).unwrap(), hash(ENGINE_INSTRUCTIONS.as_bytes()));
+        assert_eq!(manifest.engine_source(&prompt, 0, || unreachable!()).unwrap().1, hash(ENGINE_INSTRUCTIONS.as_bytes()));
         let (same_bytes, manifest) = assemble(
             Some(ENGINE_INSTRUCTIONS), ENGINE_INSTRUCTIONS, None, &data(),
         ).unwrap();
-        assert!(matches!(manifest.engine_source_digest(&same_bytes, 0),
+        assert!(matches!(manifest.engine_source(&same_bytes, 0, || unreachable!()),
             Err(E::Refused("preparation-integrity-producer-not-attested"))));
-        assert_eq!(manifest.engine_source_digest(&same_bytes, 1).unwrap(),
+        assert_eq!(manifest.engine_source(&same_bytes, 1, || unreachable!()).unwrap().1,
             hash(ENGINE_INSTRUCTIONS.as_bytes()));
         let (prior, manifest) = assemble(None, "historical engine instructions", None, &data()).unwrap();
         manifest.verify(&prior).unwrap();
-        assert!(matches!(manifest.engine_source_digest(&prior, 0),
+        assert!(matches!(manifest.engine_source(&prior, 0, || unreachable!()),
             Err(E::Refused("preparation-integrity-engine-bytes-unavailable"))));
     }
 
