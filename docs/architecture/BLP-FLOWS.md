@@ -28,6 +28,10 @@ le garde d’envoi API et la prévisualisation d’attribution. Le vérificateur
 74 références pour 25 flux. Les limites d’autorité et les critères ouverts des
 flux restent inscrits dans l’inventaire.
 
+Le test `security-proofs-engine` compare aussi l’empreinte et les champs
+exposés par `security-show` aux octets de l’inventaire source. Une divergence
+au point de lecture ne constitue pas une qualification.
+
 ## Frontières recensées
 
 | Flux | Sources → destinataires | Raccord restant |

@@ -26,6 +26,10 @@ The November 22 D12 reconciliation covers local publication references, the
 API send guard, and attribution preview. The checker reads 74 references for
 25 flows. The inventory retains each flow’s authority limits and open criteria.
 
+The `security-proofs-engine` test also compares the digest and fields returned
+by `security-show` against the source inventory bytes. A mismatch fails the
+check at the engine reader.
+
 ## Inventoried boundaries
 
 | Flows | Sources → recipients | Required integration |
