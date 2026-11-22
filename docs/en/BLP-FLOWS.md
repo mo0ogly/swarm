@@ -232,15 +232,19 @@ transport engagement, BF-05 for physical source identity.
 
 The BF-07 hook is implemented and locally verified: the Rust worker's Api
 branch calls the decision through
-`preparation_worker_transport_gate(id, token, base_url, model)` inside the
+`preparation_worker_transport_gate(id, token, base_url, model, prompt)` inside the
 already-held egress reservation, before the request is built — no socket
 without a decision. Zero admission receipt matching the turn
 (preparation_id, provider, request_hash — a hash that covers the event_id:
-the admission→turn binding is per event) → legacy path unchanged; ≥1
-receipt → full re-verification (receipt's principal, settings freshness,
+the admission→turn binding is per event) keeps the legacy path with no Trust
+read. The requested prompt must match the owned turn's bytes. When an admission
+exists, its captured revision and bytes must also match. A mismatch refuses
+with `preparation-transport-prompt-mismatch` or `blp-transport-source-changed`
+before emission. If the source context changed, capture and attribute it again,
+then admit a new event before sending. The gate rechecks the receipt principal, settings freshness,
 attribution for the digest resolved from the turn's `provider`, mandatory
 echo of the actual `base_url`/`model` closing the claim→send TOCTOU,
-no-write-down at last use, read-only budget). The scan is fail-closed and
+no-write-down at last use and the read-only budget. The scan is fail-closed and
 turn custody is required (`running` state, SHA256(nonce) token, PID/stamp/
 host). Verified by `preparation_worker_transport.rs` and the recipe
 `tools/verification/recipes/blp-preparation-worker-gate.json`. Still OPEN:

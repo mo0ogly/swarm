@@ -248,15 +248,20 @@ réel du transport, BF-05 pour l’identité physique des sources.
 
 Le hook BF-07 est implémenté et vérifié localement : la branche Api du
 travailleur Rust appelle la décision via
-`preparation_worker_transport_gate(id, token, base_url, model)` dans la
+`preparation_worker_transport_gate(id, token, base_url, model, prompt)` dans la
 réservation egress déjà tenue, avant la construction de la requête — aucun
 socket sans décision. Zéro receipt d’admission correspondant au tour
 (preparation_id, provider, request_hash — hash qui couvre l’event_id : la
-liaison admission→tour est par événement) → chemin legacy inchangé ; ≥1
-receipt → re-vérification complète (principal du receipt, fraîcheur
+liaison admission→tour est par événement) conserve le chemin historique sans
+lecture Trust. Le prompt demandé doit correspondre aux octets du tour détenu.
+En présence d'une admission, la révision et les octets capturés doivent aussi
+correspondre au tour avant toute émission. Une divergence refuse avec
+`preparation-transport-prompt-mismatch` ou `blp-transport-source-changed`.
+Si le contexte a changé, recapturer et attribuer ses sources puis admettre un nouvel événement avant l’envoi.
+Le garde revérifie le principal du reçu, la fraîcheur des
 settings, attribution pour le digest résolu du `provider` du tour, écho
 obligatoire du `base_url`/`model` effectifs fermant le TOCTOU claim→envoi,
-no-write-down au dernier usage, budget lecture seule). Le balayage est
+no-write-down au dernier usage et le budget en lecture seule. Le balayage est
 fail-closed et la possession du tour exigée (état `running`, token
 SHA256(nonce), PID/stamp/host). Vérifié par
 `preparation_worker_transport.rs` et la recette

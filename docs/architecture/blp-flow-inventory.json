@@ -97,8 +97,8 @@
     {
       "id": "api_worker",
       "path": "rust/crates/swarm-cli/src/preparation_worker.rs",
-      "sha256": "9f810034affc30d570b4313d90dbc9c4f3bd905534444c9f23be28a161e0e36e",
-      "line": 142,
+      "sha256": "6a2f70273a86073555e49a0eac4e59e84e08269fbc401e7c0e590cb10a508f75",
+      "line": 141,
       "anchor": "async fn run("
     },
     {
@@ -426,22 +426,22 @@
     {
       "id": "transport_digest",
       "path": "rust/crates/swarm-engine/src/root_store/preparation_transport.rs",
-      "sha256": "c70cf31c278ce35d03f5a8055bfcf7f3472ba7eec59f269611ee72cd9e8c01b5",
-      "line": 188,
+      "sha256": "862b6df1d8441b4937f7da244103395e6dc25ee41102d3318deca5f37f8a23be",
+      "line": 200,
       "anchor": "fn destination_digest("
     },
     {
       "id": "transport_resolve",
       "path": "rust/crates/swarm-engine/src/root_store/preparation_transport.rs",
-      "sha256": "c70cf31c278ce35d03f5a8055bfcf7f3472ba7eec59f269611ee72cd9e8c01b5",
-      "line": 204,
+      "sha256": "862b6df1d8441b4937f7da244103395e6dc25ee41102d3318deca5f37f8a23be",
+      "line": 216,
       "anchor": "fn resolve_destination("
     },
     {
       "id": "transport_execute",
       "path": "rust/crates/swarm-engine/src/root_store/preparation_transport.rs",
-      "sha256": "c70cf31c278ce35d03f5a8055bfcf7f3472ba7eec59f269611ee72cd9e8c01b5",
-      "line": 326,
+      "sha256": "862b6df1d8441b4937f7da244103395e6dc25ee41102d3318deca5f37f8a23be",
+      "line": 338,
       "anchor": "pub(super) fn execute(root: &RootStore"
     },
     {
@@ -461,16 +461,16 @@
     {
       "id": "worker_gate",
       "path": "rust/crates/swarm-engine/src/root_store/preparation_transport.rs",
-      "sha256": "c70cf31c278ce35d03f5a8055bfcf7f3472ba7eec59f269611ee72cd9e8c01b5",
-      "line": 37,
+      "sha256": "862b6df1d8441b4937f7da244103395e6dc25ee41102d3318deca5f37f8a23be",
+      "line": 38,
       "anchor": "pub fn preparation_worker_transport_gate("
     },
     {
       "id": "worker_gate_cli",
       "path": "rust/crates/swarm-cli/src/preparation_worker.rs",
-      "sha256": "9f810034affc30d570b4313d90dbc9c4f3bd905534444c9f23be28a161e0e36e",
-      "line": 148,
-      "anchor": "root.preparation_worker_transport_gate(id, token, &r.base_url, &r.model)?;"
+      "sha256": "6a2f70273a86073555e49a0eac4e59e84e08269fbc401e7c0e590cb10a508f75",
+      "line": 147,
+      "anchor": "root.preparation_worker_transport_gate(id, token, &r.base_url, &r.model, &r.prompt)?;"
     },
     {
       "id": "security_metadata",
