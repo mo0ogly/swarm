@@ -307,8 +307,8 @@
     {
       "id": "prompt_provenance",
       "path": "rust/crates/swarm-engine/src/root_store/preparation_prompt.rs",
-      "sha256": "6554fe2f2a0cb870e6a81f2b5e97ff585a5939da9e8c8d4d8823183d40a38e7f",
-      "line": 171,
+      "sha256": "c312a4989114a924c06a4d6cebcbc85331e8b0cef96984935112ebd898b014d2",
+      "line": 174,
       "anchor": "pub(super) fn assemble("
     },
     {
@@ -321,8 +321,8 @@
     {
       "id": "prompt_classifications",
       "path": "rust/crates/swarm-engine/src/root_store/preparation_prompt.rs",
-      "sha256": "6554fe2f2a0cb870e6a81f2b5e97ff585a5939da9e8c8d4d8823183d40a38e7f",
-      "line": 94,
+      "sha256": "c312a4989114a924c06a4d6cebcbc85331e8b0cef96984935112ebd898b014d2",
+      "line": 97,
       "anchor": "pub(super) fn classifications("
     },
     {

@@ -111,6 +111,18 @@ fn recorded_sources_authentication_join_refusal_and_recovery() {
     let parts = manifest["parts"].as_array().unwrap();
     let engine_index = parts.iter().position(|part| part["origin"]["kind"] == "engine_instructions").unwrap();
     let other_index = parts.iter().position(|part| part["origin"]["field"] == "user_message").unwrap();
+    let framing_index = parts.iter().position(|part| part["origin"]["kind"] == "data_framing").unwrap();
+    let mut framing = request.clone();
+    framing["engine_source_index"] = framing_index.into();
+    let framing_observation = call(&root, "blp-preparation-check", framing.clone(), "fixture-admin-token").unwrap();
+    assert_eq!(framing_observation["engine_source_integrity"], json!({
+        "kind": "preparation_data_framing",
+        "source_index": framing_index, "source_revision": "1",
+        "sha256": parts[framing_index]["sha256"],
+    }));
+    assert_eq!(framing_observation["runtime_authorized"], false);
+    assert!(codes(call(&root, "blp-preparation-check", framing, "fixture-worker-token").unwrap_err())
+        .contains("blp-access-denied"));
     assert!(witness.get("engine_source_integrity").is_none());
     let mut protected_source = request.clone();
     protected_source["engine_source_index"] = engine_index.into();

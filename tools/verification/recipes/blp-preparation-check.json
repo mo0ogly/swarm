@@ -55,14 +55,15 @@
         "-p",
         "swarm-engine",
         "--lib",
-        "engine_integrity_requires_current_instruction_bytes",
+        "engine_integrity_",
         "--",
         "--nocapture"
       ],
       "expected_exit": 0,
       "required_stdout": [
         "engine_integrity_requires_current_instruction_bytes",
-        "1 passed; 0 failed"
+        "engine_integrity_attests_only_grammar_checked_framing",
+        "2 passed; 0 failed"
       ],
       "required_stderr": []
     },

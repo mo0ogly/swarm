@@ -67,7 +67,9 @@ impl Manifest {
 
     /// Bind a selected slice to the current engine renderer. The plan renderer
     /// is called only for an observed plan contract and must use the settings
-    /// captured by the producer. Missing indices, other origins, unavailable
+    /// captured by the producer. JSON framing is established by the complete
+    /// grammar check above the selected origin. Other origins, missing indices,
+    /// unavailable
     /// settings and differing bytes refuse. Returns the kind and digest without
     /// assigning a Biba grade or granting permission.
     pub(super) fn engine_source(
@@ -79,6 +81,7 @@ impl Manifest {
         let (kind, matches) = match part.origin {
             Origin::EngineInstructions => ("compiled_preparation_instructions", observed == ENGINE_INSTRUCTIONS),
             Origin::PlanContract => ("preparation_plan_contract", observed == plan_contract()?),
+            Origin::DataFraming => return Ok(("preparation_data_framing", &part.sha256)),
             _ => return Err(E::Refused("preparation-integrity-producer-not-attested")),
         };
         if !matches {
@@ -214,6 +217,27 @@ mod tests {
         manifest.verify(&prior).unwrap();
         assert!(matches!(manifest.engine_source(&prior, 0, || unreachable!()),
             Err(E::Refused("preparation-integrity-engine-bytes-unavailable"))));
+    }
+
+    /// A rewritten framing range refuses even when its byte and prompt digests
+    /// were recomputed. Data fields never acquire engine origin from the check.
+    #[test]
+    fn engine_integrity_attests_only_grammar_checked_framing() {
+        let (prompt, mut manifest) = assemble(None, ENGINE_INSTRUCTIONS, None, &data()).unwrap();
+        let index = 1;
+        assert_eq!(manifest.engine_source(&prompt, index, || unreachable!()).unwrap(),
+            ("preparation_data_framing", manifest.parts[index].sha256.as_str()));
+        let value = manifest.parts.iter().position(|part| matches!(part.origin, Origin::PreparationData { .. })).unwrap();
+        assert!(matches!(manifest.engine_source(&prompt, value, || unreachable!()),
+            Err(E::Refused("preparation-integrity-producer-not-attested"))));
+
+        let part = &mut manifest.parts[index];
+        let mut changed = prompt.clone();
+        changed.replace_range(part.end - 1..part.end, "[");
+        part.sha256 = hash(changed[part.start..part.end].as_bytes());
+        manifest.prompt_sha256 = hash(changed.as_bytes());
+        assert!(matches!(manifest.engine_source(&changed, index, || unreachable!()),
+            Err(E::Refused("preparation-prompt-provenance-invalid"))));
     }
 
     /// All producer fields, including retained secrets as inert fixture text;

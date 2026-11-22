@@ -204,7 +204,9 @@ digest, index, and turn revision only if the slice has the engine-instructions
 origin and matches the compiled text inserted by the prompt producer. A plan
 contract slice reports kind `preparation_plan_contract` when the current renderer
 reproduces its bytes from the validated history entry identified by the settings
-digest captured with the turn. Other origins, missing settings and different
+digest captured with the turn. Engine-generated JSON delimiters and keys report
+kind `preparation_data_framing` after the full prompt grammar is checked. JSON
+values remain outside this evidence. Other origins, missing settings and different
 historical bytes refuse with HTTP 409. A
 malformed index refuses with HTTP 400.
 Historical turns without manifests retain their existing refusal. Omitting the

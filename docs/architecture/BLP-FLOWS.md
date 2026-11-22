@@ -222,7 +222,10 @@ est celle des instructions du moteur et ses octets correspondent au texte compil
 qui assemble le prompt. Pour une tranche du contrat de plan, le diagnostic
 renvoie le type `preparation_plan_contract` après avoir retrouvé dans l’historique
 validé l’empreinte des réglages enregistrée lors de l’assemblage et reproduit les
-octets avec le moteur courant. Une autre origine, un réglage introuvable ou des
+octets avec le moteur courant. Les délimiteurs et clés JSON émis par le moteur
+renvoient le type `preparation_data_framing` après validation de la grammaire du
+prompt entier. Les valeurs JSON restent exclues de cette preuve. Une autre
+origine, un réglage introuvable ou des
 octets différents refusent (HTTP 409). Un index mal formé refuse en HTTP 400. Un tour historique sans manifeste garde son refus existant.
 Omettre le sélecteur conserve le diagnostic précédent. Cette preuve de correspondance
 ne confère ni grade Biba ni droit d’envoi et ne résiste pas à une réécriture du stockage
