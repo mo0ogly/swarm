@@ -19,5 +19,11 @@
     "expected_exit": 0,
     "required_stdout": ["security_status_is_admin_readonly_and_never_invents_qualification", "1 passed; 0 failed"],
     "required_stderr": []
+  }, {
+    "id": "missing-blp-criterion-admission",
+    "command": ["cargo", "test", "--manifest-path", "rust/Cargo.toml", "--offline", "--locked", "-p", "swarm-engine", "--lib", "trust::security::tests::missing_blp_requires_known_nonempty_criteria", "--", "--exact", "--nocapture"],
+    "expected_exit": 0,
+    "required_stdout": ["test trust::security::tests::missing_blp_requires_known_nonempty_criteria ... ok", "1 passed; 0 failed"],
+    "required_stderr": []
   }]
 }

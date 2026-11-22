@@ -28,7 +28,10 @@ API send guard, and attribution preview. The checker reads 74 references for
 
 The `security-proofs-engine` test also compares the digest and fields returned
 by `security-show` against the source inventory bytes. A mismatch fails the
-check at the engine reader.
+check at the engine reader. The reader and the inventory checker require a
+nonempty `missing_blp` array whose entries are strings from `BLP-01` through
+`BLP-07`. The projection preserves their values and order. Updating a source
+anchor changes the inventory and observation digests.
 
 ## Inventoried boundaries
 

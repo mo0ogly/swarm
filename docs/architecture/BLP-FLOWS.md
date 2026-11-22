@@ -30,7 +30,11 @@ flux restent inscrits dans l’inventaire.
 
 Le test `security-proofs-engine` compare aussi l’empreinte et les champs
 exposés par `security-show` aux octets de l’inventaire source. Une divergence
-au point de lecture ne constitue pas une qualification.
+au point de lecture ne constitue pas une qualification. Le lecteur et le
+vérificateur d’inventaire exigent un tableau `missing_blp` non vide dont chaque
+élément est une chaîne parmi `BLP-01` à `BLP-07`. Les valeurs et leur ordre
+sont conservés dans la projection. Une actualisation d’ancrage change les
+empreintes d’inventaire et d’observation.
 
 ## Frontières recensées
 
