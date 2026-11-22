@@ -101,3 +101,55 @@ le contrat source des tours que la colonne présente comme répondus.
   inventaire BF-16 actualisés. Effets, compilation et non-régression BLP
   **non vérifiés en exécution**. Reprise par Swarm 00 lors de la campagne
   de recettes groupée sur le candidat exact.
+
+## D09 — Ordre des deux admissions dans l’audit Trust (22 novembre 2026)
+
+Checkpoint de code sur `33cf067a3c4f8c953990080395720af0774dc7f2`.
+Question doctorale D09 · T3.01–T3.04. La tranche porte sur la corrélation
+transactionnelle T3.01–T3.02 dans le simulateur Trust.
+
+- **Source relue** — Rust `trust/operations.rs`, `active_base`, `execute`
+  et `append` : création du mandat et ajout de son admission, refus d’une
+  demande sans mandat, numérotation par ordre d’ajout. Go historique
+  `823479b318ead75513dc7bb70cbf002aa04dda51`,
+  `internal/engine/trust_actions.go:600–612,900,947–1054` : même ordre
+  sous verrou d’écriture. `internal/engine/trust_identity_context.go:167–177`
+  et Rust `trust/proof.rs`, `evidence_hash` et `verify_chain` : le format
+  lie séquence et empreinte précédente. La validation du préfixe exige
+  des séquences contiguës et des originaux vérifiables, avec des contrôles
+  de contexte selon la preuve. Elle ne compare pas l’ordre de ces deux
+  admissions entre elles.
+- **Politique et contrat** — Dans `trust/audit.rs`, comparer les séquences
+  des deux admissions déjà corrélées est un invariant du protocole produit,
+  indépendant de l’horloge et sans réglage opérateur. Les critères de
+  correspondance existants restent les mêmes, dont l’empreinte de l’original
+  du mandat pour retrouver son admission après révocation. Le contrôle
+  s’applique à la première demande admise correspondante. Aucun autre ordre
+  de la transaction n’est ajouté.
+  [FR](../../architecture/BIBA-GOUVERNANCE-RUST.md#consultation-et-traçabilité) /
+  [EN](../../en/BIBA-GOVERNANCE-RUST.md#transaction-audit).
+- **Fonctions et erreurs** — `audit::transaction` documente le nouveau
+  critère. Une inversion produit le motif `mandate-admission-order` dans
+  le rapport avec `chain_verified=true` et les deux verdicts transactionnels
+  à faux. Ce code distingue la preuve présente mais incohérente des codes
+  d’admission manquante. Les erreurs de préfixe restent propagées avant
+  la construction du rapport. `root_store/trust_store.rs` enregistre
+  l’accès autorisé et lie le digest au rapport exact. La CLI et l’API
+  exposent ce rapport, et `web/trust-workbench.js` affiche les motifs reçus.
+  Pas de mutation du mandat, de la demande ou du registre d’effets par le rapport.
+- **Preuve attendue** — `audit_requires_mandate_admission_before_request`
+  (`trust::proof::tests`, recette `trust-biba-rust`) utilise le producteur
+  Rust simulé dans un état neuf en mémoire. Il compare le témoin validé à
+  la permutation des deux admissions, avec recalcul du préfixe et de ses
+  références de reçu. Les identifiants et digests de contenu/origine sont
+  comparés, et l’inversion doit être le seul motif d’incomplétude. La recette
+  `trust-governance-rust` retient les cas publics sur racines isolées
+  (`pending_approval`, commit, révocation postérieure et `unknown`).
+  Les docstrings de la fixture et du contrôle public indiquent les états
+  attendus et leurs limites. Propriétaire de la reprise : Swarm 00 lors de
+  la qualification groupée sur le candidat exact. Exécution et revue
+  indépendante en attente.
+- **Cible et limite** — T3.03 (ancrage périodique indépendant) et T3.04
+  (attestation du module exécuté) restent **NON ÉTABLIS** dans ce lot.
+  Les mécanismes d’ancrage existants sont hors du changement. La relecture
+  des sources n’établit aucun effet en environnement actif.

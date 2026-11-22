@@ -272,6 +272,13 @@ fn pending(f: &Fixture) -> Value {
 /// Approve the exact pending action as a valid control for later effect checks.
 fn approved(f: &Fixture) -> Value {
     let a = pending(f);
+    approve(f, &a);
+    a
+}
+
+/// Approve an already admitted fixture action using the exact public fields.
+/// Panics on any outcome other than approval.
+fn approve(f: &Fixture, a: &Value) {
     // Use only admitted command fields, never the action response as input.
     let v = cmd(
         "approve",
@@ -281,7 +288,6 @@ fn approved(f: &Fixture) -> Value {
         f.call("approve", &v, "fixture-approver-token")["state"],
         "approved"
     );
-    a
 }
 
 /// Invalid proposals must not mutate any state; omitted policy must preserve
@@ -340,8 +346,14 @@ fn governance_audit_links_pending_and_completed_transaction() {
     let mut c = config("configure", 0);
     c["role_separation"] = policy();
     f.call("config-apply", &c, "");
-    let a = approved(&f);
+    let a = pending(&f);
     let input = json!({"action_id":a["id"]});
+    let pending_audit = f.call("audit-transaction", &input, "fixture-admin-token");
+    assert_eq!(pending_audit["state"], "pending_approval");
+    assert_eq!(pending_audit["chain_verified"], true);
+    assert_eq!(pending_audit["transaction_verified"], true);
+    assert_eq!(pending_audit["complete"], false);
+    approve(&f, &a);
     let before = std::fs::read(f.0.join(".swarm/trust-actions.json")).unwrap();
     let audit = f.call("audit-transaction", &input, "fixture-admin-token");
     assert_eq!(audit["transaction_verified"], true);
@@ -492,12 +504,21 @@ fn governance_review_revocation_preserves_historical_audit() {
 }
 
 /// Reconciliation reads a previously authorized effect. First prove an ordinary
-/// unknown recovery, then change principal groups without allowing a fresh write.
+/// unknown audit and recovery, then change principal groups without allowing a fresh write.
 #[test]
 fn governance_reconcile_survives_later_group_conflict() {
     for changed in [false,true] {
         let f=Fixture::new();let mut c=config("configure",0);c["role_separation"]=policy();f.call("config-apply",&c,"");
         let a=approved(&f);assert_eq!(f.call("commit",&cmd("lost",json!({"action_id":a["id"],"lose_response":true})),"fixture-executor-token")["state"],"unknown");
+        let audit = f.call(
+            "audit-transaction",
+            &json!({"action_id": a["id"]}),
+            "fixture-admin-token",
+        );
+        assert_eq!(audit["state"], "unknown");
+        assert_eq!(audit["chain_verified"], true);
+        assert_eq!(audit["transaction_verified"], true);
+        assert_eq!(audit["complete"], false);
         if changed {let mut c=config("changed",1);let mut p=policy();p["principals"]["executor"]=p["principals"]["requester"].clone();c["role_separation"]=p;f.call("config-apply",&c,"");}
         let v=f.call("reconcile",&cmd("readback",json!({"action_id":a["id"]})),"fixture-executor-token");assert_eq!(v["state"],"reconciled");assert_eq!(f.call("show",&json!({}),"")["ledger"].as_array().unwrap().len(),1);
     }

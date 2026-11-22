@@ -77,12 +77,20 @@ pas réussir en silence si l’accès ne peut pas être enregistré.
 Le rapport `trust-transaction-audit-v1` distingue :
 
 - `chain_verified` : chaîne et originaux du préfixe relus ;
-- `transaction_verified` : liens mandat/demande/accord/état/reçu cohérents ;
+- `transaction_verified` : liens mandat/demande/accord/état/reçu cohérents, avec
+  l’admission du mandat lié à une séquence strictement antérieure à celle de la
+  demande admise ;
 - `complete` : effet connu terminé, distinct d’une attente ou d’un résultat inconnu ;
-- `missing_evidence` : liens manquants, sans inventer une preuve ;
+- `missing_evidence` : liens manquants ou incohérents ;
 - `report_prefix_sequence` : préfixe consulté avant l’enregistrement de cet accès ;
 - `audit_access` : séquence, empreinte, acteur et digest du rapport exact ;
 - `report_base64` : octets UTF-8 exacts du rapport avant ajout de son reçu d’accès.
+
+Si les deux admissions correspondent mais apparaissent dans l’ordre inverse,
+`missing_evidence` contient `mandate-admission-order`. Le rapport conserve
+`chain_verified=true` pour le préfixe validé et rend
+`transaction_verified=false` et `complete=false`. La comparaison porte sur la
+séquence du journal. Une révocation postérieure conserve l’admission historique.
 
 Le digest du rapport doit être comparé au contenu de l’événement d’accès dans
 l’export signé. La vérification interne ne génère pas récursivement un nouvel

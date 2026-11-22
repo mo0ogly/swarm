@@ -8,8 +8,10 @@ struct Input {
     action_id: String,
 }
 /// Verify the full recorded chain and correlate one action with its admitted
-/// mandate, exact approval and native receipt. Returns minimized event metadata,
-/// explicit missing links and completeness; no raw originals, tokens or writes.
+/// mandate, exact approval and native receipt. After prefix validation, require
+/// the matching mandate admission to precede the request by sequence. A missing
+/// or out-of-order link prevents transaction verification and completion while
+/// returning minimized event metadata for the verified prefix. No writes.
 /// The storage boundary owns operator/I3 authority. Local hash validity proves
 /// neither collection completeness, external freshness nor immutable storage.
 pub(crate) fn transaction(st: &State, raw: &[u8]) -> Result<Vec<u8>, E> {
@@ -44,21 +46,29 @@ pub(crate) fn transaction(st: &State, raw: &[u8]) -> Result<Vec<u8>, E> {
         .collect();
     let mut missing = Vec::new();
     let mandate = st.mandates.get(mandate_id);
-    if !events.iter().any(|e| {
+    let mandate_admission = events.iter().find(|e| {
         e.kind == "mandate-create"
             && e.result == "admitted"
             && e.object_id == mandate_id
             && mandate.and_then(|m| m["original_digest"].as_str()) == Some(e.original_digest.as_str())
-    }) {
+    });
+    if mandate_admission.is_none() {
         missing.push("mandate-admission");
     }
-    if !events.iter().any(|e| {
+    let request_admission = events.iter().find(|e| {
         e.kind == "request"
             && e.result == "admitted"
             && e.object_id == input.action_id
             && e.content_digest == content
-    }) {
+    });
+    if request_admission.is_none() {
         missing.push("request-admission");
+    }
+    if mandate_admission
+        .zip(request_admission)
+        .is_some_and(|(mandate, request)| mandate.sequence >= request.sequence)
+    {
+        missing.push("mandate-admission-order");
     }
     let approved = events.iter().any(|e| {
         e.kind == "approve"

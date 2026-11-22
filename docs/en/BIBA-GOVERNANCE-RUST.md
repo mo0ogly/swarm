@@ -42,9 +42,14 @@ records `audit-access`, then returns a report. It changes neither action nor led
 An unwritable Root refuses rather than returning an unrecorded successful read.
 
 The `trust-transaction-audit-v1` report distinguishes `chain_verified`,
-`transaction_verified`, `complete` and `missing_evidence`. Completion requires a
-known completed effect; pending and unknown results remain explicit. The original
-mandate admission remains verifiable after revocation. `report_prefix_sequence`
+`transaction_verified`, `complete` and `missing_evidence`. Transaction verification
+requires the matching mandate admission to precede the admitted request in journal
+sequence. If both admissions match but appear in reverse order, the validated
+prefix retains `chain_verified=true`. The report sets `transaction_verified=false`
+and `complete=false`, with `mandate-admission-order` in `missing_evidence`.
+Completion requires a known completed effect. Pending and unknown results remain
+explicit. The original mandate admission remains verifiable after revocation.
+`report_prefix_sequence`
 identifies the prefix before this read. `audit_access` carries sequence, hash,
 actor and exact report digest; `report_base64` retains those report bytes before
 adding the access receipt. Compare this digest to the access event in a signed
