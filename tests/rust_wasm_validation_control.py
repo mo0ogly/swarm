@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import shutil
+import subprocess
 from pathlib import Path
 
 from rust_agent_model_route import digest, publish
@@ -17,6 +18,39 @@ MODULE = bytes.fromhex(
     "0061736d01000000 01060160017f017f 03020100 "
     "07090105636865636b0000 0a0901070020004107460b"
 )
+
+
+def input_file_scenario(program, directory):
+    """Check exact CLI outcomes with a regular module, Unix FIFO and restored module.
+
+    Use an owned fixture directory and no FIFO peer. Persist the observed exit
+    codes and streams in the caller's result. An unexpected outcome fails the
+    fixture before managed validation.
+    """
+    module = directory / 'rule.wasm'
+    module.write_bytes(MODULE)
+    results = {}
+
+    def observe(case, value, expected):
+        """Require the exact exit, stdout and stderr from one control invocation."""
+        result = subprocess.run([program, module, value, '100'], capture_output=True)
+        observed = (result.returncode, result.stdout, result.stderr)
+        assert observed == expected, (case, observed)
+        results[case] = dict(exit_code=result.returncode,
+                             stdout=result.stdout.decode('ascii'),
+                             stderr=result.stderr.decode('ascii'))
+
+    passed = (0, b'WASM_CONTROL_PASS\n', b'')
+    refused = (1, b'', b'wasm-control-refused\n')
+    observe('regular', '7', passed)
+    observe('business_refusal', '8', refused)
+    module.unlink()
+    os.mkfifo(module, 0o600)
+    observe('fifo_without_writer', '7', (2, b'', b'wasm-control-input-file\n'))
+    module.unlink()
+    module.write_bytes(MODULE)
+    observe('restored', '7', passed)
+    return results
 
 
 def scenario(binary, profile, out, settings):
@@ -92,7 +126,12 @@ def scenario(binary, profile, out, settings):
 
 
 def main():
-    """Bind the controlled binary and retained qualified Swarm profile to both cases."""
+    """Publish direct and managed fixture results against the supplied binaries.
+
+    Use a fresh output directory and an owned Unix fixture area. Failed
+    assertions or setup errors exit without publishing a successful result.
+    Restore the process PATH after the control invocations.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('binary', 'profile', 'control', 'output'):
         parser.add_argument('--' + name, required=True, type=Path)
@@ -111,6 +150,7 @@ def main():
     original_path = os.environ.get('PATH')
     os.environ['PATH'] = str(tools) + os.pathsep + (original_path or os.defpath)
     try:
+        input_files = input_file_scenario(program, tools)
         settings = dict(validation_allowed_programs=[
             'cargo', 'git', 'go', 'node', 'npm', 'pytest', 'python', 'python3', 'rustc',
             'swarm-wasm-validation',
@@ -119,7 +159,7 @@ def main():
         results = scenario(binary, profile, out / 'managed', settings)
         assert digest(program.read_bytes()) == control_sha
         publish(out / 'result.json', dict(
-            status='PASS', **results, accepted_task=False,
+            status='PASS', **results, input_files=input_files, accepted_task=False,
             swarm_sha256=digest(binary.read_bytes()), control_sha256=control_sha,
             module_sha256=digest(MODULE),
         ))

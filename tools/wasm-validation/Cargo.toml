@@ -10,4 +10,7 @@ wasmparser = { version = "=0.236.1", default-features = false, features = ["std"
 
 wat = "=1.263.0"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [workspace]

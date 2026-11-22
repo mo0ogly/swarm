@@ -2,8 +2,10 @@
 
 #![forbid(unsafe_code)]
 
-use std::fs::File;
+use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::ExitCode;
 use wasmparser::{Encoding, Parser, Payload};
@@ -41,9 +43,15 @@ impl Failure {
     }
 }
 
-/// Read bounded bytes from one opened regular file. A failed read produces no verdict.
+/// Read bounded bytes from one opened regular file. On Unix, open without
+/// waiting for a FIFO peer before checking the opened descriptor's type.
+/// An open, type or read failure produces no verdict.
 fn load(path: &Path) -> Result<Vec<u8>, Failure> {
-    let file = File::open(path).map_err(|_| Failure::InputFile)?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    options.custom_flags(libc::O_NONBLOCK);
+    let file = options.open(path).map_err(|_| Failure::InputFile)?;
     if !file.metadata().map_err(|_| Failure::InputFile)?.is_file() {
         return Err(Failure::InputFile);
     }
