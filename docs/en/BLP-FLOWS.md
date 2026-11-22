@@ -22,6 +22,10 @@ prevention of disclosure**. No provider, live data, account or security setting
 changes. In that initial inventory-only increment, no product-executable behavior changed: build, installation and release
 notes are therefore not required for this increment.
 
+The November 22 D12 reconciliation covers local publication references, the
+API send guard, and attribution preview. The checker reads 74 references for
+25 flows. The inventory retains each flow’s authority limits and open criteria.
+
 ## Inventoried boundaries
 
 | Flows | Sources → recipients | Required integration |
