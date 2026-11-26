@@ -619,9 +619,11 @@ fn current_native_review_input(
 /// acknowledgement only. Budget/revision/generation overflows, unsupported
 /// operations and any failed preparation preserve the input Work. Caller owns
 /// settings/Work reservations, replay before invocation, final fence and commit.
-/// Managed repositories admit only acknowledgement, delegation and new tasks
-/// after original copy/commit observation; future-task instruction additions also
-/// preserve that repository observation. Other managed operations still refuse.
+/// Managed repositories observe the original copy/commit before applying
+/// decisions. In addition to acknowledgement, delegation, new tasks and
+/// future-task instructions, the reviewer-only retry decision can acknowledge
+/// a verified original review failure and update the corrective instruction.
+/// It does not grant source custody, reserve a review or start a process.
 /// Holder equality is a concurrency fence, not authenticated agent authority.
 pub(crate) fn decide(
     root: &Path,
@@ -644,7 +646,7 @@ pub(crate) fn decide(
         .as_deref()
         .ok_or(E::Refused("planning-not-enabled"))?;
     if p.repository.is_some() {
-        if r.operations.iter().flatten().any(|op|!matches!(op.kind.as_str(),"delegate"|"task"|"revise-instructions")) {
+        if r.operations.iter().flatten().any(|op|!matches!(op.kind.as_str(),"delegate"|"task"|"revise-instructions"|"review-retry")) {
             return Err(E::Refused("planning-decision-managed-operation-unported"));
         }
         #[cfg(target_os="linux")]

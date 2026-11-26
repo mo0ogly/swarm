@@ -476,6 +476,13 @@ producer attempt, controls, report and charged call. Replay verifies the event
 without mutation. A later call is a separate command subject to current quota,
 preflight and evidence. Archival grants no acceptance.
 
+A protocol refusal after a zero exit with the original reply retained remains
+ineligible for this archive. The managed decision dispatcher routes
+`review-retry` to the existing reviewer recovery check. That check requires the
+verified original, delivered supervisor input and available review capacity.
+The decision updates the corrective instruction and acknowledges the input.
+Managed native retry still requires its own integration and qualification.
+
 ## Run and recover through the normal CLI
 
 `task review WORK --input FILE --root ROOT --json` accepts the four preview fields.

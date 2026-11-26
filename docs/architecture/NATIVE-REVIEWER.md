@@ -505,6 +505,14 @@ l’exécution productrice, les contrôles, le rapport et le débit. Le rejeu v�
 l’événement sans muter. Le prochain appel reste une commande distincte, soumise
 au quota, au prévol et aux preuves courantes. L’archivage n’accepte aucune tâche.
 
+Un refus du protocole après une sortie zéro, avec le texte original conservé,
+reste exclu de cet archivage. Le répartiteur des décisions gérées transmet
+`review-retry` au contrôle existant de reprise du reviewer. Ce contrôle exige
+notamment l’original vérifié, une entrée remise au superviseur et une capacité
+de revue disponible. La décision met à jour l’instruction corrective et
+acquitte l’entrée. La reprise native sur le candidat géré nécessite toujours
+son propre raccordement et sa qualification.
+
 ## Exécuter et reprendre depuis le CLI normal
 
 `task review WORK --input FILE --root ROOT --json` prend les quatre champs des

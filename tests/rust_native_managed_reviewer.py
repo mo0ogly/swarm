@@ -30,7 +30,7 @@ def provider_program(config):
 
  Purpose: build the standalone `#!/usr/bin/python3` program the engine launches
  as the managed native reviewer. Inputs: `config` — the small dict of fixture
- options (`case` in pass/partial/publish-refusal/source/startup, `source` absolute path
+ options (`case` in pass/partial/protocol/publish-refusal/source/startup, `source` absolute path
  used only by the source variant, `marker_event` = the request event_id naming
  the I0 reviewer leaf). Output: bytes, with the config serialized JSON embedded
  quoting-safe (the json.dumps string literal is repr-escaped) so the provider
@@ -66,7 +66,11 @@ if config['case']=='source':
  fd=os.open(config['source'],os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o700)
  with os.fdopen(fd,'w') as f:f.write('Changed native reviewer candidate source\\n')
 reply=dict(catalog_sha256=protocol['catalog_sha256'],candidate_commit=context['candidate_commit'],tasks=entries)
-print(json.dumps(dict(type='item.completed',item=dict(type='agent_message',id='review',text=json.dumps(reply)))),flush=True)
+reply_text=json.dumps(reply)
+# Keep the provider transport valid and let the domain decoder reject the
+# original reply. The format fix already handles a correctly closed JSON fence.
+if config['case']=='protocol':reply_text='\\x60\\x60\\x60json\\n'+reply_text
+print(json.dumps(dict(type='item.completed',item=dict(type='agent_message',id='review',text=reply_text))),flush=True)
 print(json.dumps(dict(type='turn.completed',usage=dict(input_tokens=7,output_tokens=8))),flush=True)
 '''%(embedded,)
  return text.encode()
@@ -220,6 +224,22 @@ def run(binary,profile,out,case='pass',reuse=None,before_binary=None,pending_dep
   assert snapshot['protocol']['context_sha256']==protocol['context_sha256'] and (original['failed'] or original['original_reply'])
   fixture.publish(out/'retained-original.frame',frame)
   checks.append('framed-original-retains-full-cohort-protocol-frozen-policy-and-actual-wait')
+  if case=='protocol':
+   assert original['failed'] and original['exit_code']==0 and original['original_reply']
+   assert not original['output_complete'] and not original['raw_capture']['failed']
+   assert any('review_fragment_protocol' in cause['labels'] for cause in original['causes'])
+   assert task['status']=='submitted' and review['state']=='error'
+   ready=dict(request,event_id=request['event_id']+'-next',expected_revision=after['revision'])
+   refused=call('protocol-retry-unavailable',['task','review-inputs',work],ready,success=False)
+   assert 'review-recovery' in json.dumps(refused),refused
+   archive=call('protocol-is-not-process-failure',['task','review-archive-failure',review['id']],success=False)
+   assert 'review-archive-managed-process-failure-required' in json.dumps(archive),archive
+   assert shown('after-protocol-refusals')==after and finance(root,work)==rows
+   assert private.read_bytes()==frame
+   checks+=['terminal-protocol-refusal-retains-original-without-verdict','process-failure-archive-refuses-protocol-error']
+   fixture.publish(out/'result.json',dict(status='PASS',checks=checks,paid_provider=False,accepted=False))
+   print('MANAGED_REVIEW_TERMINAL_PROTOCOL_WITNESS_PASS',flush=True)
+   return
   if case=='startup':
    assert original['failed'] and original['exit_code']==101 and not original['original_reply']
    assert review['state']=='error'
@@ -343,7 +363,7 @@ def main():
  parser=argparse.ArgumentParser(description=__doc__)
  for name in ['binary','profile','output']:parser.add_argument('--'+name,type=Path,required=True)
  parser.add_argument('--extra-tracked',type=int,default=0)
- parser.add_argument('--case',choices=['pass','partial','publish-refusal','source','startup'],default='pass');parser.add_argument('--reuse-from',type=Path);parser.add_argument('--before-binary',type=Path);parser.add_argument('--recover-from',type=Path)
+ parser.add_argument('--case',choices=['pass','partial','protocol','publish-refusal','source','startup'],default='pass');parser.add_argument('--reuse-from',type=Path);parser.add_argument('--before-binary',type=Path);parser.add_argument('--recover-from',type=Path)
  a=parser.parse_args();out=a.output.resolve();fixture=inspection.native.fixture
  inputs=dict(binary=str(a.binary.resolve()),binary_sha256=fixture.digest(a.binary.read_bytes()),profile_sha256=fixture.digest(a.profile.read_bytes()),helpers=inspection.native.helper_inputs(Path(__file__)),global_watchdog=None)
  try:
