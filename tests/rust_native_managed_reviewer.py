@@ -446,6 +446,66 @@ def inspect_protocol_recovery(binary,profile,out,previous,before_binary):
  print('MANAGED_PROTOCOL_RETRY_INSPECTION_PASS',flush=True)
 
 
+def bind_protocol_supplement(binary,profile,out,previous,source_file):
+ """Attach one owned bundle and verify its effective read-only reviewer inputs.
+
+ Reuse the same failed managed fixture and retain its originals. The explicit
+ source file is operator-owned test input. Incorrect hashes and a second binding
+ must refuse. The only successful mutation adds the evidence revision.
+ """
+ out.mkdir(mode=0o700,parents=True,exist_ok=False)
+ fixture=inspection.native.fixture
+ qualification=json.loads(profile.read_bytes())
+ assert qualification['no_fixture_feature'] and qualification['sha256']==fixture.digest(binary.read_bytes())
+ previous_result=json.loads((previous/'result.json').read_bytes())
+ assert previous_result['status']=='PASS' and previous_result['case']=='managed-protocol-retry-inspection'
+ dispatch=Path(previous_result['original_from'])
+ setup=json.loads((dispatch/'inspection/setup.json').read_bytes())
+ root,work=Path(setup['root']),setup['work']
+ environment=dict(os.environ,CODEX_HOME=str(root/'codex-home'))
+ sources=json.loads(source_file.read_bytes())
+ def call(label,verb,request=None):
+  return invoke(binary,root,out,label,verb,request,environment)
+ code,wire=call('before',['work','show',work]);assert code==0,wire
+ before=wire['work'];assert before==json.loads((previous/'after.stdout').read_bytes())['work']
+ task=next(task for task in before['tasks'] if task['id']=='task');review=task['independent_review']
+ frame=root/'.swarm'/('native-review-'+fixture.digest(review['id'].encode())+'.receipt')
+ exact_frame=frame.read_bytes();assert fixture.digest(exact_frame)==previous_result['original_frame_sha256']
+ rows=finance(root,work)
+ request=dict(schema_version=1,expected_revision=before['revision'],event_id='bind-review-evidence-'+uuid.uuid4().hex,task_id=task['id'])
+ broken=json.loads(json.dumps(sources))
+ projection=next(source for source in broken if source.get('original'))
+ projection['original']['sha256']='0'*64
+ verb=['task','review-supplement',work]
+ code,error=call('wrong-original',verb,dict(request=request,sources=broken));assert code!=0 and 'review-supplement-original' in json.dumps(error),error
+ code,wire=call('after-refusal',['work','show',work]);assert code==0 and wire['work']==before
+ code,bound=call('bind',verb,dict(request=request,sources=sources));assert code==0,bound
+ current=bound['work'];assert current==dict(before,revision=before['revision']+1,updated=current['updated'])
+ code,error=call('duplicate',verb,dict(request=dict(request,expected_revision=current['revision']),sources=sources));assert code!=0 and 'review-supplement-already-bound' in json.dumps(error),error
+ live=dict(request,expected_revision=current['revision'],event_id='inspect-review-evidence-'+uuid.uuid4().hex)
+ code,inputs=call('effective-inputs',['task','review-inputs',work],live);assert code==0,inputs
+ prior=json.loads((previous/'current-inputs.stdout').read_bytes())
+ complete={source['name']:source for source in inputs['materials']}
+ assert all(complete[source['name']]==source for source in prior['materials'])
+ assert len(complete)==len(prior['materials'])+len(sources)
+ body=json.loads(inputs['prompt'].rsplit('Do not use tools.\n',1)[1])
+ context=inputs['managed_protocol']['context']
+ assert context['candidate_commit']==prior['managed_protocol']['context']['candidate_commit']
+ assert body['inspection_only'] and not body['native_invocation_supported']
+ for entry in sources:
+  name='supplement/'+entry['name']
+  assert complete[name]['sha256']==entry['sha256'] and complete[name]['content']==entry['content']
+  assert any(s['path']==name and s['sha256']==entry['sha256'] for s in context['sources'])
+  if entry.get('original'):
+   original=entry['original']
+   assert original['base64'] not in inputs['prompt']
+   assert dict(projection=name,projection_sha256=entry['sha256'],original=original['name'],original_sha256=original['sha256'],comparison_sha256=original['comparison_sha256']) in body['supplement_originals']
+ code,wire=call('after',['work','show',work]);assert code==0 and wire['work']==current
+ assert finance(root,work)==rows and frame.read_bytes()==exact_frame
+ fixture.publish(out/'result.json',dict(status='PASS',case='managed-protocol-review-supplement',old_revision=before['revision'],new_revision=current['revision'],candidate=context['candidate_commit'],sources={a['name']:a['sha256'] for a in sources},attached_body_sha256=bound['body_sha256'],original_frame_sha256=fixture.digest(exact_frame),paid_provider=False,accepted=False))
+ print('MANAGED_PROTOCOL_REVIEW_SUPPLEMENT_PASS',flush=True)
+
+
 def main():
  """Freeze actual normal-profile binary and the maintained helper import closure."""
  parser=argparse.ArgumentParser(description=__doc__)
@@ -453,10 +513,14 @@ def main():
  parser.add_argument('--extra-tracked',type=int,default=0)
  parser.add_argument('--case',choices=['pass','partial','protocol','protocol-dispatch','publish-refusal','source','startup'],default='pass');parser.add_argument('--reuse-from',type=Path);parser.add_argument('--before-binary',type=Path);parser.add_argument('--recover-from',type=Path)
  parser.add_argument('--inspect-retry-from',type=Path)
+ parser.add_argument('--bind-supplement-from',type=Path);parser.add_argument('--supplement-sources',type=Path)
  a=parser.parse_args();out=a.output.resolve();fixture=inspection.native.fixture
  inputs=dict(binary=str(a.binary.resolve()),binary_sha256=fixture.digest(a.binary.read_bytes()),profile_sha256=fixture.digest(a.profile.read_bytes()),helpers=inspection.native.helper_inputs(Path(__file__)),global_watchdog=None)
  try:
-  if a.inspect_retry_from:inspect_protocol_recovery(a.binary.resolve(),a.profile.resolve(),out,a.inspect_retry_from.resolve(),a.before_binary.resolve() if a.before_binary else None)
+  if a.bind_supplement_from:
+   if a.supplement_sources is None:parser.error('--bind-supplement-from requires --supplement-sources')
+   bind_protocol_supplement(a.binary.resolve(),a.profile.resolve(),out,a.bind_supplement_from.resolve(),a.supplement_sources.resolve())
+  elif a.inspect_retry_from:inspect_protocol_recovery(a.binary.resolve(),a.profile.resolve(),out,a.inspect_retry_from.resolve(),a.before_binary.resolve() if a.before_binary else None)
   elif a.recover_from:recover_original(a.binary.resolve(),a.profile.resolve(),out,a.recover_from.resolve())
   else:run(a.binary.resolve(),a.profile.resolve(),out,a.case,reuse=a.reuse_from.resolve() if a.reuse_from else None,before_binary=a.before_binary.resolve() if a.before_binary else None,extra_tracked=a.extra_tracked)
   assert fixture.digest(a.binary.read_bytes())==inputs['binary_sha256'] and all(fixture.digest(Path(f).read_bytes())==h for f,h in inputs['helpers'].items())

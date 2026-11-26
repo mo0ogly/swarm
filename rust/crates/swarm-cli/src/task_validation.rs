@@ -37,7 +37,7 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
     let action = a.pos[1].as_str();
     if !matches!(
         action,
-        "review-refresh" | "review-preview" | "review-inputs" | "review-check" | "baseline-preview" | "publication-preview" | "publish" | "retain-handoff"
+        "review-refresh" | "review-preview" | "review-inputs" | "review-supplement" | "review-check" | "baseline-preview" | "publication-preview" | "publish" | "retain-handoff"
             | "validation-preview"
             | "validation-candidate"
             | "validate"
@@ -89,6 +89,11 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
         if action == "review-inputs" {
             return json_bytes(&store.materialize_task_review(&a.pos[2], &raw).map_err(root_error)?)
                 .map_err(CliError::Output);
+        }
+        if action == "review-supplement" {
+            let value = store.bind_review_supplement(&a.pos[2], &raw).map_err(root_error)?;
+            known=Some((value.work.id.clone(),value.work.revision));
+            return json_bytes(&value).map_err(CliError::Output);
         }
         if action == "review-preview" {
             return json_bytes(

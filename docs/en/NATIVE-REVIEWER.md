@@ -488,6 +488,18 @@ context attributes the corrective instruction to its decision, separately
 from criterion evidence. Inspection consumes no call. Supplemental evidence
 binding and the subsequent invocation still require qualification.
 
+`task review-supplement WORK --input FILE --root ROOT --json` records a
+bundle for the verified refusal. Supply `request` with the four fields of
+`review-inputs` and `sources`. Each source has a `name`, UTF-8 `content` and
+`sha256`. A projected original can include `original` with `name`, `sha256`,
+`base64` and `comparison_sha256`. The last field references the operator's
+comparison evidence. The engine checks the original binary and text hashes.
+The Word transformation is verified separately. Recording adds an evidence
+revision. A second bundle, wrong digest, stale revision or exceeded limit
+refuses. `review-inputs` reads the recorded event and durable frame and adds
+the text to the `supplement/` catalogue. The original binary stays in the
+private frame. This inspection path starts no subsequent review.
+
 ## Run and recover through the normal CLI
 
 `task review WORK --input FILE --root ROOT --json` accepts the four preview fields.

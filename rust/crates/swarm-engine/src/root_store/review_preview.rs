@@ -7,7 +7,9 @@ pub use file_reader::TaskReviewFileReader;
 pub(super) mod inventory;
 pub use inventory::{ManagedReviewControlInput, ManagedReviewInventory, ManagedReviewPath};
 mod check;
+mod supplement;
 pub use check::TaskReviewCheck;
+pub use supplement::ReviewSupplementOutcome;
 pub use inputs::{TaskReviewInputs, ReviewInputSource};
 use super::{finished, task_validation, RootStore, RootStoreError as E};
 use serde::Serialize;
@@ -124,10 +126,9 @@ impl RootStore {
                 .map_err(|e| E::Launch(Box::new(e)))?;
             match candidate {
                 Some(candidate) => {
-                    let plan=candidate.candidate().control_plan.as_ref().ok_or(E::Refused("review-managed-plan-required"))?;
-                    let reports=plan.policies.iter().map(|policy|task_validation::submission(tx,&prepared.work,&policy.task_id)
-                        .map_err(|e|E::Launch(Box::new(e)))).collect::<Result<Vec<_>,E>>()?;
-                    inputs::assemble_managed_using(&self.root,prepared,candidate,&reports,invocation)
+                    let reports = managed_reports(tx, &prepared.work, candidate)?;
+                    let supplement = supplement::read(self, tx, &prepared, candidate)?;
+                    inputs::assemble_managed_using(&self.root,prepared,candidate,&reports,invocation,supplement.as_ref())
                 }
                 None => inputs::assemble(&self.root, prepared, &submitted),
             }
@@ -333,6 +334,14 @@ impl RootStore {
         Ok(PreparedReview { work: current, preview, workflow, controls, settings,
             admission_source_sha256: source.source_sha256, recovery })
     }
+}
+
+/// Read canonical reports for exactly the held candidate's control cohort.
+/// Borrow the caller's snapshot and preserve failures without partial reports.
+fn managed_reports(tx: &rusqlite::Transaction<'_>, work: &crate::Work, candidate: &task_validation::ReviewCandidate) -> Result<Vec<crate::TaskReportRequest>, E> {
+    let plan = candidate.candidate().control_plan.as_ref().ok_or(E::Refused("review-managed-plan-required"))?;
+    plan.policies.iter().map(|policy| task_validation::submission(tx, work, &policy.task_id)
+        .map_err(|error| E::Launch(Box::new(error)))).collect()
 }
 
 // The historical internal module name preserves existing replay filters. Normal

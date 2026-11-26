@@ -290,7 +290,7 @@ pub(super) fn assemble_managed(
     candidate:&crate::root_store::task_validation::ReviewCandidate,
     reports:&[crate::TaskReportRequest],
 )->Result<TaskReviewInputs,E>{
-    assemble_managed_using(root,prepared,candidate,reports,false)
+    assemble_managed_using(root,prepared,candidate,reports,false,None)
 }
 /// Engine-only invocation framing over the same verified source/citation producer.
 /// This fact is not a public policy/grant; owner/child/source/funding gates remain
@@ -298,7 +298,7 @@ pub(super) fn assemble_managed(
 pub(super) fn assemble_managed_using(
     root:&Path, mut prepared:PreparedReview,
     candidate:&crate::root_store::task_validation::ReviewCandidate,
-    reports:&[crate::TaskReportRequest], invocation:bool,
+    reports:&[crate::TaskReportRequest], invocation:bool, supplement:Option<&super::supplement::Supplement>,
 )->Result<TaskReviewInputs,E>{
     let reviewer=prepared.work.planning.as_deref().and_then(|p|p.reviewer.as_deref())
         .ok_or(E::Refused("reviewer_required"))?;
@@ -380,6 +380,18 @@ pub(super) fn assemble_managed_using(
             return Err(E::Refused("review-managed-recovery-original-materials-changed"));
         }
     }
+    if let Some(bundle) = supplement {
+        if invocation || candidate.inspection_retry().is_none() {
+            return Err(E::Refused("review-managed-inspection-only"));
+        }
+        let deliveries_count = inventory.len().checked_add(bundle.sources.len())
+            .ok_or(E::Refused("review-source-count-overflow"))?;
+        bounded(deliveries_count, deliveries, "review-delivery-files-exceeded")?;
+        for source in &bundle.sources {
+            bounded(source.content.len(), limits.review_delivery_bytes, "review-source-bytes-exceeded")?;
+            materials.add(format!("supplement/{}", source.name), "document", source.content.clone())?;
+        }
+    }
     if focused.is_none() {
         materials.add("candidate-cohort.json".into(),"engine_controls",serde_json::to_string(candidate.metadata())
             .map_err(|e|E::Launch(Box::new(crate::AgentLaunchError::caused("review-managed-context-encode",e))))?)?;
@@ -395,6 +407,9 @@ pub(super) fn assemble_managed_using(
     if let Some(recovery) = &prepared.recovery {
         body["review_recovery"] = serde_json::to_value(&recovery.directive)
             .map_err(|e| E::Launch(Box::new(crate::AgentLaunchError::caused("review-recovery-context-encode", e))))?;
+    }
+    if let Some(bundle) = supplement {
+        body["supplement_originals"] = serde_json::json!(super::supplement::original_provenance(bundle));
     }
     if let Some(scope) = focused {
         body["candidate_review_scope"] = serde_json::json!({
