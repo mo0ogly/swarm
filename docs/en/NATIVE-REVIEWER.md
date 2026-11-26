@@ -481,7 +481,12 @@ ineligible for this archive. The managed decision dispatcher routes
 `review-retry` to the existing reviewer recovery check. That check requires the
 verified original, delivered supervisor input and available review capacity.
 The decision updates the corrective instruction and acknowledges the input.
-Managed native retry still requires its own integration and qualification.
+`task review-inputs` can reopen the candidate for read-only inspection when
+the engine finds that decision and the verified receipt. It compares the
+reconstructed materials and controls with the refused review's inventory. The
+context attributes the corrective instruction to its decision, separately
+from criterion evidence. Inspection consumes no call. Supplemental evidence
+binding and the subsequent invocation still require qualification.
 
 ## Run and recover through the normal CLI
 

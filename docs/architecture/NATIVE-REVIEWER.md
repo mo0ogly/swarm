@@ -510,8 +510,13 @@ reste exclu de cet archivage. Le répartiteur des décisions gérées transmet
 `review-retry` au contrôle existant de reprise du reviewer. Ce contrôle exige
 notamment l’original vérifié, une entrée remise au superviseur et une capacité
 de revue disponible. La décision met à jour l’instruction corrective et
-acquitte l’entrée. La reprise native sur le candidat géré nécessite toujours
-son propre raccordement et sa qualification.
+acquitte l’entrée. `task review-inputs` peut rouvrir le candidat en lecture
+seule lorsque le moteur retrouve cette décision et le reçu vérifié. Il
+compare les pièces reconstituées et les contrôles à l’inventaire de la revue
+refusée. L’instruction corrective reste attribuée à sa décision dans la trame
+et n’est pas une pièce de critère. Le mode lecture seule ne consomme pas
+d’appel. Le rattachement de pièces supplémentaires et la nouvelle invocation
+restent à qualifier.
 
 ## Exécuter et reprendre depuis le CLI normal
 

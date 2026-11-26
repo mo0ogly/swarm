@@ -365,6 +365,21 @@ pub(super) fn assemble_managed_using(
             _=>return Err(E::Refused("review-candidate-source-mode-unported")),
         }
     }
+    if let Some(recovery) = &prepared.recovery {
+        if invocation || candidate.inspection_retry().is_none() {
+            return Err(E::Refused("review-managed-inspection-only"));
+        }
+        let mut artifacts = prepared.controls.artifacts.clone();
+        for source in &materials.sources {
+            if artifacts.get(&source.name).is_some_and(|hash| hash != &source.sha256) {
+                return Err(E::Refused("review-input-artifact-changed-since-controls"));
+            }
+            artifacts.insert(source.name.clone(), source.sha256.clone());
+        }
+        if recovery.previous.report_artifacts.as_ref() != Some(&artifacts) {
+            return Err(E::Refused("review-managed-recovery-original-materials-changed"));
+        }
+    }
     if focused.is_none() {
         materials.add("candidate-cohort.json".into(),"engine_controls",serde_json::to_string(candidate.metadata())
             .map_err(|e|E::Launch(Box::new(crate::AgentLaunchError::caused("review-managed-context-encode",e))))?)?;
@@ -377,6 +392,10 @@ pub(super) fn assemble_managed_using(
         "accepted_baseline_verdicts_verified":false,
         "candidate":candidate.metadata(),"tracked_sources":inventory,"tasks":tasks,
         "materials":materials.sources});
+    if let Some(recovery) = &prepared.recovery {
+        body["review_recovery"] = serde_json::to_value(&recovery.directive)
+            .map_err(|e| E::Launch(Box::new(crate::AgentLaunchError::caused("review-recovery-context-encode", e))))?;
+    }
     if let Some(scope) = focused {
         body["candidate_review_scope"] = serde_json::json!({
             "tracked_count": scope.tracked_count,

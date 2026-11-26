@@ -6,7 +6,7 @@ use rusqlite::Transaction;
 /// Attributed instructions included in the real reviewer prompt. Hashes identify
 /// canonical bytes, not semantic actor identity, quality or permission to exec.
 /// Failure category/owner come only from the same checked private original.
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, PartialEq, serde::Serialize)]
 pub(super) struct Directive {
     pub decision: String,
     pub decision_request_sha256: String,
@@ -45,6 +45,21 @@ impl RootStore {
     /// Reads create no claim, debit, file, signal or acceptance; IO/codec causes
     /// remain failures. Caller independently enforces fresh funding/host/source.
     pub(super) fn review_recovery(&self, tx: &Transaction<'_>, work: &Work, task_id: &str, claimed: Option<&IndependentReview>, settings: &EngineSettingsDocument) -> Result<Option<Recovery>, E> {
+        self.observe_review_recovery(tx, work, task_id, claimed, settings, false)
+    }
+
+    /// Observe a failed managed review for read-only candidate inspection.
+    /// The retained control receipt, retry decision and same producer are
+    /// rechecked here. Managed artifact names are compared with the actual held
+    /// candidate and reconstructed review inputs by the caller.
+    pub(super) fn managed_review_recovery(&self, tx: &Transaction<'_>, work: &Work, task_id: &str, settings: &EngineSettingsDocument) -> Result<Option<Recovery>, E> {
+        self.observe_review_recovery(tx, work, task_id, None, settings, true)
+    }
+
+    /// Reobserve original custody inside the caller's snapshot. Ordinary
+    /// aliases are Root paths. A managed original's material aliases are instead
+    /// verified through the held candidate; neither path grants a new call.
+    fn observe_review_recovery(&self, tx: &Transaction<'_>, work: &Work, task_id: &str, claimed: Option<&IndependentReview>, settings: &EngineSettingsDocument, managed_inspection: bool) -> Result<Option<Recovery>, E> {
         if tx.is_autocommit() { return Err(E::Refused("review-recovery-transaction-required")); }
         let stored = crate::read_recorded_work(tx, &work.id).map_err(E::Work)?;
         if &stored != work { return Err(E::Refused("review-recovery-source-changed")); }
@@ -71,7 +86,7 @@ impl RootStore {
             return Ok(None);
         }
         let planning = work.planning.as_deref().ok_or(E::Refused("review-recovery-planning-required"))?;
-        if planning.repository.is_some() || task.plan_role != "worker" || task.status != "submitted" || task.launch_held || task.planning_retry
+        if planning.repository.is_some() != managed_inspection || task.plan_role != "worker" || task.status != "submitted" || task.launch_held || task.planning_retry
             || task.attempts.iter().flatten().last().is_none_or(|a| a.id != previous.attempt || a.status != "completed") {
             return Err(E::Refused("review-recovery-attempt-changed"));
         }
@@ -89,7 +104,8 @@ impl RootStore {
         let limits = settings.values.context_policy_limits().map_err(E::Settings)?;
         crate::check_project_context_freshness(&self.root, previous.workflow.as_deref().and_then(|w| w.project.as_deref()), "reviewer", &limits)
             .map_err(|e| caused("review-recovery-project-changed", e))?;
-        for (name, expected) in previous.report_artifacts.iter().flatten().chain(std::iter::once((&previous.report, &previous.sha256))) {
+        let artifacts = previous.report_artifacts.iter().flatten().filter(|_| !managed_inspection);
+        for (name, expected) in artifacts.chain(std::iter::once((&previous.report, &previous.sha256))) {
             let (_, actual) = crate::gate_evaluation::artifact_hash(&self.root, name).map_err(|e| caused("review-recovery-artifact-read", e))?;
             if &actual != expected { return Err(E::Refused("review-recovery-artifact-changed")); }
         }
