@@ -7,6 +7,10 @@
     },
     "items": [
       {
+        "fr": "Une tentative native en échec peut reprendre dans une mission gérée avec un plafond explicite, une décision sous bail et une nouvelle copie de travail attribuée.",
+        "en": "A failed native attempt can be retried in a managed mission with an explicit attempt ceiling, a leased decision and a new attributed working copy."
+      },
+      {
         "fr": "Les refus HTTP avant admission dans le moteur Rust sont journalisés avec leur statut et leur cause stable.",
         "en": "HTTP refusals before admission to the Rust engine are logged with their status and stable cause."
       },
