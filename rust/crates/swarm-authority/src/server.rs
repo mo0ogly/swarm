@@ -174,6 +174,14 @@ const ICON: &[u8] = include_bytes!("../../../../web/favicon.svg");
 fn page(english: bool, title: &str, body: &str, here: &str, next: &str) -> String {
     let lang = if english { "en" } else { "fr" };
     let next_q: String = form_urlencoded::byte_serialize(next.as_bytes()).collect();
+    let langs = if english { "Language" } else { "Langue" };
+    let footer = format!("<nav class=\"links\" aria-label=\"{langs}\"><a href=\"{here}?lang=fr&amp;next={next_q}\" lang=\"fr\">Français</a><a href=\"{here}?lang=en&amp;next={next_q}\" lang=\"en\">English</a></nav>");
+    page_shell(lang, title, body, &footer)
+}
+
+/// Render trusted, locally built markup in the shared Authority page shell.
+/// The title is escaped and the caller owns any interpolation into the markup.
+fn page_shell(lang: &str, title: &str, body: &str, footer: &str) -> String {
     format!(
         "<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><link rel=\"icon\" href=\"/login/icon.svg\" type=\"image/svg+xml\"><title>{title}</title>\
 <style>:root{{color-scheme:light dark;--bg:#f7f5ef;--fg:#16233a;--muted:#4b5566;--line:#8a93a3;--accent:#0b2b4c}}@media(prefers-color-scheme:dark){{:root{{--bg:#0b1a2a;--fg:#e8edf4;--muted:#b7c2d0;--line:#4b5b70;--accent:#9cc7e8}}}}\
@@ -184,10 +192,26 @@ button{{margin-top:18px;width:100%;min-height:44px;padding:11px;border:0;border-
 a{{color:var(--accent)}}.links{{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:18px}}.links a{{display:inline-block;min-height:44px;line-height:44px}}\
 :focus-visible{{outline:3px solid #e0a800;outline-offset:2px}}[role=alert]{{color:#c0392b}}[role=status]{{color:var(--fg)}}</style></head>\
 <body><main><header><img src=\"/login/logo.png\" alt=\"Swarm\" width=\"96\" height=\"96\"><h1>{title}</h1></header>{body}\
-<nav class=\"links\" aria-label=\"{langs}\"><a href=\"{here}?lang=fr&amp;next={next_q}\" lang=\"fr\">Français</a><a href=\"{here}?lang=en&amp;next={next_q}\" lang=\"en\">English</a></nav></main></body></html>",
+{footer}</main></body></html>",
         title = escape(title),
-        langs = if english { "Language" } else { "Langue" },
     )
+}
+
+/// Preserve the existing 502 and safe code for machine clients. For an
+/// authenticated cockpit navigation, show a recovery page from the relay
+/// itself. The relative link reloads that URL without reflecting its query.
+fn engine_failure(cockpit_language: Option<bool>, code: &'static str) -> Response<Body> {
+    let Some(english) = cockpit_language else {
+        return full(StatusCode::BAD_GATEWAY, "text/plain; charset=utf-8", code);
+    };
+    let (lang, title, explanation, retry) = if english {
+        ("en", "Swarm engine unavailable", "The cockpit cannot load its data. Once the engine is available again, reload this page.", "Reload the cockpit")
+    } else {
+        ("fr", "Moteur Swarm indisponible", "Le cockpit ne peut pas charger ses données. Dès que le moteur est de nouveau disponible, rechargez cette page.", "Recharger le cockpit")
+    };
+    let code = escape(code);
+    let body = format!("<p>{explanation}</p><p>HTTP 502 · <code>{code}</code></p><nav class=\"links\"><a href=\"\">{retry}</a></nav>");
+    full(StatusCode::BAD_GATEWAY, "text/html; charset=utf-8", page_shell(lang, title, &body, ""))
 }
 
 fn login_page(english: bool, next: &str, message: &str) -> String {
@@ -423,7 +447,7 @@ pub async fn handle(front: Arc<Front>, req: Request<Incoming>) -> Result<Respons
             }
         }
         _ if policy::under(req.uri().path(), policy::AUTHORITY_PREFIX) => administration(front, req).await,
-        _ => relay(front, req).await,
+        _ => relay(front, req, english).await,
     }
 }
 
@@ -533,7 +557,9 @@ fn relay_diagnostic(front: &Front, operation: Option<&str>, level: &str,
 
 /// Resolve the session, sign an assertion for this exact request and relay
 /// it to the engine; stream the engine response back unchanged.
-async fn relay(front: Arc<Front>, req: Request<Incoming>) -> Result<Response<Body>, hyper::Error> {
+/// Relay one authorized request. The caller passes the language already
+/// selected from the query for the local cockpit recovery page.
+async fn relay(front: Arc<Front>, req: Request<Incoming>, english: bool) -> Result<Response<Body>, hyper::Error> {
     let path = req.uri().path_and_query().map(|p| p.as_str().to_owned()).unwrap_or_else(|| "/".into());
     let diagnostic = diagnostic_operation(req.uri().path());
     let (credential, view) = match authenticate(&front, &req, &path).await {
@@ -561,6 +587,10 @@ async fn relay(front: Arc<Front>, req: Request<Incoming>) -> Result<Response<Bod
     // effort; API reads are not, to keep the audit at human scale.
     let consultation = req.method() == Method::GET
         && req.headers().get(header::ACCEPT).and_then(|v| v.to_str().ok()).is_some_and(|a| a.contains("text/html"));
+    let cockpit_language = (consultation
+        && matches!(credential, Credential::Session(_))
+        && matches!(req.uri().path(), "/" | "/index.html"))
+        .then_some(english);
     if let Credential::Key { scope, .. } = &credential {
         if action > *scope {
             relay_diagnostic(&front, diagnostic, "warn", "access-policy",
@@ -633,22 +663,24 @@ async fn relay(front: Arc<Front>, req: Request<Incoming>) -> Result<Response<Bod
             note(&front, &meta, "consultation", &view_subject, &via, "GET", &consulted, Some(status));
         }
     };
+    let engine_transport_failure = |code| {
+        let operation = if cockpit_language.is_some() { Some("cockpit") } else { diagnostic };
+        relay_diagnostic(&front, operation, "critical", "engine-transport",
+            Some(StatusCode::BAD_GATEWAY), Some(code));
+        engine_failure(cockpit_language, code)
+    };
     let stream = match tokio::net::TcpStream::connect(front.engine).await {
         Ok(s) => s,
         Err(_) => {
             note_consultation(502);
-            relay_diagnostic(&front, diagnostic, "critical", "engine-transport",
-                Some(StatusCode::BAD_GATEWAY), Some("authority-engine-unavailable"));
-            return Ok(full(StatusCode::BAD_GATEWAY, "text/plain; charset=utf-8", "authority-engine-unavailable"));
+            return Ok(engine_transport_failure("authority-engine-unavailable"));
         }
     };
     let (mut sender, conn) = match hyper::client::conn::http1::handshake(hyper_util::rt::TokioIo::new(stream)).await {
         Ok(v) => v,
         Err(_) => {
             note_consultation(502);
-            relay_diagnostic(&front, diagnostic, "critical", "engine-transport",
-                Some(StatusCode::BAD_GATEWAY), Some("authority-engine-handshake"));
-            return Ok(full(StatusCode::BAD_GATEWAY, "text/plain; charset=utf-8", "authority-engine-handshake"));
+            return Ok(engine_transport_failure("authority-engine-handshake"));
         }
     };
     tokio::spawn(conn);
@@ -663,9 +695,7 @@ async fn relay(front: Arc<Front>, req: Request<Incoming>) -> Result<Response<Bod
             response.map(|body| body.boxed())
         }
         Err(_) => {
-            relay_diagnostic(&front, diagnostic, "critical", "engine-transport",
-                Some(StatusCode::BAD_GATEWAY), Some("authority-engine-unavailable"));
-            full(StatusCode::BAD_GATEWAY, "text/plain; charset=utf-8", "authority-engine-unavailable")
+            engine_transport_failure("authority-engine-unavailable")
         }
     };
     if let Some((subject, method, p, a)) = &audited {

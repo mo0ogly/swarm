@@ -143,6 +143,12 @@ The first journal submission failure for these refusals appears under
 `refusal_application_log` in the normal shutdown summary. HTTP connection
 errors before header admission remain in the server summary.
 
+When the engine is unreachable, the relay serves a recovery page for an
+authenticated cockpit navigation. The page keeps HTTP status 502 and the
+diagnostic code. The application logs record the outage under the cockpit request family. Reloading returns to the same view. API callers retain
+the plain-text response. If the relay log cannot be written, stderr reports
+the IO error kind and optional errno.
+
 ## Application logs for the relay
 
 Open the dedicated console in **Administration → Accounts and access →

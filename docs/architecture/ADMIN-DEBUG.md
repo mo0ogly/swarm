@@ -150,6 +150,13 @@ Le journal applicatif du relais et les journaux de mission restent distincts.
 
 Un refus avant admission HTTP est publié sous SWARM_OPERATION=http-admission avec le statut envoyé et la cause stable. Le premier échec de journalisation de ces refus figure sous refusal_application_log dans le résumé de sortie normale. Les erreurs de connexion HTTP avant réception des en-têtes restent dans le résumé du serveur.
 
+Quand le moteur ne répond pas, le relais affiche une page de reprise pour
+une navigation authentifiée dans le cockpit. Elle garde le statut HTTP 502
+et le code de diagnostic. La panne apparaît dans les logs applicatifs sous
+la famille de requêtes cockpit. Recharger revient à la même vue. Les appels API
+gardent leur réponse texte. En cas de panne d’écriture du journal du relais,
+stderr indique la catégorie IO et le numéro errno éventuel.
+
 ## Logs applicatifs du relais
 
 Dans **Administration → Comptes et accès → Logs applicatifs**, ouvrez la

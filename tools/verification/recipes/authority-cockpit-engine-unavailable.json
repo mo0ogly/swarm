@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "id": "authority-cockpit-engine-unavailable",
+  "inputs": [
+    "rust/Cargo.lock",
+    "rust/crates/swarm-authority/Cargo.toml",
+    "rust/crates/swarm-authority/src/**/*.rs",
+    "rust/crates/swarm-authority/tests/admin_api.rs",
+    "web/swarm-logo.png",
+    "web/favicon.svg",
+    "docs/architecture/ADMIN-DEBUG.md",
+    "docs/en/ADMIN-DEBUG.md"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "authenticated-cockpit-engine-unavailable",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--locked",
+        "-p",
+        "swarm-authority",
+        "--test",
+        "admin_api",
+        "cockpit_outage_preserves_view_and_reports_safe_diagnostics",
+        "--",
+        "--exact"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test cockpit_outage_preserves_view_and_reports_safe_diagnostics ... ok",
+        "test result: ok. 1 passed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

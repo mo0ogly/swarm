@@ -56,9 +56,16 @@ impl Reply {
 
 impl Client {
     fn send(&self, method: &str, path: &str, cookie: Option<&str>, body: Option<Value>, origin: bool) -> Reply {
+        self.send_accept(method, path, cookie, body, origin, None)
+    }
+    /// Supply an explicit Accept header without altering default API fixtures.
+    fn send_accept(&self, method: &str, path: &str, cookie: Option<&str>, body: Option<Value>, origin: bool, accept: Option<&str>) -> Reply {
         let mut s = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
         let body = body.map(|b| b.to_string()).unwrap_or_default();
         let mut req = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n", self.port, body.len());
+        if let Some(accept) = accept {
+            req.push_str(&format!("Accept: {accept}\r\n"));
+        }
         if origin {
             req.push_str(&format!("Origin: http://127.0.0.1:{}\r\n", self.port));
         }
@@ -106,9 +113,8 @@ fn error(r: &Reply) -> String {
     r.json()["error"].as_str().unwrap_or("").to_owned()
 }
 
-#[test]
-fn administration_api_manages_accounts_sessions_policy_and_config() {
-    let bin = env!("CARGO_BIN_EXE_swarm-authority");
+/// Start the real daemon with a private root, one account and an absent engine.
+fn authority_fixture(bin: &str) -> (PathBuf, String, String, Client, Kill) {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let protected = std::env::var_os("SWARM_PROTECTED_FIXTURE_AREA")
         .map(PathBuf::from)
@@ -141,8 +147,16 @@ fn administration_api_manages_accounts_sessions_policy_and_config() {
     let mut first = String::new();
     BufReader::new(daemon.stderr.take().unwrap()).read_line(&mut first).unwrap();
     assert!(first.contains("listening"), "{first}");
-    let _daemon = Kill(daemon);
-    let c = Client { port };
+    (p, decl, pin, Client { port }, Kill(daemon))
+}
+
+#[test]
+fn administration_api_manages_accounts_sessions_policy_and_config() {
+    let bin = env!("CARGO_BIN_EXE_swarm-authority");
+    let (p, decl, pin, c, _daemon) = authority_fixture(bin);
+    let port = c.port;
+    let conf = p.join("configuration");
+    let base = ["--declaration", decl.as_str(), "--pin", pin.as_str()];
 
     // No session: 401 on the administration API too.
     assert_eq!(c.send("GET", "/api/v1/authority/me", None, None, false).status, 401);
@@ -528,4 +542,43 @@ fn administration_api_manages_accounts_sessions_policy_and_config() {
     fs::write(&log, text).unwrap();
     assert_eq!(c.get("/api/v1/authority/audit", &fresh).json()["chain_valid"], false);
     let _ = fs::remove_dir_all(&p);
+}
+
+/// Observe the document and API responses with a real form session. Assert
+/// fixed diagnostic fields and that private query values stay unrecorded.
+#[test]
+fn cockpit_outage_preserves_view_and_reports_safe_diagnostics() {
+    let (root, _, _, c, daemon) = authority_fixture(env!("CARGO_BIN_EXE_swarm-authority"));
+    let fresh = c.login("ana", "ana pass").cookie();
+    let path = "/?view=logs&work=swarm-secret-marker";
+    let html = Some("text/html,application/xhtml+xml");
+    let anonymous = c.send_accept("GET", path, None, None, false, html);
+    assert_eq!(anonymous.status, 303);
+    let page = c.send_accept("GET", path, Some(&fresh), None, false, html);
+    assert_eq!(page.status, 502);
+    assert!(page.headers.iter().any(|(k, v)| k == "content-type" && v.starts_with("text/html")));
+    assert!(page.headers.iter().any(|(k, v)| k == "cache-control" && v == "no-store"));
+    assert!(page.body.contains("Moteur Swarm indisponible"));
+    assert!(page.body.contains(r#"<a href="">Recharger le cockpit</a>"#));
+    assert!(page.body.contains("<code>authority-engine-unavailable</code>"));
+    assert!(!page.body.contains("swarm-secret-marker"));
+    let english = c.send_accept("GET", "/?lang=en", Some(&fresh), None, false, html);
+    assert_eq!(english.status, 502);
+    assert!(english.body.contains("Reload the cockpit"));
+    let api = c.send_accept("GET", "/api/v1/mission", Some(&fresh), None, false, html);
+    assert_eq!((api.status, api.body.as_str()), (502, "authority-engine-unavailable"));
+    let log = c.get("/api/v1/authority/log", &fresh).json();
+    let events: Vec<Value> = log["lines"].as_array().unwrap().iter()
+        .filter_map(|line| serde_json::from_str(line.as_str()?).ok())
+        .collect();
+    let cockpit: Vec<_> = events.iter().filter(|event| event["operation"] == "cockpit").collect();
+    assert_eq!(cockpit.len(), 2, "one entry per cockpit refusal");
+    assert!(cockpit.iter().all(|event| {
+        event["code"] == "authority-engine-unavailable" && event["phase"] == "engine-transport"
+            && event["status"] == 502 && event["level"] == "critical"
+    }));
+    assert!(!log.to_string().contains("swarm-secret-marker"));
+    assert!(!log.to_string().contains(&fresh));
+    drop(daemon);
+    fs::remove_dir_all(root).unwrap();
 }
