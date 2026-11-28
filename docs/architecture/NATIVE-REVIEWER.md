@@ -1086,6 +1086,12 @@ de contrôle inchangée peut être identifiée comme binaire si un octet NUL
 est observé dans la borne de lecture. Les limites et le refus des textes
 trop longs restent appliqués.
 
+Le message ciblé au réviseur réutilise le texte fourni dans
+le catalogue de citations et conserve les identifiants et digests canoniques.
+Les citations utilisent les tuples `[id, texte]` et les segments ordonnés
+`[référence, décalage, octets, échappement JSON facultatif]`. Les originaux
+complets et le protocole utilisé par le validateur conservent leur format.
+
 Après un échec de protocole géré attesté à exit zéro, `review-archive-failure`
 peut conserver la réponse en historique sans la transformer en avis. Un avis
 enregistré ou une réponse que le décodeur courant reconnaît comme favorable

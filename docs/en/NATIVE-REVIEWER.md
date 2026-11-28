@@ -1036,6 +1036,12 @@ path and digest. An unchanged control input may be identified as binary when
 a NUL byte is observed within the read allowance. Existing limits still refuse
 oversized text.
 
+The focused reviewer message reuses source text from the
+citation catalogue and keeps canonical identifiers and digests. Quotes use
+`[id, text]` and ordered spans use `[reference, offset, bytes, optional JSON
+escaping]`. Complete originals and the protocol consumed by the reply
+validator keep their canonical format.
+
 ## Check supplied cohort output
 
 `task review-check ID --root ROOT --input FILE --json` takes the four
