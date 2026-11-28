@@ -1038,9 +1038,12 @@ oversized text.
 
 The focused reviewer message reuses source text from the
 citation catalogue and keeps canonical identifiers and digests. Quotes use
-`[id, text]` and ordered spans use `[reference, offset, bytes, optional JSON
-escaping]`. Complete originals and the protocol consumed by the reply
-validator keep their canonical format.
+`[id, text]`. An ordered span uses reference `n` for literal text and
+`-n-1` for escaped JSON-string content. Offsets and sizes follow from the
+reconstructed bytes. A control alias identifies its complete original by
+digest. The prompt schema shares reply forms only when their constraints
+agree. Complete originals and the protocol consumed by the reply validator
+keep their canonical format.
 
 ## Check supplied cohort output
 
