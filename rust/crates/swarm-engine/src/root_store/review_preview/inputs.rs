@@ -299,15 +299,19 @@ pub(super) fn assemble_managed(
     candidate:&crate::root_store::task_validation::ReviewCandidate,
     reports:&[crate::TaskReportRequest],
 )->Result<TaskReviewInputs,E>{
-    assemble_managed_using(root,prepared,candidate,reports,false,&mut Sizes::default())
+    assemble_managed_using(root, prepared, candidate, reports, false, &mut Sizes::default(),
+        |_, _| Err(E::Refused("review-evidence-publication-required")))
 }
 /// Engine-only invocation framing over the same verified source/citation producer.
 /// This fact is not a public policy/grant; owner/child/source/funding gates remain
-/// mandatory. Historical baseline and task acceptance remain unestablished.
+/// mandatory. Historical supplements use only the publication returned by the
+/// canonical snapshot reader, called when an accepted non-target supplement is
+/// present. It does not replace current controls, verdicts or acceptance.
 pub(super) fn assemble_managed_using(
     root:&Path, mut prepared:PreparedReview,
     candidate:&crate::root_store::task_validation::ReviewCandidate,
     reports:&[crate::TaskReportRequest], invocation:bool, sizes:&mut Sizes,
+    mut published: impl FnMut(&PreparedReview, &crate::Task) -> Result<crate::managed_publication_record::Record,E>,
 )->Result<TaskReviewInputs,E>{
     let reviewer=prepared.work.planning.as_deref().and_then(|p|p.reviewer.as_deref())
         .ok_or(E::Refused("reviewer_required"))?;
@@ -335,8 +339,24 @@ pub(super) fn assemble_managed_using(
             materials.read(root, &path, "operator_evidence", &limits)?;
             let source = materials.sources.last_mut().ok_or(E::Refused("review-evidence-source-required"))?;
             let attempt = task.attempts.iter().flatten().last().ok_or(E::Refused("review-managed-attempt-required"))?;
+            let historical = if task.id != prepared.preview.task_id && task.status == "accepted" {
+                let record = published(&prepared, task)?;
+                let review = task.independent_review.as_deref()
+                    .ok_or(E::Refused("review-evidence-publication-required"))?;
+                if record.work_id != prepared.work.id || record.task_id != task.id
+                    || record.attempt != attempt.id || record.producer != report.agent_id
+                    || record.candidate_commit != review.candidate_commit
+                    || review.sha256 != report.report_sha256
+                {
+                    return Err(E::Refused("review-evidence-binding-changed"));
+                }
+                Some(record.candidate_commit)
+            } else {
+                None
+            };
             super::evidence::verify(&source.content, &prepared.work.id, &task.id, &attempt.id,
-                &checkpoint.commit, &report.report_sha256, task.criteria.as_deref().unwrap_or_default().len())?;
+                historical.as_deref().unwrap_or(&checkpoint.commit), &report.report_sha256,
+                task.criteria.as_deref().unwrap_or_default().len())?;
             source.quote_kind = "source".into();
         }
         tasks.push(serde_json::json!({"task_id":task.id,"selected":task.id==prepared.preview.task_id,

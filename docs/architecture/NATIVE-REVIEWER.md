@@ -1073,6 +1073,12 @@ segments du catalogue du prompt. Le protocole conservé et les entrées publique
 gardent les originaux exacts. `review-inputs` les restitue même lorsque le quota
 est exactement consommé. L’exécution reste soumise à son admission et à son quota.
 
+Dans une revue cumulative, le supplément d’une tâche déjà acceptée hors cible
+reste lié à sa publication native vérifiée, avec son commit, sa tentative et
+l’empreinte de son rapport d’origine. La tâche soumise reste liée au candidat
+courant. Une liaison historique incohérente refuse avant tout appel au réviseur.
+Les contrôles et l’avis de la cohorte restent requis sur le candidat courant.
+
 Après un échec de protocole géré attesté à exit zéro, `review-archive-failure`
 peut conserver la réponse en historique sans la transformer en avis. Un avis
 enregistré ou une réponse que le décodeur courant reconnaît comme favorable

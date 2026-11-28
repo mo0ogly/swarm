@@ -1024,6 +1024,12 @@ protocol and public inputs keep the exact originals. They can be inspected with 
 when the saved reviewer counter exactly equals its cap. Execution still needs
 an available call and authorized native admission.
 
+In a cumulative review, an accepted task outside the review target keeps its
+operator supplement bound to the verified native publication's commit,
+attempt and original report digest. The submitted task stays bound to the
+current candidate. A mismatched historical binding refuses before a reviewer
+call. Current candidate controls and a whole-cohort opinion remain required.
+
 ## Check supplied cohort output
 
 `task review-check ID --root ROOT --input FILE --json` takes the four
