@@ -1079,6 +1079,13 @@ l’empreinte de son rapport d’origine. La tâche soumise reste liée au candi
 courant. Une liaison historique incohérente refuse avant tout appel au réviseur.
 Les contrôles et l’avis de la cohorte restent requis sur le candidat courant.
 
+En mode ciblé, un rapport Git au chemin canonique et aux mode et empreinte
+attendus référence le rapport de soumission complet déjà présent dans le
+dossier. L’inventaire garde le chemin et l’empreinte vérifiés. Une pièce
+de contrôle inchangée peut être identifiée comme binaire si un octet NUL
+est observé dans la borne de lecture. Les limites et le refus des textes
+trop longs restent appliqués.
+
 Après un échec de protocole géré attesté à exit zéro, `review-archive-failure`
 peut conserver la réponse en historique sans la transformer en avis. Un avis
 enregistré ou une réponse que le décodeur courant reconnaît comme favorable

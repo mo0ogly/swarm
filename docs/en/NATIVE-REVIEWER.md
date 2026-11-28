@@ -1030,6 +1030,12 @@ attempt and original report digest. The submitted task stays bound to the
 current candidate. A mismatched historical binding refuses before a reviewer
 call. Current candidate controls and a whole-cohort opinion remain required.
 
+The focused inventory points to the complete submitted report when its
+canonical Git path, mode and digest agree. The inventory retains the verified
+path and digest. An unchanged control input may be identified as binary when
+a NUL byte is observed within the read allowance. Existing limits still refuse
+oversized text.
+
 ## Check supplied cohort output
 
 `task review-check ID --root ROOT --input FILE --json` takes the four

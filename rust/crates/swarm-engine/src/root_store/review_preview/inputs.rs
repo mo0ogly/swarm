@@ -116,11 +116,23 @@ impl Materials<'_> {
         kind: &str,
         limits: &crate::ContextPolicyLimits,
     ) -> Result<(), E> {
+        self.read_using(root, name, kind, limits, crate::read_review_delivery)
+    }
+    /// Apply the same saved per-file and aggregate allowance to the caller's
+    /// source reader. A read refusal leaves the original material set intact.
+    fn read_using(
+        &mut self,
+        root: &Path,
+        name: &str,
+        kind: &str,
+        limits: &crate::ContextPolicyLimits,
+        reader: fn(&Path, &str, &crate::ContextPolicyLimits) -> Result<String, crate::ProjectContextError>,
+    ) -> Result<(), E> {
         let mut limits = limits.clone();
         let remaining = self.max_bytes.map(|v| v.saturating_sub(self.bytes));
         limits.review_delivery_bytes = tighter(limits.review_delivery_bytes, remaining);
         self.sizes.effective_file_limit = limits.review_delivery_bytes;
-        let text = crate::read_review_delivery(root, name, &limits).map_err(E::Context)?;
+        let text = reader(root, name, &limits).map_err(E::Context)?;
         self.add(name.into(), kind, text)
     }
 }
@@ -306,7 +318,10 @@ pub(super) fn assemble_managed(
 /// This fact is not a public policy/grant; owner/child/source/funding gates remain
 /// mandatory. Historical supplements use only the publication returned by the
 /// canonical snapshot reader, called when an accepted non-target supplement is
-/// present. It does not replace current controls, verdicts or acceptance.
+/// present. Focused reports may point to the complete already-read submission
+/// when their canonical path, mode and digest agree. Candidate refresh still
+/// verifies these tracked paths in the held scope. Unchanged binary control
+/// inputs keep their existing digest-only representation. No review is accepted.
 pub(super) fn assemble_managed_using(
     root:&Path, mut prepared:PreparedReview,
     candidate:&crate::root_store::task_validation::ReviewCandidate,
@@ -327,6 +342,11 @@ pub(super) fn assemble_managed_using(
     let plan=checkpoint.control_plan.as_ref().ok_or(E::Refused("review-managed-plan-required"))?;
     if reports.len()!=plan.policies.len(){return Err(E::Refused("review-managed-reports-incomplete"));}
     let mut tasks=Vec::new();
+    let focused = candidate.focused_inventory();
+    let subdir = focused.map(|_| prepared.work.planning.as_deref().and_then(|p| p.repository.as_deref())
+        .map(|repo| repo.project_subdir.as_str())
+        .ok_or(E::Refused("review-managed-repository-required"))).transpose()?;
+    let mut focused_reports = std::collections::BTreeMap::new();
     for (policy,report) in plan.policies.iter().zip(reports){
         if report.id!=policy.task_id{return Err(E::Refused("review-managed-report-task-changed"));}
         let task=prepared.work.tasks.iter().flatten().find(|t|t.id==policy.task_id)
@@ -335,6 +355,11 @@ pub(super) fn assemble_managed_using(
         let source=materials.sources.last_mut().ok_or(E::Refused("review-report-required"))?;
         if source.sha256!=report.report_sha256{return Err(E::Refused("review-report-changed"));}
         source.name=format!("cohort/{}/{}",task.id,report.report_path);
+        if let Some(subdir) = subdir {
+            let relative = format!("docs/{}.md", task.id);
+            let path = if subdir.is_empty() { relative } else { format!("{subdir}/{relative}") };
+            focused_reports.insert(path, (source.name.clone(), source.sha256.clone()));
+        }
         if let Some(path) = super::evidence::path(root, &prepared.work.id, &task.id)? {
             materials.read(root, &path, "operator_evidence", &limits)?;
             let source = materials.sources.last_mut().ok_or(E::Refused("review-evidence-source-required"))?;
@@ -364,7 +389,6 @@ pub(super) fn assemble_managed_using(
             "contract_sha256":crate::task_review_contract(task).map_err(E::Encode)?,
             "report_path":report.report_path,"report_sha256":report.report_sha256}));
     }
-    let focused = candidate.focused_inventory();
     let entries: Vec<_> = match focused {
         Some(scope) => scope.focused_paths()?.into_iter().map(|(path, control_only)| {
             let (mode, sha256) = checkpoint.review_entry(path)
@@ -375,12 +399,27 @@ pub(super) fn assemble_managed_using(
             .map(|(path, mode, sha256)| (path, mode, sha256, false)).collect(),
     };
     bounded(entries.len(),deliveries,"review-delivery-files-exceeded")?;
-    let inventory:Vec<_>=entries.iter().map(|(name,mode,sha,_)|serde_json::json!({"path":name,"mode":mode,"sha256":sha})).collect();
+    let mut inventory = Vec::with_capacity(entries.len());
+    let mut reused_paths = 0usize;
     let mut binary_controls = Vec::new();
     for (name,mode,expected,control_only) in entries {
+        let mut item = serde_json::json!({"path":name,"mode":mode,"sha256":expected});
+        if let Some((source, digest)) = focused_reports.get(name) {
+            if mode != "100644" || expected != digest {
+                return Err(E::Refused("review-candidate-report-binding-changed"));
+            }
+            item["content_source"] = serde_json::json!(source);
+            reused_paths = reused_paths.checked_add(1)
+                .ok_or(E::Refused("review-source-count-overflow"))?;
+            inventory.push(item);
+            continue;
+        }
+        inventory.push(item);
         match mode {
             "100644"|"100755"=>{
-                match materials.read(&candidate.repository(),name,"document",&limits) {
+                let reader = if control_only { crate::project_context::read_unchanged_review_control }
+                    else { crate::read_review_delivery };
+                match materials.read_using(&candidate.repository(),name,"document",&limits,reader) {
                     Err(E::Context(error)) if control_only && error.cleanup_cause().is_none()
                         && matches!(error.reason(), "source-utf8-required" | "source-text-required") => {
                         binary_controls.push(name);
@@ -402,6 +441,12 @@ pub(super) fn assemble_managed_using(
             }
             _=>return Err(E::Refused("review-candidate-source-mode-unported")),
         }
+    }
+    if reused_paths != 0 {
+        let files = materials.sources.len().checked_add(reused_paths)
+            .ok_or(E::Refused("review-source-count-overflow"))?;
+        materials.sizes.source_count = Some(files);
+        bounded(files, max_files, "review-context-files-exceeded")?;
     }
     if focused.is_none() {
         materials.add("candidate-cohort.json".into(),"engine_controls",serde_json::to_string(candidate.metadata())
