@@ -470,13 +470,20 @@ effective sources identical in05 (08), without fixture features or installation.
 `swarm task review-archive-failure REVIEW_ID --root ROOT --json` archives the
 current error of a submitted task when the original proves a waited process
 after grant. It accepts a nonzero exit without a reply or a known protocol
-failure at exit zero with a retained reply. An already recorded opinion, a
-retained reply currently decoded as favorable, a private admission refusal,
-unknown wait status or failed capture refuses. The
-archive event binds the original to the same Work and retains the receipt,
+failure at exit zero with a retained reply. The private gate can qualify only
+when its exact diagnostic and reaped helper receipt establish that the original
+preflight expired before provider execution, with successful capture and empty
+stdout. Other private admission refusals, an existing opinion, a retained reply
+currently decoded as favorable, uncertain wait status or failed capture refuse.
+Archival preserves the original freshness deadline and the configured policy.
+The archive event binds the original to the same Work and retains the receipt,
 producer attempt, controls, report and charged call. Replay verifies the event
 without mutation. A later call is a separate command subject to current quota,
 preflight and evidence. Archival grants no acceptance.
+
+In local development builds, the engine uses Cargo optimization level 2 to
+reduce revalidation cost while keeping development assertions and overflow
+checks. Effective freshness still comes from the saved policy.
 
 ## Run and recover through the normal CLI
 

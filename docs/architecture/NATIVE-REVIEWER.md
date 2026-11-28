@@ -497,13 +497,24 @@ et sans installation.
 ## Archiver un échec du reviewer sur candidat géré
 
 `swarm task review-archive-failure REVIEW_ID --root ROOT --json` archive l’erreur
-courante d’une tâche soumise si le reçu prouve une fin de processus après octroi,
-un code de sortie non nul et l’absence de réponse complète. Un avis existant, un
-refus d’admission, un arrêt sans preuve de fin ou une capture en erreur refuse.
+courante d’une tâche soumise si le reçu prouve une fin de processus après octroi.
+Sont admissibles une sortie non nulle sans réponse ou un échec de protocole connu
+à la sortie zéro avec réponse conservée. Pour la garde privée, seul le
+diagnostic exact d’expiration du prévol original avant exécution du fournisseur
+est admissible, avec preuve de fin du processus, capture réussie et sortie
+standard vide. Les autres refus d’admission, un avis existant, une réponse
+conservée décodée favorablement, une fin incertaine ou une capture en erreur
+entraînent un refus. L’archivage préserve l’échéance originale et la politique
+configurée.
 L’événement d’archive lie l’original au même travail et conserve le reçu,
 l’exécution productrice, les contrôles, le rapport et le débit. Le rejeu vérifie
 l’événement sans muter. Le prochain appel reste une commande distincte, soumise
 au quota, au prévol et aux preuves courantes. L’archivage n’accepte aucune tâche.
+
+En compilation locale de développement, Cargo optimise le moteur au niveau 2
+pour réduire le coût de revalidation. Les assertions de développement et les
+contrôles de dépassement restent actifs. La politique enregistrée fixe toujours
+la durée de validité effective.
 
 ## Exécuter et reprendre depuis le CLI normal
 
