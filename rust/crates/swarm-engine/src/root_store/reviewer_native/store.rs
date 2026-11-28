@@ -434,7 +434,7 @@ pub(super) mod tests {
     use super::*;
     /// Supplied scalar data only. These PID/hash values are not OS observations,
     /// actor authentication, an execution grant or a positive review receipt.
-    pub(in crate::root_store::reviewer_native) fn fixture() -> (Connection, Job) {
+    pub(in crate::root_store::review_preview::reviewer_candidate) fn fixture() -> (Connection, Job) {
         let db = Connection::open_in_memory().unwrap();
         db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE works(id TEXT PRIMARY KEY); INSERT INTO works(id) VALUES('work');").unwrap();
         let hash = "a".repeat(64);
