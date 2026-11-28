@@ -516,6 +516,11 @@ pour réduire le coût de revalidation. Les assertions de développement et les
 contrôles de dépassement restent actifs. La politique enregistrée fixe toujours
 la durée de validité effective.
 
+Pour un appel natif géré, la consigne de produire un unique objet JSON suit le
+document de preuves. L’invite complète, consigne comprise, reste soumise au
+plafond d’octets enregistré et au rattachement par empreinte. La réception
+refuse toujours la prose qui entoure un objet ou un bloc JSON.
+
 ## Exécuter et reprendre depuis le CLI normal
 
 `task review WORK --input FILE --root ROOT --json` prend les quatre champs des

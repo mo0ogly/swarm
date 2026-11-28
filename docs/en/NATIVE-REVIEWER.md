@@ -485,6 +485,11 @@ In local development builds, the engine uses Cargo optimization level 2 to
 reduce revalidation cost while keeping development assertions and overflow
 checks. Effective freshness still comes from the saved policy.
 
+For a managed native invocation, the prompt repeats the single-JSON-object
+instruction after the evidence document. The complete prompt, including this
+instruction, remains subject to the saved byte limit and the original digest
+binding. The receiver continues to reject prose around a JSON object or fence.
+
 ## Run and recover through the normal CLI
 
 `task review WORK --input FILE --root ROOT --json` accepts the four preview fields.
