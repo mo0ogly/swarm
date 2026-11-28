@@ -7,6 +7,10 @@
     },
     "items": [
       {
+        "fr": "Le journal d’accès partage ses filtres entre vues et exports, affiche les groupes observés et le pair réseau, et relie les requêtes relayées aux diagnostics Rust par un identifiant de suivi.",
+        "en": "Access audit views and exports share filters, show observed groups and the network peer, and link relayed requests to Rust diagnostics with a tracking ID."
+      },
+      {
         "fr": "Le cockpit explique l’indisponibilité du moteur, avec un lien de reprise et le code de diagnostic.",
         "en": "The cockpit explains engine outages with a reload link and the diagnostic code."
       },
