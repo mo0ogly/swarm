@@ -667,6 +667,39 @@ mod tests {
         (root, work, agent, settings)
     }
 
+    /// Exercise preparation diagnostics on the original published fixture copy.
+    /// The synthetic pre-admission state never creates an SQL Agent or grant.
+    #[test]
+    fn managed_preview_preserves_original_copy_attribution() {
+        let (root, mut work, agent, settings) = custody_fixture("app");
+        let task = &mut work.tasks.as_mut().unwrap()[0];
+        task.status = "todo".into();
+        task.attempts = None;
+        let managed = PathBuf::from(&work.planning.as_ref().unwrap().repository.as_ref().unwrap().storage);
+        let proof = managed.join("native-worker-agent.json");
+        let original = std::fs::read(&proof).unwrap();
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        let mut launch = crate::Launch {
+            schema_version: 1,
+            event_id: "agent".into(),
+            expected_revision: 1,
+            task_id: "task".into(),
+            provider: "fixture".into(),
+            ..Default::default()
+        };
+        let preview = |launch: &crate::Launch| {
+            let raw = crate::encode_model(launch).unwrap();
+            super::super::prepare_worker(&root, &work, launch, &raw, &settings, &db, None, true)
+        };
+
+        assert_eq!(preview(&launch).unwrap(), agent.workspace);
+        launch.event_id = "other-agent".into();
+        assert!(matches!(preview(&launch), Err(E::Refused("managed-worker-unattributed-copy"))));
+        assert_eq!(std::fs::read(&proof).unwrap(), original);
+        assert!(!managed.join("native-worker-other-agent.json").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     /// Real kernel flock contention on the managed lane must surface as the
     /// existing typed waiting reason without touching retained bytes, and a
     /// later repeat after the external holder releases must recover the same
