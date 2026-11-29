@@ -805,7 +805,11 @@ mod tests {
                 Err(E::Refused("managed-worker-custody-incomplete"))));
             Ok(())
         }).unwrap();
-        assert_eq!(super::super::retire_custody(&state, &tx, &work, &plan, &settings).unwrap(), plan);
+        // An unrelated update can advance Work while the moved archive is
+        // awaiting its receipt. Keep the exact durable plan and waiting turn.
+        let mut advanced = work.clone();
+        advanced.revision += 1;
+        assert_eq!(super::super::retire_custody(&state, &tx, &advanced, &plan, &settings).unwrap(), plan);
         assert!(receipts[0].is_file());
         assert_eq!(std::fs::read(&proof_path).unwrap(), original);
         assert_eq!(crate::workspace_turn::read(&tx).unwrap(), turns);

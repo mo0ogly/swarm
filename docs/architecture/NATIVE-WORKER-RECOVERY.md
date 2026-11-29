@@ -447,7 +447,10 @@ un seul tour FIFO en attente, sans Agent, sur l’espace exact de la même tâch
 une nouvelle vérification native sous transaction et verrou géré exclusif.
 Il journalise l’intention avant le déplacement sans remplacement, préserve le
 manifeste et les octets de la copie, puis scelle le reçu. Une erreur après
-déplacement laisse une reprise explicite avec le même plan. Une préparation
+déplacement laisse une reprise explicite avec le même plan. Après un
+déplacement visible, une nouvelle révision étrangère à la copie n'empêche pas
+de sceller le reçu si l'intention, l'archive et le tour FIFO concordent encore.
+Un déplacement initial exige toujours un plan actuel. Une préparation
 concurrente refuse pendant la conservation incomplète et l’intention historique
 ne peut préparer une autre copie. Le tour FIFO et la base SQL ne sont pas écrits.
 La conservation ne réserve ni ne lance une nouvelle tentative.

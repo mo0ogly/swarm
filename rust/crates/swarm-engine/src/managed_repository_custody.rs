@@ -275,6 +275,24 @@ pub(crate) fn check_retirement_fence(
     )
 }
 
+/// Match the historical bytes and the exact waiting turn retained by a
+/// successful move. Only a move already recorded with its exact durable intent
+/// can tolerate unrelated Work, settings or published-candidate changes while
+/// reconciling its receipt. Active and acquired references still refuse.
+fn same_archived_binding(
+    current: &ManagedWorkerCustodyObservation,
+    expected: &ManagedWorkerCustodyObservation,
+) -> bool {
+    current.work == expected.work
+        && current.task == expected.task
+        && current.original_event == expected.original_event
+        && current.manifest_sha256 == expected.manifest_sha256
+        && current.copy_identity == expected.copy_identity
+        && current.git_identity == expected.git_identity
+        && current.original_base == expected.original_base
+        && current.waiting_turn == expected.waiting_turn
+}
+
 /// Retire the exact inactive copy named by a fresh plan. The caller holds the
 /// opened Root under an IMMEDIATE SQLite transaction. This adds only private
 /// filesystem markers and relocates one directory without replacement. The
@@ -347,7 +365,12 @@ pub(crate) fn retire_custody(
                     true,
                     has_archive.then_some(&archive),
                 )?;
-                if &actual != expected {
+                let matches = if has_archive {
+                    same_archived_binding(&actual, expected)
+                } else {
+                    &actual == expected
+                };
+                if !matches {
                     return Err(E::Refused("managed-worker-custody-plan-stale"));
                 }
                 let bytes = crate::encode_model(expected)
@@ -389,7 +412,7 @@ pub(crate) fn retire_custody(
                     true,
                     Some(&archive),
                 )?;
-                if &archived != expected {
+                if archived != actual {
                     return Err(E::Refused("managed-worker-custody-archive-changed"));
                 }
                 if has_receipt {
@@ -397,7 +420,7 @@ pub(crate) fn retire_custody(
                 } else {
                     publish(&receipt)?;
                 }
-                Ok(actual)
+                Ok(expected.clone())
             },
         )
     })

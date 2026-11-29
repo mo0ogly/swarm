@@ -425,7 +425,10 @@ waiting FIFO turn for the exact workspace of the same task.
 and rechecks it under the native writer transaction and exclusive managed
 lane. It journals intent before moving the copy without replacement, preserves
 the manifest and the copy bytes, and seals a receipt. An error after the move
-requires explicit reconciliation with the same plan. Preparation refuses while
+requires explicit reconciliation with the same plan. After a visible move,
+unrelated revision changes do not prevent sealing the receipt if the original
+intent, archive and waiting turn still match. A first move still requires a
+current plan. Preparation refuses while
 retirement is incomplete, and the retired intent cannot prepare another copy.
 The FIFO and SQLite rows are unwritten. Retirement neither reserves nor runs a
 new attempt.
