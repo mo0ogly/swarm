@@ -27,6 +27,10 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
         return custody_preview(a, out);
     }
     #[cfg(target_os = "linux")]
+    if a.pos.get(1).is_some_and(|v| v == "custody-submitted-preview") {
+        return submitted_custody_preview(a, out);
+    }
+    #[cfg(target_os = "linux")]
     if a.pos.get(1).is_some_and(|v| v == "history") {
         return super::agent_history::execute(a, out);
     }
@@ -441,6 +445,28 @@ fn custody_preview(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
         (Ok(_), Err(error)) => Err(root_error(error)),
         (Err(primary), Err(cleanup)) => Err(CliError::RootCleanup {
             primary: Box::new(primary),
+            cleanup: Box::new(cleanup),
+        }),
+    }
+}
+
+/// Read a submitted attempt's frozen custody observation from the opened Root.
+/// Emit bytes only after the read snapshot and Root have closed successfully.
+#[cfg(target_os = "linux")]
+fn submitted_custody_preview(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
+    if a.pos.len() != 5 || !a.input.is_empty() || !a.output.is_empty()
+        || a.server || !a.task.is_empty() || a.phase != "delivery"
+    {
+        return Err(CliError::Usage);
+    }
+    let root_error = |error| CliError::Root(Box::new(error));
+    let root = swarm_engine::RootStore::open(Path::new(&a.root), false).map_err(root_error)?;
+    let observation = root.observe_submitted_worker_custody(&a.pos[2], &a.pos[3], &a.pos[4]);
+    match (observation, root.close()) {
+        (Ok(value), Ok(())) => write_output(out, &json_bytes(&value).map_err(CliError::Output)?).map(|()| 0),
+        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(root_error(error)),
+        (Err(primary), Err(cleanup)) => Err(CliError::RootCleanup {
+            primary: Box::new(root_error(primary)),
             cleanup: Box::new(cleanup),
         }),
     }

@@ -8,9 +8,12 @@ installation or permission to retire the user's copy.
 import argparse
 import fcntl
 import hashlib
+import json
 import os
+import signal
 import stat
 import subprocess
+import traceback
 from pathlib import Path
 
 import rust_agent_model_route as fixture
@@ -117,7 +120,7 @@ def expect_refusal(action, code):
         raise AssertionError(f"expected {code}")
 
 
-def run(binary, profile, out):
+def run(binary, profile, out, *, native_preview=False):
     """Qualify a filesystem sequence against one newly submitted native fixture."""
     out.mkdir(mode=0o700, exist_ok=False)
     proof, f = worker.run(
@@ -143,6 +146,22 @@ def run(binary, profile, out):
     assert git(bare, "show", commit + ":" + DAT) == DAT_BYTES
     worker_head = git(copy, "rev-parse", "HEAD").decode().strip()
     assert worker_head != commit
+    preview_cmd = ["agent", "custody-submitted-preview", f.work, "task", "session"]
+    native = None
+    if native_preview:
+        native = f.ok(preview_cmd)
+        assert native["work"] == f.work and native["task"] == "task" and native["agent"] == "session"
+        assert native["result_commit"] == commit and native["report_sha256"] == fixture.digest(report_bytes)
+        assert native["revision"] == work["revision"] and len(native["completion_sha256"]) == 64
+        code, wire = f.call([*preview_cmd[:-1], "cancel-managed"])
+        assert code != 0 and "managed-submitted-custody-submission-mismatch" in json.dumps(wire)
+        # Hold the actual managed lane rather than the prototype's reader lock.
+        lane = next(path for path in (repo / "operation.lock", repo / ".engine-settings.lock") if path.is_file())
+        with lane.open("rb") as writer:
+            fcntl.flock(writer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            code, wire = f.call(preview_cmd)
+            assert code != 0 and "managed-operation-busy" in json.dumps(wire)
+        assert f.ok(preview_cmd) == native
 
     tracked = copy / "tracked.txt"
     tracked.chmod(0o640)
@@ -164,14 +183,18 @@ def run(binary, profile, out):
     intent, receipt = out / "intent.json", out / "receipt.json"
     lock_path = out / "fixture-reader.lock"
 
-    def retire(expected_revision, *, interrupt_after_move=False):
+    def retire(expected_revision, *, after_move=None):
         """Apply or resume the fixture move after rechecking its exact observations."""
         with lock_path.open("a+b") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as error:
                 raise Refused("fixture-reader-active") from error
-            if expected_revision != f.snapshot()[0]["revision"]:
+            observed = subprocess.check_output(
+                [str(binary), "work", "show", f.work, "--root", str(f.root), "--json"],
+                env=f.environment,
+            )
+            if expected_revision != json.loads(observed)["work"]["revision"]:
                 raise Refused("fixture-revision-stale")
             if git(bare, "rev-parse", ref).decode().strip() != commit:
                 raise Refused("fixture-result-reference-changed")
@@ -189,8 +212,8 @@ def run(binary, profile, out):
             if not moved.exists():
                 copy.rename(moved)
                 sync_directory(moved.parent)
-            if interrupt_after_move:
-                return
+            if after_move is not None:
+                after_move()
             assert inventory(moved) == entries and not copy.exists()
             if not receipt.exists():
                 fixture.publish(receipt, intent.read_bytes())
@@ -199,6 +222,9 @@ def run(binary, profile, out):
     expect_refusal(lambda: retire(work["revision"] - 1), "fixture-revision-stale")
     git(bare, "update-ref", ref, worker_head, commit)
     try:
+        if native_preview:
+            code, wire = f.call(preview_cmd)
+            assert code != 0 and "managed-result-ref-mismatch" in json.dumps(wire)
         expect_refusal(lambda: retire(work["revision"]), "fixture-result-reference-changed")
         assert copy.exists() and not moved.exists() and not intent.exists()
     finally:
@@ -214,7 +240,35 @@ def run(binary, profile, out):
     os.utime(tracked, ns=(tracked.stat().st_atime_ns, entries["tracked.txt"]["mtime_ns"]))
     assert inventory(copy) == entries
 
-    retire(work["revision"], interrupt_after_move=True)
+    # Kill only the owned fixture child once its durable move is observable.
+    # A failed child closes the pipe and emits its original error on stderr.
+    started, ready = os.pipe()
+    child = os.fork()
+    if child == 0:
+        os.close(started)
+        try:
+            def checkpoint():
+                """Expose the post-sync boundary, then wait for the parent's signal."""
+                os.write(ready, b"1")
+                signal.pause()
+                raise AssertionError("fixture child escaped the crash checkpoint")
+            retire(work["revision"], after_move=checkpoint)
+        except BaseException:
+            traceback.print_exc()
+        finally:
+            os.close(ready)
+            os._exit(1)
+    os.close(ready)
+    try:
+        observed_move = os.read(started, 1) == b"1"
+    finally:
+        os.close(started)
+        try:
+            os.kill(child, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        _, child_status = os.waitpid(child, 0)
+    assert observed_move and os.WIFSIGNALED(child_status) and os.WTERMSIG(child_status) == signal.SIGKILL
     assert intent.exists() and not receipt.exists() and not copy.exists()
     retire(work["revision"])
     retire(work["revision"])
@@ -224,6 +278,10 @@ def run(binary, profile, out):
     assert git(bare, "show", commit + ":docs/task.md") == report_bytes
     assert git(bare, "show", commit + ":" + DAT) == DAT_BYTES
     assert report.read_bytes() == report_bytes and f.snapshot() == snapshot
+    if native_preview:
+        assert f.ok(preview_cmd) == native
+        fixture.publish(out / "native-preview.json", native)
+        print("PASS submitted-custody-native-preview-stable-without-copy", flush=True)
     result = {
         "status": "PASS", "scope": "filesystem prototype on a native submitted fixture",
         "fixture_root": str(f.root), "plan": str(intent), "receipt": str(receipt),
@@ -231,11 +289,11 @@ def run(binary, profile, out):
         "report_sha256": plan["report_sha256"], "dat_sha256": plan["dat_sha256"],
         "assertions": [
             "stale revision", "changed frozen reference", "active cooperative reader", "modified original",
-            "verified bytes and metadata before move", "interruption after move and before receipt",
+            "verified bytes and metadata before move", "SIGKILL after move and before receipt",
             "same-intent resume and idempotence", "restoration at new inode",
             "frozen report and DAT available without active copy", "native Work and budget preserved",
         ],
-        "engine_retirement_operation": False, "live_root_used": False,
+        "engine_retirement_operation": False, "engine_preview": native_preview, "live_root_used": False,
     }
     fixture.publish(out / "result.json", result)
     print("PASS submitted-custody-fixture", flush=True)
@@ -245,5 +303,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("binary", "profile", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--native-preview", action="store_true")
     args = parser.parse_args()
-    run(args.binary.resolve(), args.profile.resolve(), args.output.resolve())
+    run(args.binary.resolve(), args.profile.resolve(), args.output.resolve(), native_preview=args.native_preview)

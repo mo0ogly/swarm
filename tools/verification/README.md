@@ -1648,10 +1648,14 @@ reçu de profil pour produire une tâche soumise dans un Root neuf. Le prototype
 de conservation archive cette copie de fixture, relit les octets, permissions,
 horodatages et attributs étendus, puis restaure à un autre emplacement. Il
 refuse une révision périmée, un lecteur coopératif et un original modifié. Il
-vérifie la reprise après déplacement avant publication du reçu, ainsi que le
-rapport et le DAT synthétique dans la référence figée. Le prototype est
-réservé aux fixtures et ne qualifie ni une opération moteur de retrait ni les
-lecteurs réels. Fournir `SWARM_STATUS_CONTRACT_BINARY`,
+vérifie la reprise après `SIGKILL` du seul processus de fixture, entre
+le déplacement synchronisé et la publication du reçu, ainsi que le
+rapport et le DAT synthétique dans la référence figée. La commande de lecture
+`agent custody-submitted-preview WORK TASK AGENT --root ROOT --json` vérifie
+la soumission exacte, le reçu terminal et le résultat figé. La recette vérifie
+le refus si l’agent, la référence ou la disponibilité du verrou moteur changent,
+puis relit la même observation sans la copie active. Le déplacement reste un
+prototype de fixture. Fournir `SWARM_STATUS_CONTRACT_BINARY`,
 `SWARM_STATUS_CONTRACT_PROFILE` et `SWARM_SUBMITTED_CUSTODY_FIXTURE_OUTPUT`
 (répertoire neuf dans le stockage de preuves admis).
 
@@ -1660,9 +1664,13 @@ profile receipt to submit one inert task in a fresh Root. The fixture-only
 prototype archives and verifies the bytes, modes, timestamps and extended
 attributes before restoring elsewhere. It refuses stale revisions, a
 cooperating reader and a changed original, then checks retained intent replay
-after the move and before the receipt. It reads the report and synthetic DAT
-from the frozen reference. It grants no engine retirement operation and does
-not cover live readers. Set `SWARM_STATUS_CONTRACT_BINARY`,
+after `SIGKILL` of the owned fixture process between the synced move and receipt.
+It reads the report and synthetic DAT
+from the frozen reference. The read-only `agent custody-submitted-preview WORK TASK AGENT --root ROOT --json`
+command verifies the exact submission, the terminal receipt and the frozen
+result. The recipe checks refusal for a different agent, changed reference or
+busy managed lock and reads back the same observation after the active copy
+has moved. The move is still a fixture prototype. Set `SWARM_STATUS_CONTRACT_BINARY`,
 `SWARM_STATUS_CONTRACT_PROFILE` and `SWARM_SUBMITTED_CUSTODY_FIXTURE_OUTPUT`
 (a new directory in admitted evidence storage).
 

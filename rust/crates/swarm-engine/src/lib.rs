@@ -76,7 +76,7 @@ mod reviewer_bootstrap;
 #[cfg(target_os = "linux")]
 mod managed_repository;
 #[cfg(target_os = "linux")]
-pub use root_store::ManagedWorkerCustodyObservation;
+pub use root_store::{ManagedWorkerCustodyObservation, SubmittedWorkerCustodyObservation};
 mod reviewer_creation_policy;
 pub use reviewer_creation_policy::ReviewerCreationDefaults;
 mod mission_dispatch_policy;

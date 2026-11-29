@@ -1,6 +1,7 @@
 //! Observation of a retained first copy under the actual native Root.
 
 use super::{finished, material_path, RootStore, RootStoreError};
+use crate::AgentLaunchError;
 
 /// Relative purpose and exact evidence for a dormant first copy. A successful
 /// observation establishes attribution and checks the listed native references
@@ -21,7 +22,93 @@ pub struct ManagedWorkerCustodyObservation {
     pub waiting_turn: Option<i64>,
 }
 
+/// Read-only binding for the current submitted attempt and its retained result.
+/// This observation grants no filesystem mutation or future retirement authority.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct SubmittedWorkerCustodyObservation {
+    pub work: String,
+    pub revision: i64,
+    pub task: String,
+    pub agent: String,
+    pub attempt: String,
+    pub submission_event: String,
+    pub completion_sha256: String,
+    pub result_commit: String,
+    pub report_path: String,
+    pub report_sha256: String,
+}
+
 impl RootStore {
+    /// Observe the exact native submission and original terminal receipt under
+    /// a bound read snapshot. Verifies the attributed worker and retained Git
+    /// result without opening the mutable copy. No reader exclusion or storage
+    /// disposition is acquired. Malformed, stale or incomplete evidence refuses.
+    pub fn observe_submitted_worker_custody(
+        &self,
+        work_id: &str,
+        task_id: &str,
+        agent_id: &str,
+    ) -> Result<SubmittedWorkerCustodyObservation, RootStoreError> {
+        use RootStoreError as E;
+        if [work_id, task_id, agent_id]
+            .iter()
+            .any(|id| !swarm_identity_contract::name(id.as_bytes()))
+        {
+            return Err(E::Refused("managed-worker-custody-invalid-id"));
+        }
+        let launch = |cause: AgentLaunchError| E::Launch(Box::new(cause));
+        material_path::with_material_read(self, || {
+            let settings = Self::read_settings_from(&self.directory)?;
+            let mut snapshot = self.db.unchecked_transaction().map_err(E::Sql)?;
+            snapshot.set_drop_behavior(rusqlite::DropBehavior::Ignore);
+            let observation = (|| {
+                let work = crate::read_recorded_work(&snapshot, work_id).map_err(E::Work)?;
+                let mut matches = work.tasks.iter().flatten().filter(|task| task.id == task_id);
+                let task = matches
+                    .next()
+                    .ok_or(E::Refused("managed-submitted-custody-task-missing"))?;
+                if matches.next().is_some() || task.status != "submitted" || task.plan_role != "worker" {
+                    return Err(E::Refused("managed-submitted-custody-status-required"));
+                }
+                let submission = super::task_validation::latest_submission(&snapshot, &work, task_id)
+                    .map_err(launch)?
+                    .filter(|submission| submission.agent_id == agent_id)
+                    .ok_or(E::Refused("managed-submitted-custody-submission-mismatch"))?;
+                let agent = crate::task_report::completed_producer(&snapshot, work_id, task, agent_id)
+                    .map_err(launch)?;
+                super::agent_execution_origin::require(&snapshot, &self.directory, agent_id)
+                    .map_err(launch)?;
+                let completion =
+                    crate::agent_completion_journal::observe_terminal(&snapshot, &self.directory, agent_id)?;
+                if completion.agent != agent || !completion.output_complete {
+                    return Err(E::Refused("managed-submitted-custody-completion-mismatch"));
+                }
+                crate::managed_repository::verify_worker(
+                    &self.root, &snapshot, &work, &agent, &settings,
+                    crate::managed_repository::WorkerCheck::Observe,
+                ).map_err(launch)?;
+                let retained = crate::managed_repository::verify_result(&self.root, &work, &agent, &settings)
+                    .map_err(launch)?;
+                if retained.report_path != submission.report_path || retained.report_sha256 != submission.report_sha256 {
+                    return Err(E::Refused("managed-submitted-custody-result-mismatch"));
+                }
+                Ok(SubmittedWorkerCustodyObservation {
+                    work: work.id,
+                    revision: work.revision,
+                    task: task_id.to_owned(),
+                    agent: agent.id,
+                    attempt: agent.attempt_id,
+                    submission_event: submission.event_id,
+                    completion_sha256: completion.receipt_sha256,
+                    result_commit: retained.commit,
+                    report_path: retained.report_path,
+                    report_sha256: retained.report_sha256,
+                })
+            })();
+            finished(observation, snapshot.rollback().map_err(E::Sql))
+        })
+    }
+
     /// Observe an original event's attributed first copy in the opened Root.
     /// Requires an existing unattempted worker task, canonical original proof,
     /// stable managed storage and an unclaimed event/workspace in this snapshot.
