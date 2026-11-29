@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "id": "authority-restart-verification",
+  "inputs": [
+    "tools/verification/verify_authority_restart.py",
+    "tools/verification/recipes/authority-restart-verification.json",
+    "tests/test_authority_restart_verification.py",
+    "tools/verification/README.md"
+  ],
+  "steps": [
+    {
+      "id": "http-before-process-identity",
+      "command": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests",
+        "-p",
+        "test_authority_restart_verification.py",
+        "-v"
+      ],
+      "expected_exit": 0,
+      "required_stderr": [
+        "test_http_503_is_followed_by_readiness_before_the_first_pid_or_hash",
+        "test_http_redirect_refuses_without_measuring",
+        "test_previous_pid_refuses_without_measuring",
+        "test_pid_change_during_hash_refuses",
+        "test_wrong_executable_refuses_after_readiness",
+        "Ran 5 tests",
+        "\nOK\n"
+      ],
+      "required_stdout": []
+    }
+  ],
+  "environment": {}
+}

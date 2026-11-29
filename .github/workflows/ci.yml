@@ -43,6 +43,7 @@ jobs:
       - run: python3 tools/check_distribution.py
       - run: python3 tools/agent-workflows/check.py
       - run: bash -n install.sh swarm.sh && sh -n deploy/entrypoint.sh
+      - run: python3 tests/test_authority_restart_verification.py -v
       - run: make build
       - run: SWARM_TEST_BINARY="$PWD/bin/swarm" python3 tests/test_swarm_local.py
       - run: python3 tests/test_rust_distribution.py
