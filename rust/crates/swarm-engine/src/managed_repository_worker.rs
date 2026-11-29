@@ -7,6 +7,9 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Component, Path},
 };
+#[path = "managed_repository_custody.rs"]
+mod custody;
+pub(crate) use custody::observe_custody;
 #[path = "managed_repository_result.rs"]
 mod result;
 pub(crate) use result::{retain_bound_result, retain_result, verify_result};

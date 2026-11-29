@@ -408,6 +408,16 @@ verification grants no installation, independent approval or global acceptance:
 [evidence1390](../plans/migration-rust/evidence/20261024-managed-manual1390/PLAN.md).
 
 
+A historical first copy can be inspected with
+`swarm-rust agent custody-preview WORK TASK EVENT --root ROOT --json`.
+Use the original event ID. The read-only observation binds its canonical
+manifest, Git HEAD and directory identities to the recorded task and revision.
+An existing Agent, event, reservation, overlapping retained attempt, running
+integration or standing FIFO turn can refuse the observation. A successful
+result supplies historical attribution and the current candidate. The command
+leaves storage and the queue intact and grants no admission, execution or
+authorization to move a copy.
+
 ## Historical managed-storage aliases
 
 A retained reference can keep an old Root path, such as a compatibility link to

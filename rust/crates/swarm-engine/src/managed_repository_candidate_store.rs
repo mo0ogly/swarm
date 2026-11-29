@@ -700,6 +700,62 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// An actual retained Git copy binds the original event and base. A stored
+    /// claim for that copy closes preview without changing either original.
+    #[test]
+    fn managed_custody_observation_preserves_the_original_and_refuses_reference() {
+        let (root, mut work, agent, settings) = custody_fixture("app");
+        let task = &mut work.tasks.as_mut().unwrap()[0];
+        task.plan_role = "worker".into();
+        task.status = "todo".into();
+        task.attempts = None;
+        let repository = work.planning.as_ref().unwrap().repository.as_ref().unwrap();
+        let path = Path::new(&repository.storage).join("native-worker-agent.json");
+        let original = std::fs::read(&path).unwrap();
+        let state = super::super::LocalDirectory::open(&root.join(".swarm")).unwrap();
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::register_identity_plan_projection(&db).unwrap();
+        db.execute_batch(crate::root_schema::INITIAL_SCHEMA).unwrap();
+        db.execute_batch(crate::workspace_turn_write::JOURNAL_DDL).unwrap();
+        let snapshot = db.transaction().unwrap();
+        let observed = super::super::observe_custody(&state, &snapshot, &work, "task", "agent", &settings).unwrap();
+        assert_eq!(observed.original_event, "agent");
+        assert_eq!(observed.original_base, repository.candidate_commit);
+        assert_eq!(observed.manifest_sha256, super::super::hash(&original));
+        snapshot.rollback().unwrap();
+
+        db.execute("INSERT INTO main.works(id,revision,body) VALUES(?,?,?)",
+            rusqlite::params![work.id, work.revision, crate::encode_model(&work).unwrap()]).unwrap();
+        let queued = db.transaction().unwrap();
+        let before = crate::workspace_turn_write::sync_waiting(
+            &queued,
+            &work.id,
+            &[crate::workspace_turn_write::Candidate {
+                task_id: "task",
+                workspace: &agent.workspace,
+            }],
+            "2026-11-29T09:49:00Z",
+        ).unwrap();
+        assert!(matches!(
+            super::super::observe_custody(&state, &queued, &work, "task", "agent", &settings),
+            Err(E::Refused("managed-worker-custody-queued"))
+        ));
+        assert_eq!(crate::workspace_turn::read(&queued).unwrap(), before);
+        queued.rollback().unwrap();
+
+        db.execute("INSERT INTO main.events(id,work_id,revision,kind,at,payload,request) VALUES(?,?,?,?,?,?,?)",
+            rusqlite::params![agent.id, work.id, 1_i64, "unrelated-kind", "", b"{}", b"{}"]).unwrap();
+        let snapshot = db.transaction().unwrap();
+        assert!(matches!(
+            super::super::observe_custody(&state, &snapshot, &work, "task", "agent", &settings),
+            Err(E::Refused("agent-launch-orphaned-operation"))
+        ));
+        snapshot.rollback().unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        state.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     /// Real kernel flock contention on the managed lane must surface as the
     /// existing typed waiting reason without touching retained bytes, and a
     /// later repeat after the external holder releases must recover the same

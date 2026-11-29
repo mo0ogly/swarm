@@ -430,6 +430,16 @@ revue indépendante ou acceptation globale :
 [preuves1390](../plans/migration-rust/evidence/20261024-managed-manual1390/PLAN.md).
 
 
+Pour examiner une première copie historique, appeler
+`swarm-rust agent custody-preview WORK TASK EVENT --root ROOT --json`
+avec l’identifiant de l’événement d’origine. L’observation en lecture seule lie
+son manifeste canonique, le HEAD Git et les identités des répertoires à la tâche
+et à la révision enregistrées. Un Agent, un événement, une réservation, une
+tentative conservée sur un chemin chevauchant, une intégration active ou un
+tour FIFO en attente ou acquis peut provoquer un refus. Un résultat positif
+fournit l’attribution historique et le candidat courant. La commande préserve
+le stockage et la file et n’autorise ni admission, ni exécution, ni déplacement.
+
 ## Alias historiques du stockage géré
 
 Une référence conservée peut garder un ancien chemin du Root, par exemple un lien

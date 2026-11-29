@@ -23,6 +23,10 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
         return prepare(a, out);
     }
     #[cfg(target_os = "linux")]
+    if a.pos.get(1).is_some_and(|v| v == "custody-preview") {
+        return custody_preview(a, out);
+    }
+    #[cfg(target_os = "linux")]
     if a.pos.get(1).is_some_and(|v| v == "history") {
         return super::agent_history::execute(a, out);
     }
@@ -392,4 +396,30 @@ fn list_snapshot(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
 #[cfg(not(target_os = "linux"))]
 fn list_snapshot(_a: &Arguments, _out: &mut dyn Write) -> Result<u8, CliError> {
     Err(CliError::Unsupported)
+}
+
+/// Observe a retained copy through read-only native Root checks, with explicit
+/// Work/task/original event IDs. Close and output failures stay errors. No copy,
+/// registration, reservation or process change follows a successful observation.
+#[cfg(target_os = "linux")]
+fn custody_preview(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
+    if a.pos.len() != 5 || !a.input.is_empty() || !a.output.is_empty()
+        || a.server || !a.task.is_empty() || a.phase != "delivery"
+    {
+        return Err(CliError::Usage);
+    }
+    let root_error = |e| CliError::Root(Box::new(e));
+    let store = swarm_engine::RootStore::open(Path::new(&a.root), false).map_err(root_error)?;
+    let result = store.observe_managed_worker_custody(&a.pos[2], &a.pos[3], &a.pos[4])
+        .map_err(root_error)
+        .and_then(|observation| json_bytes(&observation).map_err(CliError::Output));
+    match (result, store.close()) {
+        (Ok(bytes), Ok(())) => write_output(out, &bytes).map(|()| 0),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(_), Err(error)) => Err(root_error(error)),
+        (Err(primary), Err(cleanup)) => Err(CliError::RootCleanup {
+            primary: Box::new(primary),
+            cleanup: Box::new(cleanup),
+        }),
+    }
 }
