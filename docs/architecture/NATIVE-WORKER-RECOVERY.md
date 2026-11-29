@@ -412,16 +412,45 @@ flowchart TD
   G -.-> J[Intégration et acceptation encore non portées]
 ```
 
-La branche est limitée à une première tentative manuelle. Preview managed,
-départ automatique/FIFO, retry, résultat Git immuable et publication restent
-refusés ou non raccordés ; le statut historique managed reste limité aux tâches
-initiales sans Agent. Les copies historiques Go restent à qualifier.
+Pour les demandes gérées prises en charge par l’admission native,
+`agent preview` vérifie le dépôt et l’intention exacte sous un verrou partagé.
+Une copie publiée pour cette intention est vérifiée contre le candidat courant.
+Une copie à créer ou à publier renvoie `managed-worker-copy-preparation-required`.
+Un emplacement occupé sans preuve de cette intention renvoie
+`managed-worker-unattributed-copy`. Un changement de base renvoie
+`managed-worker-base-changed`. L’aperçu ne prépare ni ne réattribue de copie.
+Après vérification d’une copie existante, le prévol hôte peut créer et retirer
+une sonde d’écriture temporaire. La transaction d’admission est annulée
+et le parcours de lancement revérifie les préconditions. Les copies historiques
+Go restent à qualifier.
 Recette permanente : `managed-manual-worker.json` (cas normal puis sous-projet,
 refus d’attribution/copie avant départ, reprise, perte de Git après départ et
 annulation avec workspace manquant). Vérification locale sans installation,
 revue indépendante ou acceptation globale :
 [preuves1390](../plans/migration-rust/evidence/20261024-managed-manual1390/PLAN.md).
 
+
+Pour examiner une première copie historique, appeler
+`swarm-rust agent custody-preview WORK TASK EVENT --root ROOT --json`
+avec l’identifiant de l’événement d’origine. L’observation en lecture seule lie
+son manifeste canonique, le HEAD Git et les identités des répertoires à la tâche
+et à la révision enregistrées. Un Agent, un événement, une réservation, une
+tentative conservée sur un chemin chevauchant, une intégration active ou un
+tour FIFO en attente ou acquis peut provoquer un refus. Un résultat positif
+fournit l’attribution historique et le candidat courant. La commande préserve
+le stockage et la file et n’autorise ni admission, ni exécution, ni déplacement.
+
+Le parcours de développement `agent custody-plan WORK TASK EVENT` prépare une
+intention de conservation pour une première copie historique. Il peut retenir
+un seul tour FIFO en attente, sans Agent, sur l’espace exact de la même tâche.
+`agent custody-retire WORK TASK EVENT --input FILE` exige le plan exact et
+une nouvelle vérification native sous transaction et verrou géré exclusif.
+Il journalise l’intention avant le déplacement sans remplacement, préserve le
+manifeste et les octets de la copie, puis scelle le reçu. Une erreur après
+déplacement laisse une reprise explicite avec le même plan. Une préparation
+concurrente refuse pendant la conservation incomplète et l’intention historique
+ne peut préparer une autre copie. Le tour FIFO et la base SQL ne sont pas écrits.
+La conservation ne réserve ni ne lance une nouvelle tentative.
 
 ## Alias historiques du stockage géré
 

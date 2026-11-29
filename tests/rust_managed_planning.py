@@ -141,10 +141,10 @@ def run(binary,profile,out,*,return_fixture=False,project_subdir="",controls=Non
     passed('managed-candidate-capabilities-delivered-without-source-paths')
     before=f.snapshot();money=ledger(f)
     code,response=f.call(['agent','preview',f.work],dict(schema_version=1,event_id='managed-worker-preview',expected_revision=work['revision'],task_id='task',provider='fixture',capture_output=True))
-    fixture.publish(out/'worker-still-refused.json',dict(exit=code,response=response))
-    assert code!=0 and 'agent-launch-work-branch-unported' in json.dumps(response)
+    fixture.publish(out/'worker-preview-preparation-required.json',dict(exit=code,response=response))
+    assert code!=0 and 'managed-worker-copy-preparation-required' in json.dumps(response)
     assert f.snapshot()==before and ledger(f)==money and len(provider_markers(f.root))==2
-    passed('managed-worker-launch-still-refuses-without-mutation')
+    passed('managed-worker-preview-requires-copy-preparation-without-mutation')
     # Saving consent through CLI never starts a conductor. Historical status
     # must project the future managed copy, without creating it or spending.
     work=f.ok(['mission','start',f.work],dict(schema_version=1,event_id='managed-status-start',expected_revision=work['revision'],reason='Observe prepared managed tasks only',slots=1,profile=dict(provider='fixture',role='worker',workspace='source',level='standard',capture_output=True)))

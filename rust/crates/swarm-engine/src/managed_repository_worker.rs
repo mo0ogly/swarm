@@ -7,6 +7,11 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Component, Path},
 };
+#[path = "managed_repository_custody.rs"]
+mod custody;
+#[cfg(test)]
+pub(crate) use custody::observe_custody;
+pub(crate) use custody::{plan_custody, retire_custody};
 #[path = "managed_repository_result.rs"]
 mod result;
 pub(crate) use result::{retain_bound_result, retain_result, verify_result};
@@ -352,6 +357,10 @@ fn workspace(
 /// Known occupancy and budget refusals precede retry-copy creation. The final
 /// writer rechecks them; a later refusal can retain the attributed copy and
 /// must be reconciled with the same intent, never deleted or silently replaced.
+/// Preview uses the shared lane and verifies the exact intent and an existing
+/// finalized copy. Copy preparation is reported as required when it would create
+/// or publish a copy. An occupied slot without a matching proof is refused.
+/// The managed preview does not create, publish or reassign repository content.
 pub(crate) fn prepare_worker(
     root: &Path,
     work: &Work,
@@ -360,6 +369,7 @@ pub(crate) fn prepare_worker(
     settings: &EngineSettingsDocument,
     db: &Connection,
     automatic_conductor: Option<&str>,
+    preview: bool,
 ) -> Result<String, E> {
     let task = work
         .tasks
@@ -404,8 +414,9 @@ pub(crate) fn prepare_worker(
     let context = crate::TaskLifecycleContext { root, quality_policy: Some(&quality), task_limits: &limits.task, validation_limits: &limits.policy };
     crate::task_lifecycle::check_scoped_worker_prerequisites(work, task, &context, settings)
         .map_err(|e| E::caused("managed-worker-prerequisites", e))?;
-    with_storage(root, work, true, |dir| {
+    with_storage(root, work, !preview, |dir| {
         repository(dir, work, settings)?;
+        custody::check_retirement_fence(dir, &r.task_id, &r.event_id, !preview)?;
         if ordinal > 1 {
             let mut workspace = Path::new(&repo.storage).join("copies").join(format!("{}-{ordinal}", r.task_id));
             for component in Path::new(&repo.project_subdir).components() {
@@ -447,6 +458,9 @@ pub(crate) fn prepare_worker(
                         .iter()
                         .any(|n| n == final_name.as_bytes())
                     {
+                        if preview {
+                            return Err(E::Refused("managed-worker-copy-preparation-required"));
+                        }
                         inside(
                             copies
                                 .child(&p.staging, false)
@@ -471,8 +485,15 @@ pub(crate) fn prepare_worker(
                 },
             );
         }
+        if preview && !dir.names()
+            .map_err(|e| E::caused("managed-worker-copies-list", e))?
+            .iter()
+            .any(|name| name == b"copies")
+        {
+            return Err(E::Refused("managed-worker-copy-preparation-required"));
+        }
         inside(
-            dir.child("copies", true)
+            dir.child("copies", !preview)
                 .map_err(|e| E::caused("managed-worker-copies-open", e))?,
             |copies| {
                 let final_name = format!("{}-{ordinal}", r.task_id);
@@ -483,6 +504,9 @@ pub(crate) fn prepare_worker(
                     .any(|n| n == final_name.as_bytes())
                 {
                     return Err(E::Refused("managed-worker-unattributed-copy"));
+                }
+                if preview {
+                    return Err(E::Refused("managed-worker-copy-preparation-required"));
                 }
                 let stage = crate::generate_identifier("prepare-")
                     .map_err(|e| E::caused("managed-worker-stage-id", e))?;

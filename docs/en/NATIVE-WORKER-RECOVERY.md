@@ -392,15 +392,43 @@ flowchart TD
   G -.-> J[Git integration and acceptance still unported]
 ```
 
-Only a first manual attempt is enabled. Managed preview, automatic/FIFO launch,
-retry, immutable Git result retention and publication still refuse or remain
-unwired. Historical managed status still covers initial tasks without Agents.
+For managed requests supported by native admission, `agent preview` checks the
+repository and exact intent under a shared lock. It verifies a finalized copy
+for that intent against the current candidate. If a copy needs creation or
+publication, it returns `managed-worker-copy-preparation-required`. An occupied
+slot without proof for this intent returns `managed-worker-unattributed-copy`.
+A changed base returns `managed-worker-base-changed`. Preview leaves copy
+preparation and attribution intact. After verifying an existing copy, host
+preflight may create and remove a temporary write probe. The admission
+transaction is rolled back, and launch checks its prerequisites again.
 Legacy Go copies remain unqualified. Maintained recipe: `managed-manual-worker.json`,
 covering normal/subproject paths, prelaunch attribution/copy refusal and recovery,
 Git loss after launch, and cancellation with an unavailable workspace. Local
 verification grants no installation, independent approval or global acceptance:
 [evidence1390](../plans/migration-rust/evidence/20261024-managed-manual1390/PLAN.md).
 
+
+A historical first copy can be inspected with
+`swarm-rust agent custody-preview WORK TASK EVENT --root ROOT --json`.
+Use the original event ID. The read-only observation binds its canonical
+manifest, Git HEAD and directory identities to the recorded task and revision.
+An existing Agent, event, reservation, overlapping retained attempt, running
+integration or standing FIFO turn can refuse the observation. A successful
+result supplies historical attribution and the current candidate. The command
+leaves storage and the queue intact and grants no admission, execution or
+authorization to move a copy.
+
+The development command `agent custody-plan WORK TASK EVENT` prepares a
+retirement plan for a historical first copy. It can preserve one unowned
+waiting FIFO turn for the exact workspace of the same task.
+`agent custody-retire WORK TASK EVENT --input FILE` requires that exact plan
+and rechecks it under the native writer transaction and exclusive managed
+lane. It journals intent before moving the copy without replacement, preserves
+the manifest and the copy bytes, and seals a receipt. An error after the move
+requires explicit reconciliation with the same plan. Preparation refuses while
+retirement is incomplete, and the retired intent cannot prepare another copy.
+The FIFO and SQLite rows are unwritten. Retirement neither reserves nor runs a
+new attempt.
 
 ## Historical managed-storage aliases
 

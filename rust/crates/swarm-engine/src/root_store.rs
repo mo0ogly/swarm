@@ -78,6 +78,10 @@ mod admin_budget;
 #[cfg(target_os = "linux")]
 pub use admin_budget::{AdminBudgetPolicy,AdminBudgetChange,AdminBudgetEntry,AdminBudgetView,AdminBudgetOutcome,AdminBudgetReservationRequest,AdminBudgetReservation};
 mod material_path;
+#[cfg(target_os = "linux")]
+mod managed_worker_custody;
+#[cfg(target_os = "linux")]
+pub use managed_worker_custody::ManagedWorkerCustodyObservation;
 mod trust_store;
 #[cfg(target_os = "linux")]
 mod p02_invoice;
