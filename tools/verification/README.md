@@ -1,5 +1,43 @@
 # Recettes permanentes / Permanent verification recipes
 
+## Redémarrage du démon d’autorité / Authority daemon restart
+
+Sur un poste Linux, relever le PID avant le redémarrage et prendre le SHA-256
+attendu dans le relevé du binaire qualifié. Après le redémarrage, le vérificateur
+attend HTTP 200 sur `/login` en IPv4 loopback, puis contrôle le nouveau PID,
+l’empreinte de son exécutable et la stabilité du PID pendant la mesure.
+Une unité systemd `Type=simple` peut annoncer son démarrage alors que
+`systemd-executor` prépare encore le processus. Le vérificateur est en lecture
+seule et utilise une authentification sudo déjà validée dans le terminal.
+Le délai est choisi par l’opérateur en fonction de l’instance.
+
+On Linux, record the PID before restart and take the expected SHA-256 from
+the qualified binary receipt. After restarting, the verifier waits for HTTP
+200 on the IPv4 loopback login page, then checks the new PID, its executable
+digest and PID stability. A `Type=simple` systemd unit can report startup
+while `systemd-executor` is still preparing the process. The verifier is read-only
+and uses the terminal’s cached sudo authentication. Choose the startup budget
+for the local instance.
+
+```bash
+sudo -v
+previous_pid=$(systemctl show swarm-authority.service -p MainPID --value)
+sudo systemctl restart swarm-authority.service &&
+  python3 tools/verification/verify_authority_restart.py \
+    --previous-pid "$previous_pid" --expected-sha256 "$qualified_sha256" \
+    --port "$authority_port" --startup-seconds "$startup_seconds"
+```
+
+La recette `recipes/authority-restart-verification.json` simule HTTP 503 au
+démarrage, redirection, ancien PID, remplacement concurrent et empreinte
+incorrecte. La disponibilité de `/login` est le témoin de démarrage du démon.
+La consultation connectée des archives est un contrôle distinct.
+
+The recipe simulates startup HTTP 503, a redirect, the previous PID, a
+concurrent replacement and a wrong digest. The login HTTP response signals
+daemon readiness. Reading archives requires a separate signed-in check.
+
+
 **Remontées de statut** — `recipes/orchestration-signals.json` utilise le
 binaire Rust de livraison indiqué par `SWARM_SIGNALS_BINARY`. Elle suit
 l’escalade native d’un sous-orchestrateur, la décision du parent et l’affichage
