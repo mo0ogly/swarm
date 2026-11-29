@@ -9,7 +9,9 @@ use std::{
 };
 #[path = "managed_repository_custody.rs"]
 mod custody;
+#[cfg(test)]
 pub(crate) use custody::observe_custody;
+pub(crate) use custody::{plan_custody, retire_custody};
 #[path = "managed_repository_result.rs"]
 mod result;
 pub(crate) use result::{retain_bound_result, retain_result, verify_result};
@@ -414,6 +416,7 @@ pub(crate) fn prepare_worker(
         .map_err(|e| E::caused("managed-worker-prerequisites", e))?;
     with_storage(root, work, !preview, |dir| {
         repository(dir, work, settings)?;
+        custody::check_retirement_fence(dir, &r.task_id, &r.event_id, !preview)?;
         if ordinal > 1 {
             let mut workspace = Path::new(&repo.storage).join("copies").join(format!("{}-{ordinal}", r.task_id));
             for component in Path::new(&repo.project_subdir).components() {

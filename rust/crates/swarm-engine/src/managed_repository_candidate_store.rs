@@ -756,6 +756,69 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// Exercise the exact waiting generation, require a fresh plan, then
+    /// replay a complete retirement under the same SQL exclusion protocol.
+    #[test]
+    fn managed_custody_retires_first_copy_without_changing_fifo() {
+        let (root, mut work, agent, settings) = custody_fixture("app");
+        let task = &mut work.tasks.as_mut().unwrap()[0];
+        task.status = "todo".into();
+        task.plan_role = "worker".into();
+        task.attempts = None;
+        let repo = work.planning.as_ref().unwrap().repository.as_ref().unwrap();
+        let storage = Path::new(&repo.storage);
+        let proof_path = storage.join("native-worker-agent.json");
+        let original = std::fs::read(&proof_path).unwrap();
+        let active = storage.join("copies/task-1");
+        let state = super::super::LocalDirectory::open(&root.join(".swarm")).unwrap();
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
+        crate::register_identity_plan_projection(&db).unwrap();
+        db.execute_batch(crate::root_schema::INITIAL_SCHEMA).unwrap();
+        db.execute_batch(crate::workspace_turn_write::JOURNAL_DDL).unwrap();
+        db.execute("INSERT INTO main.works(id,revision,body) VALUES(?,?,?)",
+            rusqlite::params![work.id, work.revision, crate::encode_model(&work).unwrap()]).unwrap();
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).unwrap();
+        let turns = crate::workspace_turn_write::sync_waiting(
+            &tx, &work.id, &[crate::workspace_turn_write::Candidate {
+                task_id: "task", workspace: &agent.workspace,
+            }], "2026-11-29T10:45:00Z",
+        ).unwrap();
+        let plan = super::super::plan_custody(
+            &state, &tx, &work, "task", "agent", &settings, true,
+        ).unwrap();
+        assert_eq!(plan.waiting_turn, Some(turns[0].seq));
+        let mut stale = plan.clone();
+        stale.revision += 1;
+        assert!(matches!(super::super::retire_custody(&state, &tx, &work, &stale, &settings),
+            Err(E::Refused("managed-worker-custody-plan-stale"))));
+        assert!(active.is_dir());
+        assert_eq!(super::super::retire_custody(&state, &tx, &work, &plan, &settings).unwrap(), plan);
+        assert!(!active.exists());
+        let receipts: Vec<_> = std::fs::read_dir(storage.join("copies")).unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "receipt"))
+            .collect();
+        assert_eq!(receipts.len(), 1);
+        std::fs::remove_file(&receipts[0]).unwrap();
+        super::super::with_open_storage(&state, &work, false, |dir| {
+            assert!(matches!(super::super::custody::check_retirement_fence(dir, "task", "fresh-agent", false),
+                Err(E::Refused("managed-worker-custody-incomplete"))));
+            Ok(())
+        }).unwrap();
+        assert_eq!(super::super::retire_custody(&state, &tx, &work, &plan, &settings).unwrap(), plan);
+        assert!(receipts[0].is_file());
+        assert_eq!(std::fs::read(&proof_path).unwrap(), original);
+        assert_eq!(crate::workspace_turn::read(&tx).unwrap(), turns);
+        super::super::with_open_storage(&state, &work, false, |dir| {
+            assert!(matches!(super::super::custody::check_retirement_fence(dir, "task", "agent", false),
+                Err(E::Refused("managed-worker-event-retired"))));
+            super::super::custody::check_retirement_fence(dir, "task", "fresh-agent", false)
+        }).unwrap();
+        tx.rollback().unwrap();
+        state.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     /// Real kernel flock contention on the managed lane must surface as the
     /// existing typed waiting reason without touching retained bytes, and a
     /// later repeat after the external holder releases must recover the same

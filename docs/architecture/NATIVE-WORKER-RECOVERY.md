@@ -440,6 +440,18 @@ tour FIFO en attente ou acquis peut provoquer un refus. Un résultat positif
 fournit l’attribution historique et le candidat courant. La commande préserve
 le stockage et la file et n’autorise ni admission, ni exécution, ni déplacement.
 
+Le parcours de développement `agent custody-plan WORK TASK EVENT` prépare une
+intention de conservation pour une première copie historique. Il peut retenir
+un seul tour FIFO en attente, sans Agent, sur l’espace exact de la même tâche.
+`agent custody-retire WORK TASK EVENT --input FILE` exige le plan exact et
+une nouvelle vérification native sous transaction et verrou géré exclusif.
+Il journalise l’intention avant le déplacement sans remplacement, préserve le
+manifeste et les octets de la copie, puis scelle le reçu. Une erreur après
+déplacement laisse une reprise explicite avec le même plan. Une préparation
+concurrente refuse pendant la conservation incomplète et l’intention historique
+ne peut préparer une autre copie. Le tour FIFO et la base SQL ne sont pas écrits.
+La conservation ne réserve ni ne lance une nouvelle tentative.
+
 ## Alias historiques du stockage géré
 
 Une référence conservée peut garder un ancien chemin du Root, par exemple un lien

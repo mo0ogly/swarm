@@ -418,6 +418,18 @@ result supplies historical attribution and the current candidate. The command
 leaves storage and the queue intact and grants no admission, execution or
 authorization to move a copy.
 
+The development command `agent custody-plan WORK TASK EVENT` prepares a
+retirement plan for a historical first copy. It can preserve one unowned
+waiting FIFO turn for the exact workspace of the same task.
+`agent custody-retire WORK TASK EVENT --input FILE` requires that exact plan
+and rechecks it under the native writer transaction and exclusive managed
+lane. It journals intent before moving the copy without replacement, preserves
+the manifest and the copy bytes, and seals a receipt. An error after the move
+requires explicit reconciliation with the same plan. Preparation refuses while
+retirement is incomplete, and the retired intent cannot prepare another copy.
+The FIFO and SQLite rows are unwritten. Retirement neither reserves nor runs a
+new attempt.
+
 ## Historical managed-storage aliases
 
 A retained reference can keep an old Root path, such as a compatibility link to
