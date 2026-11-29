@@ -153,6 +153,7 @@ commandes, le clavier, les refus, la reprise, les réponses obsolètes et les
 deux langues et thèmes sur mobile. Les vérifications HTTP des fichiers
 conservés s’exécutent avec un moteur et un démon de fixture via
 `tests/authority_app_logs_http_ui.cjs MOTEUR DÉMON SORTIE_NEUVE`.
+La recette attend les capacités natives protégées avant d’ouvrir l’interface Admin.
 
 Le contrôle GitHub Actions **Check authority log rotation and history through Admin**
 exécute les tests ciblés puis le parcours authentifié avec le moteur de distribution
