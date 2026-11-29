@@ -1643,6 +1643,29 @@ and textconv witnesses, refusal and byte restoration. No global watchdog;
 `--lib` bounds collection. This is data-custody proof, not native control
 admission, final review or publication.
 
+`submitted-worker-custody-fixture.json` utilise un binaire Rust normal et son
+reçu de profil pour produire une tâche soumise dans un Root neuf. Le prototype
+de conservation archive cette copie de fixture, relit les octets, permissions,
+horodatages et attributs étendus, puis restaure à un autre emplacement. Il
+refuse une révision périmée, un lecteur coopératif et un original modifié. Il
+vérifie la reprise après déplacement avant publication du reçu, ainsi que le
+rapport et le DAT synthétique dans la référence figée. Le prototype est
+réservé aux fixtures et ne qualifie ni une opération moteur de retrait ni les
+lecteurs réels. Fournir `SWARM_STATUS_CONTRACT_BINARY`,
+`SWARM_STATUS_CONTRACT_PROFILE` et `SWARM_SUBMITTED_CUSTODY_FIXTURE_OUTPUT`
+(répertoire neuf dans le stockage de preuves admis).
+
+`submitted-worker-custody-fixture.json` uses a normal Rust binary and its
+profile receipt to submit one inert task in a fresh Root. The fixture-only
+prototype archives and verifies the bytes, modes, timestamps and extended
+attributes before restoring elsewhere. It refuses stale revisions, a
+cooperating reader and a changed original, then checks retained intent replay
+after the move and before the receipt. It reads the report and synthetic DAT
+from the frozen reference. It grants no engine retirement operation and does
+not cover live readers. Set `SWARM_STATUS_CONTRACT_BINARY`,
+`SWARM_STATUS_CONTRACT_PROFILE` and `SWARM_SUBMITTED_CUSTODY_FIXTURE_OUTPUT`
+(a new directory in admitted evidence storage).
+
 `native-receipt-binding.json` checks the exact policy/slot/result mapping with
 eight targeted Rust data tests, then uses the supplied normal native binary for
 real control execution, failure/reconciliation and output-loss replay. It starts

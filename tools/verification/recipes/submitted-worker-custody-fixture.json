@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "submitted-worker-custody-fixture",
+  "inputs": [
+    "tests/rust_submitted_worker_custody_fixture.py",
+    "tests/rust_managed_manual_worker.py",
+    "tests/rust_managed_planning.py",
+    "tests/rust_managed_repository_bootstrap.py",
+    "tests/rust_agent_model_route.py",
+    "tests/fixture_area.py",
+    "tools/verification/README.md"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "submitted-custody-fixture",
+      "command": [
+        "python3",
+        "-B",
+        "-c",
+        "import os,subprocess,sys\nsubprocess.run([sys.executable,'-B','tests/rust_submitted_worker_custody_fixture.py','--binary',os.environ['SWARM_STATUS_CONTRACT_BINARY'],'--profile',os.environ['SWARM_STATUS_CONTRACT_PROFILE'],'--output',os.environ['SWARM_SUBMITTED_CUSTODY_FIXTURE_OUTPUT']],check=True)\n"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS managed-manual-retained-handoff-submitted-awaits-validation",
+        "PASS submitted-custody-fixture"
+      ],
+      "required_stderr": []
+    }
+  ]
+}
