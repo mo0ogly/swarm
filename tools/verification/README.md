@@ -2,6 +2,13 @@
 
 ## Redémarrage du démon d’autorité / Authority daemon restart
 
+Le parcours habituel passe par `./swarm.sh authority restart`. Utiliser la
+commande de vérification ci-dessous si le démon a déjà été redémarré par
+une autre procédure.
+
+For a normal restart use `./swarm.sh authority restart`. Use the standalone
+verifier below when another procedure already restarted the daemon.
+
 Sur un poste Linux, relever le PID avant le redémarrage et prendre le SHA-256
 attendu dans le relevé du binaire qualifié. Après le redémarrage, le vérificateur
 attend HTTP 200 sur `/login` en IPv4 loopback, puis contrôle le nouveau PID,
@@ -30,11 +37,13 @@ sudo systemctl restart swarm-authority.service &&
 
 La recette `recipes/authority-restart-verification.json` simule HTTP 503 au
 démarrage, redirection, ancien PID, remplacement concurrent et empreinte
-incorrecte. La disponibilité de `/login` est le témoin de démarrage du démon.
+incorrecte. Elle teste aussi la commande du lanceur, ses refus avant redémarrage
+et la remontée des échecs après redémarrage. La disponibilité de `/login` est le témoin de démarrage du démon.
 La consultation connectée des archives est un contrôle distinct.
 
 The recipe simulates startup HTTP 503, a redirect, the previous PID, a
-concurrent replacement and a wrong digest. The login HTTP response signals
+concurrent replacement and a wrong digest. It also exercises the launcher
+command, preflight refusals and reporting of post-restart failures. The login HTTP response signals
 daemon readiness. Reading archives requires a separate signed-in check.
 
 

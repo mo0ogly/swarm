@@ -7,6 +7,10 @@
     },
     "items": [
       {
+        "fr": "swarm.sh authority restart attend la réponse HTTP du démon d’autorité redémarré avant de vérifier son PID et l’empreinte du binaire.",
+        "en": "swarm.sh authority restart waits for the restarted authority daemon to answer HTTP before checking its PID and executable digest."
+      },
+      {
         "fr": "Le journal d’accès partage ses filtres entre vues et exports, affiche les groupes observés et le pair réseau, et relie les requêtes relayées aux diagnostics Rust par un identifiant de suivi.",
         "en": "Access audit views and exports share filters, show observed groups and the network peer, and link relayed requests to Rust diagnostics with a tracking ID."
       },
