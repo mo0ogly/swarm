@@ -63,19 +63,18 @@ fn automatic(control: &swarm_engine::MissionControlView) -> bool {
         && control.autonomy == Some("autonome")
 }
 /// Reject known unadoptable legacy leases before HTTP can report readiness.
-/// Read-only snapshots preserve every legacy row and do not acquire a lease.
+/// The same read-only discovery snapshot used during operation validates each
+/// Work and its associated controls once before checking eligible leases.
+/// These reads preserve every legacy row and acquire no lease.
 /// Current controls are rechecked by ongoing discovery and engine admission;
 /// this startup check is neither future liveness nor business authorization.
 /// Clock/read/close causes propagate; paused/manual missions stay untouched.
 fn preflight(store: &RootStore) -> Result<(), E> {
     let now = swarm_engine::system_timestamp().map_err(|e| cause("web-conductor-clock", e))?;
-    for work in store.list_works()? {
-        let control = store
-            .mission_control_view(&work.id)
-            .map_err(|e| E::Mutation(swarm_engine::WorkEngineError::Mission(Box::new(e))))?;
+    for (work_id, control) in store.mission_discovery_observation()?.missions {
         if automatic(&control)
             && store
-                .read_mission_supervision(&work.id, &now)
+                .read_mission_supervision(&work_id, &now)
                 .map_err(|e| E::Mutation(swarm_engine::WorkEngineError::Mission(Box::new(e))))?
                 .is_some_and(|v| v.state == swarm_engine::MissionSupervisionState::LegacyUnverified)
         {
@@ -361,6 +360,36 @@ fn merge(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An inert Work must pass startup while an Admin writer holds the settings
+    /// reservation. The former per-Work control reader fails on this witness.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn startup_preflight_reads_controls_without_per_work_reservation() {
+        let root = swarm_engine::fixture_root("swarm-web-preflight-");
+        let mut environment = swarm_engine::SystemEnvironment;
+        let mut store = RootStore::initialize(&root, &mut environment).unwrap();
+        store.execute_external(
+            "",
+            "work.create",
+            br#"{"schema_version":1,"event_id":"startup-work","expected_revision":0,"title":"Startup fixture","objective":"Observe mission controls","scope":"Owned data only","criteria":["Read only"]}"#,
+            &mut environment,
+        ).unwrap();
+        let work_id = store.list_works().unwrap().pop().unwrap().id;
+        let before = std::fs::read(root.join(".swarm/engine-settings.json")).unwrap();
+        assert!(store.mission_control_view(&work_id).is_ok());
+        let lock = std::fs::OpenOptions::new().read(true).write(true)
+            .open(root.join(".swarm/.engine-settings.lock")).unwrap();
+        rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive).unwrap();
+        assert!(store.mission_control_view(&work_id).is_err());
+        let observed = preflight(&store);
+        assert_eq!(std::fs::read(root.join(".swarm/engine-settings.json")).unwrap(), before);
+        drop(lock);
+        assert!(store.mission_control_view(&work_id).is_ok());
+        store.close().unwrap();
+        assert!(observed.is_ok(), "{observed:?}");
+    }
+
     /// A late coordinator error must preserve the already collected HTTP report,
     /// known Work inside its cause, and every secondary cleanup failure.
     #[test]

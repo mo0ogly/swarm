@@ -7,6 +7,10 @@
     },
     "items": [
       {
+        "fr": "Le moteur réutilise la découverte groupée des missions au démarrage et conserve le contrôle des baux historiques avant la disponibilité HTTP.",
+        "en": "Engine startup reuses batched mission discovery and retains the legacy lease check before HTTP readiness."
+      },
+      {
         "fr": "swarm.sh authority restart attend la réponse HTTP du démon d’autorité redémarré avant de vérifier son PID et l’empreinte du binaire.",
         "en": "swarm.sh authority restart waits for the restarted authority daemon to answer HTTP before checking its PID and executable digest."
       },
