@@ -19,6 +19,35 @@ const check=(name,ok,detail)=>{checks.push({name,ok:!!ok,detail});if(!ok)throw E
 function run(bin,args,input){const r=spawnSync(bin,args,{env,input,encoding:'utf8'});if(r.status!==0)throw Error(args.join(' ')+': '+r.stderr);return r.stdout?JSON.parse(r.stdout):null}
 const free=()=>new Promise(res=>{const s=net.createServer();s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>res(p))})});
 async function listening(port,child){for(;;){if(child.exitCode!==null||child.signalCode!==null)throw Error('fixture child exited before listen: '+child.exitCode);const ok=await new Promise(res=>{const c=net.connect(port,'127.0.0.1',()=>{c.end();res(true)});c.on('error',()=>res(false))});if(ok)return;await new Promise(r=>setTimeout(r,50))}}
+/**
+ * Wait for the fixture's authenticated native capabilities before opening the
+ * cockpit. Socket bind can precede runtime readiness. Poll transport startup
+ * with per-request deadlines and report actual HTTP refusals immediately.
+ * The private fixture credential stays in memory and is never traced.
+ */
+async function engineReady(address,root,child){
+ const addressHash=require('node:crypto').createHash('sha256').update(address).digest('hex');
+ const keyPath=path.join(root,'.swarm','web-session-'+addressHash.slice(0,16));
+ for(;;){
+  if(child.exitCode!==null||child.signalCode!==null)throw Error('engine exited before HTTP readiness: '+(child.exitCode??child.signalCode));
+  if(fs.existsSync(keyPath)){
+   const key=fs.readFileSync(keyPath,'utf8').trim();
+   let response;
+   try{
+    response=await fetch('http://'+address+'/api/v1/native-capabilities',{redirect:'manual',signal:AbortSignal.timeout(1000),
+      headers:{Cookie:'swarm_session_'+addressHash.slice(0,12)+'='+key}});
+   }catch(error){
+    if(error.name!=='TimeoutError'&&!['ECONNREFUSED','ECONNRESET','UND_ERR_SOCKET'].includes(error.cause?.code))throw error;
+   }
+   if(response){
+    if(response.status!==200)throw Error('engine readiness refused: HTTP '+response.status);
+    const value=await response.json();
+    return value.schema_version===1&&value.profile==='rust-native-http1-observed';
+   }
+  }
+  await new Promise(resolve=>setTimeout(resolve,50));
+ }
+}
 (async()=>{let browser,success=false;try{
  const prep=run(daemonBin,['prepare','--dir',dir,'--controller-uid','4242','--admin','ana','--json']);
  fs.writeFileSync(path.join(dir,'configuration/authority.json'),JSON.stringify({schema_version:1,session_absolute_seconds:3600,session_idle_seconds:1800,argon2:{memory_kib:8,passes:1,parallelism:1},relay_body_max_bytes:16777216}));
@@ -30,7 +59,9 @@ async function listening(port,child){for(;;){if(child.exitCode!==null||child.sig
  const change={schema_version:shown.schema_version,event_id:'authority-ui',expected_revision:shown.revision,values,reason:'Authority Admin UI fixture',preview_token:''};const input=path.join(root,'change.json');
  fs.writeFileSync(input,JSON.stringify(change));change.preview_token=cli(['engine-settings','preview','--input',input,'--json']).preview_token;fs.writeFileSync(input,JSON.stringify(change));cli(['engine-settings','apply','--input',input,'--json']);
  const [enginePort,frontPort]=[await free(),await free()];
- children.push(spawn(engineBin,['--root',root,'web','127.0.0.1:'+enginePort],{env,stdio:['ignore',fs.openSync(path.join(output,'engine.stdout'),'w'),fs.openSync(path.join(output,'engine.stderr'),'w')]}));await listening(enginePort,children.at(-1));
+ const engineAddress='127.0.0.1:'+enginePort;
+ children.push(spawn(engineBin,['--root',root,'web',engineAddress],{env,stdio:['ignore',fs.openSync(path.join(output,'engine.stdout'),'w'),fs.openSync(path.join(output,'engine.stderr'),'w')]}));
+ check('protected engine readiness before Admin starts',await engineReady(engineAddress,root,children.at(-1)));
  children.push(spawn(daemonBin,['serve',...base,'--listen','127.0.0.1:'+frontPort,'--engine','127.0.0.1:'+enginePort],{env,stdio:['ignore',fs.openSync(path.join(output,'daemon.stdout'),'w'),fs.openSync(path.join(output,'daemon.stderr'),'w')]}));await listening(frontPort,children.at(-1));
  const origin='http://127.0.0.1:'+frontPort;
  browser=await puppeteer.launch({headless:true,executablePath:process.env.CHROME_BIN||'/opt/google/chrome/chrome',args:['--no-sandbox']});
@@ -42,7 +73,7 @@ async function listening(port,child){for(;;){if(child.exitCode!==null||child.sig
   const expected=expectedRefusals.get(m.location().url);
   if(expected!==undefined&&m.text().startsWith('Failed to load resource:')&&m.text().includes('status of '+expected))return;
   errors.push('console: '+m.text()+' ('+m.location().url+')')
- });page.on('response',r=>{if(r.status()>=400)errors.push('http: '+r.status()+' '+r.request().method()+' '+r.url())});
+ });page.on('response',r=>{if(r.status()>=400)errors.push('http: '+r.status()+' '+r.request().method()+' '+r.url()+(r.headers()['x-authority-failure']?' ['+r.headers()['x-authority-failure']+']':''))});
  await page.setViewport({width:1440,height:960});
 
  const digest = b => require('node:crypto').createHash('sha256').update(b).digest('hex');

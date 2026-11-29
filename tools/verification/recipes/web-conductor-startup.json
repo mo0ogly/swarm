@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "web-conductor-startup",
+  "inputs": [
+    "rust/Cargo.lock",
+    "rust/Cargo.toml",
+    "rust/crates/swarm-cli/Cargo.toml",
+    "rust/crates/swarm-cli/src/native_web/conductor.rs",
+    "rust/crates/swarm-engine/src/root_store/mission_discovery.rs",
+    "rust/crates/swarm-engine/src/mission_control_write.rs",
+    "docs/en/NATIVE-LOCAL-LAUNCHER.md",
+    "docs/architecture/NATIVE-LOCAL-LAUNCHER.md"
+  ],
+  "environment": {
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_INCREMENTAL": "0"
+  },
+  "steps": [
+    {
+      "id": "startup-preflight-under-settings-contention",
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-cli",
+        "--lib",
+        "native_web::conductor::tests::startup_preflight_reads_controls_without_per_work_reservation",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test native_web::conductor::tests::startup_preflight_reads_controls_without_per_work_reservation ... ok",
+        "test result: ok. 1 passed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}
