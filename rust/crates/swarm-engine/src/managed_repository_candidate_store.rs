@@ -636,7 +636,7 @@ mod tests {
         let workspace =
             super::super::prepare_worker(
                 &root, &work, &launch, &raw, &settings,
-                &rusqlite::Connection::open_in_memory().unwrap(), None,
+                &rusqlite::Connection::open_in_memory().unwrap(), None, false,
             ).unwrap();
         let agent = Agent {
             id: "agent".into(),
