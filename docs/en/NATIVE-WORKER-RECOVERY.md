@@ -392,9 +392,15 @@ flowchart TD
   G -.-> J[Git integration and acceptance still unported]
 ```
 
-Only a first manual attempt is enabled. Managed preview, automatic/FIFO launch,
-retry, immutable Git result retention and publication still refuse or remain
-unwired. Historical managed status still covers initial tasks without Agents.
+For managed requests supported by native admission, `agent preview` checks the
+repository and exact intent under a shared lock. It verifies a finalized copy
+for that intent against the current candidate. If a copy needs creation or
+publication, it returns `managed-worker-copy-preparation-required`. An occupied
+slot without proof for this intent returns `managed-worker-unattributed-copy`.
+A changed base returns `managed-worker-base-changed`. Preview leaves copy
+preparation and attribution intact. After verifying an existing copy, host
+preflight may create and remove a temporary write probe. The admission
+transaction is rolled back, and launch checks its prerequisites again.
 Legacy Go copies remain unqualified. Maintained recipe: `managed-manual-worker.json`,
 covering normal/subproject paths, prelaunch attribution/copy refusal and recovery,
 Git loss after launch, and cancellation with an unavailable workspace. Local
