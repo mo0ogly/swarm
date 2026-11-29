@@ -210,7 +210,7 @@ fn require_unclaimed(
 /// Derive private filenames from validated identifiers using fixed-size digests.
 /// The intent and completion marker share a directory with the archive so a
 /// directory sync can also reconcile a previously visible rename.
-fn retirement_stem(task: &str, event: &str) -> String {
+pub(super) fn retirement_stem(task: &str, event: &str) -> String {
     format!(
         ".retire-{}-{}",
         hash(task.as_bytes()),

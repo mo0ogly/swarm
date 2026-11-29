@@ -9,6 +9,9 @@ use std::{
 };
 #[path = "managed_repository_custody.rs"]
 mod custody;
+#[path = "managed_repository_submitted_custody.rs"]
+mod submitted_custody;
+pub(crate) use submitted_custody::submitted_custody;
 #[cfg(test)]
 pub(crate) use custody::observe_custody;
 pub(crate) use custody::{plan_custody, retire_custody};

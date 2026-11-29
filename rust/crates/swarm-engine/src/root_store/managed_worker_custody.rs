@@ -24,7 +24,8 @@ pub struct ManagedWorkerCustodyObservation {
 
 /// Read-only binding for the current submitted attempt and its retained result.
 /// This observation grants no filesystem mutation or future retirement authority.
-#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SubmittedWorkerCustodyObservation {
     pub work: String,
     pub revision: i64,
@@ -38,6 +39,18 @@ pub struct SubmittedWorkerCustodyObservation {
     pub report_sha256: String,
 }
 
+/// An exact proposed move of one attributed submitted worker's copy. It binds
+/// the immutable result and a same-filesystem inventory to the current Work.
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubmittedWorkerRetirementPlan {
+    pub schema_version: u32,
+    pub observation: SubmittedWorkerCustodyObservation,
+    pub copy_identity: (u64, u64),
+    pub inventory_sha256: String,
+    pub archive_name: String,
+}
+
 impl RootStore {
     /// Observe the exact native submission and original terminal receipt under
     /// a bound read snapshot. Verifies the attributed worker and retained Git
@@ -49,7 +62,50 @@ impl RootStore {
         task_id: &str,
         agent_id: &str,
     ) -> Result<SubmittedWorkerCustodyObservation, RootStoreError> {
+        self.with_submitted_worker(work_id, task_id, agent_id, false, |_, _, _, _, observed| Ok(observed))
+    }
+
+    /// Plan a displacement under the native reader lane. The returned plan
+    /// binds the exact worker, copy and its inventory. No intent is written.
+    pub fn plan_submitted_worker_retirement(
+        &self, work: &str, task: &str, agent: &str,
+    ) -> Result<SubmittedWorkerRetirementPlan, RootStoreError> {
+        self.with_submitted_worker(work, task, agent, false, |db, work, agent, settings, observation| {
+            crate::managed_repository::submitted_custody(
+                &self.directory, db, work, agent, settings, observation, None,
+            ).map_err(|cause| RootStoreError::Launch(Box::new(cause)))
+        })
+    }
+
+    /// Revalidate and move only the plan's original copy under the native SQL
+    /// writer and managed lane. Intent and receipt are durable; repeat the same
+    /// plan to reconcile an interrupted move. No graph or budget row is changed.
+    pub fn retire_submitted_worker_copy(
+        &self, expected: &SubmittedWorkerRetirementPlan,
+    ) -> Result<SubmittedWorkerRetirementPlan, RootStoreError> {
+        let subject = &expected.observation;
+        self.with_submitted_worker(&subject.work, &subject.task, &subject.agent, true, |db, work, agent, settings, observation| {
+            crate::managed_repository::submitted_custody(
+                &self.directory, db, work, agent, settings, observation, Some(expected),
+            ).map_err(|cause| RootStoreError::Launch(Box::new(cause)))
+        })
+    }
+
+    /// Keep the opened Root, settings reservation and one SQL snapshot through
+    /// the attribution check and subsequent custody action. Writer mode reserves
+    /// SQLite before inspection and still rolls back without changing any row.
+    fn with_submitted_worker<T>(
+        &self,
+        work_id: &str,
+        task_id: &str,
+        agent_id: &str,
+        writer: bool,
+        apply: impl FnOnce(&rusqlite::Connection, &crate::Work, &crate::Agent, &crate::EngineSettingsDocument, SubmittedWorkerCustodyObservation) -> Result<T, RootStoreError>,
+    ) -> Result<T, RootStoreError> {
         use RootStoreError as E;
+        if writer && !self.writable {
+            return Err(E::Refused("root-read-only"));
+        }
         if [work_id, task_id, agent_id]
             .iter()
             .any(|id| !swarm_identity_contract::name(id.as_bytes()))
@@ -59,7 +115,8 @@ impl RootStore {
         let launch = |cause: AgentLaunchError| E::Launch(Box::new(cause));
         material_path::with_material_read(self, || {
             let settings = Self::read_settings_from(&self.directory)?;
-            let mut snapshot = self.db.unchecked_transaction().map_err(E::Sql)?;
+            let behavior = if writer { rusqlite::TransactionBehavior::Immediate } else { rusqlite::TransactionBehavior::Deferred };
+            let mut snapshot = rusqlite::Transaction::new_unchecked(&self.db, behavior).map_err(E::Sql)?;
             snapshot.set_drop_behavior(rusqlite::DropBehavior::Ignore);
             let observation = (|| {
                 let work = crate::read_recorded_work(&snapshot, work_id).map_err(E::Work)?;
@@ -92,18 +149,19 @@ impl RootStore {
                 if retained.report_path != submission.report_path || retained.report_sha256 != submission.report_sha256 {
                     return Err(E::Refused("managed-submitted-custody-result-mismatch"));
                 }
-                Ok(SubmittedWorkerCustodyObservation {
-                    work: work.id,
+                let observed = SubmittedWorkerCustodyObservation {
+                    work: work.id.clone(),
                     revision: work.revision,
                     task: task_id.to_owned(),
-                    agent: agent.id,
-                    attempt: agent.attempt_id,
+                    agent: agent.id.clone(),
+                    attempt: agent.attempt_id.clone(),
                     submission_event: submission.event_id,
                     completion_sha256: completion.receipt_sha256,
                     result_commit: retained.commit,
                     report_path: retained.report_path,
                     report_sha256: retained.report_sha256,
-                })
+                };
+                apply(&snapshot, &work, &agent, &settings, observed)
             })();
             finished(observation, snapshot.rollback().map_err(E::Sql))
         })

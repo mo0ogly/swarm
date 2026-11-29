@@ -624,6 +624,19 @@ impl LocalDirectory {
     /// consumers must check selected file ownership/type/bytes again before use.
     #[cfg(target_os = "linux")]
     pub(crate) fn names(&self) -> Result<Vec<Vec<u8>>, LocalStorageError> {
+        self.names_with_mode(true)
+    }
+
+    /// List raw names in a retained user-owned directory inside an already
+    /// private tree. Ordinary Git directory permission bits are retained.
+    /// Callers still validate individual names and the enclosing private root.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn names_owned(&self) -> Result<Vec<Vec<u8>>, LocalStorageError> {
+        self.names_with_mode(false)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn names_with_mode(&self, private: bool) -> Result<Vec<Vec<u8>>, LocalStorageError> {
         let fd = fs::openat(
             &self.file,
             ".",
@@ -633,7 +646,7 @@ impl LocalDirectory {
         .map_err(|e| LocalStorageError::new(LocalStorageOperation::OpenDirectory, e))?;
         let file: File = fd.into();
         let result = (|| {
-            owned(&file, true)?;
+            owned_mode(&file, true, private)?;
             let mut buffer = vec![
                 std::mem::MaybeUninit::<u8>::uninit();
                 usize::from(u16::MAX) + 1 + std::mem::align_of::<u64>()

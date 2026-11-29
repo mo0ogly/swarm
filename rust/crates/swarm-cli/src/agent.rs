@@ -27,8 +27,8 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
         return custody_preview(a, out);
     }
     #[cfg(target_os = "linux")]
-    if a.pos.get(1).is_some_and(|v| v == "custody-submitted-preview") {
-        return submitted_custody_preview(a, out);
+    if a.pos.get(1).is_some_and(|v| matches!(v.as_str(), "custody-submitted-preview" | "custody-submitted-plan" | "custody-submitted-retire")) {
+        return submitted_custody(a, out);
     }
     #[cfg(target_os = "linux")]
     if a.pos.get(1).is_some_and(|v| v == "history") {
@@ -450,23 +450,49 @@ fn custody_preview(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
     }
 }
 
-/// Read a submitted attempt's frozen custody observation from the opened Root.
-/// Emit bytes only after the read snapshot and Root have closed successfully.
+/// Observe, plan or replay a submitted copy's custody without changing Work.
+/// The writer requires the exact plan and emits only after the owned Root closes.
 #[cfg(target_os = "linux")]
-fn submitted_custody_preview(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
-    if a.pos.len() != 5 || !a.input.is_empty() || !a.output.is_empty()
+fn submitted_custody(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
+    let retire = a.pos[1] == "custody-submitted-retire";
+    if a.pos.len() != 5 || retire == a.input.is_empty() || !a.output.is_empty()
         || a.server || !a.task.is_empty() || a.phase != "delivery"
     {
         return Err(CliError::Usage);
     }
+    let (work, task, agent) = (&a.pos[2], &a.pos[3], &a.pos[4]);
+    let plan = if retire {
+        let bytes = if a.input == "-" {
+            swarm_engine::read_command_document(&mut std::io::stdin().lock())
+        } else {
+            swarm_engine::read_command_file(Path::new(&a.input))
+        }.map_err(CliError::CommandInput)?;
+        let expected: swarm_engine::SubmittedWorkerRetirementPlan =
+            serde_json::from_slice(&bytes).map_err(|_| CliError::Usage)?;
+        let subject = &expected.observation;
+        if (&subject.work, &subject.task, &subject.agent) != (work, task, agent) {
+            return Err(CliError::Usage);
+        }
+        Some(expected)
+    } else {
+        None
+    };
     let root_error = |error| CliError::Root(Box::new(error));
-    let root = swarm_engine::RootStore::open(Path::new(&a.root), false).map_err(root_error)?;
-    let observation = root.observe_submitted_worker_custody(&a.pos[2], &a.pos[3], &a.pos[4]);
-    match (observation, root.close()) {
-        (Ok(value), Ok(())) => write_output(out, &json_bytes(&value).map_err(CliError::Output)?).map(|()| 0),
-        (Err(error), Ok(())) | (Ok(_), Err(error)) => Err(root_error(error)),
+    let root = swarm_engine::RootStore::open(Path::new(&a.root), retire).map_err(root_error)?;
+    let result = match plan {
+        Some(plan) => root.retire_submitted_worker_copy(&plan).map_err(root_error)
+            .and_then(|value| json_bytes(&value).map_err(CliError::Output)),
+        None if a.pos[1] == "custody-submitted-plan" => root.plan_submitted_worker_retirement(work, task, agent)
+            .map_err(root_error).and_then(|value| json_bytes(&value).map_err(CliError::Output)),
+        None => root.observe_submitted_worker_custody(work, task, agent)
+            .map_err(root_error).and_then(|value| json_bytes(&value).map_err(CliError::Output)),
+    };
+    match (result, root.close()) {
+        (Ok(bytes), Ok(())) => write_output(out, &bytes).map(|()| 0),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(_), Err(error)) => Err(root_error(error)),
         (Err(primary), Err(cleanup)) => Err(CliError::RootCleanup {
-            primary: Box::new(root_error(primary)),
+            primary: Box::new(primary),
             cleanup: Box::new(cleanup),
         }),
     }

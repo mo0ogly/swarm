@@ -1674,6 +1674,32 @@ has moved. The move is still a fixture prototype. Set `SWARM_STATUS_CONTRACT_BIN
 `SWARM_STATUS_CONTRACT_PROFILE` and `SWARM_SUBMITTED_CUSTODY_FIXTURE_OUTPUT`
 (a new directory in admitted evidence storage).
 
+`native-submitted-worker-retirement.json` exerce deux Roots jetables avec un
+binaire natif normal. `agent custody-submitted-plan WORK TASK AGENT --root ROOT --json`
+lie le rapport figé, l’identité et l’inventaire de la copie. `agent
+custody-submitted-retire WORK TASK AGENT --root ROOT --input PLAN --json` exige
+le plan exact, réserve le writer SQLite et le verrou géré, puis synchronise
+l’intention, déplace sans remplacement et publie le reçu. La copie déplacée
+est conservée sur le même filesystem. Rejouer le même plan pour réconcilier
+un arrêt, sous les mêmes coordonnées, sans changer les lignes du Work.
+Le verrou protège les lecteurs coopératifs et les références natives vérifiées.
+Les lecteurs externes non coopératifs, liens et entrées spéciales restent hors
+preuve. La recette exige `strace`, un témoin valide et vérifie un `SIGKILL`
+sur le chemin CLI, avant le reçu. Elle reprend les trois variables de recette
+du prévol. Elle n’autorise aucune opération sur une copie réelle.
+
+`native-submitted-worker-retirement.json` exercises two disposable Roots on a
+normal binary. The plan binds the frozen submission, copy identity and
+inventory. The writer reserves SQLite and the managed lane, synchronizes the
+intent, renames without replacement and publishes the receipt. The relocated
+copy remains on the same filesystem. Replay the exact plan after interruption
+with the same coordinates. Work and budget records remain unchanged.
+Cooperating readers and checked native references are covered. External
+uncoordinated readers, links and special entries remain outside proof.
+The recipe uses the preview recipe's three environment variables and
+requires `strace` to observe a positive control and a CLI `SIGKILL`
+before the receipt. It authorizes no real-copy operation.
+
 `native-receipt-binding.json` checks the exact policy/slot/result mapping with
 eight targeted Rust data tests, then uses the supplied normal native binary for
 real control execution, failure/reconciliation and output-loss replay. It starts

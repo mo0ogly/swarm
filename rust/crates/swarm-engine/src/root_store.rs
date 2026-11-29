@@ -81,7 +81,7 @@ mod material_path;
 #[cfg(target_os = "linux")]
 mod managed_worker_custody;
 #[cfg(target_os = "linux")]
-pub use managed_worker_custody::{ManagedWorkerCustodyObservation, SubmittedWorkerCustodyObservation};
+pub use managed_worker_custody::{ManagedWorkerCustodyObservation, SubmittedWorkerCustodyObservation, SubmittedWorkerRetirementPlan};
 mod trust_store;
 #[cfg(target_os = "linux")]
 mod p02_invoice;
