@@ -8,7 +8,8 @@
     "rust/crates/swarm-engine/src/invoice_draft_pilot/*.rs",
     "tests/fixture_area.py",
     "tools/verification/recipe.py",
-    "rust/crates/swarm-engine/src/invoice_draft_pilot/projection_fixture/*.rs"
+    "rust/crates/swarm-engine/src/invoice_draft_pilot/projection_fixture/*.rs",
+    "rust/crates/swarm-engine/src/invoice_draft_pilot/projection_fixture/scoring/*.rs"
   ],
   "environment": {},
   "steps": [
@@ -33,7 +34,9 @@
         "projection_revalidates_exact_recipient_revision_and_current_policy ... ok",
         "scored_projection_has_the_three_documented_boundary_outcomes ... ok",
         "scored_projection_refuses_invalid_configuration_and_foreign_grant ... ok",
-        "test result: ok. 5 passed; 0 failed"
+        "typed_delivery_records_one_decision_only_at_the_approved_endpoint ... ok",
+        "typed_delivery_rejects_mismatched_instances_and_stale_policy_before_effect ... ok",
+        "test result: ok. 7 passed; 0 failed"
       ],
       "required_stderr": []
     }

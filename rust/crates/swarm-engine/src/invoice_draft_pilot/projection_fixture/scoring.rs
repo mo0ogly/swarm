@@ -1,5 +1,7 @@
 //! Closed score-based decision for the in-memory fixture.
 
+pub mod delivery;
+
 use super::{Authority, DomainBound, ExecutionDomain, Grant, Policy, Projected};
 use super::{ProjectionRefusal, Protected, ReviewDecision};
 

@@ -292,4 +292,95 @@ mod tests {
             ReviewDecision::ReviewRequired
         );
     }
+
+    #[test]
+    fn typed_delivery_records_one_decision_only_at_the_approved_endpoint() {
+        use scoring::delivery::{Endpoint, Receiver};
+        use scoring::{ScoredSource, ScoringAuthority, Thresholds};
+        let (policy, domain) = context();
+        let authority = ScoringAuthority::for_fixture(
+            &domain,
+            RECIPIENT,
+            REVISION,
+            Thresholds::new(30, 70).unwrap(),
+        )
+        .unwrap();
+        let endpoint = Endpoint::for_fixture(RECIPIENT.into());
+        let mut receiver = Receiver::for_fixture(&authority, &endpoint);
+        let source = source(&domain).validate(|_| Ok(())).unwrap();
+        let delivery = authority
+            .authorize_delivery(
+                ScoredSource::for_fixture(source, 29).unwrap(),
+                &authority.grant(),
+                &endpoint,
+                &policy,
+                REVISION,
+            )
+            .unwrap();
+        assert!(receiver.decisions().is_empty());
+        receiver.receive(delivery, &policy, REVISION).unwrap();
+        assert_eq!(receiver.decisions(), &[ReviewDecision::Approve]);
+    }
+
+    #[test]
+    fn typed_delivery_rejects_mismatched_instances_and_stale_policy_before_effect() {
+        use scoring::delivery::{DeliveryRefusal, Endpoint, Receiver};
+        use scoring::{ScoredSource, ScoringAuthority, Thresholds};
+        let (policy, domain) = context();
+        let build = || {
+            ScoringAuthority::for_fixture(
+                &domain,
+                RECIPIENT,
+                REVISION,
+                Thresholds::new(30, 70).unwrap(),
+            )
+            .unwrap()
+        };
+        let authority = build();
+        let other_authority = build();
+        let endpoint = Endpoint::for_fixture(RECIPIENT.into());
+        let other_endpoint = Endpoint::for_fixture(RECIPIENT.into());
+        let issue = || {
+            let input = source(&domain).validate(|_| Ok(())).unwrap();
+            authority
+                .authorize_delivery(
+                    ScoredSource::for_fixture(input, 70).unwrap(),
+                    &authority.grant(),
+                    &endpoint,
+                    &policy,
+                    REVISION,
+                )
+                .unwrap()
+        };
+        let mut wrong_authority = Receiver::for_fixture(&other_authority, &endpoint);
+        let mut wrong_endpoint = Receiver::for_fixture(&authority, &other_endpoint);
+        let mut receiver = Receiver::for_fixture(&authority, &endpoint);
+        assert_eq!(
+            wrong_authority.receive(issue(), &policy, REVISION),
+            Err(DeliveryRefusal::WrongAuthority)
+        );
+        assert_eq!(
+            wrong_endpoint.receive(issue(), &policy, REVISION),
+            Err(DeliveryRefusal::WrongEndpoint)
+        );
+        assert_eq!(
+            receiver.receive(issue(), &policy, REVISION + 1),
+            Err(DeliveryRefusal::ChangedRevision)
+        );
+        let mut changed_policy = policy.clone();
+        changed_policy.levels[0].name_en = "Updated".into();
+        assert_eq!(
+            receiver.receive(issue(), &changed_policy, REVISION),
+            Err(DeliveryRefusal::Domain(ConfidentialityError::PolicyChanged)),
+        );
+        assert!(wrong_authority.decisions().is_empty());
+        assert!(wrong_endpoint.decisions().is_empty());
+        assert!(receiver.decisions().is_empty());
+        receiver.receive(issue(), &policy, REVISION).unwrap();
+        assert_eq!(
+            receiver.receive(issue(), &policy, REVISION),
+            Err(DeliveryRefusal::AlreadyReceived)
+        );
+        assert_eq!(receiver.decisions(), &[ReviewDecision::Refuse]);
+    }
 }
