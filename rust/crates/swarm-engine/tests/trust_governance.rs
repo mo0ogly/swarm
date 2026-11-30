@@ -5,8 +5,7 @@ struct Fixture(std::path::PathBuf);
 impl Fixture {
     /// Initialize one owned private root; retain it on a failed assertion.
     fn new() -> Self {
-        let p =
-            swarm_engine::fixture_root("governance-");
+        let p = swarm_engine::fixture_root("governance-");
         RootStore::initialize(&p, &mut SystemEnvironment)
             .unwrap()
             .close()
@@ -146,8 +145,7 @@ fn governance_public_signatures_checkpoints_and_revocation() {
     );
     let pin = activated["registry"]["keys"][id].clone();
     // Persist the public pin outside the producer root, then acquire it again.
-    let pin_path =
-        swarm_engine::fixture_root("independent-pin-").join("pin.json");
+    let pin_path = swarm_engine::fixture_root("independent-pin-").join("pin.json");
     std::fs::write(&pin_path, serde_json::to_vec(&pin).unwrap()).unwrap();
     let independent: Value = serde_json::from_slice(&std::fs::read(&pin_path).unwrap()).unwrap();
     let bundle = f.call("public-anchor", &json!({}), "fixture-admin-token");
@@ -181,6 +179,42 @@ fn governance_public_signatures_checkpoints_and_revocation() {
     assert!(
         extended.anchor["sequence"].as_u64().unwrap() > valid.anchor["sequence"].as_u64().unwrap()
     );
+    // The retention owner takes its pin separately from the producer bundle.
+    use swarm_engine::{CheckpointUpdate, PublicCheckpointRetention};
+    let mut retention = PublicCheckpointRetention::default();
+    let pin = serde_json::to_vec(&independent).unwrap();
+    let original = serde_json::to_vec(&valid).unwrap();
+    let extension = serde_json::to_vec(&extended).unwrap();
+    assert_eq!(retention.sequence(), None);
+    assert_eq!(
+        retention.retain(&original, &pin).unwrap(),
+        CheckpointUpdate::Advanced
+    );
+    assert_eq!(
+        retention.retain(&original, &pin).unwrap(),
+        CheckpointUpdate::Unchanged
+    );
+    assert_eq!(
+        retention.retain(&extension, &pin).unwrap(),
+        CheckpointUpdate::Advanced
+    );
+    let retained_seq = extended.anchor["sequence"].as_i64();
+    assert_eq!(retention.sequence(), retained_seq);
+    assert_eq!(
+        retention.retain(&original, &pin).unwrap_err().reason(),
+        "trust-public-checkpoint-rollback"
+    );
+    let mut unrelated_pin = independent.clone();
+    unrelated_pin["key_id"] = "other-fixture-key".into();
+    assert_eq!(
+        retention
+            .retain(&extension, &serde_json::to_vec(&unrelated_pin).unwrap())
+            .unwrap_err()
+            .reason(),
+        "trust-public-retention-key-mismatch"
+    );
+    assert_eq!(retention.sequence(), retained_seq);
+
     extended.trusted_checkpoint = Some(checkpoint);
     let reply: Value = serde_json::from_slice(&strict(&extended).unwrap()).unwrap();
     assert_eq!(reply["checkpoint_verified"], true);
@@ -560,11 +594,40 @@ fn governance_review_revocation_preserves_historical_audit() {
 /// unknown recovery, then change principal groups without allowing a fresh write.
 #[test]
 fn governance_reconcile_survives_later_group_conflict() {
-    for changed in [false,true] {
-        let f=Fixture::new();let mut c=config("configure",0);c["role_separation"]=policy();f.call("config-apply",&c,"");
-        let a=approved(&f);assert_eq!(f.call("commit",&cmd("lost",json!({"action_id":a["id"],"lose_response":true})),"fixture-executor-token")["state"],"unknown");
-        if changed {let mut c=config("changed",1);let mut p=policy();p["principals"]["executor"]=p["principals"]["requester"].clone();c["role_separation"]=p;f.call("config-apply",&c,"");}
-        let v=f.call("reconcile",&cmd("readback",json!({"action_id":a["id"]})),"fixture-executor-token");assert_eq!(v["state"],"reconciled");assert_eq!(f.call("show",&json!({}),"")["ledger"].as_array().unwrap().len(),1);
+    for changed in [false, true] {
+        let f = Fixture::new();
+        let mut c = config("configure", 0);
+        c["role_separation"] = policy();
+        f.call("config-apply", &c, "");
+        let a = approved(&f);
+        assert_eq!(
+            f.call(
+                "commit",
+                &cmd("lost", json!({"action_id":a["id"],"lose_response":true})),
+                "fixture-executor-token"
+            )["state"],
+            "unknown"
+        );
+        if changed {
+            let mut c = config("changed", 1);
+            let mut p = policy();
+            p["principals"]["executor"] = p["principals"]["requester"].clone();
+            c["role_separation"] = p;
+            f.call("config-apply", &c, "");
+        }
+        let v = f.call(
+            "reconcile",
+            &cmd("readback", json!({"action_id":a["id"]})),
+            "fixture-executor-token",
+        );
+        assert_eq!(v["state"], "reconciled");
+        assert_eq!(
+            f.call("show", &json!({}), "")["ledger"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
     }
 }
 
@@ -572,20 +635,63 @@ fn governance_reconcile_survives_later_group_conflict() {
 /// must preserve its ordinary attributed business denial and unchanged effects.
 #[test]
 fn governance_review_new_missing_target_is_recorded() {
-    let f=Fixture::new();let mut c=config("configure",0);c["role_separation"]=policy();f.call("config-apply",&c,"");let _=approved(&f);
-    let before=f.call("show",&json!({}),"");let v=f.call("approve",&cmd("absent",json!({"action_id":"missing-action","mandate_id":"invoice","content_digest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","amount_minor":450,"currency":"EUR","beneficiary":"supplier"})),"fixture-approver-token");
-    assert_eq!(v["state"],"denied");assert_eq!(v["reason"],"action absente");let after=f.call("show",&json!({}),"");assert_eq!(after["evidence_count"].as_u64().unwrap(),before["evidence_count"].as_u64().unwrap()+1);assert_eq!(after["actions"],before["actions"]);assert_eq!(after["ledger"],before["ledger"]);
+    let f = Fixture::new();
+    let mut c = config("configure", 0);
+    c["role_separation"] = policy();
+    f.call("config-apply", &c, "");
+    let _ = approved(&f);
+    let before = f.call("show", &json!({}), "");
+    let v=f.call("approve",&cmd("absent",json!({"action_id":"missing-action","mandate_id":"invoice","content_digest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","amount_minor":450,"currency":"EUR","beneficiary":"supplier"})),"fixture-approver-token");
+    assert_eq!(v["state"], "denied");
+    assert_eq!(v["reason"], "action absente");
+    let after = f.call("show", &json!({}), "");
+    assert_eq!(
+        after["evidence_count"].as_u64().unwrap(),
+        before["evidence_count"].as_u64().unwrap() + 1
+    );
+    assert_eq!(after["actions"], before["actions"]);
+    assert_eq!(after["ledger"], before["ledger"]);
 }
 
 /// An inherited public registry may be revoked in its own Root without touching
 /// private material owned by another Root in the same persistent process.
 #[test]
 fn governance_review_new_foreign_root_revoke_is_independent() {
-    let a=Fixture::new();a.call("config-apply",&signing_config(),"");let p=a.call("evidence-key-prepare",&key_change("prepare",0,""),"fixture-admin-token");let id=p["key_id"].as_str().unwrap();a.call("evidence-key-activate",&key_change("activate",1,id),"fixture-second-admin-token");a.call("public-anchor",&json!({}),"fixture-admin-token");
-    let b=Fixture::new();for name in ["trust-actions.json","trust-actions-proof.key"]{std::fs::copy(a.0.join(".swarm").join(name),b.0.join(".swarm").join(name)).unwrap();}
-    assert_eq!(b.call("show",&json!({}),"")["public_evidence_runtime"]["private_available"][id],false);
-    assert_eq!(b.call("evidence-key-revoke",&key_change("revoke-copy",2,id),"fixture-admin-token")["registry"]["keys"][id]["status"],"revoked");
-    assert_eq!(a.call("show",&json!({}),"")["public_evidence_runtime"]["private_available"][id],true);a.call("public-anchor",&json!({}),"fixture-admin-token");
+    let a = Fixture::new();
+    a.call("config-apply", &signing_config(), "");
+    let p = a.call(
+        "evidence-key-prepare",
+        &key_change("prepare", 0, ""),
+        "fixture-admin-token",
+    );
+    let id = p["key_id"].as_str().unwrap();
+    a.call(
+        "evidence-key-activate",
+        &key_change("activate", 1, id),
+        "fixture-second-admin-token",
+    );
+    a.call("public-anchor", &json!({}), "fixture-admin-token");
+    let b = Fixture::new();
+    for name in ["trust-actions.json", "trust-actions-proof.key"] {
+        std::fs::copy(a.0.join(".swarm").join(name), b.0.join(".swarm").join(name)).unwrap();
+    }
+    assert_eq!(
+        b.call("show", &json!({}), "")["public_evidence_runtime"]["private_available"][id],
+        false
+    );
+    assert_eq!(
+        b.call(
+            "evidence-key-revoke",
+            &key_change("revoke-copy", 2, id),
+            "fixture-admin-token"
+        )["registry"]["keys"][id]["status"],
+        "revoked"
+    );
+    assert_eq!(
+        a.call("show", &json!({}), "")["public_evidence_runtime"]["private_available"][id],
+        true
+    );
+    a.call("public-anchor", &json!({}), "fixture-admin-token");
 }
 
 /// Enrollment mapping declares roles only. It must disable the old local bearer
@@ -600,11 +706,17 @@ fn governance_enrollment_mapping_has_no_local_token_fallback() {
     c["identities"][3].as_object_mut().unwrap().remove("token");
     c["identities"][3]["enrollment_principal"] = principal.clone();
     assert_eq!(f.call("config-preview", &c, "")["applied"], false);
-    assert_eq!(before, std::fs::read(f.0.join(".swarm/trust-actions.json")).unwrap());
+    assert_eq!(
+        before,
+        std::fs::read(f.0.join(".swarm/trust-actions.json")).unwrap()
+    );
     f.call("config-apply", &c, "");
-    assert_eq!(f.call("show", &json!({}), "")["identities"][3]["enrollment_principal"], principal);
+    assert_eq!(
+        f.call("show", &json!({}), "")["identities"][3]["enrollment_principal"],
+        principal
+    );
     let mut c = config("alias-refusal", 2);
-    for i in [1,3] {
+    for i in [1, 3] {
         c["identities"][i].as_object_mut().unwrap().remove("token");
         c["identities"][i]["enrollment_principal"] = principal.clone();
     }
@@ -612,8 +724,13 @@ fn governance_enrollment_mapping_has_no_local_token_fallback() {
     let s = RootStore::open(&f.0, true).unwrap();
     let before = std::fs::read(f.0.join(".swarm/trust-actions.json")).unwrap();
     let raw = serde_json::to_vec(&c).unwrap();
-    assert!(s.trust_as_principal("config-preview", &raw, "fixture-admin-token").is_err());
+    assert!(s
+        .trust_as_principal("config-preview", &raw, "fixture-admin-token")
+        .is_err());
     assert!(s.trust("config-preview", &raw, "").is_err());
-    assert_eq!(before, std::fs::read(f.0.join(".swarm/trust-actions.json")).unwrap());
+    assert_eq!(
+        before,
+        std::fs::read(f.0.join(".swarm/trust-actions.json")).unwrap()
+    );
     s.close().unwrap();
 }
