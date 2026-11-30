@@ -798,6 +798,16 @@ Les sources doivent être attribuées par un producteur de confiance. La
 transaction d’un index externe et la revalidation avant remise au contexte
 restent à qualifier.
 
+## Classement des mémoires versionnées — T3.05
+
+Le moteur Rust applique la politique de lecture des passages, puis résout
+chaque référence admissible dans le Work courant fourni, avec le vérificateur
+RETEX et les dépendances transitives. Le calcul du score reçoit la version
+résolue. Une ascendance périmée ou une erreur du vérificateur interrompt le lot
+avant le calcul et conserve la cause. L'appelant fournit les labels attribués
+et l'instantané courant. Les index vectoriels externes, la remise en cours
+et les copies déjà divulguées restent hors de ce contrôle.
+
 ## Ouverture d’un document attribué — T4.02
 
 Le producteur de confiance peut lier l’identifiant, la génération, la
