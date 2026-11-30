@@ -820,3 +820,16 @@ Une habilitation restaurée à une autre révision impose une réadmission.
 Les refus observés préservent les deux étiquettes et les effets déjà acquis.
 Ce code de fixture conserve les invariants de la variante de recherche.
 L’adoption dans le moniteur réel reste une décision distincte.
+
+## Registre isolé du budget de sortie — P01
+
+La fixture Rust lit les trois valeurs validées du réglage P01. Elle
+enregistre une fenêtre explicite par portée sous la révision fournie.
+Plafonds et bornes correspondent au registre avant chaque réservation.
+Une transaction SQLite d’écriture préalable compte les appels et les octets
+UTF-8, réserve ces unités et conserve l’identifiant d’émission et l’empreinte.
+Le rejeu exact retrouve l’imputation après réouverture et ne la répète pas.
+Un rejeu divergent, une fenêtre superposée, une nouvelle demande hors
+fenêtre ou à épuisement échoue. Une erreur de commit impose une relecture.
+La fixture travaille sur sa propre base. Elle n’émet aucun appel et
+n’authentifie ni portée, ni récepteur. Ces preuves relèvent du point d’émission.

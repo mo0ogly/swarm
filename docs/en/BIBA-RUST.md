@@ -775,3 +775,15 @@ denies fresh admission. A clearance restored at a different revision
 requires readmission. Observed refusals preserve both labels and prior
 effects. This fixture implements the research variant's invariants.
 Adoption in the actual monitor remains a separate decision.
+
+## Isolated output budget ledger — P01
+
+The Rust fixture reads the three validated P01 setting values and registers
+an explicit window per scope under the supplied revision. It matches limits
+and time bounds on each reservation. An immediate SQLite transaction counts
+calls and UTF-8 bytes, reserves them and retains the emission ID and digest.
+Exact replay finds the existing charge after reopening without counting it
+again. Divergent replay, overlapping windows, new requests outside the
+window and exhaustion refuse. A commit error requires rereading the ledger.
+The fixture uses its own database. It performs no emission and does not
+authenticate scope or receiver. Those proofs belong to the emission point.
