@@ -414,7 +414,24 @@ fn verify_anchor(export: &ProofExport, a: &PublicAnchor, key: &PublicKey) -> Res
 /// and rejects authentic rollback/divergence. Omission explicitly reports false;
 /// null/incomplete checkpoints refuse. No external service or time is inferred.
 pub fn verify(raw: &[u8]) -> Result<Vec<u8>, E> {
+    verify_input(decode(raw)?)
+}
+
+/// Verify a signed export against a mandatory, separately acquired checkpoint.
+/// Absence refuses with a stable integrity reason. Malformed input and
+/// checkpoint mismatches propagate their existing typed errors. This read-only
+/// operation trusts the caller's pins and never consults Root, network or time.
+pub fn verify_checkpoint(raw: &[u8]) -> Result<Vec<u8>, E> {
     let input: VerifyInput = decode(raw)?;
+    if input.trusted_checkpoint.is_none() {
+        return Err(E::Integrity("trust-public-checkpoint-required"));
+    }
+    verify_input(input)
+}
+
+/// Verify the current anchor and any checkpoint against the same export bytes.
+/// A supplied checkpoint always participates in the verdict.
+fn verify_input(input: VerifyInput) -> Result<Vec<u8>, E> {
     verify_anchor(&input.export, &input.anchor, &input.trusted_key)?;
     let checkpoint_verified = if let Some(c) = &input.trusted_checkpoint {
         if c.anchor.sequence < 1 || c.anchor.sequence > input.anchor.sequence {

@@ -66,6 +66,12 @@
         "PASS audit-complete-links",
         "PASS business-replay-after-server-restart",
         "PASS extension-across-rotation",
+        "PASS strict-cli-checkpoint-missing",
+        "PASS strict-http-checkpoint-missing",
+        "PASS strict-cli-checkpoint-verified",
+        "PASS strict-http-checkpoint-verified",
+        "PASS strict-extension-across-rotation",
+        "PASS strict-authentic-rollback-denied",
         "PASS governance-browser-public-flow",
         "GOVERNANCE_PUBLIC_PASS",
         "GOVERNANCE_REPLAY_EVIDENCE"

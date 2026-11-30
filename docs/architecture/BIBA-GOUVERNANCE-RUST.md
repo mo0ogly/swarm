@@ -163,6 +163,14 @@ voie de confiance ; une troncature ou divergence du préfixe attendu refuse.
 Les champs `trusted_*` expriment une précondition de l’appelant : les prendre dans
 le seul bundle attaquable ne constitue pas une acquisition indépendante.
 
+Pour exiger cette preuve, utiliser `trust public-verify-checkpoint --input verification.json`
+ou `POST /api/v1/trust-actions?action=public-verify-checkpoint` dans une session
+autorisée. Fournir les mêmes octets de requête et un `trusted_checkpoint` acquis
+séparément. Un succès inclut `checkpoint_verified:true`. Sans checkpoint,
+l'opération refuse avec `trust-public-checkpoint-required`. Une valeur nulle
+ou incomplète provoque un refus de format. Le mode existant conserve son
+checkpoint facultatif. Choisir le mode strict en dehors du document reçu.
+
 Le nouveau domaine est `swarm-rust-public-evidence-v1`, schéma 1. Sa préimage
 Ed25519 est un objet sérialisé par le codec Go-compatible partagé, dans cet ordre :
 `domain`, `schema_version`, `key_id`, `registry_revision`,
