@@ -1,6 +1,6 @@
 # Orchestration Tokio dans Swarm
 
-[English](../en/TOKIO-ORCHESTRATION.md) · [Plan Biba](../plans/actions-confiance/BIBA-TRANSVERSE-APEX.md) · [Qualification ciblée](#rejouer-la-qualification-ciblée)
+[English](../en/TOKIO-ORCHESTRATION.md) · [Plan Biba](../plans/actions-confiance/BIBA-TRANSVERSE-APEX.md) · [Qualification ciblée](#rejouer-la-qualification-ciblée) · [Preuves D11 sur dev.380](#repères-des-preuves-dev-380)
 
 ## Ordre d’admission dans le conducteur de mission
 
@@ -52,9 +52,9 @@ flowchart LR
   Transport --> Client
 ```
 
-Dans la source moteur, l’ordre des écritures sur le tour règle la concurrence entre l’arrêt et la finalisation. Si l’arrêt a enregistré `stopping` en premier, la finalisation enregistre `interrupted` et écarte la réponse. Si la finalisation a déjà enregistré un état terminal, l’arrêt sert cet état sous le contrôle de lecture applicable. [Finalisation](../../rust/crates/swarm-engine/src/root_store/preparation_call.rs#L1137) · [Arrêt](../../rust/crates/swarm-engine/src/root_store/preparation_call.rs#L1281).
+Dans la source moteur, l’ordre des écritures sur le tour règle la concurrence entre l’arrêt et la finalisation. Si l’arrêt a enregistré `stopping` en premier, la finalisation enregistre `interrupted` et écarte la réponse. Si la finalisation a déjà enregistré un état terminal, l’arrêt sert cet état sous le contrôle de lecture applicable. [Finalisation](../../rust/crates/swarm-engine/src/root_store/preparation_call.rs#L1192-L1225) · [Arrêt](../../rust/crates/swarm-engine/src/root_store/preparation_call.rs#L1336-L1412).
 
-Sur dev.380, les fixtures avec fournisseur inerte ont vérifié le nominal, l’arrêt avec sortie retenue, le refus de saturation avec reprise explicite et la persistance après déconnexion. La qualification ciblée a aussi observé un arrêt qui conserve un candidat déjà enregistré, puis un arrêt qui interrompt un tour après drainage des octets du fournisseur mais avant publication. Le drainage ne situe pas la fin du parsing ni le dernier contrôle avant le commit. Le périmètre général D11 dépend de preuves propres à chaque frontière.
+Sur dev.380, les fixtures avec fournisseur inerte ont vérifié le nominal, l’arrêt avec sortie retenue, le refus de saturation avec reprise explicite et la persistance après déconnexion. La qualification ciblée a aussi observé un arrêt qui conserve un candidat déjà enregistré, puis un arrêt qui interrompt un tour après drainage des octets du fournisseur mais avant publication. Le drainage ne situe pas la fin du parsing ni le dernier contrôle avant le commit. Le périmètre général D11 dépend de preuves propres à chaque frontière. [Preuves D11 sur dev.380](#repères-des-preuves-dev-380).
 
 ## Rejouer la qualification ciblée
 
@@ -100,7 +100,7 @@ revue. Le premier échec sur la file de préparation reste conservé.
 
 ## Repères des preuves dev 380
 
-Le binaire natif exercé porte le SHA-256 `f0e92ce3749855bee14f2b6ea68037c0e5532ac58308e36988f76ad6b46678a1`. En saturation, le harnais compte les démarrages du fournisseur. Les lectures publiques établissent l’état du dialogue, du budget et du brief adopté. Les SHA-256 ci-dessous identifient les manifestes des dossiers conservés dans le registre local de recherche.
+Le binaire natif exercé porte le SHA-256 `f0e92ce3749855bee14f2b6ea68037c0e5532ac58308e36988f76ad6b46678a1`. Dans la fixture de saturation, le harnais atteste les lancements du fournisseur avec un marqueur corroboré par le PID, ses ticks de démarrage et un pidfd. Les lectures publiques par la CLI établissent l’état visible du dialogue, des tours, du budget et du brief adopté. Au refus HTTP 503, le harnais n’a observé aucun lancement et les instantanés publics avant et après le refus concordent. Les SHA-256 ci-dessous identifient les manifestes des dossiers conservés dans le registre local de recherche.
 
 | Périmètre observé | SHA-256 du manifeste |
 | --- | --- |
