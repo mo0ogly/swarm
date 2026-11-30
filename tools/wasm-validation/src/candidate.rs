@@ -1,5 +1,6 @@
 //! Per-attempt Wasmtime profiles for candidates with host-owned provenance.
 
+mod signature;
 mod submit;
 
 use super::{Failure, Profile, compile, load};
@@ -157,6 +158,13 @@ pub(super) fn run(profile: Profile) -> Result<bool, Failure> {
     let mut args = std::env::args_os().skip(2);
     let path = args.next().ok_or(Failure::Arguments)?;
     let parse_text = |arg: std::ffi::OsString| arg.into_string().map_err(|_| Failure::Arguments);
+    let signature_params = if matches!(profile, Profile::SignedMetered) {
+        let key = args.next().ok_or(Failure::Arguments)?;
+        let signature = args.next().ok_or(Failure::Arguments)?;
+        Some((key, signature))
+    } else {
+        None
+    };
     let attempt = parse_text(args.next().ok_or(Failure::Arguments)?)?;
     let label = parse_text(args.next().ok_or(Failure::Arguments)?)?;
     let input = args.next().ok_or(Failure::Arguments)?;
@@ -195,7 +203,10 @@ pub(super) fn run(profile: Profile) -> Result<bool, Failure> {
     let expected = hex::decode(digest).map_err(|_| Failure::Arguments)?;
     let expected: [u8; 32] = expected.try_into().map_err(|_| Failure::Arguments)?;
     let attribution = Attribution { attempt, label };
-    let scalar = if matches!(profile, Profile::Submit | Profile::Metered) {
+    let scalar = if matches!(
+        profile,
+        Profile::Submit | Profile::Metered | Profile::SignedMetered
+    ) {
         None
     } else {
         Some(
@@ -205,6 +216,9 @@ pub(super) fn run(profile: Profile) -> Result<bool, Failure> {
         )
     };
     let module = load(Path::new(&path))?;
+    if let Some((key, signature)) = signature_params {
+        signature::verify(&module, &key, &signature)?;
+    }
     let result = if let Some(value) = scalar {
         invoke(&module, attribution.clone(), value, &policy)?
     } else {
