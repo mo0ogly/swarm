@@ -22,7 +22,8 @@
   "environment": {
     "CARGO_PROFILE_DEV_DEBUG": "0",
     "CARGO_PROFILE_TEST_DEBUG": "0",
-    "CARGO_INCREMENTAL": "0"
+    "CARGO_INCREMENTAL": "0",
+    "SWARM_PAEA_DELIVERED_ADMITTED_FIXTURES": "1"
   },
   "steps": [
     {
@@ -46,6 +47,8 @@
       ],
       "expected_exit": 0,
       "required_stdout": [
+        "delivered-root-fixture-parent ",
+        "delivered-identity-fixture-parent ",
         "json-refusal-stage witness debts=1 effects=0",
         "json-refusal-stage rejected code=protection-document-invalid ledger=unchanged trust=unchanged",
         "json-refusal-verdict PASS recovery_effects=1",
