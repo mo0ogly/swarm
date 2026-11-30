@@ -165,10 +165,18 @@ async function engineReady(address,root,child){
  await page.click('::-p-text(Journal d’accès)');
  await page.waitForFunction(()=>[...document.querySelectorAll('td')].some(cell=>cell.textContent==='127.0.0.0/24'));
  check('authorized audit table renders the recorded network',true);
- await page.click('[data-authority-log-jump]');
+ // Use a stable, visible shortcut after audit navigation scrolls the page.
+ await page.locator('[data-authority-log-jump]').click();
+ const dialog='[data-authority-log-dialog]';
  const query='[data-authority-log-search]';
  const journalTab='[data-authority-log-journal-tab]', rotationTab='[data-authority-log-rotation-tab]';
- await page.waitForSelector(query,{visible:true});
+ await page.waitForSelector(dialog,{visible:true});
+ const logReady=await page.waitForFunction((dialog, query)=>{
+  const root=document.querySelector(dialog);
+  if(root?.querySelector('[data-authority-log-status].alert')?.checkVisibility())return 'load-error';
+  return root?.querySelector(query)?.checkVisibility() ? 'ready' : false;
+ },{},dialog,query);
+ if(await logReady.jsonValue()!=='ready')throw Error('Admin application log dialog reported a load error');
  check('Journal opens by default with rotation in a separate tab',
   await page.$eval(journalTab,tab=>tab.getAttribute('aria-selected')==='true')&&
   !await page.$eval('[data-authority-log-rotation]',metrics=>metrics.checkVisibility()));

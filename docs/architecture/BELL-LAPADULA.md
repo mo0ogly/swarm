@@ -457,6 +457,15 @@ celui-ci ferme les propositions et la liste :
   uniquement, aucun octet de préparation — hors périmètre (choix BF-16a
   inchangé).
 
+D05 ajoute un contrôle de cohérence lors de la première
+adoption. Si la colonne SQL du tour source vaut `answered` et si le
+statut décodé du corps diffère, `use-proposal` renvoie le code statique
+`preparation-dialogue-row-status-mismatch` avant toute écriture du
+document, de la révision ou du reçu. Les tours actifs restent inéligibles,
+y compris l'arrêt Go historique qui pouvait mettre à jour la colonne seule.
+Le rejeu d'un reçu suit la branche existante et le verdict lecteur reste
+appliqué aux réponses réussies avant commit.
+
 Vérification BF-16d : tests d'intégration `preparation_dialogue_readers.rs`
 portés à 8/8 — le nouveau
 `use_proposal_replay_and_list_adopt_classified_answer_without_reader_control`

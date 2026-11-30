@@ -334,6 +334,127 @@ fn physical_root_switch_refuses_and_owned_restore_recovers() {
     f.close();
 }
 
+/// Use public send, claim, finish and adoption with an inert answer. First
+/// adopt native and legacy-shaped controls, then change only the body's status
+/// in a separate owned fixture. The same request must succeed after restoring
+/// the exact bytes, and replay its recorded result.
+#[test]
+fn use_proposal_refuses_divergent_answered_turn_status() {
+    let brief = "Fixture brief from the preparation producer";
+    for case in ["native-control", "legacy-control", "status-divergence"] {
+        let f = Fixture::new(case);
+        let turn = f.admit("proposal-source");
+        let token = f.register(&turn.id);
+        f.root.preparation_worker_claim(&turn.id, &token).unwrap();
+        let answer = serde_json::json!({"message":"Fixture answer","brief":brief});
+        let finished = f
+            .root
+            .preparation_worker_finish(
+                &turn.id,
+                Some(&answer.to_string()),
+                None,
+                "fixture-no-contact",
+                &mut SystemEnvironment,
+            )
+            .unwrap();
+        assert_eq!(finished.status, "answered");
+        let (status, body): (String, Vec<u8>) =
+            f.db.query_row(
+                "SELECT status, CAST(body AS BLOB) FROM preparation_turns WHERE id=?1",
+                [&turn.id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        let mut stored: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status, "answered");
+        assert_eq!(stored["status"].as_str(), Some(status.as_str()));
+        assert_eq!(stored["answer"]["brief"].as_str(), Some(brief));
+
+        let request = serde_json::to_vec(&serde_json::json!({
+            "version":1,"action":"use-proposal","event_id":"adopt",
+            "preparation_id":f.preparation.id,"expected_revision":f.preparation.revision,
+            "turn_id":turn.id,"adopt_brief":true
+        }))
+        .unwrap();
+        let snapshot = || {
+            f.db.query_row(
+                "SELECT revision, CAST(body AS BLOB),
+                        (SELECT COUNT(*) FROM preparation_documents WHERE preparation_id=?1),
+                        (SELECT COUNT(*) FROM preparation_commands WHERE preparation_id=?1)
+                 FROM preparations WHERE id=?1",
+                [&f.preparation.id],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, Vec<u8>>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(3)?,
+                    ))
+                },
+            )
+            .unwrap()
+        };
+        let before = snapshot();
+
+        if case != "native-control" {
+            if case == "legacy-control" {
+                assert!(stored.as_object_mut().unwrap().remove("_native").is_some());
+            } else {
+                stored["status"] = "failed".into();
+            }
+            assert_eq!(
+                f.db.execute(
+                    "UPDATE preparation_turns SET body=?1 WHERE id=?2",
+                    params![serde_json::to_vec(&stored).unwrap(), turn.id],
+                )
+                .unwrap(),
+                1
+            );
+        }
+        if case == "status-divergence" {
+            let error = f
+                .root
+                .preparation_command(&request, &mut SystemEnvironment, None)
+                .err()
+                .expect("a divergent answered turn must refuse adoption");
+            assert_eq!(error.code(), "preparation-dialogue-row-status-mismatch");
+            assert_eq!(snapshot(), before, "refusal must leave no adoption writes");
+            assert_eq!(
+                f.db.execute(
+                    "UPDATE preparation_turns SET body=?1 WHERE id=?2",
+                    params![body, turn.id],
+                )
+                .unwrap(),
+                1
+            );
+        }
+
+        let adopted = f
+            .root
+            .preparation_command(&request, &mut SystemEnvironment, None)
+            .unwrap()
+            .value;
+        assert_eq!(adopted.revision, before.0 + 1);
+        let document = adopted.documents.as_ref().unwrap().get("brief").unwrap();
+        assert_eq!(document.text, brief);
+        assert_eq!(document.source_turn, turn.id);
+        assert_eq!(adopted.adopted_brief.as_deref(), Some(document));
+        let after = snapshot();
+        assert_eq!(
+            (after.0, after.2, after.3),
+            (before.0 + 1, before.2 + 1, before.3 + 1)
+        );
+        let replay = f
+            .root
+            .preparation_command(&request, &mut SystemEnvironment, None)
+            .unwrap()
+            .value;
+        assert_eq!(replay, adopted);
+        assert_eq!(snapshot(), after);
+        f.close();
+    }
+}
+
 /// Terminal Go-format rows have no native worker envelope. Exact recorded
 /// intents remain observable, including their historical CLI/model level, but
 /// replay must not rewrite history, reserve budget or manufacture worker rights.
