@@ -1256,6 +1256,77 @@ mod tests {
         assert!(resolve_memory(&work, &recovered, PROJECT, &noop()).is_ok());
     }
 
+    /// Withdrawal must stop the whole scoring batch before the scorer sees
+    /// any content, even when an unrelated valid row precedes a stale child.
+    #[test]
+    fn derivation_ranking_refuses_withdrawn_ancestry_before_scoring() {
+        use crate::passage_rank::{MemoryRankingError, Passage, PassageReadSnapshot, tests};
+        use std::{cell::Cell, num::NonZeroUsize};
+        use time::{Duration, OffsetDateTime};
+
+        let mut work = fixture_work();
+        let mut request = admit_request();
+        let root = record_derivation(&mut work, "admit", &request);
+        request.id = "unrelated".into();
+        let unrelated = record_derivation(&mut work, "admit", &request);
+        request.id = "child".into();
+        request.derived_from = Some(vec![root.clone()]);
+        let child = record_derivation(&mut work, "admit", &request);
+
+        let (policy, domain) = tests::setup();
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let snapshot = PassageReadSnapshot {
+            domain: &domain,
+            current_policy: &policy,
+            revision: 1,
+            subject_integrity: crate::Integrity::I3,
+            decision_time: now,
+        };
+        let passages = [unrelated.clone(), child].map(|payload| Passage {
+            classification: Some(tests::label("a")),
+            integrity: crate::Integrity::I3,
+            expires_at: now + Duration::seconds(1),
+            payload,
+        });
+        let calls = Cell::new(0);
+        let score = |_: &MemoryVersion| {
+            calls.set(calls.get() + 1);
+            0
+        };
+        let limit = NonZeroUsize::new(1).unwrap();
+        assert_eq!(
+            snapshot
+                .rank_memory(&work, PROJECT, &passages, limit, &noop(), score)
+                .unwrap(),
+            vec![&unrelated],
+        );
+        assert_eq!(calls.replace(0), 2);
+
+        let withdraw = ProjectMemoryRequest {
+            id: root.id,
+            expected_sha256: root.sha256,
+            reason: "withdraw indexed source".into(),
+            ..ProjectMemoryRequest::default()
+        };
+        record_derivation(&mut work, "withdraw", &withdraw);
+        let failure = snapshot
+            .rank_memory(&work, PROJECT, &passages, limit, &noop(), score)
+            .unwrap_err();
+        assert!(matches!(
+            failure,
+            MemoryRankingError::Memory(MemoryError::RevisionConflict(
+                "project-memory-version-replaced"
+            ))
+        ));
+        assert_eq!(calls.get(), 0);
+        assert_eq!(
+            snapshot
+                .rank_memory(&work, PROJECT, &passages[..1], limit, &noop(), score)
+                .unwrap(),
+            vec![&unrelated],
+        );
+    }
+
     /// Nominal links are accepted, malformed and circular attributions refuse,
     /// and omission keeps the legacy wire shape.
     #[test]

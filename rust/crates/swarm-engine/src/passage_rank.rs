@@ -1,5 +1,7 @@
 //! Defensive prefilter for scoring attributed passages within a fixed domain.
 
+use crate::models::{MemoryReference, MemoryVersion, Retex, Work};
+use crate::project_memory::{MemoryError, resolve_memory};
 use crate::{BibaAccess, Integrity, check_biba};
 use std::num::NonZeroUsize;
 use swarm_confidentiality::{Classification, ConfidentialityError, ExecutionDomain, Policy};
@@ -49,17 +51,51 @@ impl PassageReadSnapshot<'_> {
                 eligible.push(&passage.payload);
             }
         }
-        let mut ranked: Vec<_> = eligible
-            .into_iter()
-            .map(|payload| (score(payload), payload))
-            .collect();
-        ranked.sort_by(|left, right| right.0.cmp(&left.0));
-        Ok(ranked
-            .into_iter()
-            .take(limit.get())
-            .map(|(_, payload)| payload)
-            .collect())
+        Ok(rank_eligible(eligible, limit, |payload| score(payload)))
     }
+
+    /// Rank exact project-memory references against current Work and policy.
+    ///
+    /// The caller supplies an authorized snapshot and current RETEX verifier.
+    /// The scorer only receives resolved versions, never a cached vector or
+    /// fragment. A stale dependency or source failure aborts before any score,
+    /// preserving its cause. Recheck at delivery if the snapshot can change.
+    pub fn rank_memory<'a>(
+        &self,
+        work: &Work,
+        project_hash: &str,
+        passages: &'a [Passage<MemoryReference>],
+        limit: NonZeroUsize,
+        verified_source: &dyn Fn(&Work, &Retex) -> Result<(), MemoryError>,
+        mut score: impl FnMut(&MemoryVersion) -> i64,
+    ) -> Result<Vec<&'a MemoryReference>, MemoryRankingError> {
+        self.domain
+            .check_current(self.current_policy, self.revision)
+            .map_err(MemoryRankingError::Policy)?;
+        let mut eligible = Vec::new();
+        for passage in passages {
+            if self
+                .permits(
+                    passage.classification.as_ref(),
+                    passage.integrity,
+                    passage.expires_at,
+                )
+                .map_err(MemoryRankingError::Policy)?
+            {
+                let reference = &passage.payload;
+                let version = resolve_memory(work, reference, project_hash, verified_source)
+                    .map_err(MemoryRankingError::Memory)?;
+                eligible.push((reference, version));
+            }
+        }
+        Ok(
+            rank_eligible(eligible, limit, |(_, version)| score(version))
+                .into_iter()
+                .map(|(reference, _)| reference)
+                .collect(),
+        )
+    }
+
     /// Check attributed metadata after checking policy freshness for this snapshot.
     /// Missing labels and expiry refuse. Invalid policy data propagates its cause.
     pub(crate) fn permits(
@@ -82,15 +118,59 @@ impl PassageReadSnapshot<'_> {
     }
 }
 
+/// The first policy or memory failure prevents scoring for the whole batch.
+#[derive(Debug)]
+pub enum MemoryRankingError {
+    Policy(ConfidentialityError),
+    Memory(MemoryError),
+}
+
+impl std::fmt::Display for MemoryRankingError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Policy(cause) => write!(formatter, "memory ranking policy: {cause}"),
+            Self::Memory(cause) => write!(formatter, "memory ranking source: {cause}"),
+        }
+    }
+}
+
+impl std::error::Error for MemoryRankingError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Policy(cause) => Some(cause),
+            Self::Memory(cause) => Some(cause),
+        }
+    }
+}
+
+/// Apply the scorer only to the already checked batch, preserving input order
+/// for ties and returning at most the caller-supplied nonzero limit.
+fn rank_eligible<T>(
+    eligible: Vec<T>,
+    limit: NonZeroUsize,
+    mut score: impl FnMut(&T) -> i64,
+) -> Vec<T> {
+    let mut ranked: Vec<_> = eligible
+        .into_iter()
+        .map(|payload| (score(&payload), payload))
+        .collect();
+    ranked.sort_by(|left, right| right.0.cmp(&left.0));
+    ranked
+        .into_iter()
+        .take(limit.get())
+        .map(|(_, payload)| payload)
+        .collect()
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::collections::BTreeMap;
     use swarm_confidentiality::Level;
     use time::Duration;
 
     /// Construct a fixture label. The initial domain is always one compartment.
-    fn label(compartment: &str) -> Classification {
+    pub(crate) fn label(compartment: &str) -> Classification {
         Classification {
             level: "private".into(),
             compartments: vec![compartment.into()],
@@ -98,7 +178,7 @@ mod tests {
     }
 
     /// The actor can read both compartments, but the fixed domain holds only a.
-    fn setup() -> (Policy, ExecutionDomain) {
+    pub(crate) fn setup() -> (Policy, ExecutionDomain) {
         let policy = Policy {
             schema_version: 1,
             levels: vec![Level {
