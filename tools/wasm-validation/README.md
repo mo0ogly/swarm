@@ -42,6 +42,45 @@ A return value of 1 passes the control and 0 gives a policy refusal. Other
 values and load, profile, or runtime errors fail. Swarm's validation workflow
 retains the adoption decision.
 
+## Candidat isolé par tentative / Candidate isolated per attempt
+
+```text
+swarm-wasm-validation candidate-v1 MODULE ATTEMPT LABEL INPUT FUEL MEMORY_BYTES OUTPUT_BYTES EXPECTED_SHA256
+```
+
+**Français.** Dans un contrôle de validation Swarm autorisé, fournir l’identité
+et l’étiquette depuis la configuration de l’hôte, l’entrée i32, le fuel positif,
+la limite de mémoire en octets et la limite de restitution en octets. Fournir
+l’empreinte SHA-256 attendue depuis une source de confiance. Déclarer le fichier
+du module parmi les intrants du contrôle. Le module core exporte une mémoire
+`memory` et `candidate_len(i32) -> i32`. La fonction rend la longueur du
+candidat en mémoire à l’adresse zéro. Le profil refuse imports, WASI, tables
+et fonction de démarrage. Le Store et le tampon hôte sont propres à l’invocation.
+Le contrôle compare l’empreinte du tampon et publie seulement le verdict.
+Une empreinte différente donne le refus métier (1). Un profil invalide, une
+longueur hors contrat ou un échec d’exécution donne une erreur (2). Le chemin
+scalaire garde son ABI. Le délai du contrôle couvre le processus entier. Le
+fuel et la limite Wasm couvrent le calcul et la mémoire de l’invité. La
+compilation et la consommation totale de l’hôte exigent des mesures séparées.
+
+**English.** In an authorized Swarm validation control, supply the attempt and
+label from host configuration, the i32 input, positive fuel, the guest memory
+limit in bytes, and the candidate output limit in bytes. Supply the expected
+SHA-256 from a trusted source and declare the module file as a control input.
+A core module exports `memory` and `candidate_len(i32) -> i32`. The function
+returns the length of the candidate at address zero. Imports, WASI, tables,
+and start functions are excluded. Each invocation owns its Store and host
+buffer. The control checks the buffer digest and emits only the verdict.
+Digest mismatch gives a policy refusal (1). Invalid profile, length or execution
+gives an error (2). The scalar ABI remains available. The control deadline spans
+the process. Fuel and the Wasm memory limit cover guest execution. Compilation
+and total host consumption require separate measurements.
+
+The Rust tests in `src/candidate.rs` cover concurrent attribution and buffer
+ownership, profile refusals and bounds. `tests/candidate_command.rs` exercises the
+shipped command shape and its output. The existing managed journey below
+exercises the scalar profile.
+
 ## Build and verification / Construction et vérification
 
 Build with `cargo build --locked --manifest-path tools/wasm-validation/Cargo.toml`.

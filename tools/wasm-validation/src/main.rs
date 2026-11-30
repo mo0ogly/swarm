@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+mod candidate;
 #[cfg(target_os = "linux")]
 mod endorsement;
 
@@ -24,6 +25,7 @@ enum Failure {
     Engine,
     Execution,
     InvalidVerdict,
+    InvalidCandidate,
     Output,
 }
 
@@ -39,6 +41,7 @@ impl Failure {
             Self::Engine => "wasm-control-engine",
             Self::Execution => "wasm-control-execution",
             Self::InvalidVerdict => "wasm-control-invalid-verdict",
+            Self::InvalidCandidate => "wasm-control-invalid-candidate",
             Self::Output => "wasm-control-output",
         }
     }
@@ -73,9 +76,21 @@ fn load(path: &Path) -> Result<Vec<u8>, Failure> {
     Ok(bytes)
 }
 
-/// Invoke the closed scalar ABI in a fresh fuel-limited store. The calling protocol
-/// interprets the exit value. Traps and invalid modules cannot produce a candidate.
-fn invoke(bytes: &[u8], input: i32, fuel: u64) -> Result<i32, Failure> {
+#[derive(Clone, Copy)]
+enum Profile {
+    Scalar,
+    Candidate,
+}
+
+/// Validate the core Wasm sections and exact export names for the chosen ABI.
+/// Compile the checked bytes with fuel enabled and no linked host functions.
+/// Compilation failures produce a profile or module diagnostic without exposing
+/// guest bytes. The caller owns the process deadline and Store configuration.
+fn compile(bytes: &[u8], profile: Profile) -> Result<(Engine, Module), Failure> {
+    let (memories, exports): (u32, &[&str]) = match profile {
+        Profile::Scalar => (0, &["check"]),
+        Profile::Candidate => (1, &["memory", "candidate_len"]),
+    };
     for section in Parser::new(0).parse_all(bytes) {
         match section.map_err(|_| Failure::InvalidModule)? {
             Payload::Version {
@@ -86,7 +101,7 @@ fn invoke(bytes: &[u8], input: i32, fuel: u64) -> Result<i32, Failure> {
             Payload::ImportSection(section) if section.count() != 0 => {
                 return Err(Failure::UnsupportedProfile);
             }
-            Payload::MemorySection(section) if section.count() != 0 => {
+            Payload::MemorySection(section) if section.count() > memories => {
                 return Err(Failure::UnsupportedProfile);
             }
             Payload::TableSection(section) if section.count() != 0 => {
@@ -95,19 +110,24 @@ fn invoke(bytes: &[u8], input: i32, fuel: u64) -> Result<i32, Failure> {
             _ => {}
         }
     }
-
     let mut config = Config::new();
     config.consume_fuel(true);
     let engine = Engine::new(&config).map_err(|_| Failure::Engine)?;
     let module = Module::from_binary(&engine, bytes).map_err(|_| Failure::InvalidModule)?;
-    let mut exports = module.exports();
-    if !exports
-        .next()
-        .is_some_and(|export| export.name() == "check")
-        || exports.next().is_some()
+    if module.exports().len() != exports.len()
+        || module
+            .exports()
+            .any(|export| !exports.contains(&export.name()))
     {
         return Err(Failure::UnsupportedProfile);
     }
+    Ok((engine, module))
+}
+
+/// Invoke the closed scalar ABI in a fresh fuel-limited store. The calling protocol
+/// interprets the exit value. Traps and invalid modules cannot produce a candidate.
+fn invoke(bytes: &[u8], input: i32, fuel: u64) -> Result<i32, Failure> {
+    let (engine, module) = compile(bytes, Profile::Scalar)?;
     let limits = StoreLimitsBuilder::new().memories(0).tables(0).build();
     let mut store = Store::new(&engine, limits);
     store.limiter(|limits: &mut StoreLimits| limits);
@@ -155,7 +175,14 @@ fn main() -> ExitCode {
     {
         return endorsement::command();
     }
-    let result = run().and_then(|passed| {
+    let invokes_candidate = std::env::args_os().len() != 4
+        && std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("candidate-v1"));
+    let verdict = if invokes_candidate {
+        candidate::run()
+    } else {
+        run()
+    };
+    let result = verdict.and_then(|passed| {
         if passed {
             let mut output = io::stdout().lock();
             writeln!(output, "WASM_CONTROL_PASS")
