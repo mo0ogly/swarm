@@ -32,3 +32,5 @@ Les nombres de vecteurs et d’assertions sont des données de test. Le code du 
 ## État du candidat au 30 novembre 2026
 
 Les cinq vérifications de l’oracle Python et le contrôle de formatage Rust réussissent. Le schéma accepte 14 témoins et refuse les 28 variantes attendues. Le garde de stockage rend 73 avant le compilateur. Le disque hôte dispose d’environ 3,3 Go pour une réserve de 21,47 Go. T407-1 et T407-2 attendent une compilation admise. T407-3 reste ouvert pour la qualification, la revue et l’intégration. Les preuves locales figurent dans `/run/media/fpizzi/SWARM/swarm-evidence/t407-rust-20261130.O4fUQx64`.
+
+La CI ciblée `paea-json-conformance.yml` réutilise le parcours de PR du dépôt et Rust 1.96.0. Elle vérifie les mêmes tests et le verdict exact de l’exécutable, avec résolution verrouillée des dépendances sur le runner. Le contrôle local reste soumis à la réserve hôte.
