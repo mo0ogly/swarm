@@ -714,3 +714,21 @@ claim, one active turn per preparation. Scope: the worker's Api branch; the
 CLI path keeps its own egress control. BF-16 (result inheritance) and
 OS/descendant confinement remain open; not activated in production, not
 accepted, Bell-LaPadula not declared finished.
+
+## Rust document encryption pilot — T4.01 and T4.03
+
+A trusted caller constructs a `DocumentCipher` with an explicit capacity.
+Each sealing call obtains a fresh 256-bit DEK from the ephemeral vault and
+uses it for one AES-256-GCM encryption. The fixed nonce is reserved for that
+one encryption under the key. Associated data binds the protocol domain,
+complete document identifier and generation. Opening requires those values
+again and verifies the authentication tag before returning an owned buffer
+that zeroizes on drop.
+
+A revoked or foreign key prevents future opens in this vault. The holder
+must revoke keys for abandoned documents to recover their capacity. The
+caller owns identifiers, the current generation, authorization and any
+copies it makes. This local component persists neither keys nor documents.
+The RAG flow, previously served copies, external indexes and physical erasure
+remain outside verification. The `biba-t401-document-cipher` recipe covers
+refusal and capacity recovery in a fixture.

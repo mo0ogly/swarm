@@ -752,3 +752,22 @@ sinon), la gate exige le claim, un seul tour actif par préparation. Portée
 egress. BF-16 (héritage des résultats) et le confinement OS/descendants
 restent ouverts ; non activé en production, non accepté, Bell-LaPadula non
 déclaré terminé.
+
+## Pilote Rust de chiffrement par document — T4.01 et T4.03
+
+Un appelant de confiance crée un `DocumentCipher` avec une capacité explicite.
+Chaque appel de scellement génère une DEK de 256 bits auprès du coffre
+éphémère et utilise cette clé pour un seul chiffrement AES-256-GCM. Le nonce
+fixe est réservé à cet usage unique de la clé. Les données associées lient
+le domaine du protocole, l’identifiant complet du document et la génération.
+L’ouverture redemande ces identifiants et vérifie le tag avant de retourner
+un tampon dont la mémoire possédée est effacée à la destruction.
+
+Une clé retirée ou étrangère rend les ouvertures suivantes impossibles dans
+ce coffre. Le détenteur doit retirer les clés des documents abandonnés pour
+libérer leur capacité. L’appelant reste responsable des identifiants, de la
+génération courante, des habilitations et de ses copies. Ce composant local
+ne persiste ni les clés ni les documents. Le parcours RAG, les copies déjà
+servies, les index externes et l’effacement physique global restent hors de
+la vérification. La recette `biba-t401-document-cipher` vérifie les refus et
+la reprise de la capacité en fixture.

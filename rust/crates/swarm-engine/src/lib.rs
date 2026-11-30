@@ -8,6 +8,7 @@ mod linux_peer_credentials;
 pub use swarm_linux_prerequisites as linux_prerequisites;
 mod biba;
 pub mod ephemeral_keys;
+pub mod document_cipher;
 pub mod invoice_draft_pilot;
 pub use biba::{Integrity, BibaAccess, BibaDenied, check_biba};
 mod trust_types;
