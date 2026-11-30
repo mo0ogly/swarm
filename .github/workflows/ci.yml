@@ -156,7 +156,7 @@ jobs:
           CHROME_BIN: /usr/bin/google-chrome
         run: |
           output="$(mktemp -d "$SWARM_RUNNER_TMPDIR/p01-admin.XXXXXXXX")"
-          TMPDIR="$SWARM_RUNNER_TMPDIR" node tests/rust_settings_field_ui.cjs bin/swarm p01_output_max_calls "$output/browser"
+          TMPDIR="$SWARM_RUNNER_TMPDIR" SWARM_EXPECT_NULL_SETTING=1 node tests/rust_settings_field_ui.cjs bin/swarm p01_output_max_calls "$output/browser"
       - name: Check the P02 vault with fictional invoices
         run: TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test p02_vault
       - name: Replay the fictional P02 pilot and verify closure

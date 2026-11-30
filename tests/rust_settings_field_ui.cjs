@@ -4,6 +4,7 @@
  * Visual check of one engine setting in the real Admin of a real native server.
  *
  * Usage: node tests/rust_settings_field_ui.cjs NATIVE_BINARY FIELD OUTPUT
+ * Set SWARM_EXPECT_NULL_SETTING=1 to require an unset persisted value.
  *
  * For FR/EN x etat/sombre: fresh fixture Root (configured fixture area, never
  * /tmp), real `swarm-rust web` listener, single-use ticket sign-in to
@@ -51,6 +52,8 @@ const freePort = () => new Promise((resolve, reject) => {
       const root = fixtureRoot('swarm-field-ui-' + label + '-');
       execFileSync(binary, ['--root', root, 'init', '--json'], {stdio: 'ignore', env});
       const saved = JSON.parse(execFileSync(binary, ['--root', root, 'engine-settings', 'show', '--json'], {env})).values[field];
+      if (process.env.SWARM_EXPECT_NULL_SETTING === '1')
+        check(label + ':persisted-null-required', saved === null);
       const address = '127.0.0.1:' + await freePort();
       const child = spawn(binary, ['--root', root, 'web', address], {stdio: 'ignore', env}); servers.push(child);
       for (;;) { if (child.exitCode !== null) throw Error('server exited'); try { if ((await fetch('http://' + address + '/login')).ok) break; } catch {} await new Promise(r => setTimeout(r, 100)); }
