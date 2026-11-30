@@ -40,3 +40,17 @@ absolute paths to `pdftotext` and the Wasmtime validator via `T110_PDFTOTEXT`
 and `T110_WASM_VALIDATOR`. The test uses synthetic PDF files and an in-memory
 receiver. Deployed validation, real document extraction, and operational
 admission require their own qualification.
+
+## T2.01 · Typed candidate states
+
+The `record_transcription` path uses separate Rust parameters for the domain
+and the host validation verdict. It borrows the prepared domain with the
+buffer. The validation transition requires a successful callback over the
+immutable bytes. The receiver consumes both states and rechecks the mandate,
+recipient, policy, and revision. The recipe checks three compile-time
+refusals and runs the invoice path.
+
+`RestitutionChecked` represents byte validation in this pilot. Biba integrity,
+classification, and authority remain subject to runtime checks. The existing
+`record` entry point retains its trusted-caller contract. Other entry points,
+boundary deserialization, and operational qualification remain open.

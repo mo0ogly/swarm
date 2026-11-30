@@ -42,3 +42,19 @@ exige les chemins absolus de `pdftotext` et du validateur `candidate-submit-v1`
 via `T110_PDFTOTEXT` et `T110_WASM_VALIDATOR`. Le lot met en œuvre une recette
 de facture synthétique et un récepteur en mémoire. La provision du validateur,
 l’extraction de documents réels et l’admission en exploitation restent à qualifier.
+
+## T2.01 · États typés du candidat
+
+Le chemin `record_transcription` porte la confidentialité et la validation
+dans deux paramètres Rust distincts. Le domaine reste emprunté avec le tampon.
+La transition de validation exige le succès du rappel de l’hôte sur ces
+octets immuables. Le récepteur consomme les deux états puis revérifie le
+mandat, le destinataire, la politique et sa révision. La recette vérifie
+trois refus de compilation et rejoue le parcours de facture.
+
+Le marqueur `RestitutionChecked` désigne la vérification des octets dans ce
+pilote. Le niveau d’intégrité Biba, la classification et l’autorité continuent
+de relever de leurs contrôles d’exécution. Le chemin brut `record` conserve
+son contrat d’appelant de confiance. La couverture des autres entrées,
+la désérialisation aux frontières et la qualification en exploitation restent
+à établir.
