@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "id": "paea-settlement-invalid-json",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    "rust/crates/*/Cargo.toml",
+    "rust/crates/swarm-cli/src/**/*",
+    "rust/crates/swarm-cli/tests/paea_settlement_delivered.rs",
+    "rust/crates/swarm-engine/src/**/*",
+    "rust/crates/swarm-enrollment-*/src/**/*",
+    "rust/crates/swarm-enrollment-authority/tests/common/authenticated_fixture.rs",
+    "rust/crates/swarm-identity-contract/src/**/*",
+    "rust/crates/swarm-protection-contract/src/**/*",
+    "web/paea-examples/v1/payment-document.json",
+    "tools/verification/recipe.py",
+    ".cargo/storage-policy.json",
+    "tools/verification/cargo_space_guard.py",
+    ".github/workflows/ci.yml"
+  ],
+  "environment": {
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+    "CARGO_INCREMENTAL": "0"
+  },
+  "steps": [
+    {
+      "id": "invalid-json-preserves-business-state-and-recovers",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-cli",
+        "--test",
+        "paea_settlement_delivered",
+        "delivered_settlement_refuses_invalid_json_without_business_mutation",
+        "--",
+        "--ignored",
+        "--exact",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "json-refusal-stage witness debts=1 effects=0",
+        "json-refusal-stage rejected code=protection-document-invalid ledger=unchanged trust=unchanged",
+        "json-refusal-verdict PASS recovery_effects=1",
+        "delivered_settlement_refuses_invalid_json_without_business_mutation ... ok",
+        "1 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

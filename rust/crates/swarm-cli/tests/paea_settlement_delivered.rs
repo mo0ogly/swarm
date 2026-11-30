@@ -528,6 +528,95 @@ fn delivered_settlement_commit_replay_reconcile_once() {
     owned.project.close().unwrap();
 }
 
+/// Capture the complete business rows of the isolated ledger in primary-key
+/// order through a separate read-only connection. Any read error fails the test.
+fn settlement_rows(dir: &Path) -> [Vec<Vec<rusqlite::types::Value>>; 2] {
+    let db = rusqlite::Connection::open_with_flags(
+        dir.join(".swarm/state.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let rows = [
+        "SELECT invoice_id,invoice_version,amount_minor,currency,beneficiary FROM paea_settlement_debts ORDER BY invoice_id",
+        "SELECT intent_id,invoice_id,action_digest,receipt FROM paea_settlement_effects ORDER BY intent_id",
+    ]
+    .map(|query| {
+        let mut stmt = db.prepare(query).unwrap();
+        let columns = stmt.column_count();
+        let rows = stmt
+            .query_map([], |row| {
+                (0..columns)
+                    .map(|index| row.get::<_, rusqlite::types::Value>(index))
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .unwrap();
+        rows.collect::<rusqlite::Result<Vec<_>>>().unwrap()
+    });
+    db.close().unwrap();
+    rows
+}
+
+/// Exercise the public CLI with a valid read on fresh roots, reject malformed
+/// JSON before preparation, compare the complete fictitious ledger and Trust
+/// snapshot, then commit the original valid document on the same roots.
+#[test]
+#[ignore = "guarded full-root settlement scenario; run explicitly via its recipe"]
+fn delivered_settlement_refuses_invalid_json_without_business_mutation() {
+    let owned = owned();
+    let project = owned.project_dir.path();
+    let ledger = owned.ledger_dir.path();
+    let trust = project.join(".swarm/trust-actions.json");
+
+    let (status, stdout, stderr) = invoke(&owned, "reconcile", false);
+    assert!(status.success(), "stderr: {stderr}");
+    let witness: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(witness["event"], "paea-settlement-result");
+    assert_eq!(witness["outcome"], "reconciled_not_committed");
+    let before = settlement_rows(ledger);
+    assert_eq!(before[0].len(), 1);
+    assert!(before[1].is_empty());
+    let trust_before = fs::read(&trust).unwrap();
+    println!("json-refusal-stage witness debts=1 effects=0");
+
+    let input = ledger.join("settlement-request.json");
+    let declaration = ledger.join("operator-declaration/declaration.json");
+    fs::write(&input, b"{").unwrap();
+    let output = delivered_binary()
+        .args(["--json", "paea", "settlement-call", "commit"])
+        .arg(project)
+        .arg(ledger)
+        .arg(declaration)
+        .arg("--input")
+        .arg(input)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let refusal: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(refusal["failure"]["code"], "protection-document-invalid");
+    assert_eq!(settlement_rows(ledger), before);
+    assert_eq!(fs::read(&trust).unwrap(), trust_before);
+    println!("json-refusal-stage rejected code=protection-document-invalid ledger=unchanged trust=unchanged");
+
+    let (status, stdout, stderr) = invoke(&owned, "commit", false);
+    assert!(status.success(), "stderr: {stderr}");
+    let receipt: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(receipt["event"], "paea-settlement-result");
+    assert_eq!(receipt["outcome"], "recorded");
+    assert_eq!(receipt["replayed"], false);
+    let after = settlement_rows(ledger);
+    assert_eq!(after[0], before[0]);
+    assert_eq!(after[1].len(), 1);
+    let (intent, invoice, digest, _) = effect(ledger);
+    assert_eq!(receipt["intent_id"].as_str(), Some(intent.as_str()));
+    assert_eq!(receipt["invoice_id"].as_str(), Some(invoice.as_str()));
+    assert_eq!(receipt["action_digest"].as_str(), Some(digest.as_str()));
+    owned.ledger.close().unwrap();
+    owned.project.close().unwrap();
+    println!("json-refusal-verdict PASS recovery_effects=1");
+}
+
 /// A wrong frame refuses through the designated delivered binary without any
 /// preparation consumption and without any business mutation: the project
 /// Trust state is unchanged and the ledger has no effect row and keeps its

@@ -5508,3 +5508,25 @@ synthetic settings. Secondary messages stay out of result.json. Early failed
 dossiers may lack environment.json: no new verify integrity claim is made for
 those incomplete dossiers. Written evidence is not independent receipt; Rust/
 R04, shared integration and global BF-L0 acceptance remain open.
+
+### Refus de JSON dans le règlement fictif PAEA
+
+La recette `recipes/paea-settlement-invalid-json.json` lance le cas précis
+`delivered_settlement_refuses_invalid_json_without_business_mutation`.
+Préparer une zone temporaire isolée et une sortie neuve selon les règles
+de stockage, puis utiliser `recipe.py run` et `recipe.py verify`.
+Le témoin positif précède le document tronqué. Le verdict exige le refus
+typé sans sortie standard, l’égalité des lignes des deux tables métier
+et des octets Trust, puis exactement un effet lors de la reprise valide.
+La CI exécute le même cas avec son exécutable de livraison et son empreinte.
+La recette locale par défaut utilise l’exécutable de test Cargo.
+
+### PAEA malformed JSON in the fictitious ledger
+
+Run the named integration case with `recipes/paea-settlement-invalid-json.json`
+and verify its retained evidence with `recipe.py verify`. Use a fresh output
+directory and isolated scratch area under the applicable storage rules. The
+valid witness precedes the truncated document. The test requires the typed
+refusal, empty stdout, identical ledger rows and Trust bytes, then one durable
+effect after a valid retry. CI exercises the same case with its built binary
+and hash witness. The local recipe defaults to Cargo’s test binary.

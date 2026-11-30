@@ -34,3 +34,21 @@ Les nombres de vecteurs et d’assertions sont des données de test. Le code du 
 Les cinq vérifications de l’oracle Python et le contrôle de formatage Rust réussissent. Le schéma accepte 14 témoins et refuse les 28 variantes attendues. Le garde de stockage rend 73 avant le compilateur. Le disque hôte dispose d’environ 3,3 Go pour une réserve de 21,47 Go. T407-1 et T407-2 attendent une compilation admise. T407-3 reste ouvert pour la qualification, la revue et l’intégration. Les preuves locales figurent dans `/run/media/fpizzi/SWARM/swarm-evidence/t407-rust-20261130.O4fUQx64`.
 
 La CI ciblée `paea-json-conformance.yml` réutilise le parcours de PR du dépôt et Rust 1.96.0. Elle vérifie les mêmes tests et le verdict exact de l’exécutable, avec résolution verrouillée des dépendances sur le runner. Le contrôle local reste soumis à la réserve hôte.
+
+## Refus JSON sur le parcours de règlement fictif
+
+Le cas `delivered_settlement_refuses_invalid_json_without_business_mutation` exerce
+la CLI publique `paea settlement-call` sur deux racines neuves et séparées.
+Une réconciliation valide établit une dette et l’absence d’effet. Le document
+JSON tronqué reçoit le code de sortie 2 et `protection-document-invalid`, avec
+une sortie standard vide. Une connexion SQLite distincte en lecture seule
+compare toutes les lignes et colonnes des tables métier des dettes et des
+effets, dans l’ordre de leurs clés. Le fichier Trust est comparé octet pour
+octet. Avec les mêmes racines et le document valide, le règlement fictif
+produit exactement un effet durable et conserve les termes de la dette.
+
+La recette `paea-settlement-invalid-json.json` exécute le cas nommé. Le job CI
+`checks` vérifie en plus l’empreinte de l’exécutable construit, la présence du
+témoin d’emplacement des racines et les verdicts. La fixture utilise une
+identité simulée. La preuve porte sur le registre fictif et le fichier Trust
+de cette fixture.
