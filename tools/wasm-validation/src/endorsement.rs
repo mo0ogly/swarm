@@ -72,7 +72,7 @@ fn digest(bytes: &[u8]) -> String {
 /// Read at most the operator's permitted byte count from one regular file. An
 /// extra byte proves overflow. A read error cannot become an empty artifact.
 fn bounded(path: &Path, maximum: u64) -> Result<Vec<u8>> {
-    let file = fs::File::open(path)?;
+    let file = super::open_input(path)?;
     if !file.metadata()?.is_file() {
         return Err("regular-file-required".into());
     }
@@ -84,11 +84,23 @@ fn bounded(path: &Path, maximum: u64) -> Result<Vec<u8>> {
     Ok(data)
 }
 
+/// Read the provisioned policy from an opened regular file. Provisioning
+/// controls its size and holds the exclusive receiver lock on replacement.
+fn read_policy(root: &Path) -> Result<Vec<u8>> {
+    let mut file = super::open_input(&root.join("policy.json"))?;
+    if !file.metadata()?.is_file() {
+        return Err("regular-policy-required".into());
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 /// Open the operator-selected, private Linux receiver directory and retain its identity
 /// for all relative file and SQLite opens. Its contents must be provisioned only
 /// by the trusted receiver operator. Returning the handle pins it through commit.
 fn receiver(path: &Path) -> Result<(fs::File, PathBuf)> {
-    let file = fs::File::open(path)?;
+    let file = super::open_input(path)?;
     let meta = file.metadata()?;
     if !meta.is_dir() || meta.mode() & 0o077 != 0 || meta.uid() != fs::metadata("/proc/self")?.uid()
     {
@@ -174,7 +186,7 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<Vec<u8>> {
     };
     let (held, root) = receiver(Path::new(dir))?;
     held.lock_shared()?;
-    let policy_bytes = fs::read(root.join("policy.json"))?;
+    let policy_bytes = read_policy(&root)?;
     let policy: Policy = serde_json::from_slice(&policy_bytes)?;
     if policy.fuel == 0 || policy.max_artifact_bytes > i32::MAX as u32 {
         return Err("invalid-receiver-policy".into());
@@ -202,7 +214,7 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<Vec<u8>> {
     authorize(&grant, &policy, &signer, op, attempt, &hash)?;
     let mut db = Connection::open(root.join("objects.sqlite3"))?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    if fs::read(root.join("policy.json"))? != policy_bytes {
+    if read_policy(&root)? != policy_bytes {
         return Err("receiver-policy-changed".into());
     }
     let terms = authorize(&grant, &policy, &signer, op, attempt, &hash)?;

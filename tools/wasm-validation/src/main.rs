@@ -44,9 +44,22 @@ impl Failure {
     }
 }
 
+/// Open for inspection without waiting for a FIFO writer on Linux. Verify
+/// the opened descriptor at the caller before attempting a read.
+fn open_input(path: &Path) -> io::Result<File> {
+    let mut opts = File::options();
+    opts.read(true);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NONBLOCK);
+    }
+    opts.open(path)
+}
+
 /// Read bounded bytes from one opened regular file. A failed read produces no verdict.
 fn load(path: &Path) -> Result<Vec<u8>, Failure> {
-    let file = File::open(path).map_err(|_| Failure::InputFile)?;
+    let file = open_input(path).map_err(|_| Failure::InputFile)?;
     if !file.metadata().map_err(|_| Failure::InputFile)?.is_file() {
         return Err(Failure::InputFile);
     }
@@ -137,7 +150,9 @@ fn run() -> Result<bool, Failure> {
 
 fn main() -> ExitCode {
     #[cfg(target_os = "linux")]
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("endorse-review-v1")) {
+    if std::env::args_os().len() != 4
+        && std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("endorse-review-v1"))
+    {
         return endorsement::command();
     }
     let result = run().and_then(|passed| {
