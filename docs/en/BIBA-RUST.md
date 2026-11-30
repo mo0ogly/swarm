@@ -714,3 +714,64 @@ claim, one active turn per preparation. Scope: the worker's Api branch; the
 CLI path keeps its own egress control. BF-16 (result inheritance) and
 OS/descendant confinement remain open; not activated in production, not
 accepted, Bell-LaPadula not declared finished.
+
+## Rust document encryption pilot — T4.01 and T4.03
+
+A trusted caller constructs a `DocumentCipher` with an explicit capacity.
+Each sealing call obtains a fresh 256-bit DEK from the ephemeral vault and
+uses it for one AES-256-GCM encryption. The fixed nonce is reserved for that
+one encryption under the key. Associated data binds the protocol domain,
+complete document identifier and generation. Opening requires those values
+again and verifies the authentication tag before returning an owned buffer
+that zeroizes on drop.
+
+A revoked or foreign key prevents future opens in this vault. The holder
+must revoke keys for abandoned documents to recover their capacity. The
+caller owns identifiers, the current generation, authorization and any
+copies it makes. This local component persists neither keys nor documents.
+The RAG flow, previously served copies, external indexes and physical erasure
+remain outside verification. The `biba-t401-document-cipher` recipe covers
+refusal and capacity recovery in a fixture.
+
+## Bounded guard sequences — T4.04
+
+The Rust harness composes the current Biba and BLP guards over seven
+fixture actions and exercises all 343 three-action sequences. Its expected
+verdict table is separate from the actual guards. This includes denials for
+reading below subject integrity or outside the domain, writing to a lower
+classification or under a stale policy revision, and invoking at a higher
+integrity. The original domain output classification remains stable at each
+step. The `biba-t404-bounded-sequences` recipe runs this case. The bound and
+labels belong to the fixture. The coverage excludes agent processes,
+external effects and arbitrary sequence lengths.
+
+## Passage selection before ranking — T3.08
+
+The engine verifies independently supplied current policy and rejects a
+stale domain before using any passage. It excludes unattributed, expired,
+out-of-domain and insufficient-integrity passages. An invalid classification
+among unexpired passages stops the query before scoring. The scorer sees
+only admitted payloads. Equal scores retain input order. The caller supplies
+the decision time and result limit. Source attribution must come from a
+trusted producer. An external index transaction and revalidation at context
+delivery remain to be qualified.
+
+## Opening an attributed document — T4.02
+
+A trusted producer may bind the identifier, generation, classification,
+integrity and expiry to the in-memory ciphertext. Attributed opening checks
+the current policy and requested exact version, then uses the same read
+decision as passage ranking. A denial precedes any key access. An invalid
+tag or withdrawn key then prevents plaintext delivery. Exclusive access
+to the cipher serializes withdrawal with opening within the instance.
+This does not qualify persistent keys, replicas or delivered copies.
+
+## Revocation in the dynamic fixture variant — T4.05
+
+The T1.04 research variant now revalidates the policy and revision before a
+read or commitment to its in-memory sink. These operations hold the
+influence and sink lock across the check. A withdrawn clearance also
+denies fresh admission. A clearance restored at a different revision
+requires readmission. Observed refusals preserve both labels and prior
+effects. This fixture implements the research variant's invariants.
+Adoption in the actual monitor remains a separate decision.

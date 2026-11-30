@@ -752,3 +752,71 @@ sinon), la gate exige le claim, un seul tour actif par préparation. Portée
 egress. BF-16 (héritage des résultats) et le confinement OS/descendants
 restent ouverts ; non activé en production, non accepté, Bell-LaPadula non
 déclaré terminé.
+
+## Pilote Rust de chiffrement par document — T4.01 et T4.03
+
+Un appelant de confiance crée un `DocumentCipher` avec une capacité explicite.
+Chaque appel de scellement génère une DEK de 256 bits auprès du coffre
+éphémère et utilise cette clé pour un seul chiffrement AES-256-GCM. Le nonce
+fixe est réservé à cet usage unique de la clé. Les données associées lient
+le domaine du protocole, l’identifiant complet du document et la génération.
+L’ouverture redemande ces identifiants et vérifie le tag avant de retourner
+un tampon dont la mémoire possédée est effacée à la destruction.
+
+Une clé retirée ou étrangère rend les ouvertures suivantes impossibles dans
+ce coffre. Le détenteur doit retirer les clés des documents abandonnés pour
+libérer leur capacité. L’appelant reste responsable des identifiants, de la
+génération courante, des habilitations et de ses copies. Ce composant local
+ne persiste ni les clés ni les documents. Le parcours RAG, les copies déjà
+servies, les index externes et l’effacement physique global restent hors de
+la vérification. La recette `biba-t401-document-cipher` vérifie les refus et
+la reprise de la capacité en fixture.
+
+## Séquences bornées des gardes — T4.04
+
+Le harnais Rust combine les gardes actuelles Biba et BLP sur sept actions
+de fixture et exerce les 343 séquences de trois actions. Sa table d’attentes
+est séparée des gardes réelles. Elle inclut les refus de lecture sous
+l’intégrité du sujet et hors domaine, d’écriture vers une classification
+inférieure ou sous une révision périmée, et d’invocation vers une intégrité
+supérieure. La classification de sortie du domaine initial demeure stable
+à chaque étape. La recette `biba-t404-bounded-sequences` exécute ce cas.
+La borne et les labels sont propres à la fixture. La couverture ne porte
+ni sur un processus agent, ni sur des effets externes, ni sur des longueurs
+de séquence arbitraires.
+
+## Sélection de passages avant classement — T3.08
+
+Le moteur vérifie une politique courante fournie indépendamment et rejette
+un domaine périmé avant d’utiliser un passage. Il écarte les sources sans
+attribution, arrivées à expiration, extérieures au domaine ou d’intégrité
+insuffisante. Une classification invalide parmi les passages encore valides
+en temps arrête la requête avant tout classement. Le scoreur reçoit les
+seules données admissibles et le classement conserve l’ordre d’entrée
+en cas d’égalité. L’appelant fournit la limite et l’instant de décision.
+Les sources doivent être attribuées par un producteur de confiance. La
+transaction d’un index externe et la revalidation avant remise au contexte
+restent à qualifier.
+
+## Ouverture d’un document attribué — T4.02
+
+Le producteur de confiance peut lier l’identifiant, la génération, la
+classification, l’intégrité et l’expiration au chiffré détenu en mémoire.
+L’ouverture attribuée vérifie la politique courante et la demande de la
+version exacte, puis exerce la même décision de lecture que le classement
+des passages. Un refus intervient avant la lecture de la clé. Un tag invalide
+ou le retrait de la clé refuse ensuite toute restitution. L’emprunt exclusif
+de l’instance protège l’ordre entre ouverture et retrait dans ce composant.
+La qualification ne couvre pas une clé persistante, une réplique ou une
+copie déjà restituée.
+
+## Révocation dans la variante dynamique de fixture — T4.05
+
+La variante de recherche de T1.04 revalide maintenant sa révision et sa
+politique avant une lecture ou un engagement au puits mémoire. Les mêmes
+opérations détiennent le verrou des influences et du puits pendant cette
+vérification. Une habilitation retirée refuse aussi la nouvelle admission.
+Une habilitation restaurée à une autre révision impose une réadmission.
+Les refus observés préservent les deux étiquettes et les effets déjà acquis.
+Ce code de fixture conserve les invariants de la variante de recherche.
+L’adoption dans le moniteur réel reste une décision distincte.

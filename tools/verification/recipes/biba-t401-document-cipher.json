@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "id": "biba-t401-document-cipher",
+  "inputs": [
+    "rust/Cargo.lock",
+    "rust/crates/swarm-engine/Cargo.toml",
+    "rust/crates/swarm-engine/src/document_cipher.rs",
+    "rust/crates/swarm-engine/src/ephemeral_keys.rs",
+    "rust/crates/swarm-engine/src/lib.rs",
+    "rust/crates/swarm-engine/src/passage_rank.rs",
+    "rust/crates/swarm-confidentiality/src/lib.rs"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "check-document-and-generation-binding",
+      "command": [
+        "cargo", "+1.96.0", "test", "--locked", "--manifest-path", "rust/Cargo.toml",
+        "-p", "swarm-engine", "--lib", "document_cipher::tests"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "document_cipher::tests::authenticates_document_generation_and_ciphertext ... ok",
+        "document_cipher::tests::rejects_foreign_and_revoked_keys_and_recovers_capacity ... ok",
+        "test result: ok. 3 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "check-owned-key-withdrawal",
+      "command": [
+        "cargo", "+1.96.0", "test", "--locked", "--manifest-path", "rust/Cargo.toml",
+        "-p", "swarm-engine", "--lib", "ephemeral_keys::tests"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "ephemeral_keys::tests::held_key_buffer_zeroize_overwrites_the_full_allocation ... ok",
+        "ephemeral_keys::tests::revoke_refuses_later_reads_and_allows_a_fresh_key ... ok"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

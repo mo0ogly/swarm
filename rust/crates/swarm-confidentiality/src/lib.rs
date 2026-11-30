@@ -213,6 +213,17 @@ impl ExecutionDomain {
         if self.policy.dominates(&self.label, source)? { Ok(()) } else { Err(ConfidentialityError::AccessDenied) }
     }
 
+    /// Revalidate this domain against an independently loaded current policy.
+    /// A different revision or policy fails before an attributed payload is
+    /// used. The caller still owns snapshot lifetime and source bindings.
+    pub fn check_current(&self, current: &Policy, revision: u64) -> Result<(), ConfidentialityError> {
+        current.validate()?;
+        if revision != self.revision || current != &self.policy {
+            return Err(ConfidentialityError::PolicyChanged);
+        }
+        current.check_read(&self.principal, Some(&self.label))
+    }
+
     /// Check ordinary write/transmission to an attributed destination label
     /// using freshly loaded policy data. No write-down and no compartment loss.
     /// A changed policy refuses even if the new clearance is broader; rebuild
@@ -221,9 +232,7 @@ impl ExecutionDomain {
     pub fn check_output(&self, current: &Policy, revision: u64, destination: Option<&Classification>)
         -> Result<(), ConfidentialityError>
     {
-        current.validate()?;
-        if revision != self.revision || current != &self.policy { return Err(ConfidentialityError::PolicyChanged); }
-        current.check_read(&self.principal, Some(&self.label))?;
+        self.check_current(current, revision)?;
         let destination = destination.ok_or(ConfidentialityError::Unclassified)?;
         if current.dominates(destination, &self.label)? { Ok(()) } else { Err(ConfidentialityError::AccessDenied) }
     }
