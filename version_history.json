@@ -7,6 +7,10 @@
     },
     "items": [
       {
+        "fr": "La sélection et le catalogue des mémoires de projet Rust revérifient les sources de dérivation et refusent la réutilisation après leur retrait.",
+        "en": "Rust project-memory selection and catalog recheck derivation sources and deny reuse after withdrawal."
+      },
+      {
         "fr": "La vérification publique Trust dispose d'un mode qui exige un checkpoint acquis séparément et refuse son absence.",
         "en": "Trust public verification offers a mode that requires a separately acquired checkpoint and rejects its absence."
       },

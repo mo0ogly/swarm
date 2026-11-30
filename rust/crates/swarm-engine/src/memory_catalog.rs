@@ -11,7 +11,7 @@
 use crate::models::{MemoryVersion, Work};
 use rusqlite::Connection;
 
-/// One catalog line: the exact reference, the stored version, its availability
+/// One catalog line: the exact reference, the projected version, its availability
 /// status with a stable French reason, the Work revision/title at read time and
 /// the active attempts currently bound to this exact reference. Mirrors the Go
 /// map shape (keys kept identical for cross-runtime comparability).
@@ -68,7 +68,9 @@ pub(crate) fn fold_dialogue(s: &str) -> String {
 /// its reason "Version courante ; conditions à revérifier", downgraded to
 /// "unavailable" with the typed refusal reason when full validation fails;
 /// earlier versions are "historical" (non selectable). The literal query
-/// filters over the folded body+conditions of each version. Validation runs
+/// filters over visible body and conditions only. The projection redacts the
+/// body and conditions of derived versions that are unavailable or historical.
+/// Validation runs
 /// the same `validate_memory_version` guard as selection/resolution, so a
 /// version never reads as available when a real consumer would refuse it.
 /// The inventory and the use list come precomputed: this function performs no
@@ -101,8 +103,13 @@ pub fn memory_catalog(
                 } else {
                     ("historical", "Version historique, non sélectionnable")
                 };
+                let mut projected = version.clone();
+                if !version.derived_from.is_empty() && status != "active" {
+                    projected.body.clear();
+                    projected.conditions.clear();
+                }
                 if !query.is_empty()
-                    && !fold_dialogue(&format!("{}\n{}", version.body, version.conditions))
+                    && !fold_dialogue(&format!("{}\n{}", projected.body, projected.conditions))
                         .contains(&query)
                 {
                     continue;
@@ -120,7 +127,7 @@ pub fn memory_catalog(
                     .collect();
                 entries.push(MemoryCatalogEntry {
                     reference,
-                    version: version.clone(),
+                    version: projected,
                     status: status.to_owned(),
                     reason: reason.to_owned(),
                     work_revision: work.revision,

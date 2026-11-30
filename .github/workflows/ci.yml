@@ -88,6 +88,11 @@ jobs:
           node tests/authority_app_logs_http_ui.cjs bin/swarm rust/target/release/swarm-authority .cache/ci-authority-logs/browser
           sha256sum -c .cache/ci-authority-logs/binaries.sha256
       - run: TMPDIR="$SWARM_RUNNER_TMPDIR" SWARM_PROTECTED_FIXTURE_AREA="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked --workspace --lib
+      - name: Check versioned project-memory derivation and revocation
+        run: |
+          printf 'T307: start Rust checks at %s\n' "$GITHUB_SHA"
+          cargo test --locked --manifest-path rust/Cargo.toml -p swarm-engine --lib project_memory::tests::derivation_ -- --nocapture
+          printf 'T307: PASS\n'
       - name: Verify required Trust checkpoint
         run: |
           TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test trust_governance governance_public_signatures_checkpoints_and_revocation -- --exact
