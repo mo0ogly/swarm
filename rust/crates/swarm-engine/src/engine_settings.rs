@@ -2535,7 +2535,7 @@ impl EngineSettingsDocument {
         doc.validate()?;
         Ok(doc)
     }
-    /// Verify schema1–47 values, complete history, immutable digest chain and
+    /// Verify supported schema values, complete history, immutable digest chain and
     /// agreement between the head and last entry, preserving historical absence.
     /// Return typed format/policy errors without adoption, publication or IO.
     /// Logical integrity does not establish authentication or rollback protection.

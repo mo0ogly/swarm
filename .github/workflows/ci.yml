@@ -151,6 +151,12 @@ jobs:
           ! grep -E 'delivered-(root|identity)-fixture-parent|delivered-binary-witness' "$output/missing.log" "$output/invalid.log"
       - name: Verify the P01 output budget settings catalogue
         run: TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test engine_settings_catalog
+      - name: Check the unconfigured P01 setting in the protected Admin
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+        run: |
+          output="$(mktemp -d "$SWARM_RUNNER_TMPDIR/p01-admin.XXXXXXXX")"
+          TMPDIR="$SWARM_RUNNER_TMPDIR" node tests/rust_settings_field_ui.cjs bin/swarm p01_output_max_calls "$output/browser"
       - name: Check the P02 vault with fictional invoices
         run: TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test p02_vault
       - name: Replay the fictional P02 pilot and verify closure

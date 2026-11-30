@@ -9,8 +9,8 @@
  * /tmp), real `swarm-rust web` listener, single-use ticket sign-in to
  * /native-runtime.html, "Régler le moteur" opened, the group holding
  * [data-setting=FIELD] unfolded, field screenshot, label translated through
- * the catalog/English locale, saved value shown in the input. Also checks the
- * field is reachable by keyboard focus and stays within a 390 px viewport.
+ * the catalog/English locale, and saved value or localized null label. Also
+ * checks keyboard focus and that the editable control fits a 390 px viewport.
  *
  * Effects: fixture Roots, owned servers (stopped with SIGINT), screenshots,
  * Chrome profile, private TMPDIR and checks.json under OUTPUT / fixture area.
@@ -70,14 +70,24 @@ const freePort = () => new Promise((resolve, reject) => {
       const text = await box.evaluate(e => e.innerText.replace(/\s+/g, ' '));
       const expected = lang === 'en' ? english[entry.label] : entry.label;
       check(label + ':label', typeof expected === 'string' && text.includes(expected));
-      const value = await tab.$eval('[data-setting="' + field + '"]', e => e.value);
-      check(label + ':saved-value-shown', value === saved);
+      const input = '[data-setting="' + field + '"]';
+      const nullableToggle = '[data-unlimited="' + field + '"]';
+      const value = await tab.$eval(input, e => e.value);
+      check(label + ':saved-value-shown', value === (saved === null ? '' : saved));
+      if (saved === null) {
+        const nullLabel = entry.null_label ?? 'Sans plafond';
+        const expectedNull = lang === 'en' ? english[nullLabel] : nullLabel;
+        check(label + ':explicit-null', typeof expectedNull === 'string' && text.includes(expectedNull)
+          && await tab.$eval(input, e => e.disabled)
+          && await tab.$eval(nullableToggle, e => e.checked));
+      }
       check(label + ':theme', await tab.evaluate(() => document.documentElement.dataset.theme) === theme);
-      await tab.focus('[data-setting="' + field + '"]');
-      check(label + ':keyboard-focus', await tab.$eval('[data-setting="' + field + '"]', e => document.activeElement === e));
+      const focus = saved === null ? nullableToggle : input;
+      await tab.focus(focus);
+      check(label + ':keyboard-focus', await tab.$eval(focus, e => document.activeElement === e));
       await tab.setViewport({width: 390, height: 844});
-      await tab.$eval('[data-setting="' + field + '"]', e => e.scrollIntoView({block: 'center'}));
-      const b = await (await tab.$('[data-setting="' + field + '"]')).boundingBox();
+      await tab.$eval(focus, e => e.scrollIntoView({block: 'center'}));
+      const b = await (await tab.$(focus)).boundingBox();
       check(label + ':mobile-within-viewport', b && b.x >= 0 && b.x + b.width <= 390);
       await box.asElement().screenshot({path: path.join(output, label + '-mobile.png')});
       check(label + ':no-page-errors', errors.length === 0);
