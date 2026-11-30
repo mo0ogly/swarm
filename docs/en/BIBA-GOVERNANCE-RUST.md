@@ -104,6 +104,14 @@ divergence from that prefix refuse. Caller-supplied trust inputs do not establis
 their own independence; copying them from an attacker-controlled bundle is unsafe.
 Admin deliberately never autofills the public pin from the signed bundle.
 
+To require this proof, use `trust public-verify-checkpoint --input verification.json`
+or `POST /api/v1/trust-actions?action=public-verify-checkpoint` in an authorized
+session. Supply the same request bytes with a separately acquired
+`trusted_checkpoint`. Success includes `checkpoint_verified:true`. A missing
+checkpoint fails with `trust-public-checkpoint-required`. Null and incomplete
+checkpoints fail with a format error. The existing operation keeps its optional
+checkpoint. Select strict mode outside the received document.
+
 The separate schema-1 domain is `swarm-rust-public-evidence-v1`. Ed25519 signs the
 shared Go-compatible codec's typed object in this order: `domain`, `schema_version`,
 `key_id`, `registry_revision`, `configuration_revision`, `sequence`, `hash`,

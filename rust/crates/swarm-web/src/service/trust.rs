@@ -48,7 +48,7 @@ impl NativeHttpService {
                 | "read-original"
                 | "audit-transaction"
                 | "blp-show" | "blp-policy-preview" | "blp-policy-apply" | "blp-check" | "blp-object-attribute" | "blp-object-attribute-preview" | "blp-preparation-check" | "blp-preparation-attribute" | "blp-preparation-input-attribute" | "blp-preparation-destination-attribute" | "blp-preparation-admit" | "blp-preparation-admission-show" | "blp-preparation-transport"
-                | "public-anchor" | "public-verify" | "evidence-key-prepare" | "evidence-key-activate" | "evidence-key-revoke"
+                | "public-anchor" | "public-verify" | "public-verify-checkpoint" | "evidence-key-prepare" | "evidence-key-activate" | "evidence-key-revoke"
         ) {
             return Err(HttpServiceError::Refused("trust-action-unknown"));
         }
@@ -66,8 +66,14 @@ impl NativeHttpService {
                 return Err(HttpServiceError::Refused("trust-read-body-invalid"));
             }
         }
-        if matches!(op,"verify"|"public-verify") {
-            return (if op=="verify"{swarm_engine::verify_trust(r.body())}else{swarm_engine::verify_public_trust(r.body())})
+        let verified = match op {
+            "verify" => Some(swarm_engine::verify_trust(r.body())),
+            "public-verify" => Some(swarm_engine::verify_public_trust(r.body())),
+            "public-verify-checkpoint" => Some(swarm_engine::verify_public_trust_checkpoint(r.body())),
+            _ => None,
+        };
+        if let Some(result) = verified {
+            return result
                 .map(RouteBody::plain)
                 .map_err(|e| {
                     root(

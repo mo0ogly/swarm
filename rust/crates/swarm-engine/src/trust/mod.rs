@@ -18,7 +18,9 @@ pub(crate) mod separation;
 pub(crate) mod security;
 pub(crate) mod state;
 pub use error::TrustError;
-pub use public_evidence::verify as verify_public_trust;
+pub use public_evidence::{
+    verify as verify_public_trust, verify_checkpoint as verify_public_trust_checkpoint,
+};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 /// Observable reply retained through Root close/output failures. Publication
