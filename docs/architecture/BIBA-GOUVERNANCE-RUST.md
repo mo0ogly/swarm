@@ -344,3 +344,13 @@ sequenceDiagram
 La disponibilité du bouton enrôlé est resynchronisée après chaque action locale et tient compte du geste en cours. Une source absente, inconnue ou hors portée reste inactive, même après succès ou erreur d’un autre formulaire. Cette mise à jour ne réécrit ni l’opération préparée ni les champs privés et ne constitue jamais une autorisation serveur.
 
 Livraison locale : la réutilisation d’un candidat inchangé exige aussi ses preuves de qualification conservées. Leur disparition impose une nouvelle construction ; une incohérence refuse. Le seul fichier binaire ne suffit pas à réinstaller une image qualifiée.
+
+## Preuve bornée du garde Rust — T4.08
+
+La recette biba-t408-kani-strict-guard exécute Kani sur le fichier
+swarm-engine/src/biba.rs du candidat. Les entrées symboliques couvrent
+les quatre niveaux et les trois opérations. Trois harnais vérifient la
+table de décision, les champs rendus lors d’un refus et la propriété
+lecture-écriture avec sujet et labels fixes. La preuve porte sur la
+fonction pure. L’attribution des labels, le transport, le contrôleur
+d’effets et les changements de politique restent des preuves distinctes.
