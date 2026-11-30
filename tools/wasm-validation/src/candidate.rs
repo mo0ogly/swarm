@@ -156,10 +156,14 @@ fn call_guest<T>(
 pub(super) fn run(submission: bool) -> Result<bool, Failure> {
     let mut args = std::env::args_os().skip(2);
     let path = args.next().ok_or(Failure::Arguments)?;
-    let mut text = args.map(|arg| arg.into_string().map_err(|_| Failure::Arguments));
-    let [attempt, label, input, fuel, memory, output, digest]: [String; 7] = text
+    let parse_text = |arg: std::ffi::OsString| arg.into_string().map_err(|_| Failure::Arguments);
+    let attempt = parse_text(args.next().ok_or(Failure::Arguments)?)?;
+    let label = parse_text(args.next().ok_or(Failure::Arguments)?)?;
+    let input = args.next().ok_or(Failure::Arguments)?;
+    let mut text = args.map(parse_text);
+    let [fuel, memory, output, digest]: [String; 4] = text
         .by_ref()
-        .take(7)
+        .take(4)
         .collect::<Result<Vec<_>, _>>()?
         .try_into()
         .map_err(|_| Failure::Arguments)?;
@@ -194,7 +198,11 @@ pub(super) fn run(submission: bool) -> Result<bool, Failure> {
     let scalar = if submission {
         None
     } else {
-        Some(input.parse().map_err(|_| Failure::Arguments)?)
+        Some(
+            parse_text(input.clone())?
+                .parse()
+                .map_err(|_| Failure::Arguments)?,
+        )
     };
     let module = load(Path::new(&path))?;
     let result = if let Some(value) = scalar {

@@ -146,7 +146,7 @@ swarm-wasm-validation candidate-submit-v1 MODULE ATTEMPT LABEL INPUT_FILE FUEL M
 
 Le profil admet une mémoire wasm32 privée, exportée sous `memory`, et
 `run(i32) -> ()`. Le seul import est `swarm.submit(i32, i32) -> ()`.
-L’hôte lit un fichier régulier dans la mémoire à l’offset zéro et transmet
+L’hôte ouvre le chemin natif du fichier régulier, le lit en mémoire à l’offset zéro et transmet
 sa longueur à `run`. Un fichier qui ne tient pas dans la mémoire est refusé
 avant l’exécution. L’import copie les octets une seule fois après contrôle
 de l’intervalle et de la borne explicite. Une restitution vide compte comme
@@ -155,7 +155,7 @@ Un import invalide, une restitution absente ou répétée et un trap empêchent
 le verdict positif. Le profil n’engage aucun effet métier.
 
 The only admitted import copies a bounded range to host-owned storage. Later
-guest writes cannot alter that copy. No WASI, extra exports, start section,
+guest writes cannot alter that copy. The input file uses an OS-native path. No WASI, extra exports, start section,
 shared memory, or table is admitted. Explicit fuel, linear memory, output
 length and optional guest deadline remain separate. The host checks a normal
 return and the expected digest before emitting its verdict. Other CLI
