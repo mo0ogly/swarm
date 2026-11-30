@@ -3,7 +3,10 @@
 use crate::ephemeral_keys::{EphemeralKeyVault, KeyError, KeyHandle};
 use crate::models::{MemoryReference, Retex, Work};
 use crate::project_memory::{MemoryError, resolve_memory_version};
-use crate::{Integrity, passage_rank::PassageReadSnapshot};
+use crate::{
+    Integrity,
+    passage_rank::{PassageReadSnapshot, rank_eligible},
+};
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use sha2::{Digest, Sha256};
 use std::{collections::TryReserveError, fmt, num::NonZeroUsize};
@@ -269,9 +272,66 @@ impl DocumentCipher {
         let document = &memory.document;
         let metadata = &document.attribution;
         check_attributed_read(query, &metadata.object_id, metadata.generation, document)?;
-        resolve_memory_version(work, reference, project_hash, verified_source)
+        self.open_verified_memory(work, project_hash, verified_source, memory)
+    }
+
+    /// Recheck a policy-admitted memory's provenance and authenticate the
+    /// ciphertext before returning the locally owned plaintext buffer.
+    fn open_verified_memory(
+        &self,
+        work: &Work,
+        project_hash: &str,
+        verified_source: &dyn Fn(&Work, &Retex) -> Result<(), MemoryError>,
+        memory: &SealedMemory,
+    ) -> Result<Zeroizing<Vec<u8>>, DocumentCipherError> {
+        resolve_memory_version(work, &memory.reference, project_hash, verified_source)
             .map_err(DocumentCipherError::Memory)?;
+        let document = &memory.document;
+        let metadata = &document.attribution;
         self.open(&metadata.object_id, metadata.generation, &document.sealed)
+    }
+
+    /// Rank sealed memories in one caller-owned policy and Work snapshot.
+    ///
+    /// Denied or expired candidates are skipped before source or key access.
+    /// A broken source, label or key stops the batch before scoring. The
+    /// scorer only borrows plaintext and the return value contains references.
+    /// The caller bounds its candidate collection and rechecks before delivery
+    /// when a subsequent operation may see a changed snapshot.
+    pub fn rank_sealed_memories<'a>(
+        &self,
+        query: &PassageReadSnapshot<'_>,
+        work: &Work,
+        project_hash: &str,
+        verified_source: &dyn Fn(&Work, &Retex) -> Result<(), MemoryError>,
+        candidates: &'a [SealedMemory],
+        limit: NonZeroUsize,
+        mut score: impl FnMut(&[u8]) -> i64,
+    ) -> Result<Vec<&'a MemoryReference>, DocumentCipherError> {
+        query
+            .domain
+            .check_current(query.current_policy, query.revision)
+            .map_err(DocumentCipherError::Policy)?;
+        let mut eligible = Vec::new();
+        for candidate in candidates {
+            let metadata = &candidate.document.attribution;
+            if query
+                .permits(
+                    Some(&metadata.classification),
+                    metadata.integrity,
+                    metadata.expires_at,
+                )
+                .map_err(DocumentCipherError::Policy)?
+            {
+                let plaintext =
+                    self.open_verified_memory(work, project_hash, verified_source, candidate)?;
+                eligible.push((&candidate.reference, plaintext));
+            }
+        }
+        Ok(rank_eligible(eligible, limit, |(_, bytes)| score(bytes))
+            .into_iter()
+            .map(|(reference, _)| reference)
+            .collect())
     }
 
     /// Destroy this memory ciphertext's local key. Other versions keep their

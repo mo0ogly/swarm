@@ -776,6 +776,15 @@ other ciphertexts. The caller owns current policy and source snapshots.
 This path leaves Work storage, persistent key custody, replicas and previously
 returned plaintext outside its scope.
 
+## Ranking sealed memory candidates — Q01
+
+The in-process ranking entry point filters candidates by current read
+authority and expiry. It revalidates provenance and opens each remaining
+ciphertext before invoking the scorer. A failed key lookup or source check
+stops scoring for the batch. The scorer borrows plaintext from zeroizing
+buffers. Results contain references. The caller owns the candidate inventory,
+input size and revalidation before any later delivery.
+
 ## Opening an attributed document — T4.02
 
 A trusted producer may bind the identifier, generation, classification,

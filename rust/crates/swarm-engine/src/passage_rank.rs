@@ -145,7 +145,7 @@ impl std::error::Error for MemoryRankingError {
 
 /// Apply the scorer only to the already checked batch, preserving input order
 /// for ties and returning at most the caller-supplied nonzero limit.
-fn rank_eligible<T>(
+pub(crate) fn rank_eligible<T>(
     eligible: Vec<T>,
     limit: NonZeroUsize,
     mut score: impl FnMut(&T) -> i64,

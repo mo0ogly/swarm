@@ -818,6 +818,15 @@ préserve les autres clés. L’appelant fournit la politique et les sources
 courantes. Le stockage de Work, le coffre persistant, les répliques et les
 copies de clair déjà retournées restent hors de ce périmètre.
 
+## Classement des mémoires chiffrées — Q01
+
+Le classement local filtre les candidats selon l’autorité courante de lecture
+et l’expiration. Il revalide les sources et ouvre les chiffrés retenus avant de
+calculer le premier score. Une erreur de provenance ou un refus du coffre
+arrête le lot avant calcul. Le score emprunte le clair dans un tampon
+effaçable. Le résultat contient les références. L’appelant reste responsable
+de l’inventaire, de sa taille et de la revalidation avant remise.
+
 ## Ouverture d’un document attribué — T4.02
 
 Le producteur de confiance peut lier l’identifiant, la génération, la
