@@ -1,0 +1,187 @@
+//! Process-local custody for ephemeral data-encryption keys on a trusted Rust host.
+//! The caller controls business authorization and any copies made during an operation.
+
+use std::{collections::HashMap, fmt, num::NonZeroUsize, sync::Arc};
+use zeroize::Zeroizing;
+
+const KEY_BYTES: usize = 32;
+
+/// Opaque reference to one key in the vault that issued it. It carries no key
+/// bytes and confers no authority outside the trusted host that holds the vault.
+pub struct KeyHandle {
+    vault: Arc<()>,
+    sequence: u64,
+}
+
+/// Failures from generation, lookup or withdrawal. Errors contain no key bytes.
+#[derive(Debug)]
+pub enum KeyError {
+    /// The caller-selected live key limit was reached.
+    Capacity,
+    /// This vault has used its key sequence and must be replaced.
+    SequenceExhausted,
+    /// The operating system did not supply the requested entropy.
+    Entropy(getrandom::Error),
+    /// The handle is foreign or no longer identifies a live key.
+    Unavailable,
+}
+
+impl fmt::Display for KeyError {
+    /// Report the failure without exposing key material or live handles.
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.write_str(match self {
+            Self::Capacity => "ephemeral key vault at capacity",
+            Self::SequenceExhausted => "ephemeral key sequence exhausted",
+            Self::Entropy(_) => "ephemeral key generation failed",
+            Self::Unavailable => "ephemeral key unavailable",
+        })
+    }
+}
+
+impl std::error::Error for KeyError {
+    /// Preserve the operating-system entropy error when generation failed.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Entropy(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// An in-memory vault owned by a trusted Rust host. It does not persist keys
+/// or mediate other readers. Destruction zeroizes its remaining owned buffers.
+pub struct EphemeralKeyVault {
+    identity: Arc<()>,
+    sequence: u64,
+    capacity: NonZeroUsize,
+    keys: HashMap<u64, Zeroizing<Box<[u8]>>>,
+}
+
+impl EphemeralKeyVault {
+    /// Start an empty vault with the caller's maximum number of live keys.
+    /// The limit is local to this vault and does not count previously withdrawn keys.
+    pub fn new(capacity: NonZeroUsize) -> Self {
+        Self {
+            identity: Arc::new(()),
+            sequence: 0,
+            capacity,
+            keys: HashMap::new(),
+        }
+    }
+
+    /// Fill a protected fixed-size buffer from the operating system and return
+    /// its instance-bound handle. Capacity, sequence and entropy failures leave
+    /// the live keys and sequence unchanged. A partly filled buffer is dropped.
+    pub fn generate(&mut self) -> Result<KeyHandle, KeyError> {
+        if self.keys.len() >= self.capacity.get() {
+            return Err(KeyError::Capacity);
+        }
+        let sequence = self
+            .sequence
+            .checked_add(1)
+            .ok_or(KeyError::SequenceExhausted)?;
+        let mut bytes = Zeroizing::new(vec![0; KEY_BYTES].into_boxed_slice());
+        getrandom::getrandom(&mut bytes).map_err(KeyError::Entropy)?;
+        self.keys.insert(sequence, bytes);
+        self.sequence = sequence;
+        Ok(KeyHandle {
+            vault: Arc::clone(&self.identity),
+            sequence,
+        })
+    }
+
+    /// Run a trusted local operation with a borrowed 32-byte key. A foreign or
+    /// withdrawn handle returns Unavailable without running the operation.
+    /// The operation owns and must protect any copies or derived material it creates.
+    pub fn with_key<T>(
+        &self,
+        handle: &KeyHandle,
+        operation: impl FnOnce(&[u8]) -> T,
+    ) -> Result<T, KeyError> {
+        let sequence = self.sequence_for(handle)?;
+        let bytes = self.keys.get(&sequence).ok_or(KeyError::Unavailable)?;
+        Ok(operation(bytes))
+    }
+
+    /// Withdraw an instance-bound live key and zeroize the owned allocation
+    /// before returning. Existing copies outside this vault are unaffected.
+    /// The exclusive borrow prevents overlap with a key operation on this instance.
+    pub fn revoke(&mut self, handle: &KeyHandle) -> Result<(), KeyError> {
+        let sequence = self.sequence_for(handle)?;
+        let bytes = self.keys.remove(&sequence).ok_or(KeyError::Unavailable)?;
+        drop(bytes);
+        Ok(())
+    }
+
+    /// Bind a handle to this allocation identity before inspecting any key entry.
+    fn sequence_for(&self, handle: &KeyHandle) -> Result<u64, KeyError> {
+        if Arc::ptr_eq(&self.identity, &handle.vault) {
+            Ok(handle.sequence)
+        } else {
+            Err(KeyError::Unavailable)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zeroize::Zeroize;
+
+    #[test]
+    fn revoke_refuses_later_reads_and_allows_a_fresh_key() {
+        let mut vault = EphemeralKeyVault::new(NonZeroUsize::MIN);
+        let key = vault.generate().unwrap();
+        assert_eq!(
+            vault.with_key(&key, |bytes| bytes.len()).unwrap(),
+            KEY_BYTES
+        );
+        assert!(matches!(vault.generate(), Err(KeyError::Capacity)));
+        vault.revoke(&key).unwrap();
+        assert!(matches!(
+            vault.with_key(&key, |_| panic!("reader called after withdrawal")),
+            Err(KeyError::Unavailable)
+        ));
+        assert!(matches!(vault.revoke(&key), Err(KeyError::Unavailable)));
+
+        let fresh = vault.generate().unwrap();
+        assert_eq!(
+            vault.with_key(&fresh, |bytes| bytes.len()).unwrap(),
+            KEY_BYTES
+        );
+        assert!(matches!(
+            vault.with_key(&key, |_| panic!("handle was reused")),
+            Err(KeyError::Unavailable)
+        ));
+    }
+
+    #[test]
+    fn an_identical_sequence_in_another_vault_confers_no_access() {
+        let mut issuer = EphemeralKeyVault::new(NonZeroUsize::MIN);
+        let first = issuer.generate().unwrap();
+        let mut other = EphemeralKeyVault::new(NonZeroUsize::MIN);
+        let own = other.generate().unwrap();
+        assert_eq!(first.sequence, own.sequence);
+        assert!(matches!(
+            other.with_key(&first, |_| panic!("foreign handle read")),
+            Err(KeyError::Unavailable)
+        ));
+        assert!(matches!(other.revoke(&first), Err(KeyError::Unavailable)));
+        assert_eq!(
+            other.with_key(&own, |bytes| bytes.len()).unwrap(),
+            KEY_BYTES
+        );
+    }
+
+    #[test]
+    fn held_key_buffer_zeroize_overwrites_the_full_allocation() {
+        let mut vault = EphemeralKeyVault::new(NonZeroUsize::MIN);
+        let key = vault.generate().unwrap();
+        let buffer = vault.keys.get_mut(&key.sequence).unwrap();
+        buffer.fill(0xa5);
+        // Inspect the same zeroize implementation used by Drop while the
+        // allocation is still valid. No observation of freed RAM is implied.
+        buffer.zeroize();
+        assert_eq!(&buffer[..], &[0; KEY_BYTES]);
+    }
+}
