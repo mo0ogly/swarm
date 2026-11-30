@@ -17,16 +17,15 @@ pub struct Passage<T> {
 
 /// Relevant inputs from one authenticated read snapshot. The caller obtains
 /// the current policy and identity independently and owns snapshot freshness.
-pub struct PassageQuery<'a> {
+pub struct PassageReadSnapshot<'a> {
     pub domain: &'a ExecutionDomain,
     pub current_policy: &'a Policy,
     pub revision: u64,
     pub subject_integrity: Integrity,
     pub decision_time: OffsetDateTime,
-    pub limit: NonZeroUsize,
 }
 
-impl PassageQuery<'_> {
+impl PassageReadSnapshot<'_> {
     /// Build the complete admissible set before scoring. A stale policy or
     /// invalid label aborts before any score callback. Expired, unclassified and
     /// denied rows do not reach the callback. Equal scores keep input order.
@@ -35,24 +34,18 @@ impl PassageQuery<'_> {
     pub fn rank<'a, T>(
         &self,
         passages: &'a [Passage<T>],
+        limit: NonZeroUsize,
         mut score: impl FnMut(&T) -> i64,
     ) -> Result<Vec<&'a T>, ConfidentialityError> {
         self.domain
             .check_current(self.current_policy, self.revision)?;
         let mut eligible = Vec::new();
         for passage in passages {
-            let Some(label) = passage.classification.as_ref() else {
-                continue;
-            };
-            if passage.expires_at <= self.decision_time {
-                continue;
-            }
-            match self.domain.check_input(Some(label)) {
-                Ok(()) => {}
-                Err(ConfidentialityError::AccessDenied) => continue,
-                Err(cause) => return Err(cause),
-            }
-            if check_biba(self.subject_integrity, passage.integrity, BibaAccess::Read).is_ok() {
+            if self.permits(
+                passage.classification.as_ref(),
+                passage.integrity,
+                passage.expires_at,
+            )? {
                 eligible.push(&passage.payload);
             }
         }
@@ -63,9 +56,29 @@ impl PassageQuery<'_> {
         ranked.sort_by(|left, right| right.0.cmp(&left.0));
         Ok(ranked
             .into_iter()
-            .take(self.limit.get())
+            .take(limit.get())
             .map(|(_, payload)| payload)
             .collect())
+    }
+    /// Check attributed metadata after checking policy freshness for this snapshot.
+    /// Missing labels and expiry refuse. Invalid policy data propagates its cause.
+    pub(crate) fn permits(
+        &self,
+        classification: Option<&Classification>,
+        integrity: Integrity,
+        expires_at: OffsetDateTime,
+    ) -> Result<bool, ConfidentialityError> {
+        let Some(label) = classification else {
+            return Ok(false);
+        };
+        if expires_at <= self.decision_time {
+            return Ok(false);
+        }
+        match self.domain.check_input(Some(label)) {
+            Ok(()) => Ok(check_biba(self.subject_integrity, integrity, BibaAccess::Read).is_ok()),
+            Err(ConfidentialityError::AccessDenied) => Ok(false),
+            Err(cause) => Err(cause),
+        }
     }
 }
 
@@ -112,13 +125,12 @@ mod tests {
     fn ranking_only_scores_live_attributed_passages_in_the_current_domain() {
         let (policy, domain) = setup();
         let now = OffsetDateTime::UNIX_EPOCH;
-        let mut query = PassageQuery {
+        let mut query = PassageReadSnapshot {
             domain: &domain,
             current_policy: &policy,
             revision: 1,
             subject_integrity: Integrity::I2,
             decision_time: now,
-            limit: NonZeroUsize::new(2).unwrap(),
         };
         let row = |payload, classification, integrity, expires_at| Passage {
             classification,
@@ -141,9 +153,10 @@ mod tests {
             row(("admitted-top", 9), Some(label("a")), Integrity::I3, future),
             row(("admitted-tie", 7), Some(label("a")), Integrity::I3, future),
         ];
+        let limit = NonZeroUsize::new(2).unwrap();
         let mut scored = Vec::new();
         let answer = query
-            .rank(&passages, |(name, value)| {
+            .rank(&passages, limit, |(name, value)| {
                 scored.push(*name);
                 *value
             })
@@ -152,7 +165,7 @@ mod tests {
         assert_eq!(answer, [&("admitted-top", 9), &("admitted-first", 7)]);
         query.revision = 2;
         assert!(matches!(
-            query.rank(&passages, |_| panic!("stale candidate scored")),
+            query.rank(&passages, limit, |_| panic!("stale candidate scored")),
             Err(ConfidentialityError::PolicyChanged)
         ));
         query.revision = 1;
@@ -164,7 +177,7 @@ mod tests {
         ));
         assert!(
             query
-                .rank(&passages, |_| panic!(
+                .rank(&passages, limit, |_| panic!(
                     "partial scoring before failed validation"
                 ))
                 .is_err()

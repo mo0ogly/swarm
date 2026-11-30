@@ -755,3 +755,13 @@ only admitted payloads. Equal scores retain input order. The caller supplies
 the decision time and result limit. Source attribution must come from a
 trusted producer. An external index transaction and revalidation at context
 delivery remain to be qualified.
+
+## Opening an attributed document — T4.02
+
+A trusted producer may bind the identifier, generation, classification,
+integrity and expiry to the in-memory ciphertext. Attributed opening checks
+the current policy and requested exact version, then uses the same read
+decision as passage ranking. A denial precedes any key access. An invalid
+tag or withdrawn key then prevents plaintext delivery. Exclusive access
+to the cipher serializes withdrawal with opening within the instance.
+This does not qualify persistent keys, replicas or delivered copies.

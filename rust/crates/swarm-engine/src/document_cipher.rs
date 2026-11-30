@@ -1,9 +1,12 @@
 //! Authenticated process-local document encryption for trusted engine callers.
 
 use crate::ephemeral_keys::{EphemeralKeyVault, KeyError, KeyHandle};
+use crate::{Integrity, passage_rank::PassageReadSnapshot};
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use sha2::{Digest, Sha256};
 use std::{collections::TryReserveError, fmt, num::NonZeroUsize};
+use swarm_confidentiality::{Classification, ConfidentialityError};
+use time::OffsetDateTime;
 use zeroize::Zeroizing;
 
 /// Ciphertext, authentication tag and the opaque handle to one ephemeral key.
@@ -11,6 +14,23 @@ use zeroize::Zeroizing;
 pub struct SealedDocument {
     key: KeyHandle,
     ciphertext: Vec<u8>,
+}
+
+/// Object attributes obtained by the trusted producer before sealing. The
+/// consumer must still provide authoritative policy and the current version.
+pub struct DocumentAttribution {
+    pub object_id: Vec<u8>,
+    pub generation: u64,
+    pub classification: Classification,
+    pub integrity: Integrity,
+    pub expires_at: OffsetDateTime,
+}
+
+/// An immutable in-process association between a sealed document and its
+/// producer attribution. This value confers no authority to open its content.
+pub struct AttributedDocument {
+    attribution: DocumentAttribution,
+    sealed: SealedDocument,
 }
 
 /// Failures exposed to the trusted caller without document or key bytes.
@@ -22,6 +42,10 @@ pub enum DocumentCipherError {
     Key(KeyError),
     /// The AEAD did not accept the inputs or authenticate the ciphertext.
     Authentication,
+    /// The current confidentiality snapshot or the attributed label is invalid.
+    Policy(ConfidentialityError),
+    /// The requested version or read authority does not admit this operation.
+    AccessDenied,
     /// Authentication failed and cleanup of the newly issued key also failed.
     SealCleanup(KeyError),
 }
@@ -33,6 +57,8 @@ impl fmt::Display for DocumentCipherError {
             Self::Allocation(_) => "document cipher buffer allocation failed",
             Self::Key(_) => "document cipher key unavailable",
             Self::Authentication => "document cipher authentication failed",
+            Self::Policy(_) => "document cipher policy revalidation failed",
+            Self::AccessDenied => "document cipher open denied",
             Self::SealCleanup(_) => "document sealing failed and its key cleanup failed",
         })
     }
@@ -44,7 +70,8 @@ impl std::error::Error for DocumentCipherError {
         match self {
             Self::Allocation(cause) => Some(cause),
             Self::Key(cause) | Self::SealCleanup(cause) => Some(cause),
-            Self::Authentication => None,
+            Self::Policy(cause) => Some(cause),
+            Self::Authentication | Self::AccessDenied => None,
         }
     }
 }
@@ -139,6 +166,61 @@ impl DocumentCipher {
             .map_err(DocumentCipherError::Key)?
     }
 
+    /// Seal a trusted producer's document and retain its attribution with the
+    /// handle. This does not discover or authenticate attribution. Failures
+    /// retain the underlying sealing cause and publish no document.
+    pub fn seal_attributed(
+        &mut self,
+        attribution: DocumentAttribution,
+        plaintext: &[u8],
+    ) -> Result<AttributedDocument, DocumentCipherError> {
+        let sealed = self.seal(&attribution.object_id, attribution.generation, plaintext)?;
+        Ok(AttributedDocument {
+            attribution,
+            sealed,
+        })
+    }
+
+    /// Check snapshot freshness, exact identity and generation, expiry,
+    /// confidentiality and integrity before requesting any DEK or plaintext.
+    /// A caller must bind the current policy and identity as for passage reads.
+    /// Exclusive revocation on this instance cannot overlap the open operation.
+    pub fn open_attributed(
+        &self,
+        query: &PassageReadSnapshot<'_>,
+        object_id: &[u8],
+        generation: u64,
+        document: &AttributedDocument,
+    ) -> Result<Zeroizing<Vec<u8>>, DocumentCipherError> {
+        query
+            .domain
+            .check_current(query.current_policy, query.revision)
+            .map_err(DocumentCipherError::Policy)?;
+        let metadata = &document.attribution;
+        if metadata.object_id != object_id
+            || metadata.generation != generation
+            || !query
+                .permits(
+                    Some(&metadata.classification),
+                    metadata.integrity,
+                    metadata.expires_at,
+                )
+                .map_err(DocumentCipherError::Policy)?
+        {
+            return Err(DocumentCipherError::AccessDenied);
+        }
+        self.open(object_id, generation, &document.sealed)
+    }
+
+    /// Withdraw the key on this attributed document without releasing its
+    /// attribution or plaintext. Subsequent authorized opens fail at the vault.
+    pub fn revoke_attributed(
+        &mut self,
+        document: &AttributedDocument,
+    ) -> Result<(), DocumentCipherError> {
+        self.revoke(&document.sealed)
+    }
+
     /// Withdraw this document's DEK. Future opens fail; prior plaintext copies
     /// and material outside the vault remain under their owners' control.
     pub fn revoke(&mut self, sealed: &SealedDocument) -> Result<(), DocumentCipherError> {
@@ -212,6 +294,95 @@ mod tests {
         );
         assert!(matches!(
             cipher.open(b"document-a", 1, &sealed),
+            Err(DocumentCipherError::Key(KeyError::Unavailable))
+        ));
+    }
+
+    #[test]
+    fn checks_attribution_and_current_policy_before_opening_a_document() {
+        use std::collections::BTreeMap;
+        use swarm_confidentiality::{ExecutionDomain, Level, Policy};
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let classification = Classification {
+            level: "private".into(),
+            compartments: vec!["x".into()],
+        };
+        let policy = Policy {
+            schema_version: 1,
+            levels: vec![Level {
+                id: "private".into(),
+                name_fr: "Privé".into(),
+                name_en: "Private".into(),
+            }],
+            compartments: vec!["x".into()],
+            clearances: BTreeMap::from([("worker".into(), classification.clone())]),
+            preparation_quarantine: false,
+            provider_internet_denied: false,
+        };
+        let domain =
+            ExecutionDomain::prepare(&policy, 1, "worker", &[Some(classification.clone())])
+                .unwrap();
+        let mut query = PassageReadSnapshot {
+            domain: &domain,
+            current_policy: &policy,
+            revision: 1,
+            subject_integrity: Integrity::I3,
+            decision_time: now,
+        };
+        let mut cipher = DocumentCipher::new(NonZeroUsize::MIN);
+        let mut document = cipher
+            .seal_attributed(
+                DocumentAttribution {
+                    object_id: b"expected".to_vec(),
+                    generation: 1,
+                    classification,
+                    integrity: Integrity::I2,
+                    expires_at: now + time::Duration::seconds(1),
+                },
+                b"protected",
+            )
+            .unwrap();
+        assert!(matches!(
+            cipher.open_attributed(&query, b"expected", 1, &document),
+            Err(DocumentCipherError::AccessDenied)
+        ));
+        query.subject_integrity = Integrity::I2;
+        assert_eq!(
+            &*cipher
+                .open_attributed(&query, b"expected", 1, &document)
+                .unwrap(),
+            b"protected"
+        );
+        assert!(matches!(
+            cipher.open_attributed(&query, b"other", 1, &document),
+            Err(DocumentCipherError::AccessDenied)
+        ));
+        assert!(matches!(
+            cipher.open_attributed(&query, b"expected", 2, &document),
+            Err(DocumentCipherError::AccessDenied)
+        ));
+        document.sealed.ciphertext[0] ^= 1;
+        query.revision = 2;
+        assert!(matches!(
+            cipher.open_attributed(&query, b"expected", 1, &document),
+            Err(DocumentCipherError::Policy(
+                ConfidentialityError::PolicyChanged
+            ))
+        ));
+        query.revision = 1;
+        query.decision_time = document.attribution.expires_at;
+        assert!(matches!(
+            cipher.open_attributed(&query, b"expected", 1, &document),
+            Err(DocumentCipherError::AccessDenied)
+        ));
+        query.decision_time = now;
+        assert!(matches!(
+            cipher.open_attributed(&query, b"expected", 1, &document),
+            Err(DocumentCipherError::Authentication)
+        ));
+        cipher.revoke_attributed(&document).unwrap();
+        assert!(matches!(
+            cipher.open_attributed(&query, b"expected", 1, &document),
             Err(DocumentCipherError::Key(KeyError::Unavailable))
         ));
     }

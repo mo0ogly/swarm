@@ -797,3 +797,15 @@ en cas d’égalité. L’appelant fournit la limite et l’instant de décision
 Les sources doivent être attribuées par un producteur de confiance. La
 transaction d’un index externe et la revalidation avant remise au contexte
 restent à qualifier.
+
+## Ouverture d’un document attribué — T4.02
+
+Le producteur de confiance peut lier l’identifiant, la génération, la
+classification, l’intégrité et l’expiration au chiffré détenu en mémoire.
+L’ouverture attribuée vérifie la politique courante et la demande de la
+version exacte, puis exerce la même décision de lecture que le classement
+des passages. Un refus intervient avant la lecture de la clé. Un tag invalide
+ou le retrait de la clé refuse ensuite toute restitution. L’emprunt exclusif
+de l’instance protège l’ordre entre ouverture et retrait dans ce composant.
+La qualification ne couvre pas une clé persistante, une réplique ou une
+copie déjà restituée.
