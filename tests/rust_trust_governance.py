@@ -98,6 +98,14 @@ def main():
         checkpoint=dict(anchor=proof['anchor'],trusted_key=proof['trusted_key']);publish(pins/'checkpoint.json',json.dumps(checkpoint).encode())
         with_checkpoint=dict(proof,trusted_checkpoint=json.loads((pins/'checkpoint.json').read_bytes()))
         check('separate-checkpoint-verifies',cli(['trust','public-verify'],with_checkpoint)['checkpoint_verified'])
+        strict = 'public-verify-checkpoint'
+        def required_checkpoint(reply):
+            failure = reply['failure']
+            return failure['code'] == 'trust-proof-integrity' and 'trust-public-checkpoint-required' in failure['message']
+        check('strict-cli-checkpoint-missing', required_checkpoint(cli(['trust',strict],proof,expected=2,selected_root=out/'absent-root')))
+        check('strict-http-checkpoint-missing', required_checkpoint(http(strict,proof,actor='',status=409)))
+        check('strict-cli-checkpoint-verified', cli(['trust',strict],with_checkpoint,selected_root=out/'absent-root')['checkpoint_verified'] and not (out/'absent-root').exists())
+        check('strict-http-checkpoint-verified', http(strict,with_checkpoint,actor='')['checkpoint_verified'])
         changed=copy.deepcopy(with_checkpoint);changed['export']['evidence'][0]['actor']='forged'
         check('altered-proof-denied',cli(['trust','public-verify'],changed,expected=2)['failure']['code']=='trust-proof-integrity')
         server.cleanup();server=Server(binary,root,out,'governance-restarted');server.capture_async(out/'restarted-stream.jsonl')
@@ -112,8 +120,10 @@ def main():
         fresh=http('public-anchor',{})
         extension=dict(export=decode(fresh['export_base64']),anchor=decode(fresh['anchor_base64']),trusted_key=rotated['registry']['keys'][new_id],trusted_checkpoint=checkpoint)
         check('extension-across-rotation',cli(['trust','public-verify'],extension)['checkpoint_verified'])
+        check('strict-extension-across-rotation',cli(['trust',strict],extension)['checkpoint_verified'])
         rollback=dict(proof,trusted_checkpoint=dict(anchor=extension['anchor'],trusted_key=extension['trusted_key']))
         check('authentic-rollback-denied',cli(['trust','public-verify'],rollback,expected=2)['failure']['code']=='trust-proof-integrity')
+        check('strict-authentic-rollback-denied',cli(['trust',strict],rollback,expected=2)['failure']['code']=='trust-proof-integrity')
         if a.browser:
             cfg=dict(base_url='http://'+server.address,cookie=server.cookie,tokens=TOKENS,output=str(out/'browser'),configuration=configuration(2,'browser-config'),action_id=action['id'])
             publish(out/'browser-input.json',json.dumps(cfg).encode());subprocess.run(['node','tests/rust_trust_governance_ui.cjs',str(out/'browser-input.json')],check=True)

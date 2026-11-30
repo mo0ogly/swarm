@@ -91,6 +91,8 @@ jobs:
       - name: Verify required Trust checkpoint
         run: |
           TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test trust_governance governance_public_signatures_checkpoints_and_revocation -- --exact
+          output="$(mktemp -d "$SWARM_RUNNER_TMPDIR/trust-checkpoint.XXXXXXXX")"
+          python3 tests/rust_trust_governance.py --binary bin/swarm --output "$output/flow"
       - name: Check configured worker admission and extractive summary scope
         run: TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test agent_launch
       - name: Check admitted settlement fixture placement
