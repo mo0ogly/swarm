@@ -1,6 +1,6 @@
 # Tokio orchestration in Swarm
 
-[Français](../architecture/TOKIO-ORCHESTRATION.md) · [Biba plan](../plans/actions-confiance/BIBA-TRANSVERSE-APEX.md) · [Focused qualification](#replay-the-focused-qualification)
+[Français](../architecture/TOKIO-ORCHESTRATION.md) · [Biba plan](../plans/actions-confiance/BIBA-TRANSVERSE-APEX.md) · [Focused qualification](#replay-the-focused-qualification) · [D11 evidence on dev.380](#evidence-references-for-dev-380)
 
 ## Admission order in the mission conductor
 
@@ -51,9 +51,9 @@ flowchart LR
   Transport --> Client
 ```
 
-The engine source resolves a race between stop and finalization through the order of writes to the turn. If stop recorded `stopping` first, finalization records `interrupted` and discards the response. If finalization recorded a terminal state first, stop serves the terminal state under the applicable read control. [Finalization](../../rust/crates/swarm-engine/src/root_store/preparation_call.rs#L1137) · [Stop](../../rust/crates/swarm-engine/src/root_store/preparation_call.rs#L1281).
+The engine source resolves a race between stop and finalization through the order of writes to the turn. If stop recorded `stopping` first, finalization records `interrupted` and discards the response. If finalization recorded a terminal state first, stop serves the terminal state under the applicable read control. [Finalization](../../rust/crates/swarm-engine/src/root_store/preparation_call.rs#L1192-L1225) · [Stop](../../rust/crates/swarm-engine/src/root_store/preparation_call.rs#L1336-L1412).
 
-On dev.380, inert-provider fixtures verified nominal completion, cancellation with provider output held, saturation refusal with explicit recovery, and persistence after disconnection. The focused qualification also observed stop preserving an already recorded candidate, and stop interrupting a turn after provider bytes had drained but before candidate publication. Queue drainage leaves parser completion and the last check before commit unobserved. General D11 coverage requires evidence specific to each boundary.
+On dev.380, inert-provider fixtures verified nominal completion, cancellation with provider output held, saturation refusal with explicit recovery, and persistence after disconnection. The focused qualification also observed stop preserving an already recorded candidate, and stop interrupting a turn after provider bytes had drained but before candidate publication. Queue drainage leaves parser completion and the last check before commit unobserved. General D11 coverage requires evidence specific to each boundary. [D11 evidence on dev.380](#evidence-references-for-dev-380).
 
 ## Replay the focused qualification
 
@@ -99,7 +99,7 @@ The first failure in the preparation queue remains archived.
 
 ## Evidence references for dev 380
 
-The exercised native binary has SHA-256 `f0e92ce3749855bee14f2b6ea68037c0e5532ac58308e36988f76ad6b46678a1`. In the saturation fixture, the harness counts provider launches. Public reads establish the dialogue, budget and adopted brief state. The SHA-256 values below identify the manifests retained in the local research register.
+The exercised native binary has SHA-256 `f0e92ce3749855bee14f2b6ea68037c0e5532ac58308e36988f76ad6b46678a1`. In the saturation fixture, the harness records provider launches using a marker corroborated by the PID, its start ticks, and a pidfd. Public CLI reads establish the visible dialogue, turns, budget, and adopted brief. At the HTTP 503 refusal, the harness observed zero launches and the public snapshots before and after the refusal matched. The SHA-256 values below identify the manifests retained in the local research register.
 
 | Observed scope | Manifest SHA-256 |
 | --- | --- |
