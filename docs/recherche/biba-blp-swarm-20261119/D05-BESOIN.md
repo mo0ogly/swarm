@@ -42,3 +42,8 @@ métier et la qualification opérationnelle du récepteur relèvent des livraiso
 T1.09 et Q04. Le détail du contrôle moteur est documenté en
 [français](../../architecture/BELL-LAPADULA.md) et en
 [anglais](../../en/BELL-LAPADULA.md).
+
+La CI cible les cas D05 et BLP dès l’admission du répertoire de fixture. Elle
+vérifie ensuite le parcours Admin existant. Le parcours navigateur distingue
+l’ouverture de la boîte des journaux, leur chargement et une erreur de
+chargement affichée. Ces étapes restent requises pour la fusion.
