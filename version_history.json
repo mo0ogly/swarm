@@ -7,6 +7,10 @@
     },
     "items": [
       {
+        "fr": "L’Admin peut enregistrer les plafonds d’appels et d’octets et la durée de fenêtre de P01. La saisie prépare la politique sans autoriser une émission.",
+        "en": "Admin can save P01 call and byte limits and the window duration. Saving prepares the policy without authorizing an emission."
+      },
+      {
         "fr": "La sélection et le catalogue des mémoires de projet Rust revérifient les sources de dérivation et refusent la réutilisation après leur retrait.",
         "en": "Rust project-memory selection and catalog recheck derivation sources and deny reuse after withdrawal."
       },

@@ -335,7 +335,7 @@ mod root_schema;
 mod root_store;
 pub use engine_settings::{
     EngineSettingsChange, EngineSettingsDocument, EngineSettingsEntry, EngineSettingsError,
-    EngineSettingsPreview, EngineSettingsValues, SettingCap, SettingCount,
+    EngineSettingsPreview, EngineSettingsValues, P01OutputLimits, SettingCap, SettingCount,
 };
 #[cfg(all(unix, feature = "test-fixtures"))]
 pub use local_storage::AtomicStorageFault;

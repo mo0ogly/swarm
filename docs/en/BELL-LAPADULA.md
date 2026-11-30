@@ -7,6 +7,15 @@ provide end-to-end confidentiality protection.** The engine capability keeps
 `runtime_enforced:false` and `declassification_available:false`, including after
 policy configuration.
 
+### Settings for P01 preparation
+
+Admin and the CLI share three schema 53 settings for a call ceiling, a UTF-8
+byte ceiling and a strictly positive window duration. Set all three together
+or leave them all unconfigured. Zero sets a zero ceiling for calls or bytes.
+Older documents remain readable, with their history retained on explicit
+adoption. Binding the receiver, defining the accumulation key and reserving
+before emission still require an approved mandate and emission point.
+
 ## Available capabilities
 
 | Capability | Implemented behavior | Assurance limit |
