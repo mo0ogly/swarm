@@ -8,9 +8,9 @@ est implémenté par `swarm_engine::invoice_draft_pilot::InvoiceDraftReceiver`.
 
 L’hôte fournit le destinataire, sa classification, le mandat authentifié, le
 domaine fixe attribué aux octets effectivement soumis et la politique courante.
-Le récepteur lit un JSON aux champs fermés, compare l’identité de facture, le
-montant en unité mineure, la devise et le destinataire au mandat, puis applique
-le contrôle BLP du domaine avant d’ajouter un brouillon en mémoire. Les refus
+Le récepteur lit un JSON aux champs fermés, applique le contrôle BLP du domaine
+et compare ensuite l’identité de facture, le montant en unité mineure, la devise
+et le destinataire au mandat avant d’ajouter un brouillon en mémoire. Les refus
 sont typés et ne contiennent aucun détail de facture. Les essais relisent l’état
 du récepteur avant et après l’appel, dont un refus de montant au même schéma et
 un refus de label aux mêmes octets.

@@ -82,12 +82,12 @@ impl InvoiceDraftReceiver {
     ) -> Result<(), InvoiceDraftRefusal> {
         let terms: InvoiceDraftTerms =
             serde_json::from_slice(candidate).map_err(|_| InvoiceDraftRefusal::InvalidCandidate)?;
-        if &terms != mandate.terms || self.recipient != mandate.recipient {
-            return Err(InvoiceDraftRefusal::MandateMismatch);
-        }
         domain
             .check_output(current_policy, revision, Some(&self.classification))
             .map_err(InvoiceDraftRefusal::Confidentiality)?;
+        if &terms != mandate.terms || self.recipient != mandate.recipient {
+            return Err(InvoiceDraftRefusal::MandateMismatch);
+        }
         self.drafts.push(terms);
         Ok(())
     }
@@ -201,6 +201,13 @@ mod tests {
                 .expect("restricted source can be read by the pilot");
         assert_eq!(
             receiver.record(VALID, &mandate, &restricted, &policy, REVISION),
+            Err(InvoiceDraftRefusal::Confidentiality(
+                ConfidentialityError::AccessDenied
+            ))
+        );
+        assert_eq!(receiver.drafts(), &[expected()]);
+        assert_eq!(
+            receiver.record(WRONG_AMOUNT, &mandate, &restricted, &policy, REVISION),
             Err(InvoiceDraftRefusal::Confidentiality(
                 ConfidentialityError::AccessDenied
             ))

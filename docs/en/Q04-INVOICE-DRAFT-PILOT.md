@@ -8,9 +8,9 @@ chooses an invoice draft for a test recipient. The receiver is implemented by
 
 The host supplies the recipient, its classification, the authenticated mandate,
 the fixed domain attributed to the actual submitted bytes, and the current
-policy. The receiver parses a closed JSON record, checks the invoice ID,
-amount in minor units, currency and recipient against the mandate, and runs
-the domain's BLP check before appending a draft in memory. Refusals are typed
+policy. The receiver parses a closed JSON record and applies the domain's BLP
+check. It then checks the invoice ID, amount in minor units, currency and
+recipient against the mandate before appending a draft in memory. Refusals are typed
 and contain no invoice details. Tests inspect the receiver before and after
 each call, including a same-schema amount refusal and a same-bytes label refusal.
 
