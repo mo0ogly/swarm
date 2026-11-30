@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "biba-t405-authority-withdrawal",
+  "inputs": [
+    "rust/Cargo.lock",
+    "rust/crates/swarm-engine/src/biba.rs",
+    "rust/crates/swarm-engine/src/biba/t104_labels_after_read.rs",
+    "rust/crates/swarm-confidentiality/src/lib.rs"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "verify-dynamic-fixture-and-withdrawal",
+      "command": ["cargo", "+1.96.0", "test", "--locked", "--manifest-path", "rust/Cargo.toml",
+        "-p", "swarm-engine", "--lib", "biba::t104_labels_after_read"],
+      "expected_exit": 0,
+      "required_stdout": [
+        "biba::t104_labels_after_read::revoked_authority_refuses_read_and_effect_until_readmission ... ok",
+        "test result: ok. 4 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

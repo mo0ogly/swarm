@@ -765,3 +765,13 @@ decision as passage ranking. A denial precedes any key access. An invalid
 tag or withdrawn key then prevents plaintext delivery. Exclusive access
 to the cipher serializes withdrawal with opening within the instance.
 This does not qualify persistent keys, replicas or delivered copies.
+
+## Revocation in the dynamic fixture variant — T4.05
+
+The T1.04 research variant now revalidates the policy and revision before a
+read or commitment to its in-memory sink. These operations hold the
+influence and sink lock across the check. A withdrawn clearance also
+denies fresh admission. A clearance restored at a different revision
+requires readmission. Observed refusals preserve both labels and prior
+effects. This fixture implements the research variant's invariants.
+Adoption in the actual monitor remains a separate decision.

@@ -2,8 +2,8 @@
 //! Both transitions and the in-memory sink use one lock. The experiment does
 //! not bind source provenance or an external destination.
 
-use super::{check_biba, BibaAccess, Integrity};
-use std::sync::{mpsc, Mutex};
+use super::{BibaAccess, Integrity, check_biba};
+use std::sync::{Mutex, mpsc};
 use std::thread;
 use swarm_confidentiality::{Classification, ConfidentialityError, ExecutionDomain, Level, Policy};
 
@@ -24,8 +24,14 @@ enum Refusal {
 
 /// Per-session influence and locally committed fixture effects.
 /// The policy is fixed for each experiment.
-struct Session<'a> {
+#[derive(Clone, Copy)]
+struct Authority<'a> {
     policy: &'a Policy,
+    revision: u64,
+}
+
+struct Session<'a> {
+    admitted: Authority<'a>,
     state: Mutex<State>,
 }
 
@@ -36,12 +42,13 @@ struct State {
 
 impl<'a> Session<'a> {
     /// Start an empty sink with a known fixture subject and admitted labels.
-    fn new(policy: &'a Policy, labels: Labels) -> Result<Self, Refusal> {
-        policy
+    fn new(admitted: Authority<'a>, labels: Labels) -> Result<Self, Refusal> {
+        admitted
+            .policy
             .check_read(PRINCIPAL, Some(&labels.confidentiality))
             .map_err(Refusal::Confidentiality)?;
         Ok(Self {
-            policy,
+            admitted,
             state: Mutex::new(State {
                 labels,
                 committed: Vec::new(),
@@ -49,19 +56,41 @@ impl<'a> Session<'a> {
         })
     }
 
+    /// Refuse stale authority and recheck the existing influence label before
+    /// any read or sink effect. Caller and policy values belong to the fixture.
+    fn check_current(&self, current: Authority<'_>, labels: &Labels) -> Result<(), Refusal> {
+        if current.revision != self.admitted.revision || current.policy != self.admitted.policy {
+            return Err(Refusal::Confidentiality(
+                ConfidentialityError::PolicyChanged,
+            ));
+        }
+        current
+            .policy
+            .check_read(PRINCIPAL, Some(&labels.confidentiality))
+            .map_err(Refusal::Confidentiality)
+    }
+
     /// Check the proposed join under the same lock as the influence update.
     /// Return the fixture bytes after the update. A refusal leaves both labels
     /// and the sink intact. The static value and labels come from the fixture.
-    fn read(&self, value: &'static str, source: Labels) -> Result<&'static str, Refusal> {
+    fn read(
+        &self,
+        current: Authority<'_>,
+        value: &'static str,
+        source: Labels,
+    ) -> Result<&'static str, Refusal> {
         let mut state = self.state.lock().map_err(|_| Refusal::Poisoned)?;
+        self.check_current(current, &state.labels)?;
         let confidentiality = self
+            .admitted
             .policy
             .join(&[
                 Some(state.labels.confidentiality.clone()),
                 Some(source.confidentiality),
             ])
             .map_err(Refusal::Confidentiality)?;
-        self.policy
+        self.admitted
+            .policy
             .check_read(PRINCIPAL, Some(&confidentiality))
             .map_err(Refusal::Confidentiality)?;
         // The strict write predicate is also the ordering test "current >= source".
@@ -74,8 +103,14 @@ impl<'a> Session<'a> {
 
     /// Validate both recipient labels and append the value as one in-memory
     /// operation. A refusal or poison leaves the sink untouched.
-    fn emit(&self, value: &'static str, destination: &Labels) -> Result<(), Refusal> {
+    fn emit(
+        &self,
+        current: Authority<'_>,
+        value: &'static str,
+        destination: &Labels,
+    ) -> Result<(), Refusal> {
         let mut state = self.state.lock().map_err(|_| Refusal::Poisoned)?;
+        self.check_current(current, &state.labels)?;
         check_biba(
             state.labels.integrity,
             destination.integrity,
@@ -83,6 +118,7 @@ impl<'a> Session<'a> {
         )
         .map_err(|_| Refusal::Integrity)?;
         if !self
+            .admitted
             .policy
             .dominates(&destination.confidentiality, &state.labels.confidentiality)
             .map_err(Refusal::Confidentiality)?
@@ -154,12 +190,16 @@ fn dynamic_read_joins_compartments_and_lowers_integrity() {
     );
     assert_eq!(fixed.output_classification(), &initial.confidentiality);
 
-    let session = Session::new(&policy, initial.clone()).unwrap();
-    session.emit("before", &initial).unwrap();
-    assert_eq!(session.read("data", source), Ok("data"));
-    assert_eq!(session.read("prior", initial), Ok("prior"));
+    let current = Authority {
+        policy: &policy,
+        revision: 1,
+    };
+    let session = Session::new(current, initial.clone()).unwrap();
+    session.emit(current, "before", &initial).unwrap();
+    assert_eq!(session.read(current, "data", source), Ok("data"));
+    assert_eq!(session.read(current, "prior", initial), Ok("prior"));
     assert_eq!(session.state.lock().unwrap().labels, allowed);
-    session.emit("data", &allowed).unwrap();
+    session.emit(current, "data", &allowed).unwrap();
     assert_eq!(session.state.lock().unwrap().committed, ["before", "data"]);
 }
 
@@ -169,14 +209,22 @@ fn dynamic_read_joins_compartments_and_lowers_integrity() {
 fn denied_read_preserves_labels_and_effects() {
     let policy = policy();
     let initial = labels(Integrity::I3, "public", &["a"]);
-    let session = Session::new(&policy, initial.clone()).unwrap();
-    session.emit("before", &initial).unwrap();
+    let current = Authority {
+        policy: &policy,
+        revision: 1,
+    };
+    let session = Session::new(current, initial.clone()).unwrap();
+    session.emit(current, "before", &initial).unwrap();
     assert_eq!(
-        session.read("outside", labels(Integrity::I0, "internal", &["outside"])),
+        session.read(
+            current,
+            "outside",
+            labels(Integrity::I0, "internal", &["outside"])
+        ),
         Err(Refusal::Confidentiality(ConfidentialityError::AccessDenied))
     );
     assert_eq!(
-        session.read("invalid", labels(Integrity::I0, "invalid", &[])),
+        session.read(current, "invalid", labels(Integrity::I0, "invalid", &[])),
         Err(Refusal::Confidentiality(
             ConfidentialityError::InvalidClassification
         ))
@@ -187,7 +235,11 @@ fn denied_read_preserves_labels_and_effects() {
         assert_eq!(state.committed, ["before"]);
     }
     session
-        .emit(session.read("after", initial.clone()).unwrap(), &initial)
+        .emit(
+            current,
+            session.read(current, "after", initial.clone()).unwrap(),
+            &initial,
+        )
         .unwrap();
     assert_eq!(session.state.lock().unwrap().committed, ["before", "after"]);
 }
@@ -199,27 +251,89 @@ fn concurrent_dependent_output_uses_both_updated_labels() {
     let policy = policy();
     let initial = labels(Integrity::I3, "public", &["a"]);
     let source = labels(Integrity::I1, "internal", &["b"]);
-    let session = Session::new(&policy, initial.clone()).unwrap();
+    let current = Authority {
+        policy: &policy,
+        revision: 1,
+    };
+    let session = Session::new(current, initial.clone()).unwrap();
     let allowed = labels(Integrity::I1, "internal", &["a", "b"]);
     let stale_integrity = labels(Integrity::I3, "internal", &["a", "b"]);
     let missing_compartment = labels(Integrity::I1, "internal", &["a"]);
-    session.emit("before", &initial).unwrap();
+    session.emit(current, "before", &initial).unwrap();
 
     let (send, receive) = mpsc::sync_channel(0);
     let session = &session;
     thread::scope(|scope| {
-        scope.spawn(move || send.send(session.read("data", source).unwrap()).unwrap());
+        scope.spawn(move || {
+            send.send(session.read(current, "data", source).unwrap())
+                .unwrap()
+        });
         let value = receive.recv().unwrap();
         assert_eq!(
-            session.emit(value, &stale_integrity),
+            session.emit(current, value, &stale_integrity),
             Err(Refusal::Integrity)
         );
         assert_eq!(
-            session.emit(value, &missing_compartment),
+            session.emit(current, value, &missing_compartment),
             Err(Refusal::Confidentiality(ConfidentialityError::AccessDenied))
         );
         assert_eq!(session.state.lock().unwrap().committed, ["before"]);
-        session.emit(value, &allowed).unwrap();
+        session.emit(current, value, &allowed).unwrap();
     });
     assert_eq!(session.state.lock().unwrap().committed, ["before", "data"]);
+}
+
+/// Revocation blocks reads and output without changing the state. Restoring
+/// the grant at a new revision still requires an explicitly readmitted session.
+#[test]
+fn revoked_authority_refuses_read_and_effect_until_readmission() {
+    let policy = policy();
+    let initial = labels(Integrity::I3, "public", &["a"]);
+    let admitted = Authority {
+        policy: &policy,
+        revision: 1,
+    };
+    let session = Session::new(admitted, initial.clone()).unwrap();
+    session.emit(admitted, "before", &initial).unwrap();
+    let mut withdrawn = policy.clone();
+    withdrawn.clearances.remove(PRINCIPAL);
+    let revoked = Authority {
+        policy: &withdrawn,
+        revision: 2,
+    };
+    let policy_changed = Err(Refusal::Confidentiality(
+        ConfidentialityError::PolicyChanged,
+    ));
+    assert_eq!(
+        session.read(revoked, "refused", initial.clone()),
+        policy_changed
+    );
+    assert_eq!(
+        session.emit(revoked, "refused", &initial),
+        Err(Refusal::Confidentiality(
+            ConfidentialityError::PolicyChanged
+        ))
+    );
+    assert!(matches!(
+        Session::new(revoked, initial.clone()),
+        Err(Refusal::Confidentiality(ConfidentialityError::AccessDenied))
+    ));
+    let restored = Authority {
+        policy: &policy,
+        revision: 3,
+    };
+    assert_eq!(
+        session.read(restored, "stale", initial.clone()),
+        policy_changed
+    );
+    let state = session.state.lock().unwrap();
+    assert_eq!(state.labels, initial);
+    assert_eq!(state.committed, ["before"]);
+    drop(state);
+    let new_session = Session::new(restored, initial.clone()).unwrap();
+    let value = new_session
+        .read(restored, "after", initial.clone())
+        .unwrap();
+    new_session.emit(restored, value, &initial).unwrap();
+    assert_eq!(new_session.state.lock().unwrap().committed, ["after"]);
 }

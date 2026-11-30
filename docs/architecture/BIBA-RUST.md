@@ -809,3 +809,14 @@ ou le retrait de la clé refuse ensuite toute restitution. L’emprunt exclusif
 de l’instance protège l’ordre entre ouverture et retrait dans ce composant.
 La qualification ne couvre pas une clé persistante, une réplique ou une
 copie déjà restituée.
+
+## Révocation dans la variante dynamique de fixture — T4.05
+
+La variante de recherche de T1.04 revalide maintenant sa révision et sa
+politique avant une lecture ou un engagement au puits mémoire. Les mêmes
+opérations détiennent le verrou des influences et du puits pendant cette
+vérification. Une habilitation retirée refuse aussi la nouvelle admission.
+Une habilitation restaurée à une autre révision impose une réadmission.
+Les refus observés préservent les deux étiquettes et les effets déjà acquis.
+Ce code de fixture conserve les invariants de la variante de recherche.
+L’adoption dans le moniteur réel reste une décision distincte.
