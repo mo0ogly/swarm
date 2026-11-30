@@ -1,4 +1,6 @@
-//! Per-attempt Wasmtime profile for candidates with host-owned provenance.
+//! Per-attempt Wasmtime profiles for candidates with host-owned provenance.
+
+mod submit;
 
 use super::{Failure, Profile, compile, load};
 use sha2::{Digest, Sha256};
@@ -23,7 +25,7 @@ struct Policy {
 struct Attempt {
     attribution: Attribution,
     limits: StoreLimits,
-    candidate: Vec<u8>,
+    candidate: Option<Vec<u8>>,
 }
 
 /// Execute the candidate ABI in a fresh Store with host-supplied attribution.
@@ -39,24 +41,7 @@ fn invoke(
     policy: &Policy,
 ) -> Result<Attempt, Failure> {
     let (engine, module) = compile(bytes, Profile::Candidate, policy.guest_deadline.is_some())?;
-    let mut store = Store::new(
-        &engine,
-        Attempt {
-            attribution,
-            limits: StoreLimitsBuilder::new()
-                .memory_size(policy.memory_bytes)
-                .instances(1)
-                .memories(1)
-                .tables(0)
-                .build(),
-            candidate: Vec::new(),
-        },
-    );
-    store.limiter(|attempt| &mut attempt.limits);
-    store.set_fuel(policy.fuel).map_err(|_| Failure::Engine)?;
-    if policy.guest_deadline.is_some() {
-        store.set_epoch_deadline(1);
-    }
+    let mut store = new_store(&engine, attribution, policy)?;
     let instance = Instance::new(&mut store, &module, &[]).map_err(|_| Failure::Execution)?;
     let produce = instance
         .get_typed_func::<i32, i32>(&mut store, "candidate_len")
@@ -80,12 +65,45 @@ fn invoke(
     memory
         .read(&store, 0, &mut output)
         .map_err(|_| Failure::Execution)?;
-    store.data_mut().candidate = output;
+    store.data_mut().candidate = Some(output);
     Ok(store.into_data())
+}
+
+/// Configure the per-invocation Store and its memory, fuel and epoch limits.
+fn new_store(
+    engine: &wasmtime::Engine,
+    attribution: Attribution,
+    policy: &Policy,
+) -> Result<Store<Attempt>, Failure> {
+    let mut store = Store::new(
+        engine,
+        Attempt {
+            attribution,
+            limits: StoreLimitsBuilder::new()
+                .memory_size(policy.memory_bytes)
+                .instances(1)
+                .memories(1)
+                .tables(0)
+                .build(),
+            candidate: None,
+        },
+    );
+    store.limiter(|attempt| &mut attempt.limits);
+    store.set_fuel(policy.fuel).map_err(|_| Failure::Engine)?;
+    if policy.guest_deadline.is_some() {
+        store.set_epoch_deadline(1);
+    }
+    Ok(store)
 }
 
 /// Classify the actual guest trap without exposing private error text.
 fn guest_failure(error: wasmtime::Error) -> Failure {
+    if matches!(
+        error.downcast_ref::<Failure>(),
+        Some(Failure::InvalidCandidate)
+    ) {
+        return Failure::InvalidCandidate;
+    }
     match error.downcast_ref::<wasmtime::Trap>() {
         Some(wasmtime::Trap::OutOfFuel) => Failure::FuelExhausted,
         Some(wasmtime::Trap::Interrupt) => Failure::EpochDeadline,
@@ -96,11 +114,11 @@ fn guest_failure(error: wasmtime::Error) -> Failure {
 /// Apply an optional host deadline to guest execution on its private Engine.
 /// The timer ends on completion and is joined before the caller can publish a
 /// candidate. A late successful return is refused even if the timer ran late.
-fn call_guest(
+fn call_guest<T>(
     engine: &wasmtime::Engine,
     budget: Option<Duration>,
-    invoke: impl FnOnce() -> wasmtime::Result<i32>,
-) -> Result<i32, Failure> {
+    invoke: impl FnOnce() -> wasmtime::Result<T>,
+) -> Result<T, Failure> {
     let Some(budget) = budget else {
         return invoke().map_err(guest_failure);
     };
@@ -135,13 +153,17 @@ fn call_guest(
 /// attribution and digest before reporting the boolean verdict. The argument
 /// values come from the trusted control configuration, and are not an
 /// authentication mechanism. No candidate bytes or labels enter stdout.
-pub(super) fn run() -> Result<bool, Failure> {
+pub(super) fn run(submission: bool) -> Result<bool, Failure> {
     let mut args = std::env::args_os().skip(2);
     let path = args.next().ok_or(Failure::Arguments)?;
-    let mut text = args.map(|arg| arg.into_string().map_err(|_| Failure::Arguments));
-    let [attempt, label, input, fuel, memory, output, digest]: [String; 7] = text
+    let parse_text = |arg: std::ffi::OsString| arg.into_string().map_err(|_| Failure::Arguments);
+    let attempt = parse_text(args.next().ok_or(Failure::Arguments)?)?;
+    let label = parse_text(args.next().ok_or(Failure::Arguments)?)?;
+    let input = args.next().ok_or(Failure::Arguments)?;
+    let mut text = args.map(parse_text);
+    let [fuel, memory, output, digest]: [String; 4] = text
         .by_ref()
-        .take(7)
+        .take(4)
         .collect::<Result<Vec<_>, _>>()?
         .try_into()
         .map_err(|_| Failure::Arguments)?;
@@ -161,7 +183,6 @@ pub(super) fn run() -> Result<bool, Failure> {
     if text.next().is_some() || attempt.is_empty() || label.is_empty() {
         return Err(Failure::Arguments);
     }
-    let input = input.parse().map_err(|_| Failure::Arguments)?;
     let policy = Policy {
         fuel: fuel.parse().map_err(|_| Failure::Arguments)?,
         memory_bytes: memory.parse().map_err(|_| Failure::Arguments)?,
@@ -174,13 +195,26 @@ pub(super) fn run() -> Result<bool, Failure> {
     let expected = hex::decode(digest).map_err(|_| Failure::Arguments)?;
     let expected: [u8; 32] = expected.try_into().map_err(|_| Failure::Arguments)?;
     let attribution = Attribution { attempt, label };
-    let result = invoke(
-        &load(Path::new(&path))?,
-        attribution.clone(),
-        input,
-        &policy,
-    )?;
-    let observed: [u8; 32] = Sha256::digest(&result.candidate).into();
+    let scalar = if submission {
+        None
+    } else {
+        Some(
+            parse_text(input.clone())?
+                .parse()
+                .map_err(|_| Failure::Arguments)?,
+        )
+    };
+    let module = load(Path::new(&path))?;
+    let result = if let Some(value) = scalar {
+        invoke(&module, attribution.clone(), value, &policy)?
+    } else {
+        submit::invoke(&module, attribution.clone(), Path::new(&input), &policy)?
+    };
+    let bytes = result
+        .candidate
+        .as_deref()
+        .ok_or(Failure::InvalidCandidate)?;
+    let observed: [u8; 32] = Sha256::digest(bytes).into();
     Ok(result.attribution == attribution && observed == expected)
 }
 
@@ -219,9 +253,9 @@ mod tests {
         });
         assert_eq!(first.attribution, attempt("first"));
         assert_eq!(second.attribution, attempt("second"));
-        assert_eq!(first.candidate, [7]);
-        first.candidate[0] = 9;
-        assert_eq!(second.candidate, [8]);
+        assert_eq!(first.candidate.as_deref(), Some(&[7][..]));
+        first.candidate.as_mut().unwrap()[0] = 9;
+        assert_eq!(second.candidate.as_deref(), Some(&[8][..]));
     }
 
     #[test]
