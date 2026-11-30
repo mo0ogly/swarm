@@ -744,3 +744,14 @@ integrity. The original domain output classification remains stable at each
 step. The `biba-t404-bounded-sequences` recipe runs this case. The bound and
 labels belong to the fixture. The coverage excludes agent processes,
 external effects and arbitrary sequence lengths.
+
+## Passage selection before ranking — T3.08
+
+The engine verifies independently supplied current policy and rejects a
+stale domain before using any passage. It excludes unattributed, expired,
+out-of-domain and insufficient-integrity passages. An invalid classification
+among unexpired passages stops the query before scoring. The scorer sees
+only admitted payloads. Equal scores retain input order. The caller supplies
+the decision time and result limit. Source attribution must come from a
+trusted producer. An external index transaction and revalidation at context
+delivery remain to be qualified.

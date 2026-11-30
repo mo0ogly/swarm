@@ -784,3 +784,16 @@ supérieure. La classification de sortie du domaine initial demeure stable
 La borne et les labels sont propres à la fixture. La couverture ne porte
 ni sur un processus agent, ni sur des effets externes, ni sur des longueurs
 de séquence arbitraires.
+
+## Sélection de passages avant classement — T3.08
+
+Le moteur vérifie une politique courante fournie indépendamment et rejette
+un domaine périmé avant d’utiliser un passage. Il écarte les sources sans
+attribution, arrivées à expiration, extérieures au domaine ou d’intégrité
+insuffisante. Une classification invalide parmi les passages encore valides
+en temps arrête la requête avant tout classement. Le scoreur reçoit les
+seules données admissibles et le classement conserve l’ordre d’entrée
+en cas d’égalité. L’appelant fournit la limite et l’instant de décision.
+Les sources doivent être attribuées par un producteur de confiance. La
+transaction d’un index externe et la revalidation avant remise au contexte
+restent à qualifier.
