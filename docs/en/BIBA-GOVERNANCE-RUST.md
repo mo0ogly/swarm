@@ -269,3 +269,12 @@ sequenceDiagram
 The enrolled-action button is resynchronized after every local action and respects the current in-flight gesture. An absent, unknown or out-of-scope source stays unavailable after success or error in another form. This update changes neither the prepared operation nor private fields and never supplies server authority.
 
 Local delivery: reusing an unchanged candidate also requires its retained qualification evidence. Missing proof requires a fresh build; incoherent proof refuses. A binary file alone does not establish a qualified reinstall.
+
+## Bounded proof of the Rust guard — T4.08
+
+The biba-t408-kani-strict-guard recipe runs Kani over the candidate's actual
+swarm-engine/src/biba.rs. Symbolic inputs cover all four levels and three
+operations. Three harnesses check the decision table, the fields retained
+on denial, and the read-to-write property for a fixed subject and fixed
+labels. The proof covers the pure function. Label attribution, transport,
+effect mediation and policy transitions require separate evidence.
