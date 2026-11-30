@@ -104,3 +104,14 @@ The synthetic observation distinguishes completion, absence within a
 declared observation window, and an incomplete sample. The witness
 supplies the duration. This representation adds no delay or runtime
 latency guarantee. Measuring a configured interface remains separate.
+
+## T2.06 · Fixture replay and history
+
+The pilot keeps one attempt's report in memory before returning the
+public receipt. The exact endpoint can read the original receipt under
+current policy without executing delivery again. Reading the detailed
+report requires a current grant from the bound authority. Missing and
+unauthorized history return the same empty result to the fixture caller.
+
+Trust persistence and diagnostic protection, durable attempt identity,
+and deployed interface observables require separate qualification.

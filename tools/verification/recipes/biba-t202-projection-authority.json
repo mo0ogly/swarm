@@ -39,7 +39,9 @@
         "typed_delivery_rejects_mismatched_instances_and_stale_policy_before_effect ... ok",
         "public_receipt_has_fixed_size_and_omits_distinct_refusal_causes ... ok",
         "observed_public_receipt_distinguishes_completion_absence_and_missing_sample ... ok",
-        "test result: ok. 9 passed; 0 failed"
+        "history_replays_the_same_receipt_without_a_second_effect ... ok",
+        "history_rechecks_public_endpoint_and_operator_grant_before_readback ... ok",
+        "test result: ok. 11 passed; 0 failed"
       ],
       "required_stderr": []
     }

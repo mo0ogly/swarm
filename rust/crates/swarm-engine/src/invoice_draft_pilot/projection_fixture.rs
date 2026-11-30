@@ -450,4 +450,95 @@ mod tests {
             }
         );
     }
+
+    #[test]
+    fn history_replays_the_same_receipt_without_a_second_effect() {
+        use scoring::delivery::history::AttemptHistory;
+        use scoring::delivery::observation::PublicReceipt;
+        use scoring::delivery::{Endpoint, Receiver};
+        use scoring::{ScoredSource, ScoringAuthority, Thresholds};
+        let (policy, domain) = context();
+        let authority = ScoringAuthority::for_fixture(
+            &domain,
+            RECIPIENT,
+            REVISION,
+            Thresholds::new(30, 70).unwrap(),
+        )
+        .unwrap();
+        let endpoint = Endpoint::for_fixture(RECIPIENT.into());
+        let issue = || {
+            let input = source(&domain).validate(|_| Ok(())).unwrap();
+            authority
+                .authorize_delivery(
+                    ScoredSource::for_fixture(input, 29).unwrap(),
+                    &authority.grant(),
+                    &endpoint,
+                    &policy,
+                    REVISION,
+                )
+                .unwrap()
+        };
+        let mut history = AttemptHistory::for_fixture(Receiver::for_fixture(&authority, &endpoint));
+        let lost = history.record(issue(), &policy, REVISION);
+        assert_eq!(lost, Some(PublicReceipt::Recorded));
+        assert_eq!(history.replay(&endpoint, &policy, REVISION), lost);
+        assert_eq!(history.record(issue(), &policy, REVISION), None);
+        assert_eq!(history.decisions(), &[ReviewDecision::Approve]);
+    }
+
+    #[test]
+    fn history_rechecks_public_endpoint_and_operator_grant_before_readback() {
+        use scoring::delivery::history::AttemptHistory;
+        use scoring::delivery::observation::PublicReceipt;
+        use scoring::delivery::{DeliveryRefusal, Endpoint, Receiver};
+        use scoring::{ScoredSource, ScoringAuthority, Thresholds};
+        let (policy, domain) = context();
+        let make = || {
+            ScoringAuthority::for_fixture(
+                &domain,
+                RECIPIENT,
+                REVISION,
+                Thresholds::new(30, 70).unwrap(),
+            )
+            .unwrap()
+        };
+        let authority = make();
+        let foreign = make();
+        let approved = Endpoint::for_fixture(RECIPIENT.into());
+        let endpoint = Endpoint::for_fixture(RECIPIENT.into());
+        let input = source(&domain).validate(|_| Ok(())).unwrap();
+        let delivery = authority
+            .authorize_delivery(
+                ScoredSource::for_fixture(input, 29).unwrap(),
+                &authority.grant(),
+                &approved,
+                &policy,
+                REVISION,
+            )
+            .unwrap();
+        let mut history = AttemptHistory::for_fixture(Receiver::for_fixture(&authority, &endpoint));
+        assert_eq!(
+            history.record(delivery, &policy, REVISION),
+            Some(PublicReceipt::Unavailable)
+        );
+        assert_eq!(
+            history.replay(&endpoint, &policy, REVISION),
+            Some(PublicReceipt::Unavailable)
+        );
+        assert_eq!(history.replay(&approved, &policy, REVISION), None);
+        assert_eq!(history.replay(&endpoint, &policy, REVISION + 1), None);
+        assert_eq!(
+            history.operator_diagnostic(&authority.grant(), &policy, REVISION),
+            Some(&Err(DeliveryRefusal::WrongEndpoint))
+        );
+        assert_eq!(
+            history.operator_diagnostic(&foreign.grant(), &policy, REVISION),
+            None
+        );
+        assert_eq!(
+            history.operator_diagnostic(&authority.grant(), &policy, REVISION + 1),
+            None
+        );
+        assert!(history.decisions().is_empty());
+    }
 }

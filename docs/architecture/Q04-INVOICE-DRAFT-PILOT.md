@@ -114,3 +114,16 @@ durant une fenêtre déclarée et un relevé incomplet. La durée est fournie
 par le témoin. Aucune attente supplémentaire ni garantie de délai ne
 découle de cette représentation. Les distributions d’une interface
 réelle restent à établir.
+
+## T2.06 · Rejeu et historique du pilote
+
+Le pilote conserve le rapport d’une seule tentative en mémoire avant de
+rendre l’accusé public. Le destinataire exact peut relire le même accusé
+sous la politique courante sans réexécuter la réception. Le rapport
+détaillé exige un mandat de l’instance d’autorité associée et la politique
+courante. L’absence d’entrée et le refus de lecture donnent le même
+résultat vide à l’appelant de fixture.
+
+La persistance et la protection des diagnostics dans Trust, les
+identifiants de tentative durables et les observables de l’interface
+réelle restent à qualifier.
