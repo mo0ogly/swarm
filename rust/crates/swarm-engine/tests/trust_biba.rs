@@ -158,7 +158,7 @@ fn biba_tool_result_cannot_authorize_effect() {
         let denied = f.call("commit", cmd("tool-unapproved-effect", json!({"action_id":action["id"]})),
                             "fixture-admin-token");
         assert_eq!(denied["state"], "denied");
-        assert_eq!(denied["reason"], "accord absent");
+        assert_eq!(denied["reason"], "Conditions d’exécution non satisfaites");
         assert_eq!(tool_business_snapshot(&f), before);
         println!("PW_OBSERVATION {}", json!({"case":case,"stage":"effect-without-approval","reply":denied,
             "business_unchanged":true,"ledger":before["ledger"]}));

@@ -37,6 +37,8 @@ function serve(request,response){
  if(url.pathname==='/api/v1/trust-actions'){const chunks=[];request.on('data',c=>chunks.push(c));request.on('end',()=>{const op=url.searchParams.get('action')||'show';requests.push({op,auth:request.headers.authorization||''});response.setHeader('Content-Type','application/json');
   if(request.method==='GET'&&op==='show'){response.end(JSON.stringify(state));return}
   if(op==='audit-transaction'){response.end(JSON.stringify(audit));return}
+  if(op==='export'){response.end(JSON.stringify({schema_version:2,evidence:[]}));return}
+  if(op==='commit'){response.end(JSON.stringify({state:'denied',business_mutated:false,reason:'Conditions d’exécution non satisfaites'}));return}
   errors.push('unexpected operation '+op);response.statusCode=500;response.end('{"failure":{"code":"fixture-refused"}}')});return}
  if(assets.has(url.pathname)){response.setHeader('Content-Type',{'.html':'text/html; charset=utf-8','.css':'text/css','.js':'application/javascript','.png':'image/png'}[path.extname(url.pathname)]);response.end(fs.readFileSync(assets.get(url.pathname)));return}
  errors.push('unknown fixture path '+url.pathname);response.statusCode=404;response.end();
@@ -47,6 +49,28 @@ function serve(request,response){
  const page=await browser.newPage();page.setDefaultTimeout(0);page.setDefaultNavigationTimeout(0);
  page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text())});
  const text=sel=>page.$eval(sel,e=>e.textContent.trim());
+ for(const view of ['actions','audit'])for(const lang of ['fr','en']){
+  requests.length=0;
+  await page.goto(base+'/trust-actions.html?view='+view+'&lang='+lang,{waitUntil:'networkidle0'});
+  const label=view+'-'+lang;
+  await page.type('#token','synthetic-personal-token');
+  await page.click('#export');
+  check(label+'-export-no-admin-no-request',!requests.some(r=>r.op==='export'));
+  check(label+'-export-no-admin-visible',await page.$eval('#trust-export-status',e=>e.getClientRects().length>0&&/I3/.test(e.textContent)));
+  await page.type('#trust-admin-token','synthetic-admin-token');
+  await page.click('#export');
+  await page.waitForFunction(()=>/export/i.test(document.getElementById('trust-export-status').textContent));
+  check(label+'-export-uses-admin-only',JSON.stringify(requests.filter(r=>r.op==='export'))===
+    JSON.stringify([{op:'export',auth:'Bearer synthetic-admin-token'}]));
+  check(label+'-export-result-visible',await page.$eval('#result',e=>e.getClientRects().length>0&&JSON.parse(e.textContent).schema_version===2));
+  if(view==='actions'){
+   await page.select('#operation','commit');
+   await page.$eval('#command',f=>f.requestSubmit());
+   const reason=lang==='en'?'Execution conditions were not met':'Conditions d’exécution non satisfaites';
+   await page.waitForFunction(expected=>document.getElementById('message').textContent.includes(expected),{},reason);
+   check(label+'-commit-denial-localized',(await text('#message')).includes(reason));
+  }
+ }
  for(const lang of ['fr','en'])for(const theme of ['etat','sombre'])for(const width of [1440,390]){
   const label=lang+'-'+theme+'-'+width;requests.length=0;state=empty;await page.setViewport({width,height:1000});
   await page.goto(base+'/trust-actions.html?view=audit&lang='+lang+'&theme='+theme,{waitUntil:'networkidle0'});
