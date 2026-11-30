@@ -27,3 +27,18 @@ Cargo du checkout et sur un espace de preuves admis.
 ```sh
 cargo test --locked --manifest-path rust/Cargo.toml -p swarm-engine --lib invoice_draft_pilot::tests -- --test-threads=1
 ```
+
+## T1.10 · Transcription synthétique et restitution Wasmtime
+
+`record_transcription` accepte les champs `Invoice`, `Currency` et
+`Amount-cents`. Le pilote refuse une clé inconnue, répétée ou absente.
+Il sérialise les termes en JSON et confie la validation du tampon d’octets
+à l’hôte. Après ce contrôle, le même tampon arrive à `record`, qui applique
+le mandat et la politique de confidentialité existants. Un refus préserve
+les brouillons enregistrés.
+
+La recette `tools/verification/recipes/biba-t110-invoice-wasmtime.json`
+exige les chemins absolus de `pdftotext` et du validateur `candidate-submit-v1`
+via `T110_PDFTOTEXT` et `T110_WASM_VALIDATOR`. Le lot met en œuvre une recette
+de facture synthétique et un récepteur en mémoire. La provision du validateur,
+l’extraction de documents réels et l’admission en exploitation restent à qualifier.

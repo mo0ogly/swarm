@@ -26,3 +26,17 @@ Cargo admission policy and an admitted evidence directory.
 ```sh
 cargo test --locked --manifest-path rust/Cargo.toml -p swarm-engine --lib invoice_draft_pilot::tests -- --test-threads=1
 ```
+
+## T1.10 · Synthetic transcription and Wasmtime submission
+
+`record_transcription` accepts the `Invoice`, `Currency`, and `Amount-cents`
+fields. Unknown, duplicate, or missing fields are refused. The pilot serializes
+the terms as JSON and lets the host validate that exact byte buffer before
+handing it to `record` for the existing mandate and confidentiality checks.
+Refusal preserves the drafts already recorded.
+
+The `tools/verification/recipes/biba-t110-invoice-wasmtime.json` recipe takes
+absolute paths to `pdftotext` and the Wasmtime validator via `T110_PDFTOTEXT`
+and `T110_WASM_VALIDATOR`. The test uses synthetic PDF files and an in-memory
+receiver. Deployed validation, real document extraction, and operational
+admission require their own qualification.

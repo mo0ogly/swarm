@@ -1,17 +1,55 @@
 //! Q04's isolated invoice-draft effect. This adapter has no payment, network,
 //! mission storage or authorization issuance capability.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{error::Error, fmt};
 use swarm_confidentiality::{Classification, ConfidentialityError, ExecutionDomain, Policy};
 
 /// Closed invoice terms submitted by the candidate and compared by the receiver.
-#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct InvoiceDraftTerms {
     pub invoice_id: String,
     pub amount_minor: u64,
     pub currency: String,
+}
+
+impl InvoiceDraftTerms {
+    /// Parse the three closed fields of a pilot invoice transcription.
+    /// The caller supplies extracted text. This parser confers no authority
+    /// on the terms and performs no I/O. Malformed, duplicate, unknown and
+    /// missing fields produce the same diagnostic without echoing their contents.
+    pub fn from_extracted_fields(text: &str) -> Result<Self, InvoiceDraftRefusal> {
+        let invalid = InvoiceDraftRefusal::InvalidCandidate;
+        let (mut id, mut currency, mut amount) = (None, None, None);
+        for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+            let (field, value) = line
+                .split_once(": ")
+                .ok_or(InvoiceDraftRefusal::InvalidCandidate)?;
+            let slot = match field {
+                "Invoice" => &mut id,
+                "Currency" => &mut currency,
+                "Amount-cents" => &mut amount,
+                _ => return Err(InvoiceDraftRefusal::InvalidCandidate),
+            };
+            if value.is_empty() || slot.replace(value).is_some() {
+                return Err(InvoiceDraftRefusal::InvalidCandidate);
+            }
+        }
+        let (Some(id), Some(currency), Some(amount)) = (id, currency, amount) else {
+            return Err(invalid);
+        };
+        if !amount.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(InvoiceDraftRefusal::InvalidCandidate);
+        }
+        Ok(Self {
+            invoice_id: id.into(),
+            currency: currency.into(),
+            amount_minor: amount
+                .parse()
+                .map_err(|_| InvoiceDraftRefusal::InvalidCandidate)?,
+        })
+    }
 }
 
 /// The terms and destination authorized by the trusted pilot host.
@@ -24,6 +62,7 @@ pub struct InvoiceDraftMandate<'a> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum InvoiceDraftRefusal {
     InvalidCandidate,
+    ValidatorRefused,
     MandateMismatch,
     Confidentiality(ConfidentialityError),
 }
@@ -32,6 +71,7 @@ impl fmt::Display for InvoiceDraftRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::InvalidCandidate => "invoice-draft-invalid-candidate",
+            Self::ValidatorRefused => "invoice-draft-validator-refused",
             Self::MandateMismatch => "invoice-draft-mandate-mismatch",
             Self::Confidentiality(cause) => cause.code(),
         })
@@ -90,6 +130,26 @@ impl InvoiceDraftReceiver {
         }
         self.drafts.push(terms);
         Ok(())
+    }
+
+    /// Parse a pilot transcription and let the trusted host validate the exact
+    /// serialized candidate before applying the ordinary draft checks. The host
+    /// binds the validator and input classification to this invocation. Any
+    /// parser, validator, mandate or flow refusal preserves receiver state.
+    pub fn record_transcription(
+        &mut self,
+        text: &str,
+        mandate: &InvoiceDraftMandate<'_>,
+        domain: &ExecutionDomain,
+        current_policy: &Policy,
+        revision: u64,
+        validate: impl FnOnce(&[u8]) -> Result<(), InvoiceDraftRefusal>,
+    ) -> Result<(), InvoiceDraftRefusal> {
+        let terms = InvoiceDraftTerms::from_extracted_fields(text)?;
+        let candidate =
+            serde_json::to_vec(&terms).map_err(|_| InvoiceDraftRefusal::InvalidCandidate)?;
+        validate(&candidate)?;
+        self.record(&candidate, mandate, domain, current_policy, revision)
     }
 
     /// Read the committed drafts in arrival order. The host protects access to
