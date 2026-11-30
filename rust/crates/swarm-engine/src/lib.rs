@@ -15,6 +15,7 @@ mod trust_types;
 mod trust;
 #[cfg(unix)]
 pub use trust::{
+    CheckpointUpdate, PublicCheckpointRetention,
     TrustError, TrustReply, digest_trust, verify_public_trust, verify_public_trust_checkpoint,
     verify_trust,
 };

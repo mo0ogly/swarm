@@ -310,3 +310,16 @@ superviseur sont comptées par tentatives distinctes, avec les liens historiques
 conservés ; une consommation absente n'est pas déduite de la configuration actuelle.
 La chaîne réelle refus → décision retry → correction → revue fraîche est conservée
 dans les [suites du RETEX](../plans/engine-cursor-contract/RETEX-suites-20261013.md).
+
+## T3.03 · Conservation monotone en mémoire d’un point Trust
+
+`PublicCheckpointRetention` reçoit le bundle d’ancrage et une clé publique
+acquise séparément par l’appelant. Il vérifie la signature et reconstitue
+le préfixe couvert par le point déjà conservé. Un préfixe différent, un
+recul ou une clé discordante entraîne un refus avant remplacement. Un
+rejeu à séquence égale conserve le premier point.
+
+L’objet reste en mémoire pendant la vie du détenteur. Son propriétaire
+choisit la persistance, la garde et la cadence. Le chemin de vérification
+stricte existant garde ses obligations. Le stockage à ajout seul, le
+temps tiers et la garde indépendante restent à qualifier.

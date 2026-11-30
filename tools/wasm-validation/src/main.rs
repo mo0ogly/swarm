@@ -21,6 +21,7 @@ enum Failure {
     InputFile,
     ModuleTooLarge,
     InvalidModule,
+    ModuleSignature,
     UnsupportedProfile,
     Engine,
     Execution,
@@ -47,6 +48,7 @@ impl Failure {
             Self::InputFile => "wasm-control-input-file",
             Self::ModuleTooLarge => "wasm-control-module-too-large",
             Self::InvalidModule => "wasm-control-invalid-module",
+            Self::ModuleSignature => "wasm-control-module-signature",
             Self::UnsupportedProfile => "wasm-control-unsupported-profile",
             Self::Engine => "wasm-control-engine",
             Self::Execution => "wasm-control-execution",
@@ -94,6 +96,7 @@ enum Profile {
     Candidate,
     Submit,
     Metered,
+    SignedMetered,
 }
 
 /// Match the complete closed submission ABI. The metered profile adds
@@ -151,7 +154,7 @@ fn compile(
         Profile::Scalar => (0, 0, &["check"]),
         Profile::Candidate => (1, 0, &["memory", "candidate_len"]),
         Profile::Submit => (1, 1, &["memory", "run"]),
-        Profile::Metered => (1, 2, &["memory", "run"]),
+        Profile::Metered | Profile::SignedMetered => (1, 2, &["memory", "run"]),
     };
     for section in Parser::new(0).parse_all(bytes) {
         match section.map_err(|_| Failure::InvalidModule)? {
@@ -177,8 +180,14 @@ fn compile(
     config.epoch_interruption(epoch_enabled);
     let engine = Engine::new(&config).map_err(|_| Failure::Engine)?;
     let module = Module::from_binary(&engine, bytes).map_err(|_| Failure::InvalidModule)?;
-    if matches!(profile, Profile::Submit | Profile::Metered) {
-        check_submission_imports(&module, matches!(profile, Profile::Metered))?;
+    if matches!(
+        profile,
+        Profile::Submit | Profile::Metered | Profile::SignedMetered
+    ) {
+        check_submission_imports(
+            &module,
+            matches!(profile, Profile::Metered | Profile::SignedMetered),
+        )?;
     }
     if module.exports().len() != exports.len()
         || module
@@ -250,6 +259,8 @@ fn main() -> ExitCode {
         candidate::run(Profile::Submit)
     } else if command.as_deref() == Some(std::ffi::OsStr::new("candidate-metered-v1")) {
         candidate::run(Profile::Metered)
+    } else if command.as_deref() == Some(std::ffi::OsStr::new("candidate-signed-metered-v1")) {
+        candidate::run(Profile::SignedMetered)
     } else {
         run()
     };

@@ -19,6 +19,7 @@ pub(crate) mod security;
 pub(crate) mod state;
 pub use error::TrustError;
 pub use public_evidence::{
+    CheckpointUpdate, PublicCheckpointRetention,
     verify as verify_public_trust, verify_checkpoint as verify_public_trust_checkpoint,
 };
 use serde::Serialize;

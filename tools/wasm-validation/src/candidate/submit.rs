@@ -76,7 +76,7 @@ pub(super) fn invoke(
             },
         )
         .map_err(|_| Failure::Engine)?;
-    if matches!(profile, Profile::Metered) {
+    if matches!(profile, Profile::Metered | Profile::SignedMetered) {
         let initial = policy.fuel;
         linker
             .func_wrap("swarm", "fuel_used", move |caller: Caller<'_, Attempt>| {

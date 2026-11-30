@@ -181,3 +181,22 @@ and supplies no WASI clock or time conversion. Results depend on the
 Wasmtime build, options, guest code, and initial conditions. This is
 no guarantee about wall time, host call latency, or external timing
 observability. The existing submission profile retains its one-import ABI.
+
+## T3.04 — Module signé / Signed module
+
+```text
+swarm-wasm-validation candidate-signed-metered-v1 MODULE SIGNER_KEY_HEX SIGNATURE_HEX ATTEMPT LABEL INPUT_FILE FUEL MEMORY_BYTES OUTPUT_BYTES EXPECTED_SHA256 [GUEST_DEADLINE_MS]
+```
+
+Le profil vérifie une signature Ed25519 avant de compiler le tampon du
+module. La clé publique de 32 octets doit provenir d’un canal de confiance
+indépendant du module. La signature de 64 octets couvre le domaine ASCII
+`swarm-wasm-module-signed-metered-v1` suivi d’un octet nul puis des 32
+octets du SHA-256 du module. Les deux valeurs sont encodées en hexadécimal.
+Le contrôle des imports, du fuel et de la restitution continue de s’appliquer.
+
+The signed profile checks the module bytes loaded by the same invocation
+before passing that buffer to Wasmtime. Its trust pin must come from the
+caller. This CLI does not implement a signing registry, revocation,
+provisioning or a production attestation policy. The fixture uses generated
+test signatures only and the other profiles keep their current contracts.
