@@ -87,15 +87,12 @@ pub(super) fn run() -> Result<bool, Failure> {
     let mut args = std::env::args_os().skip(2);
     let path = args.next().ok_or(Failure::Arguments)?;
     let mut text = args.map(|arg| arg.into_string().map_err(|_| Failure::Arguments));
-    let Some([attempt, label, input, fuel, memory, output, digest]) = text
+    let [attempt, label, input, fuel, memory, output, digest]: [String; 7] = text
         .by_ref()
         .take(7)
         .collect::<Result<Vec<_>, _>>()?
         .try_into()
-        .ok()
-    else {
-        return Err(Failure::Arguments);
-    };
+        .map_err(|_| Failure::Arguments)?;
     if text.next().is_some() || attempt.is_empty() || label.is_empty() {
         return Err(Failure::Arguments);
     }
