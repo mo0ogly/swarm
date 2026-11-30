@@ -1,0 +1,28 @@
+# Q04 Rust invoice draft pilot
+
+[Français](../architecture/Q04-INVOICE-DRAFT-PILOT.md)
+
+Q04 starts from Gemini's question about the use case. The November 22 handoff
+chooses an invoice draft for a test recipient. The receiver is implemented by
+`swarm_engine::invoice_draft_pilot::InvoiceDraftReceiver`.
+
+The host supplies the recipient, its classification, the authenticated mandate,
+the fixed domain attributed to the actual submitted bytes, and the current
+policy. The receiver parses a closed JSON record, checks the invoice ID,
+amount in minor units, currency and recipient against the mandate, and runs
+the domain's BLP check before appending a draft in memory. Refusals are typed
+and contain no invoice details. Tests inspect the receiver before and after
+each call, including a same-schema amount refusal and a same-bytes label refusal.
+
+The pilot stays in memory. The host supplies attribution, authentication,
+freshness under reservation and control over receiver reads. The module makes
+no payment and provides neither transport nor an operator API. PDF preparation,
+durability and deduplication of new attempts are outside scope. The pilot uses
+no live mission state or budget.
+
+Run the targeted verification from the repository root with the checkout's
+Cargo admission policy and an admitted evidence directory.
+
+```sh
+cargo test --locked --manifest-path rust/Cargo.toml -p swarm-engine --lib invoice_draft_pilot::tests -- --test-threads=1
+```

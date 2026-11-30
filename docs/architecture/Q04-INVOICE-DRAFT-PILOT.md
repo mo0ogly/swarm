@@ -1,0 +1,29 @@
+# Pilote Rust Q04 de brouillon de facture
+
+[English](../en/Q04-INVOICE-DRAFT-PILOT.md)
+
+Q04 part de la question Gemini sur le cas d’usage. La remise du 22 novembre
+retient un brouillon de facture chez un destinataire de test. Le côté récepteur
+est implémenté par `swarm_engine::invoice_draft_pilot::InvoiceDraftReceiver`.
+
+L’hôte fournit le destinataire, sa classification, le mandat authentifié, le
+domaine fixe attribué aux octets effectivement soumis et la politique courante.
+Le récepteur lit un JSON aux champs fermés, compare l’identité de facture, le
+montant en unité mineure, la devise et le destinataire au mandat, puis applique
+le contrôle BLP du domaine avant d’ajouter un brouillon en mémoire. Les refus
+sont typés et ne contiennent aucun détail de facture. Les essais relisent l’état
+du récepteur avant et après l’appel, dont un refus de montant au même schéma et
+un refus de label aux mêmes octets.
+
+Le pilote reste en mémoire. L’hôte assure l’attribution, l’authentification,
+la fraîcheur sous réservation et la protection des lectures du récepteur.
+Le module n’effectue aucun paiement et ne fournit ni transport ni API opérateur.
+La préparation PDF, la durabilité et la déduplication des nouvelles tentatives
+sont hors périmètre. Aucun état de mission ni budget n’est consommé.
+
+Vérification ciblée depuis la racine du dépôt, sous la politique d’admission
+Cargo du checkout et sur un espace de preuves admis.
+
+```sh
+cargo test --locked --manifest-path rust/Cargo.toml -p swarm-engine --lib invoice_draft_pilot::tests -- --test-threads=1
+```
