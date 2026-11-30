@@ -845,3 +845,13 @@ le tag avant de retourner la seule action typée. Le code de fixture
 n’émet aucun effet, ne consomme aucun mandat et ne produit aucun accord.
 La provenance effective et le point d’engagement d’un parcours en
 exploitation restent à qualifier.
+
+## Contrôle du destinataire au dernier usage — T1.05
+
+La fixture ouvre l’action attestée et compare l’identifiant du destinataire
+et l’empreinte du registre. Elle vérifie la politique courante et exige
+simultanément la dominance de confidentialité et l’intégrité d’écriture.
+Le rappel d’effet est ensuite invoqué sur le même destinataire attribué.
+Un refus antérieur préserve le puits. Une erreur de l’outil impose une
+observation de son effet avant reprise. La réussite est limitée au puits
+mémoire du pilote. L’attribution et la copie gérée réelles restent ouvertes.

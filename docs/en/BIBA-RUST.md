@@ -797,3 +797,13 @@ and manifest. The monitor rebuilds these inputs from current context and
 checks the tag before returning only the typed action. The fixture produces
 no effect or approval, and consumes no mandate. Effective provenance and
 the engagement boundary of a deployed flow remain to be qualified.
+
+## Destination check at last use — T1.05
+
+The fixture opens the attested action and compares the receiver identity
+and registry digest. It verifies current policy and requires both
+confidentiality dominance and write integrity. It then invokes the effect
+callback on that same attributed destination. An admission refusal
+preserves the sink. A tool error requires observing its effect before
+retry. The result is limited to the pilot's memory sink. Actual registry
+attribution and managed-copy operation remain open.

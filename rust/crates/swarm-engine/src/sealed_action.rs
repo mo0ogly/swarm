@@ -1,7 +1,9 @@
 //! Host-owned action envelopes for the isolated PAEA fixture.
 
+use crate::{BibaAccess, BibaDenied, Integrity, check_biba};
 use ring::hmac;
 use std::fmt;
+use swarm_confidentiality::{Classification, ConfidentialityError, ExecutionDomain, Policy};
 use swarm_identity_contract::name;
 use swarm_protection_contract::{Action, AdmissionContext, Proposal, canonicalize};
 use zeroize::Zeroizing;
@@ -97,6 +99,129 @@ impl ActionSealer {
         hmac::verify(&self.key, &authenticated, envelope.tag.as_ref())
             .map_err(|_| SealError::Authentication)?;
         Ok(&envelope.proposal.action)
+    }
+}
+
+/// Immutable attribution and concrete receiver selected by the trusted fixture
+/// registry. The sink is passed through this same record at last use.
+pub struct ToolDestination<T> {
+    id: String,
+    manifest_digest: String,
+    classification: Classification,
+    integrity: Integrity,
+    receiver: T,
+}
+
+impl<T> ToolDestination<T> {
+    /// Associate a receiver with its trusted registry metadata. The caller
+    /// provides the actual attribution and owns transport and registry locking.
+    pub fn from_registry(
+        id: String,
+        manifest_digest: String,
+        classification: Classification,
+        integrity: Integrity,
+        receiver: T,
+    ) -> Self {
+        Self {
+            id,
+            manifest_digest,
+            classification,
+            integrity,
+            receiver,
+        }
+    }
+}
+
+/// Current write authority supplied by the isolated controller. The snapshot
+/// must come from the same observation as the current attributed action.
+pub struct ToolWriteAuthority<'a> {
+    pub domain: &'a ExecutionDomain,
+    pub policy: &'a Policy,
+    pub subject_integrity: Integrity,
+}
+
+/// Refusal before calling the selected tool, or the tool's own result error.
+#[derive(Debug)]
+pub enum ToolWriteError<E> {
+    Seal(SealError),
+    DestinationMismatch,
+    Confidentiality(ConfidentialityError),
+    Integrity(BibaDenied),
+    Effect(E),
+}
+
+impl<E: std::error::Error + 'static> fmt::Display for ToolWriteError<E> {
+    /// Distinguish an admission refusal from an effect error without echoing inputs.
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(match self {
+            Self::Seal(_) => "sealed action verification failed",
+            Self::DestinationMismatch => "tool destination or registry differs",
+            Self::Confidentiality(_) => "tool write confidentiality refused",
+            Self::Integrity(_) => "tool write integrity refused",
+            Self::Effect(_) => "tool reported an error; verify its effect before retry",
+        })
+    }
+}
+
+impl<E: std::error::Error + 'static> std::error::Error for ToolWriteError<E> {
+    /// Retain the original refusal or effect diagnostic for the trusted caller.
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Seal(cause) => Some(cause),
+            Self::DestinationMismatch => None,
+            Self::Confidentiality(cause) => Some(cause),
+            Self::Integrity(cause) => Some(cause),
+            Self::Effect(cause) => Some(cause),
+        }
+    }
+}
+
+impl ActionSealer {
+    /// Revalidate the exact action and receiver before the fixture effect.
+    /// The output classification and Biba write requirements are cumulative.
+    /// The authority and registry are trusted caller inputs. The callback runs
+    /// once on this receiver only. Its errors do not establish lack of effect.
+    pub fn write_to<T, R, E>(
+        &self,
+        identity: ActionIdentity<'_>,
+        context: &AdmissionContext,
+        envelope: &SealedAction,
+        authority: &ToolWriteAuthority<'_>,
+        destination: &mut ToolDestination<T>,
+        emit: impl FnOnce(&mut T, &Action) -> Result<R, E>,
+    ) -> Result<R, ToolWriteError<E>> {
+        let action = self
+            .verify(identity, context, envelope)
+            .map_err(ToolWriteError::Seal)?;
+        let expected_destination = match action {
+            Action::Payment {
+                beneficiary_account_id,
+                ..
+            } => beneficiary_account_id,
+            Action::Git { repository_id, .. } => repository_id,
+        };
+        if destination.id != *expected_destination
+            || destination.manifest_digest != context.tool_manifest_digest
+        {
+            return Err(ToolWriteError::DestinationMismatch);
+        }
+        let revision = u64::try_from(context.policy_revision)
+            .map_err(|_| ToolWriteError::Confidentiality(ConfidentialityError::InvalidPolicy))?;
+        authority
+            .domain
+            .check_output(
+                authority.policy,
+                revision,
+                Some(&destination.classification),
+            )
+            .map_err(ToolWriteError::Confidentiality)?;
+        check_biba(
+            authority.subject_integrity,
+            destination.integrity,
+            BibaAccess::Write,
+        )
+        .map_err(ToolWriteError::Integrity)?;
+        emit(&mut destination.receiver, action).map_err(ToolWriteError::Effect)
     }
 }
 
@@ -222,5 +347,134 @@ mod tests {
             issuer.verify(identity, &context, &envelope),
             Err(SealError::Authentication)
         ));
+    }
+
+    #[test]
+    fn sealed_tool_write_checks_both_guards_and_the_exact_destination_before_effect() {
+        use std::{collections::BTreeMap, convert::Infallible};
+        use swarm_confidentiality::Level;
+        let (proposal, context) = fixture();
+        let identity = ActionIdentity {
+            message: "one",
+            attempt: "first",
+        };
+        let issuer = ActionSealer::new().unwrap();
+        let envelope = issuer.seal(identity, &context, proposal).unwrap();
+        let at = Classification {
+            level: "private".into(),
+            compartments: vec!["a".into()],
+        };
+        let policy = Policy {
+            schema_version: 1,
+            levels: ["public", "private"]
+                .into_iter()
+                .map(|name| Level {
+                    id: name.into(),
+                    name_fr: name.into(),
+                    name_en: name.into(),
+                })
+                .collect(),
+            compartments: vec!["a".into()],
+            clearances: BTreeMap::from([(context.principal_id.clone(), at.clone())]),
+            preparation_quarantine: false,
+            provider_internet_denied: false,
+        };
+        let domain =
+            ExecutionDomain::prepare(&policy, 1, &context.principal_id, &[Some(at.clone())])
+                .unwrap();
+        let authority = ToolWriteAuthority {
+            domain: &domain,
+            policy: &policy,
+            subject_integrity: Integrity::I2,
+        };
+        let id = String::from("fictional-test-account");
+        let make = |receiver, classification, integrity, digest| {
+            ToolDestination::from_registry(
+                receiver,
+                digest,
+                classification,
+                integrity,
+                Vec::<&'static str>::new(),
+            )
+        };
+        let mut high = make(
+            id.clone(),
+            at.clone(),
+            Integrity::I3,
+            context.tool_manifest_digest.clone(),
+        );
+        let mut down = make(
+            id.clone(),
+            Classification {
+                level: "public".into(),
+                compartments: vec![],
+            },
+            Integrity::I1,
+            context.tool_manifest_digest.clone(),
+        );
+        let mut wrong = make(
+            "other-account".into(),
+            at.clone(),
+            Integrity::I1,
+            context.tool_manifest_digest.clone(),
+        );
+        let mut old_registry = make(id.clone(), at.clone(), Integrity::I1, "d".repeat(64));
+        let mut allowed = make(id, at, Integrity::I1, context.tool_manifest_digest.clone());
+        let emit = |target: &mut Vec<_>, _: &Action| {
+            target.push("recorded");
+            Ok::<_, Infallible>(())
+        };
+        let invoke = |target: &mut ToolDestination<_>| {
+            issuer.write_to(identity, &context, &envelope, &authority, target, emit)
+        };
+        assert!(matches!(
+            invoke(&mut high),
+            Err(ToolWriteError::Integrity(_))
+        ));
+        assert!(matches!(
+            invoke(&mut down),
+            Err(ToolWriteError::Confidentiality(_))
+        ));
+        assert!(matches!(
+            invoke(&mut wrong),
+            Err(ToolWriteError::DestinationMismatch)
+        ));
+        assert!(matches!(
+            invoke(&mut old_registry),
+            Err(ToolWriteError::DestinationMismatch)
+        ));
+        let mut changed = policy.clone();
+        changed.clearances.clear();
+        let stale = ToolWriteAuthority {
+            policy: &changed,
+            ..authority
+        };
+        assert!(matches!(
+            issuer.write_to(identity, &context, &envelope, &stale, &mut allowed, emit),
+            Err(ToolWriteError::Confidentiality(
+                ConfidentialityError::PolicyChanged
+            ))
+        ));
+        assert!(allowed.receiver.is_empty());
+        invoke(&mut allowed).unwrap();
+        assert_eq!(allowed.receiver, ["recorded"]);
+
+        let error = issuer.write_to(
+            identity,
+            &context,
+            &envelope,
+            &authority,
+            &mut allowed,
+            |receiver, _| {
+                receiver.push("observed-before-error");
+                Err::<(), _>(std::io::Error::other("fixture receiver error"))
+            },
+        );
+        assert!(matches!(error, Err(ToolWriteError::Effect(cause))
+            if cause.to_string() == "fixture receiver error"));
+        assert_eq!(allowed.receiver, ["recorded", "observed-before-error"]);
+        for denied in [high, down, wrong, old_registry] {
+            assert!(denied.receiver.is_empty());
+        }
     }
 }
