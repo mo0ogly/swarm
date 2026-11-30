@@ -73,3 +73,18 @@ La recette `tools/verification/recipes/biba-t202-projection-authority.json`
 exerce ces conditions avec un témoin positif et les variantes de refus.
 L’admission d’une autorité réelle, la projection métier et la liaison à
 un destinataire d’exploitation restent à qualifier.
+
+## T2.03 · Projection de la décision à seuils explicites
+
+L’autorité de décision du pilote reçoit deux seuils ordonnés lors de sa
+construction. La configuration doit définir trois intervalles de score.
+Les seuils sont associés à la même instance que ses mandats. Le dossier
+synthétique porte son score et son candidat typé. La projection consomme
+le dossier et vérifie l’instance, le domaine, la révision, le destinataire
+et la politique. Le résultat porte exactement une décision fermée.
+
+La recette illustre des seuils de 30 et 70 sur des valeurs de 0 à 100.
+Le contrôle refuse un score hors représentation, un ordre invalide et
+un mandat provenant d’une autre instance. Les valeurs illustratives
+demeurent des données du test. La politique de décision métier, l’attribution
+du score et la transmission à un destinataire réel restent ouvertes.

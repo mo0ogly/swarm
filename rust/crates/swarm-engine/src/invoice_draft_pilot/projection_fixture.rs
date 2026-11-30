@@ -2,6 +2,8 @@
 //! The sole output is a closed review decision. The fixture has no sink or
 //! authority to release production data.
 
+pub mod scoring;
+
 use super::artifact::{DomainBound, Protected};
 use std::marker::PhantomData;
 use swarm_confidentiality::{ConfidentialityError, ExecutionDomain, Policy};
@@ -9,7 +11,9 @@ use swarm_confidentiality::{ConfidentialityError, ExecutionDomain, Policy};
 /// The only value this pilot can reveal after successful authorization.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReviewDecision {
+    Approve,
     ReviewRequired,
+    Refuse,
 }
 
 /// Closed output preserving the marker of the input that was projected.
@@ -216,6 +220,76 @@ mod tests {
             Some(ProjectionRefusal::Domain(
                 ConfidentialityError::PolicyChanged
             ))
+        );
+    }
+
+    #[test]
+    fn scored_projection_has_the_three_documented_boundary_outcomes() {
+        use scoring::{ScoredSource, ScoringAuthority, Thresholds};
+        let (policy, domain) = context();
+        let authority = ScoringAuthority::for_fixture(
+            &domain,
+            RECIPIENT,
+            REVISION,
+            Thresholds::new(30, 70).unwrap(),
+        )
+        .unwrap();
+        let grant = authority.grant();
+        for (score, expected) in [
+            (0, ReviewDecision::Approve),
+            (29, ReviewDecision::Approve),
+            (30, ReviewDecision::ReviewRequired),
+            (69, ReviewDecision::ReviewRequired),
+            (70, ReviewDecision::Refuse),
+            (100, ReviewDecision::Refuse),
+        ] {
+            let scored = ScoredSource::for_fixture(source(&domain), score).unwrap();
+            let projected: Projected<Unchecked> = authority
+                .project(scored, &grant, RECIPIENT, &policy, REVISION)
+                .unwrap();
+            assert_eq!(projected.decision(), expected);
+        }
+    }
+
+    #[test]
+    fn scored_projection_refuses_invalid_configuration_and_foreign_grant() {
+        use scoring::{ScoreRefusal, ScoredSource, ScoringAuthority, Thresholds};
+        let (policy, domain) = context();
+        for (review, reject) in [(0, 70), (30, 30), (70, 30), (30, 101)] {
+            assert_eq!(
+                Thresholds::new(review, reject).err(),
+                Some(ScoreRefusal::InvalidThresholds)
+            );
+        }
+        assert_eq!(
+            ScoredSource::for_fixture(source(&domain), 101).err(),
+            Some(ScoreRefusal::InvalidScore)
+        );
+        let make = |review, reject| {
+            ScoringAuthority::for_fixture(
+                &domain,
+                RECIPIENT,
+                REVISION,
+                Thresholds::new(review, reject).unwrap(),
+            )
+            .unwrap()
+        };
+        let authority = make(30, 70);
+        let other_config = make(20, 50);
+        let input = ScoredSource::for_fixture(source(&domain), 60).unwrap();
+        assert_eq!(
+            authority
+                .project(input, &other_config.grant(), RECIPIENT, &policy, REVISION)
+                .err(),
+            Some(ProjectionRefusal::WrongAuthority)
+        );
+        let input = ScoredSource::for_fixture(source(&domain), 60).unwrap();
+        assert_eq!(
+            authority
+                .project(input, &authority.grant(), RECIPIENT, &policy, REVISION)
+                .unwrap()
+                .decision(),
+            ReviewDecision::ReviewRequired
         );
     }
 }
