@@ -74,6 +74,11 @@ jobs:
                   raise SystemExit('recipe-tmpdir-ancestors-not-private: ' + str(d))
           print('SWARM_RUNNER_TMPDIR=' + str(d))
           PYEOF
+      - name: Verify preparation proposal adoption and reader controls
+        run: |
+          export TMPDIR="$SWARM_RUNNER_TMPDIR"
+          cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test preparation_calls use_proposal_refuses_divergent_answered_turn_status -- --exact --nocapture
+          cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test preparation_dialogue_readers use_proposal_replay_and_list -- --nocapture
       - name: Check authority log rotation and history through Admin
         env:
           CHROME_BIN: /usr/bin/google-chrome

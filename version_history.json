@@ -11,6 +11,10 @@
         "en": "The Rust engine exposes local custody of ephemeral keys. Withdrawal zeroizes the owned buffer and denies new reads with the withdrawn handle."
       },
       {
+        "fr": "La première adoption d’une proposition de préparation exige la concordance des statuts du tour dans le stockage.",
+        "en": "First adoption of a preparation proposal requires matching stored turn statuses."
+      },
+      {
         "fr": "La vérification publique Trust dispose d'un mode qui exige un checkpoint acquis séparément et refuse son absence.",
         "en": "Trust public verification offers a mode that requires a separately acquired checkpoint and rejects its absence."
       },
