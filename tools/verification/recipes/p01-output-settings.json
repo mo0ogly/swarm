@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "p01-output-settings",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    "rust/crates/**/*",
+    "frontend/engine-settings/admin.js",
+    "locales/en.json",
+    "web/i18n-en.js",
+    "docs/architecture/BELL-LAPADULA.md",
+    "docs/en/BELL-LAPADULA.md"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "p01-settings-validation-and-journal",
+      "command": [
+        "cargo", "test", "--manifest-path", "rust/Cargo.toml", "--offline",
+        "--locked", "-p", "swarm-engine", "--lib",
+        "engine_settings::p01_output::tests"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "p01_output_requires_an_explicit_complete_policy ... ok",
+        "p01_policy_reopens_from_the_settings_journal_with_exact_values ... ok",
+        "2 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "p01-settings-admin-catalogue",
+      "command": [
+        "cargo", "test", "--manifest-path", "rust/Cargo.toml", "--offline",
+        "--locked", "-p", "swarm-engine", "--test", "engine_settings_catalog"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "catalog_covers_all_actual_values_and_nullable_fields_match_authoritative_validation ... ok"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

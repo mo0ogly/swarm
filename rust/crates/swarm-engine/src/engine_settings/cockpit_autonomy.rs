@@ -52,13 +52,13 @@ mod tests {
     fn installation_default_is_autonome_and_current_schema() {
         let s = EngineSettingsValues::installation_defaults().unwrap();
         s.validate().unwrap();
-        assert_eq!(s.schema_version(), 52);
+        assert_eq!(s.schema_version(), 53);
         assert_eq!(s.cockpit_default_autonomy_mode().unwrap(), "autonome");
     }
 
     #[test]
     fn historical_absence_refuses_without_fallback() {
-        let s = EngineSettingsValues::installation_defaults().unwrap();
+        let s = super::super::historical_settings_fixture(52);
         let mut v = serde_json::to_value(&s).unwrap();
         v.as_object_mut().unwrap().remove("cockpit_default_autonomy");
         v.as_object_mut().unwrap().remove("paea_settlement_ledger_root");

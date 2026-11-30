@@ -7,6 +7,16 @@ constituent pas une protection de confidentialité de bout en bout.** La capacit
 moteur conserve `runtime_enforced:false` et `declassification_available:false`.
 Ces valeurs restent vraies même après l’enregistrement d’une politique.
 
+### Réglages préparatoires pour P01
+
+L’Admin et la CLI partagent les trois réglages du schéma 53. Ils enregistrent
+le plafond d’appels, le plafond en octets UTF-8 et la durée strictement positive
+de la fenêtre. Saisir les trois ensemble ou les laisser tous non configurés.
+Zéro fixe un plafond nul pour les appels ou les octets. Un document antérieur
+reste lisible et son historique est conservé lors de l’adoption explicite.
+Le raccordement au destinataire, la clé de cumul et la réservation avant
+émission demandent encore le mandat et le point d’émission approuvés.
+
 ## Capacités disponibles
 
 | Capacité | Comportement implémenté | Limite de la garantie |

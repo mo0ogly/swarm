@@ -7386,5 +7386,13 @@ globalThis.SwarmEnglish = {
   "Archives à retirer lors de la prochaine rotation · {n}": "Archives to remove at next rotation · {n}",
   "Archive du {date}": "Archive from {date}",
   "Rotation et rétention": "Rotation and retention",
-  "Le démon ouvre une archive avant une écriture qui dépasserait le seuil. Une rétention réduite s’applique à la prochaine rotation.": "The daemon archives the active file before a write would exceed the threshold. A lower retention count applies on the next rotation."
+  "Le démon ouvre une archive avant une écriture qui dépasserait le seuil. Une rétention réduite s’applique à la prochaine rotation.": "The daemon archives the active file before a write would exceed the threshold. A lower retention count applies on the next rotation.",
+  "P01 — appels par fenêtre": "P01 — calls per window",
+  "Plafond explicite d’appels par fenêtre. Renseigner les trois réglages P01 ensemble. Zéro fixe un plafond nul. La saisie ne donne aucun droit d’émission.": "Explicit call limit per window. Set the three P01 settings together. Zero sets a zero limit. Saving grants no permission to send.",
+  "P01 — octets par fenêtre": "P01 — bytes per window",
+  "Plafond explicite d’octets UTF-8 par fenêtre. Renseigner les trois réglages P01 ensemble. Zéro fixe un plafond nul. La saisie ne donne aucun droit d’émission.": "Explicit UTF-8 byte limit per window. Set the three P01 settings together. Zero sets a zero limit. Saving grants no permission to send.",
+  "P01 — durée de la fenêtre": "P01 — window duration",
+  "Fenêtre de cumul en secondes strictement positives. Renseigner les trois réglages P01 ensemble. La saisie ne donne aucun droit d’émission.": "Budget window in strictly positive seconds. Set the three P01 settings together. Saving grants no permission to send.",
+  "Renseignez les trois réglages P01 ensemble ou laissez-les tous non configurés.": "Set all three P01 settings together or leave them all unconfigured.",
+  "Saisissez une durée de fenêtre P01 strictement positive.": "Enter a strictly positive P01 window duration."
 };
