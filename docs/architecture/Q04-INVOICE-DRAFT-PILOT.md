@@ -58,3 +58,18 @@ de relever de leurs contrôles d’exécution. Le chemin brut `record` conserve
 son contrat d’appelant de confiance. La couverture des autres entrées,
 la désérialisation aux frontières et la qualification en exploitation restent
 à établir.
+
+## T2.02 · Autorité de projection en fixture
+
+Le pilote isolé `projection_fixture` est compilé avec les tests ou la feature
+`test-fixtures`. Pour attribuer une projection, l’autorité associe un domaine
+source, un destinataire et une révision. Elle refuse un mandat créé par une
+instance distincte, y compris si ses paramètres sont identiques. Elle revérifie
+le domaine et la politique courante avant de produire `ReviewRequired`.
+La sortie garde le marqueur d’intégrité de l’entrée. Le seul champ lisible
+est la décision fermée.
+
+La recette `tools/verification/recipes/biba-t202-projection-authority.json`
+exerce ces conditions avec un témoin positif et les variantes de refus.
+L’admission d’une autorité réelle, la projection métier et la liaison à
+un destinataire d’exploitation restent à qualifier.

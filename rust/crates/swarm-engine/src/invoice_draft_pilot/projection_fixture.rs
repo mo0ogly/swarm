@@ -1,0 +1,221 @@
+//! In-memory T2.02 pilot, compiled only in tests or with `test-fixtures`.
+//! The sole output is a closed review decision. The fixture has no sink or
+//! authority to release production data.
+
+use super::artifact::{DomainBound, Protected};
+use std::marker::PhantomData;
+use swarm_confidentiality::{ConfidentialityError, ExecutionDomain, Policy};
+
+/// The only value this pilot can reveal after successful authorization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReviewDecision {
+    ReviewRequired,
+}
+
+/// Closed output preserving the marker of the input that was projected.
+pub struct Projected<I> {
+    decision: ReviewDecision,
+    _integrity: PhantomData<I>,
+}
+
+impl<I> Projected<I> {
+    /// Read the fixed-schema projection. No source bytes are carried here.
+    pub fn decision(&self) -> ReviewDecision {
+        self.decision
+    }
+}
+
+/// A content-free refusal from the isolated projection policy.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProjectionRefusal {
+    InvalidScope,
+    WrongAuthority,
+    WrongSource,
+    WrongRecipient,
+    ChangedRevision,
+    Domain(ConfidentialityError),
+}
+
+/// Fixture authority for one borrowed source domain, recipient and revision.
+pub struct Authority<'a> {
+    domain: &'a ExecutionDomain,
+    recipient: &'a str,
+    revision: u64,
+}
+
+/// A capability that cannot outlive or be detached from its issuing instance.
+pub struct Grant<'issuer, 'scope>(&'issuer Authority<'scope>);
+
+impl<'scope> Authority<'scope> {
+    /// Build an isolated authority from the fixture's attributed scope.
+    /// The model refuses an empty recipient or zero policy revision.
+    pub fn for_fixture(
+        domain: &'scope ExecutionDomain,
+        recipient: &'scope str,
+        revision: u64,
+    ) -> Result<Self, ProjectionRefusal> {
+        if recipient.trim().is_empty() || revision == 0 {
+            return Err(ProjectionRefusal::InvalidScope);
+        }
+        Ok(Self {
+            domain,
+            recipient,
+            revision,
+        })
+    }
+
+    /// Borrow this instance as an opaque grant for its fixed scope.
+    pub fn grant(&self) -> Grant<'_, 'scope> {
+        Grant(self)
+    }
+
+    /// Project only a review decision once the issuer, source domain, recipient
+    /// and current policy revision match. No input bytes are read here. An error
+    /// produces no projection. The integrity marker is carried through unchanged.
+    pub fn project<I>(
+        &self,
+        source: &Protected<DomainBound<'_>, I>,
+        grant: &Grant<'_, '_>,
+        recipient: &str,
+        policy: &Policy,
+        revision: u64,
+    ) -> Result<Projected<I>, ProjectionRefusal> {
+        if !std::ptr::eq(self, grant.0) {
+            return Err(ProjectionRefusal::WrongAuthority);
+        }
+        if !std::ptr::eq(self.domain, source.domain()) {
+            return Err(ProjectionRefusal::WrongSource);
+        }
+        if recipient != self.recipient {
+            return Err(ProjectionRefusal::WrongRecipient);
+        }
+        if revision != self.revision {
+            return Err(ProjectionRefusal::ChangedRevision);
+        }
+        self.domain
+            .check_output(policy, revision, Some(self.domain.output_classification()))
+            .map_err(ProjectionRefusal::Domain)?;
+        Ok(Projected {
+            decision: ReviewDecision::ReviewRequired,
+            _integrity: source.preserve_integrity(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::invoice_draft_pilot::artifact::{RestitutionChecked, Unchecked};
+    use swarm_confidentiality::{Classification, Level};
+
+    const RECIPIENT: &str = "review-fixture";
+    const REVISION: u64 = 7;
+
+    /// Prepare a fixture policy and source domain shared by the scope witnesses.
+    fn context() -> (Policy, ExecutionDomain) {
+        let label = Classification {
+            level: "private".into(),
+            compartments: Vec::new(),
+        };
+        let policy = Policy {
+            schema_version: 1,
+            levels: vec![Level {
+                id: "private".into(),
+                name_fr: "Privé".into(),
+                name_en: "Private".into(),
+            }],
+            compartments: Vec::new(),
+            clearances: [("fixture".into(), label.clone())].into(),
+            preparation_quarantine: false,
+            provider_internet_denied: false,
+        };
+        let domain = ExecutionDomain::prepare(&policy, REVISION, "fixture", &[Some(label)])
+            .expect("valid fixture");
+        (policy, domain)
+    }
+
+    /// Attribute synthetic terms without introducing a validator verdict.
+    fn source(domain: &ExecutionDomain) -> Protected<DomainBound<'_>, Unchecked> {
+        Protected::from_transcription("Invoice: demo\nCurrency: EUR\nAmount-cents: 7000")
+            .unwrap()
+            .bind(domain)
+    }
+
+    #[test]
+    fn projection_keeps_the_source_validation_marker_and_only_the_decision() {
+        let (policy, domain) = context();
+        let authority = Authority::for_fixture(&domain, RECIPIENT, REVISION).unwrap();
+        let grant = authority.grant();
+        let unchecked: Projected<Unchecked> = authority
+            .project(&source(&domain), &grant, RECIPIENT, &policy, REVISION)
+            .unwrap();
+        let checked = source(&domain).validate(|_| Ok(())).unwrap();
+        let verified: Projected<RestitutionChecked> = authority
+            .project(&checked, &grant, RECIPIENT, &policy, REVISION)
+            .unwrap();
+        assert_eq!(unchecked.decision(), ReviewDecision::ReviewRequired);
+        assert_eq!(verified.decision(), ReviewDecision::ReviewRequired);
+    }
+
+    #[test]
+    fn projection_requires_the_issuing_instance_and_same_source_domain() {
+        let (policy, domain) = context();
+        let authority = Authority::for_fixture(&domain, RECIPIENT, REVISION).unwrap();
+        let other = Authority::for_fixture(&domain, RECIPIENT, REVISION).unwrap();
+        let clone = domain.clone();
+        let input = source(&domain);
+        assert!(authority
+            .project(&input, &authority.grant(), RECIPIENT, &policy, REVISION)
+            .is_ok());
+        assert_eq!(
+            authority
+                .project(&input, &other.grant(), RECIPIENT, &policy, REVISION)
+                .err(),
+            Some(ProjectionRefusal::WrongAuthority)
+        );
+        assert_eq!(
+            authority
+                .project(
+                    &source(&clone),
+                    &authority.grant(),
+                    RECIPIENT,
+                    &policy,
+                    REVISION
+                )
+                .err(),
+            Some(ProjectionRefusal::WrongSource)
+        );
+    }
+
+    #[test]
+    fn projection_revalidates_exact_recipient_revision_and_current_policy() {
+        let (mut policy, domain) = context();
+        let authority = Authority::for_fixture(&domain, RECIPIENT, REVISION).unwrap();
+        let grant = authority.grant();
+        let input = source(&domain);
+        assert!(authority
+            .project(&input, &grant, RECIPIENT, &policy, REVISION)
+            .is_ok());
+        assert_eq!(
+            authority
+                .project(&input, &grant, "different", &policy, REVISION)
+                .err(),
+            Some(ProjectionRefusal::WrongRecipient)
+        );
+        assert_eq!(
+            authority
+                .project(&input, &grant, RECIPIENT, &policy, REVISION + 1)
+                .err(),
+            Some(ProjectionRefusal::ChangedRevision)
+        );
+        policy.levels[0].name_en = "Updated".into();
+        assert_eq!(
+            authority
+                .project(&input, &grant, RECIPIENT, &policy, REVISION)
+                .err(),
+            Some(ProjectionRefusal::Domain(
+                ConfidentialityError::PolicyChanged
+            ))
+        );
+    }
+}
