@@ -101,3 +101,52 @@ La recette distingue le routage de l’effet dans le registre. Elle montre
 un ajout unique pour l’envoi nominal et l’absence d’ajout pour les
 instances divergentes, la révision périmée ou la politique modifiée.
 L’authentification réseau et l’effet d’un webhook restent à qualifier.
+
+## T2.05 · Accusé public et relevé du pilote
+
+Le récepteur distingue l’accusé public du diagnostic de l’hôte de
+fixture. L’accusé est fermé et représente l’effet enregistré ou une
+indisponibilité. Les deux valeurs occupent un octet. Les motifs de
+refus détaillés restent dans le rapport de l’hôte.
+
+Le relevé synthétique distingue une observation complète, une absence
+durant une fenêtre déclarée et un relevé incomplet. La durée est fournie
+par le témoin. Aucune attente supplémentaire ni garantie de délai ne
+découle de cette représentation. Les distributions d’une interface
+réelle restent à établir.
+
+## T2.06 · Rejeu et historique du pilote
+
+Le pilote conserve le rapport d’une seule tentative en mémoire avant de
+rendre l’accusé public. Le destinataire exact peut relire le même accusé
+sous la politique courante sans réexécuter la réception. Le rapport
+détaillé exige un mandat de l’instance d’autorité associée et la politique
+courante. L’absence d’entrée et le refus de lecture donnent le même
+résultat vide à l’appelant de fixture.
+
+La persistance et la protection des diagnostics dans Trust, les
+identifiants de tentative durables et les observables de l’interface
+réelle restent à qualifier.
+
+## T2.07 · Clôture de la session en mémoire
+
+La session active possède une seule sortie en attente. L’abandon consomme
+la session et écarte cette sortie. L’exécution consomme aussi la session,
+en conservant le reçu ou le refus dans l’historique. La session fermée
+expose uniquement l’historique en lecture. Un récepteur ayant déjà
+enregistré un effet est refusé pour ouvrir une nouvelle session.
+
+La recette vérifie l’abandon avant effet, la relecture d’un effet enregistré
+et le refus de réutiliser le récepteur. Les processus, files réseau et
+sorties en vol d’un service restent à qualifier.
+
+## T2.08 · Cadence logique du pilote
+
+La file du témoin attend au plus un accusé. L’hôte fournit l’origine,
+la période et ses observations monotones. L’accusé devient éligible au
+créneau strictement suivant. Un relevé tardif observe le dernier créneau
+et compte les créneaux sautés. Un relevé répété ou régressif n’émet pas
+de nouvel accusé. L’annulation retire exclusivement l’accusé en attente.
+
+Les 500 ms sont une entrée de recette. Une cadence Tokio réelle, la gigue
+et la distribution au récepteur restent des qualifications distinctes.

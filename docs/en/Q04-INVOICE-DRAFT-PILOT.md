@@ -93,3 +93,48 @@ The recipe verifies routing separately from the receiver's effect. It
 observes one append in the valid case and verifies no append for a different
 instance, stale revision, or changed policy. Network authentication and
 webhook effects require separate qualification.
+
+## T2.05 · Public receipt and observation
+
+The receiver separates a closed public acknowledgement from the fixture
+host's diagnostic. Recorded and unavailable each have a one-byte
+representation. Detailed refusal causes remain in the host report.
+
+The synthetic observation distinguishes completion, absence within a
+declared observation window, and an incomplete sample. The witness
+supplies the duration. This representation adds no delay or runtime
+latency guarantee. Measuring a configured interface remains separate.
+
+## T2.06 · Fixture replay and history
+
+The pilot keeps one attempt's report in memory before returning the
+public receipt. The exact endpoint can read the original receipt under
+current policy without executing delivery again. Reading the detailed
+report requires a current grant from the bound authority. Missing and
+unauthorized history return the same empty result to the fixture caller.
+
+Trust persistence and diagnostic protection, durable attempt identity,
+and deployed interface observables require separate qualification.
+
+## T2.07 · Closing an in-memory session
+
+An active session owns one pending delivery. Aborting consumes the
+session and drops the delivery. Running also consumes the session
+and retains the receipt or refusal in history. A closed session exposes
+read-only history. A receiver with a recorded effect is refused when
+opening a new session.
+
+The recipe covers abort before effect, the recorded effect readback,
+and receiver reuse refusal. Processes, network queues, and in-flight
+service outputs require separate qualification.
+
+## T2.08 · Logical fixture cadence
+
+The fixture queues one receipt. The host supplies the origin, period and
+monotonic observations. A receipt becomes eligible in the next slot.
+A late observation sees the latest slot and counts skipped slots. A
+repeated or regressed observation emits no new receipt. Cancellation
+drops only the pending receipt.
+
+The 500 ms period is a test input. An actual Tokio schedule, jitter, and
+receiving latency require separate qualification.

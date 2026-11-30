@@ -161,3 +161,23 @@ length and optional guest deadline remain separate. The host checks a normal
 return and the expected digest before emitting its verdict. Other CLI
 profiles keep their existing capabilities. This command has no business
 effect or authority to promote the candidate.
+
+## T2.09 — Compteur de fuel / Fuel counter
+
+```text
+swarm-wasm-validation candidate-metered-v1 MODULE ATTEMPT LABEL INPUT_FILE FUEL MEMORY_BYTES OUTPUT_BYTES EXPECTED_SHA256 [GUEST_DEADLINE_MS]
+```
+
+Le profil conserve la restitution unique et exige exactement deux imports
+`swarm.submit(i32, i32) -> ()` et `swarm.fuel_used() -> i64`.
+Le compteur représente le fuel initial moins celui qui reste au moment
+de l’appel. Le résultat i64 porte un entier non signé de 64 bits. Chaque
+Store démarre avec la limite de la commande. L’échéance hôte optionnelle
+continue de borner l’exécution invitée, sans importer d’horloge.
+
+This profile adds only the exact `swarm.fuel_used` import. It exposes
+instrumented fuel units in unsigned bits, scoped to the fresh Store,
+and supplies no WASI clock or time conversion. Results depend on the
+Wasmtime build, options, guest code, and initial conditions. This is
+no guarantee about wall time, host call latency, or external timing
+observability. The existing submission profile retains its one-import ABI.

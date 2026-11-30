@@ -383,4 +383,253 @@ mod tests {
         );
         assert_eq!(receiver.decisions(), &[ReviewDecision::Refuse]);
     }
+
+    #[test]
+    fn public_receipt_has_fixed_size_and_omits_distinct_refusal_causes() {
+        use scoring::delivery::observation::PublicReceipt;
+        use scoring::delivery::{DeliveryRefusal, Endpoint, Receiver};
+        use scoring::{ScoredSource, ScoringAuthority, Thresholds};
+        let (policy, domain) = context();
+        let authority = ScoringAuthority::for_fixture(
+            &domain,
+            RECIPIENT,
+            REVISION,
+            Thresholds::new(30, 70).unwrap(),
+        )
+        .unwrap();
+        let endpoint = Endpoint::for_fixture(RECIPIENT.into());
+        let other_endpoint = Endpoint::for_fixture(RECIPIENT.into());
+        let issue = || {
+            let input = source(&domain).validate(|_| Ok(())).unwrap();
+            authority
+                .authorize_delivery(
+                    ScoredSource::for_fixture(input, 29).unwrap(),
+                    &authority.grant(),
+                    &endpoint,
+                    &policy,
+                    REVISION,
+                )
+                .unwrap()
+        };
+        let mut receiver = Receiver::for_fixture(&authority, &endpoint);
+        let mut wrong = Receiver::for_fixture(&authority, &other_endpoint);
+        let mismatch = wrong.receive_report(issue(), &policy, REVISION);
+        let stale = receiver.receive_report(issue(), &policy, REVISION + 1);
+        assert!(receiver.decisions().is_empty() && wrong.decisions().is_empty());
+        assert_eq!(mismatch.diagnostic, Err(DeliveryRefusal::WrongEndpoint));
+        assert_eq!(stale.diagnostic, Err(DeliveryRefusal::ChangedRevision));
+        assert_eq!(mismatch.receipt, PublicReceipt::Unavailable);
+        assert_eq!(mismatch.receipt.encode(), stale.receipt.encode());
+        let admitted = receiver.receive_report(issue(), &policy, REVISION);
+        assert_eq!(admitted.diagnostic, Ok(()));
+        assert_eq!(admitted.receipt, PublicReceipt::Recorded);
+        assert_eq!(
+            admitted.receipt.encode().len(),
+            stale.receipt.encode().len()
+        );
+        assert_eq!(receiver.decisions(), &[ReviewDecision::Approve]);
+    }
+
+    #[test]
+    fn observed_public_receipt_distinguishes_completion_absence_and_missing_sample() {
+        use scoring::delivery::observation::{Observation, PublicReceipt};
+        use std::time::Duration;
+        let elapsed = Duration::from_millis(12);
+        assert_eq!(
+            Observation::completed(PublicReceipt::Unavailable, elapsed),
+            Observation::Completed {
+                receipt: PublicReceipt::Unavailable,
+                size_bytes: 1,
+                elapsed,
+            }
+        );
+        assert_ne!(
+            Observation::Incomplete,
+            Observation::Missing {
+                observed_for: elapsed
+            }
+        );
+    }
+
+    #[test]
+    fn history_replays_the_same_receipt_without_a_second_effect() {
+        use scoring::delivery::history::AttemptHistory;
+        use scoring::delivery::observation::PublicReceipt;
+        use scoring::delivery::{Endpoint, Receiver};
+        use scoring::{ScoredSource, ScoringAuthority, Thresholds};
+        let (policy, domain) = context();
+        let authority = ScoringAuthority::for_fixture(
+            &domain,
+            RECIPIENT,
+            REVISION,
+            Thresholds::new(30, 70).unwrap(),
+        )
+        .unwrap();
+        let endpoint = Endpoint::for_fixture(RECIPIENT.into());
+        let issue = || {
+            let input = source(&domain).validate(|_| Ok(())).unwrap();
+            authority
+                .authorize_delivery(
+                    ScoredSource::for_fixture(input, 29).unwrap(),
+                    &authority.grant(),
+                    &endpoint,
+                    &policy,
+                    REVISION,
+                )
+                .unwrap()
+        };
+        let mut history = AttemptHistory::for_fixture(Receiver::for_fixture(&authority, &endpoint));
+        let lost = history.record(issue(), &policy, REVISION);
+        assert_eq!(lost, Some(PublicReceipt::Recorded));
+        assert_eq!(history.replay(&endpoint, &policy, REVISION), lost);
+        assert_eq!(history.record(issue(), &policy, REVISION), None);
+        assert_eq!(history.decisions(), &[ReviewDecision::Approve]);
+    }
+
+    #[test]
+    fn history_rechecks_public_endpoint_and_operator_grant_before_readback() {
+        use scoring::delivery::history::AttemptHistory;
+        use scoring::delivery::observation::PublicReceipt;
+        use scoring::delivery::{DeliveryRefusal, Endpoint, Receiver};
+        use scoring::{ScoredSource, ScoringAuthority, Thresholds};
+        let (policy, domain) = context();
+        let make = || {
+            ScoringAuthority::for_fixture(
+                &domain,
+                RECIPIENT,
+                REVISION,
+                Thresholds::new(30, 70).unwrap(),
+            )
+            .unwrap()
+        };
+        let authority = make();
+        let foreign = make();
+        let approved = Endpoint::for_fixture(RECIPIENT.into());
+        let endpoint = Endpoint::for_fixture(RECIPIENT.into());
+        let input = source(&domain).validate(|_| Ok(())).unwrap();
+        let delivery = authority
+            .authorize_delivery(
+                ScoredSource::for_fixture(input, 29).unwrap(),
+                &authority.grant(),
+                &approved,
+                &policy,
+                REVISION,
+            )
+            .unwrap();
+        let mut history = AttemptHistory::for_fixture(Receiver::for_fixture(&authority, &endpoint));
+        assert_eq!(
+            history.record(delivery, &policy, REVISION),
+            Some(PublicReceipt::Unavailable)
+        );
+        assert_eq!(
+            history.replay(&endpoint, &policy, REVISION),
+            Some(PublicReceipt::Unavailable)
+        );
+        assert_eq!(history.replay(&approved, &policy, REVISION), None);
+        assert_eq!(history.replay(&endpoint, &policy, REVISION + 1), None);
+        assert_eq!(
+            history.operator_diagnostic(&authority.grant(), &policy, REVISION),
+            Some(&Err(DeliveryRefusal::WrongEndpoint))
+        );
+        assert_eq!(
+            history.operator_diagnostic(&foreign.grant(), &policy, REVISION),
+            None
+        );
+        assert_eq!(
+            history.operator_diagnostic(&authority.grant(), &policy, REVISION + 1),
+            None
+        );
+        assert!(history.decisions().is_empty());
+    }
+
+    #[test]
+    fn closing_session_discards_pending_output_and_retains_recorded_effect() {
+        use scoring::delivery::observation::PublicReceipt;
+        use scoring::delivery::session::{ActiveSession, ReceiverAlreadyUsed};
+        use scoring::delivery::{Endpoint, Receiver};
+        use scoring::{ScoredSource, ScoringAuthority, Thresholds};
+        let (policy, domain) = context();
+        let authority = ScoringAuthority::for_fixture(
+            &domain,
+            RECIPIENT,
+            REVISION,
+            Thresholds::new(30, 70).unwrap(),
+        )
+        .unwrap();
+        let endpoint = Endpoint::for_fixture(RECIPIENT.into());
+        let issue = || {
+            let input = source(&domain).validate(|_| Ok(())).unwrap();
+            authority
+                .authorize_delivery(
+                    ScoredSource::for_fixture(input, 29).unwrap(),
+                    &authority.grant(),
+                    &endpoint,
+                    &policy,
+                    REVISION,
+                )
+                .unwrap()
+        };
+        let open =
+            || ActiveSession::open(Receiver::for_fixture(&authority, &endpoint), issue()).unwrap();
+        let aborted = open().abort();
+        assert!(aborted.history().decisions().is_empty());
+        assert_eq!(aborted.history().replay(&endpoint, &policy, REVISION), None);
+
+        let (closed, lost_receipt) = open().finish(&policy, REVISION);
+        assert_eq!(lost_receipt, Some(PublicReceipt::Recorded));
+        assert_eq!(closed.history().decisions(), &[ReviewDecision::Approve]);
+        assert_eq!(
+            closed.history().replay(&endpoint, &policy, REVISION),
+            lost_receipt
+        );
+
+        let mut used = Receiver::for_fixture(&authority, &endpoint);
+        used.receive(issue(), &policy, REVISION).unwrap();
+        assert_eq!(
+            ActiveSession::open(used, issue()).err(),
+            Some(ReceiverAlreadyUsed)
+        );
+    }
+
+    #[test]
+    fn cadence_observes_one_latest_slot_without_duplicates_or_early_release() {
+        use scoring::delivery::cadence::{Cadence, CadenceRefusal, Slot};
+        use scoring::delivery::observation::PublicReceipt;
+        use std::time::Duration;
+        let ms = Duration::from_millis;
+        let mut cadence = Cadence::new(ms(100), ms(500)).unwrap();
+        cadence.enqueue(ms(120), PublicReceipt::Recorded).unwrap();
+        assert_eq!(
+            cadence.enqueue(ms(121), PublicReceipt::Unavailable),
+            Err(CadenceRefusal::Busy)
+        );
+        assert_eq!(cadence.advance(ms(599)), Ok(None));
+        assert_eq!(cadence.advance(ms(598)), Err(CadenceRefusal::RegressedTime));
+        assert_eq!(
+            cadence.advance(ms(1600)),
+            Ok(Some(Slot {
+                index: 3,
+                skipped: 2,
+                receipt: Some(PublicReceipt::Recorded)
+            }))
+        );
+        assert_eq!(cadence.advance(ms(1600)), Ok(None));
+        cadence
+            .enqueue(ms(1600), PublicReceipt::Unavailable)
+            .unwrap();
+        assert_eq!(cadence.advance(ms(2099)), Ok(None));
+        assert!(cadence.cancel());
+        assert_eq!(
+            cadence.advance(ms(2100)),
+            Ok(Some(Slot {
+                index: 4,
+                skipped: 0,
+                receipt: None
+            }))
+        );
+        assert_eq!(
+            Cadence::new(ms(0), ms(0)).err(),
+            Some(CadenceRefusal::ZeroPeriod)
+        );
+    }
 }

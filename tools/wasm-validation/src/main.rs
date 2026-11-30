@@ -93,11 +93,53 @@ enum Profile {
     Scalar,
     Candidate,
     Submit,
+    Metered,
+}
+
+/// Match the complete closed submission ABI. The metered profile adds
+/// only a fuel counter. Duplicate or unexpected imports and non-private
+/// wasm32 memory are refused before instantiation.
+fn check_submission_imports(module: &Module, metered: bool) -> Result<(), Failure> {
+    use wasmtime::{ExternType, ValType};
+    let (mut submit, mut fuel) = (false, false);
+    for import in module.imports() {
+        let ExternType::Func(signature) = import.ty() else {
+            return Err(Failure::UnsupportedProfile);
+        };
+        match (import.module(), import.name()) {
+            ("swarm", "submit")
+                if !submit
+                    && signature.params().len() == 2
+                    && signature.params().all(|ty| matches!(ty, ValType::I32))
+                    && signature.results().len() == 0 =>
+            {
+                submit = true;
+            }
+            ("swarm", "fuel_used")
+                if metered
+                    && !fuel
+                    && signature.params().len() == 0
+                    && signature.results().len() == 1
+                    && matches!(signature.results().next(), Some(ValType::I64)) =>
+            {
+                fuel = true;
+            }
+            _ => return Err(Failure::UnsupportedProfile),
+        }
+    }
+    if !submit
+        || fuel != metered
+        || !matches!(module.get_export("memory"), Some(ExternType::Memory(memory))
+            if !memory.is_64() && !memory.is_shared())
+    {
+        return Err(Failure::UnsupportedProfile);
+    }
+    Ok(())
 }
 
 /// Validate the core Wasm sections and exact export names for the chosen ABI.
 /// Compile the checked bytes with fuel enabled. The submission profile
-/// admits exactly one typed import and one private 32-bit memory.
+/// admits a private 32-bit memory and its exact typed import set.
 /// Compilation failures produce a profile or module diagnostic without exposing
 /// guest bytes. The caller owns the process deadline and Store configuration.
 fn compile(
@@ -105,10 +147,11 @@ fn compile(
     profile: Profile,
     epoch_enabled: bool,
 ) -> Result<(Engine, Module), Failure> {
-    let (memories, exports): (u32, &[&str]) = match profile {
-        Profile::Scalar => (0, &["check"]),
-        Profile::Candidate => (1, &["memory", "candidate_len"]),
-        Profile::Submit => (1, &["memory", "run"]),
+    let (memories, max_imports, exports): (u32, u32, &[&str]) = match profile {
+        Profile::Scalar => (0, 0, &["check"]),
+        Profile::Candidate => (1, 0, &["memory", "candidate_len"]),
+        Profile::Submit => (1, 1, &["memory", "run"]),
+        Profile::Metered => (1, 2, &["memory", "run"]),
     };
     for section in Parser::new(0).parse_all(bytes) {
         match section.map_err(|_| Failure::InvalidModule)? {
@@ -117,9 +160,7 @@ fn compile(
                 ..
             }
             | Payload::StartSection { .. } => return Err(Failure::UnsupportedProfile),
-            Payload::ImportSection(section)
-                if section.count() > u32::from(matches!(profile, Profile::Submit)) =>
-            {
+            Payload::ImportSection(section) if section.count() > max_imports => {
                 return Err(Failure::UnsupportedProfile);
             }
             Payload::MemorySection(section) if section.count() > memories => {
@@ -136,24 +177,8 @@ fn compile(
     config.epoch_interruption(epoch_enabled);
     let engine = Engine::new(&config).map_err(|_| Failure::Engine)?;
     let module = Module::from_binary(&engine, bytes).map_err(|_| Failure::InvalidModule)?;
-    if matches!(profile, Profile::Submit) {
-        let mut imports = module.imports();
-        let import = imports.next().ok_or(Failure::UnsupportedProfile)?;
-        let wasmtime::ExternType::Func(signature) = import.ty() else {
-            return Err(Failure::UnsupportedProfile);
-        };
-        if import.module() != "swarm"
-            || import.name() != "submit"
-            || imports.next().is_some()
-            || signature.params().len() != 2
-            || !signature
-                .params()
-                .all(|ty| matches!(ty, wasmtime::ValType::I32))
-            || signature.results().len() != 0
-            || !matches!(module.get_export("memory"), Some(wasmtime::ExternType::Memory(memory)) if !memory.is_64() && !memory.is_shared())
-        {
-            return Err(Failure::UnsupportedProfile);
-        }
+    if matches!(profile, Profile::Submit | Profile::Metered) {
+        check_submission_imports(&module, matches!(profile, Profile::Metered))?;
     }
     if module.exports().len() != exports.len()
         || module
@@ -220,9 +245,11 @@ fn main() -> ExitCode {
     let verdict = if std::env::args_os().len() == 4 {
         run()
     } else if command.as_deref() == Some(std::ffi::OsStr::new("candidate-v1")) {
-        candidate::run(false)
+        candidate::run(Profile::Candidate)
     } else if command.as_deref() == Some(std::ffi::OsStr::new("candidate-submit-v1")) {
-        candidate::run(true)
+        candidate::run(Profile::Submit)
+    } else if command.as_deref() == Some(std::ffi::OsStr::new("candidate-metered-v1")) {
+        candidate::run(Profile::Metered)
     } else {
         run()
     };
