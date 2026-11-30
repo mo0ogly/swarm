@@ -1577,6 +1577,11 @@ fn error_reply(error: HttpServiceError, head: bool) -> Result<HttpReply, HttpSer
     if let Some(reason)=graph_batch::public_reason(&error).or_else(|| task_actions::public_reason(&error)){
         document["failure"]["reason"]=reason.into();
     }
+    if let HttpServiceError::Root { operation: "trust-verify-checkpoint", cause } = &error {
+        if let Some(failure) = cause.trust_failure() {
+            document["failure"]["reason"] = failure.reason().into();
+        }
+    }
     if let Some((work, revision)) = error.recorded_work() {
         document["recorded_work"] = serde_json::json!({"id":work,"revision":revision});
     }

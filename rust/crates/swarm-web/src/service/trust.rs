@@ -76,10 +76,12 @@ impl NativeHttpService {
             return result
                 .map(RouteBody::plain)
                 .map_err(|e| {
-                    root(
-                        "trust-verify",
-                        swarm_engine::RootStoreError::Trust(Box::new(e)),
-                    )
+                    let operation = if op == "public-verify-checkpoint" {
+                        "trust-verify-checkpoint"
+                    } else {
+                        "trust-verify"
+                    };
+                    root(operation, swarm_engine::RootStoreError::Trust(Box::new(e)))
                 });
         }
         let readonly = matches!(

@@ -99,11 +99,10 @@ def main():
         with_checkpoint=dict(proof,trusted_checkpoint=json.loads((pins/'checkpoint.json').read_bytes()))
         check('separate-checkpoint-verifies',cli(['trust','public-verify'],with_checkpoint)['checkpoint_verified'])
         strict = 'public-verify-checkpoint'
-        def required_checkpoint(reply):
-            failure = reply['failure']
-            return failure['code'] == 'trust-proof-integrity' and 'trust-public-checkpoint-required' in failure['message']
-        check('strict-cli-checkpoint-missing', required_checkpoint(cli(['trust',strict],proof,expected=2,selected_root=out/'absent-root')))
-        check('strict-http-checkpoint-missing', required_checkpoint(http(strict,proof,actor='',status=409)))
+        cli_missing = cli(['trust',strict],proof,expected=2,selected_root=out/'absent-root')['failure']
+        check('strict-cli-checkpoint-missing', cli_missing['code']=='trust-proof-integrity' and 'trust-public-checkpoint-required' in cli_missing['message'])
+        http_missing = http(strict,proof,actor='',status=409)['failure']
+        check('strict-http-checkpoint-missing', http_missing['code']=='trust-proof-integrity' and http_missing['reason']=='trust-public-checkpoint-required')
         check('strict-cli-checkpoint-verified', cli(['trust',strict],with_checkpoint,selected_root=out/'absent-root')['checkpoint_verified'] and not (out/'absent-root').exists())
         check('strict-http-checkpoint-verified', http(strict,with_checkpoint,actor='')['checkpoint_verified'])
         changed=copy.deepcopy(with_checkpoint);changed['export']['evidence'][0]['actor']='forged'
