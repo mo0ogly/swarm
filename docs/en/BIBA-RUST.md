@@ -807,3 +807,11 @@ callback on that same attributed destination. An admission refusal
 preserves the sink. A tool error requires observing its effect before
 retry. The result is limited to the pilot's memory sink. Actual registry
 attribution and managed-copy operation remain open.
+
+### P01 recovery diagnostics
+
+An empty emission ID is an input error. A divergent replay identifies a
+stored request with a different window or bytes. When a commit outcome is
+unknown, the error names schema installation, window registration or
+reservation. The caller rereads that stage and retains the SQLite cause
+before resuming.

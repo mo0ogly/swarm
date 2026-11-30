@@ -855,3 +855,11 @@ Le rappel d’effet est ensuite invoqué sur le même destinataire attribué.
 Un refus antérieur préserve le puits. Une erreur de l’outil impose une
 observation de son effet avant reprise. La réussite est limitée au puits
 mémoire du pilote. L’attribution et la copie gérée réelles restent ouvertes.
+
+### Diagnostics de reprise P01
+
+Un identifiant d’émission vide est une erreur d’entrée. Un rejeu divergent
+désigne une identité conservée avec une fenêtre ou des octets différents.
+Lors d’un commit incertain, l’erreur nomme l’installation du schéma,
+l’inscription de la fenêtre ou la réservation concernée. Le responsable
+relit cette étape et conserve la cause SQLite avant la reprise.

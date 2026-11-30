@@ -23,9 +23,14 @@ pub enum BudgetError {
     StalePolicy,
     OutsideWindow,
     Exhausted,
+    InvalidEmissionId,
     DivergentReplay,
     Storage(rusqlite::Error),
-    CommitUnknown(rusqlite::Error),
+    /// The named operation may have committed. Verify that stage before retry.
+    CommitUnknown {
+        operation: &'static str,
+        cause: rusqlite::Error,
+    },
 }
 
 impl fmt::Display for BudgetError {
@@ -39,9 +44,15 @@ impl fmt::Display for BudgetError {
             Self::StalePolicy => "P01 policy differs from the registered window",
             Self::OutsideWindow => "P01 emission is outside its registered window",
             Self::Exhausted => "P01 capacity is exhausted",
+            Self::InvalidEmissionId => "P01 emission identity is empty",
             Self::DivergentReplay => "P01 reservation identity was reused with different inputs",
             Self::Storage(_) => "P01 ledger operation failed",
-            Self::CommitUnknown(_) => "P01 commit outcome is unknown; reread the same reservation",
+            Self::CommitUnknown { operation, .. } => {
+                return write!(
+                    out,
+                    "P01 {operation} outcome is unknown. Reread the ledger before retry."
+                );
+            }
         })
     }
 }
@@ -51,7 +62,7 @@ impl std::error::Error for BudgetError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Settings(cause) => Some(cause),
-            Self::Storage(cause) | Self::CommitUnknown(cause) => Some(cause),
+            Self::Storage(cause) | Self::CommitUnknown { cause, .. } => Some(cause),
             _ => None,
         }
     }
@@ -110,7 +121,10 @@ pub fn install(db: &mut Connection) -> Result<(), BudgetError> {
         );
         CREATE INDEX IF NOT EXISTS p01_charges_by_window ON p01_charges(scope, starts);",
     )?;
-    tx.commit().map_err(BudgetError::CommitUnknown)
+    tx.commit().map_err(|cause| BudgetError::CommitUnknown {
+        operation: "schema installation",
+        cause,
+    })
 }
 
 /// Register a deliberately allocated window. An identical restart is
@@ -152,7 +166,10 @@ pub fn register(db: &mut Connection, window: &BudgetWindow<'_>) -> Result<(), Bu
             limits.max_bytes
         ],
     )?;
-    tx.commit().map_err(BudgetError::CommitUnknown)
+    tx.commit().map_err(|cause| BudgetError::CommitUnknown {
+        operation: "window registration",
+        cause,
+    })
 }
 
 /// Charge one emission and its exact UTF-8 bytes before any transport.
@@ -169,7 +186,7 @@ pub fn reserve(
 ) -> Result<Reservation, BudgetError> {
     let (limits, end) = window.limits()?;
     if emission_id.is_empty() {
-        return Err(BudgetError::DivergentReplay);
+        return Err(BudgetError::InvalidEmissionId);
     }
     let byte_count = i64::try_from(text.len()).map_err(|_| BudgetError::Exhausted)?;
     let digest: [u8; 32] = Sha256::digest(text.as_bytes()).into();
@@ -230,7 +247,10 @@ pub fn reserve(
             &digest[..]
         ],
     )?;
-    tx.commit().map_err(BudgetError::CommitUnknown)?;
+    tx.commit().map_err(|cause| BudgetError::CommitUnknown {
+        operation: "reservation",
+        cause,
+    })?;
     Ok(Reservation::Charged)
 }
 
@@ -326,6 +346,10 @@ mod tests {
         };
         install(&mut db).unwrap();
         register(&mut db, &window).unwrap();
+        assert!(matches!(
+            reserve(&mut db, &window, 20, "", "é"),
+            Err(BudgetError::InvalidEmissionId)
+        ));
         let overlap = BudgetWindow {
             starts_at: 29,
             ..window
