@@ -104,6 +104,28 @@ flowchart LR
   N --> H[Versions et contextes historiques conservés]
 ```
 
+## Dérivation dans le moteur Rust
+
+Le document JSON d’aperçu et d’application de `memory admit` et
+`memory replace` accepte `derived_from`. Chaque entrée contient `work`,
+`id`, `version` et `sha256` de la mémoire réellement utilisée dans le même
+travail. L’opérateur attribue ces liens avec le candidat. Le moteur lie les
+liens à l’empreinte de la version. Omettre la liste sur un remplacement
+conserve les liens actuels. Une liste vide explicite déclare une nouvelle version
+indépendante. Les versions sans liens conservent leur encodage historique.
+
+À la lecture, le catalogue et la sélection revérifient les versions exactes
+et leurs sources jusqu’aux feuilles. Un retrait ou un remplacement rend
+les anciennes références inutilisables dès la prochaine lecture de l’état
+enregistré. Les liens en double, cycliques ou étrangers sont refusés. Le
+catalogue ne renvoie ni corps ni conditions pour un dérivé indisponible
+ou historique. Les versions enregistrées restent intactes. Après un refus,
+soumettre un nouvel aperçu avec les sources courantes et réexaminer le contenu.
+Le parcours couvre la sélection et le catalogue versionnés Rust. Les sorties
+déjà remises, les index externes et les appels fournisseur en vol sont des
+frontières distinctes. Utiliser un moteur qui comprend ces liens pour
+consommer les versions dérivées.
+
 ## Utilisation
 
 1. Choisir la mission source, son RETEX vérifié et le type `experience` ou

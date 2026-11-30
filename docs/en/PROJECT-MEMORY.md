@@ -100,6 +100,26 @@ flowchart LR
   N --> H[Historical versions and contexts retained]
 ```
 
+## Derivation in the Rust engine
+
+The JSON preview and apply documents for `memory admit` and `memory replace`
+accept `derived_from`. Each reference identifies the actual source in the same
+Work by `work`, `id`, `version`, and `sha256`. The operator attributes the
+links when submitting the candidate. The engine binds them to the version
+digest. Omitting the list on replacement retains the previous links. An
+explicit empty list declares a new independent version. Versions without
+links retain their previous encoding.
+
+Catalog and selection readers recheck exact versions and their source closure.
+Withdrawal or replacement invalidates old references on the next read of the
+committed state. Duplicate, cyclic, and foreign links are rejected. The catalog
+withholds the body and conditions of unavailable or historical derived versions.
+Stored history stays intact. After refusal, review the content and request a
+new preview with current sources. This covers the Rust versioned memory
+selection and catalog. Previously issued outputs, external indexes, and
+in-flight provider calls belong to separate boundaries. Use a runtime that
+understands the links when consuming derived versions.
+
 ## Operator workflow
 
 1. Select the source mission, verified RETEX and `experience` or `procedure` type.

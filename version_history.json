@@ -7,6 +7,10 @@
     },
     "items": [
       {
+        "fr": "La sélection et le catalogue des mémoires de projet Rust revérifient les sources de dérivation et refusent la réutilisation après leur retrait.",
+        "en": "Rust project-memory selection and catalog recheck derivation sources and deny reuse after withdrawal."
+      },
+      {
         "fr": "Le moteur Rust expose une garde locale de clés éphémères. Le retrait efface le tampon détenu et refuse les nouvelles lectures du handle retiré.",
         "en": "The Rust engine exposes local custody of ephemeral keys. Withdrawal zeroizes the owned buffer and denies new reads with the withdrawn handle."
       },
