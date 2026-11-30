@@ -12,7 +12,10 @@ mod trust_types;
 #[cfg(unix)]
 mod trust;
 #[cfg(unix)]
-pub use trust::{TrustError,TrustReply,verify_trust,verify_public_trust,digest_trust};
+pub use trust::{
+    TrustError, TrustReply, digest_trust, verify_public_trust, verify_public_trust_checkpoint,
+    verify_trust,
+};
 #[cfg(target_os = "linux")]
 mod agent_launch;
 #[cfg(target_os = "linux")]

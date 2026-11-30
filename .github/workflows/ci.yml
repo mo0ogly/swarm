@@ -88,6 +88,11 @@ jobs:
           node tests/authority_app_logs_http_ui.cjs bin/swarm rust/target/release/swarm-authority .cache/ci-authority-logs/browser
           sha256sum -c .cache/ci-authority-logs/binaries.sha256
       - run: TMPDIR="$SWARM_RUNNER_TMPDIR" SWARM_PROTECTED_FIXTURE_AREA="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked --workspace --lib
+      - name: Verify required Trust checkpoint
+        run: |
+          TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test trust_governance governance_public_signatures_checkpoints_and_revocation -- --exact
+          output="$(mktemp -d "$SWARM_RUNNER_TMPDIR/trust-checkpoint.XXXXXXXX")"
+          python3 tests/rust_trust_governance.py --binary bin/swarm --output "$output/flow"
       - name: Check configured worker admission and extractive summary scope
         run: TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test agent_launch
       - name: Check admitted settlement fixture placement

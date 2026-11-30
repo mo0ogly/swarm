@@ -158,10 +158,75 @@ fn governance_public_signatures_checkpoints_and_revocation() {
         serde_json::from_slice::<Value>(&verify(&valid).unwrap()).unwrap()["checkpoint_verified"],
         false
     );
+    let strict = |v: &ProofFixture| {
+        swarm_engine::verify_public_trust_checkpoint(&serde_json::to_vec(v).unwrap())
+    };
+    assert_eq!(
+        strict(&valid).unwrap_err().reason(),
+        "trust-public-checkpoint-required"
+    );
     let checkpoint = json!({"anchor":valid.anchor,"trusted_key":independent});
     let mut equal = valid.clone();
     equal.trusted_checkpoint = Some(checkpoint.clone());
-    assert!(verify(&equal).is_ok());
+    let equal_reply = strict(&equal).unwrap();
+    assert_eq!(verify(&equal).unwrap(), equal_reply);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&equal_reply).unwrap()["checkpoint_verified"],
+        true
+    );
+
+    pending(&f);
+    let extended_bundle = f.call("public-anchor", &json!({}), "fixture-admin-token");
+    let mut extended = proof_bundle(&extended_bundle, &independent);
+    assert!(
+        extended.anchor["sequence"].as_u64().unwrap() > valid.anchor["sequence"].as_u64().unwrap()
+    );
+    extended.trusted_checkpoint = Some(checkpoint);
+    let reply: Value = serde_json::from_slice(&strict(&extended).unwrap()).unwrap();
+    assert_eq!(reply["checkpoint_verified"], true);
+
+    let mut rollback = valid.clone();
+    rollback.trusted_checkpoint = Some(json!({"anchor":extended.anchor,"trusted_key":independent}));
+    assert_eq!(
+        strict(&rollback).unwrap_err().reason(),
+        "trust-public-checkpoint-rollback"
+    );
+
+    let sibling = Fixture::new();
+    sibling.call("config-apply", &signing_config(), "");
+    let sibling_prepare = sibling.call(
+        "evidence-key-prepare",
+        &key_change("prepare", 0, ""),
+        "fixture-admin-token",
+    );
+    let sibling_id = sibling_prepare["key_id"].as_str().unwrap();
+    let sibling_registry = sibling.call(
+        "evidence-key-activate",
+        &key_change("activate", 1, sibling_id),
+        "fixture-second-admin-token",
+    );
+    let sibling_key = &sibling_registry["registry"]["keys"][sibling_id];
+    let sibling_bundle = sibling.call("public-anchor", &json!({}), "fixture-admin-token");
+    let mut sibling_proof = proof_bundle(&sibling_bundle, sibling_key);
+    assert_eq!(sibling_proof.anchor["sequence"], valid.anchor["sequence"]);
+    assert_ne!(sibling_proof.anchor["hash"], valid.anchor["hash"]);
+    let sibling_checkpoint = json!({"anchor":sibling_proof.anchor,"trusted_key":sibling_key});
+    sibling_proof.trusted_checkpoint = Some(sibling_checkpoint.clone());
+    assert!(strict(&sibling_proof).is_ok());
+
+    let mut fork = equal.clone();
+    fork.trusted_checkpoint = Some(sibling_checkpoint);
+    assert_eq!(
+        strict(&fork).unwrap_err().reason(),
+        "trust-public-anchor-binding"
+    );
+
+    let mut divergent = equal.clone();
+    divergent.trusted_checkpoint.as_mut().unwrap()["anchor"]["hash"] = "0".repeat(64).into();
+    assert_eq!(
+        strict(&divergent).unwrap_err().reason(),
+        "trust-public-anchor-binding"
+    );
     let export: Value = serde_json::from_str(valid.export.get()).unwrap();
     let (original, value) = export["originals"]
         .as_object()

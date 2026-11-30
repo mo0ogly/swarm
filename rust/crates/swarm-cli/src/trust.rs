@@ -45,7 +45,7 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
             | "read-object"
             | "read-original"
             | "audit-transaction"
-            | "public-anchor" | "public-verify" | "evidence-key-prepare" | "evidence-key-activate" | "evidence-key-revoke"
+            | "public-anchor" | "public-verify" | "public-verify-checkpoint" | "evidence-key-prepare" | "evidence-key-activate" | "evidence-key-revoke"
     ) {
         return Err(CliError::Usage);
     }
@@ -66,8 +66,14 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
         })
         .map_err(CliError::CommandInput)?
     };
-    if matches!(op,"verify"|"public-verify") {
-        let bytes = (if op=="verify"{swarm_engine::verify_trust(&raw)}else{swarm_engine::verify_public_trust(&raw)}).map_err(|e| CliError::Trust(Box::new(e)))?;
+    let verified = match op {
+        "verify" => Some(swarm_engine::verify_trust(&raw)),
+        "public-verify" => Some(swarm_engine::verify_public_trust(&raw)),
+        "public-verify-checkpoint" => Some(swarm_engine::verify_public_trust_checkpoint(&raw)),
+        _ => None,
+    };
+    if let Some(result) = verified {
+        let bytes = result.map_err(|e| CliError::Trust(Box::new(e)))?;
         write_output(out, &bytes)?;
         return Ok(0);
     }
