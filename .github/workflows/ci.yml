@@ -149,6 +149,8 @@ jobs:
           grep -F "delivered ledger fixture parent must be private" "$output/invalid.log"
           test ! -e "$output/absent"
           ! grep -E 'delivered-(root|identity)-fixture-parent|delivered-binary-witness' "$output/missing.log" "$output/invalid.log"
+      - name: Verify the P01 output budget settings catalogue
+        run: TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test engine_settings_catalog
       - name: Check the P02 vault with fictional invoices
         run: TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test p02_vault
       - name: Replay the fictional P02 pilot and verify closure
