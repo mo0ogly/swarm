@@ -1,0 +1,15 @@
+name: Rust review artifact control
+on:
+  pull_request:
+    paths:
+      - 'tools/wasm-validation/**'
+      - '.github/workflows/review-artifact.yml'
+permissions:
+  contents: read
+jobs:
+  review-artifact:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: rustup toolchain install 1.96.0 --profile minimal
+      - run: cargo +1.96.0 test --locked --manifest-path tools/wasm-validation/Cargo.toml -- --nocapture
