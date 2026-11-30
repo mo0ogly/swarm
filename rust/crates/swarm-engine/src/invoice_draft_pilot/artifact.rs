@@ -115,3 +115,17 @@ impl<'a> Protected<DomainBound<'a>, RestitutionChecked> {
         (self.bytes, self.confidentiality.0)
     }
 }
+
+#[cfg(any(test, feature = "test-fixtures"))]
+impl<'a, I> Protected<DomainBound<'a>, I> {
+    /// Borrow the bound domain without giving the fixture access to payload bytes.
+    pub(super) fn domain(&self) -> &'a ExecutionDomain {
+        self.confidentiality.0
+    }
+
+    /// Build a projection with the exact validation marker carried by the source.
+    /// The projector remains responsible for authorization and the output schema.
+    pub(super) fn preserve_integrity(&self) -> PhantomData<I> {
+        PhantomData
+    }
+}

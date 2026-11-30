@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "id": "biba-t202-projection-authority",
+  "inputs": [
+    "rust/Cargo.lock",
+    "rust/crates/swarm-confidentiality/src/lib.rs",
+    "rust/crates/swarm-engine/src/invoice_draft_pilot.rs",
+    "rust/crates/swarm-engine/src/invoice_draft_pilot/*.rs",
+    "tests/fixture_area.py",
+    "tools/verification/recipe.py"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "isolated-projection-authority",
+      "command": [
+        "cargo", "+1.96.0", "test", "--locked", "--manifest-path", "rust/Cargo.toml",
+        "-p", "swarm-engine", "--lib", "invoice_draft_pilot::projection_fixture::tests"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "projection_keeps_the_source_validation_marker_and_only_the_decision ... ok",
+        "projection_requires_the_issuing_instance_and_same_source_domain ... ok",
+        "projection_revalidates_exact_recipient_revision_and_current_policy ... ok",
+        "test result: ok. 3 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

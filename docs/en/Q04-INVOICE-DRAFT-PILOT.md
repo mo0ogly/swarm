@@ -54,3 +54,17 @@ refusals and runs the invoice path.
 classification, and authority remain subject to runtime checks. The existing
 `record` entry point retains its trusted-caller contract. Other entry points,
 boundary deserialization, and operational qualification remain open.
+
+## T2.02 · Fixture projection authority
+
+The isolated `projection_fixture` pilot is compiled by tests or by the
+`test-fixtures` feature. The authority binds a source domain, recipient,
+and revision. A grant from a different instance is refused even when the
+scope values match. The authority rechecks the domain and current policy
+before producing `ReviewRequired`. Only the closed decision is available
+from the output, which preserves the input integrity marker.
+
+The `tools/verification/recipes/biba-t202-projection-authority.json` recipe
+covers a valid witness and the refusal cases. Real authority provisioning,
+business decision projection, and a configured operational recipient
+require separate qualification.

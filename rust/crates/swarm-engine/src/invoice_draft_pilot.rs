@@ -2,6 +2,8 @@
 //! mission storage or authorization issuance capability.
 
 pub mod artifact;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod projection_fixture;
 
 use serde::{Deserialize, Serialize};
 use std::{error::Error, fmt};
