@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "id": "biba-t404-bounded-sequences",
+  "inputs": [
+    "rust/Cargo.lock",
+    "rust/crates/swarm-engine/src/biba.rs",
+    "rust/crates/swarm-engine/src/biba_sequence_tests.rs",
+    "rust/crates/swarm-confidentiality/src/lib.rs"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "enumerate-343-sequences",
+      "command": [
+        "cargo", "+1.96.0", "test", "--locked", "--manifest-path", "rust/Cargo.toml",
+        "-p", "swarm-engine", "--lib", "biba::sequence_tests"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "biba::sequence_tests::bounded_sequences_preserve_fixed_domain_and_refuse_elevation ... ok",
+        "test result: ok. 1 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

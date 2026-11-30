@@ -771,3 +771,16 @@ ne persiste ni les clés ni les documents. Le parcours RAG, les copies déjà
 servies, les index externes et l’effacement physique global restent hors de
 la vérification. La recette `biba-t401-document-cipher` vérifie les refus et
 la reprise de la capacité en fixture.
+
+## Séquences bornées des gardes — T4.04
+
+Le harnais Rust combine les gardes actuelles Biba et BLP sur sept actions
+de fixture et exerce les 343 séquences de trois actions. Sa table d’attentes
+est séparée des gardes réelles. Elle inclut les refus de lecture sous
+l’intégrité du sujet et hors domaine, d’écriture vers une classification
+inférieure ou sous une révision périmée, et d’invocation vers une intégrité
+supérieure. La classification de sortie du domaine initial demeure stable
+à chaque étape. La recette `biba-t404-bounded-sequences` exécute ce cas.
+La borne et les labels sont propres à la fixture. La couverture ne porte
+ni sur un processus agent, ni sur des effets externes, ni sur des longueurs
+de séquence arbitraires.

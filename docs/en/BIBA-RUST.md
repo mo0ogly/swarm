@@ -732,3 +732,15 @@ copies it makes. This local component persists neither keys nor documents.
 The RAG flow, previously served copies, external indexes and physical erasure
 remain outside verification. The `biba-t401-document-cipher` recipe covers
 refusal and capacity recovery in a fixture.
+
+## Bounded guard sequences — T4.04
+
+The Rust harness composes the current Biba and BLP guards over seven
+fixture actions and exercises all 343 three-action sequences. Its expected
+verdict table is separate from the actual guards. This includes denials for
+reading below subject integrity or outside the domain, writing to a lower
+classification or under a stale policy revision, and invoking at a higher
+integrity. The original domain output classification remains stable at each
+step. The `biba-t404-bounded-sequences` recipe runs this case. The bound and
+labels belong to the fixture. The coverage excludes agent processes,
+external effects and arbitrary sequence lengths.
