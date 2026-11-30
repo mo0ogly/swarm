@@ -3,6 +3,8 @@
 use super::{Failure, Profile, compile, load};
 use sha2::{Digest, Sha256};
 use std::path::Path;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
 use wasmtime::{Instance, Store, StoreLimits, StoreLimitsBuilder};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,6 +17,7 @@ struct Policy {
     fuel: u64,
     memory_bytes: usize,
     output_bytes: usize,
+    guest_deadline: Option<Duration>,
 }
 
 struct Attempt {
@@ -35,7 +38,7 @@ fn invoke(
     input: i32,
     policy: &Policy,
 ) -> Result<Attempt, Failure> {
-    let (engine, module) = compile(bytes, Profile::Candidate)?;
+    let (engine, module) = compile(bytes, Profile::Candidate, policy.guest_deadline.is_some())?;
     let mut store = Store::new(
         &engine,
         Attempt {
@@ -51,6 +54,9 @@ fn invoke(
     );
     store.limiter(|attempt| &mut attempt.limits);
     store.set_fuel(policy.fuel).map_err(|_| Failure::Engine)?;
+    if policy.guest_deadline.is_some() {
+        store.set_epoch_deadline(1);
+    }
     let instance = Instance::new(&mut store, &module, &[]).map_err(|_| Failure::Execution)?;
     let produce = instance
         .get_typed_func::<i32, i32>(&mut store, "candidate_len")
@@ -58,9 +64,9 @@ fn invoke(
     let memory = instance
         .get_memory(&mut store, "memory")
         .ok_or(Failure::UnsupportedProfile)?;
-    let length = produce
-        .call(&mut store, input)
-        .map_err(|_| Failure::Execution)?;
+    let length = call_guest(&engine, policy.guest_deadline, || {
+        produce.call(&mut store, input)
+    })?;
     let length = usize::try_from(length).map_err(|_| Failure::InvalidCandidate)?;
     if length > policy.output_bytes || length > memory.data_size(&store) {
         return Err(Failure::InvalidCandidate);
@@ -78,6 +84,52 @@ fn invoke(
     Ok(store.into_data())
 }
 
+/// Classify the actual guest trap without exposing private error text.
+fn guest_failure(error: wasmtime::Error) -> Failure {
+    match error.downcast_ref::<wasmtime::Trap>() {
+        Some(wasmtime::Trap::OutOfFuel) => Failure::FuelExhausted,
+        Some(wasmtime::Trap::Interrupt) => Failure::EpochDeadline,
+        _ => Failure::Execution,
+    }
+}
+
+/// Apply an optional host deadline to guest execution on its private Engine.
+/// The timer ends on completion and is joined before the caller can publish a
+/// candidate. A late successful return is refused even if the timer ran late.
+fn call_guest(
+    engine: &wasmtime::Engine,
+    budget: Option<Duration>,
+    invoke: impl FnOnce() -> wasmtime::Result<i32>,
+) -> Result<i32, Failure> {
+    let Some(budget) = budget else {
+        return invoke().map_err(guest_failure);
+    };
+    let deadline = Instant::now()
+        .checked_add(budget)
+        .ok_or(Failure::Arguments)?;
+    std::thread::scope(|scope| {
+        let (finished, timer) = mpsc::channel::<()>();
+        let timer = std::thread::Builder::new()
+            .spawn_scoped(scope, move || {
+                if timer.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    == Err(RecvTimeoutError::Timeout)
+                {
+                    engine.increment_epoch();
+                }
+            })
+            .map_err(|_| Failure::Engine)?;
+        let result = invoke();
+        let completed = Instant::now();
+        drop(finished);
+        timer.join().map_err(|_| Failure::Engine)?;
+        let value = result.map_err(guest_failure)?;
+        if completed >= deadline {
+            return Err(Failure::EpochDeadline);
+        }
+        Ok(value)
+    })
+}
+
 /// Run one operator-authorized candidate control. Reject an invalid request,
 /// profile or execution with a stable diagnostic. Match the returned host
 /// attribution and digest before reporting the boolean verdict. The argument
@@ -93,6 +145,19 @@ pub(super) fn run() -> Result<bool, Failure> {
         .collect::<Result<Vec<_>, _>>()?
         .try_into()
         .map_err(|_| Failure::Arguments)?;
+    let guest_deadline = text
+        .next()
+        .transpose()?
+        .map(|milliseconds| {
+            let count = milliseconds
+                .parse::<u64>()
+                .map_err(|_| Failure::Arguments)?;
+            if count == 0 {
+                return Err(Failure::Arguments);
+            }
+            Ok(Duration::from_millis(count))
+        })
+        .transpose()?;
     if text.next().is_some() || attempt.is_empty() || label.is_empty() {
         return Err(Failure::Arguments);
     }
@@ -101,6 +166,7 @@ pub(super) fn run() -> Result<bool, Failure> {
         fuel: fuel.parse().map_err(|_| Failure::Arguments)?,
         memory_bytes: memory.parse().map_err(|_| Failure::Arguments)?,
         output_bytes: output.parse().map_err(|_| Failure::Arguments)?,
+        guest_deadline,
     };
     if policy.fuel == 0 || policy.memory_bytes == 0 {
         return Err(Failure::Arguments);
@@ -139,6 +205,7 @@ mod tests {
             fuel: 100,
             memory_bytes: 65_536,
             output_bytes: 1,
+            guest_deadline: None,
         }
     }
 
@@ -192,7 +259,7 @@ mod tests {
                 fuel: 1,
                 ..policy()
             }),
-            Err(Failure::Execution)
+            Err(Failure::FuelExhausted)
         ));
         assert!(matches!(
             run(Policy {

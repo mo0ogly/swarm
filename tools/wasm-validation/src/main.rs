@@ -24,6 +24,8 @@ enum Failure {
     UnsupportedProfile,
     Engine,
     Execution,
+    FuelExhausted,
+    EpochDeadline,
     InvalidVerdict,
     InvalidCandidate,
     Output,
@@ -40,6 +42,8 @@ impl Failure {
             Self::UnsupportedProfile => "wasm-control-unsupported-profile",
             Self::Engine => "wasm-control-engine",
             Self::Execution => "wasm-control-execution",
+            Self::FuelExhausted => "wasm-control-fuel-exhausted",
+            Self::EpochDeadline => "wasm-control-epoch-deadline",
             Self::InvalidVerdict => "wasm-control-invalid-verdict",
             Self::InvalidCandidate => "wasm-control-invalid-candidate",
             Self::Output => "wasm-control-output",
@@ -86,7 +90,11 @@ enum Profile {
 /// Compile the checked bytes with fuel enabled and no linked host functions.
 /// Compilation failures produce a profile or module diagnostic without exposing
 /// guest bytes. The caller owns the process deadline and Store configuration.
-fn compile(bytes: &[u8], profile: Profile) -> Result<(Engine, Module), Failure> {
+fn compile(
+    bytes: &[u8],
+    profile: Profile,
+    epoch_enabled: bool,
+) -> Result<(Engine, Module), Failure> {
     let (memories, exports): (u32, &[&str]) = match profile {
         Profile::Scalar => (0, &["check"]),
         Profile::Candidate => (1, &["memory", "candidate_len"]),
@@ -112,6 +120,7 @@ fn compile(bytes: &[u8], profile: Profile) -> Result<(Engine, Module), Failure> 
     }
     let mut config = Config::new();
     config.consume_fuel(true);
+    config.epoch_interruption(epoch_enabled);
     let engine = Engine::new(&config).map_err(|_| Failure::Engine)?;
     let module = Module::from_binary(&engine, bytes).map_err(|_| Failure::InvalidModule)?;
     if module.exports().len() != exports.len()
@@ -127,7 +136,7 @@ fn compile(bytes: &[u8], profile: Profile) -> Result<(Engine, Module), Failure> 
 /// Invoke the closed scalar ABI in a fresh fuel-limited store. The calling protocol
 /// interprets the exit value. Traps and invalid modules cannot produce a candidate.
 fn invoke(bytes: &[u8], input: i32, fuel: u64) -> Result<i32, Failure> {
-    let (engine, module) = compile(bytes, Profile::Scalar)?;
+    let (engine, module) = compile(bytes, Profile::Scalar, false)?;
     let limits = StoreLimitsBuilder::new().memories(0).tables(0).build();
     let mut store = Store::new(&engine, limits);
     store.limiter(|limits: &mut StoreLimits| limits);
