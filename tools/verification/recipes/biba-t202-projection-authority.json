@@ -9,7 +9,8 @@
     "tests/fixture_area.py",
     "tools/verification/recipe.py",
     "rust/crates/swarm-engine/src/invoice_draft_pilot/projection_fixture/*.rs",
-    "rust/crates/swarm-engine/src/invoice_draft_pilot/projection_fixture/scoring/*.rs"
+    "rust/crates/swarm-engine/src/invoice_draft_pilot/projection_fixture/scoring/*.rs",
+    "rust/crates/swarm-engine/src/invoice_draft_pilot/projection_fixture/scoring/delivery/*.rs"
   ],
   "environment": {},
   "steps": [
@@ -36,7 +37,9 @@
         "scored_projection_refuses_invalid_configuration_and_foreign_grant ... ok",
         "typed_delivery_records_one_decision_only_at_the_approved_endpoint ... ok",
         "typed_delivery_rejects_mismatched_instances_and_stale_policy_before_effect ... ok",
-        "test result: ok. 7 passed; 0 failed"
+        "public_receipt_has_fixed_size_and_omits_distinct_refusal_causes ... ok",
+        "observed_public_receipt_distinguishes_completion_absence_and_missing_sample ... ok",
+        "test result: ok. 9 passed; 0 failed"
       ],
       "required_stderr": []
     }

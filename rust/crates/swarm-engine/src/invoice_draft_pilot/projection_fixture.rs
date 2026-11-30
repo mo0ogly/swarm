@@ -383,4 +383,71 @@ mod tests {
         );
         assert_eq!(receiver.decisions(), &[ReviewDecision::Refuse]);
     }
+
+    #[test]
+    fn public_receipt_has_fixed_size_and_omits_distinct_refusal_causes() {
+        use scoring::delivery::observation::PublicReceipt;
+        use scoring::delivery::{DeliveryRefusal, Endpoint, Receiver};
+        use scoring::{ScoredSource, ScoringAuthority, Thresholds};
+        let (policy, domain) = context();
+        let authority = ScoringAuthority::for_fixture(
+            &domain,
+            RECIPIENT,
+            REVISION,
+            Thresholds::new(30, 70).unwrap(),
+        )
+        .unwrap();
+        let endpoint = Endpoint::for_fixture(RECIPIENT.into());
+        let other_endpoint = Endpoint::for_fixture(RECIPIENT.into());
+        let issue = || {
+            let input = source(&domain).validate(|_| Ok(())).unwrap();
+            authority
+                .authorize_delivery(
+                    ScoredSource::for_fixture(input, 29).unwrap(),
+                    &authority.grant(),
+                    &endpoint,
+                    &policy,
+                    REVISION,
+                )
+                .unwrap()
+        };
+        let mut receiver = Receiver::for_fixture(&authority, &endpoint);
+        let mut wrong = Receiver::for_fixture(&authority, &other_endpoint);
+        let mismatch = wrong.receive_report(issue(), &policy, REVISION);
+        let stale = receiver.receive_report(issue(), &policy, REVISION + 1);
+        assert!(receiver.decisions().is_empty() && wrong.decisions().is_empty());
+        assert_eq!(mismatch.diagnostic, Err(DeliveryRefusal::WrongEndpoint));
+        assert_eq!(stale.diagnostic, Err(DeliveryRefusal::ChangedRevision));
+        assert_eq!(mismatch.receipt, PublicReceipt::Unavailable);
+        assert_eq!(mismatch.receipt.encode(), stale.receipt.encode());
+        let admitted = receiver.receive_report(issue(), &policy, REVISION);
+        assert_eq!(admitted.diagnostic, Ok(()));
+        assert_eq!(admitted.receipt, PublicReceipt::Recorded);
+        assert_eq!(
+            admitted.receipt.encode().len(),
+            stale.receipt.encode().len()
+        );
+        assert_eq!(receiver.decisions(), &[ReviewDecision::Approve]);
+    }
+
+    #[test]
+    fn observed_public_receipt_distinguishes_completion_absence_and_missing_sample() {
+        use scoring::delivery::observation::{Observation, PublicReceipt};
+        use std::time::Duration;
+        let elapsed = Duration::from_millis(12);
+        assert_eq!(
+            Observation::completed(PublicReceipt::Unavailable, elapsed),
+            Observation::Completed {
+                receipt: PublicReceipt::Unavailable,
+                size_bytes: 1,
+                elapsed,
+            }
+        );
+        assert_ne!(
+            Observation::Incomplete,
+            Observation::Missing {
+                observed_for: elapsed
+            }
+        );
+    }
 }

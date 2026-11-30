@@ -101,3 +101,16 @@ La recette distingue le routage de l’effet dans le registre. Elle montre
 un ajout unique pour l’envoi nominal et l’absence d’ajout pour les
 instances divergentes, la révision périmée ou la politique modifiée.
 L’authentification réseau et l’effet d’un webhook restent à qualifier.
+
+## T2.05 · Accusé public et relevé du pilote
+
+Le récepteur distingue l’accusé public du diagnostic de l’hôte de
+fixture. L’accusé est fermé et représente l’effet enregistré ou une
+indisponibilité. Les deux valeurs occupent un octet. Les motifs de
+refus détaillés restent dans le rapport de l’hôte.
+
+Le relevé synthétique distingue une observation complète, une absence
+durant une fenêtre déclarée et un relevé incomplet. La durée est fournie
+par le témoin. Aucune attente supplémentaire ni garantie de délai ne
+découle de cette représentation. Les distributions d’une interface
+réelle restent à établir.

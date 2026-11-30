@@ -93,3 +93,14 @@ The recipe verifies routing separately from the receiver's effect. It
 observes one append in the valid case and verifies no append for a different
 instance, stale revision, or changed policy. Network authentication and
 webhook effects require separate qualification.
+
+## T2.05 · Public receipt and observation
+
+The receiver separates a closed public acknowledgement from the fixture
+host's diagnostic. Recorded and unavailable each have a one-byte
+representation. Detailed refusal causes remain in the host report.
+
+The synthetic observation distinguishes completion, absence within a
+declared observation window, and an incomplete sample. The witness
+supplies the duration. This representation adds no delay or runtime
+latency guarantee. Measuring a configured interface remains separate.

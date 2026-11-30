@@ -1,5 +1,7 @@
 //! In-memory effect boundary for an authorized synthetic review decision.
 
+pub mod observation;
+
 use super::{
     Grant, Policy, Projected, ProjectionRefusal, ReviewDecision, ScoredSource, ScoringAuthority,
 };
