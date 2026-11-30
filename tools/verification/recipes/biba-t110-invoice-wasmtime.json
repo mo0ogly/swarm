@@ -9,20 +9,52 @@
     "rust/crates/swarm-engine/tests/invoice_wasmtime.rs",
     "rust/crates/swarm-engine/tests/fixtures/t110/*",
     "tools/wasm-validation/Cargo.lock",
-    "tools/wasm-validation/src/**/*.rs"
+    "tools/wasm-validation/src/**/*.rs",
+    "rust/crates/swarm-engine/src/invoice_draft_pilot/artifact.rs"
   ],
   "environment": {},
   "steps": [
     {
       "id": "extracted-invoice-to-controlled-draft",
       "command": [
-        "cargo", "+1.96.0", "test", "--locked", "--manifest-path", "rust/Cargo.toml",
-        "-p", "swarm-engine", "--test", "invoice_wasmtime", "--", "--ignored", "--nocapture"
+        "cargo",
+        "+1.96.0",
+        "test",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--test",
+        "invoice_wasmtime",
+        "--",
+        "--ignored",
+        "--nocapture"
       ],
       "expected_exit": 0,
       "required_stdout": [
         "test extracted_invoice_crosses_wasmtime_before_the_mandated_draft ... ok",
         "test result: ok. 1 passed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "invoice-typestate-compile-refusals",
+      "command": [
+        "cargo",
+        "+1.96.0",
+        "test",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--doc",
+        "invoice_draft_pilot::artifact::Protected"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test result: ok. 3 passed; 0 failed"
       ],
       "required_stderr": []
     }

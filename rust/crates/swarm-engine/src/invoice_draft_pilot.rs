@@ -1,6 +1,8 @@
 //! Q04's isolated invoice-draft effect. This adapter has no payment, network,
 //! mission storage or authorization issuance capability.
 
+pub mod artifact;
+
 use serde::{Deserialize, Serialize};
 use std::{error::Error, fmt};
 use swarm_confidentiality::{Classification, ConfidentialityError, ExecutionDomain, Policy};
@@ -145,10 +147,10 @@ impl InvoiceDraftReceiver {
         revision: u64,
         validate: impl FnOnce(&[u8]) -> Result<(), InvoiceDraftRefusal>,
     ) -> Result<(), InvoiceDraftRefusal> {
-        let terms = InvoiceDraftTerms::from_extracted_fields(text)?;
-        let candidate =
-            serde_json::to_vec(&terms).map_err(|_| InvoiceDraftRefusal::InvalidCandidate)?;
-        validate(&candidate)?;
+        let checked = artifact::Protected::from_transcription(text)?
+            .bind(domain)
+            .validate(validate)?;
+        let (candidate, domain) = checked.into_receiver_input();
         self.record(&candidate, mandate, domain, current_policy, revision)
     }
 
