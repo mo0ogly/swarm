@@ -120,12 +120,15 @@ jobs:
           )
           nominal=delivered_settlement_commit_replay_reconcile_once
           wrong_agreement=delivered_settlement_wrong_agreement_refuses_without_effect_then_recovers
-          for case in "$nominal" "$wrong_agreement"; do
+          invalid_json=delivered_settlement_refuses_invalid_json_without_business_mutation
+          for case in "$nominal" "$invalid_json" "$wrong_agreement"; do
             TMPDIR="$SWARM_RUNNER_TMPDIR" "$test_binary" --ignored --exact "$case" --nocapture | tee "$output/$case.log"
             grep -F "test $case ... ok" "$output/$case.log"
             grep -F "delivered-root-fixture-parent $SWARM_RUNNER_TMPDIR" "$output/$case.log"
             grep -F "delivered-identity-fixture-parent $SWARM_RUNNER_TMPDIR" "$output/$case.log"
           done
+          grep -Fx 'json-refusal-stage rejected code=protection-document-invalid ledger=unchanged trust=unchanged' "$output/$invalid_json.log"
+          grep -Fx 'json-refusal-verdict PASS recovery_effects=1' "$output/$invalid_json.log"
           status=0
           env -u TMPDIR "$test_binary" --ignored --exact "$nominal" --nocapture > "$output/missing.log" 2>&1 || status=$?
           test "$status" -eq 101
