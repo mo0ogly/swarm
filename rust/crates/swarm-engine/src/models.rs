@@ -2086,8 +2086,8 @@ pub struct MemoryVersion {
     #[serde(rename = "sha256")]
     pub sha256: String,
     /// Exact same-Work source versions attributed at admission by the operator.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub derived_from: Vec<MemoryReference>,
+    #[serde(skip_serializing_if = "empty_vec")]
+    pub derived_from: Option<Vec<MemoryReference>>,
 }
 pub(crate) fn shape_memory_version() -> Fields {
     &[

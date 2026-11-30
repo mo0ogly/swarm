@@ -345,7 +345,13 @@ pub fn validate_memory_version(
     verified_source: &dyn Fn(&Work, &Retex) -> Result<(), MemoryError>,
 ) -> Result<(), MemoryError> {
     validate_memory_source(work, entry, version, project_hash, verified_source)?;
-    validate_derivation(work, &entry.id, &version.derived_from, project_hash, verified_source)
+    validate_derivation(
+        work,
+        &entry.id,
+        version.derived_from.as_deref().unwrap_or_default(),
+        project_hash,
+        verified_source,
+    )
 }
 
 /// Verify one version's project binding, content, retirement state and RETEX.
@@ -433,7 +439,11 @@ fn validate_derivation<'a>(
         if checked.insert(entry.id.as_str()) {
             validate_memory_source(work, entry, version, project_hash, verified_source)?;
             ancestors.insert(entry.id.as_str());
-            stack.push((entry.id.as_str(), version.derived_from.iter(), BTreeSet::new()));
+            stack.push((
+                entry.id.as_str(),
+                version.derived_from.as_deref().unwrap_or_default().iter(),
+                BTreeSet::new(),
+            ));
         }
     }
     Ok(())
@@ -601,9 +611,15 @@ pub fn next_memory(
         version.source_sha256 = memory_source_sha(work, retex)?;
         version.project_sha256 = project_hash.to_string();
         if let Some(sources) = &request.derived_from {
-            version.derived_from.clone_from(sources);
+            version.derived_from = (!sources.is_empty()).then(|| sources.clone());
         }
-        validate_derivation(work, &request.id, &version.derived_from, project_hash, verified_source)?;
+        validate_derivation(
+            work,
+            &request.id,
+            version.derived_from.as_deref().unwrap_or_default(),
+            project_hash,
+            verified_source,
+        )?;
     }
     version.sha256 = String::new();
     Ok(version)
@@ -1203,7 +1219,7 @@ mod tests {
 
         let original = resolve_memory(&work, &leaf, PROJECT, &noop()).unwrap();
         let mut changed = original.clone();
-        changed.derived_from.clear();
+        changed.derived_from = None;
         assert_ne!(memory_version_sha(&original).unwrap(), memory_version_sha(&changed).unwrap());
         assert!(memory_attachments(&work, &[leaf.clone()], "worker", PROJECT, &noop())
             .unwrap().contains("unique derived body"));
@@ -1211,11 +1227,13 @@ mod tests {
         let withdraw = ProjectMemoryRequest {
             id: root.id.clone(),
             expected_sha256: root.sha256.clone(),
-            ..admit_request()
+            reason: "source withdrawn".into(),
+            ..ProjectMemoryRequest::default()
         };
         record_derivation(&mut work, "withdraw", &withdraw);
         let raw = crate::encode_model(&work).unwrap();
         let mut work = crate::decode_work(&raw).unwrap();
+        let before_replacement = crate::encode_model(&work).unwrap();
         for reference in [&root, &middle, &leaf] {
             assert!(resolve_memory(&work, reference, PROJECT, &noop()).is_err());
         }
@@ -1232,7 +1250,7 @@ mod tests {
         replace.expected_sha256 = leaf.sha256;
         replace.derived_from = None;
         assert!(next_memory(&work, "replace", &replace, PROJECT, OPERATOR, &noop()).is_err());
-        assert_eq!(crate::encode_model(&work).unwrap(), raw);
+        assert_eq!(crate::encode_model(&work).unwrap(), before_replacement);
         replace.derived_from = Some(vec![independent]);
         let recovered = record_derivation(&mut work, "replace", &replace);
         assert!(resolve_memory(&work, &recovered, PROJECT, &noop()).is_ok());
@@ -1247,6 +1265,10 @@ mod tests {
         let root = record_derivation(&mut work, "admit", &request);
         let legacy = crate::encode_model(&resolve_memory(&work, &root, PROJECT, &noop()).unwrap()).unwrap();
         assert!(!String::from_utf8(legacy).unwrap().contains("derived_from"));
+        let reloaded = crate::decode_work(&crate::encode_model(&work).unwrap()).unwrap();
+        let version = resolve_memory(&reloaded, &root, PROJECT, &noop()).unwrap();
+        assert_eq!(version.sha256, root.sha256);
+        assert_eq!(version.derived_from, None);
         request.id = "child".into();
         request.derived_from = Some(vec![root.clone()]);
         let child = record_derivation(&mut work, "admit", &request);

@@ -104,7 +104,7 @@ pub fn memory_catalog(
                     ("historical", "Version historique, non sélectionnable")
                 };
                 let mut projected = version.clone();
-                if !version.derived_from.is_empty() && status != "active" {
+                if version.derived_from.as_ref().is_some_and(|sources| !sources.is_empty()) && status != "active" {
                     projected.body.clear();
                     projected.conditions.clear();
                 }
