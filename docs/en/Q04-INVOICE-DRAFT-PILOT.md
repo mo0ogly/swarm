@@ -81,3 +81,15 @@ The recipe exercises thresholds of 30 and 70 in a 0 to 100 representation.
 Out-of-range scores, invalid threshold ordering and foreign grants refuse.
 These thresholds are test inputs. Operational decision policy, score
 attribution, and real delivery require separate qualification.
+
+## T2.04 · Typed fixture recipient
+
+Only a checked source qualifies for a delivery value. The value carries
+the closed decision and borrows the exact authority and endpoint instances.
+The one-shot receiver consumes it and rechecks the instance, destination, policy
+revision, and current policy before appending to its in-memory record.
+
+The recipe verifies routing separately from the receiver's effect. It
+observes one append in the valid case and verifies no append for a different
+instance, stale revision, or changed policy. Network authentication and
+webhook effects require separate qualification.

@@ -88,3 +88,16 @@ Le contrôle refuse un score hors représentation, un ordre invalide et
 un mandat provenant d’une autre instance. Les valeurs illustratives
 demeurent des données du test. La politique de décision métier, l’attribution
 du score et la transmission à un destinataire réel restent ouvertes.
+
+## T2.04 · Destinataire typé du pilote
+
+L’autorité émet une valeur qui porte la décision et emprunte l’instance
+du destinataire et celle de l’autorité. Seul un dossier marqué vérifié
+peut emprunter cette voie. Le récepteur à usage unique consomme la valeur et contrôle
+l’identité des instances, la destination, la révision et la politique
+au dernier usage avant d’ajouter la décision au registre en mémoire.
+
+La recette distingue le routage de l’effet dans le registre. Elle montre
+un ajout unique pour l’envoi nominal et l’absence d’ajout pour les
+instances divergentes, la révision périmée ou la politique modifiée.
+L’authentification réseau et l’effet d’un webhook restent à qualifier.
