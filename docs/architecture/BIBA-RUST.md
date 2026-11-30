@@ -808,6 +808,25 @@ avant le calcul et conserve la cause. L'appelant fournit les labels attribués
 et l'instantané courant. Les index vectoriels externes, la remise en cours
 et les copies déjà divulguées restent hors de ce contrôle.
 
+## Clés locales des mémoires versionnées — T3.06
+
+Le moteur peut chiffrer le corps d’une mémoire vérifiée sous une DEK par
+document. La référence canonique de la mémoire entre dans la liaison authentifiée.
+L’ouverture exige l’autorité courante de lecture et les sources transitives
+courantes avant la recherche de la clé. Le retrait de la DEK d’un chiffré
+préserve les autres clés. L’appelant fournit la politique et les sources
+courantes. Le stockage de Work, le coffre persistant, les répliques et les
+copies de clair déjà retournées restent hors de ce périmètre.
+
+## Classement des mémoires chiffrées — Q01
+
+Le classement local filtre les candidats selon l’autorité courante de lecture
+et l’expiration. Il revalide les sources et ouvre les chiffrés retenus avant de
+calculer le premier score. Une erreur de provenance ou un refus du coffre
+arrête le lot avant calcul. Le score emprunte le clair dans un tampon
+effaçable. Le résultat contient les références. L’appelant reste responsable
+de l’inventaire, de sa taille et de la revalidation avant remise.
+
 ## Ouverture d’un document attribué — T4.02
 
 Le producteur de confiance peut lier l’identifiant, la génération, la

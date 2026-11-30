@@ -1,7 +1,12 @@
 //! Authenticated process-local document encryption for trusted engine callers.
 
 use crate::ephemeral_keys::{EphemeralKeyVault, KeyError, KeyHandle};
-use crate::{Integrity, passage_rank::PassageReadSnapshot};
+use crate::models::{MemoryReference, Retex, Work};
+use crate::project_memory::{MemoryError, resolve_memory_version};
+use crate::{
+    Integrity,
+    passage_rank::{PassageReadSnapshot, rank_eligible},
+};
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use sha2::{Digest, Sha256};
 use std::{collections::TryReserveError, fmt, num::NonZeroUsize};
@@ -33,6 +38,21 @@ pub struct AttributedDocument {
     sealed: SealedDocument,
 }
 
+/// Read labels and lifetime from the trusted producer of a memory document.
+/// Object identity and generation come from the verified memory reference.
+pub struct MemoryDocumentAttribution {
+    pub classification: Classification,
+    pub integrity: Integrity,
+    pub expires_at: OffsetDateTime,
+}
+
+/// A process-local ciphertext and the exact memory version used at sealing.
+/// The private fields prevent callers from rebinding a ciphertext to a new source.
+pub struct SealedMemory {
+    reference: MemoryReference,
+    document: AttributedDocument,
+}
+
 /// Failures exposed to the trusted caller without document or key bytes.
 #[derive(Debug)]
 pub enum DocumentCipherError {
@@ -44,6 +64,8 @@ pub enum DocumentCipherError {
     Authentication,
     /// The current confidentiality snapshot or the attributed label is invalid.
     Policy(ConfidentialityError),
+    /// The exact memory or its verified provenance could not be resolved.
+    Memory(MemoryError),
     /// The requested version or read authority does not admit this operation.
     AccessDenied,
     /// Authentication failed and cleanup of the newly issued key also failed.
@@ -59,6 +81,7 @@ impl fmt::Display for DocumentCipherError {
             Self::Authentication => "document cipher authentication failed",
             Self::Policy(_) => "document cipher policy revalidation failed",
             Self::AccessDenied => "document cipher open denied",
+            Self::Memory(_) => "document cipher memory provenance failed",
             Self::SealCleanup(_) => "document sealing failed and its key cleanup failed",
         })
     }
@@ -71,6 +94,7 @@ impl std::error::Error for DocumentCipherError {
             Self::Allocation(cause) => Some(cause),
             Self::Key(cause) | Self::SealCleanup(cause) => Some(cause),
             Self::Policy(cause) => Some(cause),
+            Self::Memory(cause) => Some(cause),
             Self::Authentication | Self::AccessDenied => None,
         }
     }
@@ -192,24 +216,128 @@ impl DocumentCipher {
         generation: u64,
         document: &AttributedDocument,
     ) -> Result<Zeroizing<Vec<u8>>, DocumentCipherError> {
+        check_attributed_read(query, object_id, generation, document)?;
+        self.open(object_id, generation, &document.sealed)
+    }
+
+    /// Seal the body of an exact verified memory with its own local DEK.
+    /// The trusted producer supplies the classification, integrity and expiry.
+    /// Provenance failure occurs before a key is allocated. The canonical
+    /// reference and its version bind the sealed body as authenticated data.
+    pub fn seal_memory(
+        &mut self,
+        work: &Work,
+        reference: &MemoryReference,
+        project_hash: &str,
+        verified_source: &dyn Fn(&Work, &Retex) -> Result<(), MemoryError>,
+        attribution: MemoryDocumentAttribution,
+    ) -> Result<SealedMemory, DocumentCipherError> {
+        let version = resolve_memory_version(work, reference, project_hash, verified_source)
+            .map_err(DocumentCipherError::Memory)?;
+        let generation =
+            u64::try_from(reference.version).map_err(|_| DocumentCipherError::AccessDenied)?;
+        let object_id = crate::encode_model(reference)
+            .map_err(|cause| DocumentCipherError::Memory(MemoryError::Row(cause)))?;
+        let document = self.seal_attributed(
+            DocumentAttribution {
+                object_id,
+                generation,
+                classification: attribution.classification,
+                integrity: attribution.integrity,
+                expires_at: attribution.expires_at,
+            },
+            version.body.as_bytes(),
+        )?;
+        Ok(SealedMemory {
+            reference: reference.clone(),
+            document,
+        })
+    }
+
+    /// Open a sealed memory under current read authority and current source
+    /// provenance. Refusals precede key access. The caller owns the freshness of
+    /// the supplied snapshots and any plaintext returned in the zeroizing buffer.
+    pub fn open_memory(
+        &self,
+        query: &PassageReadSnapshot<'_>,
+        work: &Work,
+        reference: &MemoryReference,
+        project_hash: &str,
+        verified_source: &dyn Fn(&Work, &Retex) -> Result<(), MemoryError>,
+        memory: &SealedMemory,
+    ) -> Result<Zeroizing<Vec<u8>>, DocumentCipherError> {
+        if reference != &memory.reference {
+            return Err(DocumentCipherError::AccessDenied);
+        }
+        let document = &memory.document;
+        let metadata = &document.attribution;
+        check_attributed_read(query, &metadata.object_id, metadata.generation, document)?;
+        self.open_verified_memory(work, project_hash, verified_source, memory)
+    }
+
+    /// Recheck a policy-admitted memory's provenance and authenticate the
+    /// ciphertext before returning the locally owned plaintext buffer.
+    fn open_verified_memory(
+        &self,
+        work: &Work,
+        project_hash: &str,
+        verified_source: &dyn Fn(&Work, &Retex) -> Result<(), MemoryError>,
+        memory: &SealedMemory,
+    ) -> Result<Zeroizing<Vec<u8>>, DocumentCipherError> {
+        resolve_memory_version(work, &memory.reference, project_hash, verified_source)
+            .map_err(DocumentCipherError::Memory)?;
+        let document = &memory.document;
+        let metadata = &document.attribution;
+        self.open(&metadata.object_id, metadata.generation, &document.sealed)
+    }
+
+    /// Rank sealed memories in one caller-owned policy and Work snapshot.
+    ///
+    /// Denied or expired candidates are skipped before source or key access.
+    /// A broken source, label or key stops the batch before scoring. The
+    /// scorer only borrows plaintext and the return value contains references.
+    /// The caller bounds its candidate collection and rechecks before delivery
+    /// when a subsequent operation may see a changed snapshot.
+    pub fn rank_sealed_memories<'a>(
+        &self,
+        query: &PassageReadSnapshot<'_>,
+        work: &Work,
+        project_hash: &str,
+        verified_source: &dyn Fn(&Work, &Retex) -> Result<(), MemoryError>,
+        candidates: &'a [SealedMemory],
+        limit: NonZeroUsize,
+        mut score: impl FnMut(&[u8]) -> i64,
+    ) -> Result<Vec<&'a MemoryReference>, DocumentCipherError> {
         query
             .domain
             .check_current(query.current_policy, query.revision)
             .map_err(DocumentCipherError::Policy)?;
-        let metadata = &document.attribution;
-        if metadata.object_id != object_id
-            || metadata.generation != generation
-            || !query
+        let mut eligible = Vec::new();
+        for candidate in candidates {
+            let metadata = &candidate.document.attribution;
+            if query
                 .permits(
                     Some(&metadata.classification),
                     metadata.integrity,
                     metadata.expires_at,
                 )
                 .map_err(DocumentCipherError::Policy)?
-        {
-            return Err(DocumentCipherError::AccessDenied);
+            {
+                let plaintext =
+                    self.open_verified_memory(work, project_hash, verified_source, candidate)?;
+                eligible.push((&candidate.reference, plaintext));
+            }
         }
-        self.open(object_id, generation, &document.sealed)
+        Ok(rank_eligible(eligible, limit, |(_, bytes)| score(bytes))
+            .into_iter()
+            .map(|(reference, _)| reference)
+            .collect())
+    }
+
+    /// Destroy this memory ciphertext's local key. Other versions keep their
+    /// own keys. Already returned plaintext and external copies are unaffected.
+    pub fn revoke_memory(&mut self, memory: &SealedMemory) -> Result<(), DocumentCipherError> {
+        self.revoke_attributed(&memory.document)
     }
 
     /// Withdraw the key on this attributed document without releasing its
@@ -228,6 +356,34 @@ impl DocumentCipher {
             .revoke(&sealed.key)
             .map_err(DocumentCipherError::Key)
     }
+}
+
+/// Check the exact object and the current confidentiality/integrity snapshot
+/// before acquiring any key or issuing plaintext.
+fn check_attributed_read(
+    query: &PassageReadSnapshot<'_>,
+    object_id: &[u8],
+    generation: u64,
+    document: &AttributedDocument,
+) -> Result<(), DocumentCipherError> {
+    query
+        .domain
+        .check_current(query.current_policy, query.revision)
+        .map_err(DocumentCipherError::Policy)?;
+    let metadata = &document.attribution;
+    if metadata.object_id != object_id
+        || metadata.generation != generation
+        || !query
+            .permits(
+                Some(&metadata.classification),
+                metadata.integrity,
+                metadata.expires_at,
+            )
+            .map_err(DocumentCipherError::Policy)?
+    {
+        return Err(DocumentCipherError::AccessDenied);
+    }
+    Ok(())
 }
 
 /// Each fresh DEK is used by exactly one sealing invocation and is private to

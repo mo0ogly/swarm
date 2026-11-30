@@ -459,9 +459,20 @@ pub fn resolve_memory(
     project_hash: &str,
     verified_source: &dyn Fn(&Work, &Retex) -> Result<(), MemoryError>,
 ) -> Result<MemoryVersion, MemoryError> {
+    resolve_memory_version(work, reference, project_hash, verified_source).cloned()
+}
+
+/// Borrow the exact version from this Work only after checking its source and
+/// dependency tree. Callers that only need the body avoid another plaintext copy.
+pub(crate) fn resolve_memory_version<'a>(
+    work: &'a Work,
+    reference: &MemoryReference,
+    project_hash: &str,
+    verified_source: &dyn Fn(&Work, &Retex) -> Result<(), MemoryError>,
+) -> Result<&'a MemoryVersion, MemoryError> {
     let (entry, version) = current_memory(work, reference)?;
     validate_memory_version(work, entry, version, project_hash, verified_source)?;
-    Ok(version.clone())
+    Ok(version)
 }
 
 /// Go `memoryAttachments`: worker-only joined context text for the exact
@@ -1325,6 +1336,155 @@ mod tests {
                 .unwrap(),
             vec![&unrelated],
         );
+    }
+
+    /// One DEK per exact memory reference and a fresh provenance check at open.
+    #[test]
+    fn derivation_sealed_memory_refuses_stale_source_and_isolates_key_withdrawal() {
+        use crate::document_cipher::{DocumentCipher, DocumentCipherError, MemoryDocumentAttribution};
+        use crate::passage_rank::{PassageReadSnapshot, tests};
+        use std::num::NonZeroUsize;
+        use time::{Duration, OffsetDateTime};
+
+        let mut work = fixture_work();
+        let mut request = admit_request();
+        let root = record_derivation(&mut work, "admit", &request);
+        request.id = "unrelated".into();
+        request.body = "independent body".into();
+        let unrelated = record_derivation(&mut work, "admit", &request);
+        request.id = "child".into();
+        request.body = "derived body".into();
+        request.derived_from = Some(vec![root.clone()]);
+        let child = record_derivation(&mut work, "admit", &request);
+
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let (policy, domain) = tests::setup();
+        let snapshot = PassageReadSnapshot {
+            domain: &domain,
+            current_policy: &policy,
+            revision: 1,
+            subject_integrity: crate::Integrity::I3,
+            decision_time: now,
+        };
+        let attribution = || MemoryDocumentAttribution {
+            classification: tests::label("a"),
+            integrity: crate::Integrity::I3,
+            expires_at: now + Duration::seconds(1),
+        };
+        let mut cipher = DocumentCipher::new(NonZeroUsize::new(2).unwrap());
+        let sealed_child = cipher
+            .seal_memory(&work, &child, PROJECT, &noop(), attribution())
+            .unwrap();
+        let sealed_unrelated = cipher
+            .seal_memory(&work, &unrelated, PROJECT, &noop(), attribution())
+            .unwrap();
+        assert_eq!(
+            &*cipher.open_memory(&snapshot, &work, &child, PROJECT, &noop(), &sealed_child).unwrap(),
+            b"derived body",
+        );
+        assert!(matches!(
+            cipher.open_memory(&snapshot, &work, &unrelated, PROJECT, &noop(), &sealed_child),
+            Err(DocumentCipherError::AccessDenied),
+        ));
+
+        let withdraw = ProjectMemoryRequest {
+            id: root.id,
+            expected_sha256: root.sha256,
+            reason: "withdraw source".into(),
+            ..ProjectMemoryRequest::default()
+        };
+        record_derivation(&mut work, "withdraw", &withdraw);
+        assert!(matches!(
+            cipher.open_memory(&snapshot, &work, &child, PROJECT, &noop(), &sealed_child),
+            Err(DocumentCipherError::Memory(MemoryError::RevisionConflict(
+                "project-memory-version-replaced"
+            )))
+        ));
+        cipher.revoke_memory(&sealed_child).unwrap();
+        assert_eq!(
+            &*cipher.open_memory(&snapshot, &work, &unrelated, PROJECT, &noop(), &sealed_unrelated).unwrap(),
+            b"independent body",
+        );
+        cipher.revoke_memory(&sealed_unrelated).unwrap();
+        assert!(matches!(
+            cipher.open_memory(&snapshot, &work, &unrelated, PROJECT, &noop(), &sealed_unrelated),
+            Err(DocumentCipherError::Key(crate::ephemeral_keys::KeyError::Unavailable)),
+        ));
+    }
+
+    /// The scorer never runs for a batch containing an admitted but unreadable
+    /// ciphertext. An expired candidate is excluded before vault lookup.
+    #[test]
+    fn derivation_sealed_ranking_admits_only_current_readable_content() {
+        use crate::document_cipher::{DocumentCipher, DocumentCipherError, MemoryDocumentAttribution};
+        use crate::passage_rank::{PassageReadSnapshot, tests};
+        use std::{cell::RefCell, num::NonZeroUsize};
+        use time::{Duration, OffsetDateTime};
+
+        let mut work = fixture_work();
+        let mut request = admit_request();
+        request.body = "first candidate".into();
+        let first = record_derivation(&mut work, "admit", &request);
+        request.id = "second".into();
+        request.body = "second candidate".into();
+        let second = record_derivation(&mut work, "admit", &request);
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let (policy, domain) = tests::setup();
+        let mut query = PassageReadSnapshot {
+            domain: &domain,
+            current_policy: &policy,
+            revision: 1,
+            subject_integrity: crate::Integrity::I3,
+            decision_time: now,
+        };
+        let mut cipher = DocumentCipher::new(NonZeroUsize::new(2).unwrap());
+        let sealed = [&first, &second].map(|reference| {
+            let lifetime = if reference == &first { 2 } else { 1 };
+            cipher
+                .seal_memory(
+                    &work,
+                    reference,
+                    PROJECT,
+                    &noop(),
+                    MemoryDocumentAttribution {
+                        classification: tests::label("a"),
+                        integrity: crate::Integrity::I3,
+                        expires_at: now + Duration::seconds(lifetime),
+                    },
+                )
+                .unwrap()
+        });
+        let scored = RefCell::new(Vec::new());
+        let score = |body: &[u8]| {
+            scored.borrow_mut().push(body == b"first candidate");
+            0
+        };
+        let limit = NonZeroUsize::MIN;
+        assert_eq!(
+            cipher
+                .rank_sealed_memories(&query, &work, PROJECT, &noop(), &sealed, limit, score)
+                .unwrap(),
+            vec![&first],
+        );
+        assert_eq!(&*scored.borrow(), &[true, false]);
+        scored.borrow_mut().clear();
+        cipher.revoke_memory(&sealed[1]).unwrap();
+        assert!(matches!(
+            cipher.rank_sealed_memories(&query, &work, PROJECT, &noop(), &sealed, limit, score),
+            Err(DocumentCipherError::Key(
+                crate::ephemeral_keys::KeyError::Unavailable
+            )),
+        ));
+        assert!(scored.borrow().is_empty());
+
+        query.decision_time += Duration::seconds(1);
+        assert_eq!(
+            cipher
+                .rank_sealed_memories(&query, &work, PROJECT, &noop(), &sealed, limit, score)
+                .unwrap(),
+            vec![&first],
+        );
+        assert_eq!(&*scored.borrow(), &[true]);
     }
 
     /// Nominal links are accepted, malformed and circular attributions refuse,
