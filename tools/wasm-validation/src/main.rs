@@ -2,6 +2,9 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(target_os = "linux")]
+mod endorsement;
+
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::path::Path;
@@ -41,9 +44,22 @@ impl Failure {
     }
 }
 
+/// Open for inspection without waiting for a FIFO writer on Linux. Verify
+/// the opened descriptor at the caller before attempting a read.
+fn open_input(path: &Path) -> io::Result<File> {
+    let mut opts = File::options();
+    opts.read(true);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NONBLOCK);
+    }
+    opts.open(path)
+}
+
 /// Read bounded bytes from one opened regular file. A failed read produces no verdict.
 fn load(path: &Path) -> Result<Vec<u8>, Failure> {
-    let file = File::open(path).map_err(|_| Failure::InputFile)?;
+    let file = open_input(path).map_err(|_| Failure::InputFile)?;
     if !file.metadata().map_err(|_| Failure::InputFile)?.is_file() {
         return Err(Failure::InputFile);
     }
@@ -57,9 +73,9 @@ fn load(path: &Path) -> Result<Vec<u8>, Failure> {
     Ok(bytes)
 }
 
-/// Run only the closed predicate ABI on these bytes in a fresh fuel-limited Store.
-/// Validation and traps return errors. A valid false result is a business refusal.
-fn check(bytes: &[u8], input: i32, fuel: u64) -> Result<bool, Failure> {
+/// Invoke the closed scalar ABI in a fresh fuel-limited store. The calling protocol
+/// interprets the exit value. Traps and invalid modules cannot produce a candidate.
+fn invoke(bytes: &[u8], input: i32, fuel: u64) -> Result<i32, Failure> {
     for section in Parser::new(0).parse_all(bytes) {
         match section.map_err(|_| Failure::InvalidModule)? {
             Payload::Version {
@@ -100,10 +116,14 @@ fn check(bytes: &[u8], input: i32, fuel: u64) -> Result<bool, Failure> {
     let predicate = instance
         .get_typed_func::<i32, i32>(&mut store, "check")
         .map_err(|_| Failure::UnsupportedProfile)?;
-    match predicate
+    predicate
         .call(&mut store, input)
-        .map_err(|_| Failure::Execution)?
-    {
+        .map_err(|_| Failure::Execution)
+}
+
+/// Preserve the original binary control ABI: only 0 and 1 are valid.
+fn check(bytes: &[u8], input: i32, fuel: u64) -> Result<bool, Failure> {
+    match invoke(bytes, input, fuel)? {
         0 => Ok(false),
         1 => Ok(true),
         _ => Err(Failure::InvalidVerdict),
@@ -129,6 +149,12 @@ fn run() -> Result<bool, Failure> {
 }
 
 fn main() -> ExitCode {
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().len() != 4
+        && std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("endorse-review-v1"))
+    {
+        return endorsement::command();
+    }
     let result = run().and_then(|passed| {
         if passed {
             let mut output = io::stdout().lock();

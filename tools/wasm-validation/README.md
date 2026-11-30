@@ -51,3 +51,30 @@ compiled control (`--control`), and a fresh evidence directory (`--output`).
 The isolated Python fixture dispatches two case inputs to the same executable
 based on the candidate marker. It records the real receipts, checks for
 preserved attempts and leaves the independent review pending.
+
+## Endossement d’un artefact de revue sous Linux
+
+Le sous-programme `endorse-review-v1` traite un fichier réel pour un opérateur de confiance. Le récepteur privé conserve dans une même ligne SQLite les octets d’origine, le nouvel objet étiqueté et son attestation Ed25519. L’autorité de mandat est Fabrice, identifié lors du provisionnement par sa clé publique approuvée. La configuration du récepteur attribue les labels d’entrée et contient l’empreinte de référence approuvée. Le prédicat `approved-artifact-sha256-v1` exige l’égalité exacte des octets par leur SHA-256. Cette décision couvre ce contenu précis. Elle ne certifie pas sa qualité éditoriale. Le contrôle scalaire historique garde son ABI.
+
+```text
+swarm-wasm-validation endorse-review-v1 RECEIVER GRANT ARTIFACT OPERATION ATTEMPT
+```
+
+L’opérateur choisit le récepteur et les coordonnées de travail. Ce parcours de commande local doit être exécuté sous le compte propriétaire du récepteur, à l’écart du producteur non fiable. Garder tous les fichiers du récepteur sur un volume local privé. Le chemin du récepteur, son magasin, ses fichiers et leurs ancêtres doivent être maîtrisés par l’opérateur. Les processus de même identité Unix ont ses droits. N’attribuer aucune clé privée ou permission du récepteur au validateur. Pour toute rotation de politique, de clé, de module ou de stockage, prendre un verrou exclusif `flock` sur le répertoire du récepteur et conserver son identité. Les appels d’endossement gardent le verrou partagé et SQLite sérialise les décisions.
+
+Le récepteur attend un répertoire de mode 0700, un fichier privé `endorser.seed` de 32 octets bruts pour l’endosseur, le module `validator.wasm` et `policy.json`. L’autorité garde sa propre clé privée hors du récepteur. Les valeurs de la politique sont attribuées au provisionnement. Voir le schéma et la vérification de signature ci-dessous. Le budget de lecture du mandat et celui de l’artefact s’expriment en octets, le budget Wasmtime en fuel. Le résultat 2 du module indique l’absence normale de candidat pour ce sous-programme. Un trap interrompt la validation. Le résultat 0 refuse, le résultat 1 remet les octets lus à l’examen d’endossement. L’entrée i32 du module est leur longueur en octets.
+
+Un rejeu demande un mandat toujours valide et le même contenu. Après perte d’accusé, une lecture indépendante du récepteur et la vérification des deux signatures permettent d’établir ce qui a été enregistré. Une erreur du magasin laisse l’état à rapprocher. Une sortie standard en échec après commit indique que la publication a déjà eu lieu. La qualification T1.09 sur un récepteur provisionné par Fabrice reste ouverte.
+
+## Linux review receiver protocol
+
+Use the command above from a trusted operator process. Keep the receiver directory and all its files under the receiver account's exclusive control. Policy writers must exclusively flock that same directory. Provision Fabrice's verified Ed25519 public key independently of the request, protect the receiver seed and use one unique key per receiver. There is no built-in authority key or production grant.
+
+- `policy.json` contains `revision`, `authority_public_key` (32-byte hex), `reference_sha256`, `module_sha256`, positive `fuel`, `max_artifact_bytes` (fits i32), `max_grant_bytes`, `input_integrity` and `classification` with a numeric `level` and a sorted, duplicate-free array of `compartments`.
+- The grant is a JSON object with fields `mandate` and `signature`. Sign the compact UTF-8 JSON serialization of the typed mandate. Fields appear in this order: `domain` (swarm-review-artifact-mandate-v1), `predicate` (approved-artifact-sha256-v1), `policy_revision`, `operation`, `attempt`, `receiver_key` (receiver's public key), `candidate_sha256`, `module_sha256`, `input_integrity`, `endorsed_integrity`, `classification` (level then compartments), `valid_from`, `valid_until`. Times are Unix seconds in a half-open interval. Use serde_json's compact string escaping, no BOM or trailing newline, and hex-encode the 64-byte signature. Unknown fields are rejected.
+- The Wasm validator receives the artifact byte length. Only its positive verdict allows further examination. The receiver independently checks the signed terms, actual artifact digest, provisioned reference, current time, input and output integrity and full classification. The signed output attests to identity of content and policy under the granted terms.
+- Read the committed row in `objects.sqlite3`, table `reviewed_artifacts`, by `operation`. Check artifact bytes against the object's `content_sha256`, hash the exact object bytes and compare with `attestation.object_sha256`. Verify the grant signature with the independently trusted authority key and the receipt signature with the independently trusted receiver key over compact UTF-8 JSON of `attestation`, recursively sorted by field name. Compare operation, attempt, labels and validity to the intended context. Protect access to receipts at the receiver classification.
+
+Linux ouvre les entrées en mode non bloquant puis contrôle le type du descripteur avant lecture. Un tube nommé sans écrivain est refusé avant publication. Le test de commande `tests/review_command.rs` rouvre le magasin, vérifie les signatures avec les clés du test et compare la paire après rejeu et conflit.
+
+On Linux, inputs are opened nonblocking and checked on the opened descriptor before reading. The command test reopens SQLite independently and verifies both signatures, exact replay, refusal before publication and conflict preservation.
