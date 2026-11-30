@@ -766,6 +766,16 @@ the batch before scoring and preserves the cause. The caller must supply
 trusted labels and a current snapshot. External vector indexes, in-flight
 delivery and copies already disclosed remain outside this check.
 
+## Process-local keys for versioned memories — T3.06
+
+The engine can seal a verified memory body under a per-document DEK. The
+canonical memory reference supplies the authenticated object binding. At
+open, current read authority and current transitive provenance are required
+before key lookup. Withdrawing one ciphertext’s DEK preserves the keys of
+other ciphertexts. The caller owns current policy and source snapshots.
+This path leaves Work storage, persistent key custody, replicas and previously
+returned plaintext outside its scope.
+
 ## Opening an attributed document — T4.02
 
 A trusted producer may bind the identifier, generation, classification,
