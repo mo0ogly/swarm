@@ -9,8 +9,10 @@ promotion exige un producteur protégé, des preuves métier et un mandat portan
 sur le candidat exact. Le nouvel objet conserve le label de confidentialité
 et la trace de la décision et de ses sources.
 
-[Directives D05](DIRECTIVES.md) · [DAT T1.09](dat-discussions/DAT-T1-09.docx) ·
-[DAT T1.10](dat-discussions/DAT-T1-10.docx)
+Le dossier de recherche local du 19 novembre consigne cette exigence dans
+`DIRECTIVES.md`, D05, et dans les passages T1.09 et T1.10 de `RECHERCHE.md`.
+Le dépôt versionne le [DAT T1.09](dat-discussions/DAT-T1-09.docx) et le
+[contrat du pilote de facture Q04](../../architecture/Q04-INVOICE-DRAFT-PILOT.md).
 
 ## Incrément moteur et vérification
 
