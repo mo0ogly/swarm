@@ -590,4 +590,46 @@ mod tests {
             Some(ReceiverAlreadyUsed)
         );
     }
+
+    #[test]
+    fn cadence_observes_one_latest_slot_without_duplicates_or_early_release() {
+        use scoring::delivery::cadence::{Cadence, CadenceRefusal, Slot};
+        use scoring::delivery::observation::PublicReceipt;
+        use std::time::Duration;
+        let ms = Duration::from_millis;
+        let mut cadence = Cadence::new(ms(100), ms(500)).unwrap();
+        cadence.enqueue(ms(120), PublicReceipt::Recorded).unwrap();
+        assert_eq!(
+            cadence.enqueue(ms(121), PublicReceipt::Unavailable),
+            Err(CadenceRefusal::Busy)
+        );
+        assert_eq!(cadence.advance(ms(599)), Ok(None));
+        assert_eq!(cadence.advance(ms(598)), Err(CadenceRefusal::RegressedTime));
+        assert_eq!(
+            cadence.advance(ms(1600)),
+            Ok(Some(Slot {
+                index: 3,
+                skipped: 2,
+                receipt: Some(PublicReceipt::Recorded)
+            }))
+        );
+        assert_eq!(cadence.advance(ms(1600)), Ok(None));
+        cadence
+            .enqueue(ms(1600), PublicReceipt::Unavailable)
+            .unwrap();
+        assert_eq!(cadence.advance(ms(2099)), Ok(None));
+        assert!(cadence.cancel());
+        assert_eq!(
+            cadence.advance(ms(2100)),
+            Ok(Some(Slot {
+                index: 4,
+                skipped: 0,
+                receipt: None
+            }))
+        );
+        assert_eq!(
+            Cadence::new(ms(0), ms(0)).err(),
+            Some(CadenceRefusal::ZeroPeriod)
+        );
+    }
 }

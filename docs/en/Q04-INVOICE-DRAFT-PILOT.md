@@ -127,3 +127,14 @@ opening a new session.
 The recipe covers abort before effect, the recorded effect readback,
 and receiver reuse refusal. Processes, network queues, and in-flight
 service outputs require separate qualification.
+
+## T2.08 · Logical fixture cadence
+
+The fixture queues one receipt. The host supplies the origin, period and
+monotonic observations. A receipt becomes eligible in the next slot.
+A late observation sees the latest slot and counts skipped slots. A
+repeated or regressed observation emits no new receipt. Cancellation
+drops only the pending receipt.
+
+The 500 ms period is a test input. An actual Tokio schedule, jitter, and
+receiving latency require separate qualification.

@@ -1,5 +1,6 @@
 //! In-memory effect boundary for an authorized synthetic review decision.
 
+pub mod cadence;
 pub mod history;
 pub mod observation;
 pub mod session;

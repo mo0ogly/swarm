@@ -139,3 +139,14 @@ enregistré un effet est refusé pour ouvrir une nouvelle session.
 La recette vérifie l’abandon avant effet, la relecture d’un effet enregistré
 et le refus de réutiliser le récepteur. Les processus, files réseau et
 sorties en vol d’un service restent à qualifier.
+
+## T2.08 · Cadence logique du pilote
+
+La file du témoin attend au plus un accusé. L’hôte fournit l’origine,
+la période et ses observations monotones. L’accusé devient éligible au
+créneau strictement suivant. Un relevé tardif observe le dernier créneau
+et compte les créneaux sautés. Un relevé répété ou régressif n’émet pas
+de nouvel accusé. L’annulation retire exclusivement l’accusé en attente.
+
+Les 500 ms sont une entrée de recette. Une cadence Tokio réelle, la gigue
+et la distribution au récepteur restent des qualifications distinctes.

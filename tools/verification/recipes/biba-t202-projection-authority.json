@@ -42,7 +42,8 @@
         "history_replays_the_same_receipt_without_a_second_effect ... ok",
         "history_rechecks_public_endpoint_and_operator_grant_before_readback ... ok",
         "closing_session_discards_pending_output_and_retains_recorded_effect ... ok",
-        "test result: ok. 12 passed; 0 failed"
+        "cadence_observes_one_latest_slot_without_duplicates_or_early_release ... ok",
+        "test result: ok. 13 passed; 0 failed"
       ],
       "required_stderr": []
     }
