@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "id": "biba-t101-t103-action-envelope",
+  "inputs": [
+    "rust/Cargo.lock",
+    "rust/crates/swarm-engine/src/lib.rs",
+    "rust/crates/swarm-engine/src/sealed_action.rs"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "test-isolated-engine-contract",
+      "command": [
+        "cargo",
+        "+1.96.0",
+        "test",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "sealed_action::tests"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "sealed_action_binds_request_attempt_attribution_and_current_policy ... ok"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

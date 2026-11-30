@@ -787,3 +787,13 @@ again. Divergent replay, overlapping windows, new requests outside the
 window and exhaustion refuse. A commit error requires rereading the ledger.
 The fixture uses its own database. It performs no emission and does not
 authenticate scope or receiver. Those proofs belong to the emission point.
+
+## Attested fixture action envelope — T1.01 and T1.03
+
+The Linux fixture issuer owns its HMAC-SHA-256 key. It binds the message
+and attempt identity, request, and canonical PAEA digest. The digest covers
+the action and ordered source attribution, including revisions, instance
+and manifest. The monitor rebuilds these inputs from current context and
+checks the tag before returning only the typed action. The fixture produces
+no effect or approval, and consumes no mandate. Effective provenance and
+the engagement boundary of a deployed flow remain to be qualified.

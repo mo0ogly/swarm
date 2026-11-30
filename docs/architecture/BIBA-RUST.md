@@ -833,3 +833,15 @@ Un rejeu divergent, une fenêtre superposée, une nouvelle demande hors
 fenêtre ou à épuisement échoue. Une erreur de commit impose une relecture.
 La fixture travaille sur sa propre base. Elle n’émet aucun appel et
 n’authentifie ni portée, ni récepteur. Ces preuves relèvent du point d’émission.
+
+## Enveloppe d’action attestée en fixture — T1.01 et T1.03
+
+L’émetteur Linux du pilote conserve une clé HMAC-SHA-256 propre à son
+instance. Il lie l’identité du message et de la tentative, la requête et
+l’empreinte canonique PAEA. Celle-ci couvre l’action et l’attribution
+ordonnée, y compris les révisions, l’instance et le manifeste.
+Le moniteur reconstruit ces entrées avec le contexte courant puis contrôle
+le tag avant de retourner la seule action typée. Le code de fixture
+n’émet aucun effet, ne consomme aucun mandat et ne produit aucun accord.
+La provenance effective et le point d’engagement d’un parcours en
+exploitation restent à qualifier.
