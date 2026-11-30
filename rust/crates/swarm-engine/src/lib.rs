@@ -10,6 +10,10 @@ mod biba;
 pub mod ephemeral_keys;
 pub mod document_cipher;
 pub mod passage_rank;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod p01_output_ledger;
+#[cfg(all(target_os = "linux", any(test, feature = "test-fixtures")))]
+pub mod sealed_action;
 pub mod invoice_draft_pilot;
 pub use biba::{Integrity, BibaAccess, BibaDenied, check_biba};
 mod trust_types;

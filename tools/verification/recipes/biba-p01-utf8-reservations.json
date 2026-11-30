@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "id": "biba-p01-utf8-reservations",
+  "inputs": [
+    "rust/Cargo.lock",
+    "rust/crates/swarm-engine/src/lib.rs",
+    "rust/crates/swarm-engine/src/p01_output_ledger.rs",
+    "rust/crates/swarm-engine/src/engine_settings/p01_output.rs"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "test-isolated-engine-contract",
+      "command": [
+        "cargo",
+        "+1.96.0",
+        "test",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "p01_output_ledger::tests"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "p01_reservations_reopen_without_charging_exact_replay ... ok",
+        "p01_busy_writer_preserves_the_final_available_charge ... ok",
+        "p01_window_refuses_overlap_and_stale_policy_before_new_charge ... ok"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

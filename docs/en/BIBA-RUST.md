@@ -775,3 +775,43 @@ denies fresh admission. A clearance restored at a different revision
 requires readmission. Observed refusals preserve both labels and prior
 effects. This fixture implements the research variant's invariants.
 Adoption in the actual monitor remains a separate decision.
+
+## Isolated output budget ledger — P01
+
+The Rust fixture reads the three validated P01 setting values and registers
+an explicit window per scope under the supplied revision. It matches limits
+and time bounds on each reservation. An immediate SQLite transaction counts
+calls and UTF-8 bytes, reserves them and retains the emission ID and digest.
+Exact replay finds the existing charge after reopening without counting it
+again. Divergent replay, overlapping windows, new requests outside the
+window and exhaustion refuse. A commit error requires rereading the ledger.
+The fixture uses its own database. It performs no emission and does not
+authenticate scope or receiver. Those proofs belong to the emission point.
+
+## Attested fixture action envelope — T1.01 and T1.03
+
+The Linux fixture issuer owns its HMAC-SHA-256 key. It binds the message
+and attempt identity, request, and canonical PAEA digest. The digest covers
+the action and ordered source attribution, including revisions, instance
+and manifest. The monitor rebuilds these inputs from current context and
+checks the tag before returning only the typed action. The fixture produces
+no effect or approval, and consumes no mandate. Effective provenance and
+the engagement boundary of a deployed flow remain to be qualified.
+
+## Destination check at last use — T1.05
+
+The fixture opens the attested action and compares the receiver identity
+and registry digest. It verifies current policy and requires both
+confidentiality dominance and write integrity. It then invokes the effect
+callback on that same attributed destination. An admission refusal
+preserves the sink. A tool error requires observing its effect before
+retry. The result is limited to the pilot's memory sink. Actual registry
+attribution and managed-copy operation remain open.
+
+### P01 recovery diagnostics
+
+An empty emission ID is an input error. A divergent replay identifies a
+stored request with a different window or bytes. When a commit outcome is
+unknown, the error names schema installation, window registration or
+reservation. The caller rereads that stage and retains the SQLite cause
+before resuming.

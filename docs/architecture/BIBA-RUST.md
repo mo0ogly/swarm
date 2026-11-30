@@ -820,3 +820,46 @@ Une habilitation restaurée à une autre révision impose une réadmission.
 Les refus observés préservent les deux étiquettes et les effets déjà acquis.
 Ce code de fixture conserve les invariants de la variante de recherche.
 L’adoption dans le moniteur réel reste une décision distincte.
+
+## Registre isolé du budget de sortie — P01
+
+La fixture Rust lit les trois valeurs validées du réglage P01. Elle
+enregistre une fenêtre explicite par portée sous la révision fournie.
+Plafonds et bornes correspondent au registre avant chaque réservation.
+Une transaction SQLite d’écriture préalable compte les appels et les octets
+UTF-8, réserve ces unités et conserve l’identifiant d’émission et l’empreinte.
+Le rejeu exact retrouve l’imputation après réouverture et ne la répète pas.
+Un rejeu divergent, une fenêtre superposée, une nouvelle demande hors
+fenêtre ou à épuisement échoue. Une erreur de commit impose une relecture.
+La fixture travaille sur sa propre base. Elle n’émet aucun appel et
+n’authentifie ni portée, ni récepteur. Ces preuves relèvent du point d’émission.
+
+## Enveloppe d’action attestée en fixture — T1.01 et T1.03
+
+L’émetteur Linux du pilote conserve une clé HMAC-SHA-256 propre à son
+instance. Il lie l’identité du message et de la tentative, la requête et
+l’empreinte canonique PAEA. Celle-ci couvre l’action et l’attribution
+ordonnée, y compris les révisions, l’instance et le manifeste.
+Le moniteur reconstruit ces entrées avec le contexte courant puis contrôle
+le tag avant de retourner la seule action typée. Le code de fixture
+n’émet aucun effet, ne consomme aucun mandat et ne produit aucun accord.
+La provenance effective et le point d’engagement d’un parcours en
+exploitation restent à qualifier.
+
+## Contrôle du destinataire au dernier usage — T1.05
+
+La fixture ouvre l’action attestée et compare l’identifiant du destinataire
+et l’empreinte du registre. Elle vérifie la politique courante et exige
+simultanément la dominance de confidentialité et l’intégrité d’écriture.
+Le rappel d’effet est ensuite invoqué sur le même destinataire attribué.
+Un refus antérieur préserve le puits. Une erreur de l’outil impose une
+observation de son effet avant reprise. La réussite est limitée au puits
+mémoire du pilote. L’attribution et la copie gérée réelles restent ouvertes.
+
+### Diagnostics de reprise P01
+
+Un identifiant d’émission vide est une erreur d’entrée. Un rejeu divergent
+désigne une identité conservée avec une fenêtre ou des octets différents.
+Lors d’un commit incertain, l’erreur nomme l’installation du schéma,
+l’inscription de la fenêtre ou la réservation concernée. Le responsable
+relit cette étape et conserve la cause SQLite avant la reprise.
