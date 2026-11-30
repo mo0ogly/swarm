@@ -68,3 +68,16 @@ The `tools/verification/recipes/biba-t202-projection-authority.json` recipe
 covers a valid witness and the refusal cases. Real authority provisioning,
 business decision projection, and a configured operational recipient
 require separate qualification.
+
+## T2.03 · Closed decision with explicit thresholds
+
+The scoring authority takes two ordered thresholds that define three
+nonempty score bands. The same authority instance owns its thresholds
+and issues grants. The synthetic dossier owns its typed source and score.
+Projection consumes the dossier, applies the existing scope and policy
+checks, and exposes exactly one of three decisions.
+
+The recipe exercises thresholds of 30 and 70 in a 0 to 100 representation.
+Out-of-range scores, invalid threshold ordering and foreign grants refuse.
+These thresholds are test inputs. Operational decision policy, score
+attribution, and real delivery require separate qualification.
