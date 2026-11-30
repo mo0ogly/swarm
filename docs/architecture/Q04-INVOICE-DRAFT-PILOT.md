@@ -127,3 +127,15 @@ résultat vide à l’appelant de fixture.
 La persistance et la protection des diagnostics dans Trust, les
 identifiants de tentative durables et les observables de l’interface
 réelle restent à qualifier.
+
+## T2.07 · Clôture de la session en mémoire
+
+La session active possède une seule sortie en attente. L’abandon consomme
+la session et écarte cette sortie. L’exécution consomme aussi la session,
+en conservant le reçu ou le refus dans l’historique. La session fermée
+expose uniquement l’historique en lecture. Un récepteur ayant déjà
+enregistré un effet est refusé pour ouvrir une nouvelle session.
+
+La recette vérifie l’abandon avant effet, la relecture d’un effet enregistré
+et le refus de réutiliser le récepteur. Les processus, files réseau et
+sorties en vol d’un service restent à qualifier.

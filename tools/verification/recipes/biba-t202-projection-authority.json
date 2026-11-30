@@ -41,7 +41,8 @@
         "observed_public_receipt_distinguishes_completion_absence_and_missing_sample ... ok",
         "history_replays_the_same_receipt_without_a_second_effect ... ok",
         "history_rechecks_public_endpoint_and_operator_grant_before_readback ... ok",
-        "test result: ok. 11 passed; 0 failed"
+        "closing_session_discards_pending_output_and_retains_recorded_effect ... ok",
+        "test result: ok. 12 passed; 0 failed"
       ],
       "required_stderr": []
     }

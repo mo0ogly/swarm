@@ -115,3 +115,15 @@ unauthorized history return the same empty result to the fixture caller.
 
 Trust persistence and diagnostic protection, durable attempt identity,
 and deployed interface observables require separate qualification.
+
+## T2.07 · Closing an in-memory session
+
+An active session owns one pending delivery. Aborting consumes the
+session and drops the delivery. Running also consumes the session
+and retains the receipt or refusal in history. A closed session exposes
+read-only history. A receiver with a recorded effect is refused when
+opening a new session.
+
+The recipe covers abort before effect, the recorded effect readback,
+and receiver reuse refusal. Processes, network queues, and in-flight
+service outputs require separate qualification.

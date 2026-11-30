@@ -541,4 +541,53 @@ mod tests {
         );
         assert!(history.decisions().is_empty());
     }
+
+    #[test]
+    fn closing_session_discards_pending_output_and_retains_recorded_effect() {
+        use scoring::delivery::observation::PublicReceipt;
+        use scoring::delivery::session::{ActiveSession, ReceiverAlreadyUsed};
+        use scoring::delivery::{Endpoint, Receiver};
+        use scoring::{ScoredSource, ScoringAuthority, Thresholds};
+        let (policy, domain) = context();
+        let authority = ScoringAuthority::for_fixture(
+            &domain,
+            RECIPIENT,
+            REVISION,
+            Thresholds::new(30, 70).unwrap(),
+        )
+        .unwrap();
+        let endpoint = Endpoint::for_fixture(RECIPIENT.into());
+        let issue = || {
+            let input = source(&domain).validate(|_| Ok(())).unwrap();
+            authority
+                .authorize_delivery(
+                    ScoredSource::for_fixture(input, 29).unwrap(),
+                    &authority.grant(),
+                    &endpoint,
+                    &policy,
+                    REVISION,
+                )
+                .unwrap()
+        };
+        let open =
+            || ActiveSession::open(Receiver::for_fixture(&authority, &endpoint), issue()).unwrap();
+        let aborted = open().abort();
+        assert!(aborted.history().decisions().is_empty());
+        assert_eq!(aborted.history().replay(&endpoint, &policy, REVISION), None);
+
+        let (closed, lost_receipt) = open().finish(&policy, REVISION);
+        assert_eq!(lost_receipt, Some(PublicReceipt::Recorded));
+        assert_eq!(closed.history().decisions(), &[ReviewDecision::Approve]);
+        assert_eq!(
+            closed.history().replay(&endpoint, &policy, REVISION),
+            lost_receipt
+        );
+
+        let mut used = Receiver::for_fixture(&authority, &endpoint);
+        used.receive(issue(), &policy, REVISION).unwrap();
+        assert_eq!(
+            ActiveSession::open(used, issue()).err(),
+            Some(ReceiverAlreadyUsed)
+        );
+    }
 }

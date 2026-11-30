@@ -2,6 +2,7 @@
 
 pub mod history;
 pub mod observation;
+pub mod session;
 
 use super::{
     Grant, Policy, Projected, ProjectionRefusal, ReviewDecision, ScoredSource, ScoringAuthority,
