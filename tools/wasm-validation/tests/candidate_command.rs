@@ -43,3 +43,61 @@ fn candidate_command_checks_digest_without_logging_bytes_or_labels() {
     assert!(refused.stdout.is_empty());
     assert_eq!(refused.stderr, b"wasm-control-refused\n");
 }
+
+#[test]
+fn candidate_command_distinguishes_fuel_and_epoch_and_recovers() {
+    let temporary = tempfile::tempdir().unwrap();
+    let module = temporary.path().join("candidate.wasm");
+    let looping = wat::parse_str(
+        r#"(module
+        (memory (export "memory") 1)
+        (func (export "candidate_len") (param i32) (result i32)
+            (loop $again (br $again))
+            i32.const 0))"#,
+    )
+    .unwrap();
+    let nominal = wat::parse_str(
+        r#"(module
+        (memory (export "memory") 1)
+        (func (export "candidate_len") (param i32) (result i32) i32.const 0))"#,
+    )
+    .unwrap();
+    let digest = hex::encode(Sha256::digest([]));
+    let run = |fuel: &str, deadline: Option<&str>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_swarm-wasm-validation"));
+        command.arg("candidate-v1").arg(&module).args([
+            "fixture-attempt",
+            "fixture-label",
+            "0",
+            fuel,
+            "65536",
+            "1",
+            &digest,
+        ]);
+        if let Some(deadline) = deadline {
+            command.arg(deadline);
+        }
+        command.output().unwrap()
+    };
+    std::fs::write(&module, looping).unwrap();
+    let fuel = run("100", None);
+    assert_eq!(fuel.status.code(), Some(2));
+    assert!(fuel.stdout.is_empty());
+    assert_eq!(fuel.stderr, b"wasm-control-fuel-exhausted\n");
+
+    let epoch = run(&u64::MAX.to_string(), Some("5"));
+    assert_eq!(epoch.status.code(), Some(2));
+    assert!(epoch.stdout.is_empty());
+    assert_eq!(epoch.stderr, b"wasm-control-epoch-deadline\n");
+
+    std::fs::write(&module, nominal).unwrap();
+    let invalid = run("100", Some("0"));
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(invalid.stdout.is_empty());
+    assert_eq!(invalid.stderr, b"wasm-control-arguments\n");
+
+    let recovered = run("100", Some("10000"));
+    assert!(recovered.status.success());
+    assert_eq!(recovered.stdout, b"WASM_CONTROL_PASS\n");
+    assert!(recovered.stderr.is_empty());
+}

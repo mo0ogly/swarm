@@ -45,7 +45,7 @@ retains the adoption decision.
 ## Candidat isolé par tentative / Candidate isolated per attempt
 
 ```text
-swarm-wasm-validation candidate-v1 MODULE ATTEMPT LABEL INPUT FUEL MEMORY_BYTES OUTPUT_BYTES EXPECTED_SHA256
+swarm-wasm-validation candidate-v1 MODULE ATTEMPT LABEL INPUT FUEL MEMORY_BYTES OUTPUT_BYTES EXPECTED_SHA256 [GUEST_DEADLINE_MS]
 ```
 
 **Français.** Dans un contrôle de validation Swarm autorisé, fournir l’identité
@@ -117,3 +117,22 @@ Use the command above from a trusted operator process. Keep the receiver directo
 Linux ouvre les entrées en mode non bloquant puis contrôle le type du descripteur avant lecture. Un tube nommé sans écrivain est refusé avant publication. Le test de commande `tests/review_command.rs` rouvre le magasin, vérifie les signatures avec les clés du test et compare la paire après rejeu et conflit.
 
 On Linux, inputs are opened nonblocking and checked on the opened descriptor before reading. The command test reopens SQLite independently and verifies both signatures, exact replay, refusal before publication and conflict preservation.
+
+
+## T1.07 — Fuel et échéance invitée / Fuel and guest deadline
+
+Le profil autonome `candidate-v1` accepte un dernier argument facultatif
+`GUEST_DEADLINE_MS`, entier strictement positif fourni par l’opérateur. En son
+absence le profil garde le fuel et les bornes mémoire et sortie existantes.
+La durée commence juste avant l’appel invité. Chaque invocation possède son
+Engine et son Store. Le minuteur hôte avance l’epoch une fois à l’échéance
+et est joint avant la restitution. Un retour tardif ne produit aucun candidat.
+Les motifs `wasm-control-fuel-exhausted` et `wasm-control-epoch-deadline`
+sortent sur stderr avec le code 2 et une sortie standard vide. Le profil
+scalaire historique et la commande d’endossement gardent leur interface.
+
+The standalone `candidate-v1` profile accepts an optional final positive
+integer `GUEST_DEADLINE_MS`. The operator supplies its value. Fuel bounds guest
+work. The host deadline covers the guest call, excluding module compilation,
+instantiation and output handling. This profile links zero host imports.
+Interruption of blocking host functions is outside this profile.
