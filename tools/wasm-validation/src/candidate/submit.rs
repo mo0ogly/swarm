@@ -46,6 +46,14 @@ fn submit(
     Ok(())
 }
 
+/// Report instrumented Wasm fuel spent since the fresh Store started.
+/// The i64 result carries u64 bits and has no relation to wall time.
+fn fuel_used(caller: Caller<'_, Attempt>, initial: u64) -> wasmtime::Result<i64> {
+    let remaining = caller.get_fuel()?;
+    let used = initial.checked_sub(remaining).ok_or(Failure::Execution)?;
+    Ok(i64::from_ne_bytes(used.to_ne_bytes()))
+}
+
 /// Execute with a fresh Store and one host import. Only a normal return with
 /// one complete copy makes an attempt available to the caller's digest check.
 pub(super) fn invoke(
@@ -53,8 +61,9 @@ pub(super) fn invoke(
     attribution: Attribution,
     input: &Path,
     policy: &Policy,
+    profile: Profile,
 ) -> Result<Attempt, Failure> {
-    let (engine, module) = compile(bytes, Profile::Submit, policy.guest_deadline.is_some())?;
+    let (engine, module) = compile(bytes, profile, policy.guest_deadline.is_some())?;
     let mut store = new_store(&engine, attribution, policy)?;
     let mut linker = Linker::new(&engine);
     let output_bytes = policy.output_bytes;
@@ -67,6 +76,14 @@ pub(super) fn invoke(
             },
         )
         .map_err(|_| Failure::Engine)?;
+    if matches!(profile, Profile::Metered) {
+        let initial = policy.fuel;
+        linker
+            .func_wrap("swarm", "fuel_used", move |caller: Caller<'_, Attempt>| {
+                fuel_used(caller, initial)
+            })
+            .map_err(|_| Failure::Engine)?;
+    }
     let instance = linker
         .instantiate(&mut store, &module)
         .map_err(|_| Failure::Execution)?;
@@ -85,4 +102,49 @@ pub(super) fn invoke(
         return Err(Failure::InvalidCandidate);
     }
     Ok(attempt)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn metered_samples_increase_and_repeat_from_a_fresh_store() {
+        let wat = r#"(module
+            (import "swarm" "submit" (func $submit (param i32 i32)))
+            (import "swarm" "fuel_used" (func $fuel (result i64)))
+            (memory (export "memory") 1)
+            (func (export "run") (param i32)
+                i32.const 0 call $fuel i64.store
+                i32.const 8 call $fuel i64.store
+                i32.const 0 i32.const 16 call $submit))"#;
+        let module = wat::parse_str(wat).unwrap();
+        let input = tempfile::NamedTempFile::new().unwrap();
+        let policy = Policy {
+            fuel: 128,
+            memory_bytes: 65536,
+            output_bytes: 16,
+            guest_deadline: None,
+        };
+        let run = || {
+            invoke(
+                &module,
+                Attribution {
+                    attempt: "fixture".into(),
+                    label: "fixture".into(),
+                },
+                input.path(),
+                &policy,
+                Profile::Metered,
+            )
+            .unwrap()
+            .candidate
+            .unwrap()
+        };
+        let bytes = run();
+        assert_eq!(bytes, run());
+        let first = u64::from_le_bytes(bytes[..8].try_into().unwrap());
+        let second = u64::from_le_bytes(bytes[8..].try_into().unwrap());
+        assert!(first < second && second < policy.fuel);
+    }
 }

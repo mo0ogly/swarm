@@ -153,7 +153,7 @@ fn call_guest<T>(
 /// attribution and digest before reporting the boolean verdict. The argument
 /// values come from the trusted control configuration, and are not an
 /// authentication mechanism. No candidate bytes or labels enter stdout.
-pub(super) fn run(submission: bool) -> Result<bool, Failure> {
+pub(super) fn run(profile: Profile) -> Result<bool, Failure> {
     let mut args = std::env::args_os().skip(2);
     let path = args.next().ok_or(Failure::Arguments)?;
     let parse_text = |arg: std::ffi::OsString| arg.into_string().map_err(|_| Failure::Arguments);
@@ -195,7 +195,7 @@ pub(super) fn run(submission: bool) -> Result<bool, Failure> {
     let expected = hex::decode(digest).map_err(|_| Failure::Arguments)?;
     let expected: [u8; 32] = expected.try_into().map_err(|_| Failure::Arguments)?;
     let attribution = Attribution { attempt, label };
-    let scalar = if submission {
+    let scalar = if matches!(profile, Profile::Submit | Profile::Metered) {
         None
     } else {
         Some(
@@ -208,7 +208,13 @@ pub(super) fn run(submission: bool) -> Result<bool, Failure> {
     let result = if let Some(value) = scalar {
         invoke(&module, attribution.clone(), value, &policy)?
     } else {
-        submit::invoke(&module, attribution.clone(), Path::new(&input), &policy)?
+        submit::invoke(
+            &module,
+            attribution.clone(),
+            Path::new(&input),
+            &policy,
+            profile,
+        )?
     };
     let bytes = result
         .candidate
