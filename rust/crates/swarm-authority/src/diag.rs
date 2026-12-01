@@ -498,6 +498,7 @@ pub const ENGINE_CODE_HEADER: &str = "x-swarm-diagnostic-code";
 /// engine codes remain in their normal HTTP reply. Never log freeform headers.
 pub fn engine_code(code: &str) -> Option<&'static str> {
     Some(match code {
+        "authorization_required" => "authorization_required",
         "blp-access-denied" => "blp-access-denied",
         "blp-dialogue-access-denied" => "blp-dialogue-access-denied",
         "blp-dialogue-authentication-required" => "blp-dialogue-authentication-required",

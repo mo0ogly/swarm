@@ -32,7 +32,7 @@ def main():
     def check(name,value):
         assert value,name
         checks.append(name);print('PASS '+name,flush=True)
-    def cli(args,body=None,actor='',expected=0,selected_root=None):
+    def cli(args,body=None,actor='',expected=0,selected_root=None,clean_channels=False):
         """Invoke the exact binary, retain both channels and assert its exit."""
         env=os.environ.copy();env.pop('SWARM_TRUST_TOKEN',None)
         if actor:env['SWARM_TRUST_TOKEN']=TOKENS[actor]
@@ -42,6 +42,9 @@ def main():
         r=subprocess.run(argv,input=raw,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env)
         n=len(calls);publish(out/f'cli-{n}.stdout',r.stdout);publish(out/f'cli-{n}.stderr',r.stderr);calls.append(dict(argv=argv,exit=r.returncode))
         assert r.returncode==expected,(args,r.returncode,r.stderr.decode())
+        if clean_channels:
+            assert not (r.stdout if expected else r.stderr), 'unexpected secondary CLI channel'
+            assert not any(token.encode() in (r.stdout+r.stderr) for token in TOKENS.values())
         return json.loads(r.stdout if r.returncode==0 else r.stderr)
     cli(['init']);cli(['trust','config-apply'],configuration(0,'configure',True))
     server=Server(binary,root,out,'governance-server');server.capture_async(out/'server-stream.jsonl')
@@ -82,6 +85,10 @@ def main():
         check('reconcile-single-effect',http('reconcile',command('reconcile',action_id=action['id']),'executor')['state']=='reconciled' and len(cli(['trust','show'])['ledger'])==1)
         audit=http('audit-transaction',dict(action_id=action['id']))
         check('audit-complete-links',audit['chain_verified'] and audit['transaction_verified'] and audit['complete'] and len(audit['events'])==5)
+        cli_audit=cli(['trust','audit-transaction'],dict(action_id=action['id']),'admin',clean_channels=True)
+        check('audit-cli-success-stdout-only',cli_audit['access_recorded'] and bool(cli_audit['report_prefix_hash']))
+        cli_refusal=cli(['trust','audit-transaction'],dict(action_id=action['id']),'requester',expected=4,clean_channels=True)
+        check('audit-cli-refusal-stderr-only',cli_refusal['failure']['code']=='authorization_required')
         prepare=command('prepare-key',expected_registry_revision=0,reason='Prepare independent public fixture key')
         prepared=http('evidence-key-prepare',prepare);key_id=prepared['key_id']
         activate=command('activate-key',expected_registry_revision=1,key_id=key_id,reason='Second principal activates exact candidate')

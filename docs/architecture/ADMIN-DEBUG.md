@@ -138,6 +138,14 @@ y émet un événement Error. Le diagnostic contient le statut HTTP et le code
 stable. Cette destination préserve les instantanés de `authority.log`.
 Le texte des filtres et la valeur de l’instantané restent hors de ces événements.
 
+Pour une consultation d’audit Trust relayée par Authority, filtrez le Journal
+sur `trust-audit-transaction`. L’issue HTTP du moteur apparaît à l’étape
+`engine-reply` avec le statut, le niveau et l’identifiant de requête du relais.
+Une consultation réussie apparaît en Info, un refus d’habilitation en Warn
+avec le code moteur `authorization_required`. Le journal ne contient ni le
+jeton, ni l’identifiant de transaction, ni le rapport d’audit. Le reçu
+`audit-access` reste la preuve métier de la consultation enregistrée.
+
 Le journal actif reste dans le répertoire déclaré du démon, sous
 `authority.log`. Lorsque l’événement suivant dépasserait la taille configurée,
 le fichier actif devient une archive entière. La rétention réduite s’applique
@@ -159,6 +167,10 @@ Le contrôle GitHub Actions **Check authority log rotation and history through A
 exécute les tests ciblés puis le parcours authentifié avec le moteur de distribution
 et le démon de production compilé en release. Il conserve les empreintes des deux
 binaires et le rapport des assertions.
+
+Si la compilation du moteur échoue avant la recette, l’artefact CI
+`native-compiler-failure` conserve les sorties du collecteur et les
+diagnostics Cargo disponibles.
 
 [Règle de codage des journaux](../../.claude/rules/structured-logging.md).
 
