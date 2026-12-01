@@ -27,32 +27,88 @@ fn signed_profile_compiles_only_the_module_identified_by_its_trusted_signature()
     let mut preimage = b"swarm-wasm-module-signed-metered-v1\0".to_vec();
     preimage.extend_from_slice(&Sha256::digest(&approved));
     let sign = hex::encode(key.sign(&preimage).to_bytes());
-    let run = |payload: &[u8], key: &SigningKey, signature: &str| {
+    let run = |profile: &str, payload: &[u8], key: &SigningKey, signature: &str| {
         std::fs::write(&module_path, payload).unwrap();
         Command::new(env!("CARGO_BIN_EXE_swarm-wasm-validation"))
-            .arg("candidate-signed-metered-v1")
+            .arg(profile)
             .arg(&module_path)
             .arg(hex::encode(key.verifying_key().to_bytes()))
-            .args([signature, "attempt", "label"])
+            .args([
+                signature,
+                "private-fixture-attempt",
+                "private-fixture-label",
+            ])
             .arg(&input)
             .args(["128", "65536", "0"])
             .arg(hex::encode(Sha256::digest([])))
             .output()
             .unwrap()
     };
-    let witness = run(&approved, &key, &sign);
+    let profile = "candidate-signed-metered-v1";
+    let witness = run(profile, &approved, &key, &sign);
     assert!(witness.status.success());
     assert_eq!(witness.stdout, b"WASM_CONTROL_PASS\n");
     assert!(witness.stderr.is_empty());
     assert_ne!(approved, changed);
 
     for refused in [
-        run(&changed, &key, &sign),
-        run(&approved, &other_key, &sign),
-        run(&approved, &key, "invalid"),
+        run(profile, &changed, &key, &sign),
+        run(profile, &approved, &other_key, &sign),
+        run(profile, &approved, &key, "invalid"),
     ] {
         assert_eq!(refused.status.code(), Some(2));
         assert!(refused.stdout.is_empty());
         assert_eq!(refused.stderr, b"wasm-control-module-signature\n");
+    }
+
+    let diagnostics = "candidate-signed-metered-v1-diagnostics";
+    let success = run(diagnostics, &approved, &key, &sign);
+    let refused = run(diagnostics, &approved, &key, "invalid");
+    assert_eq!(success.status.code(), Some(0));
+    assert_eq!(success.stdout, b"WASM_CONTROL_PASS\n");
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(refused.stdout.is_empty());
+    for (output, decision, outcome, last_code) in [
+        (success, "verified", "passed", serde_json::Value::Null),
+        (
+            refused,
+            "refused",
+            "refused",
+            serde_json::json!("wasm-control-module-signature"),
+        ),
+    ] {
+        let stderr = std::str::from_utf8(&output.stderr).unwrap();
+        let rows: Vec<serde_json::Value> = stderr
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 3);
+        for row in &rows {
+            assert_eq!(row["schema_version"], 1);
+            assert!(row["at_unix_ms"].is_u64());
+            assert_eq!(row["component"], "swarm-wasm-validation");
+            assert_eq!(row["family"], "module-identity");
+            assert_eq!(row["operation"], profile);
+        }
+        assert_eq!(rows[0]["phase"], "start");
+        assert_eq!(rows[0]["result"], "started");
+        assert_eq!(rows[1]["phase"], "signature");
+        assert_eq!(rows[1]["result"], decision);
+        assert_eq!(rows[2]["phase"], "outcome");
+        assert_eq!(rows[2]["result"], outcome);
+        assert_eq!(rows[1]["code"], last_code);
+        assert_eq!(rows[2]["code"], last_code);
+        let level = if outcome == "passed" { "info" } else { "warn" };
+        assert_eq!(rows[1]["level"], level);
+        assert_eq!(rows[2]["level"], level);
+        for private in [
+            "private-fixture-attempt",
+            "private-fixture-label",
+            module_path.to_str().unwrap(),
+            sign.as_str(),
+            hex::encode(key.verifying_key().to_bytes()).as_str(),
+        ] {
+            assert!(!stderr.contains(private));
+        }
     }
 }

@@ -216,3 +216,29 @@ before passing that buffer to Wasmtime. Its trust pin must come from the
 caller. This CLI does not implement a signing registry, revocation,
 provisioning or a production attestation policy. The fixture uses generated
 test signatures only and the other profiles keep their current contracts.
+
+Pour journaliser ce contrôle, appeler `candidate-signed-metered-v1-diagnostics`
+avec les mêmes arguments. Les lignes JSON sur `stderr` indiquent le démarrage,
+la décision sur la signature si elle a été atteinte, puis l’issue de la
+commande. Un succès conserve `WASM_CONTROL_PASS` seul sur `stdout` et le
+code 0. Un refus de signature donne `wasm-control-module-signature` dans le
+journal, une sortie standard vide et le code 2.
+
+Use `candidate-signed-metered-v1-diagnostics` with the same arguments to
+record JSON lines on `stderr`. They report startup, the signature decision
+when reached, and the final outcome. The exit code and stdout contract are
+the same as for the original profile. The original command continues to
+use a single plain-text line for a refusal and a quiet stderr on success.
+
+Les lignes concernent un seul processus. Le parent peut les rattacher à
+son reçu de commande. Elles excluent les chemins, labels, identifiants
+d’appel, module, clé et signature. L’horodatage est celui de l’hôte en
+millisecondes Unix, ou `null` lorsqu’il est indisponible. Le diagnostic reste
+sans effet sur le verdict si `stderr` ne peut pas être écrit.
+
+The lines describe one process. Its caller may correlate them with the
+command receipt. They omit paths, labels, caller-provided identifiers, module
+bytes, key and signature. The host clock supplies Unix milliseconds, or
+`null` when unavailable. A failed diagnostic write leaves the verdict intact.
+This standalone command writes to the caller's stderr. It does not publish
+to the Authority Admin log.

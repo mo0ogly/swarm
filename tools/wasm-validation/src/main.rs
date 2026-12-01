@@ -243,6 +243,30 @@ fn run() -> Result<bool, Failure> {
     check(&load(Path::new(&path))?, input, fuel)
 }
 
+/// Write a public diagnostic for the opt-in signed command to stderr. The
+/// caller supplies only fixed labels and codes. A closed diagnostic stream
+/// cannot change the validation verdict or introduce output on stdout.
+fn signed_diagnostic(level: &str, phase: &str, result: &str, code: Option<&str>) {
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|duration| u64::try_from(duration.as_millis()).ok());
+    let event = serde_json::json!({
+        "schema_version": 1,
+        "at_unix_ms": at,
+        "level": level,
+        "component": "swarm-wasm-validation",
+        "family": "module-identity",
+        "operation": "candidate-signed-metered-v1",
+        "phase": phase,
+        "result": result,
+        "code": code,
+    });
+    let mut stderr = io::stderr().lock();
+    // stderr is the only diagnostic sink. Preserve the verdict if it fails.
+    let _ = writeln!(stderr, "{event}").and_then(|_| stderr.flush());
+}
+
 fn main() -> ExitCode {
     #[cfg(target_os = "linux")]
     if std::env::args_os().len() != 4
@@ -251,16 +275,27 @@ fn main() -> ExitCode {
         return endorsement::command();
     }
     let command = std::env::args_os().nth(1);
-    let verdict = if std::env::args_os().len() == 4 {
+    let scalar = std::env::args_os().len() == 4;
+    let diagnostics = !scalar
+        && command.as_deref()
+            == Some(std::ffi::OsStr::new(
+                "candidate-signed-metered-v1-diagnostics",
+            ));
+    if diagnostics {
+        signed_diagnostic("info", "start", "started", None);
+    }
+    let verdict = if scalar {
         run()
     } else if command.as_deref() == Some(std::ffi::OsStr::new("candidate-v1")) {
-        candidate::run(Profile::Candidate)
+        candidate::run(Profile::Candidate, false)
     } else if command.as_deref() == Some(std::ffi::OsStr::new("candidate-submit-v1")) {
-        candidate::run(Profile::Submit)
+        candidate::run(Profile::Submit, false)
     } else if command.as_deref() == Some(std::ffi::OsStr::new("candidate-metered-v1")) {
-        candidate::run(Profile::Metered)
-    } else if command.as_deref() == Some(std::ffi::OsStr::new("candidate-signed-metered-v1")) {
-        candidate::run(Profile::SignedMetered)
+        candidate::run(Profile::Metered, false)
+    } else if diagnostics
+        || command.as_deref() == Some(std::ffi::OsStr::new("candidate-signed-metered-v1"))
+    {
+        candidate::run(Profile::SignedMetered, diagnostics)
     } else {
         run()
     };
@@ -274,13 +309,30 @@ fn main() -> ExitCode {
         Ok(passed)
     });
     match result {
-        Ok(true) => ExitCode::SUCCESS,
+        Ok(true) => {
+            if diagnostics {
+                signed_diagnostic("info", "outcome", "passed", None);
+            }
+            ExitCode::SUCCESS
+        }
         Ok(false) => {
-            eprintln!("wasm-control-refused");
+            if diagnostics {
+                signed_diagnostic("warn", "outcome", "refused", Some("wasm-control-refused"));
+            } else {
+                eprintln!("wasm-control-refused");
+            }
             ExitCode::FAILURE
         }
         Err(failure) => {
-            eprintln!("{}", failure.code());
+            if diagnostics {
+                let (level, result) = match failure {
+                    Failure::Arguments | Failure::ModuleSignature => ("warn", "refused"),
+                    _ => ("error", "failed"),
+                };
+                signed_diagnostic(level, "outcome", result, Some(failure.code()));
+            } else {
+                eprintln!("{}", failure.code());
+            }
             ExitCode::from(2)
         }
     }
