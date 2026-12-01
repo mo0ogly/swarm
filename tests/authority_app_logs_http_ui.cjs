@@ -79,6 +79,9 @@ async function engineReady(address,root,child){
  const auditAction=trust('request',{...mandate,event_id:'t301-request',amount_minor:450,
   idempotency_key:'t301-fixture-effect'},requesterToken);
  check('Trust audit fixture creates transaction',auditAction.state==='pending_approval'&&Boolean(auditAction.id));
+ const memoryWork=run(engineBin,['--root',root,'--json','work','create','--input','-'],
+  JSON.stringify({schema_version:1,event_id:'t305-setup',expected_revision:0,title:'Memory withdrawal fixture',
+   objective:'Observe the refusal',scope:'Private test root',criteria:['Keep the existing revision']})).work;
  const [enginePort,frontPort]=[await free(),await free()];
  const engineAddress='127.0.0.1:'+enginePort;
  children.push(spawn(engineBin,['--root',root,'web',engineAddress],{env,stdio:['ignore',fs.openSync(path.join(output,'engine.stdout'),'w'),fs.openSync(path.join(output,'engine.stderr'),'w')]}));
@@ -338,6 +341,40 @@ async function engineReady(address,root,child){
  check('Strict checkpoint Info and Warn are visible in Admin',checkpointCells.some(([level,phase,,status])=>
   level==='info'&&phase==='engine-reply'&&status==='200')&&checkpointCells.some(([level,phase,code,status])=>
   level==='warn'&&phase==='engine-reply'&&status==='409'&&code==='trust-proof-integrity'));
+ const withdrawUrl='/api/v1/project-memory?action=withdraw';
+ const withdrawal={schema_version:1,event_id:'t305-withdraw',expected_revision:memoryWork.revision,
+  work:memoryWork.id,id:'memory-fixture-private-id',reason:'memory-fixture-private-reason'};
+ expectedRefusals.set(origin+withdrawUrl,400);
+ const memoryRefusal=await page.evaluate(async({withdrawUrl,withdrawal})=>{
+  const csrf=(await (await fetch('/api/v1/native-session')).json()).csrf_token;
+  const response=await fetch(withdrawUrl,{method:'POST',headers:{'Content-Type':'application/json',
+   'X-Swarm-CSRF':csrf},body:JSON.stringify(withdrawal)});
+  return {status:response.status,body:await response.json()};
+ },{withdrawUrl,withdrawal});
+ check('Unknown memory withdrawal is refused by the engine',memoryRefusal.status===400&&
+  memoryRefusal.body.failure?.code==='project-memory-refused');
+ const memoryLog=await getLog('?position=all&q=project-memory-withdraw');
+ const memoryRows=memoryLog.body.lines.map(line=>JSON.parse(line)).filter(row=>
+  row.operation==='project-memory-withdraw'&&row.phase==='engine-reply');
+ check('Memory withdrawal refusal is correlated without request contents',memoryLog.status===200&&
+  memoryRows.length===1&&memoryRows[0].status===400&&memoryRows[0].level==='warn'&&
+  memoryRows[0].code==='project-memory-refused'&&Boolean(memoryRows[0].request_id)&&
+  [withdrawal.id,withdrawal.reason,withdrawal.work].every(value=>memoryLog.body.lines.every(line=>!line.includes(value))));
+ const memoryCells=await renderedOutcomeRows('project-memory-withdraw');
+ check('Memory withdrawal Warn is visible in Admin',memoryCells.some(([level,phase,code,status])=>
+  level==='warn'&&phase==='engine-reply'&&status==='400'&&code==='project-memory-refused'));
+ const memoryCliArgs=['--root',root,'--json','memory'];
+ const refusedCli=spawnSync(engineBin,[...memoryCliArgs,'withdraw',memoryWork.id,'--input','-'],
+  {env,input:JSON.stringify({...withdrawal,event_id:'t305-withdraw-cli'}),encoding:'utf8'});
+ check('Memory withdrawal refuses on stderr only',refusedCli.status===2&&refusedCli.stdout===''&&
+  JSON.parse(refusedCli.stderr).failure?.code==='project-memory-refused'&&
+  !refusedCli.stderr.includes(withdrawal.id)&&!refusedCli.stderr.includes(withdrawal.reason));
+ const listedCli=spawnSync(engineBin,[...memoryCliArgs,'list'],{env,encoding:'utf8'});
+ check('Memory catalogue writes successful JSON on stdout only',listedCli.status===0&&
+  listedCli.stderr===''&&Array.isArray(JSON.parse(listedCli.stdout).entries));
+ const reread=cli(['work','show',memoryWork.id,'--json']).work;
+ check('Memory refusals preserve the work revision and catalogue',reread.revision===memoryWork.revision&&
+  JSON.stringify(reread.project_memory)===JSON.stringify(memoryWork.project_memory));
  await page.$eval(query,input=>{input.value=''});
  const logged = await page.evaluate(async () => {
   const response=await fetch('/api/v1/authority/log?level=warn&q=identity');

@@ -546,8 +546,8 @@ async fn administration(front: Arc<Front>, req: Request<Incoming>) -> Result<Res
     Ok(response)
 }
 
-/// Map a request to a fixed public operation label. Recognize the exact Trust
-/// selectors accepted by the engine without retaining the query or body.
+/// Map a request to a fixed public operation label. Recognize exact operation
+/// selectors without retaining the query or body.
 fn diagnostic_operation(method: &Method, uri: &http::Uri) -> Option<&'static str> {
     let path = uri.path();
     Some(match path {
@@ -565,6 +565,11 @@ fn diagnostic_operation(method: &Method, uri: &http::Uri) -> Option<&'static str
             if method == Method::POST && uri.query() == Some("action=public-anchor") =>
         {
             "trust-public-anchor"
+        }
+        "/api/v1/project-memory"
+            if method == Method::POST && uri.query() == Some("action=withdraw") =>
+        {
+            "project-memory-withdraw"
         }
         "/api/v1/trust-actions" => "trust",
         "/api/v1/preparations/release-review" => "preparation-review",

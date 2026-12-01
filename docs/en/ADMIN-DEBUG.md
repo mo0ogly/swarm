@@ -120,6 +120,14 @@ the export bundle and cryptographic material. On the CLI, `trust public-verify`
 writes its verdict to `stdout`. If its process lacks the private capability,
 `trust public-anchor` exits with code 2 and reports the reason on `stderr`.
 
+Filter for `project-memory-withdraw` to find withdrawal requests from the
+memory interface. The relay records the engine outcome and request ID and
+omits the caller's reason, lesson identifier and content. An unknown lesson
+returns HTTP 400, logged at Warn with `project-memory-refused`. The CLI
+reports the refusal on `stderr`, exits 2 and leaves `stdout` empty.
+Rust `Display` and `Debug` expose stable memory error codes. The typed
+error retains its SQL cause for internal diagnostics.
+
 The active `authority.log` lives in the daemon's declared directory. The
 whole active file is archived before the next event would exceed the saved
 size. A retention reduction takes effect on the next rotation. The shipped
