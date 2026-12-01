@@ -26,7 +26,11 @@
       "required_stdout": [
         "derivation_admission_rejects_cycles_duplicates_and_foreign_work ... ok",
         "derivation_revocation_reaches_transitive_uses_and_recovers ... ok",
-        "2 passed; 0 failed"
+        "derivation_ranking_refuses_withdrawn_ancestry_before_scoring ... ok",
+        "derivation_sealed_memory_refuses_stale_source_and_isolates_key_withdrawal ... ok",
+        "derivation_sealed_ranking_admits_only_current_readable_content ... ok",
+        "derivation_ranking_refuses_duplicate_memory_before_scoring ... ok",
+        "6 passed; 0 failed"
       ],
       "required_stderr": []
     }

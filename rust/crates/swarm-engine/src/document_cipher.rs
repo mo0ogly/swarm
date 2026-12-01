@@ -5,11 +5,15 @@ use crate::models::{MemoryReference, Retex, Work};
 use crate::project_memory::{MemoryError, resolve_memory_version};
 use crate::{
     Integrity,
-    passage_rank::{PassageReadSnapshot, rank_eligible},
+    passage_rank::{PassageReadSnapshot, rank_eligible, register_ranked_memory},
 };
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use sha2::{Digest, Sha256};
-use std::{collections::TryReserveError, fmt, num::NonZeroUsize};
+use std::{
+    collections::{BTreeSet, TryReserveError},
+    fmt,
+    num::NonZeroUsize,
+};
 use swarm_confidentiality::{Classification, ConfidentialityError};
 use time::OffsetDateTime;
 use zeroize::Zeroizing;
@@ -294,8 +298,8 @@ impl DocumentCipher {
     /// Rank sealed memories in one caller-owned policy and Work snapshot.
     ///
     /// Denied or expired candidates are skipped before source or key access.
-    /// A broken source, label or key stops the batch before scoring. The
-    /// scorer only borrows plaintext and the return value contains references.
+    /// A duplicate eligible memory or a broken source, label or key stops the
+    /// batch before scoring. The scorer borrows plaintext. Results are references.
     /// The caller bounds its candidate collection and rechecks before delivery
     /// when a subsequent operation may see a changed snapshot.
     pub fn rank_sealed_memories<'a>(
@@ -313,6 +317,7 @@ impl DocumentCipher {
             .check_current(query.current_policy, query.revision)
             .map_err(DocumentCipherError::Policy)?;
         let mut eligible = Vec::new();
+        let mut seen = BTreeSet::new();
         for candidate in candidates {
             let metadata = &candidate.document.attribution;
             if query
@@ -325,6 +330,8 @@ impl DocumentCipher {
             {
                 let plaintext =
                     self.open_verified_memory(work, project_hash, verified_source, candidate)?;
+                register_ranked_memory(&mut seen, &candidate.reference)
+                    .map_err(DocumentCipherError::Memory)?;
                 eligible.push((&candidate.reference, plaintext));
             }
         }

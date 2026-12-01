@@ -1487,6 +1487,96 @@ mod tests {
         assert_eq!(&*scored.borrow(), &[true]);
     }
 
+    /// Repeating an eligible memory fails both ranking paths before any score.
+    /// A valid row with the same reference as an expired row remains eligible.
+    #[test]
+    fn derivation_ranking_refuses_duplicate_memory_before_scoring() {
+        use crate::document_cipher::{
+            DocumentCipher, DocumentCipherError, MemoryDocumentAttribution,
+        };
+        use crate::passage_rank::{MemoryRankingError, Passage, PassageReadSnapshot, tests};
+        use std::{cell::Cell, num::NonZeroUsize};
+        use time::{Duration, OffsetDateTime};
+
+        let mut work = fixture_work();
+        let reference = record_derivation(&mut work, "admit", &admit_request());
+        let (policy, domain) = tests::setup();
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let mut snapshot = PassageReadSnapshot {
+            domain: &domain,
+            current_policy: &policy,
+            revision: 1,
+            subject_integrity: crate::Integrity::I3,
+            decision_time: now,
+        };
+        let expirations = [now + Duration::seconds(2), now + Duration::seconds(1)];
+        let passages = expirations.map(|expires_at| Passage {
+            classification: Some(tests::label("a")),
+            integrity: crate::Integrity::I3,
+            expires_at,
+            payload: reference.clone(),
+        });
+        let mut cipher = DocumentCipher::new(NonZeroUsize::new(2).unwrap());
+        let sealed = expirations.map(|expires_at| {
+            cipher
+                .seal_memory(
+                    &work,
+                    &reference,
+                    PROJECT,
+                    &noop(),
+                    MemoryDocumentAttribution {
+                        classification: tests::label("a"),
+                        integrity: crate::Integrity::I3,
+                        expires_at,
+                    },
+                )
+                .unwrap()
+        });
+        let calls = Cell::new(0);
+        let plaintext_score = |_: &MemoryVersion| {
+            calls.set(calls.get() + 1);
+            0
+        };
+        let sealed_score = |_: &[u8]| {
+            calls.set(calls.get() + 1);
+            0
+        };
+        let limit = NonZeroUsize::new(2).unwrap();
+        for decision_time in [expirations[1], now, expirations[1]] {
+            snapshot.decision_time = decision_time;
+            let raw =
+                snapshot.rank_memory(&work, PROJECT, &passages, limit, &noop(), plaintext_score);
+            let encrypted = cipher.rank_sealed_memories(
+                &snapshot,
+                &work,
+                PROJECT,
+                &noop(),
+                &sealed,
+                limit,
+                sealed_score,
+            );
+            if decision_time == now {
+                assert!(matches!(
+                    raw,
+                    Err(MemoryRankingError::Memory(MemoryError::Refused(
+                        "project-memory-selected-twice"
+                    )))
+                ));
+                assert!(matches!(
+                    encrypted,
+                    Err(DocumentCipherError::Memory(MemoryError::Refused(
+                        "project-memory-selected-twice"
+                    )))
+                ));
+                assert_eq!(calls.replace(0), 0);
+            } else {
+                assert_eq!(raw.unwrap(), vec![&reference]);
+                assert_eq!(encrypted.unwrap(), vec![&reference]);
+                assert_eq!(calls.replace(0), 2);
+            }
+        }
+    }
+
     /// Nominal links are accepted, malformed and circular attributions refuse,
     /// and omission keeps the legacy wire shape.
     #[test]
