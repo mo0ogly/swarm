@@ -549,7 +549,8 @@ async fn administration(front: Arc<Front>, req: Request<Incoming>) -> Result<Res
 /// Map a request to a fixed public operation label. Recognize the exact Trust
 /// audit selector accepted by the engine without retaining the query or body.
 fn diagnostic_operation(method: &Method, uri: &http::Uri) -> Option<&'static str> {
-    Some(match uri.path() {
+    let path = uri.path();
+    Some(match path {
         "/api/v1/trust-actions"
             if method == Method::POST && uri.query() == Some("action=audit-transaction") =>
         {
