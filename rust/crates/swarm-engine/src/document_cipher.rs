@@ -571,5 +571,28 @@ mod tests {
             cipher.open_attributed(&query, b"expected", 1, &document),
             Err(DocumentCipherError::Key(KeyError::Unavailable))
         ));
+
+        // The same unavailable key must not determine a denied read's result.
+        assert!(matches!(
+            cipher.open_attributed(&query, b"other", 1, &document),
+            Err(DocumentCipherError::AccessDenied)
+        ));
+        assert!(matches!(
+            cipher.open_attributed(&query, b"expected", 2, &document),
+            Err(DocumentCipherError::AccessDenied)
+        ));
+        query.decision_time = document.attribution.expires_at;
+        assert!(matches!(
+            cipher.open_attributed(&query, b"expected", 1, &document),
+            Err(DocumentCipherError::AccessDenied)
+        ));
+        query.decision_time = now;
+        query.revision = 2;
+        assert!(matches!(
+            cipher.open_attributed(&query, b"expected", 1, &document),
+            Err(DocumentCipherError::Policy(
+                ConfidentialityError::PolicyChanged
+            ))
+        ));
     }
 }
