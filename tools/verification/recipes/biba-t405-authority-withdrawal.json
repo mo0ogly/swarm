@@ -16,7 +16,8 @@
       "expected_exit": 0,
       "required_stdout": [
         "biba::t104_labels_after_read::revoked_authority_refuses_read_and_effect_until_readmission ... ok",
-        "test result: ok. 4 passed; 0 failed"
+        "biba::t104_labels_after_read::pending_output_is_refused_after_withdrawal_and_restoration ... ok",
+        "test result: ok. 5 passed; 0 failed"
       ],
       "required_stderr": []
     }

@@ -869,7 +869,10 @@ politique avant une lecture ou un engagement au puits mémoire. Les mêmes
 opérations détiennent le verrou des influences et du puits pendant cette
 vérification. Une habilitation retirée refuse aussi la nouvelle admission.
 Une habilitation restaurée à une autre révision impose une réadmission.
-Les refus observés préservent les deux étiquettes et les effets déjà acquis.
+Le test de reprise conserve en attente une valeur lue sous l’ancienne
+révision. Son émission est refusée après le retrait et après la restauration
+de l’habilitation. Les refus préservent les étiquettes et les effets acquis.
+Une nouvelle session émet une valeur relue sous l’habilitation courante.
 Ce code de fixture conserve les invariants de la variante de recherche.
 L’adoption dans le moniteur réel reste une décision distincte.
 
