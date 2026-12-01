@@ -776,6 +776,13 @@ other ciphertexts. The caller owns current policy and source snapshots.
 This path leaves Work storage, persistent key custody, replicas and previously
 returned plaintext outside its scope.
 
+Rust callers can use the stable `DocumentCipherError` code for diagnostics.
+`document-cipher-memory-provenance` identifies a provenance refusal before
+key access. `document-cipher-key` identifies a vault failure. `Debug` prints
+only the code, without object IDs, paths, SQL values or key content. `Display`
+keeps the stage message and the typed cause remains available in process.
+The component does not write directly to Admin or the terminal.
+
 ## Ranking sealed memory candidates — Q01
 
 The in-process ranking entry point filters candidates by current read

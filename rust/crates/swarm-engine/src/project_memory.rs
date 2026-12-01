@@ -1160,6 +1160,29 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn derivation_cipher_diagnostics_keep_the_typed_provenance_cause() {
+        use crate::document_cipher::DocumentCipherError;
+        use std::error::Error;
+
+        let detail = "private-cipher-source-detail";
+        let error = DocumentCipherError::Memory(MemoryError::Sql(
+            rusqlite::Error::InvalidParameterName(detail.into()),
+        ));
+        assert_eq!(error.code(), "document-cipher-memory-provenance");
+        assert_eq!(format!("{error:?}"), error.code());
+        assert_eq!(format!("{error:#?}"), error.code());
+        assert_eq!(
+            format!("{error}"),
+            "document cipher memory provenance failed"
+        );
+        let cause = error.source().unwrap().downcast_ref::<MemoryError>().unwrap();
+        assert!(matches!(
+            cause.source().unwrap().downcast_ref::<rusqlite::Error>(),
+            Some(rusqlite::Error::InvalidParameterName(name)) if name == detail
+        ));
+    }
+
     /// One verified RETEX fact with a nonempty proof; the caller owns the
     /// fresh-acceptance gate check, so tests exercise the pure projection.
     fn retex() -> Retex {
@@ -1418,11 +1441,17 @@ mod tests {
             ..ProjectMemoryRequest::default()
         };
         record_derivation(&mut work, "withdraw", &withdraw);
+        let Err(stale_source) =
+            cipher.open_memory(&snapshot, &work, &child, PROJECT, &noop(), &sealed_child)
+        else {
+            panic!("stale provenance must refuse opening");
+        };
+        assert_eq!(stale_source.code(), "document-cipher-memory-provenance");
         assert!(matches!(
-            cipher.open_memory(&snapshot, &work, &child, PROJECT, &noop(), &sealed_child),
-            Err(DocumentCipherError::Memory(MemoryError::RevisionConflict(
+            stale_source,
+            DocumentCipherError::Memory(MemoryError::RevisionConflict(
                 "project-memory-version-replaced"
-            )))
+            ))
         ));
         cipher.revoke_memory(&sealed_child).unwrap();
         assert_eq!(
@@ -1430,9 +1459,15 @@ mod tests {
             b"independent body",
         );
         cipher.revoke_memory(&sealed_unrelated).unwrap();
+        let Err(unavailable_key) =
+            cipher.open_memory(&snapshot, &work, &unrelated, PROJECT, &noop(), &sealed_unrelated)
+        else {
+            panic!("withdrawn key must refuse opening");
+        };
+        assert_eq!(unavailable_key.code(), "document-cipher-key");
         assert!(matches!(
-            cipher.open_memory(&snapshot, &work, &unrelated, PROJECT, &noop(), &sealed_unrelated),
-            Err(DocumentCipherError::Key(crate::ephemeral_keys::KeyError::Unavailable)),
+            unavailable_key,
+            DocumentCipherError::Key(crate::ephemeral_keys::KeyError::Unavailable),
         ));
     }
 
