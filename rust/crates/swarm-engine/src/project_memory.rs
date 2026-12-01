@@ -30,7 +30,6 @@ pub struct MemoryUse {
 /// Versioned-memory cycle refusals. Codes are stable diagnostics; the source
 /// chain keeps the underlying SQL/decode cause when one exists. No variant
 /// proves or grants authority.
-#[derive(Debug)]
 pub enum MemoryError {
     /// Stable canonical reason, mirroring the Go message semantics.
     Refused(&'static str),
@@ -71,6 +70,13 @@ impl MemoryError {
 impl fmt::Display for MemoryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}: {}", self.code(), self.reason())
+    }
+}
+impl fmt::Debug for MemoryError {
+    /// Keep diagnostic formatting safe even when the typed cause contains SQL
+    /// values. Authorized in-process consumers can still inspect `source()`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
     }
 }
 impl std::error::Error for MemoryError {
@@ -1135,6 +1141,24 @@ mod tests {
 
     const PROJECT: &str = "project-hash-fixture";
     const OPERATOR: &str = "operator-fixture";
+
+    #[test]
+    fn derivation_diagnostics_omit_sql_detail_but_keep_the_cause() {
+        let detail = "private-memory-sql-detail";
+        let error = MemoryError::Sql(rusqlite::Error::InvalidParameterName(detail.into()));
+        for rendered in [
+            format!("{error}"),
+            format!("{error:?}"),
+            format!("{error:#?}"),
+        ] {
+            assert_eq!(rendered, "project-memory-storage: project-memory-sql");
+        }
+        let cause = std::error::Error::source(&error).unwrap();
+        assert!(matches!(
+            cause.downcast_ref::<rusqlite::Error>(),
+            Some(rusqlite::Error::InvalidParameterName(name)) if name == detail
+        ));
+    }
 
     /// One verified RETEX fact with a nonempty proof; the caller owns the
     /// fresh-acceptance gate check, so tests exercise the pure projection.

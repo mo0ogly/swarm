@@ -162,6 +162,15 @@ Au terminal, `trust public-verify` rend son verdict sur `stdout`. Un
 `trust public-anchor` sans capacité privée dans son processus retourne le
 code 2 et le motif sur `stderr`.
 
+Filtrez sur `project-memory-withdraw` pour retrouver une demande de retrait
+de mémoire depuis l’interface. Le relais journalise l’issue du moteur et son
+identifiant de requête sans le motif saisi, l’identifiant de la leçon ou son
+contenu. Une leçon inconnue donne HTTP 400, niveau Warn et code
+`project-memory-refused`. Le terminal rend ce refus sur `stderr`, code 2,
+avec `stdout` vide. Les formats Rust `Display` et `Debug` des erreurs de
+mémoire exposent des codes stables. La cause SQL est accessible via le type
+d’erreur pour le diagnostic interne.
+
 Le journal actif reste dans le répertoire déclaré du démon, sous
 `authority.log`. Lorsque l’événement suivant dépasserait la taille configurée,
 le fichier actif devient une archive entière. La rétention réduite s’applique
