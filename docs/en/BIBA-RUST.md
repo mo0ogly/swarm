@@ -735,7 +735,10 @@ refusal and capacity recovery in a fixture. The vault provides distinct
 codes for capacity, sequence exhaustion, entropy failure and an unavailable
 key. `Debug` prints only the code and `Display` retains a generic message.
 Rust callers can inspect the typed entropy cause. The in-process vault
-does not publish log events directly.
+does not publish log events directly. If sealing and withdrawal of its key
+both fail, `document-cipher-seal-cleanup` identifies the combined failure.
+The caller can inspect the sealing and withdrawal causes separately.
+Withdrawal remains unconfirmed.
 
 ## Bounded guard sequences — T4.04
 
