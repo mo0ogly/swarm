@@ -153,8 +153,10 @@ fn call_guest<T>(
 /// profile or execution with a stable diagnostic. Match the returned host
 /// attribution and digest before reporting the boolean verdict. The argument
 /// values come from the trusted control configuration, and are not an
-/// authentication mechanism. No candidate bytes or labels enter stdout.
-pub(super) fn run(profile: Profile) -> Result<bool, Failure> {
+/// authentication mechanism. No candidate bytes or labels enter stdout or
+/// diagnostics. The explicit signed diagnostic command reports the signature
+/// decision before handing the same accepted bytes to Wasmtime.
+pub(super) fn run(profile: Profile, diagnostics: bool) -> Result<bool, Failure> {
     let mut args = std::env::args_os().skip(2);
     let path = args.next().ok_or(Failure::Arguments)?;
     let parse_text = |arg: std::ffi::OsString| arg.into_string().map_err(|_| Failure::Arguments);
@@ -217,7 +219,16 @@ pub(super) fn run(profile: Profile) -> Result<bool, Failure> {
     };
     let module = load(Path::new(&path))?;
     if let Some((key, signature)) = signature_params {
-        signature::verify(&module, &key, &signature)?;
+        let verified = signature::verify(&module, &key, &signature);
+        if diagnostics {
+            match &verified {
+                Ok(()) => super::signed_diagnostic("info", "signature", "verified", None),
+                Err(failure) => {
+                    super::signed_diagnostic("warn", "signature", "refused", Some(failure.code()))
+                }
+            }
+        }
+        verified?;
     }
     let result = if let Some(value) = scalar {
         invoke(&module, attribution.clone(), value, &policy)?

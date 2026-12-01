@@ -88,13 +88,31 @@ async function engineReady(address,root,child){
  browser=await puppeteer.launch({headless:true,executablePath:process.env.CHROME_BIN||'/opt/google/chrome/chrome',args:['--no-sandbox']});
  const page=await browser.newPage();page.setDefaultTimeout(0);page.setDefaultNavigationTimeout(0);
  const expectedRefusals=new Map();
+ const responseDiagnostics=[];
  page.on('pageerror',e=>errors.push('pageerror: '+e.message));
  page.on('console',m=>{
   if(m.type()!=='error')return;
   const expected=expectedRefusals.get(m.location().url);
   if(expected!==undefined&&m.text().startsWith('Failed to load resource:')&&m.text().includes('status of '+expected))return;
   errors.push('console: '+m.text()+' ('+m.location().url+')')
- });page.on('response',r=>{if(r.status()>=400)errors.push('http: '+r.status()+' '+r.request().method()+' '+r.url()+(r.headers()['x-authority-failure']?' ['+r.headers()['x-authority-failure']+']':''))});
+ });
+ page.on('response',r=>{
+  if(r.status()<400)return;
+  const header=r.headers()['x-authority-failure'];
+  errors.push('http: '+r.status()+' '+r.request().method()+' '+r.url()+(header?' ['+header+']':''));
+  if(r.status()!==503||new URL(r.url()).pathname!=='/api/v1/works')return;
+  // Preserve only public codes from this failure boundary, never response bytes.
+  const known=new Set(['web-workers-saturated','web-workers-stopping','web-server-stopping',
+   'authority-audit-unavailable','authority-entropy','authority-state','busy']);
+  responseDiagnostics.push(r.text().then(raw=>{
+   let code=raw.trim();
+   if(code.startsWith('{')){
+    try {const body=JSON.parse(code);code=body.failure?.code??body.error;}
+    catch {code=null;}
+   }
+   errors.push('works-503-code: '+(known.has(code)?code:'unrecognized'));
+  },()=>{errors.push('works-503-code: response-unavailable')}));
+ });
  await page.setViewport({width:1440,height:960});
 
  const digest = b => require('node:crypto').createHash('sha256').update(b).digest('hex');
@@ -396,6 +414,8 @@ async function engineReady(address,root,child){
  await page.keyboard.press('Escape');
  await page.waitForFunction(()=>!document.querySelector('[data-authority-log-dialog]'));
  check('Escape returns to Admin shortcut',await page.evaluate(()=>document.activeElement.hasAttribute('data-authority-log-jump')));
+ await Promise.all(responseDiagnostics);
+ check('work list has no admission failure',!errors.some(error=>error.startsWith('works-503-code:')));
  // Finish the observed UI session before intentionally shutting down its relay.
  await page.close();
  const oldDaemon=children.at(-1), exited=once(oldDaemon,'exit');

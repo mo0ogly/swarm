@@ -188,6 +188,10 @@ Si la compilation du moteur échoue avant la recette, l’artefact CI
 `native-compiler-failure` conserve les sorties du collecteur et les
 diagnostics Cargo disponibles.
 
+La recette navigateur conserve le code public reconnu d’un éventuel HTTP
+503 sur la liste des travaux, sans retenir le corps de la réponse. Ce
+diagnostic ne transforme pas le refus en test réussi.
+
 [Règle de codage des journaux](../../.claude/rules/structured-logging.md).
 
 Le nom d’affichage et le droit d’administration observé sont enregistrés avec le compte authentifié.
