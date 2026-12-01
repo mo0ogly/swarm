@@ -146,6 +146,13 @@ avec le code moteur `authorization_required`. Le journal ne contient ni le
 jeton, ni l’identifiant de transaction, ni le rapport d’audit. Le reçu
 `audit-access` reste la preuve métier de la consultation enregistrée.
 
+Filtrez sur `trust-public-verify-checkpoint` pour retrouver une vérification
+stricte de checkpoint relayée. La réussite apparaît en Info (HTTP 200). En
+l’absence du checkpoint requis, le moteur renvoie HTTP 409 et Authority
+conserve le code stable `trust-proof-integrity` en Warn. Le motif détaillé
+reste dans la réponse existante. Le journal conserve l’identifiant de
+requête, hors contenu de preuve, ancre, clé et signature.
+
 Le journal actif reste dans le répertoire déclaré du démon, sous
 `authority.log`. Lorsque l’événement suivant dépasserait la taille configurée,
 le fichier actif devient une archive entière. La rétention réduite s’applique

@@ -105,6 +105,13 @@ the engine code `authorization_required`. Tokens, transaction identifiers
 and audit reports stay out of the application log. The `audit-access` receipt
 remains the business evidence of a recorded consultation.
 
+Filter for `trust-public-verify-checkpoint` to find strict checkpoint
+verification relayed by Authority. Successful verification appears at Info
+(HTTP 200). If the required checkpoint is missing, the engine returns
+HTTP 409 and Authority records the stable code `trust-proof-integrity` at
+Warn. The existing response still carries the detailed reason. The log
+includes the relay request ID and excludes the proof, anchor, key and signature.
+
 The active `authority.log` lives in the daemon's declared directory. The
 whole active file is archived before the next event would exceed the saved
 size. A retention reduction takes effect on the next rotation. The shipped

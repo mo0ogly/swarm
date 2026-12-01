@@ -61,14 +61,17 @@ async function engineReady(address,root,child){
  const adminToken='t301-fixture-admin-private-token';
  const requesterToken='t301-fixture-requester-private-token';
  const approverToken='t301-fixture-approver-private-token';
+ const secondAdminToken='t302-fixture-second-admin-private-token';
  const trust=(op,value,token)=>run(engineBin,['--root',root,'--json','trust',op,'--input','-'],
   JSON.stringify({schema_version:1,...value}),token);
  trust('config-apply',{event_id:'t301-config',expected_revision:0,reason:'Isolated Trust audit fixture',
   policy:{mandate_ttl_seconds:3600,unknown_reconcile_seconds:0,evidence_retention_days:7,require_separation:true},
+  evidence_signing:{enabled:true,key_ttl_seconds:3600},
   identities:[
    {subject:'admin',token:adminToken,integrity:3,roles:['admin']},
    {subject:'requester',token:requesterToken,integrity:1,roles:['requester']},
    {subject:'approver',token:approverToken,integrity:2,roles:['approver']},
+   {subject:'second-admin',token:secondAdminToken,integrity:3,roles:['admin']},
   ]});
  const mandate={mandate_id:'t301-private-mandate',resource:'invoice/t301-private-resource',currency:'EUR',beneficiary:'supplier'};
  check('Trust audit fixture admits mandate',trust('mandate-create',{...mandate,event_id:'t301-mandate',
@@ -227,21 +230,75 @@ async function engineReady(address,root,child){
  check('Trust audit diagnostics omit tokens, request values and report',[
   adminToken,requesterToken,approverToken,auditAction.id,mandate.resource,auditRead.allowed.body.report_base64,
  ].every(value=>typeof value==='string'&&value.length>0&&log.body.lines.every(line=>!line.includes(value))));
- await Promise.all([
-  page.waitForResponse(response=>response.url().includes('/api/v1/authority/log?')&&
-   new URL(response.url()).searchParams.get('q')==='trust-audit-transaction'),
-  page.$eval(query,input=>{input.value='trust-audit-transaction';input.form.requestSubmit()}),
- ]);
- const trustUi=await page.waitForFunction(()=>{
-  const root=document.querySelector('[data-authority-log-results]');
-  if(root.getAttribute('aria-busy')!=='false')return false;
-  return [...root.querySelectorAll('tbody tr')].filter(row=>
-   row.cells[6]?.textContent==='trust-audit-transaction').map(row=>[1,3,4,5].map(i=>row.cells[i].textContent));
- });
- const trustCells=await trustUi.jsonValue();
+ /** Submit the actual Admin filter and return rendered cells for one operation
+  * once its HTTP response has been processed. Empty results fail at the caller. */
+ async function renderedOutcomeRows(operation){
+  await Promise.all([
+   page.waitForResponse(response=>response.url().includes('/api/v1/authority/log?')&&
+    new URL(response.url()).searchParams.get('q')===operation),
+   page.$eval(query,(input,label)=>{input.value=label;input.form.requestSubmit()},operation),
+  ]);
+  const rows=await page.waitForFunction(label=>{
+   const root=document.querySelector('[data-authority-log-results]');
+   if(root.getAttribute('aria-busy')!=='false')return false;
+   return [...root.querySelectorAll('tbody tr')].filter(row=>
+    row.cells[6]?.textContent===label).map(row=>[1,3,4,5].map(i=>row.cells[i].textContent));
+  },{},operation);
+  return rows.jsonValue();
+ }
+ const trustCells=await renderedOutcomeRows('trust-audit-transaction');
  check('Trust audit Info and Warn are visible in Admin',trustCells.some(([level,phase,,status])=>
   level==='info'&&phase==='engine-reply'&&status==='200')&&trustCells.some(([level,phase,code,status])=>
   level==='warn'&&phase==='engine-reply'&&status==='403'&&code==='authorization_required'));
+ const checkpointUrl='/api/v1/trust-actions?action=public-verify-checkpoint';
+ expectedRefusals.set(origin+checkpointUrl,409);
+ const checkpointChecks=await page.evaluate(async({adminToken,secondAdminToken,checkpointUrl})=>{
+  const csrf=(await (await fetch('/api/v1/native-session')).json()).csrf_token;
+  const send=async(url,body,token)=>{
+   const headers={'Content-Type':'application/json','X-Swarm-CSRF':csrf};
+   if(token)headers.Authorization='Bearer '+token;
+   const response=await fetch(url,{method:'POST',headers,body:JSON.stringify(body)});
+   return {status:response.status,body:await response.json()};
+  };
+  const trustUrl='/api/v1/trust-actions?action=';
+  const prepare=await send(trustUrl+'evidence-key-prepare',{schema_version:1,event_id:'t302-prepare',
+   expected_registry_revision:0,reason:'Prepare an isolated fixture key'},adminToken);
+  if(prepare.status!==200)throw Error('Fixture key preparation returned '+prepare.status);
+  const keyId=prepare.body.key_id;
+  const activate=await send(trustUrl+'evidence-key-activate',{schema_version:1,event_id:'t302-activate',
+   expected_registry_revision:1,key_id:keyId,reason:'Second fixture administrator activates key'},secondAdminToken);
+  if(activate.status!==200)throw Error('Fixture key activation returned '+activate.status);
+  const trustedKey=activate.body.registry.keys[keyId];
+  const read=await send(trustUrl+'public-anchor',{},adminToken);
+  if(read.status!==200)throw Error('Fixture anchor returned '+read.status);
+  const decode=raw=>{
+   const bytes=Uint8Array.from(atob(raw.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+   return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+  };
+  const proof={export:decode(read.body.export_base64),anchor:decode(read.body.anchor_base64),trusted_key:trustedKey};
+  // Same-chain proof in a fixture. Operational custody and acquisition are separate.
+  const missing=await send(checkpointUrl,proof);
+  const verified=await send(checkpointUrl,{...proof,trusted_checkpoint:{anchor:proof.anchor,trusted_key:trustedKey}});
+  return {missing,verified,anchorBytes:read.body.anchor_base64,exportBytes:read.body.export_base64,
+   signature:proof.anchor.signature,keyId};
+ },{adminToken,secondAdminToken,checkpointUrl});
+ check('Strict checkpoint returns verified or explicit refusal',checkpointChecks.verified.status===200&&
+  checkpointChecks.verified.body.checkpoint_verified===true&&checkpointChecks.missing.status===409&&
+  checkpointChecks.missing.body.failure?.reason==='trust-public-checkpoint-required');
+ const checkpointLog=await getLog('?position=all&q=trust-public-verify-checkpoint');
+ const checkpointRows=checkpointLog.body.lines.map(line=>JSON.parse(line)).filter(row=>
+  row.operation==='trust-public-verify-checkpoint'&&row.phase==='engine-reply');
+ check('Strict checkpoint diagnostics retain correlation and safe code',checkpointLog.status===200&&checkpointRows.length===2&&
+  checkpointRows.some(row=>row.level==='info'&&row.status===200)&&
+  checkpointRows.some(row=>row.level==='warn'&&row.status===409&&row.code==='trust-proof-integrity')&&
+  checkpointRows.every(row=>Boolean(row.request_id))&&new Set(checkpointRows.map(row=>row.request_id)).size===2);
+ check('Strict checkpoint diagnostics omit proof material',[
+  checkpointChecks.anchorBytes,checkpointChecks.exportBytes,checkpointChecks.signature,checkpointChecks.keyId,
+ ].every(value=>typeof value==='string'&&value.length>0&&checkpointLog.body.lines.every(line=>!line.includes(value))));
+ const checkpointCells=await renderedOutcomeRows('trust-public-verify-checkpoint');
+ check('Strict checkpoint Info and Warn are visible in Admin',checkpointCells.some(([level,phase,,status])=>
+  level==='info'&&phase==='engine-reply'&&status==='200')&&checkpointCells.some(([level,phase,code,status])=>
+  level==='warn'&&phase==='engine-reply'&&status==='409'&&code==='trust-proof-integrity'));
  await page.$eval(query,input=>{input.value=''});
  const logged = await page.evaluate(async () => {
   const response=await fetch('/api/v1/authority/log?level=warn&q=identity');

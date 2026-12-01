@@ -547,7 +547,7 @@ async fn administration(front: Arc<Front>, req: Request<Incoming>) -> Result<Res
 }
 
 /// Map a request to a fixed public operation label. Recognize the exact Trust
-/// audit selector accepted by the engine without retaining the query or body.
+/// selectors accepted by the engine without retaining the query or body.
 fn diagnostic_operation(method: &Method, uri: &http::Uri) -> Option<&'static str> {
     let path = uri.path();
     Some(match path {
@@ -555,6 +555,11 @@ fn diagnostic_operation(method: &Method, uri: &http::Uri) -> Option<&'static str
             if method == Method::POST && uri.query() == Some("action=audit-transaction") =>
         {
             "trust-audit-transaction"
+        }
+        "/api/v1/trust-actions"
+            if method == Method::POST && uri.query() == Some("action=public-verify-checkpoint") =>
+        {
+            "trust-public-verify-checkpoint"
         }
         "/api/v1/trust-actions" => "trust",
         "/api/v1/preparations/release-review" => "preparation-review",
