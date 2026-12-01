@@ -54,6 +54,10 @@ flowchart LR
 
 Dans la source moteur, l’ordre des écritures sur le tour règle la concurrence entre l’arrêt et la finalisation. Si l’arrêt a enregistré `stopping` en premier, la finalisation enregistre `interrupted` et écarte la réponse. Si la finalisation a déjà enregistré un état terminal, l’arrêt sert cet état sous le contrôle de lecture applicable. [Finalisation](../../rust/crates/swarm-engine/src/root_store/preparation_call.rs#L1192-L1225) · [Arrêt](../../rust/crates/swarm-engine/src/root_store/preparation_call.rs#L1336-L1412).
 
+Lorsqu’un worker termine sans réponse, le dialogue conserve le diagnostic
+d’échec. Un diagnostic vide reçoit le code stable `preparation-call-failed`.
+Un rejeu conserve l’issue terminale et son diagnostic d’origine.
+
 Sur dev.380, les fixtures avec fournisseur inerte ont vérifié le nominal, l’arrêt avec sortie retenue, le refus de saturation avec reprise explicite et la persistance après déconnexion. La qualification ciblée a aussi observé un arrêt qui conserve un candidat déjà enregistré, puis un arrêt qui interrompt un tour après drainage des octets du fournisseur mais avant publication. Le drainage ne situe pas la fin du parsing ni le dernier contrôle avant le commit. Le périmètre général D11 dépend de preuves propres à chaque frontière. [Preuves D11 sur dev.380](#repères-des-preuves-dev-380).
 
 ## Rejouer la qualification ciblée

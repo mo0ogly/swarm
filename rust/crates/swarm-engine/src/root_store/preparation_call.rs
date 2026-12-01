@@ -1189,6 +1189,8 @@ impl RootStore {
     /// estimated regardless of local output, usage or failure; no cost invented.
     /// Answer validation rejects unknown fields, nonstring/empty message, document
     /// policy overflow and invalid plan. Documents are never adopted here.
+    /// With no answer, an omitted or blank diagnostic receives a stable
+    /// failure code. Existing terminal outcomes are returned unchanged.
     pub fn preparation_worker_finish<W: crate::WorkEnvironment>(
         &self,
         id: &str,
@@ -1305,6 +1307,8 @@ impl RootStore {
                 if !stopping || t.error.is_empty() {
                     t.error = if stopping {
                         "preparation-call-interrupted"
+                    } else if crate::text::trim_space(failure).is_empty() {
+                        "preparation-call-failed"
                     } else {
                         failure
                     }
