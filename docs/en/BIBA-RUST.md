@@ -866,3 +866,19 @@ receiver and intent before any repeat. The adapter owns authority fencing,
 input bounds, transport peer identity and durable deduplication. The
 engine fixture covers the gates and observed outcomes. Wiring a specific MCP
 server and enforcing its receiver contract remain open.
+
+
+## Git promotion role handoff — Q03
+
+The Rust fixture decodes a Git proposal with the production PAEA decoder.
+It requires attributed sources and binds the positive review to the
+collector, the SHA-256 of the received bytes, the canonical action and the
+review evidence. The collector, reviewer and executor must be distinct.
+The approving principal must differ from the collector and executor.
+
+At last use the gate compares the current review, approval expiry and
+canonical action recomputed under the current context. A refusal sends
+nothing to the receiver. Trusted role and review attribution, authority
+fencing, the actual Git transaction and real effect reconciliation remain
+responsibilities of the protected host and receiver. The fixture support
+is built only with tests or the explicit test-fixtures feature.
