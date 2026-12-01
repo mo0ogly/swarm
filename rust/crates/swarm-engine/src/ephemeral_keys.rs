@@ -13,8 +13,8 @@ pub struct KeyHandle {
     sequence: u64,
 }
 
-/// Failures from generation, lookup or withdrawal. Errors contain no key bytes.
-#[derive(Debug)]
+/// Failures from generation, lookup or withdrawal. Formatting never exposes
+/// keys, handles or details from the entropy source.
 pub enum KeyError {
     /// The caller-selected live key limit was reached.
     Capacity,
@@ -24,6 +24,25 @@ pub enum KeyError {
     Entropy(getrandom::Error),
     /// The handle is foreign or no longer identifies a live key.
     Unavailable,
+}
+
+impl KeyError {
+    /// Return the stable code identifying the failure without exposing the
+    /// handle, key bytes or underlying OS diagnostic.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Capacity => "ephemeral-key-capacity",
+            Self::SequenceExhausted => "ephemeral-key-sequence-exhausted",
+            Self::Entropy(_) => "ephemeral-key-entropy",
+            Self::Unavailable => "ephemeral-key-unavailable",
+        }
+    }
+}
+
+impl fmt::Debug for KeyError {
+    fn fmt(&self, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output.write_str(self.code())
+    }
 }
 
 impl fmt::Display for KeyError {
@@ -171,6 +190,28 @@ mod tests {
             other.with_key(&own, |bytes| bytes.len()).unwrap(),
             KEY_BYTES
         );
+    }
+
+    #[test]
+    fn diagnostics_hide_entropy_detail_and_keep_the_typed_cause() {
+        use std::error::Error;
+
+        let error = KeyError::Entropy(getrandom::Error::UNSUPPORTED);
+        assert_eq!(error.code(), "ephemeral-key-entropy");
+        assert_eq!(format!("{error:#?}"), "ephemeral-key-entropy");
+        assert_eq!(error.to_string(), "ephemeral key generation failed");
+        assert_eq!(
+            error
+                .source()
+                .and_then(|cause| cause.downcast_ref::<getrandom::Error>()),
+            Some(&getrandom::Error::UNSUPPORTED)
+        );
+        assert_eq!(KeyError::Capacity.code(), "ephemeral-key-capacity");
+        assert_eq!(
+            KeyError::SequenceExhausted.code(),
+            "ephemeral-key-sequence-exhausted"
+        );
+        assert_eq!(KeyError::Unavailable.code(), "ephemeral-key-unavailable");
     }
 
     #[test]

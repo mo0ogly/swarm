@@ -731,7 +731,11 @@ caller owns identifiers, the current generation, authorization and any
 copies it makes. This local component persists neither keys nor documents.
 The RAG flow, previously served copies, external indexes and physical erasure
 remain outside verification. The `biba-t401-document-cipher` recipe covers
-refusal and capacity recovery in a fixture.
+refusal and capacity recovery in a fixture. The vault provides distinct
+codes for capacity, sequence exhaustion, entropy failure and an unavailable
+key. `Debug` prints only the code and `Display` retains a generic message.
+Rust callers can inspect the typed entropy cause. The in-process vault
+does not publish log events directly.
 
 ## Bounded guard sequences — T4.04
 
@@ -741,8 +745,11 @@ verdict table is separate from the actual guards. This includes denials for
 reading below subject integrity or outside the domain, writing to a lower
 classification or under a stale policy revision, and invoking at a higher
 integrity. The original domain output classification remains stable at each
-step. The `biba-t404-bounded-sequences` recipe runs this case. The bound and
-labels belong to the fixture. The coverage excludes agent processes,
+step. The `biba-t404-bounded-sequences` recipe also checks recovery after a
+revision change. The old domain still returns `blp-policy-changed` when
+the labels are unchanged. A freshly prepared domain allows output at the
+permitted classification and still rejects output to a lower one.
+The bound and labels belong to the fixture. The coverage excludes agent processes,
 external effects and arbitrary sequence lengths.
 
 ## Passage selection before ranking — T3.08
@@ -811,6 +818,10 @@ decision as passage ranking. A denial precedes any key access. An invalid
 tag or withdrawn key then prevents plaintext delivery. Exclusive access
 to the cipher serializes withdrawal with opening within the instance.
 This does not qualify persistent keys, replicas or delivered copies.
+The `biba-t402-guarded-document` recipe compares diagnostics after key
+withdrawal. A still-admissible request receives the unavailable-key error.
+A different version, expired document or stale policy retains the matching
+denial without exposing key state.
 
 ## Revocation in the dynamic fixture variant — T4.05
 
@@ -818,8 +829,10 @@ The T1.04 research variant now revalidates the policy and revision before a
 read or commitment to its in-memory sink. These operations hold the
 influence and sink lock across the check. A withdrawn clearance also
 denies fresh admission. A clearance restored at a different revision
-requires readmission. Observed refusals preserve both labels and prior
-effects. This fixture implements the research variant's invariants.
+requires readmission. The recovery test holds a value read under the old
+revision. The old session refuses its emission after both withdrawal and
+restoration and preserves prior labels and effects. A newly admitted session
+emits a value read under current authority. This fixture implements the research variant's invariants.
 Adoption in the actual monitor remains a separate decision.
 
 ## Isolated output budget ledger — P01

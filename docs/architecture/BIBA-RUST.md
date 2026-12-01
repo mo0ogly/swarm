@@ -770,7 +770,11 @@ génération courante, des habilitations et de ses copies. Ce composant local
 ne persiste ni les clés ni les documents. Le parcours RAG, les copies déjà
 servies, les index externes et l’effacement physique global restent hors de
 la vérification. La recette `biba-t401-document-cipher` vérifie les refus et
-la reprise de la capacité en fixture.
+la reprise de la capacité en fixture. Le coffre expose des codes distincts
+pour la capacité, l’épuisement de la séquence, l’échec d’entropie et une clé
+indisponible. `Debug` affiche uniquement le code et `Display` garde un
+message générique. L’appelant Rust peut examiner la cause d’entropie typée.
+Ce coffre interne ne publie pas de journal lui-même.
 
 ## Séquences bornées des gardes — T4.04
 
@@ -780,7 +784,11 @@ est séparée des gardes réelles. Elle inclut les refus de lecture sous
 l’intégrité du sujet et hors domaine, d’écriture vers une classification
 inférieure ou sous une révision périmée, et d’invocation vers une intégrité
 supérieure. La classification de sortie du domaine initial demeure stable
-à chaque étape. La recette `biba-t404-bounded-sequences` exécute ce cas.
+à chaque étape. La recette `biba-t404-bounded-sequences` ajoute un contrôle
+de reprise après changement de révision. L’ancien domaine garde le refus
+`blp-policy-changed` même si ses étiquettes sont inchangées. Un domaine
+reconstruit permet la sortie à la classification autorisée et refuse toujours
+la sortie vers une classification inférieure.
 La borne et les labels sont propres à la fixture. La couverture ne porte
 ni sur un processus agent, ni sur des effets externes, ni sur des longueurs
 de séquence arbitraires.
@@ -855,7 +863,10 @@ des passages. Un refus intervient avant la lecture de la clé. Un tag invalide
 ou le retrait de la clé refuse ensuite toute restitution. L’emprunt exclusif
 de l’instance protège l’ordre entre ouverture et retrait dans ce composant.
 La qualification ne couvre pas une clé persistante, une réplique ou une
-copie déjà restituée.
+copie déjà restituée. La recette `biba-t402-guarded-document` compare les
+diagnostics après retrait d’une clé. Une demande encore admissible reçoit
+l’erreur de clé indisponible. Une autre version, un document expiré ou une
+politique périmée conserve le refus correspondant sans exposer l’état de la clé.
 
 ## Révocation dans la variante dynamique de fixture — T4.05
 
@@ -864,7 +875,10 @@ politique avant une lecture ou un engagement au puits mémoire. Les mêmes
 opérations détiennent le verrou des influences et du puits pendant cette
 vérification. Une habilitation retirée refuse aussi la nouvelle admission.
 Une habilitation restaurée à une autre révision impose une réadmission.
-Les refus observés préservent les deux étiquettes et les effets déjà acquis.
+Le test de reprise conserve en attente une valeur lue sous l’ancienne
+révision. Son émission est refusée après le retrait et après la restauration
+de l’habilitation. Les refus préservent les étiquettes et les effets acquis.
+Une nouvelle session émet une valeur relue sous l’habilitation courante.
 Ce code de fixture conserve les invariants de la variante de recherche.
 L’adoption dans le moniteur réel reste une décision distincte.
 
