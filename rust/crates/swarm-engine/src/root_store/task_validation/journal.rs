@@ -46,8 +46,11 @@ pub(super) struct JournalObservation{
     pub primary:Option<E>,
     pub local_stop_transport_complete:bool,
 }
-/// Freeze actual observations and preserve gate/transport/stop causes. The live
-/// local-stop flag is never serialized or inferred from retained/replayed JSON.
+/// Freeze actual observations and preserve gate/transport/stop causes. A private
+/// gate refusal means the requested command never ran, so the helper's exit is
+/// never classified as an environment failure of that command. The raw exit is
+/// retained separately. The live local-stop flag is never serialized or inferred
+/// from retained/replayed JSON.
 pub(super) fn observe(job:&Job,mut observation:Observation)->JournalObservation{
     let local_stop_transport_complete=matches!(observation.interruption.as_ref(),Some(E::Refused("task-validation-execution-interrupted")))
         && observation.result.as_ref().is_ok_and(|run|!run.timed_out&&!run.output_drain_timed_out)
@@ -69,6 +72,8 @@ pub(super) fn observe(job:&Job,mut observation:Observation)->JournalObservation{
             if observation.gate.is_some() {
                 run.result.executed = false;
                 run.result.passed = false;
+                run.result.environment_failure = false;
+                run.result.summary = "contrôle refusé avant exécution".into();
             }
             failed |= !run.result.passed;
             settings_revision = Some(run.settings_revision);
@@ -450,6 +455,43 @@ mod interruption_cause_tests {
                     let codes=[primary.code(),cleanup.code()];assert!(codes.contains(&"task-validation-private-gate-refused"));assert!(codes.contains(&"task-validation-execution-interrupted"));
                 },_=>panic!("gate and local stop must both remain typed")}
             }else{assert_eq!(error.code(),"task-validation-private-gate-refused");}
+        }
+    }
+
+    /// The same observed exit can belong to the requested command or to its
+    /// helper. A typed gate frame resolves that distinction before publication.
+    #[test]
+    fn control_helper_refusal_is_not_a_command_environment_failure() {
+        use std::os::unix::process::ExitStatusExt;
+
+        for gate_refused in [false, true] {
+            let (job, mut input) = input(gate_refused, false);
+            let run = &mut input.result.as_mut().unwrap().result;
+            run.passed = false;
+            run.exit_code = 2;
+            run.environment_failure = true;
+            run.summary = "environnement du contrôle indisponible (code 2)".into();
+            input.reaped_status = Some(std::process::ExitStatus::from_raw(2 << 8));
+
+            let observed = observe(&job, input);
+            let result = observed.receipt.result.as_ref().unwrap();
+            assert!(observed.receipt.failed);
+            assert!(observed.receipt.waited);
+            assert_eq!(observed.receipt.exit_code, Some(2));
+            assert_eq!(observed.receipt.gate.is_some(), gate_refused);
+            assert!(!result.passed);
+            assert_eq!(result.executed, !gate_refused);
+            assert_eq!(result.environment_failure, !gate_refused);
+            if gate_refused {
+                assert_eq!(result.summary, "contrôle refusé avant exécution");
+                assert_eq!(
+                    observed.primary.unwrap().code(),
+                    "task-validation-private-gate-refused"
+                );
+            } else {
+                assert_eq!(result.summary, "environnement du contrôle indisponible (code 2)");
+                assert!(observed.primary.is_none());
+            }
         }
     }
 }
