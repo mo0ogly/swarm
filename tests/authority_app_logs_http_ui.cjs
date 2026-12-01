@@ -60,6 +60,7 @@ async function engineReady(address,root,child){
  fs.writeFileSync(input,JSON.stringify(change));change.preview_token=cli(['engine-settings','preview','--input',input,'--json']).preview_token;fs.writeFileSync(input,JSON.stringify(change));cli(['engine-settings','apply','--input',input,'--json']);
  const adminToken='t301-fixture-admin-private-token';
  const requesterToken='t301-fixture-requester-private-token';
+ const approverToken='t301-fixture-approver-private-token';
  const trust=(op,value,token)=>run(engineBin,['--root',root,'--json','trust',op,'--input','-'],
   JSON.stringify({schema_version:1,...value}),token);
  trust('config-apply',{event_id:'t301-config',expected_revision:0,reason:'Isolated Trust audit fixture',
@@ -67,6 +68,7 @@ async function engineReady(address,root,child){
   identities:[
    {subject:'admin',token:adminToken,integrity:3,roles:['admin']},
    {subject:'requester',token:requesterToken,integrity:1,roles:['requester']},
+   {subject:'approver',token:approverToken,integrity:2,roles:['approver']},
   ]});
  const mandate={mandate_id:'t301-private-mandate',resource:'invoice/t301-private-resource',currency:'EUR',beneficiary:'supplier'};
  check('Trust audit fixture admits mandate',trust('mandate-create',{...mandate,event_id:'t301-mandate',
@@ -223,7 +225,7 @@ async function engineReady(address,root,child){
   done.some(row=>row.status===403&&row.level==='warn'&&row.code==='authorization_required')&&
   done.every(row=>Boolean(row.request_id))&&new Set(done.map(row=>row.request_id)).size===2);
  check('Trust audit diagnostics omit tokens, request values and report',[
-  adminToken,requesterToken,auditAction.id,mandate.resource,auditRead.allowed.body.report_base64,
+  adminToken,requesterToken,approverToken,auditAction.id,mandate.resource,auditRead.allowed.body.report_base64,
  ].every(value=>typeof value==='string'&&value.length>0&&log.body.lines.every(line=>!line.includes(value))));
  await Promise.all([
   page.waitForResponse(response=>response.url().includes('/api/v1/authority/log?')&&
