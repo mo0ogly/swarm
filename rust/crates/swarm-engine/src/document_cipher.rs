@@ -58,7 +58,6 @@ pub struct SealedMemory {
 }
 
 /// Failures exposed to the trusted caller without document or key bytes.
-#[derive(Debug)]
 pub enum DocumentCipherError {
     /// The buffer and authentication tag could not be allocated.
     Allocation(TryReserveError),
@@ -74,6 +73,30 @@ pub enum DocumentCipherError {
     AccessDenied,
     /// Authentication failed and cleanup of the newly issued key also failed.
     SealCleanup(KeyError),
+}
+
+impl DocumentCipherError {
+    /// Return a stable stage code for trusted callers' diagnostics. The code
+    /// contains no object identity or key data and does not authorize retries.
+    /// Callers may inspect the retained typed cause inside their trust boundary.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Allocation(_) => "document-cipher-allocation",
+            Self::Key(_) => "document-cipher-key",
+            Self::Authentication => "document-cipher-authentication",
+            Self::Policy(_) => "document-cipher-policy",
+            Self::Memory(_) => "document-cipher-memory-provenance",
+            Self::AccessDenied => "document-cipher-access-denied",
+            Self::SealCleanup(_) => "document-cipher-seal-cleanup",
+        }
+    }
+}
+
+impl fmt::Debug for DocumentCipherError {
+    /// Keep diagnostic formatting content-free without discarding the cause.
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(self.code())
+    }
 }
 
 impl fmt::Display for DocumentCipherError {

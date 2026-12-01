@@ -30,7 +30,9 @@
         "derivation_sealed_memory_refuses_stale_source_and_isolates_key_withdrawal ... ok",
         "derivation_sealed_ranking_admits_only_current_readable_content ... ok",
         "derivation_ranking_refuses_duplicate_memory_before_scoring ... ok",
-        "6 passed; 0 failed"
+        "derivation_diagnostics_omit_sql_detail_but_keep_the_cause ... ok",
+        "derivation_cipher_diagnostics_keep_the_typed_provenance_cause ... ok",
+        "8 passed; 0 failed"
       ],
       "required_stderr": []
     }

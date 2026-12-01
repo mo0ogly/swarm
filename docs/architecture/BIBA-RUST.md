@@ -818,6 +818,14 @@ préserve les autres clés. L’appelant fournit la politique et les sources
 courantes. Le stockage de Work, le coffre persistant, les répliques et les
 copies de clair déjà retournées restent hors de ce périmètre.
 
+Pour ses diagnostics, l’appelant Rust utilise le code stable de
+`DocumentCipherError`. `document-cipher-memory-provenance` signale un refus
+de provenance avant l’accès à la clé. `document-cipher-key` signale un
+échec au niveau du coffre. Le rendu `Debug` affiche le code seul, sans
+identifiant, chemin, détail SQL ou contenu de clé. Le rendu `Display`
+conserve le message par étape et la cause typée reste accessible dans le
+processus. Le composant ne publie pas directement vers Admin ou le terminal.
+
 ## Classement des mémoires chiffrées — Q01
 
 Le classement local filtre les candidats selon l’autorité courante de lecture
