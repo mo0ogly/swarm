@@ -849,7 +849,10 @@ des passages. Un refus intervient avant la lecture de la clé. Un tag invalide
 ou le retrait de la clé refuse ensuite toute restitution. L’emprunt exclusif
 de l’instance protège l’ordre entre ouverture et retrait dans ce composant.
 La qualification ne couvre pas une clé persistante, une réplique ou une
-copie déjà restituée.
+copie déjà restituée. La recette `biba-t402-guarded-document` compare les
+diagnostics après retrait d’une clé. Une demande encore admissible reçoit
+l’erreur de clé indisponible. Une autre version, un document expiré ou une
+politique périmée conserve le refus correspondant sans exposer l’état de la clé.
 
 ## Révocation dans la variante dynamique de fixture — T4.05
 

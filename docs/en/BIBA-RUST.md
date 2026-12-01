@@ -805,6 +805,10 @@ decision as passage ranking. A denial precedes any key access. An invalid
 tag or withdrawn key then prevents plaintext delivery. Exclusive access
 to the cipher serializes withdrawal with opening within the instance.
 This does not qualify persistent keys, replicas or delivered copies.
+The `biba-t402-guarded-document` recipe compares diagnostics after key
+withdrawal. A still-admissible request receives the unavailable-key error.
+A different version, expired document or stale policy retains the matching
+denial without exposing key state.
 
 ## Revocation in the dynamic fixture variant — T4.05
 
