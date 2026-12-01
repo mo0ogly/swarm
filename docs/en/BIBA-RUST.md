@@ -763,6 +763,12 @@ the decision time and result limit. Source attribution must come from a
 trusted producer. An external index transaction and revalidation at context
 delivery remain to be qualified.
 
+For memory ranking, the Rust diagnostic uses the originating code, such as
+`blp-policy-changed` for stale policy or `project-memory-refused` for a
+refused source. `Display` and `Debug` emit only this code. The typed cause
+remains available to the caller. This internal component does not write
+directly to the Admin console.
+
 ## Ranking versioned project memories — T3.05
 
 For memory-backed ranking, the Rust engine applies the passage read policy,

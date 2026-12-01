@@ -806,6 +806,12 @@ Les sources doivent être attribuées par un producteur de confiance. La
 transaction d’un index externe et la revalidation avant remise au contexte
 restent à qualifier.
 
+Pour le classement des mémoires, le diagnostic Rust reprend le code du
+producteur, par exemple `blp-policy-changed` pour une politique périmée ou
+`project-memory-refused` pour une source refusée. `Display` et `Debug`
+affichent uniquement ce code. La cause typée reste accessible à l’appelant.
+Ce composant interne ne publie pas directement dans la console Admin.
+
 ## Classement des mémoires versionnées — T3.05
 
 Le moteur Rust applique la politique de lecture des passages, puis résout
