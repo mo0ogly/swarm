@@ -37,6 +37,11 @@ Il sérialise les termes en JSON et confie la validation du tampon d’octets
 le mandat et la politique de confidentialité existants. Un refus préserve
 les brouillons enregistrés.
 
+Le format Rust `Debug` des termes n’affiche ni l’identifiant, ni le montant,
+ni la devise. Le JSON utilisé pour valider et remettre le brouillon contient
+toujours ces champs et doit rester dans le parcours protégé. Le pilote
+n’émet aucun message console ou journal applicatif depuis ce type.
+
 La recette `tools/verification/recipes/biba-t110-invoice-wasmtime.json`
 exige les chemins absolus de `pdftotext` et du validateur `candidate-submit-v1`
 via `T110_PDFTOTEXT` et `T110_WASM_VALIDATOR`. Le lot met en œuvre une recette
