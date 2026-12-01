@@ -774,7 +774,10 @@ la reprise de la capacité en fixture. Le coffre expose des codes distincts
 pour la capacité, l’épuisement de la séquence, l’échec d’entropie et une clé
 indisponible. `Debug` affiche uniquement le code et `Display` garde un
 message générique. L’appelant Rust peut examiner la cause d’entropie typée.
-Ce coffre interne ne publie pas de journal lui-même.
+Ce coffre interne ne publie pas de journal lui-même. Si le scellement et le
+retrait de sa clé échouent tous deux, le code `document-cipher-seal-cleanup`
+désigne l’échec combiné. L’appelant peut examiner séparément la cause du
+scellement et celle du retrait. Le retrait reste non confirmé.
 
 ## Séquences bornées des gardes — T4.04
 

@@ -22,7 +22,8 @@
       "required_stdout": [
         "document_cipher::tests::authenticates_document_generation_and_ciphertext ... ok",
         "document_cipher::tests::rejects_foreign_and_revoked_keys_and_recovers_capacity ... ok",
-        "test result: ok. 3 passed; 0 failed"
+        "document_cipher::tests::preserves_sealing_and_withdrawal_causes_independently ... ok",
+        "test result: ok. 4 passed; 0 failed"
       ],
       "required_stderr": []
     },
