@@ -139,6 +139,11 @@ it does not freely rewrite shared engine instructions or model weights.
 
 ## CLI and API
 
+The Rust `Debug` representation of the request and preview omits their fields.
+Memory bodies, context and the preview token remain available through JSON on
+the authorized path. Callers project operator diagnostics according to that
+path's access controls.
+
 `swarm memory list --json` returns versions, provenance and availability. Other
 operations read `--input request.json`: `admit-preview`, `admit`,
 `replace-preview`, `replace`, `withdraw-preview`, `withdraw`, `select-preview`,

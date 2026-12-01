@@ -854,7 +854,7 @@ fn agent_memory_references(
 /// worker context (selection), the impact list on active attempts
 /// (replace/withdraw) and the token binding them all. `revision` observes the
 /// Work at read time; the mutation rechecks it under the transaction.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ProjectMemoryPreview {
     pub preview_token: String,
     pub preview: MemoryVersion,
@@ -862,6 +862,13 @@ pub struct ProjectMemoryPreview {
     pub context: String,
     pub revision: i64,
     pub affected_attempts: Vec<MemoryUse>,
+}
+
+impl fmt::Debug for ProjectMemoryPreview {
+    /// Render a fixed diagnostic without memory content or request metadata.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ProjectMemoryPreview { .. }")
+    }
 }
 
 /// Go `projectMemoryPreview`: read-only proposed outcome at the Work's current
@@ -978,7 +985,7 @@ pub fn preview(
 /// The optional Rust derivation field is present only on content actions.
 /// The strict wire projection and schema
 /// checks belong to the dispatching caller.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct ProjectMemoryRequest {
     #[serde(rename = "schema_version")]
@@ -1022,6 +1029,13 @@ pub struct ProjectMemoryRequest {
     /// keeps prior links. An explicit empty list declares a new independent version.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub derived_from: Option<Vec<MemoryReference>>,
+}
+
+impl fmt::Debug for ProjectMemoryRequest {
+    /// Render a fixed diagnostic without memory content or request metadata.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ProjectMemoryRequest { .. }")
+    }
 }
 
 /// Go transport ceiling: the re-encoded request must stay under 1 MiB
@@ -1226,6 +1240,46 @@ mod tests {
             conditions: "conditions".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn memory_debug_omits_request_and_preview_payloads() {
+        let request = ProjectMemoryRequest {
+            body: "fixture-private-body".into(),
+            preview_token: "fixture-private-token".into(),
+            ..Default::default()
+        };
+        let preview = ProjectMemoryPreview {
+            preview_token: "fixture-private-token".into(),
+            preview: MemoryVersion {
+                body: "fixture-private-version".into(),
+                ..Default::default()
+            },
+            before: None,
+            context: "fixture-private-context".into(),
+            revision: 1,
+            affected_attempts: Vec::new(),
+        };
+        assert_eq!(format!("{request:?}"), "ProjectMemoryRequest { .. }");
+        assert_eq!(format!("{request:#?}"), "ProjectMemoryRequest { .. }");
+        assert_eq!(format!("{preview:?}"), "ProjectMemoryPreview { .. }");
+        assert_eq!(format!("{preview:#?}"), "ProjectMemoryPreview { .. }");
+
+        let request_json = serde_json::to_value(&request).unwrap();
+        assert_eq!(request_json["body"], "fixture-private-body");
+        assert_eq!(request_json["preview_token"], "fixture-private-token");
+        let preview_json = serde_json::to_value(&preview).unwrap();
+        assert_eq!(preview_json["preview_token"], "fixture-private-token");
+        assert_eq!(preview_json["context"], "fixture-private-context");
+        assert_eq!(preview_json["preview"]["body"], "fixture-private-version");
+        assert_eq!(
+            serde_json::from_value::<ProjectMemoryRequest>(request_json).unwrap(),
+            request
+        );
+        assert_eq!(
+            serde_json::from_value::<ProjectMemoryPreview>(preview_json).unwrap(),
+            preview
+        );
     }
 
     /// Seal and store a version through the candidate builder, using the

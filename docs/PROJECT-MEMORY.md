@@ -147,6 +147,11 @@ ne réécrit pas librement les consignes communes ou les poids du modèle.
 
 ## CLI et API
 
+Le format de diagnostic Rust `Debug` pour la requête et la prévisualisation
+reste opaque. Les corps de mémoire, le contexte et le jeton de prévisualisation
+restent disponibles via le JSON du parcours autorisé. Les appelants projettent
+les diagnostics opérateur selon les droits de ce parcours.
+
 `swarm memory list --json` retourne les versions, leur provenance et leur état.
 Les autres opérations prennent `--input demande.json` :
 `admit-preview`, `admit`, `replace-preview`, `replace`, `withdraw-preview`,
