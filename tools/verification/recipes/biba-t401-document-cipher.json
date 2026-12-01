@@ -35,7 +35,8 @@
       "expected_exit": 0,
       "required_stdout": [
         "ephemeral_keys::tests::held_key_buffer_zeroize_overwrites_the_full_allocation ... ok",
-        "ephemeral_keys::tests::revoke_refuses_later_reads_and_allows_a_fresh_key ... ok"
+        "ephemeral_keys::tests::revoke_refuses_later_reads_and_allows_a_fresh_key ... ok",
+        "ephemeral_keys::tests::diagnostics_hide_entropy_detail_and_keep_the_typed_cause ... ok"
       ],
       "required_stderr": []
     }

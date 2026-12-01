@@ -770,7 +770,11 @@ génération courante, des habilitations et de ses copies. Ce composant local
 ne persiste ni les clés ni les documents. Le parcours RAG, les copies déjà
 servies, les index externes et l’effacement physique global restent hors de
 la vérification. La recette `biba-t401-document-cipher` vérifie les refus et
-la reprise de la capacité en fixture.
+la reprise de la capacité en fixture. Le coffre expose des codes distincts
+pour la capacité, l’épuisement de la séquence, l’échec d’entropie et une clé
+indisponible. `Debug` affiche uniquement le code et `Display` garde un
+message générique. L’appelant Rust peut examiner la cause d’entropie typée.
+Ce coffre interne ne publie pas de journal lui-même.
 
 ## Séquences bornées des gardes — T4.04
 

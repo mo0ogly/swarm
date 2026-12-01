@@ -731,7 +731,11 @@ caller owns identifiers, the current generation, authorization and any
 copies it makes. This local component persists neither keys nor documents.
 The RAG flow, previously served copies, external indexes and physical erasure
 remain outside verification. The `biba-t401-document-cipher` recipe covers
-refusal and capacity recovery in a fixture.
+refusal and capacity recovery in a fixture. The vault provides distinct
+codes for capacity, sequence exhaustion, entropy failure and an unavailable
+key. `Debug` prints only the code and `Display` retains a generic message.
+Rust callers can inspect the typed entropy cause. The in-process vault
+does not publish log events directly.
 
 ## Bounded guard sequences — T4.04
 
