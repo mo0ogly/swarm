@@ -8,6 +8,8 @@ mod linux_peer_credentials;
 pub use swarm_linux_prerequisites as linux_prerequisites;
 mod biba;
 pub mod mcp_biba;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod q03_git_handoff;
 pub mod ephemeral_keys;
 pub mod document_cipher;
 pub mod passage_rank;

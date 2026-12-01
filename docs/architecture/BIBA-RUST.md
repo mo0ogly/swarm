@@ -916,3 +916,19 @@ reste responsable de l’identité transport, de la stabilité de l’autorité,
 des volumes d’entrée et de la déduplication persistante. La fixture moteur
 vérifie ces contrôles. Le raccordement à un serveur MCP et son récepteur réel
 reste ouvert.
+
+
+## Transmission entre les rôles pour une promotion Git — Q03
+
+La fixture Rust décode une proposition Git avec le décodeur PAEA du moteur.
+Elle exige des sources attribuées et lie le verdict positif au collecteur,
+à l’empreinte des octets reçus, à l’action canonique et à la preuve de revue.
+Collecteur, validateur et exécuteur doivent être distincts. L’approbateur
+est distinct du collecteur et de l’exécuteur.
+
+Au dernier usage, le contrôle compare la revue courante, l’expiration de
+l’accord et l’action recalculée sous le contexte courant. Un refus intervient
+avant l’appel au récepteur. L’attribution des rôles et des preuves, le
+verrouillage d’autorité, la transaction Git réelle et le rapprochement de
+l’effet restent à la charge de l’hôte et du récepteur protégés. La fixture
+est compilée dans les tests ou avec la fonctionnalité test-fixtures explicite.

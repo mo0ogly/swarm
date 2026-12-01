@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "id": "biba-q03-git-role-handoff",
+  "inputs": [
+    "rust/Cargo.lock",
+    "rust/Cargo.toml",
+    "rust/crates/swarm-engine/Cargo.toml",
+    "rust/crates/swarm-engine/src/**/*",
+    "rust/crates/swarm-protection-contract/src/**/*"
+  ],
+  "environment": {},
+  "steps": [{
+    "id": "verify-review-binding-before-git-receiver",
+    "command": ["cargo", "test", "--locked", "--manifest-path", "rust/Cargo.toml",
+      "-p", "swarm-engine", "--lib", "q03_git_handoff::tests::", "--", "--nocapture"],
+    "expected_exit": 0,
+    "required_stdout": [
+      "rejects_unknown_fields_and_missing_sources_before_review ... ok",
+      "review_binds_collector_raw_bytes_action_and_distinct_validator ... ok",
+      "execution_requires_fresh_review_exact_approval_and_distinct_roles ... ok",
+      "3 passed; 0 failed"
+    ],
+    "required_stderr": []
+  }]
+}
