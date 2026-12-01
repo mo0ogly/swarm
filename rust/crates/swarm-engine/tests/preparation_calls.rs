@@ -334,6 +334,41 @@ fn physical_root_switch_refuses_and_owned_restore_recovers() {
     f.close();
 }
 
+/// Finalize an owned turn without contacting a provider. The dialogue and a
+/// terminal replay must retain the first safe diagnostic and no candidate.
+#[test]
+fn worker_finish_persists_a_nonempty_failure_diagnostic() {
+    for (name, failure, expected) in [
+        ("blank", " \t\n", "preparation-call-failed"),
+        ("specific", "preparation-cli-exit-failed", "preparation-cli-exit-failed"),
+    ] {
+        let f = Fixture::new(name);
+        let turn = f.admit("failure-diagnostic");
+        let token = f.register(&turn.id);
+        f.root.preparation_worker_claim(&turn.id, &token).unwrap();
+        let terminal = f.root.preparation_worker_finish(
+            &turn.id, None, None, failure, &mut SystemEnvironment,
+        ).unwrap();
+        assert_eq!(terminal.status, "failed");
+        assert_eq!(terminal.error, expected);
+        assert!(terminal.answer.is_none());
+
+        let dialogue = f.root.preparation_dialogue(&f.preparation.id, None).unwrap();
+        let recorded = dialogue.value.iter().find(|item| item.id == turn.id).unwrap();
+        assert_eq!(recorded.status, "failed");
+        assert_eq!(recorded.error, expected);
+        assert!(recorded.answer.is_none());
+
+        let replay = f.root.preparation_worker_finish(
+            &turn.id, None, None, "preparation-call-timeout", &mut SystemEnvironment,
+        ).unwrap();
+        assert_eq!(replay.status, "failed");
+        assert_eq!(replay.error, expected);
+        assert_eq!(replay.ended_at, terminal.ended_at);
+        f.close();
+    }
+}
+
 /// Use public send, claim, finish and adoption with an inert answer. First
 /// adopt native and legacy-shaped controls, then change only the body's status
 /// in a separate owned fixture. The same request must succeed after restoring
