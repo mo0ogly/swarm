@@ -561,6 +561,11 @@ fn diagnostic_operation(method: &Method, uri: &http::Uri) -> Option<&'static str
         {
             "trust-public-verify-checkpoint"
         }
+        "/api/v1/trust-actions"
+            if method == Method::POST && uri.query() == Some("action=public-anchor") =>
+        {
+            "trust-public-anchor"
+        }
         "/api/v1/trust-actions" => "trust",
         "/api/v1/preparations/release-review" => "preparation-review",
         "/api/v1/task" => "task",

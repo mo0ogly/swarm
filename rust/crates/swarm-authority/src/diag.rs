@@ -500,6 +500,10 @@ pub fn engine_code(code: &str) -> Option<&'static str> {
     Some(match code {
         "authorization_required" => "authorization_required",
         "trust-proof-integrity" => "trust-proof-integrity",
+        "trust-signing-key-absent" => "trust-signing-key-absent",
+        "trust-signing-key-inactive" => "trust-signing-key-inactive",
+        "trust-signing-private-unavailable" => "trust-signing-private-unavailable",
+        "trust-signing-root-mismatch" => "trust-signing-root-mismatch",
         "blp-access-denied" => "blp-access-denied",
         "blp-dialogue-access-denied" => "blp-dialogue-access-denied",
         "blp-dialogue-authentication-required" => "blp-dialogue-authentication-required",
