@@ -10,12 +10,22 @@ use std::{error::Error, fmt};
 use swarm_confidentiality::{Classification, ConfidentialityError, ExecutionDomain, Policy};
 
 /// Closed invoice terms submitted by the candidate and compared by the receiver.
-#[derive(Debug, Deserialize, Serialize, PartialEq, Eq)]
+/// Debug diagnostics omit field values. JSON includes the terms for the protected
+/// validation and receiver path.
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct InvoiceDraftTerms {
     pub invoice_id: String,
     pub amount_minor: u64,
     pub currency: String,
+}
+
+impl fmt::Debug for InvoiceDraftTerms {
+    /// Render a fixed diagnostic that omits all invoice values, including in
+    /// alternate formatting or when nested inside another Debug value.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("InvoiceDraftTerms { .. }")
+    }
 }
 
 impl InvoiceDraftTerms {
@@ -221,6 +231,19 @@ mod tests {
             .expect("valid witness before testing a refusal");
         assert_eq!(receiver.drafts(), &[expected()]);
         (receiver, domain)
+    }
+
+    #[test]
+    fn debug_omits_invoice_values_without_changing_json() {
+        let terms = expected();
+        assert_eq!(format!("{terms:?}"), "InvoiceDraftTerms { .. }");
+        assert_eq!(format!("{terms:#?}"), "InvoiceDraftTerms { .. }");
+        let json = serde_json::to_vec(&terms).expect("serialize fixture terms");
+        assert_eq!(json, VALID);
+        assert_eq!(
+            serde_json::from_slice::<InvoiceDraftTerms>(&json).expect("deserialize fixture terms"),
+            terms
+        );
     }
 
     #[test]

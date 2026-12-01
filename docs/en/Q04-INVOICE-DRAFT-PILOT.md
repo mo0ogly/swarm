@@ -35,6 +35,11 @@ the terms as JSON and lets the host validate that exact byte buffer before
 handing it to `record` for the existing mandate and confidentiality checks.
 Refusal preserves the drafts already recorded.
 
+The Rust `Debug` representation of the terms omits the invoice ID, amount
+and currency. The JSON used for validation and draft delivery still contains
+these fields and must remain on the protected path. This type does not
+emit console messages or application log entries.
+
 The `tools/verification/recipes/biba-t110-invoice-wasmtime.json` recipe takes
 absolute paths to `pdftotext` and the Wasmtime validator via `T110_PDFTOTEXT`
 and `T110_WASM_VALIDATOR`. The test uses synthetic PDF files and an in-memory
