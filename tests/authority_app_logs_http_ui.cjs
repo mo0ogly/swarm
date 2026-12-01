@@ -318,6 +318,8 @@ async function engineReady(address,root,child){
  await page.keyboard.press('Escape');
  await page.waitForFunction(()=>!document.querySelector('[data-authority-log-dialog]'));
  check('Escape returns to Admin shortcut',await page.evaluate(()=>document.activeElement.hasAttribute('data-authority-log-jump')));
+ // Finish the observed UI session before intentionally shutting down its relay.
+ await page.close();
  const oldDaemon=children.at(-1), exited=once(oldDaemon,'exit');
  oldDaemon.kill('SIGINT');
  await exited;
