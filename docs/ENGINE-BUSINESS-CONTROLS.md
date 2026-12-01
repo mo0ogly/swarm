@@ -78,6 +78,14 @@ n’est déclenchée par cette panne. Les codes non déclarés conservent leur
 interprétation de résultat non conforme. Déclarer les codes correctement est
 une responsabilité de l’auteur du contrôle.
 
+Dans un contrôle natif, un refus de la garde avant exécution conserve le
+diagnostic de la garde et le code observé de l’auxiliaire. Le résultat indique
+`executed: false`. La liste `environment_exit_codes` s’applique aux sorties de
+la commande de validation exécutée, y compris un validateur Wasmtime lancé
+comme processus séparé. Le contrôle
+`control_helper_refusal_is_not_a_command_environment_failure` couvre les deux
+origines avec le même code de sortie.
+
 Après réparation et vérification réelle du service, utiliser
 `validation recheck-preview/recheck-apply` sur **la même tentative terminée**.
 Pour conserver une politique identique après une panne identifiée, renseigner
