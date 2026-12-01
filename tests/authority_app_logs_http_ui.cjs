@@ -251,8 +251,10 @@ async function engineReady(address,root,child){
   level==='info'&&phase==='engine-reply'&&status==='200')&&trustCells.some(([level,phase,code,status])=>
   level==='warn'&&phase==='engine-reply'&&status==='403'&&code==='authorization_required'));
  const checkpointUrl='/api/v1/trust-actions?action=public-verify-checkpoint';
+ const anchorUrl='/api/v1/trust-actions?action=public-anchor';
  expectedRefusals.set(origin+checkpointUrl,409);
- const checkpointChecks=await page.evaluate(async({adminToken,secondAdminToken,checkpointUrl})=>{
+ expectedRefusals.set(origin+anchorUrl,500);
+ const checkpointChecks=await page.evaluate(async({adminToken,secondAdminToken,checkpointUrl,anchorUrl})=>{
   const csrf=(await (await fetch('/api/v1/native-session')).json()).csrf_token;
   const send=async(url,body,token)=>{
    const headers={'Content-Type':'application/json','X-Swarm-CSRF':csrf};
@@ -261,6 +263,7 @@ async function engineReady(address,root,child){
    return {status:response.status,body:await response.json()};
   };
   const trustUrl='/api/v1/trust-actions?action=';
+  const unavailable=await send(anchorUrl,{},adminToken);
   const prepare=await send(trustUrl+'evidence-key-prepare',{schema_version:1,event_id:'t302-prepare',
    expected_registry_revision:0,reason:'Prepare an isolated fixture key'},adminToken);
   if(prepare.status!==200)throw Error('Fixture key preparation returned '+prepare.status);
@@ -269,7 +272,7 @@ async function engineReady(address,root,child){
    expected_registry_revision:1,key_id:keyId,reason:'Second fixture administrator activates key'},secondAdminToken);
   if(activate.status!==200)throw Error('Fixture key activation returned '+activate.status);
   const trustedKey=activate.body.registry.keys[keyId];
-  const read=await send(trustUrl+'public-anchor',{},adminToken);
+  const read=await send(anchorUrl,{},adminToken);
   if(read.status!==200)throw Error('Fixture anchor returned '+read.status);
   const decode=raw=>{
    const bytes=Uint8Array.from(atob(raw.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
@@ -280,8 +283,26 @@ async function engineReady(address,root,child){
   const missing=await send(checkpointUrl,proof);
   const verified=await send(checkpointUrl,{...proof,trusted_checkpoint:{anchor:proof.anchor,trusted_key:trustedKey}});
   return {missing,verified,anchorBytes:read.body.anchor_base64,exportBytes:read.body.export_base64,
-   signature:proof.anchor.signature,keyId};
- },{adminToken,secondAdminToken,checkpointUrl});
+   signature:proof.anchor.signature,keyId,unavailable};
+ },{adminToken,secondAdminToken,checkpointUrl,anchorUrl});
+ check('Public anchor reports missing signing key without a bundle',checkpointChecks.unavailable.status===500&&
+  checkpointChecks.unavailable.body.failure?.code==='trust-signing-key-absent'&&
+  !('anchor_base64' in checkpointChecks.unavailable.body));
+ const anchorLog=await getLog('?position=all&q=trust-public-anchor');
+ const anchorRows=anchorLog.body.lines.map(line=>JSON.parse(line)).filter(row=>
+  row.operation==='trust-public-anchor'&&row.phase==='engine-reply');
+ check('Public anchor diagnostics correlate the issue and unavailable key',anchorLog.status===200&&anchorRows.length===2&&
+  anchorRows.some(row=>row.level==='info'&&row.status===200)&&
+  anchorRows.some(row=>row.level==='critical'&&row.status===500&&row.code==='trust-signing-key-absent')&&
+  anchorRows.every(row=>Boolean(row.request_id))&&new Set(anchorRows.map(row=>row.request_id)).size===2);
+ check('Public anchor diagnostics omit proof material',[
+  adminToken,secondAdminToken,checkpointChecks.anchorBytes,checkpointChecks.exportBytes,
+  checkpointChecks.signature,checkpointChecks.keyId,
+ ].every(value=>typeof value==='string'&&value.length>0&&anchorLog.body.lines.every(line=>!line.includes(value))));
+ const anchorCells=await renderedOutcomeRows('trust-public-anchor');
+ check('Public anchor Info and Critical are visible in Admin',anchorCells.some(([level,phase,,status])=>
+  level==='info'&&phase==='engine-reply'&&status==='200')&&anchorCells.some(([level,phase,code,status])=>
+  level==='critical'&&phase==='engine-reply'&&status==='500'&&code==='trust-signing-key-absent'));
  check('Strict checkpoint returns verified or explicit refusal',checkpointChecks.verified.status===200&&
   checkpointChecks.verified.body.checkpoint_verified===true&&checkpointChecks.missing.status===409&&
   checkpointChecks.missing.body.failure?.reason==='trust-public-checkpoint-required');

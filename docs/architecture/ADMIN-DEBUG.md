@@ -153,6 +153,15 @@ conserve le code stable `trust-proof-integrity` en Warn. Le motif détaillé
 reste dans la réponse existante. Le journal conserve l’identifiant de
 requête, hors contenu de preuve, ancre, clé et signature.
 
+Filtrez sur `trust-public-anchor` pour retrouver l’émission d’une ancre signée.
+Une émission réussie apparaît en Info (HTTP 200). Une clé absente, inactive ou
+indisponible dans le processus signataire produit un diagnostic Critical
+(HTTP 500), avec le code stable du moteur. Le journal garde la corrélation
+de la requête et exclut le paquet d’export et le matériel cryptographique.
+Au terminal, `trust public-verify` rend son verdict sur `stdout`. Un
+`trust public-anchor` sans capacité privée dans son processus retourne le
+code 2 et le motif sur `stderr`.
+
 Le journal actif reste dans le répertoire déclaré du démon, sous
 `authority.log`. Lorsque l’événement suivant dépasserait la taille configurée,
 le fichier actif devient une archive entière. La rétention réduite s’applique

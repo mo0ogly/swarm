@@ -112,6 +112,14 @@ HTTP 409 and Authority records the stable code `trust-proof-integrity` at
 Warn. The existing response still carries the detailed reason. The log
 includes the relay request ID and excludes the proof, anchor, key and signature.
 
+Filter for `trust-public-anchor` to find signed anchor issuance. Successful
+issuance appears at Info (HTTP 200). A missing or inactive signing key, or
+one unavailable in the signing process, appears at Critical (HTTP 500) with
+the stable engine code. The log retains the request correlation and excludes
+the export bundle and cryptographic material. On the CLI, `trust public-verify`
+writes its verdict to `stdout`. If its process lacks the private capability,
+`trust public-anchor` exits with code 2 and reports the reason on `stderr`.
+
 The active `authority.log` lives in the daemon's declared directory. The
 whole active file is archived before the next event would exceed the saved
 size. A retention reduction takes effect on the next rotation. The shipped
