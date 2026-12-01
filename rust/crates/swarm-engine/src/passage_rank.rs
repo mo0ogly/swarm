@@ -121,18 +121,32 @@ impl PassageReadSnapshot<'_> {
 }
 
 /// The first policy or memory failure prevents scoring for the whole batch.
-#[derive(Debug)]
+/// Formatting returns a stable code. In-process callers can inspect the cause.
 pub enum MemoryRankingError {
     Policy(ConfidentialityError),
     Memory(MemoryError),
 }
 
+impl MemoryRankingError {
+    /// Return the originating policy or memory diagnostic code without rendering
+    /// the cause or passage data. This does not change the ranking decision.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Policy(cause) => cause.code(),
+            Self::Memory(cause) => cause.code(),
+        }
+    }
+}
+
 impl std::fmt::Display for MemoryRankingError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Policy(cause) => write!(formatter, "memory ranking policy: {cause}"),
-            Self::Memory(cause) => write!(formatter, "memory ranking source: {cause}"),
-        }
+        formatter.write_str(self.code())
+    }
+}
+
+impl std::fmt::Debug for MemoryRankingError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, formatter)
     }
 }
 
@@ -213,6 +227,33 @@ pub(crate) mod tests {
         };
         let domain = ExecutionDomain::prepare(&policy, 1, "worker", &[Some(label("a"))]).unwrap();
         (policy, domain)
+    }
+
+    #[test]
+    fn ranking_diagnostics_preserve_codes_and_typed_causes() {
+        use std::error::Error;
+
+        let policy = MemoryRankingError::Policy(ConfidentialityError::PolicyChanged);
+        assert_eq!(policy.code(), "blp-policy-changed");
+        assert_eq!(policy.to_string(), "blp-policy-changed");
+        assert_eq!(format!("{policy:#?}"), "blp-policy-changed");
+        assert_eq!(
+            policy
+                .source()
+                .and_then(|cause| cause.downcast_ref::<ConfidentialityError>()),
+            Some(&ConfidentialityError::PolicyChanged)
+        );
+
+        let source = MemoryRankingError::Memory(MemoryError::Refused("fixture-private-reason"));
+        assert_eq!(source.code(), "project-memory-refused");
+        assert_eq!(source.to_string(), "project-memory-refused");
+        assert_eq!(format!("{source:#?}"), "project-memory-refused");
+        assert!(matches!(
+            source
+                .source()
+                .and_then(|cause| cause.downcast_ref::<MemoryError>()),
+            Some(MemoryError::Refused("fixture-private-reason"))
+        ));
     }
 
     #[test]

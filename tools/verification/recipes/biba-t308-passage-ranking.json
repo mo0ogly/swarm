@@ -24,7 +24,8 @@
       ],
       "expected_exit": 0,
       "required_stdout": [
-        "passage_rank::tests::ranking_only_scores_live_attributed_passages_in_the_current_domain ... ok"
+        "passage_rank::tests::ranking_only_scores_live_attributed_passages_in_the_current_domain ... ok",
+        "passage_rank::tests::ranking_diagnostics_preserve_codes_and_typed_causes ... ok"
       ],
       "required_stderr": []
     }
