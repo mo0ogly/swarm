@@ -7,6 +7,7 @@ mod linux_peer_credentials;
 #[cfg(target_os = "linux")]
 pub use swarm_linux_prerequisites as linux_prerequisites;
 mod biba;
+pub mod mcp_biba;
 pub mod ephemeral_keys;
 pub mod document_cipher;
 pub mod passage_rank;
