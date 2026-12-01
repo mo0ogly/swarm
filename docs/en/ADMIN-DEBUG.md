@@ -144,6 +144,10 @@ If the engine build fails before the recipe runs, the CI artifact
 `native-compiler-failure` retains collector output and available Cargo
 diagnostics.
 
+The browser recipe records a recognized public code for an HTTP 503 on the
+work list and keeps the response body out of the report. The refusal still
+fails the browser error check.
+
 [Logging code rule](../../.claude/rules/structured-logging.md).
 
 ## Access audit
