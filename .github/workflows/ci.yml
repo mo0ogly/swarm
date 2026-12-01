@@ -45,6 +45,19 @@ jobs:
       - run: bash -n install.sh swarm.sh && sh -n deploy/entrypoint.sh
       - run: python3 tests/test_authority_restart_verification.py -v
       - run: make build
+      - name: Retain native compiler failure channels
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-compiler-failure
+          path: |
+            .cache/local-delivery/build-sh-*/build/collector.stderr
+            .cache/local-delivery/build-sh-*/build/collector-result.json
+            .cache/local-delivery/build-sh-*/build/profile/cargo.stdout
+            .cache/local-delivery/build-sh-*/build/profile/cargo.stderr
+            .cache/local-delivery/build-sh-*/build/profile/cargo-result.json
+          if-no-files-found: warn
+          include-hidden-files: true
       - run: SWARM_TEST_BINARY="$PWD/bin/swarm" python3 tests/test_swarm_local.py
       - run: python3 tests/test_rust_distribution.py
       # Operator /tmp interdiction (2026-10-31): lib tests allocate fixture

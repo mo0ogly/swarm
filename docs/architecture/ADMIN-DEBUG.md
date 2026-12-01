@@ -168,6 +168,10 @@ exécute les tests ciblés puis le parcours authentifié avec le moteur de distr
 et le démon de production compilé en release. Il conserve les empreintes des deux
 binaires et le rapport des assertions.
 
+Si la compilation du moteur échoue avant la recette, l’artefact CI
+`native-compiler-failure` conserve les sorties du collecteur et les
+diagnostics Cargo disponibles.
+
 [Règle de codage des journaux](../../.claude/rules/structured-logging.md).
 
 Le nom d’affichage et le droit d’administration observé sont enregistrés avec le compte authentifié.

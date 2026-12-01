@@ -125,6 +125,10 @@ The GitHub Actions **Check authority log rotation and history through Admin** st
 runs targeted tests and the authenticated UI with the distribution engine and
 release authority daemon. It retains both binary digests and the assertion report.
 
+If the engine build fails before the recipe runs, the CI artifact
+`native-compiler-failure` retains collector output and available Cargo
+diagnostics.
+
 [Logging code rule](../../.claude/rules/structured-logging.md).
 
 ## Access audit
