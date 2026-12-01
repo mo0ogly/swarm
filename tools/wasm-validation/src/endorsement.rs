@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     error::Error,
-    fs,
+    fmt, fs,
     io::{Read, Write},
     os::unix::{fs::MetadataExt, io::AsRawFd},
     path::{Path, PathBuf},
@@ -14,9 +14,68 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-type Result<T> = std::result::Result<T, Box<dyn Error>>;
+type Result<T> = std::result::Result<T, ReviewFailure>;
 const DOMAIN: &str = "swarm-review-artifact-mandate-v1";
 const PREDICATE: &str = "approved-artifact-sha256-v1";
+
+/// A public receiver code and an optional cause for trusted callers. Both
+/// formatting modes omit the cause because it can contain protected data.
+struct ReviewFailure {
+    code: &'static str,
+    cause: Option<Box<dyn Error>>,
+}
+
+impl ReviewFailure {
+    /// Retain the original cause of a failed stage without using it as output.
+    fn caused(code: &'static str, cause: impl Error + 'static) -> Self {
+        Self {
+            code,
+            cause: Some(Box::new(cause)),
+        }
+    }
+}
+
+impl From<&'static str> for ReviewFailure {
+    fn from(code: &'static str) -> Self {
+        Self { code, cause: None }
+    }
+}
+
+impl fmt::Display for ReviewFailure {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(self.code)
+    }
+}
+
+impl fmt::Debug for ReviewFailure {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, out)
+    }
+}
+
+impl Error for ReviewFailure {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        self.cause.as_deref()
+    }
+}
+
+impl From<std::io::Error> for ReviewFailure {
+    fn from(cause: std::io::Error) -> Self {
+        Self::caused("review-artifact-io", cause)
+    }
+}
+
+impl From<serde_json::Error> for ReviewFailure {
+    fn from(cause: serde_json::Error) -> Self {
+        Self::caused("review-artifact-encoding", cause)
+    }
+}
+
+impl From<rusqlite::Error> for ReviewFailure {
+    fn from(cause: rusqlite::Error) -> Self {
+        Self::caused("receiver-storage-failed", cause)
+    }
+}
 
 #[derive(Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -124,15 +183,23 @@ fn authorize(
     let m = &grant.mandate;
     let terms = serde_json::to_vec(m)?;
     let authority = VerifyingKey::from_bytes(
-        &hex::decode(&policy.authority_public_key)?
+        &hex::decode(&policy.authority_public_key)
+            .map_err(|e| ReviewFailure::caused("authority-key-encoding", e))?
             .try_into()
             .map_err(|_| "authority-key-length")?,
-    )?;
-    authority.verify_strict(
-        &terms,
-        &Signature::from_slice(&hex::decode(&grant.signature)?)?,
-    )?;
-    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    )
+    .map_err(|e| ReviewFailure::caused("authority-key-invalid", e))?;
+    let signature = hex::decode(&grant.signature)
+        .map_err(|e| ReviewFailure::caused("grant-signature-encoding", e))?;
+    let signature = Signature::from_slice(&signature)
+        .map_err(|e| ReviewFailure::caused("grant-signature-length", e))?;
+    authority
+        .verify_strict(&terms, &signature)
+        .map_err(|e| ReviewFailure::caused("grant-signature-invalid", e))?;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| ReviewFailure::caused("receiver-clock-invalid", e))?
+        .as_secs();
     if m.domain != DOMAIN
         || m.predicate != PREDICATE
         || m.policy_revision != policy.revision
@@ -187,14 +254,16 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<Vec<u8>> {
     let (held, root) = receiver(Path::new(dir))?;
     held.lock_shared()?;
     let policy_bytes = read_policy(&root)?;
-    let policy: Policy = serde_json::from_slice(&policy_bytes)?;
+    let policy: Policy = serde_json::from_slice(&policy_bytes)
+        .map_err(|e| ReviewFailure::caused("invalid-receiver-policy", e))?;
     if policy.fuel == 0 || policy.max_artifact_bytes > i32::MAX as u32 {
         return Err("invalid-receiver-policy".into());
     }
     let grant: Grant = serde_json::from_slice(&bounded(
         Path::new(grant_path),
         u64::from(policy.max_grant_bytes),
-    )?)?;
+    )?)
+    .map_err(|e| ReviewFailure::caused("invalid-review-grant", e))?;
     let artifact = bounded(
         Path::new(artifact_path),
         u64::from(policy.max_artifact_bytes),
@@ -203,7 +272,9 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<Vec<u8>> {
     if digest(&bytes) != policy.module_sha256 {
         return Err("validator-digest-conflict".into());
     }
-    validate(&bytes, i32::try_from(artifact.len())?, policy.fuel)?;
+    let length = i32::try_from(artifact.len())
+        .map_err(|e| ReviewFailure::caused("artifact-too-large", e))?;
+    validate(&bytes, length, policy.fuel)?;
     let seed: [u8; 32] = bounded(&root.join("endorser.seed"), 32)?
         .try_into()
         .map_err(|_| "endorser-seed-length")?;
@@ -251,7 +322,7 @@ fn run(args: Vec<std::ffi::OsString>) -> Result<Vec<u8>> {
     }
     authorize(&grant, &policy, &signer, op, attempt, &hash)?;
     tx.commit()
-        .map_err(|e| format!("receiver-commit-outcome-unconfirmed: {e}"))?;
+        .map_err(|e| ReviewFailure::caused("receiver-commit-outcome-unconfirmed", e))?;
     Ok(receipt)
 }
 
@@ -263,13 +334,16 @@ pub(super) fn command() -> ExitCode {
         out.write_all(&receipt)
             .and_then(|_| out.write_all(b"\n"))
             .and_then(|_| out.flush())
-            .map_err(|e| format!("receipt-committed-output-failed: {e}"))?;
+            .map_err(|e| ReviewFailure::caused("receipt-committed-output-failed", e))?;
         Ok(())
     });
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("review-artifact: {e}");
+            let mut diagnostic = std::io::stderr().lock();
+            // A broken diagnostic channel cannot change the exit status or
+            // turn an already committed receipt into a retryable refusal.
+            let _ = writeln!(diagnostic, "review-artifact: {e}").and_then(|_| diagnostic.flush());
             ExitCode::from(2)
         }
     }

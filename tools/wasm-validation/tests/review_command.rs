@@ -175,3 +175,28 @@ fn public_receiver_refuses_without_publishing_and_rejects_fifo() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("regular-file-required"));
     assert!(!root.join("objects.sqlite3").exists());
 }
+
+/// A parse failure reports its stage through stderr before any storage effect.
+#[test]
+fn public_receiver_reports_invalid_json_with_only_a_stable_code() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+    for (input, message) in [
+        ("policy.json", "review-artifact: invalid-receiver-policy\n"),
+        ("grant", "review-artifact: invalid-review-grant\n"),
+    ] {
+        provision(root, "i32.const 1", b"reviewed content");
+        fs::write(root.join(input), b"{").unwrap();
+        let output = call(root);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert_eq!(output.stderr, message.as_bytes());
+        assert!(!root.join("objects.sqlite3").exists());
+    }
+    provision(root, "i32.const 1", b"reviewed content");
+    let restored = call(root);
+    assert!(restored.status.success());
+    assert!(restored.stderr.is_empty());
+    assert_eq!(pair(root).0, b"reviewed content");
+}
