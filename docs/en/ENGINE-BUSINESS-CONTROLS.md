@@ -71,6 +71,13 @@ code, output and digests. Validation remains blocked, without automatically
 launching another producer. Undeclared codes retain their objective-failure
 meaning. Correct classification is the control author's responsibility.
 
+When the native gate refuses before execution, Swarm retains the gate
+diagnostic and the helper's observed exit code. The result records
+`executed: false`. The `environment_exit_codes` list applies to the executed
+validation command, including a Wasmtime validator launched as a separate
+process. The `control_helper_refusal_is_not_a_command_environment_failure`
+check covers both origins with the same exit code.
+
 After actually repairing and checking the service, use
 `validation recheck-preview/recheck-apply` on **the same completed attempt**.
 To keep an identical policy after an identified environment failure, supply
