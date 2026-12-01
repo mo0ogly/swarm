@@ -337,3 +337,51 @@ fn revoked_authority_refuses_read_and_effect_until_readmission() {
     new_session.emit(restored, value, &initial).unwrap();
     assert_eq!(new_session.state.lock().unwrap().committed, ["after"]);
 }
+
+/// A value returned by an admitted read still requires current authority
+/// at the in-memory sink. A restored grant does not revive that session.
+#[test]
+fn pending_output_is_refused_after_withdrawal_and_restoration() {
+    let policy = policy();
+    let initial = labels(Integrity::I3, "public", &["a"]);
+    let input = labels(Integrity::I1, "internal", &["b"]);
+    let influenced = labels(Integrity::I1, "internal", &["a", "b"]);
+    let admitted = Authority {
+        policy: &policy,
+        revision: 1,
+    };
+    let session = Session::new(admitted, initial.clone()).unwrap();
+    let baseline = session.read(admitted, "before", input.clone()).unwrap();
+    session.emit(admitted, baseline, &influenced).unwrap();
+    let pending = session.read(admitted, "pending", input.clone()).unwrap();
+
+    let mut withdrawn = policy.clone();
+    withdrawn.clearances.remove(PRINCIPAL);
+    let restored = Authority {
+        policy: &policy,
+        revision: 3,
+    };
+    for current in [
+        Authority {
+            policy: &withdrawn,
+            revision: 2,
+        },
+        restored,
+    ] {
+        assert_eq!(
+            session.emit(current, pending, &influenced),
+            Err(Refusal::Confidentiality(
+                ConfidentialityError::PolicyChanged
+            ))
+        );
+        let state = session.state.lock().unwrap();
+        assert_eq!(state.labels, influenced);
+        assert_eq!(state.committed, ["before"]);
+    }
+
+    let replacement = Session::new(restored, initial).unwrap();
+    let fresh = replacement.read(restored, "fresh", input).unwrap();
+    replacement.emit(restored, fresh, &influenced).unwrap();
+    assert_eq!(replacement.state.lock().unwrap().committed, ["fresh"]);
+    assert_eq!(session.state.lock().unwrap().committed, ["before"]);
+}

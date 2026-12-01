@@ -823,8 +823,10 @@ The T1.04 research variant now revalidates the policy and revision before a
 read or commitment to its in-memory sink. These operations hold the
 influence and sink lock across the check. A withdrawn clearance also
 denies fresh admission. A clearance restored at a different revision
-requires readmission. Observed refusals preserve both labels and prior
-effects. This fixture implements the research variant's invariants.
+requires readmission. The recovery test holds a value read under the old
+revision. The old session refuses its emission after both withdrawal and
+restoration and preserves prior labels and effects. A newly admitted session
+emits a value read under current authority. This fixture implements the research variant's invariants.
 Adoption in the actual monitor remains a separate decision.
 
 ## Isolated output budget ledger — P01
