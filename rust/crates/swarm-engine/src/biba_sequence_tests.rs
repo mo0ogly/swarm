@@ -138,3 +138,44 @@ fn bounded_sequences_preserve_fixed_domain_and_refuse_elevation() {
     }
     assert_eq!(count, 343);
 }
+
+/// Confirm that a revision change preserves the typed refusal and requires
+/// a separately prepared domain even when the policy and label are unchanged.
+#[test]
+fn stale_output_recovers_only_with_a_fresh_domain() {
+    use swarm_confidentiality::ConfidentialityError;
+
+    let mut scenario = Scenario::new();
+    let destination = label("private", &["a"]);
+    assert_eq!(scenario.apply(Step::AuthorizedWrite), Some(true));
+    assert_eq!(scenario.apply(Step::ChangePolicyRevision), None);
+    assert_eq!(
+        scenario
+            .domain
+            .check_output(&scenario.policy, scenario.revision, Some(&destination),),
+        Err(ConfidentialityError::PolicyChanged)
+    );
+
+    let refreshed = ExecutionDomain::prepare(
+        &scenario.policy,
+        scenario.revision,
+        "worker",
+        &[Some(destination.clone())],
+    )
+    .unwrap();
+    assert_eq!(refreshed.output_classification(), &destination);
+    assert_eq!(scenario.domain.output_classification(), &destination);
+    assert_eq!(
+        refreshed.check_output(&scenario.policy, scenario.revision, Some(&destination)),
+        Ok(())
+    );
+    assert_eq!(
+        refreshed.check_output(
+            &scenario.policy,
+            scenario.revision,
+            Some(&label("public", &[])),
+        ),
+        Err(ConfidentialityError::AccessDenied)
+    );
+    assert_eq!(scenario.apply(Step::AuthorizedWrite), Some(false));
+}

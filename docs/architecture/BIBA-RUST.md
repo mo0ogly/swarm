@@ -784,7 +784,11 @@ est séparée des gardes réelles. Elle inclut les refus de lecture sous
 l’intégrité du sujet et hors domaine, d’écriture vers une classification
 inférieure ou sous une révision périmée, et d’invocation vers une intégrité
 supérieure. La classification de sortie du domaine initial demeure stable
-à chaque étape. La recette `biba-t404-bounded-sequences` exécute ce cas.
+à chaque étape. La recette `biba-t404-bounded-sequences` ajoute un contrôle
+de reprise après changement de révision. L’ancien domaine garde le refus
+`blp-policy-changed` même si ses étiquettes sont inchangées. Un domaine
+reconstruit permet la sortie à la classification autorisée et refuse toujours
+la sortie vers une classification inférieure.
 La borne et les labels sont propres à la fixture. La couverture ne porte
 ni sur un processus agent, ni sur des effets externes, ni sur des longueurs
 de séquence arbitraires.
