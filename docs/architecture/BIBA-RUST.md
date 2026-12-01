@@ -896,3 +896,23 @@ désigne une identité conservée avec une fenêtre ou des octets différents.
 Lors d’un commit incertain, l’erreur nomme l’installation du schéma,
 l’inscription de la fenêtre ou la réservation concernée. Le responsable
 relit cette étape et conserve la cause SQLite avant la reprise.
+
+
+## Contrôles d’intégrité MCP — Q02
+
+Le module Rust `mcp_biba` fournit trois contrôles à un adaptateur de confiance.
+Avant envoi, il vérifie le projet, l’acteur, l’outil autorisé en lecture seule,
+l’instance authentifiée du serveur, l’identifiant d’appel et l’empreinte des
+arguments. Le retour attribué doit correspondre à l’appel et à ses octets,
+puis satisfaire le contrôle Biba de lecture. Au point d’écriture, le contrôleur
+revérifie le mandat courant, sa validité temporelle, l’approbation du contenu
+exact et le contrôle Biba d’écriture.
+
+Le récepteur porte la comparaison atomique de l’instance, de l’objet, de la
+révision et de l’identifiant d’effet. Un succès observé doit rapporter une
+révision plus récente et l’empreinte approuvée. Si une réponse se perd après l’envoi,
+observer l’intention et la ressource avant toute répétition. L’adaptateur
+reste responsable de l’identité transport, de la stabilité de l’autorité,
+des volumes d’entrée et de la déduplication persistante. La fixture moteur
+vérifie ces contrôles. Le raccordement à un serveur MCP et son récepteur réel
+reste ouvert.

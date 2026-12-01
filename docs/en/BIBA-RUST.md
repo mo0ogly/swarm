@@ -848,3 +848,21 @@ stored request with a different window or bytes. When a commit outcome is
 unknown, the error names schema installation, window registration or
 reservation. The caller rereads that stage and retains the SQLite cause
 before resuming.
+
+
+## MCP integrity gates — Q02
+
+The Rust `mcp_biba` module supplies three gates for a trusted host adapter.
+Before dispatch it checks the exact project, actor, authorized read-only
+tool, authenticated server instance, request identifier and argument digest.
+The attributed reply must match that invocation and its received bytes,
+and satisfy Biba Read. Before writing, the host revalidates the current
+mandate and expiry, the explicit approval of the exact payload and Biba Write.
+
+The receiver owns the atomic match on instance, object, revision and effect
+identifier. An observed success must report a newer revision and the
+approved digest. A transport error or an inconsistent receipt is uncertain. Observe the
+receiver and intent before any repeat. The adapter owns authority fencing,
+input bounds, transport peer identity and durable deduplication. The
+engine fixture covers the gates and observed outcomes. Wiring a specific MCP
+server and enforcing its receiver contract remain open.
