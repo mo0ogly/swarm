@@ -118,6 +118,22 @@ Linux ouvre les entrées en mode non bloquant puis contrôle le type du descript
 
 On Linux, inputs are opened nonblocking and checked on the opened descriptor before reading. The command test reopens SQLite independently and verifies both signatures, exact replay, refusal before publication and conflict preservation.
 
+La commande réserve `stdout` au reçu JSON et écrit sur `stderr` un code stable
+préfixé par `review-artifact: `. Un refus ou défaut renvoie 2. Les erreurs de
+décodage distinguent la politique (`invalid-receiver-policy`) du mandat
+(`invalid-review-grant`). Les causes internes restent dans l’erreur typée. Le
+code `receiver-commit-outcome-unconfirmed` demande de vérifier le magasin avant
+rejeu. `receipt-committed-output-failed` indique que le commit est passé et que
+la remise du reçu a échoué.
+
+The command reserves `stdout` for the JSON receipt and writes one stable code
+to `stderr` with the `review-artifact: ` prefix. A refusal or failure exits 2.
+Decoding failures distinguish the policy (`invalid-receiver-policy`) from the
+grant (`invalid-review-grant`). Internal causes remain in the typed error.
+`receiver-commit-outcome-unconfirmed` requires checking storage before replay.
+`receipt-committed-output-failed` means the commit succeeded and delivery of the
+receipt failed.
+
 
 ## T1.07 — Fuel et échéance invitée / Fuel and guest deadline
 
