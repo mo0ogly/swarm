@@ -6,7 +6,7 @@
  * the unique SWARM_LOGS_FIXTURE_TMP must be on the admitted fixture volume.
  * Compares protected asset bytes against source and checks routes/UI together.
  */
-const fs=require('node:fs'),path=require('node:path'),net=require('node:net'),{spawn,spawnSync}=require('node:child_process'),puppeteer=require('puppeteer');
+const fs=require('node:fs'),path=require('node:path'),net=require('node:net'),{spawn,spawnSync}=require('node:child_process'),{once}=require('node:events'),puppeteer=require('puppeteer');
 if(process.argv.length!==5)throw Error('Usage: authority_app_logs_http_ui.cjs ENGINE_BIN DAEMON_BIN OUTPUT');
 const [engineBin,daemonBin,output]=process.argv.slice(2).map(p=>path.resolve(p));
 if(fs.existsSync(output))throw Error('Fresh output required');fs.mkdirSync(output,{recursive:true});
@@ -16,7 +16,7 @@ if (!fs.statSync(scratch).isDirectory()) throw Error('An existing private fixtur
 const dir=fs.mkdtempSync(path.join(scratch,'authority-'));
 const env={...process.env,TMPDIR:scratch},checks=[],errors=[],children=[];
 const check=(name,ok,detail)=>{checks.push({name,ok:!!ok,detail});if(!ok)throw Error('check failed: '+name+(detail?' '+JSON.stringify(detail):''))};
-function run(bin,args,input){const r=spawnSync(bin,args,{env,input,encoding:'utf8'});if(r.status!==0)throw Error(args.join(' ')+': '+r.stderr);return r.stdout?JSON.parse(r.stdout):null}
+function run(bin,args,input,actorToken){const r=spawnSync(bin,args,{env:actorToken?{...env,SWARM_TRUST_TOKEN:actorToken}:env,input,encoding:'utf8'});if(r.status!==0)throw Error(args.join(' ')+': '+r.stderr);return r.stdout?JSON.parse(r.stdout):null}
 const free=()=>new Promise(res=>{const s=net.createServer();s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>res(p))})});
 async function listening(port,child){for(;;){if(child.exitCode!==null||child.signalCode!==null)throw Error('fixture child exited before listen: '+child.exitCode);const ok=await new Promise(res=>{const c=net.connect(port,'127.0.0.1',()=>{c.end();res(true)});c.on('error',()=>res(false))});if(ok)return;await new Promise(r=>setTimeout(r,50))}}
 /**
@@ -58,6 +58,22 @@ async function engineReady(address,root,child){
  cli(['init','--json']);const shown=cli(['engine-settings','show','--json']);const values={...shown.values,runtime_temporary_directory:scratch,web_access_mode:'authority',web_authority_public_key:prep.public_key};
  const change={schema_version:shown.schema_version,event_id:'authority-ui',expected_revision:shown.revision,values,reason:'Authority Admin UI fixture',preview_token:''};const input=path.join(root,'change.json');
  fs.writeFileSync(input,JSON.stringify(change));change.preview_token=cli(['engine-settings','preview','--input',input,'--json']).preview_token;fs.writeFileSync(input,JSON.stringify(change));cli(['engine-settings','apply','--input',input,'--json']);
+ const adminToken='t301-fixture-admin-private-token';
+ const requesterToken='t301-fixture-requester-private-token';
+ const trust=(op,value,token)=>run(engineBin,['--root',root,'--json','trust',op,'--input','-'],
+  JSON.stringify({schema_version:1,...value}),token);
+ trust('config-apply',{event_id:'t301-config',expected_revision:0,reason:'Isolated Trust audit fixture',
+  policy:{mandate_ttl_seconds:3600,unknown_reconcile_seconds:0,evidence_retention_days:7,require_separation:true},
+  identities:[
+   {subject:'admin',token:adminToken,integrity:3,roles:['admin']},
+   {subject:'requester',token:requesterToken,integrity:1,roles:['requester']},
+  ]});
+ const mandate={mandate_id:'t301-private-mandate',resource:'invoice/t301-private-resource',currency:'EUR',beneficiary:'supplier'};
+ check('Trust audit fixture admits mandate',trust('mandate-create',{...mandate,event_id:'t301-mandate',
+  subject:'requester',actions:['settle'],max_amount_minor:1000},adminToken).state==='admitted');
+ const auditAction=trust('request',{...mandate,event_id:'t301-request',amount_minor:450,
+  idempotency_key:'t301-fixture-effect'},requesterToken);
+ check('Trust audit fixture creates transaction',auditAction.state==='pending_approval'&&Boolean(auditAction.id));
  const [enginePort,frontPort]=[await free(),await free()];
  const engineAddress='127.0.0.1:'+enginePort;
  children.push(spawn(engineBin,['--root',root,'web',engineAddress],{env,stdio:['ignore',fs.openSync(path.join(output,'engine.stdout'),'w'),fs.openSync(path.join(output,'engine.stderr'),'w')]}));
@@ -184,6 +200,47 @@ async function engineReady(address,root,child){
  await page.waitForSelector('[data-authority-log-rotation] progress',{visible:true});
  check('rotation metrics appear in the authenticated console',await page.$eval('[data-authority-log-rotation] progress',bar=>bar.value>0&&bar.max>=bar.value));
  await page.click(journalTab);
+ const auditUrl='/api/v1/trust-actions?action=audit-transaction';
+ expectedRefusals.set(origin+auditUrl,403);
+ const auditRead=await page.evaluate(async({auditUrl,adminToken,requesterToken,actionId})=>{
+  const csrf=(await (await fetch('/api/v1/native-session')).json()).csrf_token;
+  const submit=async token=>{
+   const r=await fetch(auditUrl,{method:'POST',headers:{'Content-Type':'application/json',
+    'X-Swarm-CSRF':csrf,Authorization:'Bearer '+token},body:JSON.stringify({action_id:actionId})});
+   return {status:r.status,body:await r.json()};
+  };
+  return {allowed:await submit(adminToken),denied:await submit(requesterToken)};
+ },{auditUrl,adminToken,requesterToken,actionId:auditAction.id});
+ check('Trust audit succeeds and returns recorded receipt',auditRead.allowed.status===200&&
+  auditRead.allowed.body.access_recorded&&Boolean(auditRead.allowed.body.report_prefix_hash));
+ check('Trust audit refusal comes from the engine',auditRead.denied.status===403&&
+  auditRead.denied.body.failure?.code==='authorization_required');
+ const log=await getLog('?position=all&q=trust-audit-transaction');
+ const trustRows=log.body.lines.map(line=>JSON.parse(line));
+ const done=trustRows.filter(row=>row.operation==='trust-audit-transaction'&&row.phase==='engine-reply');
+ check('Trust audit outcomes are correlated Info and Warn rows',log.status===200&&done.length===2&&
+  done.some(row=>row.status===200&&row.level==='info')&&
+  done.some(row=>row.status===403&&row.level==='warn'&&row.code==='authorization_required')&&
+  done.every(row=>Boolean(row.request_id))&&new Set(done.map(row=>row.request_id)).size===2);
+ check('Trust audit diagnostics omit tokens, request values and report',[
+  adminToken,requesterToken,auditAction.id,mandate.resource,auditRead.allowed.body.report_base64,
+ ].every(value=>typeof value==='string'&&value.length>0&&log.body.lines.every(line=>!line.includes(value))));
+ await Promise.all([
+  page.waitForResponse(response=>response.url().includes('/api/v1/authority/log?')&&
+   new URL(response.url()).searchParams.get('q')==='trust-audit-transaction'),
+  page.$eval(query,input=>{input.value='trust-audit-transaction';input.form.requestSubmit()}),
+ ]);
+ const trustUi=await page.waitForFunction(()=>{
+  const root=document.querySelector('[data-authority-log-results]');
+  if(root.getAttribute('aria-busy')!=='false')return false;
+  return [...root.querySelectorAll('tbody tr')].filter(row=>
+   row.cells[6]?.textContent==='trust-audit-transaction').map(row=>[1,3,4,5].map(i=>row.cells[i].textContent));
+ });
+ const trustCells=await trustUi.jsonValue();
+ check('Trust audit Info and Warn are visible in Admin',trustCells.some(([level,phase,,status])=>
+  level==='info'&&phase==='engine-reply'&&status==='200')&&trustCells.some(([level,phase,code,status])=>
+  level==='warn'&&phase==='engine-reply'&&status==='403'&&code==='authorization_required'));
+ await page.$eval(query,input=>{input.value=''});
  const logged = await page.evaluate(async () => {
   const response=await fetch('/api/v1/authority/log?level=warn&q=identity');
   return {status:response.status, rows:(await response.json()).lines.map(raw=>JSON.parse(raw))};
@@ -259,6 +316,21 @@ async function engineReady(address,root,child){
  await page.keyboard.press('Escape');
  await page.waitForFunction(()=>!document.querySelector('[data-authority-log-dialog]'));
  check('Escape returns to Admin shortcut',await page.evaluate(()=>document.activeElement.hasAttribute('data-authority-log-jump')));
+ const oldDaemon=children.at(-1), exited=once(oldDaemon,'exit');
+ oldDaemon.kill('SIGINT');
+ await exited;
+ const restarted=spawn(daemonBin,['serve',...base,'--listen','127.0.0.1:'+frontPort,'--engine',engineAddress],
+  {env,stdio:['ignore',fs.openSync(path.join(output,'restarted.stdout'),'w'),fs.openSync(path.join(output,'restarted.stderr'),'w')]});
+ children.push(restarted);await listening(frontPort,restarted);
+ const restartedPage=await browser.newPage();
+ const restartedLogin=await restartedPage.goto(origin+'/login?lang=fr');
+ if(restartedLogin.url().includes('/login')){
+  await restartedPage.type('input[name=subject]','ana');await restartedPage.type('input[name=password]','ana pass');
+  await Promise.all([restartedPage.waitForNavigation(),restartedPage.click('button[type=submit]')]);
+ }
+ const reopenedConfig=await restartedPage.evaluate(async()=>(await fetch('/api/v1/authority/config')).json());
+ check('Authority reopens the configured log level and rotation after restart',
+  reopenedConfig.config?.log_level==='info'&&reopenedConfig.config?.diagnostics.max_bytes===256);
  check('no page errors',!errors.some(error=>error.startsWith('pageerror:')||error.startsWith('console:')));
  success=true;
 }catch(error){console.error(error.stack||error);process.exitCode=1}

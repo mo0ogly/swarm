@@ -546,10 +546,15 @@ async fn administration(front: Arc<Front>, req: Request<Incoming>) -> Result<Res
     Ok(response)
 }
 
-/// Project only public, fixed operation families. No caller path, query,
-/// credential or user data is retained by the application diagnostics.
-fn diagnostic_operation(path: &str) -> Option<&'static str> {
-    Some(match path {
+/// Map a request to a fixed public operation label. Recognize the exact Trust
+/// audit selector accepted by the engine without retaining the query or body.
+fn diagnostic_operation(method: &Method, uri: &http::Uri) -> Option<&'static str> {
+    Some(match uri.path() {
+        "/api/v1/trust-actions"
+            if method == Method::POST && uri.query() == Some("action=audit-transaction") =>
+        {
+            "trust-audit-transaction"
+        }
         "/api/v1/trust-actions" => "trust",
         "/api/v1/preparations/release-review" => "preparation-review",
         "/api/v1/task" => "task",
@@ -579,7 +584,7 @@ fn relay_diagnostic(front: &Front, operation: Option<&str>, request_id: Option<&
 /// it to the engine; stream the engine response back unchanged.
 async fn relay(front: Arc<Front>, req: Request<Incoming>) -> Result<Response<Body>, hyper::Error> {
     let path = req.uri().path_and_query().map(|p| p.as_str().to_owned()).unwrap_or_else(|| "/".into());
-    let diagnostic = diagnostic_operation(req.uri().path());
+    let diagnostic = diagnostic_operation(req.method(), req.uri());
     let request_id = req.extensions().get::<RequestId>().map(|id| id.0.clone());
     let (credential, view) = match authenticate(&front, &req, &path).await {
         Ok(value) => value,

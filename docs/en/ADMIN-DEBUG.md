@@ -97,6 +97,14 @@ events carry the HTTP status and stable code. Keeping them outside
 `authority.log` preserves its snapshots and excludes filter text and snapshot
 values from the diagnostic.
 
+For a Trust audit consultation relayed by Authority, filter the log for
+`trust-audit-transaction`. The engine's HTTP outcome appears at the
+`engine-reply` phase with its status, level and relay request identifier.
+A successful consultation is Info. An authorization refusal is Warn with
+the engine code `authorization_required`. Tokens, transaction identifiers
+and audit reports stay out of the application log. The `audit-access` receipt
+remains the business evidence of a recorded consultation.
+
 The active `authority.log` lives in the daemon's declared directory. The
 whole active file is archived before the next event would exceed the saved
 size. A retention reduction takes effect on the next rotation. The shipped
