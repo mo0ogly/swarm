@@ -207,6 +207,8 @@ impl Sse {
         Ok(())
     }
     /// Parse one SSE event without publishing remote diagnostics or reasoning.
+    /// A JSON value outside the event object schema is distinct from an error
+    /// object declared by the provider. Both abort the caller's completion.
     fn event(&mut self, raw: &[u8]) -> Result<()> {
         let text =
             std::str::from_utf8(raw).map_err(|e| Error::caused("api-sse-utf8-invalid", e))?;
@@ -233,6 +235,9 @@ impl Sse {
             return Ok(());
         }
         let v: Value = strict_json::decode(data.as_bytes()).map_err(Error::json)?;
+        if !v.is_object() {
+            return Err(Error::refused("api-sse-event-object-required"));
+        }
         if v.get("error").is_some() {
             return Err(Error::refused("api-provider-declared-error"));
         }
@@ -457,6 +462,37 @@ mod tests {
         assert!(p.feed(&event(json!({"content":"x"}), Value::Null)).is_err());
         let mut p = Sse::new(None, Some(0));
         assert!(p.feed(b"x").is_err());
+    }
+    /// Observe the text-only nominal case and the safe codes at the event
+    /// boundary. No provider or local HTTP server is started by this test.
+    #[test]
+    fn sse_distinguishes_invalid_shape_from_provider_error() {
+        let mut valid = Sse::new(None, None);
+        valid
+            .feed(&event(json!({"content":"ok"}), json!("stop")))
+            .unwrap();
+        valid.feed(b"data: [DONE]\n\n").unwrap();
+        assert_eq!(valid.finish().unwrap().content, "ok");
+
+        for (frame, code) in [
+            ("null", "api-sse-event-object-required"),
+            ("[]", "api-sse-event-object-required"),
+            (r#""PRIVATE_FIXTURE""#, "api-sse-event-object-required"),
+            (
+                r#"{"error":{"message":"PRIVATE_FIXTURE"}}"#,
+                "api-provider-declared-error",
+            ),
+            ("{}", "api-response-choice-invalid"),
+        ] {
+            let mut parser = Sse::new(None, None);
+            let failure = parser
+                .feed(format!("data: {frame}\n\n").as_bytes())
+                .unwrap_err();
+            assert_eq!(failure.code(), code);
+            assert_eq!(failure.to_string(), code);
+            assert_eq!(format!("{failure:?}"), code);
+            assert!(parser.finish().is_err());
+        }
     }
     #[test]
     fn duplicate_tool_declaration_must_not_be_erased() {
