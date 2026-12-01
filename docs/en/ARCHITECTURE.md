@@ -300,6 +300,10 @@ catalogue is a configuration source. Resolution qualifies neither account
 availability nor the route actually executed. The native mission launch path
 refuses selected API connections. Text preparation has an HTTP path using JSON
 or SSE. The manual connection probe uses a separate JSON HTTP path.
+For SSE, the Rust client distinguishes a non-object JSON event
+(`api-sse-event-object-required`) from a provider-declared error
+(`api-provider-declared-error`). Either code rejects the completion without
+publishing the remote event or returning a partial candidate.
 Provider errors and waits follow [saved policies](NATIVE-PROVIDER-POLICIES.md) and the
 [provider wait contract](NATIVE-PROVIDER-WAIT.md).
 

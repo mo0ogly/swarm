@@ -310,6 +310,10 @@ catalogue local constitue une source de configuration. Une résolution ne
 qualifie ni la disponibilité du compte ni la route effectivement exécutée.
 Le parcours natif de lancement de mission refuse les connexions API
 sélectionnées. La préparation textuelle dispose d’un parcours HTTP JSON ou SSE.
+En SSE, le client Rust distingue un événement JSON qui n’est pas un objet
+(`api-sse-event-object-required`) d’une erreur déclarée par le fournisseur
+(`api-provider-declared-error`). Ces codes refusent la réponse sans publier son
+contenu ni transformer la réponse partielle en candidat.
 La sonde manuelle de connexion utilise un parcours HTTP JSON distinct.
 Les erreurs de fournisseur et les attentes suivent les
 [politiques sauvegardées](NATIVE-PROVIDER-POLICIES.md) et le
