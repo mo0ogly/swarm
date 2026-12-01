@@ -29,6 +29,18 @@ Les commandes utilisent les profils Cargo test puis dev, avec les dépendances v
 
 Les nombres de vecteurs et d’assertions sont des données de test. Le code du rapporteur regroupe les écarts par code public et utilise des contextes générés localement. Le premier échec bloque les contrôles dérivés du même témoin. Le contrôle produit un code de sortie non nul pour un écart ou une erreur d’écriture, y compris à la vidange. Il n’introduit aucun paramètre opérateur ni règle de décision dans le runtime.
 
+Le test `flush_failure_overrides_a_nominal_verdict` vérifie le contrat de
+sortie de la commande. Si la vidange échoue après l’écriture du verdict
+nominal, le code de sortie reste en échec et `stderr` reçoit le code fixe
+`report-output`. Une automatisation doit vérifier le code de sortie en plus
+du verdict écrit sur `stdout`.
+
+The `flush_failure_overrides_a_nominal_verdict` test covers the command's
+output contract. A flush failure after writing the nominal verdict still
+returns a failing exit status and reports the fixed `report-output` code on
+`stderr`. Automation must check the exit status as well as the verdict on
+`stdout`.
+
 ## État du candidat au 30 novembre 2026
 
 Les cinq vérifications de l’oracle Python et le contrôle de formatage Rust réussissent. Le schéma accepte 14 témoins et refuse les 28 variantes attendues. Le garde de stockage rend 73 avant le compilateur. Le disque hôte dispose d’environ 3,3 Go pour une réserve de 21,47 Go. T407-1 et T407-2 attendent une compilation admise. T407-3 reste ouvert pour la qualification, la revue et l’intégration. Les preuves locales figurent dans `/run/media/fpizzi/SWARM/swarm-evidence/t407-rust-20261130.O4fUQx64`.

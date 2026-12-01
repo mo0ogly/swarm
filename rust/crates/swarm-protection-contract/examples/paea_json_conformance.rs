@@ -127,16 +127,22 @@ fn run(out: &mut impl Write) -> io::Result<bool> {
     Ok(report.passed())
 }
 
-/// Surface failure to callers even when the output stream cannot be flushed.
-fn main() -> ExitCode {
-    match run(&mut io::stdout().lock()) {
+/// Run the command with the caller's output streams. A corpus failure or an
+/// output error returns failure, even if a nominal verdict was already
+/// written. Output errors report a fixed code without exposing stream details.
+fn execute(out: &mut impl Write, err: &mut impl Write) -> ExitCode {
+    match run(out) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(_) => {
-            let _ = writeln!(io::stderr().lock(), "verdict=FAIL error=report-output");
+            let _ = writeln!(err, "verdict=FAIL error=report-output");
             ExitCode::FAILURE
         }
     }
+}
+
+fn main() -> ExitCode {
+    execute(&mut io::stdout().lock(), &mut io::stderr().lock())
 }
 
 #[cfg(test)]
@@ -147,9 +153,35 @@ mod tests {
     #[test]
     fn bundled_vectors_report_seventy_checks() {
         let mut out = Vec::new();
-        assert!(run(&mut out).unwrap());
+        let mut err = Vec::new();
+        assert_eq!(execute(&mut out, &mut err), ExitCode::SUCCESS);
+        assert!(err.is_empty());
         let log = String::from_utf8(out).unwrap();
         assert!(log.contains("verdict=PASS checked=70 failed=0"));
+    }
+
+    /// A buffered output can accept the verdict and still fail to publish it.
+    #[test]
+    fn flush_failure_overrides_a_nominal_verdict() {
+        struct FlushFailure(Vec<u8>);
+
+        impl Write for FlushFailure {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.write(bytes)
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::Error::from(io::ErrorKind::BrokenPipe))
+            }
+        }
+
+        let mut out = FlushFailure(Vec::new());
+        let mut err = Vec::new();
+        assert_eq!(execute(&mut out, &mut err), ExitCode::FAILURE);
+        assert!(String::from_utf8(out.0)
+            .unwrap()
+            .ends_with("verdict=PASS checked=70 failed=0\n"));
+        assert_eq!(err, b"verdict=FAIL error=report-output\n");
     }
 
     /// Retain the first and last contexts with the number of repeats.
