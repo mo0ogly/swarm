@@ -827,6 +827,10 @@ arrête le lot avant calcul. Le score emprunte le clair dans un tampon
 effaçable. Le résultat contient les références. L’appelant reste responsable
 de l’inventaire, de sa taille et de la revalidation avant remise.
 
+Une mémoire admissible apparaît une seule fois par travail et identifiant.
+Un doublon refuse le lot avant calcul, y compris si les deux copies ont été
+chiffrées séparément. Les entrées expirées ou refusées sont exclues de ce contrôle.
+
 ## Ouverture d’un document attribué — T4.02
 
 Le producteur de confiance peut lier l’identifiant, la génération, la

@@ -13,3 +13,11 @@ document retiré, le témoin indépendant redevient le seul candidat évalué.
 
 Le moteur retourne les références. Le responsable données doit qualifier
 l’inventaire externe, le volume d’entrée et le dernier point de remise.
+
+### Doublons dans le lot de classement
+
+Le moteur refuse deux candidats admissibles pour la même mémoire avant le
+calcul du premier score, y compris deux copies sous des clés distinctes.
+Le refus reprend `project-memory-selected-twice`. Une entrée expirée est
+écartée et la même référence peut rester admissible via une entrée courante.
+La recette `project-memory-derivation` vérifie le témoin, le refus et la reprise.

@@ -785,6 +785,10 @@ stops scoring for the batch. The scorer borrows plaintext from zeroizing
 buffers. Results contain references. The caller owns the candidate inventory,
 input size and revalidation before any later delivery.
 
+Eligible project memories are unique by Work and memory ID. A duplicate
+refuses the batch before scoring, including separately sealed copies of the
+same memory. Expired and denied entries do not participate in this check.
+
 ## Opening an attributed document — T4.02
 
 A trusted producer may bind the identifier, generation, classification,

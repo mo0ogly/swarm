@@ -3,7 +3,7 @@
 use crate::models::{MemoryReference, MemoryVersion, Retex, Work};
 use crate::project_memory::{MemoryError, resolve_memory};
 use crate::{BibaAccess, Integrity, check_biba};
-use std::num::NonZeroUsize;
+use std::{collections::BTreeSet, num::NonZeroUsize};
 use swarm_confidentiality::{Classification, ConfidentialityError, ExecutionDomain, Policy};
 use time::OffsetDateTime;
 
@@ -58,8 +58,8 @@ impl PassageReadSnapshot<'_> {
     ///
     /// The caller supplies an authorized snapshot and current RETEX verifier.
     /// The scorer only receives resolved versions, never a cached vector or
-    /// fragment. A stale dependency or source failure aborts before any score,
-    /// preserving its cause. Recheck at delivery if the snapshot can change.
+    /// fragment. Duplicate eligible memories and stale sources abort before
+    /// any score, preserving the cause. Recheck at delivery if the snapshot can change.
     pub fn rank_memory<'a>(
         &self,
         work: &Work,
@@ -73,6 +73,7 @@ impl PassageReadSnapshot<'_> {
             .check_current(self.current_policy, self.revision)
             .map_err(MemoryRankingError::Policy)?;
         let mut eligible = Vec::new();
+        let mut seen = BTreeSet::new();
         for passage in passages {
             if self
                 .permits(
@@ -85,6 +86,7 @@ impl PassageReadSnapshot<'_> {
                 let reference = &passage.payload;
                 let version = resolve_memory(work, reference, project_hash, verified_source)
                     .map_err(MemoryRankingError::Memory)?;
+                register_ranked_memory(&mut seen, reference).map_err(MemoryRankingError::Memory)?;
                 eligible.push((reference, version));
             }
         }
@@ -141,6 +143,18 @@ impl std::error::Error for MemoryRankingError {
             Self::Memory(cause) => Some(cause),
         }
     }
+}
+
+/// Register a resolved, readable memory once per batch. Only eligible
+/// references participate, so an excluded row cannot shadow an eligible one.
+pub(crate) fn register_ranked_memory<'a>(
+    seen: &mut BTreeSet<(&'a str, &'a str)>,
+    reference: &'a MemoryReference,
+) -> Result<(), MemoryError> {
+    if !seen.insert((&reference.work, &reference.id)) {
+        return Err(MemoryError::Refused("project-memory-selected-twice"));
+    }
+    Ok(())
 }
 
 /// Apply the scorer only to the already checked batch, preserving input order
