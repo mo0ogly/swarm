@@ -745,8 +745,11 @@ verdict table is separate from the actual guards. This includes denials for
 reading below subject integrity or outside the domain, writing to a lower
 classification or under a stale policy revision, and invoking at a higher
 integrity. The original domain output classification remains stable at each
-step. The `biba-t404-bounded-sequences` recipe runs this case. The bound and
-labels belong to the fixture. The coverage excludes agent processes,
+step. The `biba-t404-bounded-sequences` recipe also checks recovery after a
+revision change. The old domain still returns `blp-policy-changed` when
+the labels are unchanged. A freshly prepared domain allows output at the
+permitted classification and still rejects output to a lower one.
+The bound and labels belong to the fixture. The coverage excludes agent processes,
 external effects and arbitrary sequence lengths.
 
 ## Passage selection before ranking — T3.08
