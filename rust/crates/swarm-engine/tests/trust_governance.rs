@@ -435,6 +435,9 @@ fn governance_invalid_policy_refuses_and_omission_preserves() {
 /// prefix from completion and reports the exact single recorded native effect.
 #[test]
 fn governance_audit_links_pending_and_completed_transaction() {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use sha2::{Digest, Sha256};
+
     let f = Fixture::new();
     let mut c = config("configure", 0);
     c["role_separation"] = policy();
@@ -456,6 +459,19 @@ fn governance_audit_links_pending_and_completed_transaction() {
         "audit-access"
     );
     assert_eq!(audit["access_recorded"], true);
+    let second_read = f.call("audit-transaction", &input, "fixture-admin-token");
+    assert_eq!(second_read["events"], audit["events"]);
+    assert_eq!(second_read["report_prefix_sequence"], audit["audit_access"]["sequence"]);
+    assert_eq!(second_read["report_prefix_hash"], audit["audit_access"]["hash"]);
+    let report_bytes = URL_SAFE_NO_PAD
+        .decode(second_read["report_base64"].as_str().unwrap())
+        .unwrap();
+    let report: Value = serde_json::from_slice(&report_bytes).unwrap();
+    assert_eq!(report["report_prefix_hash"], second_read["report_prefix_hash"]);
+    assert_eq!(
+        second_read["audit_access"]["report_digest"],
+        format!("{:x}", Sha256::digest(&report_bytes))
+    );
     f.call(
         "commit",
         &cmd("commit", json!({"action_id":a["id"]})),

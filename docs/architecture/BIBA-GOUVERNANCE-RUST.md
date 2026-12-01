@@ -80,7 +80,9 @@ Le rapport `trust-transaction-audit-v1` distingue :
 - `transaction_verified` : liens mandat/demande/accord/état/reçu cohérents ;
 - `complete` : effet connu terminé, distinct d’une attente ou d’un résultat inconnu ;
 - `missing_evidence` : liens manquants, sans inventer une preuve ;
-- `report_prefix_sequence` : préfixe consulté avant l’enregistrement de cet accès ;
+- `report_prefix_sequence` et `report_prefix_hash` : séquence et empreinte de la
+  dernière entrée du préfixe vérifié avant l’enregistrement de cet accès. Cette
+  entrée peut être absente de la liste d’événements de la transaction ;
 - `audit_access` : séquence, empreinte, acteur et digest du rapport exact ;
 - `report_base64` : octets UTF-8 exacts du rapport avant ajout de son reçu d’accès.
 

@@ -45,7 +45,9 @@ The `trust-transaction-audit-v1` report distinguishes `chain_verified`,
 `transaction_verified`, `complete` and `missing_evidence`. Completion requires a
 known completed effect; pending and unknown results remain explicit. The original
 mandate admission remains verifiable after revocation. `report_prefix_sequence`
-identifies the prefix before this read. `audit_access` carries sequence, hash,
+and `report_prefix_hash` identify the last entry in the verified prefix before
+this access. The entry may fall outside the transaction's filtered events.
+`audit_access` carries sequence, hash,
 actor and exact report digest; `report_base64` retains those report bytes before
 adding the access receipt. Compare this digest to the access event in a signed
 export. Internal verification does not recursively log reads. This does not
