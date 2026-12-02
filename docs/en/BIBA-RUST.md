@@ -838,6 +838,8 @@ denial without exposing key state.
 
 ## Revocation in the dynamic fixture variant — T4.05
 
+The T4.05 witness writes the fixed post-withdrawal refusal code to the operator journal and stderr. It exercises journal failure separately and verifies that the console still receives the code. The output contains no value, identity, or label. The diagnostic is exercised in the fixture. The operational monitor remains unqualified.
+
 The T1.04 research variant now revalidates the policy and revision before a
 read or commitment to its in-memory sink. These operations hold the
 influence and sink lock across the check. A withdrawn clearance also

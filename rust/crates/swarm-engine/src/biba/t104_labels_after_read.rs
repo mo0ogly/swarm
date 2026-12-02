@@ -3,6 +3,8 @@
 //! not bind source provenance or an external destination.
 
 use super::{BibaAccess, Integrity, check_biba};
+use crate::tool_diagnostics::{ToolWriteDiagnosticErrors, write_tool_diagnostics};
+use std::io::Write;
 use std::sync::{Mutex, mpsc};
 use std::thread;
 use swarm_confidentiality::{Classification, ConfidentialityError, ExecutionDomain, Level, Policy};
@@ -20,6 +22,23 @@ enum Refusal {
     Integrity,
     Confidentiality(ConfidentialityError),
     Poisoned,
+}
+
+impl Refusal {
+    /// Record the fixture's refusal code after the session has released its lock.
+    /// Both sinks belong to the test operator. Errors are returned per sink.
+    fn write_operator_diagnostics(
+        &self,
+        journal: &mut impl Write,
+        console: &mut impl Write,
+    ) -> ToolWriteDiagnosticErrors {
+        let code = match self {
+            Self::Integrity => "biba-integrity-refused",
+            Self::Confidentiality(cause) => cause.code(),
+            Self::Poisoned => "biba-fixture-lock-poisoned",
+        };
+        write_tool_diagnostics("WARN biba-authority-withdrawal", code, journal, console)
+    }
 }
 
 /// Per-session influence and locally committed fixture effects.
@@ -308,12 +327,24 @@ fn revoked_authority_refuses_read_and_effect_until_readmission() {
         session.read(revoked, "refused", initial.clone()),
         policy_changed
     );
+    let refusal = session.emit(revoked, "refused", &initial).unwrap_err();
     assert_eq!(
-        session.emit(revoked, "refused", &initial),
-        Err(Refusal::Confidentiality(
-            ConfidentialityError::PolicyChanged
-        ))
+        refusal,
+        Refusal::Confidentiality(ConfidentialityError::PolicyChanged)
     );
+    let mut journal = tempfile::NamedTempFile::new().unwrap();
+    let errors = refusal.write_operator_diagnostics(&mut journal, &mut std::io::stderr().lock());
+    assert!(errors.journal.is_none() && errors.console.is_none());
+    assert_eq!(
+        std::fs::read(journal.path()).unwrap(),
+        b"WARN biba-authority-withdrawal: blp-policy-changed\n"
+    );
+    let mut closed_journal: &mut [u8] = &mut [];
+    let mut console = Vec::new();
+    let errors = refusal.write_operator_diagnostics(&mut closed_journal, &mut console);
+    assert_eq!(errors.journal.unwrap().kind(), std::io::ErrorKind::WriteZero);
+    assert!(errors.console.is_none());
+    assert_eq!(console, b"blp-policy-changed\n");
     assert!(matches!(
         Session::new(revoked, initial.clone()),
         Err(Refusal::Confidentiality(ConfidentialityError::AccessDenied))

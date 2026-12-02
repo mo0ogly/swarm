@@ -4,6 +4,7 @@
   "inputs": [
     "rust/Cargo.lock",
     "rust/crates/swarm-engine/src/biba.rs",
+    "rust/crates/swarm-engine/src/tool_diagnostics.rs",
     "rust/crates/swarm-engine/src/biba/t104_labels_after_read.rs",
     "rust/crates/swarm-confidentiality/src/lib.rs"
   ],
@@ -19,7 +20,7 @@
         "biba::t104_labels_after_read::pending_output_is_refused_after_withdrawal_and_restoration ... ok",
         "test result: ok. 5 passed; 0 failed"
       ],
-      "required_stderr": []
+      "required_stderr": ["blp-policy-changed"]
     }
   ]
 }
