@@ -531,6 +531,20 @@ mod tests {
             "document sealing failed and its key cleanup failed"
         );
         assert_eq!(format!("{failure:?}"), "document-cipher-seal-cleanup");
+        let mut journal = tempfile::NamedTempFile::new().unwrap();
+        let written = failure.write_operator_diagnostics(&mut journal, &mut std::io::stderr().lock());
+        assert!(written.journal.is_none() && written.console.is_none());
+        assert_eq!(
+            std::fs::read(journal.path()).unwrap(),
+            b"WARN biba-document-cipher: document-cipher-seal-cleanup\n"
+        );
+
+        let mut closed_journal: &mut [u8] = &mut [];
+        let mut console = Vec::new();
+        let written = failure.write_operator_diagnostics(&mut closed_journal, &mut console);
+        assert_eq!(written.journal.unwrap().kind(), std::io::ErrorKind::WriteZero);
+        assert!(written.console.is_none());
+        assert_eq!(console, b"document-cipher-seal-cleanup\n");
         assert!(matches!(
             failure
                 .source()
