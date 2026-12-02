@@ -151,7 +151,8 @@ exigée pour E3. Les tests de PA-01 ne prouvent aucun des scénarios distribués
 T01…T22, aucun confinement ni niveau d’assurance global.
 
 Recette permanente : `tools/verification/recipes/paea-contract.json`.
-Toute erreur garde son diagnostic statique sûr et sa cause typée ; le lecteur
+Les formats Rust `Display` et `Debug` rendent le code statique. La cause
+JSON typée reste accessible aux appelants via `Error::source` ; le lecteur
 CLI réutilise les limites techniques d’entrée existantes. Une erreur d’écriture
 ou de flush conserve une sortie non nulle, sans effet projet à réconcilier.
 
