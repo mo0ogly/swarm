@@ -59,6 +59,12 @@ A worker finishing without an answer records a failure diagnostic in the
 dialogue. A blank diagnostic becomes the stable `preparation-call-failed`
 code. Replay preserves the original terminal outcome and its diagnostic.
 
+`swarm-rust prepare dialogue-diagnostics ID --root ROOT` prints counts of
+failed and interrupted turns after applying the `prepare dialogue` reader
+check. Add `--json` to capture a structured summary in a journal. The command
+does not publish individual turn data. A refusal emits no summary, and an
+output failure leaves the dialogue unchanged.
+
 ## Replay the focused qualification
 
 The [preparation-web-stop-order recipe](../../tools/verification/recipes/preparation-web-stop-order.json) selects these two orders. Prepare a qualified native executable, an isolated checkout or source copy with a valid fixture area, and an admitted private output directory. The driver uses Linux, Python 3 and iproute2’s `ss`. Set `SWARM_PREPARATION_UI_BINARY`, `SWARM_PREPARATION_STOP_ORDER_SHA256`, `SWARM_PREPARATION_STOP_ORDER_PARENT` and `SWARM_PREPARATION_STOP_ORDER_RESERVE_BYTES` before using the [recipe runner](../../tools/verification/README.md). Retain the build identity, recipe receipt and HTTP and CLI evidence directory.

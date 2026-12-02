@@ -58,6 +58,12 @@ Lorsqu’un worker termine sans réponse, le dialogue conserve le diagnostic
 d’échec. Un diagnostic vide reçoit le code stable `preparation-call-failed`.
 Un rejeu conserve l’issue terminale et son diagnostic d’origine.
 
+La commande `swarm-rust prepare dialogue-diagnostics ID --root RACINE`
+affiche les totaux de tours en échec et interrompus, après le même contrôle
+d’accès que `prepare dialogue`. Ajouter `--json` pour enregistrer le résumé
+structuré dans un journal. La commande ne publie aucun détail des tours.
+Un refus n’écrit aucun résumé. Une erreur de sortie ne change pas le dialogue.
+
 Sur dev.380, les fixtures avec fournisseur inerte ont vérifié le nominal, l’arrêt avec sortie retenue, le refus de saturation avec reprise explicite et la persistance après déconnexion. La qualification ciblée a aussi observé un arrêt qui conserve un candidat déjà enregistré, puis un arrêt qui interrompt un tour après drainage des octets du fournisseur mais avant publication. Le drainage ne situe pas la fin du parsing ni le dernier contrôle avant le commit. Le périmètre général D11 dépend de preuves propres à chaque frontière. [Preuves D11 sur dev.380](#repères-des-preuves-dev-380).
 
 ## Rejouer la qualification ciblée
