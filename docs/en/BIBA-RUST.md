@@ -842,6 +842,8 @@ withdrawal. A still-admissible request receives the unavailable-key error.
 A different version, expired document or stale policy retains the matching
 denial without exposing key state.
 
+The T4.04 witness writes only blp-policy-changed to its journal and stderr. It also checks that the console receives the code when the journal fails. Recovery with a freshly prepared domain and denial of downward flow remain covered.
+
 ## Revocation in the dynamic fixture variant — T4.05
 
 The T4.05 witness writes the fixed post-withdrawal refusal code to the operator journal and stderr. It exercises journal failure separately and verifies that the console still receives the code. The output contains no value, identity, or label. The diagnostic is exercised in the fixture. The operational monitor remains unqualified.

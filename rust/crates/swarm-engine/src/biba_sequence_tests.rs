@@ -149,12 +149,35 @@ fn stale_output_recovers_only_with_a_fresh_domain() {
     let destination = label("private", &["a"]);
     assert_eq!(scenario.apply(Step::AuthorizedWrite), Some(true));
     assert_eq!(scenario.apply(Step::ChangePolicyRevision), None);
-    assert_eq!(
-        scenario
-            .domain
-            .check_output(&scenario.policy, scenario.revision, Some(&destination),),
-        Err(ConfidentialityError::PolicyChanged)
+    let stale = scenario
+        .domain
+        .check_output(&scenario.policy, scenario.revision, Some(&destination))
+        .unwrap_err();
+    assert_eq!(stale, ConfidentialityError::PolicyChanged);
+
+    let mut journal = tempfile::NamedTempFile::new().unwrap();
+    let written = crate::tool_diagnostics::write_tool_diagnostics(
+        "WARN biba-domain-revalidation",
+        stale.code(),
+        &mut journal,
+        &mut std::io::stderr().lock(),
     );
+    assert!(written.journal.is_none() && written.console.is_none());
+    assert_eq!(
+        std::fs::read(journal.path()).unwrap(),
+        b"WARN biba-domain-revalidation: blp-policy-changed\n"
+    );
+    let mut closed_journal: &mut [u8] = &mut [];
+    let mut console = Vec::new();
+    let written = crate::tool_diagnostics::write_tool_diagnostics(
+        "WARN biba-domain-revalidation",
+        stale.code(),
+        &mut closed_journal,
+        &mut console,
+    );
+    assert_eq!(written.journal.unwrap().kind(), std::io::ErrorKind::WriteZero);
+    assert!(written.console.is_none());
+    assert_eq!(console, b"blp-policy-changed\n");
 
     let refreshed = ExecutionDomain::prepare(
         &scenario.policy,
