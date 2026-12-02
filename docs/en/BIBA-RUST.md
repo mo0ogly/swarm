@@ -805,6 +805,8 @@ only the code, without object IDs, paths, SQL values or key content. `Display`
 keeps the stage message and the typed cause remains available in process.
 The component does not write directly to Admin or the terminal.
 
+An authorized host explicitly writes the sealed-memory diagnostic after a refusal. The operator journal and console get only the stage code. Each write or flush error is returned separately. Both destinations stay outside the requester path. This method emits no document bytes, identifiers, or cause details. Integration with an operational receiver remains unqualified.
+
 ## Ranking sealed memory candidates — Q01
 
 The in-process ranking entry point filters candidates by current read

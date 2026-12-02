@@ -3,6 +3,8 @@
 use crate::ephemeral_keys::{EphemeralKeyVault, KeyError, KeyHandle};
 use crate::models::{MemoryReference, Retex, Work};
 use crate::project_memory::{MemoryError, resolve_memory_version};
+pub use crate::tool_diagnostics::ToolWriteDiagnosticErrors;
+use crate::tool_diagnostics::write_tool_diagnostics;
 use crate::{
     Integrity,
     passage_rank::{PassageReadSnapshot, rank_eligible, register_ranked_memory},
@@ -12,6 +14,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeSet, TryReserveError},
     fmt,
+    io::Write,
     num::NonZeroUsize,
 };
 use swarm_confidentiality::{Classification, ConfidentialityError};
@@ -108,6 +111,20 @@ impl DocumentSealFailure {
 }
 
 impl DocumentCipherError {
+    /// Write only the stage code to two protected operator sinks.
+    ///
+    /// Callers must be authorized to distinguish cipher errors. Invoke this
+    /// after a decision and keep both sinks outside requester-visible output.
+    /// Write or flush errors are returned per sink. This does not inspect the
+    /// typed cause, retry an operation, or access the cipher or its keys.
+    pub fn write_operator_diagnostics(
+        &self,
+        journal: &mut impl Write,
+        console: &mut impl Write,
+    ) -> ToolWriteDiagnosticErrors {
+        write_tool_diagnostics("WARN biba-document-cipher", self.code(), journal, console)
+    }
+
     /// Return a stable stage code for trusted callers' diagnostics. The code
     /// contains no object identity or key data and does not authorize retries.
     /// Callers may inspect the retained typed cause inside their trust boundary.

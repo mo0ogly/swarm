@@ -849,6 +849,8 @@ identifiant, chemin, détail SQL ou contenu de clé. Le rendu `Display`
 conserve le message par étape et la cause typée reste accessible dans le
 processus. Le composant ne publie pas directement vers Admin ou le terminal.
 
+Le diagnostic de mémoire scellée s’écrit sur demande de l’hôte habilité après le refus. Le journal opérateur et la console ne reçoivent que le code d’étape. Chaque erreur d’écriture ou de vidage est retournée séparément. Ces sorties restent hors du parcours demandeur. Aucun octet du document, identifiant ni détail de la cause n’est émis par cette méthode. Le raccordement au récepteur d’exploitation reste à qualifier.
+
 ## Classement des mémoires chiffrées — Q01
 
 Le classement local filtre les candidats selon l’autorité courante de lecture
