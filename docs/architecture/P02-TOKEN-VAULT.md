@@ -87,6 +87,10 @@ Après retrait du mandat ou changement de révision Trust, les opérations
 exigeant le mandat refusent. La reprise crée un nouveau lot à partir des
 données dont l'hôte possède encore l'autorité.
 
+Le diagnostic Rust `Debug` de la projection agent omet le jeton de compte
+et conserve l’identifiant autorisé. Le jeton reste présent dans le JSON du lot
+remis sous mandat.
+
 ## Remise locale et accusé
 
 L’hôte de confiance passe une `P02DraftDestination` déjà connectée à
