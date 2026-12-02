@@ -140,3 +140,13 @@ journal. Les lignes valides d’un journal partiellement corrompu sont conservé
 la campagne s’arrête si la consommation ne peut pas être récupérée intégralement.
 Les résultats historiques ne sont pas recalculés ni remplacés. Les tests avec
 scripts et fixtures ne prouvent pas l’autonomie d’un fournisseur réel.
+
+## Diagnostic des résultats enregistrés
+
+`swarm-rust task validation-diagnostics WORK --root RACINE` affiche les
+comptages des résultats présents dans le dossier courant. Avec `--json`,
+la sortie forme un résumé structuré pour le journal. Le texte et le JSON
+distinguent réussites, échecs, échecs d’environnement, non-exécutions
+observées et résultats inconnus ou incohérents. Les contrôles configurés
+sans résultat et l’historique sont exclus. Aucune commande, sortie privée
+ou décision d’acceptation n’est diffusée. Cette lecture ne lance aucun contrôle.
