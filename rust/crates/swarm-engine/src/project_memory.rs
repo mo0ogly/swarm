@@ -1523,6 +1523,35 @@ mod tests {
             unavailable_key,
             DocumentCipherError::Key(crate::ephemeral_keys::KeyError::Unavailable),
         ));
+
+        let mut journal = Vec::new();
+        let mut console = Vec::new();
+        let mut closed_journal: &mut [u8] = &mut [];
+        let mut working_console = Vec::new();
+        let errors = unavailable_key.write_operator_diagnostics(
+            &mut closed_journal,
+            &mut working_console,
+        );
+        assert_eq!(
+            errors.journal.unwrap().kind(),
+            std::io::ErrorKind::WriteZero
+        );
+        assert!(errors.console.is_none());
+        assert_eq!(working_console, b"document-cipher-key\n");
+
+        for refusal in [stale_source, unavailable_key] {
+            let errors = refusal.write_operator_diagnostics(&mut journal, &mut console);
+            assert!(errors.journal.is_none() && errors.console.is_none());
+        }
+        assert_eq!(
+            journal,
+            b"WARN biba-document-cipher: document-cipher-memory-provenance\n\
+              WARN biba-document-cipher: document-cipher-key\n"
+        );
+        assert_eq!(
+            console,
+            b"document-cipher-memory-provenance\ndocument-cipher-key\n"
+        );
     }
 
     /// The scorer never runs for a batch containing an admitted but unreadable
