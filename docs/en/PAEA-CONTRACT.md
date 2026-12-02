@@ -135,8 +135,9 @@ from the specification by Python before Rust execution. This local canonicalizat
 comparison is not the independent second effect boundary required for E3. PA-01
 tests prove no distributed T01…T22 campaign, confinement or global assurance level.
 
-Permanent recipe: `tools/verification/recipes/paea-contract.json`. Errors keep safe
-static diagnostics and typed causes. CLI input reuses existing technical limits;
+Permanent recipe: `tools/verification/recipes/paea-contract.json`. The Rust
+`Display` and `Debug` formats render the static code. Callers can still inspect
+the typed JSON cause through `Error::source`. CLI input reuses existing technical limits;
 output/flush failures stay nonzero with no project effect to reconcile.
 
 ### Public recipe without compilation

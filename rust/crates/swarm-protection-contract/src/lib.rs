@@ -33,7 +33,6 @@ pub const SCHEMA_VERSION: u32 = 1;
 
 /// Safe public failure with the original JSON cause available to private callers.
 /// No error text includes input contents, secrets, paths or caller-selected names.
-#[derive(Debug)]
 pub enum Error {
     /// Malformed, ambiguous or schema-incompatible JSON; no operation occurred.
     Json(serde_json::Error),
@@ -57,6 +56,12 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.write_str(self.code())
+    }
+}
+impl fmt::Debug for Error {
+    /// Render the stable public code without including the nested JSON cause.
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, out)
     }
 }
 impl StdError for Error {
@@ -196,5 +201,26 @@ impl State {
             ) => Ok(S::Denied),
             _ => Err(Error::Transition),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_error_debug_hides_field_name_but_keeps_typed_source() {
+        let detail = "fixture_private_field";
+        let document = br#"{"schema_version":1,"fixture_private_field":true}"#;
+        let error = decode_proposal(document).unwrap_err();
+        let cause = error
+            .source()
+            .unwrap()
+            .downcast_ref::<serde_json::Error>()
+            .unwrap();
+        assert!(cause.to_string().contains(detail));
+        assert_eq!(error.to_string(), "protection-document-invalid");
+        assert_eq!(format!("{error:?}"), "protection-document-invalid");
+        assert_eq!(format!("{error:#?}"), "protection-document-invalid");
     }
 }
