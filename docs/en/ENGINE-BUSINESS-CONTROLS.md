@@ -129,3 +129,13 @@ from the usage journal. Valid lines in partially corrupt journals survive;
 the campaign stops if usage cannot be recovered completely. Historical results
 are neither recalculated nor replaced. Scripts and fixtures do not demonstrate
 real-provider autonomy.
+
+## Recorded control diagnostics
+
+`swarm-rust task validation-diagnostics WORK --root ROOT` reports counts
+for control results stored in the current Work. Add `--json` for a summary
+that can be captured in an operator journal. The two formats distinguish
+passes, failures, environment failures, observed non-execution, and unknown
+or inconsistent results. Configured controls without a result and historical
+receipts are excluded. The summary contains no command, private output, or
+acceptance decision. The read does not run any control.
