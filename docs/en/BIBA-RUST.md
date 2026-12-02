@@ -947,3 +947,5 @@ original diagnostic reader. An absent record and an unauthorized read
 both leave the outputs empty. The journal and console state only the
 fixture receiver's outcome. Separate writer errors are returned.
 Reading diagnostics never calls the receiver or changes the one-byte public receipt.
+
+In the T2.08 in-memory fixture, an authorized host can explicitly call the CadenceRefusal operator method after a refusal. The journal and console get only a fixed code for a zero period, regressed time, or a busy slot. Both sinks must be restricted to operators authorized to distinguish these causes. Write and flush errors are returned per sink. Cadence, decisions, and the public receipt follow the existing path. Integration with an operational host remains unqualified.

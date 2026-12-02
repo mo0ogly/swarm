@@ -576,17 +576,15 @@ mod tests {
         assert_eq!(aborted.history().replay(&endpoint, &policy, REVISION), None);
         let mut journal = Vec::new();
         let mut console = Vec::new();
-        assert!(
-            aborted
-                .write_operator_diagnostics(
-                    &authority.grant(),
-                    &policy,
-                    REVISION,
-                    &mut journal,
-                    &mut console
-                )
-                .is_none()
-        );
+        assert!(aborted
+            .write_operator_diagnostics(
+                &authority.grant(),
+                &policy,
+                REVISION,
+                &mut journal,
+                &mut console
+            )
+            .is_none());
         assert!(journal.is_empty() && console.is_empty());
 
         let (closed, lost_receipt) = open().finish(&policy, REVISION);
@@ -597,17 +595,15 @@ mod tests {
             lost_receipt
         );
 
-        assert!(
-            closed
-                .write_operator_diagnostics(
-                    &authority.grant(),
-                    &policy,
-                    REVISION + 1,
-                    &mut journal,
-                    &mut console
-                )
-                .is_none()
-        );
+        assert!(closed
+            .write_operator_diagnostics(
+                &authority.grant(),
+                &policy,
+                REVISION + 1,
+                &mut journal,
+                &mut console
+            )
+            .is_none());
         let foreign = ScoringAuthority::for_fixture(
             &domain,
             RECIPIENT,
@@ -615,17 +611,15 @@ mod tests {
             Thresholds::new(30, 70).unwrap(),
         )
         .unwrap();
-        assert!(
-            closed
-                .write_operator_diagnostics(
-                    &foreign.grant(),
-                    &policy,
-                    REVISION,
-                    &mut journal,
-                    &mut console
-                )
-                .is_none()
-        );
+        assert!(closed
+            .write_operator_diagnostics(
+                &foreign.grant(),
+                &policy,
+                REVISION,
+                &mut journal,
+                &mut console
+            )
+            .is_none());
         assert!(journal.is_empty() && console.is_empty());
         let output = closed
             .write_operator_diagnostics(
@@ -686,12 +680,13 @@ mod tests {
         let ms = Duration::from_millis;
         let mut cadence = Cadence::new(ms(100), ms(500)).unwrap();
         cadence.enqueue(ms(120), PublicReceipt::Recorded).unwrap();
-        assert_eq!(
-            cadence.enqueue(ms(121), PublicReceipt::Unavailable),
-            Err(CadenceRefusal::Busy)
-        );
+        let busy = cadence
+            .enqueue(ms(121), PublicReceipt::Unavailable)
+            .unwrap_err();
+        assert_eq!(busy, CadenceRefusal::Busy);
         assert_eq!(cadence.advance(ms(599)), Ok(None));
-        assert_eq!(cadence.advance(ms(598)), Err(CadenceRefusal::RegressedTime));
+        let regressed = cadence.advance(ms(598)).unwrap_err();
+        assert_eq!(regressed, CadenceRefusal::RegressedTime);
         assert_eq!(
             cadence.advance(ms(1600)),
             Ok(Some(Slot {
@@ -714,9 +709,22 @@ mod tests {
                 receipt: None
             }))
         );
-        assert_eq!(
-            Cadence::new(ms(0), ms(0)).err(),
-            Some(CadenceRefusal::ZeroPeriod)
-        );
+        let zero = Cadence::new(ms(0), ms(0)).err().unwrap();
+        assert_eq!(zero, CadenceRefusal::ZeroPeriod);
+        for (refusal, code) in [
+            (busy, "delivery-cadence-busy"),
+            (regressed, "delivery-cadence-regressed-time"),
+            (zero, "delivery-cadence-zero-period"),
+        ] {
+            let mut journal = Vec::new();
+            let mut console = Vec::new();
+            let errors = refusal.write_operator_diagnostics(&mut journal, &mut console);
+            assert!(errors.journal.is_none() && errors.console.is_none());
+            assert_eq!(
+                journal,
+                format!("WARN biba-delivery-cadence: {code}\n").as_bytes()
+            );
+            assert_eq!(console, format!("{code}\n").as_bytes());
+        }
     }
 }

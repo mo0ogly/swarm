@@ -1,7 +1,9 @@
 //! Logical receipt slots for a single in-memory fixture channel.
 
 use super::observation::PublicReceipt;
-use std::time::Duration;
+use crate::tool_diagnostics::write_tool_diagnostics;
+pub use crate::tool_diagnostics::ToolWriteDiagnosticErrors;
+use std::{io::Write, time::Duration};
 
 /// An invalid schedule, temporal ordering or unavailable single slot.
 #[derive(Debug, PartialEq, Eq)]
@@ -9,6 +11,27 @@ pub enum CadenceRefusal {
     ZeroPeriod,
     RegressedTime,
     Busy,
+}
+
+impl CadenceRefusal {
+    /// Write a fixed refusal code to trusted operator sinks after a decision.
+    ///
+    /// The caller must be authorized to distinguish refusal causes and must
+    /// keep both sinks outside the public receipt path. Each sink's write or
+    /// flush error is returned separately. This does not retry the operation,
+    /// read the clock, or change cadence state.
+    pub fn write_operator_diagnostics(
+        &self,
+        journal: &mut impl Write,
+        console: &mut impl Write,
+    ) -> ToolWriteDiagnosticErrors {
+        let code = match self {
+            Self::ZeroPeriod => "delivery-cadence-zero-period",
+            Self::RegressedTime => "delivery-cadence-regressed-time",
+            Self::Busy => "delivery-cadence-busy",
+        };
+        write_tool_diagnostics("WARN biba-delivery-cadence", code, journal, console)
+    }
 }
 
 /// An observation of the newest logical slot. Older unobserved slots
