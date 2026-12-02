@@ -965,6 +965,13 @@ reste ouvert.
 
 ## Transmission entre les rôles pour une promotion Git — Q03
 
+Le point d’appel `execute_with_diagnostics` écrit dans le journal et la console
+autorisés. Il rend le code d’un refus du garde ou signale que le récepteur a
+rendu la main. Le message demande de vérifier le résultat du récepteur avant
+d’affirmer un effet Git. Le résultat typé et les deux pannes de sortie
+éventuelles sont rendus séparément.
+
+
 La fixture Rust décode une proposition Git avec le décodeur PAEA du moteur.
 Elle exige des sources attribuées et lie le verdict positif au collecteur,
 à l’empreinte des octets reçus, à l’action canonique et à la preuve de revue.
