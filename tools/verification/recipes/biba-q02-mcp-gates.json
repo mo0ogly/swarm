@@ -19,7 +19,8 @@
       "response_requires_exact_peer_correlation_bytes_and_read_integrity ... ok",
       "write_rechecks_approval_and_never_touches_receiver_on_refusal ... ok",
       "receiver_observation_distinguishes_uncertain_commit_and_repeated_intent ... ok",
-      "4 passed; 0 failed"
+      "write_diagnostics_distinguish_receipts_and_preserve_the_original_effect_error ... ok",
+      "5 passed; 0 failed"
     ],
     "required_stderr": []
   }]

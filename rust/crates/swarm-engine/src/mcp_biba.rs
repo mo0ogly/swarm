@@ -1,6 +1,7 @@
 //! Strict Biba gates for trusted MCP adapters. This module owns neither MCP
 //! transport, identity discovery, business approval nor a durable effect journal.
 
+use crate::sealed_action::{ToolWriteDiagnosticErrors, write_tool_diagnostics};
 use crate::{AgentGuardError, BibaAccess, Integrity, check_biba};
 use sha2::{Digest, Sha256};
 use swarm_identity_contract::{name, text};
@@ -123,6 +124,45 @@ pub fn invoke<'a>(
 }
 
 impl<'a> AdmittedReply<'a> {
+    /// Apply the existing last-use guard once, then write and flush its safe
+    /// result to caller-authorized journal and console streams. The caller
+    /// must authorize both recipients to observe the operation outcome.
+    /// The original result and the two reporting errors are independent.
+    /// An uncertain outcome requires reconciliation. Reporting never retries.
+    #[must_use]
+    pub fn apply_with_diagnostics(
+        self,
+        approval: WriteApproval<'_>,
+        now: OffsetDateTime,
+        compare_and_apply: impl FnOnce(
+            &'a str,
+            WriteTarget<'a>,
+            &'a [u8],
+        ) -> Result<WriteOutcome, AgentGuardError>,
+        journal: &mut impl std::io::Write,
+        console: &mut impl std::io::Write,
+    ) -> (
+        Result<WriteOutcome, AgentGuardError>,
+        ToolWriteDiagnosticErrors,
+    ) {
+        let result = self.apply(approval, now, compare_and_apply);
+        let (header, message) = match &result {
+            Ok(WriteOutcome::Applied { .. }) => ("INFO biba-mcp-write", "mcp-write-applied"),
+            Ok(WriteOutcome::NoEffect) => ("INFO biba-mcp-write", "mcp-write-no-effect"),
+            Ok(WriteOutcome::Uncertain) => (
+                "WARN biba-mcp-write",
+                "mcp-write-effect-uncertain: reconcile the receiver and intent before retry",
+            ),
+            Err(error) if error.code() == "mcp-write-effect-uncertain" => (
+                "ERROR biba-mcp-write",
+                "mcp-write-effect-uncertain: reconcile the receiver and intent before retry",
+            ),
+            Err(error) => ("WARN biba-mcp-write", error.code()),
+        };
+        let diagnostics = write_tool_diagnostics(header, message, journal, console);
+        (result, diagnostics)
+    }
+
     /// Consume the admitted reply and authorize its exact bytes at last use.
     /// The receiver must atomically match its own instance, object, revision
     /// and deduplicate the effect ID in the same transaction as the write.
@@ -554,5 +594,89 @@ mod tests {
             }),
             Ok(WriteOutcome::NoEffect)
         ));
+    }
+
+    #[test]
+    fn write_diagnostics_distinguish_receipts_and_preserve_the_original_effect_error() {
+        let grant = mandate();
+        let calls = Cell::new(0);
+        const UNCERTAIN: &str =
+            "mcp-write-effect-uncertain: reconcile the receiver and intent before retry";
+        let cases = [
+            (
+                Ok(WriteOutcome::Applied {
+                    revision: 5,
+                    payload_sha256: digest(REPLY),
+                }),
+                "INFO",
+                "mcp-write-applied",
+            ),
+            (Ok(WriteOutcome::NoEffect), "INFO", "mcp-write-no-effect"),
+            (Ok(WriteOutcome::Uncertain), "WARN", UNCERTAIN),
+            (
+                Ok(WriteOutcome::Applied {
+                    revision: grant.target.revision,
+                    payload_sha256: digest(REPLY),
+                }),
+                "WARN",
+                UNCERTAIN,
+            ),
+            (
+                Err(AgentGuardError::caused(
+                    "fixture-transport",
+                    std::io::Error::other("private synthetic tool reply"),
+                )),
+                "ERROR",
+                UNCERTAIN,
+            ),
+        ];
+        for (outcome, level, message) in cases {
+            let mut journal = Vec::new();
+            let mut console = Vec::new();
+            let (result, outputs) = admitted(grant).apply_with_diagnostics(
+                approval(grant),
+                NOW,
+                |_, _, _| {
+                    calls.set(calls.get() + 1);
+                    outcome
+                },
+                &mut journal,
+                &mut console,
+            );
+            assert_eq!(calls.replace(0), 1);
+            assert!(outputs.journal.is_none() && outputs.console.is_none());
+            assert_eq!(
+                journal,
+                format!("{level} biba-mcp-write: {message}\n").as_bytes()
+            );
+            assert_eq!(console, format!("{message}\n").as_bytes());
+            if level == "ERROR" {
+                let error = refusal(result);
+                let transport = error.source().unwrap();
+                assert_eq!(
+                    transport
+                        .source()
+                        .unwrap()
+                        .downcast_ref::<std::io::Error>()
+                        .unwrap()
+                        .to_string(),
+                    "private synthetic tool reply"
+                );
+            }
+        }
+
+        let mut journal = Vec::new();
+        let mut console = Vec::new();
+        let (result, outputs) = admitted(grant).apply_with_diagnostics(
+            approval(grant),
+            grant.expires_at,
+            |_, _, _| panic!("expired mandate must not reach receiver"),
+            &mut journal,
+            &mut console,
+        );
+        assert_eq!(refusal(result).code(), "mcp-mandate-expired");
+        assert!(outputs.journal.is_none() && outputs.console.is_none());
+        assert_eq!(journal, b"WARN biba-mcp-write: mcp-mandate-expired\n");
+        assert_eq!(console, b"mcp-mandate-expired\n");
     }
 }

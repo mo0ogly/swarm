@@ -938,6 +938,13 @@ relit cette étape et conserve la cause SQLite avant la reprise.
 
 ## Contrôles d’intégrité MCP — Q02
 
+Le point d’appel `apply_with_diagnostics` consigne le résultat du garde dans
+le journal et la console fournis par un opérateur autorisé. Il distingue le
+refus, l’effet observé, son absence confirmée et l’issue incertaine. Dans ce
+dernier cas, le message demande de rapprocher le récepteur et l’intention avant
+rejeu. Le résultat d’origine et les pannes de sortie sont conservés séparément.
+
+
 Le module Rust `mcp_biba` fournit trois contrôles à un adaptateur de confiance.
 Avant envoi, il vérifie le projet, l’acteur, l’outil autorisé en lecture seule,
 l’instance authentifiée du serveur, l’identifiant d’appel et l’empreinte des

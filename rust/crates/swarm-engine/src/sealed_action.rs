@@ -201,14 +201,26 @@ impl<E> ToolWriteError<E> {
         journal: &mut impl io::Write,
         console: &mut impl io::Write,
     ) -> ToolWriteDiagnosticErrors {
-        let journal = writeln!(journal, "ERROR biba-tool-write: {self}")
-            .and_then(|()| journal.flush())
-            .err();
-        let console = writeln!(console, "{self}")
-            .and_then(|()| console.flush())
-            .err();
-        ToolWriteDiagnosticErrors { journal, console }
+        write_tool_diagnostics("ERROR biba-tool-write", self, journal, console)
     }
+}
+
+/// Write one safe operator message to independent authorized outputs.
+/// The caller supplies a fixed header and a display value that contains
+/// no sensitive details. Every write and flush error is returned separately.
+pub(crate) fn write_tool_diagnostics(
+    header: &'static str,
+    message: impl fmt::Display,
+    journal: &mut impl io::Write,
+    console: &mut impl io::Write,
+) -> ToolWriteDiagnosticErrors {
+    let journal = writeln!(journal, "{header}: {message}")
+        .and_then(|()| journal.flush())
+        .err();
+    let console = writeln!(console, "{message}")
+        .and_then(|()| console.flush())
+        .err();
+    ToolWriteDiagnosticErrors { journal, console }
 }
 
 impl ActionSealer {
