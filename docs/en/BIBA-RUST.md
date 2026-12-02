@@ -888,6 +888,13 @@ before resuming.
 
 ## MCP integrity gates — Q02
 
+The `apply_with_diagnostics` entry point records the guarded result to the
+authorized operator journal and console. It distinguishes refusal, observed
+effect, confirmed no effect and uncertainty. For an uncertain result, the
+message calls for reconciliation of the receiver and intent before retry.
+The original result and the two reporting failures are returned separately.
+
+
 The Rust `mcp_biba` module supplies three gates for a trusted host adapter.
 Before dispatch it checks the exact project, actor, authorized read-only
 tool, authenticated server instance, request identifier and argument digest.

@@ -1,5 +1,7 @@
 //! Host-owned action envelopes for the isolated PAEA fixture.
 
+pub use crate::tool_diagnostics::ToolWriteDiagnosticErrors;
+use crate::tool_diagnostics::write_tool_diagnostics;
 use crate::{BibaAccess, BibaDenied, Integrity, check_biba};
 use ring::hmac;
 use std::{fmt, io};
@@ -182,14 +184,6 @@ impl<E: std::error::Error + 'static> std::error::Error for ToolWriteError<E> {
     }
 }
 
-/// I/O failures from the two independent diagnostic outputs. A failed
-/// output may contain a partial message. Neither field describes the tool effect.
-#[must_use]
-pub struct ToolWriteDiagnosticErrors {
-    pub journal: Option<io::Error>,
-    pub console: Option<io::Error>,
-}
-
 impl<E> ToolWriteError<E> {
     /// Write and flush the safe failure message to the caller's authorized journal
     /// and operational console. The caller must authorize both recipients to
@@ -201,13 +195,7 @@ impl<E> ToolWriteError<E> {
         journal: &mut impl io::Write,
         console: &mut impl io::Write,
     ) -> ToolWriteDiagnosticErrors {
-        let journal = writeln!(journal, "ERROR biba-tool-write: {self}")
-            .and_then(|()| journal.flush())
-            .err();
-        let console = writeln!(console, "{self}")
-            .and_then(|()| console.flush())
-            .err();
-        ToolWriteDiagnosticErrors { journal, console }
+        write_tool_diagnostics("ERROR biba-tool-write", self, journal, console)
     }
 }
 
