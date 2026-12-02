@@ -1430,6 +1430,20 @@ mod tests {
                 "project-memory-version-replaced"
             ))
         ));
+        let mut journal = tempfile::NamedTempFile::new().unwrap();
+        let errors = failure.write_operator_diagnostics(&mut journal, &mut std::io::stderr().lock());
+        assert!(errors.journal.is_none() && errors.console.is_none());
+        assert_eq!(
+            std::fs::read(journal.path()).unwrap(),
+            b"WARN biba-memory-ranking: revision-conflict\n"
+        );
+
+        let mut closed_journal: &mut [u8] = &mut [];
+        let mut console = Vec::new();
+        let errors = failure.write_operator_diagnostics(&mut closed_journal, &mut console);
+        assert_eq!(errors.journal.unwrap().kind(), std::io::ErrorKind::WriteZero);
+        assert!(errors.console.is_none());
+        assert_eq!(console, b"revision-conflict\n");
         assert_eq!(calls.get(), 0);
         assert_eq!(
             snapshot
