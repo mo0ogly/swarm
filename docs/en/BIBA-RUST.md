@@ -164,6 +164,12 @@ and resolution under a mandate in the local Rust API. Q04 invoice preparation
 uses this vault to produce a projection and a minimal draft. Draft delivery
 belongs to the proposed pilot.
 
+The in-memory receiver's `record_with_diagnostics` reports a refusal or a
+recorded draft to the authorized operator journal and console. Neither
+output contains invoice terms or recipient details. Each writer or flush
+failure is returned separately without changing the record result. A
+recorded draft refers only to the in-memory receiver.
+
 ## Bell-LaPadula confidentiality — delivered administration, undelivered control
 
 Confidentiality separate from Biba integrity, independent and combinable: a

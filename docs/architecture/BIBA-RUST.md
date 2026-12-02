@@ -167,6 +167,12 @@ et une résolution sous mandat dans l’API Rust locale. La préparation de fact
 Q04 utilise ce coffre pour produire une projection et un brouillon minimal.
 L’envoi du brouillon relève du pilote.
 
+Le récepteur mémoire `record_with_diagnostics` consigne le refus ou l’ajout
+d’un brouillon dans le journal et la console autorisés. Les sorties excluent
+les termes et le destinataire. Une panne de sortie laisse le résultat métier
+intact et fournit une erreur d’écriture ou de vidage pour le canal concerné.
+La trace d’ajout concerne ce seul récepteur mémoire.
+
 ## Confidentialité Bell-LaPadula — administration livrée, contrôle partiel
 
 Confidentialité distincte de l’intégrité Biba, indépendante et combinable :
