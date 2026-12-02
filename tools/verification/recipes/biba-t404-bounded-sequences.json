@@ -5,6 +5,7 @@
     "rust/Cargo.lock",
     "rust/crates/swarm-engine/src/biba.rs",
     "rust/crates/swarm-engine/src/biba_sequence_tests.rs",
+    "rust/crates/swarm-engine/src/tool_diagnostics.rs",
     "rust/crates/swarm-confidentiality/src/lib.rs"
   ],
   "environment": {},
@@ -21,7 +22,7 @@
         "biba::sequence_tests::stale_output_recovers_only_with_a_fresh_domain ... ok",
         "test result: ok. 2 passed; 0 failed"
       ],
-      "required_stderr": []
+      "required_stderr": ["blp-policy-changed"]
     }
   ]
 }
