@@ -2,8 +2,10 @@
 
 use crate::models::{MemoryReference, MemoryVersion, Retex, Work};
 use crate::project_memory::{MemoryError, resolve_memory};
+pub use crate::tool_diagnostics::ToolWriteDiagnosticErrors;
+use crate::tool_diagnostics::write_tool_diagnostics;
 use crate::{BibaAccess, Integrity, check_biba};
-use std::{collections::BTreeSet, num::NonZeroUsize};
+use std::{collections::BTreeSet, io::Write, num::NonZeroUsize};
 use swarm_confidentiality::{Classification, ConfidentialityError, ExecutionDomain, Policy};
 use time::OffsetDateTime;
 
@@ -128,6 +130,20 @@ pub enum MemoryRankingError {
 }
 
 impl MemoryRankingError {
+    /// Write the fixed refusal code to two protected operator outputs.
+    ///
+    /// The caller must be authorized to distinguish refusal causes and must
+    /// keep both sinks outside requester-visible output. Each sink's write or
+    /// flush error is returned separately. Emission does not inspect the cause,
+    /// call the scorer, or retry the ranking decision.
+    pub fn write_operator_diagnostics(
+        &self,
+        journal: &mut impl Write,
+        console: &mut impl Write,
+    ) -> ToolWriteDiagnosticErrors {
+        write_tool_diagnostics("WARN biba-memory-ranking", self.code(), journal, console)
+    }
+
     /// Return the originating policy or memory diagnostic code without rendering
     /// the cause or passage data. This does not change the ranking decision.
     pub fn code(&self) -> &'static str {
