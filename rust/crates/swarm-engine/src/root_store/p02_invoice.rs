@@ -1,7 +1,7 @@
 //! Opt-in invoice preparation through the in-process P02 vault.
 use super::{P02Context, P02Grant, P02ResolvedValue, P02Vault, RootStore, RootStoreError as R};
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, fmt};
 
 /// One invoice supplied by the trusted local host. The identifier is approved
 /// public metadata for this projection. The account reference is sensitive.
@@ -12,10 +12,20 @@ pub struct P02InvoiceInput<'a> {
 }
 
 /// Closed agent-facing invoice. Token equality within the batch exposes matches.
-#[derive(Debug, Serialize)]
+/// Debug diagnostics omit the scoped account token.
+#[derive(Serialize)]
 pub struct P02AgentInvoice {
     invoice_id: String,
     account_token: String,
+}
+
+impl fmt::Debug for P02AgentInvoice {
+    /// Render the approved invoice identifier without the scoped account token.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("P02AgentInvoice")
+            .field("invoice_id", &self.invoice_id)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Closed reconciliation draft for the audience in the batch's mandate.
@@ -152,5 +162,26 @@ impl P02InvoiceBatch<'_> {
             .iter()
             .find(|row| row.invoice_id == id)
             .ok_or(R::Refused("p02-invoice-unknown"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agent_invoice_debug_omits_scoped_token_and_preserves_json() {
+        let invoice = P02AgentInvoice {
+            invoice_id: "invoice-1".into(),
+            account_token: "fixture-private-token".into(),
+        };
+        for rendered in [format!("{invoice:?}"), format!("{invoice:#?}")] {
+            assert!(rendered.contains("invoice-1"));
+            assert!(!rendered.contains("fixture-private-token"));
+        }
+        assert_eq!(
+            serde_json::to_vec(&invoice).unwrap(),
+            br#"{"invoice_id":"invoice-1","account_token":"fixture-private-token"}"#
+        );
     }
 }

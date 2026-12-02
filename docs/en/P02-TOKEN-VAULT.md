@@ -79,6 +79,10 @@ drafts refuse. Mandate withdrawal or a change of the Trust revision also
 refuses operations requiring the mandate. Recovery creates a fresh batch
 from data the host remains authorized to use.
 
+The agent projection’s Rust `Debug` representation omits the account token
+and retains the approved invoice identifier. The token remains in the JSON
+for delivery under the batch mandate.
+
 ## Local delivery and acknowledgement
 
 The trusted host passes an already connected `P02DraftDestination` to
