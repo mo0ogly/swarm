@@ -846,7 +846,9 @@ and time bounds on each reservation. An immediate SQLite transaction counts
 calls and UTF-8 bytes, reserves them and retains the emission ID and digest.
 Exact replay finds the existing charge after reopening without counting it
 again. Divergent replay, overlapping windows, new requests outside the
-window and exhaustion refuse. A commit error requires rereading the ledger.
+window and exhaustion refuse. A commit error requires rereading the ledger. The Rust `Debug` diagnostic retains
+that recovery action and omits the cause details. Trusted callers can
+inspect the typed cause through `Error::source`.
 The fixture uses its own database. It performs no emission and does not
 authenticate scope or receiver. Those proofs belong to the emission point.
 

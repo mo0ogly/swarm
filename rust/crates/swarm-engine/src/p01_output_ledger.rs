@@ -14,7 +14,6 @@ pub enum Reservation {
 }
 
 /// Typed refusal and persistence outcomes without emission content.
-#[derive(Debug)]
 pub enum BudgetError {
     Settings(EngineSettingsError),
     Unconfigured,
@@ -54,6 +53,18 @@ impl fmt::Display for BudgetError {
                 );
             }
         })
+    }
+}
+
+impl fmt::Debug for BudgetError {
+    /// Render a diagnostic without including the nested settings or SQL cause.
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::CommitUnknown { .. } => {
+                out.write_str("P01 commit outcome is unknown. Reread the ledger before retry.")
+            }
+            _ => fmt::Display::fmt(self, out),
+        }
     }
 }
 
@@ -271,6 +282,35 @@ fn stored_window(
 mod tests {
     use super::*;
     use crate::{SettingCap, SettingCount};
+
+    #[test]
+    fn ledger_debug_hides_sql_cause_and_keeps_commit_recovery() {
+        let detail = "fixture-private-sqlite";
+        let storage = BudgetError::Storage(rusqlite::Error::InvalidParameterName(detail.into()));
+        let commit = BudgetError::CommitUnknown {
+            operation: "reservation",
+            cause: rusqlite::Error::InvalidParameterName(detail.into()),
+        };
+        assert_eq!(
+            commit.to_string(),
+            "P01 reservation outcome is unknown. Reread the ledger before retry."
+        );
+        for (error, safe) in [
+            (storage, "P01 ledger operation failed"),
+            (
+                commit,
+                "P01 commit outcome is unknown. Reread the ledger before retry.",
+            ),
+        ] {
+            assert_eq!(format!("{error:?}"), safe);
+            assert_eq!(format!("{error:#?}"), safe);
+            let cause = std::error::Error::source(&error)
+                .and_then(|source| source.downcast_ref::<rusqlite::Error>());
+            assert!(
+                matches!(cause, Some(rusqlite::Error::InvalidParameterName(name)) if name == detail)
+            );
+        }
+    }
 
     /// Set explicit call, UTF-8 byte and time limits for the isolated fixture.
     fn settings() -> EngineSettingsValues {
