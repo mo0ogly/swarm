@@ -104,6 +104,10 @@ response to the draft on the chosen channel. The acknowledgement grants no
 authority and proves neither durable storage nor payment. The Python receiver
 is a test fixture.
 
+The Rust `Display` and `Debug` representations distinguish a failure
+before sending from an unconfirmed delivery and omit the nested cause.
+Callers can inspect the typed cause through `Error::source`.
+
 ## Verification
 
 The [p02-token-vault recipe](../../tools/verification/recipes/p02-token-vault.json)

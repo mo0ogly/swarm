@@ -28,7 +28,6 @@ pub struct P02DraftReceipt {
 
 /// Failure at the preparation or receipt boundary. Once socket I/O is attempted,
 /// the receiver's effect may be unknown. The transport never retries.
-#[derive(Debug)]
 pub enum P02DraftDeliveryError {
     Preparation(RootStoreError),
     Encoding(serde_json::Error),
@@ -48,6 +47,13 @@ impl fmt::Display for P02DraftDeliveryError {
             Self::Unconfirmed(_) => f.write_str("P02 draft delivery is unconfirmed"),
             Self::InvalidReceipt => f.write_str("P02 draft acknowledgement is invalid"),
         }
+    }
+}
+
+impl fmt::Debug for P02DraftDeliveryError {
+    /// Render the delivery stage without including data from the nested cause.
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, out)
     }
 }
 
@@ -111,5 +117,32 @@ impl P02InvoiceBatch<'_> {
             return Err(P02DraftDeliveryError::InvalidReceipt);
         }
         Ok(P02DraftReceipt { sha256 })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::error::Error;
+
+    #[test]
+    fn delivery_debug_omits_io_detail_and_distinguishes_uncertain_effect() {
+        let detail = "fixture-private-socket-detail";
+        for (error, safe) in [
+            (
+                P02DraftDeliveryError::Channel(io::Error::other(detail)),
+                "P02 socket inspection failed before send",
+            ),
+            (
+                P02DraftDeliveryError::Unconfirmed(io::Error::other(detail)),
+                "P02 draft delivery is unconfirmed",
+            ),
+        ] {
+            assert_eq!(error.to_string(), safe);
+            assert_eq!(format!("{error:?}"), safe);
+            assert_eq!(format!("{error:#?}"), safe);
+            let cause = error.source().unwrap().downcast_ref::<io::Error>().unwrap();
+            assert_eq!(cause.to_string(), detail);
+        }
     }
 }
