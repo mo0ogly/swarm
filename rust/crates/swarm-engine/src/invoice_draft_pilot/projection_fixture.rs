@@ -576,15 +576,17 @@ mod tests {
         assert_eq!(aborted.history().replay(&endpoint, &policy, REVISION), None);
         let mut journal = Vec::new();
         let mut console = Vec::new();
-        assert!(aborted
-            .write_operator_diagnostics(
-                &authority.grant(),
-                &policy,
-                REVISION,
-                &mut journal,
-                &mut console
-            )
-            .is_none());
+        assert!(
+            aborted
+                .write_operator_diagnostics(
+                    &authority.grant(),
+                    &policy,
+                    REVISION,
+                    &mut journal,
+                    &mut console
+                )
+                .is_none()
+        );
         assert!(journal.is_empty() && console.is_empty());
 
         let (closed, lost_receipt) = open().finish(&policy, REVISION);
@@ -595,15 +597,17 @@ mod tests {
             lost_receipt
         );
 
-        assert!(closed
-            .write_operator_diagnostics(
-                &authority.grant(),
-                &policy,
-                REVISION + 1,
-                &mut journal,
-                &mut console
-            )
-            .is_none());
+        assert!(
+            closed
+                .write_operator_diagnostics(
+                    &authority.grant(),
+                    &policy,
+                    REVISION + 1,
+                    &mut journal,
+                    &mut console
+                )
+                .is_none()
+        );
         let foreign = ScoringAuthority::for_fixture(
             &domain,
             RECIPIENT,
@@ -611,15 +615,17 @@ mod tests {
             Thresholds::new(30, 70).unwrap(),
         )
         .unwrap();
-        assert!(closed
-            .write_operator_diagnostics(
-                &foreign.grant(),
-                &policy,
-                REVISION,
-                &mut journal,
-                &mut console
-            )
-            .is_none());
+        assert!(
+            closed
+                .write_operator_diagnostics(
+                    &foreign.grant(),
+                    &policy,
+                    REVISION,
+                    &mut journal,
+                    &mut console
+                )
+                .is_none()
+        );
         assert!(journal.is_empty() && console.is_empty());
         let output = closed
             .write_operator_diagnostics(
