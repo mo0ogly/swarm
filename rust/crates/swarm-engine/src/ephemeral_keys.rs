@@ -1,7 +1,9 @@
 //! Process-local custody for ephemeral data-encryption keys on a trusted Rust host.
 //! The caller controls business authorization and any copies made during an operation.
 
-use std::{collections::HashMap, fmt, num::NonZeroUsize, sync::Arc};
+pub use crate::tool_diagnostics::ToolWriteDiagnosticErrors;
+use crate::tool_diagnostics::write_tool_diagnostics;
+use std::{collections::HashMap, fmt, io::Write, num::NonZeroUsize, sync::Arc};
 use zeroize::Zeroizing;
 
 const KEY_BYTES: usize = 32;
@@ -27,6 +29,20 @@ pub enum KeyError {
 }
 
 impl KeyError {
+    /// Write only the fixed key failure code to protected operator outputs.
+    ///
+    /// The caller must be authorized to distinguish key failures and keep
+    /// both sinks outside requester-visible output. Each write or flush error
+    /// is returned separately. This does not read key material, render the
+    /// underlying cause, or retry the failed vault operation.
+    pub fn write_operator_diagnostics(
+        &self,
+        journal: &mut impl Write,
+        console: &mut impl Write,
+    ) -> ToolWriteDiagnosticErrors {
+        write_tool_diagnostics("WARN biba-ephemeral-key", self.code(), journal, console)
+    }
+
     /// Return the stable code identifying the failure without exposing the
     /// handle, key bytes or underlying OS diagnostic.
     pub fn code(&self) -> &'static str {
@@ -157,10 +173,23 @@ mod tests {
         );
         assert!(matches!(vault.generate(), Err(KeyError::Capacity)));
         vault.revoke(&key).unwrap();
-        assert!(matches!(
-            vault.with_key(&key, |_| panic!("reader called after withdrawal")),
-            Err(KeyError::Unavailable)
-        ));
+        let refusal = vault
+            .with_key::<()>(&key, |_| panic!("reader called after withdrawal"))
+            .unwrap_err();
+        assert!(matches!(refusal, KeyError::Unavailable));
+        let mut journal = tempfile::NamedTempFile::new().unwrap();
+        let written = refusal.write_operator_diagnostics(&mut journal, &mut std::io::stderr().lock());
+        assert!(written.journal.is_none() && written.console.is_none());
+        assert_eq!(
+            std::fs::read(journal.path()).unwrap(),
+            b"WARN biba-ephemeral-key: ephemeral-key-unavailable\n"
+        );
+        let mut closed_journal: &mut [u8] = &mut [];
+        let mut console = Vec::new();
+        let written = refusal.write_operator_diagnostics(&mut closed_journal, &mut console);
+        assert_eq!(written.journal.unwrap().kind(), std::io::ErrorKind::WriteZero);
+        assert!(written.console.is_none());
+        assert_eq!(console, b"ephemeral-key-unavailable\n");
         assert!(matches!(vault.revoke(&key), Err(KeyError::Unavailable)));
 
         let fresh = vault.generate().unwrap();
