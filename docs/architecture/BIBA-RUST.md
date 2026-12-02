@@ -883,6 +883,8 @@ politique périmée conserve le refus correspondant sans exposer l’état de la
 
 ## Révocation dans la variante dynamique de fixture — T4.05
 
+Le témoin T4.05 écrit le code fixe du refus après retrait dans le journal et sur stderr. Il exerce l’échec du journal séparément et vérifie que la console reçoit le code malgré cet échec. La sortie ne contient ni valeur, ni identité, ni label. Ce diagnostic est exercé dans la fixture. La qualification du moniteur en exploitation reste ouverte.
+
 La variante de recherche de T1.04 revalide maintenant sa révision et sa
 politique avant une lecture ou un engagement au puits mémoire. Les mêmes
 opérations détiennent le verrou des influences et du puits pendant cette
