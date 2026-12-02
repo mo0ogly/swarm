@@ -685,10 +685,23 @@ mod tests {
         ));
 
         // The same unavailable key must not determine a denied read's result.
-        assert!(matches!(
-            cipher.open_attributed(&query, b"other", 1, &document),
-            Err(DocumentCipherError::AccessDenied)
-        ));
+        let Err(denied) = cipher.open_attributed(&query, b"other", 1, &document) else {
+            panic!("a different object must not be opened");
+        };
+        assert!(matches!(denied, DocumentCipherError::AccessDenied));
+        let mut journal = tempfile::NamedTempFile::new().unwrap();
+        let written = denied.write_operator_diagnostics(&mut journal, &mut std::io::stderr().lock());
+        assert!(written.journal.is_none() && written.console.is_none());
+        assert_eq!(
+            std::fs::read(journal.path()).unwrap(),
+            b"WARN biba-document-cipher: document-cipher-access-denied\n"
+        );
+        let mut closed_journal: &mut [u8] = &mut [];
+        let mut console = Vec::new();
+        let written = denied.write_operator_diagnostics(&mut closed_journal, &mut console);
+        assert_eq!(written.journal.unwrap().kind(), std::io::ErrorKind::WriteZero);
+        assert!(written.console.is_none());
+        assert_eq!(console, b"document-cipher-access-denied\n");
         assert!(matches!(
             cipher.open_attributed(&query, b"expected", 2, &document),
             Err(DocumentCipherError::AccessDenied)

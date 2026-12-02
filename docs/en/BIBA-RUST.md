@@ -748,6 +748,8 @@ Withdrawal remains unconfirmed.
 
 The T4.01 witness exercises explicit writing of the combined code to the operator journal and stderr. It verifies that the console receives the same code when the journal write fails. Both typed causes are still available in the original error after the writes. Operational key custody remains unqualified.
 
+The T4.02 witness also checks the operator journal and stderr after key withdrawal. When an opening is refused for a different object, these two protected outputs receive only document-cipher-access-denied. A journal write failure leaves the console available. Qualification of the operational copy and its receiver remains open.
+
 ## Bounded guard sequences — T4.04
 
 The Rust harness composes the current Biba and BLP guards over seven

@@ -6,6 +6,7 @@
     "rust/crates/swarm-confidentiality/src/lib.rs",
     "rust/crates/swarm-engine/src/document_cipher.rs",
     "rust/crates/swarm-engine/src/ephemeral_keys.rs",
+    "rust/crates/swarm-engine/src/tool_diagnostics.rs",
     "rust/crates/swarm-engine/src/passage_rank.rs"
   ],
   "environment": {},
@@ -28,7 +29,7 @@
       "required_stdout": [
         "document_cipher::tests::checks_attribution_and_current_policy_before_opening_a_document ... ok"
       ],
-      "required_stderr": []
+      "required_stderr": ["document-cipher-access-denied"]
     }
   ]
 }
