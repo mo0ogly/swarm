@@ -9,6 +9,8 @@
     "rust/crates/swarm-engine/Cargo.toml",
     "rust/crates/swarm-engine/src/lib.rs",
     "rust/crates/swarm-engine/src/invoice_draft_pilot.rs",
+    "rust/crates/swarm-engine/src/invoice_draft_pilot/artifact.rs",
+    "rust/crates/swarm-engine/src/tool_diagnostics.rs",
     "rust/crates/swarm-confidentiality/Cargo.toml",
     "rust/crates/swarm-confidentiality/src/lib.rs",
     "tools/verification/cargo_space_guard.py"
@@ -24,7 +26,9 @@
         "nominal_records_exactly_one_draft ... ok",
         "same_candidate_in_incompatible_domain_preserves_receiver ... ok",
         "same_shape_wrong_amount_preserves_receiver ... ok",
-        "4 passed; 0 failed"
+        "debug_omits_invoice_values_without_changing_json ... ok",
+        "record_diagnostics_preserve_drafts_and_hide_invoice_fields ... ok",
+        "6 passed; 0 failed"
       ],
       "required_stderr": []
     }

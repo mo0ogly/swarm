@@ -5,6 +5,8 @@ pub mod artifact;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod projection_fixture;
 
+pub use crate::tool_diagnostics::ToolWriteDiagnosticErrors;
+use crate::tool_diagnostics::write_tool_diagnostics;
 use serde::{Deserialize, Serialize};
 use std::{error::Error, fmt};
 use swarm_confidentiality::{Classification, ConfidentialityError, ExecutionDomain, Policy};
@@ -144,6 +146,37 @@ impl InvoiceDraftReceiver {
         }
         self.drafts.push(terms);
         Ok(())
+    }
+
+    /// Attempt exactly one ordinary record and report its in-memory outcome.
+    /// The caller authorizes the journal and console to observe the outcome
+    /// category. No invoice or recipient fields are rendered. Writer errors
+    /// are independent of each other and of the record result. A failed
+    /// diagnostic never rolls back the draft or retries the record.
+    #[must_use]
+    pub fn record_with_diagnostics(
+        &mut self,
+        candidate: &[u8],
+        mandate: &InvoiceDraftMandate<'_>,
+        domain: &ExecutionDomain,
+        current_policy: &Policy,
+        revision: u64,
+        journal: &mut impl std::io::Write,
+        console: &mut impl std::io::Write,
+    ) -> (Result<(), InvoiceDraftRefusal>, ToolWriteDiagnosticErrors) {
+        let result = self.record(candidate, mandate, domain, current_policy, revision);
+        let diagnostics = match &result {
+            Ok(()) => write_tool_diagnostics(
+                "INFO biba-invoice-draft",
+                "invoice-draft-recorded-in-memory",
+                journal,
+                console,
+            ),
+            Err(error) => {
+                write_tool_diagnostics("WARN biba-invoice-draft", error, journal, console)
+            }
+        };
+        (result, diagnostics)
     }
 
     /// Parse a pilot transcription and let the trusted host validate the exact
@@ -323,5 +356,81 @@ mod tests {
             ))
         );
         assert_eq!(receiver.drafts(), &[terms]);
+    }
+
+    #[test]
+    fn record_diagnostics_preserve_drafts_and_hide_invoice_fields() {
+        let policy = policy();
+        let terms = expected();
+        let mandate = InvoiceDraftMandate {
+            terms: &terms,
+            recipient: RECIPIENT,
+        };
+        let (mut receiver, domain) = witness(&policy, &mandate);
+        let mut journal = Vec::new();
+        let mut console = Vec::new();
+
+        for (candidate, revision, expected_refusal, message) in [
+            (
+                WRONG_AMOUNT,
+                REVISION,
+                InvoiceDraftRefusal::MandateMismatch,
+                "invoice-draft-mandate-mismatch",
+            ),
+            (
+                VALID,
+                REVISION + 1,
+                InvoiceDraftRefusal::Confidentiality(ConfidentialityError::PolicyChanged),
+                "blp-policy-changed",
+            ),
+        ] {
+            let (result, outputs) = receiver.record_with_diagnostics(
+                candidate,
+                &mandate,
+                &domain,
+                &policy,
+                revision,
+                &mut journal,
+                &mut console,
+            );
+            let error = result.unwrap_err();
+            assert_eq!(error, expected_refusal);
+            if revision != REVISION {
+                assert_eq!(
+                    error
+                        .source()
+                        .unwrap()
+                        .downcast_ref::<ConfidentialityError>(),
+                    Some(&ConfidentialityError::PolicyChanged),
+                );
+            }
+            assert!(outputs.journal.is_none() && outputs.console.is_none());
+            assert_eq!(receiver.drafts(), &[expected()]);
+            assert_eq!(
+                journal,
+                format!("WARN biba-invoice-draft: {message}\n").as_bytes()
+            );
+            assert_eq!(console, format!("{message}\n").as_bytes());
+            journal.clear();
+            console.clear();
+        }
+
+        let (result, outputs) = receiver.record_with_diagnostics(
+            VALID,
+            &mandate,
+            &domain,
+            &policy,
+            REVISION,
+            &mut journal,
+            &mut console,
+        );
+        assert!(result.is_ok());
+        assert!(outputs.journal.is_none() && outputs.console.is_none());
+        assert_eq!(receiver.drafts(), &[expected(), expected()]);
+        assert_eq!(
+            journal,
+            b"INFO biba-invoice-draft: invoice-draft-recorded-in-memory\n"
+        );
+        assert_eq!(console, b"invoice-draft-recorded-in-memory\n");
     }
 }
