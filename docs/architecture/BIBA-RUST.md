@@ -999,3 +999,5 @@ de la cause est requis. Une session sans reçu ou une lecture non autorisée
 n’écrit aucun octet. Le journal et la console ne contiennent que l’issue du
 récepteur mémoire. Les erreurs d’écriture sont retournées séparément.
 La lecture ne rappelle pas le récepteur et préserve le reçu public à un octet.
+
+Dans la fixture mémoire T2.08, l’hôte habilité peut appeler explicitement la méthode opérateur de CadenceRefusal après un refus. Le journal et la console reçoivent uniquement un code prédéfini correspondant à une période nulle, un temps décroissant ou un créneau occupé. Les deux sorties sont réservées aux opérateurs habilités à distinguer les motifs. Les erreurs d’écriture ou de vidage des tampons sont retournées par sortie. La cadence, les décisions et le reçu public suivent le même parcours. Le raccordement à un hôte d’exploitation reste à qualifier.
