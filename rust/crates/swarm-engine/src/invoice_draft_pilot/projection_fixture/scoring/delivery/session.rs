@@ -2,7 +2,9 @@
 
 use super::history::AttemptHistory;
 use super::observation::PublicReceipt;
-use super::{Delivery, Policy, Receiver};
+use super::{Delivery, Grant, Policy, Receiver};
+pub use crate::tool_diagnostics::ToolWriteDiagnosticErrors;
+use crate::tool_diagnostics::write_tool_diagnostics;
 
 /// Failure to open a new fixture session with an already used receiver.
 #[derive(Debug, PartialEq, Eq)]
@@ -61,6 +63,29 @@ impl<'receiver, 'scope, 'approval> ActiveSession<'receiver, 'scope, 'approval> {
 }
 
 impl<'receiver, 'scope> ClosedSession<'receiver, 'scope> {
+    /// Write a closed session's recorded outcome to authorized operator streams.
+    /// The same current grant and policy as the history reader are required.
+    /// An absent or inaccessible record returns None and writes nothing.
+    /// A reported result is only an in-memory observation. Reporting never
+    /// calls the receiver or changes its history. Each sink error is returned.
+    #[must_use]
+    pub fn write_operator_diagnostics(
+        &self,
+        grant: &Grant<'_, '_>,
+        policy: &Policy,
+        revision: u64,
+        journal: &mut impl std::io::Write,
+        console: &mut impl std::io::Write,
+    ) -> Option<ToolWriteDiagnosticErrors> {
+        let diagnostic = self.history.operator_diagnostic(grant, policy, revision)?;
+        let (header, message) = if diagnostic.is_ok() {
+            ("INFO biba-closed-session", "delivery-recorded-in-fixture")
+        } else {
+            ("WARN biba-closed-session", "delivery-refused-in-fixture")
+        };
+        Some(write_tool_diagnostics(header, message, journal, console))
+    }
+
     /// Borrow the history for the same existing read authorization checks.
     /// The caller cannot obtain a mutable reference to rerun delivery.
     pub fn history(&self) -> &AttemptHistory<'receiver, 'scope> {
