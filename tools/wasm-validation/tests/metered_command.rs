@@ -46,3 +46,39 @@ fn metered_profile_exposes_only_its_fuel_import_and_keeps_verdict_shape() {
         assert_eq!(refused.stderr, b"wasm-control-unsupported-profile\n");
     }
 }
+
+#[test]
+fn scalar_profile_distinguishes_fuel_exhaustion_from_other_guest_traps() {
+    let area = tempfile::tempdir().unwrap();
+    let module = area.path().join("rule.wasm");
+    let run = |body: &str, fuel: &str| {
+        let wat = format!(r#"(module (func (export "check") (param i32) (result i32) {body}))"#);
+        std::fs::write(&module, wat::parse_str(wat).unwrap()).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_swarm-wasm-validation"))
+            .arg(&module)
+            .args(["7", fuel])
+            .output()
+            .unwrap()
+    };
+
+    let predicate = "local.get 0 i32.const 7 i32.eq";
+    let success = run(predicate, "100");
+    assert!(success.status.success());
+    assert_eq!(success.stdout, b"WASM_CONTROL_PASS\n");
+    assert!(success.stderr.is_empty());
+
+    let refused = run("i32.const 0", "100");
+    assert_eq!(refused.status.code(), Some(1));
+    assert!(refused.stdout.is_empty());
+    assert_eq!(refused.stderr, b"wasm-control-refused\n");
+
+    let exhausted = run(predicate, "1");
+    assert_eq!(exhausted.status.code(), Some(2));
+    assert!(exhausted.stdout.is_empty());
+    assert_eq!(exhausted.stderr, b"wasm-control-fuel-exhausted\n");
+
+    let other_trap = run("unreachable", "100");
+    assert_eq!(other_trap.status.code(), Some(2));
+    assert!(other_trap.stdout.is_empty());
+    assert_eq!(other_trap.stderr, b"wasm-control-execution\n");
+}

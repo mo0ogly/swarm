@@ -20,7 +20,11 @@ notamment le chargement et la compilation.
 
 La valeur 1 rend le contrôle positif. La valeur 0 rend un refus métier. Les
 autres valeurs et les erreurs de chargement, de profil ou d'exécution rendent
-un échec. La décision d'adoption reste dans le parcours de validation Swarm.
+un échec. Si l'invocation scalaire épuise son fuel, le CLI rend le code de sortie
+2, laisse stdout vide et écrit `wasm-control-fuel-exhausted` sur stderr. Les autres
+traps gardent le diagnostic générique `wasm-control-execution`. L'opérateur peut
+conserver stderr dans le journal du contrôle. La décision d'adoption reste dans
+le parcours de validation Swarm.
 
 ## English
 
@@ -39,8 +43,11 @@ units for this invocation. The Swarm control deadline still applies to the
 whole process, including loading and compilation.
 
 A return value of 1 passes the control and 0 gives a policy refusal. Other
-values and load, profile, or runtime errors fail. Swarm's validation workflow
-retains the adoption decision.
+values and load, profile, or runtime errors fail. If the scalar invocation
+runs out of fuel, the CLI exits with status 2, leaves stdout empty, and writes
+`wasm-control-fuel-exhausted` to stderr. Other traps keep the generic
+`wasm-control-execution` diagnostic. The operator can capture stderr in the
+control journal. Swarm's validation workflow retains the adoption decision.
 
 ## Candidat isolé par tentative / Candidate isolated per attempt
 
