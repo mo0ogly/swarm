@@ -112,6 +112,10 @@ réessaie pas. Le hachage lie la réponse au brouillon sur le canal déjà chois
 L’accusé n’accorde aucun droit et n’atteste ni un stockage durable ni un paiement.
 Le récepteur Python est réservé à la recette.
 
+Les rendus Rust `Display` et `Debug` distinguent l’échec avant envoi de
+l’issue incertaine sans afficher la cause imbriquée. La cause typée reste
+accessible aux appelants via `Error::source`.
+
 ## Vérification
 
 La recette [p02-token-vault](../../tools/verification/recipes/p02-token-vault.json)
