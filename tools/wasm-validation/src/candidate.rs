@@ -105,11 +105,7 @@ fn guest_failure(error: wasmtime::Error) -> Failure {
     ) {
         return Failure::InvalidCandidate;
     }
-    match error.downcast_ref::<wasmtime::Trap>() {
-        Some(wasmtime::Trap::OutOfFuel) => Failure::FuelExhausted,
-        Some(wasmtime::Trap::Interrupt) => Failure::EpochDeadline,
-        _ => Failure::Execution,
-    }
+    Failure::from_guest_trap(error)
 }
 
 /// Apply an optional host deadline to guest execution on its private Engine.

@@ -41,6 +41,17 @@ impl std::fmt::Display for Failure {
 impl std::error::Error for Failure {}
 
 impl Failure {
+    /// Classify a Wasmtime guest call failure without exposing guest error text.
+    /// Fuel and host interruption retain their own codes. All other traps and
+    /// unknown errors use the generic execution diagnostic.
+    fn from_guest_trap(error: wasmtime::Error) -> Self {
+        match error.downcast_ref::<wasmtime::Trap>() {
+            Some(wasmtime::Trap::OutOfFuel) => Self::FuelExhausted,
+            Some(wasmtime::Trap::Interrupt) => Self::EpochDeadline,
+            _ => Self::Execution,
+        }
+    }
+
     /// Return a stable diagnostic without printing module bytes or a private path.
     fn code(&self) -> &'static str {
         match self {
@@ -200,7 +211,8 @@ fn compile(
 }
 
 /// Invoke the closed scalar ABI in a fresh fuel-limited store. The calling protocol
-/// interprets the exit value. Traps and invalid modules cannot produce a candidate.
+/// interprets the exit value. Fuel exhaustion is reported separately from other
+/// guest traps. A failure cannot produce a verdict or a candidate.
 fn invoke(bytes: &[u8], input: i32, fuel: u64) -> Result<i32, Failure> {
     let (engine, module) = compile(bytes, Profile::Scalar, false)?;
     let limits = StoreLimitsBuilder::new().memories(0).tables(0).build();
@@ -213,7 +225,7 @@ fn invoke(bytes: &[u8], input: i32, fuel: u64) -> Result<i32, Failure> {
         .map_err(|_| Failure::UnsupportedProfile)?;
     predicate
         .call(&mut store, input)
-        .map_err(|_| Failure::Execution)
+        .map_err(Failure::from_guest_trap)
 }
 
 /// Preserve the original binary control ABI: only 0 and 1 are valid.
