@@ -787,6 +787,8 @@ scellement et celle du retrait. Le retrait reste non confirmé.
 
 Le témoin T4.01 exerce l’écriture explicite du code agrégé dans le journal opérateur et sur stderr. Il vérifie que la console reçoit le même code malgré une erreur d’écriture du journal. Les deux causes typées sont toujours disponibles dans la même erreur après les écritures. La garde des clés en exploitation reste à qualifier.
 
+Le témoin T4.02 vérifie aussi le journal opérateur et stderr après retrait de la clé. Pour une ouverture refusée sur un autre objet, ces deux sorties protégées reçoivent uniquement document-cipher-access-denied. Une erreur d’écriture du journal laisse la console disponible. La qualification de la copie et de son récepteur en exploitation reste ouverte.
+
 ## Séquences bornées des gardes — T4.04
 
 Le harnais Rust combine les gardes actuelles Biba et BLP sur sept actions
