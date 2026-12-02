@@ -5,6 +5,7 @@
     "rust/Cargo.lock",
     "rust/crates/swarm-engine/Cargo.toml",
     "rust/crates/swarm-engine/src/document_cipher.rs",
+    "rust/crates/swarm-engine/src/tool_diagnostics.rs",
     "rust/crates/swarm-engine/src/ephemeral_keys.rs",
     "rust/crates/swarm-engine/src/lib.rs",
     "rust/crates/swarm-engine/src/passage_rank.rs",
@@ -25,7 +26,7 @@
         "document_cipher::tests::preserves_sealing_and_withdrawal_causes_independently ... ok",
         "test result: ok. 4 passed; 0 failed"
       ],
-      "required_stderr": []
+      "required_stderr": ["document-cipher-seal-cleanup"]
     },
     {
       "id": "check-owned-key-withdrawal",

@@ -746,6 +746,8 @@ both fail, `document-cipher-seal-cleanup` identifies the combined failure.
 The caller can inspect the sealing and withdrawal causes separately.
 Withdrawal remains unconfirmed.
 
+The T4.01 witness exercises explicit writing of the combined code to the operator journal and stderr. It verifies that the console receives the same code when the journal write fails. Both typed causes are still available in the original error after the writes. Operational key custody remains unqualified.
+
 ## Bounded guard sequences — T4.04
 
 The Rust harness composes the current Biba and BLP guards over seven
