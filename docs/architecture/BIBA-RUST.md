@@ -894,7 +894,9 @@ Une transaction SQLite d’écriture préalable compte les appels et les octets
 UTF-8, réserve ces unités et conserve l’identifiant d’émission et l’empreinte.
 Le rejeu exact retrouve l’imputation après réouverture et ne la répète pas.
 Un rejeu divergent, une fenêtre superposée, une nouvelle demande hors
-fenêtre ou à épuisement échoue. Une erreur de commit impose une relecture.
+fenêtre ou à épuisement échoue. Une erreur de commit impose une relecture. Le diagnostic Rust `Debug`
+garde cette action de reprise et masque les détails des causes. Les appelants
+de confiance peuvent consulter la cause typée via `Error::source`.
 La fixture travaille sur sa propre base. Elle n’émet aucun appel et
 n’authentifie ni portée, ni récepteur. Ces preuves relèvent du point d’émission.
 
