@@ -2,6 +2,8 @@
 //! role attribution and the protected Git receiver owns the real commit fence.
 
 use crate::AgentGuardError;
+pub use crate::tool_diagnostics::ToolWriteDiagnosticErrors;
+use crate::tool_diagnostics::write_tool_diagnostics;
 use sha2::{Digest, Sha256};
 use swarm_identity_contract::{digest, name};
 use swarm_protection_contract::{
@@ -113,6 +115,32 @@ impl<'a> CollectedPromotion<'a> {
 }
 
 impl ReviewedPromotion<'_> {
+    /// Execute the existing handoff guard once and report the boundary reached.
+    /// Both streams must be authorized to observe the handoff category. A
+    /// return from the receiver does not establish a Git effect. The receiver
+    /// value and the two reporting failures are returned independently.
+    #[must_use]
+    pub fn execute_with_diagnostics<T>(
+        self,
+        context: &AdmissionContext,
+        approval: Approval<'_>,
+        now: OffsetDateTime,
+        receiver: impl FnOnce(&Proposal, &AdmissionContext) -> T,
+        journal: &mut impl std::io::Write,
+        console: &mut impl std::io::Write,
+    ) -> (Result<T, AgentGuardError>, ToolWriteDiagnosticErrors) {
+        let result = self.execute(context, approval, now, receiver);
+        let (header, message) = match &result {
+            Ok(_) => (
+                "INFO biba-git-handoff",
+                "q03-receiver-returned: verify the receiver outcome before claiming a Git effect",
+            ),
+            Err(error) => ("WARN biba-git-handoff", error.code()),
+        };
+        let diagnostics = write_tool_diagnostics(header, message, journal, console);
+        (result, diagnostics)
+    }
+
     /// Recheck role separation, candidate context, current evidence and exact
     /// approval before forwarding the typed proposal. The caller must fence
     /// the authenticated approval and current review through dispatch. The
@@ -423,5 +451,65 @@ mod tests {
         );
         assert_eq!(calls.get(), 0);
         assert_eq!(reference.take(), NEW);
+    }
+
+    #[test]
+    fn handoff_diagnostics_report_the_guard_without_interpreting_the_receiver() {
+        let context = context();
+        let raw = candidate();
+        let collect = || CollectedPromotion::from_candidate(&raw, "collector", &context).unwrap();
+        let candidate_sha256 = collect().candidate_sha256().to_owned();
+        let action_sha256 = collect().action_sha256().to_owned();
+        let review = review(&candidate_sha256, &action_sha256);
+        let binding = approval(&action_sha256, &context);
+        let attempt = || collect().review(review, NOW).unwrap();
+        let approval = || Approval {
+            binding: &binding,
+            review,
+            expires_at: NOW + time::Duration::seconds(1),
+        };
+        let mut journal = Vec::new();
+        let mut console = Vec::new();
+        let calls = Cell::new(0);
+        let (result, diagnostics) = attempt().execute_with_diagnostics(
+            &context,
+            approval(),
+            NOW,
+            |_, _| {
+                calls.set(calls.get() + 1);
+                Err::<(), _>(std::io::Error::other("private receiver result"))
+            },
+            &mut journal,
+            &mut console,
+        );
+        assert_eq!(calls.get(), 1);
+        assert!(diagnostics.journal.is_none() && diagnostics.console.is_none());
+        assert_eq!(
+            result.unwrap().unwrap_err().to_string(),
+            "private receiver result"
+        );
+        assert_eq!(
+            journal,
+            b"INFO biba-git-handoff: q03-receiver-returned: verify the receiver outcome before claiming a Git effect\n"
+        );
+        assert_eq!(
+            console,
+            b"q03-receiver-returned: verify the receiver outcome before claiming a Git effect\n"
+        );
+
+        journal.clear();
+        console.clear();
+        let (result, diagnostics) = attempt().execute_with_diagnostics(
+            &context,
+            approval(),
+            approval().expires_at,
+            |_, _| panic!("the expired approval must not reach the receiver"),
+            &mut journal,
+            &mut console,
+        );
+        assert_eq!(refusal(result).code(), "q03-approval-expired");
+        assert!(diagnostics.journal.is_none() && diagnostics.console.is_none());
+        assert_eq!(journal, b"WARN biba-git-handoff: q03-approval-expired\n");
+        assert_eq!(console, b"q03-approval-expired\n");
     }
 }

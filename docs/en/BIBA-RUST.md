@@ -913,6 +913,13 @@ server and enforcing its receiver contract remain open.
 
 ## Git promotion role handoff — Q03
 
+The `execute_with_diagnostics` entry point writes to the authorized operator
+journal and console. It reports either the guard's refusal code or that the
+receiver returned. Operators must verify the receiver outcome before claiming a
+Git effect. The typed result and both potential reporting failures are
+returned separately.
+
+
 The Rust fixture decodes a Git proposal with the production PAEA decoder.
 It requires attributed sources and binds the positive review to the
 collector, the SHA-256 of the received bytes, the canonical action and the

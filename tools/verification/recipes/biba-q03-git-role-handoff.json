@@ -18,7 +18,8 @@
       "rejects_unknown_fields_and_missing_sources_before_review ... ok",
       "review_binds_collector_raw_bytes_action_and_distinct_validator ... ok",
       "execution_requires_fresh_review_exact_approval_and_distinct_roles ... ok",
-      "3 passed; 0 failed"
+      "handoff_diagnostics_report_the_guard_without_interpreting_the_receiver ... ok",
+      "4 passed; 0 failed"
     ],
     "required_stderr": []
   }]
