@@ -922,6 +922,11 @@ Un refus antérieur préserve le puits. Une erreur de l’outil impose une
 observation de son effet avant reprise. La réussite est limitée au puits
 mémoire du pilote. L’attribution et la copie gérée réelles restent ouvertes.
 
+Le point d’appel de la fixture écrit le message opérateur dans le journal et
+la console via les sorties autorisées. Le détail de l’outil reste dans la cause
+typée. Les deux sorties sont tentées et leurs erreurs d’écriture ou de vidage
+sont remontées séparément. Le diagnostic n’exécute aucun rejeu.
+
 ### Diagnostics de reprise P01
 
 Un identifiant d’émission vide est une erreur d’entrée. Un rejeu divergent

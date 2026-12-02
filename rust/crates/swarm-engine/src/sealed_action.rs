@@ -2,7 +2,7 @@
 
 use crate::{BibaAccess, BibaDenied, Integrity, check_biba};
 use ring::hmac;
-use std::fmt;
+use std::{fmt, io};
 use swarm_confidentiality::{Classification, ConfidentialityError, ExecutionDomain, Policy};
 use swarm_identity_contract::name;
 use swarm_protection_contract::{Action, AdmissionContext, Proposal, canonicalize};
@@ -141,7 +141,6 @@ pub struct ToolWriteAuthority<'a> {
 }
 
 /// Refusal before calling the selected tool, or the tool's own result error.
-#[derive(Debug)]
 pub enum ToolWriteError<E> {
     Seal(SealError),
     DestinationMismatch,
@@ -150,7 +149,7 @@ pub enum ToolWriteError<E> {
     Effect(E),
 }
 
-impl<E: std::error::Error + 'static> fmt::Display for ToolWriteError<E> {
+impl<E> fmt::Display for ToolWriteError<E> {
     /// Distinguish an admission refusal from an effect error without echoing inputs.
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.write_str(match self {
@@ -160,6 +159,13 @@ impl<E: std::error::Error + 'static> fmt::Display for ToolWriteError<E> {
             Self::Integrity(_) => "tool write integrity refused",
             Self::Effect(_) => "tool reported an error; verify its effect before retry",
         })
+    }
+}
+
+impl<E> fmt::Debug for ToolWriteError<E> {
+    /// Render the operator message without including the nested error.
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, out)
     }
 }
 
@@ -173,6 +179,35 @@ impl<E: std::error::Error + 'static> std::error::Error for ToolWriteError<E> {
             Self::Integrity(cause) => Some(cause),
             Self::Effect(cause) => Some(cause),
         }
+    }
+}
+
+/// I/O failures from the two independent diagnostic outputs. A failed
+/// output may contain a partial message. Neither field describes the tool effect.
+#[must_use]
+pub struct ToolWriteDiagnosticErrors {
+    pub journal: Option<io::Error>,
+    pub console: Option<io::Error>,
+}
+
+impl<E> ToolWriteError<E> {
+    /// Write and flush the safe failure message to the caller's authorized journal
+    /// and operational console. The caller must authorize both recipients to
+    /// observe this failure category. Both outputs are attempted. Write/flush
+    /// errors are returned separately and leave this operation error intact.
+    /// No tool action or replay is triggered.
+    pub fn write_diagnostics(
+        &self,
+        journal: &mut impl io::Write,
+        console: &mut impl io::Write,
+    ) -> ToolWriteDiagnosticErrors {
+        let journal = writeln!(journal, "ERROR biba-tool-write: {self}")
+            .and_then(|()| journal.flush())
+            .err();
+        let console = writeln!(console, "{self}")
+            .and_then(|()| console.flush())
+            .err();
+        ToolWriteDiagnosticErrors { journal, console }
     }
 }
 
@@ -470,11 +505,81 @@ mod tests {
                 Err::<(), _>(std::io::Error::other("fixture receiver error"))
             },
         );
-        assert!(matches!(error, Err(ToolWriteError::Effect(cause))
-            if cause.to_string() == "fixture receiver error"));
+        let error = error.unwrap_err();
+        let message = "tool reported an error; verify its effect before retry";
+        let cause = std::error::Error::source(&error)
+            .unwrap()
+            .downcast_ref::<io::Error>()
+            .unwrap();
+        assert_eq!(cause.to_string(), "fixture receiver error");
+        assert_eq!(error.to_string(), message);
+        assert_eq!(format!("{error:?}"), message);
+        assert_eq!(format!("{error:#?}"), message);
+
+        let mut journal = Vec::new();
+        let mut console = Vec::new();
+        let outputs = error.write_diagnostics(&mut journal, &mut console);
+        assert!(outputs.journal.is_none());
+        assert!(outputs.console.is_none());
+        assert_eq!(
+            journal,
+            format!("ERROR biba-tool-write: {message}\n").as_bytes()
+        );
+        assert_eq!(console, format!("{message}\n").as_bytes());
         assert_eq!(allowed.receiver, ["recorded", "observed-before-error"]);
         for denied in [high, down, wrong, old_registry] {
             assert!(denied.receiver.is_empty());
         }
+    }
+
+    #[test]
+    fn sealed_tool_write_reports_diagnostic_io_failures_independently() {
+        struct FailWrite;
+        impl io::Write for FailWrite {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::Error::from(io::ErrorKind::BrokenPipe))
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                panic!("failed write must not be reported as flushed");
+            }
+        }
+
+        struct FailFlush;
+        impl io::Write for FailFlush {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::Error::from(io::ErrorKind::PermissionDenied))
+            }
+        }
+
+        let error = ToolWriteError::<io::Error>::DestinationMismatch;
+        let outputs = error.write_diagnostics(&mut FailWrite, &mut FailFlush);
+        assert_eq!(outputs.journal.unwrap().kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(
+            outputs.console.unwrap().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+
+        let mut journal = Vec::new();
+        let outputs = error.write_diagnostics(&mut journal, &mut FailWrite);
+        assert!(outputs.journal.is_none());
+        assert_eq!(outputs.console.unwrap().kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(
+            journal,
+            b"ERROR biba-tool-write: tool destination or registry differs\n"
+        );
+
+        let mut console = Vec::new();
+        let outputs = error.write_diagnostics(&mut FailFlush, &mut console);
+        assert_eq!(
+            outputs.journal.unwrap().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert!(outputs.console.is_none());
+        assert_eq!(console, b"tool destination or registry differs\n");
     }
 }

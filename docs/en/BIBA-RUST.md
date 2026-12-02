@@ -872,6 +872,11 @@ preserves the sink. A tool error requires observing its effect before
 retry. The result is limited to the pilot's memory sink. Actual registry
 attribution and managed-copy operation remain open.
 
+The fixture call site writes the operator message to the authorized journal
+and console. Tool details remain in the typed cause. Both outputs are
+attempted, with independent write or flush errors. Reporting never replays
+the tool action.
+
 ### P01 recovery diagnostics
 
 An empty emission ID is an input error. A divergent replay identifies a

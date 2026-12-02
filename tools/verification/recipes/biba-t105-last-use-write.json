@@ -17,7 +17,8 @@
       ],
       "expected_exit": 0,
       "required_stdout": [
-        "sealed_action::tests::sealed_tool_write_checks_both_guards_and_the_exact_destination_before_effect ... ok"
+        "sealed_action::tests::sealed_tool_write_checks_both_guards_and_the_exact_destination_before_effect ... ok",
+        "sealed_action::tests::sealed_tool_write_reports_diagnostic_io_failures_independently ... ok"
       ],
       "required_stderr": []
     }
