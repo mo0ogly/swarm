@@ -7,6 +7,7 @@ mod linux_peer_credentials;
 #[cfg(target_os = "linux")]
 pub use swarm_linux_prerequisites as linux_prerequisites;
 mod biba;
+mod tool_diagnostics;
 pub mod mcp_biba;
 #[cfg(any(test, feature = "test-fixtures"))]
 pub mod q03_git_handoff;

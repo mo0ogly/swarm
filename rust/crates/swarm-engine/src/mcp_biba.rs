@@ -1,7 +1,8 @@
 //! Strict Biba gates for trusted MCP adapters. This module owns neither MCP
 //! transport, identity discovery, business approval nor a durable effect journal.
 
-use crate::sealed_action::{ToolWriteDiagnosticErrors, write_tool_diagnostics};
+pub use crate::tool_diagnostics::ToolWriteDiagnosticErrors;
+use crate::tool_diagnostics::write_tool_diagnostics;
 use crate::{AgentGuardError, BibaAccess, Integrity, check_biba};
 use sha2::{Digest, Sha256};
 use swarm_identity_contract::{name, text};
