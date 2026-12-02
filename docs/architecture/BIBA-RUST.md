@@ -990,3 +990,12 @@ avant l’appel au récepteur. L’attribution des rôles et des preuves, le
 verrouillage d’autorité, la transaction Git réelle et le rapprochement de
 l’effet restent à la charge de l’hôte et du récepteur protégés. La fixture
 est compilée dans les tests ou avec la fonctionnalité test-fixtures explicite.
+
+## Diagnostic d’une session fermée — T2.07
+
+Le récepteur mémoire de test permet de journaliser un résultat après fermeture
+avec `write_operator_diagnostics`. Le même mandat courant que pour la relecture
+de la cause est requis. Une session sans reçu ou une lecture non autorisée
+n’écrit aucun octet. Le journal et la console ne contiennent que l’issue du
+récepteur mémoire. Les erreurs d’écriture sont retournées séparément.
+La lecture ne rappelle pas le récepteur et préserve le reçu public à un octet.

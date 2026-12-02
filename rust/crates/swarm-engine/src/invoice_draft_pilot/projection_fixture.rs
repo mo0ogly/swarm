@@ -574,6 +574,20 @@ mod tests {
         let aborted = open().abort();
         assert!(aborted.history().decisions().is_empty());
         assert_eq!(aborted.history().replay(&endpoint, &policy, REVISION), None);
+        let mut journal = Vec::new();
+        let mut console = Vec::new();
+        assert!(
+            aborted
+                .write_operator_diagnostics(
+                    &authority.grant(),
+                    &policy,
+                    REVISION,
+                    &mut journal,
+                    &mut console
+                )
+                .is_none()
+        );
+        assert!(journal.is_empty() && console.is_empty());
 
         let (closed, lost_receipt) = open().finish(&policy, REVISION);
         assert_eq!(lost_receipt, Some(PublicReceipt::Recorded));
@@ -582,6 +596,79 @@ mod tests {
             closed.history().replay(&endpoint, &policy, REVISION),
             lost_receipt
         );
+
+        assert!(
+            closed
+                .write_operator_diagnostics(
+                    &authority.grant(),
+                    &policy,
+                    REVISION + 1,
+                    &mut journal,
+                    &mut console
+                )
+                .is_none()
+        );
+        let foreign = ScoringAuthority::for_fixture(
+            &domain,
+            RECIPIENT,
+            REVISION,
+            Thresholds::new(30, 70).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            closed
+                .write_operator_diagnostics(
+                    &foreign.grant(),
+                    &policy,
+                    REVISION,
+                    &mut journal,
+                    &mut console
+                )
+                .is_none()
+        );
+        assert!(journal.is_empty() && console.is_empty());
+        let output = closed
+            .write_operator_diagnostics(
+                &authority.grant(),
+                &policy,
+                REVISION,
+                &mut journal,
+                &mut console,
+            )
+            .unwrap();
+        assert!(output.journal.is_none() && output.console.is_none());
+        assert_eq!(
+            journal,
+            b"INFO biba-closed-session: delivery-recorded-in-fixture\n"
+        );
+        assert_eq!(console, b"delivery-recorded-in-fixture\n");
+        assert_eq!(closed.history().decisions(), &[ReviewDecision::Approve]);
+
+        journal.clear();
+        console.clear();
+        let other_endpoint = Endpoint::for_fixture(RECIPIENT.into());
+        let refused =
+            ActiveSession::open(Receiver::for_fixture(&authority, &other_endpoint), issue())
+                .unwrap()
+                .finish(&policy, REVISION);
+        assert_eq!(refused.1.unwrap().encode(), *b"0");
+        let outputs = refused
+            .0
+            .write_operator_diagnostics(
+                &authority.grant(),
+                &policy,
+                REVISION,
+                &mut journal,
+                &mut console,
+            )
+            .unwrap();
+        assert!(outputs.journal.is_none() && outputs.console.is_none());
+        assert_eq!(
+            journal,
+            b"WARN biba-closed-session: delivery-refused-in-fixture\n"
+        );
+        assert_eq!(console, b"delivery-refused-in-fixture\n");
+        assert!(refused.0.history().decisions().is_empty());
 
         let mut used = Receiver::for_fixture(&authority, &endpoint);
         used.receive(issue(), &policy, REVISION).unwrap();

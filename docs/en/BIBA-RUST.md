@@ -938,3 +938,12 @@ nothing to the receiver. Trusted role and review attribution, authority
 fencing, the actual Git transaction and real effect reconciliation remain
 responsibilities of the protected host and receiver. The fixture support
 is built only with tests or the explicit test-fixtures feature.
+
+## Closed-session diagnostics — T2.07
+
+The in-memory fixture can report its closed-session result through
+`write_operator_diagnostics`. It requires the same current grant as the
+original diagnostic reader. An absent record and an unauthorized read
+both leave the outputs empty. The journal and console state only the
+fixture receiver's outcome. Separate writer errors are returned.
+Reading diagnostics never calls the receiver or changes the one-byte public receipt.
