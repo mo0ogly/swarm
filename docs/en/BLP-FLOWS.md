@@ -30,6 +30,13 @@ The `security-proofs-engine` test also compares the digest and fields returned
 by `security-show` against the source inventory bytes. A mismatch fails the
 check at the engine reader.
 
+On the native API, an administrator's `security-show` request authenticated
+with a Trust bearer token and an unsupported schema version retains HTTP 400 and code `format`.
+The fixed `security-schema-unsupported` reason appears in `failure.reason`
+and in `outcome.error_reason` on the `web-outcome` console line. The local
+launcher redirects that output to `server.log`. Access refusals and decode
+failures retain their existing diagnostics.
+
 ## Inventoried boundaries
 
 | Flows | Sources → recipients | Required integration |

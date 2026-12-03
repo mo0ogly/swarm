@@ -495,6 +495,37 @@ mod ancillary_tests {
         assert_eq!(json["outcome"]["error_reason"], "blp-preparation-request-fields");
     }
 
+    /// Exercise native NDJSON in both console-capture and file sinks.
+    #[test]
+    fn security_observation_schema_reason_reaches_native_console_and_log() {
+        let reason = "security-schema-unsupported";
+        let outcome = NativeJobOutcome::from_error(swarm_web::HttpServiceError::Root {
+            operation: "trust-command",
+            cause: Box::new(swarm_engine::RootStoreError::Trust(Box::new(
+                swarm_engine::TrustError::Invalid(reason),
+            ))),
+        });
+        let event = OutcomeEvent {
+            schema_version: 1,
+            event: "web-outcome",
+            outcome: outcome.record(),
+        };
+        let mut console = Vec::new();
+        line(&mut console, &event).unwrap();
+        let mut log = tempfile::tempfile().unwrap();
+        line(&mut log, &event).unwrap();
+        use std::io::{Read, Seek};
+        log.rewind().unwrap();
+        let mut logged = Vec::new();
+        log.read_to_end(&mut logged).unwrap();
+        assert_eq!(logged, console);
+        assert!(console.ends_with(b"\n"));
+        let json: serde_json::Value = serde_json::from_slice(&logged).unwrap();
+        assert_eq!(json["outcome"]["status"], 400);
+        assert_eq!(json["outcome"]["error"], "format");
+        assert_eq!(json["outcome"]["error_reason"], reason);
+    }
+
     /// Typed fixture causes cross both late native wrappers. This tests actual
     /// owner/branch traversal, not a real HTTP write fault or Git execution.
     #[test]
