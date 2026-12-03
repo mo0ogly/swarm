@@ -515,7 +515,7 @@ mod tests {
             parser.feed(tail).unwrap();
             match expected {
                 Some(code) => {
-                    let failure = parser.finish().unwrap_err();
+                    let failure = parser.finish().err().expect("EOF must refuse");
                     assert_eq!(failure.code(), code);
                     assert_eq!(failure.to_string(), code);
                     assert_eq!(format!("{failure:?}"), code);
@@ -528,7 +528,11 @@ mod tests {
         trailing.feed(done).unwrap();
         trailing.feed(partial).unwrap();
         assert_eq!(
-            trailing.finish().unwrap_err().code(),
+            trailing
+                .finish()
+                .err()
+                .expect("trailing partial event must refuse")
+                .code(),
             "api-sse-event-truncated"
         );
     }
