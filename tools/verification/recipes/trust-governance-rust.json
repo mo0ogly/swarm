@@ -68,6 +68,8 @@
         "PASS extension-across-rotation",
         "PASS strict-cli-checkpoint-missing",
         "PASS strict-http-checkpoint-missing",
+        "PASS strict-native-checkpoint-reason-logged",
+        "PASS strict-native-checkpoint-log-omits-proof",
         "PASS strict-cli-checkpoint-verified",
         "PASS strict-http-checkpoint-verified",
         "PASS strict-extension-across-rotation",

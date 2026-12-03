@@ -131,7 +131,9 @@ impl NativeJobOutcome {
             schema_version: 1,
             status: self.status.as_u16(),
             error: self.failure.as_ref().map(HttpServiceError::code),
-            error_reason: self.failure.as_ref().and_then(super::project_memory::derivation_reason),
+            error_reason: self.failure.as_ref().and_then(|error| {
+                error.checkpoint_reason().or_else(|| super::project_memory::derivation_reason(error))
+            }),
             observation_causes: self.observation_causes.iter().map(|cause| cause.code()).collect(),
             recorded_work: self
                 .recorded_work
