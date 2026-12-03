@@ -262,3 +262,10 @@ The object lives in its owner's memory. Persistence, custody and
 cadence remain the owner's responsibility. Existing strict verification
 retains its requirements. Append-only storage, third-party time and
 independent custody require separate qualification.
+
+The strict native checkpoint verifier exposes the fixed cause in HTTP
+`failure.reason`. The same reason appears in `outcome.error_reason` on the
+service console’s `web-outcome` line. The local launcher redirects that
+output to `server.log`. For example, a missing checkpoint returns 409
+with code `trust-proof-integrity` and reason `trust-public-checkpoint-required`.
+The response and log carry no signature, key or bundle data.

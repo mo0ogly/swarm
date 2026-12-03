@@ -159,6 +159,17 @@ pub enum HttpServiceError {
     TelemetryInput(swarm_engine::TelemetryInputError),
 }
 impl HttpServiceError {
+    /// Fixed public reason from strict checkpoint verification. Used by the
+    /// HTTP reply and native observer without exposing the underlying error text.
+    fn checkpoint_reason(&self) -> Option<&'static str> {
+        match self {
+            Self::Root { operation: "trust-verify-checkpoint", cause } => {
+                cause.trust_failure().map(swarm_engine::TrustError::reason)
+            }
+            _ => None,
+        }
+    }
+
     /// Collect typed auxiliary effects through all primary and cleanup branches.
     /// No message parsing, mutation or inferred rollback; pending transport
     /// outcomes have their own accessor and must also be retained by their owner.
@@ -1580,10 +1591,8 @@ fn error_reply(error: HttpServiceError, head: bool) -> Result<HttpReply, HttpSer
     {
         document["failure"]["reason"]=reason.into();
     }
-    if let HttpServiceError::Root { operation: "trust-verify-checkpoint", cause } = &error {
-        if let Some(failure) = cause.trust_failure() {
-            document["failure"]["reason"] = failure.reason().into();
-        }
+    if let Some(reason) = error.checkpoint_reason() {
+        document["failure"]["reason"] = reason.into();
     }
     if let Some((work, revision)) = error.recorded_work() {
         document["recorded_work"] = serde_json::json!({"id":work,"revision":revision});
@@ -1998,6 +2007,39 @@ mod tests {
             assert_eq!(http["failure"].get("reason").and_then(serde_json::Value::as_str), reason);
             assert_eq!(log.get("error_reason").and_then(serde_json::Value::as_str), reason);
             assert!(!log.to_string().contains("fixture-private-reason"));
+        }
+    }
+
+    /// The observer and HTTP share the fixed reason for strict checkpoints,
+    /// while raw parser errors and other Trust operations stay outside it.
+    #[test]
+    fn strict_checkpoint_safe_reason_matches_http_and_owner_record() {
+        let cases = [
+            ("trust-verify-checkpoint",
+             swarm_engine::TrustError::Integrity("trust-public-checkpoint-required"),
+             StatusCode::CONFLICT, Some("trust-public-checkpoint-required")),
+            ("trust-verify",
+             swarm_engine::TrustError::Integrity("trust-public-checkpoint-required"),
+             StatusCode::CONFLICT, None),
+            ("trust-verify-checkpoint",
+             swarm_engine::TrustError::Json(serde_json::from_str::<bool>(
+                 "\"fixture-private-checkpoint\"").unwrap_err()),
+             StatusCode::BAD_REQUEST, Some("document Actions de confiance invalide")),
+        ];
+        for (operation, error, status, reason) in cases {
+            let code = error.code();
+            let reply = error_reply(root(operation, RootStoreError::Trust(Box::new(error))), false).unwrap();
+            let (outcome, response) = NativeJobOutcome::from_reply(reply);
+            assert_eq!(response.status(), status);
+            assert_eq!(outcome.failure.as_ref().unwrap().code(), code);
+            let http: serde_json::Value = serde_json::from_slice(response.body()).unwrap();
+            let record = serde_json::to_value(outcome.record()).unwrap();
+            assert_eq!(http["failure"]["code"], code);
+            assert_eq!(record["error"], code);
+            assert_eq!(http["failure"].get("reason").and_then(serde_json::Value::as_str), reason);
+            assert_eq!(record.get("error_reason").and_then(serde_json::Value::as_str), reason);
+            assert!(!http.to_string().contains("fixture-private-checkpoint"));
+            assert!(!record.to_string().contains("fixture-private-checkpoint"));
         }
     }
 

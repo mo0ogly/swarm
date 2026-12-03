@@ -117,7 +117,19 @@ def main():
         check('strict-http-checkpoint-verified', http(strict,with_checkpoint,actor='')['checkpoint_verified'])
         changed=copy.deepcopy(with_checkpoint);changed['export']['evidence'][0]['actor']='forged'
         check('altered-proof-denied',cli(['trust','public-verify'],changed,expected=2)['failure']['code']=='trust-proof-integrity')
-        server.cleanup();server=Server(binary,root,out,'governance-restarted');server.capture_async(out/'restarted-stream.jsonl')
+        server.cleanup()
+        server=Server(binary,root,out,'governance-restarted');server.capture_async(out/'restarted-stream.jsonl')
+        # The first owned reader joined during cleanup. Read its complete file,
+        # written from the native console stream, without polling or a new call.
+        captured=(out/'server-stream.jsonl').read_text()
+        outcomes=[frame['outcome'] for frame in map(json.loads,captured.splitlines())
+                  if frame.get('event')=='web-outcome']
+        missing_outcomes=[outcome for outcome in outcomes
+                          if outcome.get('error_reason')==http_missing['reason']]
+        check('strict-native-checkpoint-reason-logged',len(missing_outcomes)==1 and
+              missing_outcomes[0]['status']==409 and missing_outcomes[0]['error']==http_missing['code'])
+        check('strict-native-checkpoint-log-omits-proof',all(
+            value not in captured for value in (proof['anchor']['signature'],proof['trusted_key']['public_key'])))
         reopened=server.request('/api/v1/trust-actions',observe=False)
         check('business-replay-after-server-restart',http('reconcile',command('reconcile',action_id=action['id']),'executor')['state']=='reconciled' and len(cli(['trust','show'])['ledger'])==1)
         check('restart-loses-private-capability',reopened['public_evidence_runtime']['private_available'][key_id] is False)

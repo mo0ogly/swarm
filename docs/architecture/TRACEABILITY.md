@@ -323,3 +323,11 @@ L’objet reste en mémoire pendant la vie du détenteur. Son propriétaire
 choisit la persistance, la garde et la cadence. Le chemin de vérification
 stricte existant garde ses obligations. Le stockage à ajout seul, le
 temps tiers et la garde indépendante restent à qualifier.
+
+Sur l’API native, le vérificateur de checkpoint strict expose la cause fixe
+dans `failure.reason`. Le même motif figure dans `outcome.error_reason` de
+la ligne `web-outcome`, émise sur la console du service et redirigée vers
+`server.log` par le lanceur local. Par exemple, un checkpoint manquant
+renvoie 409 avec le code `trust-proof-integrity` et le motif
+`trust-public-checkpoint-required`. La réponse et le journal n’exposent
+aucune signature, clé ou donnée du bundle.
