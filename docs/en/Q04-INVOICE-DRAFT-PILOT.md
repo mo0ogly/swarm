@@ -109,6 +109,10 @@ observes one append in the valid case and verifies no append for a different
 instance, stale revision, or changed policy. Network authentication and
 webhook effects require separate qualification.
 
+The refusal retains its typed confidentiality cause for trusted Rust callers.
+The authorized journal and console display the same
+`delivery-refused-in-fixture` code for every refusal.
+
 ## T2.05 · Public receipt and observation
 
 The receiver separates a closed public acknowledgement from the fixture

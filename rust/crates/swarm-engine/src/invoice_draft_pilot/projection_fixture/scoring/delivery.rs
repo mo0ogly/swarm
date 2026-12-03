@@ -9,6 +9,7 @@ use super::{
     Grant, Policy, Projected, ProjectionRefusal, ReviewDecision, ScoredSource, ScoringAuthority,
 };
 use crate::invoice_draft_pilot::artifact::RestitutionChecked;
+use std::{error::Error, fmt};
 use swarm_confidentiality::ConfidentialityError;
 
 /// A negotiated fixture endpoint, distinct from other endpoints with its name.
@@ -61,6 +62,25 @@ pub enum DeliveryRefusal {
     ChangedRevision,
     AlreadyReceived,
     Domain(ConfidentialityError),
+}
+
+impl fmt::Display for DeliveryRefusal {
+    /// Keep every refusal indistinguishable in the existing operator message.
+    /// The typed cause is available separately to trusted Rust callers.
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str("delivery-refused-in-fixture")
+    }
+}
+
+impl Error for DeliveryRefusal {
+    /// Expose a confidentiality cause to trusted error handling without
+    /// including it in the formatted journal or console message.
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Domain(cause) => Some(cause),
+            _ => None,
+        }
+    }
 }
 
 /// In-memory receiver configured with a fixture authority and endpoint.
@@ -116,5 +136,38 @@ impl<'receiver, 'scope> Receiver<'receiver, 'scope> {
     /// Observe the single in-memory effect.
     pub fn decisions(&self) -> &[ReviewDecision] {
         self.decision.as_slice()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn refusal_display_keeps_the_same_code_without_losing_the_typed_cause() {
+        for (refusal, expected_cause) in [
+            (DeliveryRefusal::WrongAuthority, None),
+            (DeliveryRefusal::WrongEndpoint, None),
+            (DeliveryRefusal::ChangedRevision, None),
+            (DeliveryRefusal::AlreadyReceived, None),
+            (
+                DeliveryRefusal::Domain(ConfidentialityError::PolicyChanged),
+                Some(&ConfidentialityError::PolicyChanged),
+            ),
+            (
+                DeliveryRefusal::Domain(ConfidentialityError::AccessDenied),
+                Some(&ConfidentialityError::AccessDenied),
+            ),
+        ] {
+            assert_eq!(refusal.to_string(), "delivery-refused-in-fixture");
+            assert_eq!(
+                refusal.source().map(|cause| {
+                    cause
+                        .downcast_ref::<ConfidentialityError>()
+                        .expect("typed cause")
+                }),
+                expected_cause,
+            );
+        }
     }
 }
