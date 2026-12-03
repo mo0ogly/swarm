@@ -92,12 +92,14 @@ La CI lie les deux verdicts du graphe au binaire Swarm, à son profil,
 au validateur et au module via leurs empreintes. Le reçu est lu au
 chemin émis par la compilation courante. La fixture utilise l’image figée
 nommée dans ce reçu. Une empreinte incohérente interrompt le contrôle avant
-l’exécution du graphe.
+l’exécution du graphe. Le checkout jetable de CI fournit au dépôt inerte
+l’identité des commits de test.
 
 CI binds both graph decisions to the engine binary, native profile,
 validator and module by their digests. The profile receipt comes from the
 path reported by the current build. The fixture uses the frozen image
-named by that receipt. A digest mismatch aborts before the graph runs.
+named by that receipt. A digest mismatch aborts before the graph runs. The
+ephemeral CI checkout provides the identity for commits in the inert repository.
 
 ## Build and verification / Construction et vérification
 

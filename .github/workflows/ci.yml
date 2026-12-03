@@ -134,6 +134,9 @@ jobs:
         run: |
           export TMPDIR="$SWARM_RUNNER_TMPDIR"
           export SWARM_PROTECTED_FIXTURE_AREA="$SWARM_RUNNER_TMPDIR"
+          # The managed graph creates commits in a separate inert repository.
+          git config --local user.name 'Owned fixture'
+          git config --local user.email 'fixture@example.invalid'
           cargo build --locked --manifest-path tools/wasm-validation/Cargo.toml --target-dir "$SWARM_RUNNER_TMPDIR/wasm-control-target" --bin swarm-wasm-validation
           binary="$(cat .cache/ci-native-candidate/binary.path)"
           python3 tests/rust_wasm_validation_control.py --binary "$binary" --profile .cache/ci-native-candidate/profile.json \
