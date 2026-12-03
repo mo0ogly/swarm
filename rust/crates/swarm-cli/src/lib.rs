@@ -1971,6 +1971,21 @@ fn report(error: CliError, json_mode: bool, english: bool, err: &mut dyn Write) 
             "Le helper n’a reçu aucune attribution d’espace de travail. Vérifiez l’attribution de l’espace de travail avant de reprendre."
         };
         format!("{} — {detail}", error.code())
+    } else if matches!(
+        &error,
+        CliError::Root(cause)
+            if matches!(cause.as_ref(), swarm_engine::RootStoreError::Launch(launch)
+                if matches!(launch.as_ref(), swarm_engine::AgentLaunchError::Cause {
+                    code: "biba-workspace-instance-changed",
+                    ..
+                }))
+    ) {
+        let detail = if english {
+            "The workspace instance has changed. Check the current attribution before preparing again."
+        } else {
+            "L’instance de l’espace de travail a changé. Vérifiez l’attribution courante avant de refaire la préparation."
+        };
+        format!("{} — {detail}", error.code())
     } else if english && matches!(&error, CliError::Unsupported) {
         "Command is not yet ported in this Rust development binary.".into()
     } else {
@@ -2389,6 +2404,50 @@ mod recorded_work_tests {
                     assert!(message.contains(code));
                     assert!(message.trim_end().ends_with(detail));
                 }
+            }
+        }
+    }
+
+    /// The production diagnostic writer distinguishes the direct workspace-instance
+    /// cause from an ordinary refusal. It keeps stable codes, safe causes and exit
+    /// status in both languages and output formats without exposing private context.
+    #[test]
+    fn cli_changed_workspace_instance_explains_safe_recovery() {
+        let code = "biba-workspace-instance-changed";
+        for (english, detail) in [
+            (true, "Check the current attribution before preparing again."),
+            (false, "Vérifiez l’attribution courante avant de refaire la préparation."),
+        ] {
+            for json in [true, false] {
+                let launch = swarm_engine::AgentLaunchError::Cause {
+                    code,
+                    cause: Box::new(io::Error::new(io::ErrorKind::InvalidInput, "PRIVATE context")),
+                };
+                let error = CliError::Root(Box::new(swarm_engine::RootStoreError::Launch(
+                    Box::new(launch),
+                )));
+                let mut output = Vec::new();
+                let result = report(error, json, english, &mut output);
+                assert_eq!(result.code, 2);
+                assert!(result.diagnostic_error.is_none());
+                let message = String::from_utf8(output).unwrap();
+                assert!(!message.contains("PRIVATE"));
+                if json {
+                    let failure: serde_json::Value = serde_json::from_str(&message).unwrap();
+                    assert_eq!(failure["failure"]["code"], code);
+                    assert_eq!(failure["failure"]["retryable"], false);
+                    assert!(failure["failure"]["message"].as_str().unwrap().ends_with(detail));
+                    assert!(failure["failure"]["causes"]
+                        .as_array().unwrap().iter().any(|cause| cause == "io-kind:InvalidInput"));
+                } else {
+                    assert!(message.contains(code));
+                    assert!(message.trim_end().ends_with(detail));
+                }
+
+                let mut neighbor = Vec::new();
+                let refusal = CliError::Root(Box::new(swarm_engine::RootStoreError::Refused(code)));
+                assert_eq!(report(refusal, json, english, &mut neighbor).code, 2);
+                assert!(!String::from_utf8(neighbor).unwrap().contains(detail));
             }
         }
     }
