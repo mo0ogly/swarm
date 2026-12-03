@@ -64,6 +64,9 @@ failed and interrupted turns after applying the `prepare dialogue` reader
 check. Add `--json` to capture a structured summary in a journal. The command
 does not publish individual turn data. A refusal emits no summary, and an
 output failure leaves the dialogue unchanged.
+The CLI fixture also checks the separation between a summary flush failure
+on stdout and a diagnostic write failure on stderr. The launcher retains both
+causes and the summary bytes remain limited to the counts.
 
 ## Replay the focused qualification
 
