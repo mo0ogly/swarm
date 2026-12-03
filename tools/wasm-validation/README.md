@@ -245,6 +245,19 @@ when reached, and the final outcome. The exit code and stdout contract are
 the same as for the original profile. The original command continues to
 use a single plain-text line for a refusal and a quiet stderr on success.
 
+Un profil signé qui passe la vérification de signature puis échoue au contrôle
+de l’ABI de soumission émet, lorsque la cause est connue, une ligne
+`capabilities` avant l’issue finale. Les codes fixes sont
+`wasm-control-profile-imports` pour le contrat des imports et
+`wasm-control-profile-memory` pour le contrat de mémoire. L’issue conserve
+`wasm-control-unsupported-profile`, le code de sortie 2 et `stdout` vide.
+
+When the signed module passes signature verification but fails a classified
+submission ABI check, the diagnostic writes a `capabilities` line before the
+final outcome. The fixed codes are `wasm-control-profile-imports` and
+`wasm-control-profile-memory`. The outcome retains
+`wasm-control-unsupported-profile`, exit status 2 and empty `stdout`.
+
 Les lignes concernent un seul processus. Le parent peut les rattacher à
 son reçu de commande. Elles excluent les chemins, labels, identifiants
 d’appel, module, clé et signature. L’horodatage est celui de l’hôte en
