@@ -117,6 +117,10 @@ un ajout unique pour l’envoi nominal et l’absence d’ajout pour les
 instances divergentes, la révision périmée ou la politique modifiée.
 L’authentification réseau et l’effet d’un webhook restent à qualifier.
 
+Le refus conserve sa cause de confidentialité typée pour les appelants Rust
+de confiance. Le journal et la console autorisés affichent le même code
+`delivery-refused-in-fixture` pour tous les refus.
+
 ## T2.05 · Accusé public et relevé du pilote
 
 Le récepteur distingue l’accusé public du diagnostic de l’hôte de

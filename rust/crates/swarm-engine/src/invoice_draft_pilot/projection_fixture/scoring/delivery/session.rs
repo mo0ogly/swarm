@@ -78,12 +78,17 @@ impl<'receiver, 'scope> ClosedSession<'receiver, 'scope> {
         console: &mut impl std::io::Write,
     ) -> Option<ToolWriteDiagnosticErrors> {
         let diagnostic = self.history.operator_diagnostic(grant, policy, revision)?;
-        let (header, message) = if diagnostic.is_ok() {
-            ("INFO biba-closed-session", "delivery-recorded-in-fixture")
-        } else {
-            ("WARN biba-closed-session", "delivery-refused-in-fixture")
-        };
-        Some(write_tool_diagnostics(header, message, journal, console))
+        Some(match diagnostic {
+            Ok(()) => write_tool_diagnostics(
+                "INFO biba-closed-session",
+                "delivery-recorded-in-fixture",
+                journal,
+                console,
+            ),
+            Err(refusal) => {
+                write_tool_diagnostics("WARN biba-closed-session", refusal, journal, console)
+            }
+        })
     }
 
     /// Borrow the history for the same existing read authorization checks.
