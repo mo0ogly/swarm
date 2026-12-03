@@ -28,9 +28,10 @@
         "same_shape_wrong_amount_preserves_receiver ... ok",
         "debug_omits_invoice_values_without_changing_json ... ok",
         "record_diagnostics_preserve_drafts_and_hide_invoice_fields ... ok",
-        "6 passed; 0 failed"
+        "record_diagnostic_write_failures_preserve_draft_and_policy_refusal ... ok",
+        "7 passed; 0 failed"
       ],
-      "required_stderr": []
+      "required_stderr": ["invoice-draft-recorded-in-memory"]
     }
   ]
 }

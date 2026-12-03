@@ -40,6 +40,11 @@ and currency. The JSON used for validation and draft delivery still contains
 these fields and must remain on the protected path. This type does not
 emit console messages or application log entries.
 
+`record_with_diagnostics` reports only the result category. The Rust fixture
+checks that one admitted draft is added if the journal or stderr fails. It
+also checks that stale policy preserves the typed refusal and existing drafts
+if both outputs fail.
+
 The `tools/verification/recipes/biba-t110-invoice-wasmtime.json` recipe takes
 absolute paths to `pdftotext` and the Wasmtime validator via `T110_PDFTOTEXT`
 and `T110_WASM_VALIDATOR`. The test uses synthetic PDF files and an in-memory
