@@ -276,7 +276,9 @@ Local delivery: reusing an unchanged candidate also requires its retained qualif
 
 The biba-t408-kani-strict-guard recipe runs Kani over the candidate's actual
 swarm-engine/src/biba.rs. Symbolic inputs cover all four levels and three
-operations. Three harnesses check the decision table, the fields retained
-on denial, and the read-to-write property for a fixed subject and fixed
-labels. The proof covers the pure function. Label attribution, transport,
+operations. Four harnesses check the decision table, the fields retained
+on denial, and the absence of an integrity increase across read–write and
+read–invoke–write chains with fixed labels. A coverage check establishes that
+a chain including invocation can be fully allowed. The proof covers the pure
+function. Label attribution, transport,
 effect mediation and policy transitions require separate evidence.

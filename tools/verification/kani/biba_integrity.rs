@@ -69,3 +69,24 @@ fn approved_read_and_write_do_not_raise_integrity_between_objects() {
     let allowed_write = check_biba(subject, LEVELS[destination_index], BibaAccess::Write).is_ok();
     assert!(!(allowed_read && allowed_write) || destination_index <= source_index);
 }
+
+/// Compose three checks of the real guard across two actors and fixed labels.
+/// This proves a property of the decision sequence only. No actual callee,
+/// delegation semantics or effect attribution is modeled.
+#[kani::proof]
+fn approved_read_invoke_and_write_do_not_raise_integrity() {
+    let source_index = level();
+    let actor_index = level();
+    let callee_index = level();
+    let destination_index = level();
+    let actor = LEVELS[actor_index];
+    let callee = LEVELS[callee_index];
+
+    let allowed_read = check_biba(actor, LEVELS[source_index], BibaAccess::Read).is_ok();
+    let allowed_invoke = check_biba(actor, callee, BibaAccess::Invoke).is_ok();
+    let allowed_write =
+        check_biba(callee, LEVELS[destination_index], BibaAccess::Write).is_ok();
+    let all_allowed = allowed_read && allowed_invoke && allowed_write;
+    kani::cover!(all_allowed, "read, invoke and write can all be allowed");
+    assert!(!all_allowed || destination_index <= source_index);
+}

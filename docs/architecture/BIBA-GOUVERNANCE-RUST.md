@@ -351,8 +351,10 @@ Livraison locale : la réutilisation d’un candidat inchangé exige aussi ses p
 
 La recette biba-t408-kani-strict-guard exécute Kani sur le fichier
 swarm-engine/src/biba.rs du candidat. Les entrées symboliques couvrent
-les quatre niveaux et les trois opérations. Trois harnais vérifient la
-table de décision, les champs rendus lors d’un refus et la propriété
-lecture-écriture avec sujet et labels fixes. La preuve porte sur la
-fonction pure. L’attribution des labels, le transport, le contrôleur
+les quatre niveaux et les trois opérations. Quatre harnais vérifient
+la table de décision, les champs rendus lors d’un refus et l’absence
+de hausse d’intégrité à travers les chaînes lecture–écriture et
+lecture–invocation–écriture, à labels fixes. Un témoin vérifie qu’une
+chaîne comportant une invocation entièrement autorisée est atteignable.
+La preuve porte sur la fonction pure. L’attribution des labels, le transport, le contrôleur
 d’effets et les changements de politique restent des preuves distinctes.
