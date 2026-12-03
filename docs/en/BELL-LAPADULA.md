@@ -460,6 +460,13 @@ Go cancellations that could update the SQL column alone. Receipt replay
 follows the existing branch, and the reader verdict still applies before
 commit on successful responses.
 
+For this typed refusal, the CLI reports the status mismatch on `stderr`
+and asks the operator to check the protected source before retrying.
+The diagnostic is available in English and French, as text or with
+`--json`. It retains the public code and exit status 2. A compound close
+failure retains its own recovery diagnostic. The message carries no turn
+contents, and the CLI opens no additional journal.
+
 BF-16d verification: `preparation_dialogue_readers.rs` extended to 8/8 —
 the new
 `use_proposal_replay_and_list_adopt_classified_answer_without_reader_control`
