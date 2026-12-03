@@ -66,7 +66,15 @@ jobs:
                   or profile['no_fixture_feature'] is not True
                   or profile['sha256'] != sha256):
               raise SystemExit('managed Wasmtime native profile mismatch')
+          frozen = Path(build['binary']).resolve(strict=True)
+          if frozen != Path(profile['binary']).resolve(strict=True):
+              raise SystemExit('managed Wasmtime native candidate path mismatch')
+          with frozen.open('rb') as binary:
+              frozen_sha256 = hashlib.file_digest(binary, 'sha256').hexdigest()
+          if frozen_sha256 != sha256:
+              raise SystemExit('managed Wasmtime frozen candidate digest mismatch')
           (directory / 'profile.json').write_bytes(profile_bytes)
+          (directory / 'binary.path').write_text(str(frozen) + '\n')
           PYEOF
       - name: Retain native compiler failure channels
         if: failure()
@@ -127,7 +135,8 @@ jobs:
           export TMPDIR="$SWARM_RUNNER_TMPDIR"
           export SWARM_PROTECTED_FIXTURE_AREA="$SWARM_RUNNER_TMPDIR"
           cargo build --locked --manifest-path tools/wasm-validation/Cargo.toml --target-dir "$SWARM_RUNNER_TMPDIR/wasm-control-target" --bin swarm-wasm-validation
-          python3 tests/rust_wasm_validation_control.py --binary bin/swarm --profile .cache/ci-native-candidate/profile.json \
+          binary="$(cat .cache/ci-native-candidate/binary.path)"
+          python3 tests/rust_wasm_validation_control.py --binary "$binary" --profile .cache/ci-native-candidate/profile.json \
             --control "$SWARM_RUNNER_TMPDIR/wasm-control-target/debug/swarm-wasm-validation" --output .cache/ci-wasm-native-graph
       - name: Check authority log rotation and history through Admin
         env:
