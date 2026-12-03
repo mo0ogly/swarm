@@ -295,18 +295,21 @@ impl Sse {
         }
         Ok(())
     }
-    /// EOF is success only after stopped + DONE and complete nonempty content.
+    /// Return text only after a complete stop and DONE sequence with no buffered
+    /// event. At transport EOF distinguish an unfinished event from a missing
+    /// logical end or empty text. Both paths discard partial provider content.
     fn finish(self) -> Result<Response> {
-        if !self.done || !self.stopped || !self.buffer.is_empty() || self.content.trim().is_empty()
-        {
-            Err(Error::refused("api-sse-incomplete"))
-        } else {
-            Ok(Response {
-                content: self.content,
-                usage: self.usage,
-                reported_model: self.model,
-            })
+        if !self.buffer.is_empty() {
+            return Err(Error::refused("api-sse-event-truncated"));
         }
+        if !self.done || !self.stopped || self.content.trim().is_empty() {
+            return Err(Error::refused("api-sse-incomplete"));
+        }
+        Ok(Response {
+            content: self.content,
+            usage: self.usage,
+            reported_model: self.model,
+        })
     }
 }
 /// Perform one configured text API call. TLS uses system trust; redirects and
@@ -494,6 +497,42 @@ mod tests {
             assert!(parser.finish().is_err());
         }
     }
+    /// Synthetic chunks cover EOF before an event separator and EOF at a
+    /// complete event boundary. No remote content may reach the diagnostic.
+    #[test]
+    fn sse_eof_distinguishes_truncated_event_from_incomplete_stream() {
+        let stopped = event(json!({"content":"ok"}), json!("stop"));
+        let done = b"data: [DONE]\n\n";
+        let partial = b"data: PRIVATE_FIXTURE";
+        for (prefix, tail, expected) in [
+            (&b""[..], &partial[..], Some("api-sse-event-truncated")),
+            (&stopped[..], &b""[..], Some("api-sse-incomplete")),
+            (&stopped[..], &b"data: [DO"[..], Some("api-sse-event-truncated")),
+            (&stopped[..], &done[..], None),
+        ] {
+            let mut parser = Sse::new(None, None);
+            parser.feed(prefix).unwrap();
+            parser.feed(tail).unwrap();
+            match expected {
+                Some(code) => {
+                    let failure = parser.finish().unwrap_err();
+                    assert_eq!(failure.code(), code);
+                    assert_eq!(failure.to_string(), code);
+                    assert_eq!(format!("{failure:?}"), code);
+                }
+                None => assert_eq!(parser.finish().unwrap().content, "ok"),
+            }
+        }
+        let mut trailing = Sse::new(None, None);
+        trailing.feed(&stopped).unwrap();
+        trailing.feed(done).unwrap();
+        trailing.feed(partial).unwrap();
+        assert_eq!(
+            trailing.finish().unwrap_err().code(),
+            "api-sse-event-truncated"
+        );
+    }
+
     #[test]
     fn duplicate_tool_declaration_must_not_be_erased() {
         let mut p = Sse::new(None, None);

@@ -313,7 +313,10 @@ sélectionnées. La préparation textuelle dispose d’un parcours HTTP JSON ou 
 En SSE, le client Rust distingue un événement JSON qui n’est pas un objet
 (`api-sse-event-object-required`) d’une erreur déclarée par le fournisseur
 (`api-provider-declared-error`). Ces codes refusent la réponse sans publier son
-contenu ni transformer la réponse partielle en candidat.
+contenu ni transformer la réponse partielle en candidat. À la fin du transport,
+un événement encore en tampon remonte `api-sse-event-truncated`. Un flux sans
+fin logique complète ou sans texte, arrivé à une frontière d’événement,
+remonte `api-sse-incomplete`. Les deux refus écartent la réponse partielle.
 Quand la CLI rend une erreur API typée sur stderr en mode texte, elle ajoute son code technique au message traduit. Le corps reçu et la cause brute restent privés. Le diagnostic JSON et l’erreur enregistrée du tour de préparation gardent leur format.
 La sonde manuelle de connexion utilise un parcours HTTP JSON distinct.
 Les erreurs de fournisseur et les attentes suivent les
