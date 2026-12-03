@@ -34,7 +34,7 @@
         "derivation_cipher_diagnostics_keep_the_typed_provenance_cause ... ok",
         "8 passed; 0 failed"
       ],
-      "required_stderr": ["revision-conflict"]
+      "required_stderr": ["revision-conflict", "project-memory-selected-twice"]
     }
   ]
 }
