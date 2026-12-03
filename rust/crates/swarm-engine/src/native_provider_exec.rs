@@ -247,6 +247,27 @@ mod tests {
         }
     }
 
+    /// Missing attribution refuses before setup, with no executable fixture.
+    /// The actual gate record retains the code without a path or prompt.
+    #[test]
+    fn missing_workspace_attribution_refuses_before_exec_and_has_safe_gate_record() {
+        let marker = "/owned-inert-bt02-missing/provider";
+        let provider = Provider { command: marker.into(), ..Default::default() };
+        let prompt = b"fixture-private-bt02-prompt";
+        let prepared = PreparedExec::prepare(
+            &provider, &[], Path::new("/owned-inert-bt02-missing"), prompt,
+        ).unwrap();
+        let error = prepared.execute(Path::new("/owned-inert-bt02-root")).unwrap_err();
+        let code = "agent-execution-workspace-witness-required";
+        assert!(matches!(&error, E::Refused("agent-execution-workspace-witness-required")));
+        let frame = crate::agent_execution_gate::diagnostic(&error);
+        let wire = serde_json::to_string(&frame).unwrap();
+        assert_eq!(frame.code, code);
+        assert_eq!(frame.kind, "pre_exec_failure");
+        assert!(!wire.contains(marker));
+        assert!(!wire.contains("fixture-private-bt02-prompt"));
+    }
+
     /// Engine-computed variables append after a witness; an inherited name is
     /// never overridden, and invalid or duplicate names refuse.
     #[test]

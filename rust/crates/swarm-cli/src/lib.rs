@@ -1958,6 +1958,19 @@ fn report(error: CliError, json_mode: bool, english: bool, err: &mut dyn Write) 
             "Les statuts du tour conservé divergent. Vérifiez la source protégée avant de réessayer."
         };
         format!("{} — {detail}", error.code())
+    } else if matches!(
+        &error,
+        CliError::Root(cause)
+            if matches!(cause.as_ref(), swarm_engine::RootStoreError::Refused(
+                "agent-execution-workspace-witness-required"
+            ))
+    ) {
+        let detail = if english {
+            "The helper received no workspace attribution. Check the workspace attribution before retrying."
+        } else {
+            "Le helper n’a reçu aucune attribution d’espace de travail. Vérifiez l’attribution de l’espace de travail avant de reprendre."
+        };
+        format!("{} — {detail}", error.code())
     } else if english && matches!(&error, CliError::Unsupported) {
         "Command is not yet ported in this Rust development binary.".into()
     } else {
@@ -2346,6 +2359,35 @@ mod recorded_work_tests {
                 } else {
                     assert!(rendered.contains(code));
                     assert!(rendered.trim_end().ends_with(detail));
+                }
+            }
+        }
+    }
+
+    /// Exercise the existing console encoder and preserve the non-retryable
+    /// code without turning the absence of an attribution into a new authority.
+    #[test]
+    fn cli_missing_workspace_attribution_explains_safe_recovery() {
+        let code = "agent-execution-workspace-witness-required";
+        for (english, detail) in [
+            (false, "Vérifiez l’attribution de l’espace de travail avant de reprendre."),
+            (true, "Check the workspace attribution before retrying."),
+        ] {
+            for json in [false, true] {
+                let error = CliError::Root(Box::new(swarm_engine::RootStoreError::Refused(code)));
+                let mut stderr = Vec::new();
+                let result = report(error, json, english, &mut stderr);
+                assert_eq!(result.code, 2);
+                assert!(result.diagnostic_error.is_none());
+                let message = String::from_utf8(stderr).unwrap();
+                if json {
+                    let failure: serde_json::Value = serde_json::from_str(&message).unwrap();
+                    assert_eq!(failure["failure"]["code"], code);
+                    assert_eq!(failure["failure"]["retryable"], false);
+                    assert!(failure["failure"]["message"].as_str().unwrap().ends_with(detail));
+                } else {
+                    assert!(message.contains(code));
+                    assert!(message.trim_end().ends_with(detail));
                 }
             }
         }

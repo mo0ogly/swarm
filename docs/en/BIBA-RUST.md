@@ -254,6 +254,12 @@ proofs, refusals and open criteria. Sources connect agent, planner, reviewer and
 CLI preparation to `native_provider_exec`. Failures refuse before exec without
 an unconfined fallback; no privilege is increased.
 
+Missing workspace attribution stops the helper before provider execution.
+The gate diagnostic frame carries `agent-execution-workspace-witness-required`.
+The CLI keeps that code and asks the operator to check the authorized workspace
+attribution before retrying, in English and French. The message carries no path
+or input content.
+
 The gate supplies the expected workspace inode. `Sandbox::prepare_bound` opens
 and pins that inode before inspection; Landlock rules and `fchdir` use the same
 FD. Replacement refuses. Every descriptor this crate holds lives above 2
