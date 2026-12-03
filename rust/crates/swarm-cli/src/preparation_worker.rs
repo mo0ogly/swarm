@@ -214,9 +214,9 @@ fn usage(value: Option<&serde_json::Value>) -> Result<Option<swarm_engine::Usage
 
 /// Private helper entry: exact fixed-size stdin gate, never a user-facing grant.
 /// Root verifies the actual registered parent and current source before exec.
-/// Errors close stdin explicitly; no provider prompt appears in argv or logs.
+/// The engine reads the owned channel and reports typed failures before exec.
+/// No provider prompt appears in argv or logs.
 pub(super) fn execute_cli_gate(a: &Arguments) -> Result<u8, CliError> {
-    use std::io::Read;
     if a.pos.len() != 3
         || !a.input.is_empty()
         || !a.output.is_empty()
@@ -226,43 +226,9 @@ pub(super) fn execute_cli_gate(a: &Arguments) -> Result<u8, CliError> {
     {
         return Err(CliError::Usage);
     }
-    let mut token = [0u8; 64];
-    let read = std::io::stdin()
-        .lock()
-        .read_exact(&mut token)
-        .map_err(|e| swarm_engine::preparation_worker_error("preparation-cli-gate-read", e));
-    if let Err(primary) = read {
-        let closed = nix::unistd::close(0)
-            .map_err(|e| swarm_engine::preparation_worker_error("preparation-cli-gate-close", e));
-        return Err(CliError::Root(Box::new(match closed {
-            Ok(()) => primary,
-            Err(cleanup) => E::Cleanup {
-                primary: Some(Box::new(primary)),
-                cleanup: Box::new(cleanup),
-            },
-        })));
-    }
-    let token = match std::str::from_utf8(&token) {
-        Ok(token) => token,
-        Err(error) => {
-            let primary =
-                swarm_engine::preparation_worker_error("preparation-cli-gate-invalid", error);
-            let closed = nix::unistd::close(0).map_err(|e| {
-                swarm_engine::preparation_worker_error("preparation-cli-gate-close", e)
-            });
-            return Err(CliError::Root(Box::new(match closed {
-                Ok(()) => primary,
-                Err(cleanup) => E::Cleanup {
-                    primary: Some(Box::new(primary)),
-                    cleanup: Box::new(cleanup),
-                },
-            })));
-        }
-    };
     match swarm_engine::execute_preparation_cli_gate(
         std::path::Path::new(&a.root),
         &a.pos[1],
-        token,
         std::path::Path::new(&a.pos[2]),
     ) {
         Ok(never) => match never {},
