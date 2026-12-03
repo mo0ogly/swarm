@@ -266,6 +266,11 @@ du fournisseur. La trame de diagnostic destinée au superviseur porte le code
 de vérifier l’attribution autorisée avant de reprendre, en français et en
 anglais. Ce message n’inclut ni chemin ni contenu d’entrée.
 
+Si l’instance ouverte diffère de l’attribution retenue, le helper refuse
+avec le code `biba-workspace-instance-changed`. La CLI conserve le code et
+indique de vérifier l’attribution courante avant de refaire la préparation.
+Le motif est distinct de l’attribution absente et du changement d’exécutable.
+
 Le gate fournit l’inode attendu du workspace. `Sandbox::prepare_bound` ouvre et
 épingle cet inode avant inspection ; règles Landlock et `fchdir` utilisent ce
 même descripteur. Un remplacement refuse. Tout descripteur détenu par la crate

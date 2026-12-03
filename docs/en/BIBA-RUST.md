@@ -260,6 +260,11 @@ The CLI keeps that code and asks the operator to check the authorized workspace
 attribution before retrying, in English and French. The message carries no path
 or input content.
 
+If the opened workspace differs from its retained attribution, the helper
+refuses with `biba-workspace-instance-changed`. The CLI keeps that code and
+asks the operator to check the current attribution before preparing again.
+This reason is distinct from missing attribution and executable changes.
+
 The gate supplies the expected workspace inode. `Sandbox::prepare_bound` opens
 and pins that inode before inspection; Landlock rules and `fchdir` use the same
 FD. Replacement refuses. Every descriptor this crate holds lives above 2
