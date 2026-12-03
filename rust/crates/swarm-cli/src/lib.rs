@@ -1961,9 +1961,7 @@ fn report(error: CliError, json_mode: bool, english: bool, err: &mut dyn Write) 
     } else if matches!(
         &error,
         CliError::Root(cause)
-            if matches!(cause.as_ref(), swarm_engine::RootStoreError::Refused(
-                "agent-execution-workspace-witness-required"
-            ))
+            if cause.code() == "agent-execution-workspace-witness-required"
     ) {
         let detail = if english {
             "The helper received no workspace attribution. Check the workspace attribution before retrying."
@@ -2389,20 +2387,29 @@ mod recorded_work_tests {
             (true, "Check the workspace attribution before retrying."),
         ] {
             for json in [false, true] {
-                let error = CliError::Root(Box::new(swarm_engine::RootStoreError::Refused(code)));
-                let mut stderr = Vec::new();
-                let result = report(error, json, english, &mut stderr);
-                assert_eq!(result.code, 2);
-                assert!(result.diagnostic_error.is_none());
-                let message = String::from_utf8(stderr).unwrap();
-                if json {
-                    let failure: serde_json::Value = serde_json::from_str(&message).unwrap();
-                    assert_eq!(failure["failure"]["code"], code);
-                    assert_eq!(failure["failure"]["retryable"], false);
-                    assert!(failure["failure"]["message"].as_str().unwrap().ends_with(detail));
-                } else {
-                    assert!(message.contains(code));
-                    assert!(message.trim_end().ends_with(detail));
+                for cause in [
+                    swarm_engine::RootStoreError::Refused(code),
+                    swarm_engine::preparation_worker_error(
+                        code,
+                        std::io::Error::other("private fixture cause"),
+                    ),
+                ] {
+                    let error = CliError::Root(Box::new(cause));
+                    let mut stderr = Vec::new();
+                    let result = report(error, json, english, &mut stderr);
+                    assert_eq!(result.code, 2);
+                    assert!(result.diagnostic_error.is_none());
+                    let message = String::from_utf8(stderr).unwrap();
+                    assert!(!message.contains("private fixture cause"));
+                    if json {
+                        let failure: serde_json::Value = serde_json::from_str(&message).unwrap();
+                        assert_eq!(failure["failure"]["code"], code);
+                        assert_eq!(failure["failure"]["retryable"], false);
+                        assert!(failure["failure"]["message"].as_str().unwrap().ends_with(detail));
+                    } else {
+                        assert!(message.contains(code));
+                        assert!(message.trim_end().ends_with(detail));
+                    }
                 }
             }
         }

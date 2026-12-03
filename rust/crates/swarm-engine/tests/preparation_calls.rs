@@ -341,6 +341,11 @@ fn worker_finish_persists_a_nonempty_failure_diagnostic() {
     for (name, failure, expected) in [
         ("blank", " \t\n", "preparation-call-failed"),
         ("specific", "preparation-cli-exit-failed", "preparation-cli-exit-failed"),
+        (
+            "missing-workspace-witness",
+            "agent-execution-workspace-witness-required",
+            "agent-execution-workspace-witness-required",
+        ),
     ] {
         let f = Fixture::new(name);
         let turn = f.admit("failure-diagnostic");
