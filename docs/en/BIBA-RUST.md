@@ -909,6 +909,10 @@ unknown, the error names schema installation, window registration or
 reservation. The caller rereads that stage and retains the SQLite cause
 before resuming.
 
+For a pre-commit lock refusal, the fixture checks the journal and stderr for
+the fixed message `P01 ledger operation failed`. The typed `DatabaseBusy`
+cause remains available to the caller. The fixture ledger goes from zero to
+one reservation after the lock is released.
 
 ## MCP integrity gates — Q02
 
