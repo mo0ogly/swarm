@@ -433,4 +433,77 @@ mod tests {
         );
         assert_eq!(console, b"invoice-draft-recorded-in-memory\n");
     }
+
+    /// Failed diagnostics preserve the single draft append or the typed policy
+    /// refusal. Observe the actual safe journal and stderr bytes separately.
+    #[test]
+    fn record_diagnostic_write_failures_preserve_draft_and_policy_refusal() {
+        use std::io;
+
+        let policy = policy();
+        let terms = expected();
+        let mandate = InvoiceDraftMandate {
+            terms: &terms,
+            recipient: RECIPIENT,
+        };
+        let (mut receiver, domain) = witness(&policy, &mandate);
+        let expected_drafts = [expected(), expected(), expected()];
+        let mut closed_journal: &mut [u8] = &mut [];
+        let mut closed_console: &mut [u8] = &mut [];
+
+        let (result, outputs) = receiver.record_with_diagnostics(
+            VALID,
+            &mandate,
+            &domain,
+            &policy,
+            REVISION,
+            &mut closed_journal,
+            &mut io::stderr().lock(),
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(outputs.journal.unwrap().kind(), io::ErrorKind::WriteZero);
+        assert!(outputs.console.is_none());
+        assert_eq!(receiver.drafts(), &expected_drafts[..2]);
+
+        let mut journal = tempfile::NamedTempFile::new().unwrap();
+        let (result, outputs) = receiver.record_with_diagnostics(
+            VALID,
+            &mandate,
+            &domain,
+            &policy,
+            REVISION,
+            &mut journal,
+            &mut closed_console,
+        );
+        assert_eq!(result, Ok(()));
+        assert!(outputs.journal.is_none());
+        assert_eq!(outputs.console.unwrap().kind(), io::ErrorKind::WriteZero);
+        assert_eq!(receiver.drafts(), &expected_drafts);
+        assert_eq!(
+            std::fs::read(journal.path()).unwrap(),
+            b"INFO biba-invoice-draft: invoice-draft-recorded-in-memory\n"
+        );
+
+        let (result, outputs) = receiver.record_with_diagnostics(
+            VALID,
+            &mandate,
+            &domain,
+            &policy,
+            REVISION + 1,
+            &mut closed_journal,
+            &mut closed_console,
+        );
+        let refusal = result.unwrap_err();
+        assert_eq!(
+            refusal,
+            InvoiceDraftRefusal::Confidentiality(ConfidentialityError::PolicyChanged)
+        );
+        assert_eq!(
+            refusal.source().unwrap().downcast_ref::<ConfidentialityError>(),
+            Some(&ConfidentialityError::PolicyChanged)
+        );
+        assert_eq!(outputs.journal.unwrap().kind(), io::ErrorKind::WriteZero);
+        assert_eq!(outputs.console.unwrap().kind(), io::ErrorKind::WriteZero);
+        assert_eq!(receiver.drafts(), &expected_drafts);
+    }
 }

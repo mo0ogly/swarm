@@ -42,6 +42,11 @@ ni la devise. Le JSON utilisé pour valider et remettre le brouillon contient
 toujours ces champs et doit rester dans le parcours protégé. Le pilote
 n’émet aucun message console ou journal applicatif depuis ce type.
 
+`record_with_diagnostics` consigne uniquement la catégorie du résultat. Le
+témoin Rust vérifie qu’un brouillon admis est ajouté une fois si le journal
+ou stderr échoue. Il vérifie qu’une politique périmée conserve le refus
+typé et les brouillons déjà présents si les deux sorties échouent.
+
 La recette `tools/verification/recipes/biba-t110-invoice-wasmtime.json`
 exige les chemins absolus de `pdftotext` et du validateur `candidate-submit-v1`
 via `T110_PDFTOTEXT` et `T110_WASM_VALIDATOR`. Le lot met en œuvre une recette
