@@ -483,6 +483,23 @@ mod tests {
         assert_eq!(lost, Some(PublicReceipt::Recorded));
         assert_eq!(history.replay(&endpoint, &policy, REVISION), lost);
         assert_eq!(history.record(issue(), &policy, REVISION), None);
+        let mut journal = Vec::new();
+        let mut console = Vec::new();
+        let errors = history
+            .write_operator_diagnostics(
+                &authority.grant(),
+                &policy,
+                REVISION,
+                &mut journal,
+                &mut console,
+            )
+            .expect("recorded outcome for the current operator");
+        assert!(errors.journal.is_none() && errors.console.is_none());
+        assert_eq!(
+            journal,
+            b"INFO biba-attempt-history: delivery-recorded-in-fixture\n"
+        );
+        assert_eq!(console, b"delivery-recorded-in-fixture\n");
         assert_eq!(history.decisions(), &[ReviewDecision::Approve]);
     }
 
@@ -517,6 +534,19 @@ mod tests {
             )
             .unwrap();
         let mut history = AttemptHistory::for_fixture(Receiver::for_fixture(&authority, &endpoint));
+        let mut journal = Vec::new();
+        let mut console = Vec::new();
+        assert!(
+            history
+                .write_operator_diagnostics(
+                    &authority.grant(),
+                    &policy,
+                    REVISION,
+                    &mut journal,
+                    &mut console
+                )
+                .is_none()
+        );
         assert_eq!(
             history.record(delivery, &policy, REVISION),
             Some(PublicReceipt::Unavailable)
@@ -539,6 +569,38 @@ mod tests {
             history.operator_diagnostic(&authority.grant(), &policy, REVISION + 1),
             None
         );
+        for (grant, revision) in [
+            (foreign.grant(), REVISION),
+            (authority.grant(), REVISION + 1),
+        ] {
+            assert!(
+                history
+                    .write_operator_diagnostics(
+                        &grant,
+                        &policy,
+                        revision,
+                        &mut journal,
+                        &mut console
+                    )
+                    .is_none()
+            );
+        }
+        assert!(journal.is_empty() && console.is_empty());
+        let errors = history
+            .write_operator_diagnostics(
+                &authority.grant(),
+                &policy,
+                REVISION,
+                &mut journal,
+                &mut console,
+            )
+            .expect("recorded refusal for the current operator");
+        assert!(errors.journal.is_none() && errors.console.is_none());
+        assert_eq!(
+            journal,
+            b"WARN biba-attempt-history: delivery-refused-in-fixture\n"
+        );
+        assert_eq!(console, b"delivery-refused-in-fixture\n");
         assert!(history.decisions().is_empty());
     }
 

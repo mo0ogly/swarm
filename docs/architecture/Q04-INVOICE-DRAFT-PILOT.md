@@ -153,6 +153,12 @@ La persistance et la protection des diagnostics dans Trust, les
 identifiants de tentative durables et les observables de l’interface
 réelle restent à qualifier.
 
+L’historique peut écrire le résultat déjà enregistré dans le journal et
+sur la console autorisés. La même garde de mandat et de politique s’applique.
+Une lecture refusée ou un historique vide ne produit aucune sortie. Les
+erreurs des deux sorties restent distinctes. Les libellés de la session
+fermée restent applicables à son journal.
+
 ## T2.07 · Clôture de la session en mémoire
 
 La session active possède une seule sortie en attente. L’abandon consomme
