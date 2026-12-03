@@ -1,16 +1,32 @@
 //! Closed host import for copying one untrusted candidate out of guest memory.
 use super::{Attempt, Attribution, Failure, Policy, Profile, call_guest, compile, new_store};
+use std::io::{self, Read};
 use std::path::Path;
 use wasmtime::{Caller, Linker};
 
 /// Read a regular input into the already bounded memory. Oversized files,
 /// unreadable input and lengths outside the signed i32 ABI refuse before execution.
-fn copy_input(path: &Path, mut memory: &mut [u8]) -> Result<i32, Failure> {
+fn copy_input(path: &Path, memory: &mut [u8]) -> Result<i32, Failure> {
     let mut file = crate::open_input(path).map_err(|_| Failure::InputFile)?;
     if !file.metadata().map_err(|_| Failure::InputFile)?.is_file() {
         return Err(Failure::InputFile);
     }
-    let size = std::io::copy(&mut file, &mut memory).map_err(|_| Failure::InputFile)?;
+    read_input(&mut file, memory)
+}
+
+/// Read at most the guest memory and i32 ABI capacity, plus one byte to
+/// distinguish an exact fit from overflow. The caller drops the attempt on
+/// any read error or overflow before invoking the guest.
+fn read_input(input: &mut impl Read, memory: &mut [u8]) -> Result<i32, Failure> {
+    let capacity = memory.len().min(i32::MAX as usize);
+    let mut destination = &mut memory[..capacity];
+    let size = io::copy(&mut input.by_ref().take(capacity as u64), &mut destination)
+        .map_err(|_| Failure::InputFile)?;
+    if size == capacity as u64
+        && io::copy(&mut input.take(1), &mut io::sink()).map_err(|_| Failure::InputFile)? != 0
+    {
+        return Err(Failure::InputFile);
+    }
     i32::try_from(size).map_err(|_| Failure::InputFile)
 }
 
@@ -107,6 +123,50 @@ pub(super) fn invoke(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn input_read_consumes_at_most_capacity_and_one_extra_byte() {
+        struct Counted<'a> {
+            inner: io::Cursor<&'a [u8]>,
+            interrupt_next: bool,
+        }
+
+        impl Read for Counted<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                if std::mem::take(&mut self.interrupt_next) {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                self.inner.read(buf)
+            }
+        }
+
+        let mut memory = [0; 3];
+        for (contents, expected, consumed) in [
+            (&b""[..], Ok(0), 0),
+            (&b"ab"[..], Ok(2), 2),
+            (&b"abc"[..], Ok(3), 3),
+            (&[b'a'; 32][..], Err(Failure::InputFile), 4),
+        ] {
+            let mut input = Counted {
+                inner: io::Cursor::new(contents),
+                interrupt_next: true,
+            };
+            assert_eq!(read_input(&mut input, &mut memory), expected);
+            assert_eq!(input.inner.position(), consumed);
+            let copied = contents.len().min(memory.len());
+            assert_eq!(&memory[..copied], &contents[..copied]);
+        }
+
+        let mut zero_capacity = Counted {
+            inner: io::Cursor::new(b"abc"),
+            interrupt_next: true,
+        };
+        assert_eq!(
+            read_input(&mut zero_capacity, &mut []),
+            Err(Failure::InputFile)
+        );
+        assert_eq!(zero_capacity.inner.position(), 1);
+    }
 
     #[test]
     fn metered_samples_increase_and_repeat_from_a_fresh_store() {
