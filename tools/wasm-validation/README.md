@@ -153,12 +153,16 @@ et est joint avant la restitution. Un retour tardif ne produit aucun candidat.
 Les motifs `wasm-control-fuel-exhausted` et `wasm-control-epoch-deadline`
 sortent sur stderr avec le code 2 et une sortie standard vide. Le profil
 scalaire historique et la commande d’endossement gardent leur interface.
+Si stderr est indisponible, le CLI conserve le code de sortie et ne publie
+aucun résultat sur stdout. Le diagnostic peut alors être perdu.
 
 The standalone `candidate-v1` profile accepts an optional final positive
 integer `GUEST_DEADLINE_MS`. The operator supplies its value. Fuel bounds guest
 work. The host deadline covers the guest call, excluding module compilation,
 instantiation and output handling. This profile links zero host imports.
 Interruption of blocking host functions is outside this profile.
+If stderr cannot accept the diagnostic, the CLI preserves the exit status
+and keeps stdout empty for a refusal or a guest failure. The diagnostic may be lost.
 
 
 ## T1.08 — Restitution unique / One-shot submission

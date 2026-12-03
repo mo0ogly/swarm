@@ -255,9 +255,16 @@ fn run() -> Result<bool, Failure> {
     check(&load(Path::new(&path))?, input, fuel)
 }
 
-/// Write a public diagnostic for the opt-in signed command to stderr. The
-/// caller supplies only fixed labels and codes. A closed diagnostic stream
-/// cannot change the validation verdict or introduce output on stdout.
+/// Emit one safe diagnostic line on stderr without replacing the verdict.
+/// A failed write or flush is ignored deliberately because stderr cannot
+/// report its own failure. This does not write to stdout or retry validation.
+fn write_diagnostic(message: std::fmt::Arguments<'_>) {
+    let mut stderr = io::stderr().lock();
+    let _ = writeln!(stderr, "{message}").and_then(|()| stderr.flush());
+}
+
+/// Write a public diagnostic for the opt-in signed command to stderr using
+/// fixed labels and codes supplied by the caller.
 fn signed_diagnostic(level: &str, phase: &str, result: &str, code: Option<&str>) {
     let at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -274,9 +281,7 @@ fn signed_diagnostic(level: &str, phase: &str, result: &str, code: Option<&str>)
         "result": result,
         "code": code,
     });
-    let mut stderr = io::stderr().lock();
-    // stderr is the only diagnostic sink. Preserve the verdict if it fails.
-    let _ = writeln!(stderr, "{event}").and_then(|_| stderr.flush());
+    write_diagnostic(format_args!("{event}"));
 }
 
 fn main() -> ExitCode {
@@ -331,7 +336,7 @@ fn main() -> ExitCode {
             if diagnostics {
                 signed_diagnostic("warn", "outcome", "refused", Some("wasm-control-refused"));
             } else {
-                eprintln!("wasm-control-refused");
+                write_diagnostic(format_args!("wasm-control-refused"));
             }
             ExitCode::FAILURE
         }
@@ -343,7 +348,7 @@ fn main() -> ExitCode {
                 };
                 signed_diagnostic(level, "outcome", result, Some(failure.code()));
             } else {
-                eprintln!("{}", failure.code());
+                write_diagnostic(format_args!("{}", failure.code()));
             }
             ExitCode::from(2)
         }
