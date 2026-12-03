@@ -19,8 +19,9 @@
       "review_binds_collector_raw_bytes_action_and_distinct_validator ... ok",
       "execution_requires_fresh_review_exact_approval_and_distinct_roles ... ok",
       "handoff_diagnostics_report_the_guard_without_interpreting_the_receiver ... ok",
-      "4 passed; 0 failed"
+      "handoff_diagnostic_output_failures_preserve_receiver_and_refusal ... ok",
+      "5 passed; 0 failed"
     ],
-    "required_stderr": []
+    "required_stderr": ["q03-receiver-returned: verify the receiver outcome before claiming a Git effect"]
   }]
 }
