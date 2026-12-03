@@ -1945,9 +1945,24 @@ fn report(error: CliError, json_mode: bool, english: bool, err: &mut dyn Write) 
         CliError::Language(_) | CliError::MissingValue { .. } | CliError::ArgumentEncoding
     );
     let as_json = !plain && json_mode;
-    let message = if english && matches!(&error, CliError::Unsupported) {
+    let message = if matches!(
+        &error,
+        CliError::Root(cause)
+            if matches!(cause.as_ref(), swarm_engine::RootStoreError::Refused(
+                "preparation-dialogue-row-status-mismatch"
+            ))
+    ) {
+        let detail = if english {
+            "The retained turn has inconsistent statuses. Check the protected source before retrying."
+        } else {
+            "Les statuts du tour conservé divergent. Vérifiez la source protégée avant de réessayer."
+        };
+        format!("{} — {detail}", error.code())
+    } else if english && matches!(&error, CliError::Unsupported) {
         "Command is not yet ported in this Rust development binary.".into()
-    } else { error.message() };
+    } else {
+        error.message()
+    };
     let bytes = if as_json {
         let mut document = serde_json::json!({"schema_version":1,"error":message,"failure":Failure{code:error.code(),message:&message,retryable:false,causes:safe_causes(&error)}});
         if let Some(publication)=error.trust_publication(){document["trust_publication"]=serde_json::json!(publication);document["trust_state_may_be_recorded"]=serde_json::json!(true);}
@@ -2298,6 +2313,42 @@ mod recorded_work_tests {
             "fixture-before-commit",
         )));
         assert!(refusal.recorded_work().is_none());
+    }
+
+    /// Exercise the CLI sink for the typed adoption refusal, with no datastore.
+    /// Both modes preserve the fixed code and carry only public recovery text.
+    #[test]
+    fn cli_d05_adoption_refusal_explains_status_mismatch() {
+        let code = "preparation-dialogue-row-status-mismatch";
+        for (english, detail) in [
+            (false, "Vérifiez la source protégée avant de réessayer."),
+            (true, "Check the protected source before retrying."),
+        ] {
+            for json in [false, true] {
+                let refusal = CliError::Root(Box::new(swarm_engine::RootStoreError::Refused(code)));
+                let mut stderr = Vec::new();
+                let outcome = report(refusal, json, english, &mut stderr);
+                assert_eq!(outcome.code, 2);
+                assert!(outcome.diagnostic_error.is_none());
+                assert_eq!(outcome.error.unwrap().code(), code);
+                let rendered = String::from_utf8(stderr).unwrap();
+                assert!(rendered.ends_with('\n'));
+                if json {
+                    let failure: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+                    assert_eq!(failure["failure"]["code"], code);
+                    assert_eq!(failure["failure"]["retryable"], false);
+                    assert!(failure["failure"]["causes"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&serde_json::json!(code)));
+                    assert!(failure.get("recorded_preparation").is_none());
+                    assert!(failure["error"].as_str().unwrap().ends_with(detail));
+                } else {
+                    assert!(rendered.contains(code));
+                    assert!(rendered.trim_end().ends_with(detail));
+                }
+            }
+        }
     }
 
     /// Typed settings/publication metadata survives two cleanup branches and is

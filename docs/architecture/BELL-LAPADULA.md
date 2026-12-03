@@ -476,6 +476,14 @@ y compris l'arrêt Go historique qui pouvait mettre à jour la colonne seule.
 Le rejeu d'un reçu suit la branche existante et le verdict lecteur reste
 appliqué aux réponses réussies avant commit.
 
+Pour ce refus typé, la CLI mentionne les statuts divergents sur `stderr`
+et demande de vérifier la source protégée avant une nouvelle tentative.
+Le diagnostic est disponible en français et en anglais, en texte ou avec
+`--json`. Le code public et le retour 2 sont conservés. Une erreur de
+fermeture composée garde son diagnostic de reprise propre. La CLI
+n’affiche aucun contenu de tour dans ce message et n’ouvre aucun journal
+supplémentaire.
+
 Vérification BF-16d : tests d'intégration `preparation_dialogue_readers.rs`
 portés à 8/8 — le nouveau
 `use_proposal_replay_and_list_adopt_classified_answer_without_reader_control`
