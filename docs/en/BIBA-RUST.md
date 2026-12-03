@@ -886,6 +886,11 @@ checks the tag before returning only the typed action. The fixture produces
 no effect or approval, and consumes no mandate. Effective provenance and
 the engagement boundary of a deployed flow remain to be qualified.
 
+A caller authorized to observe an envelope refusal can write the fixed
+`action-envelope-refused` code to the journal and console. The output exposes
+neither the cause nor any envelope data. The two sinks' write or flush
+failures remain separate.
+
 ## Destination check at last use — T1.05
 
 The fixture opens the attested action and compares the receiver identity

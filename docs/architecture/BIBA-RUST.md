@@ -934,6 +934,11 @@ n’émet aucun effet, ne consomme aucun mandat et ne produit aucun accord.
 La provenance effective et le point d’engagement d’un parcours en
 exploitation restent à qualifier.
 
+Un appelant autorisé à observer un refus de l’enveloppe peut écrire le code
+fixe `action-envelope-refused` dans le journal et sur la console. L’émission
+ne distingue pas les causes et ne reproduit aucune donnée de l’enveloppe.
+Les erreurs d’écriture ou de vidage des deux sorties restent distinctes.
+
 ## Contrôle du destinataire au dernier usage — T1.05
 
 La fixture ouvre l’action attestée et compare l’identifiant du destinataire
