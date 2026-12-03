@@ -126,6 +126,15 @@ déjà remises, les index externes et les appels fournisseur en vol sont des
 frontières distinctes. Utiliser un moteur qui comprend ces liens pour
 consommer les versions dérivées.
 
+Sur l’API native, les aperçus et les applications refusés pour un doublon
+ou un cycle conservent le statut 400 et le code `project-memory-refused`.
+Le champ `failure.reason` précise `project-memory-derivation-duplicate` ou
+`project-memory-derivation-cycle`. Le même motif fixe figure dans
+`outcome.error_reason` de la ligne `web-outcome` sur la sortie du service.
+Le lanceur local redirige cette sortie vers `server.log`. Le motif ne contient
+aucun identifiant ni corps de mémoire. Les autres refus et les erreurs composées
+gardent leur diagnostic existant.
+
 ## Utilisation
 
 1. Choisir la mission source, son RETEX vérifié et le type `experience` ou

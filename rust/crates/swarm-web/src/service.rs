@@ -1574,7 +1574,10 @@ fn error_reply(error: HttpServiceError, head: bool) -> Result<HttpReply, HttpSer
     if let Some(probe)=error.provider_probe(){document["provider_contact_may_have_occurred"]=probe.contact_may_have_occurred.into();}
     #[cfg(target_os="linux")]
     if let Some(reason)=project_profile::public_reason(&error){document["failure"]["reason"]=reason.into();}
-    if let Some(reason)=graph_batch::public_reason(&error).or_else(|| task_actions::public_reason(&error)){
+    if let Some(reason) = graph_batch::public_reason(&error)
+        .or_else(|| task_actions::public_reason(&error))
+        .or_else(|| project_memory::derivation_reason(&error))
+    {
         document["failure"]["reason"]=reason.into();
     }
     if let HttpServiceError::Root { operation: "trust-verify-checkpoint", cause } = &error {
@@ -1957,6 +1960,45 @@ mod tests {
             cleanup:Box::new(RootStoreError::Refused("fixture-close-failed")),
         });
         assert_eq!(wrapped.status(),StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    /// Exercise the response encoder and observer projection for typed derivation
+    /// refusals, checking that an unrelated operation or cleanup reveals no detail.
+    #[test]
+    fn memory_derivation_reports_only_allowed_reasons_to_http_and_observer() {
+        let refusal = |operation, reason| root(operation, RootStoreError::Mutation(
+            swarm_engine::WorkEngineError::Memory(swarm_engine::MemoryError::Refused(reason)),
+        ));
+        let preview = "project-memory-preview";
+        let mutate = "project-memory-mutate";
+        let cycle = "project-memory-derivation-cycle";
+        let duplicate = "project-memory-derivation-duplicate";
+        let cases = [
+            (refusal(preview, cycle), StatusCode::BAD_REQUEST, Some(cycle)),
+            (refusal(mutate, duplicate), StatusCode::BAD_REQUEST, Some(duplicate)),
+            (refusal(mutate, "fixture-private-reason"), StatusCode::BAD_REQUEST, None),
+            (refusal("other-operation", cycle), StatusCode::INTERNAL_SERVER_ERROR, None),
+            (root(mutate, RootStoreError::Cleanup {
+                primary: Some(Box::new(RootStoreError::Mutation(swarm_engine::WorkEngineError::Memory(
+                    swarm_engine::MemoryError::Refused(cycle),
+                )))),
+                cleanup: Box::new(RootStoreError::Refused("fixture-close-failed")),
+            }), StatusCode::INTERNAL_SERVER_ERROR, None),
+        ];
+        for (error, status, reason) in cases {
+            let code = error.code();
+            let reply = error_reply(error, false).unwrap();
+            let (outcome, response) = NativeJobOutcome::from_reply(reply);
+            assert_eq!(response.status(), status);
+            assert_eq!(outcome.failure.as_ref().unwrap().code(), code);
+            let http: serde_json::Value = serde_json::from_slice(response.body()).unwrap();
+            let log = serde_json::to_value(outcome.record()).unwrap();
+            assert_eq!(http["failure"]["code"], code);
+            assert_eq!(log["error"], code);
+            assert_eq!(http["failure"].get("reason").and_then(serde_json::Value::as_str), reason);
+            assert_eq!(log.get("error_reason").and_then(serde_json::Value::as_str), reason);
+            assert!(!log.to_string().contains("fixture-private-reason"));
+        }
     }
 
     /// Memory caller states on the four project-memory operations keep their
