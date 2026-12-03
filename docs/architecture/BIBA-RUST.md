@@ -995,6 +995,9 @@ autorisés. Il rend le code d’un refus du garde ou signale que le récepteur a
 rendu la main. Le message demande de vérifier le résultat du récepteur avant
 d’affirmer un effet Git. Le résultat typé et les deux pannes de sortie
 éventuelles sont rendus séparément.
+Le témoin Rust vérifie que le résultat du récepteur reste accessible
+si une sortie échoue. Il vérifie aussi qu’une approbation expirée ne
+déclenche aucun appel, même si les deux sorties échouent.
 
 
 La fixture Rust décode une proposition Git avec le décodeur PAEA du moteur.

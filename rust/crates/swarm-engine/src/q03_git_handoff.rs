@@ -512,4 +512,80 @@ mod tests {
         assert_eq!(journal, b"WARN biba-git-handoff: q03-approval-expired\n");
         assert_eq!(console, b"q03-approval-expired\n");
     }
+
+    /// Failed diagnostic writes preserve both the typed receiver result and a
+    /// refusal before dispatch. The fixture never performs a Git operation.
+    #[test]
+    fn handoff_diagnostic_output_failures_preserve_receiver_and_refusal() {
+        use std::io;
+
+        let context = context();
+        let raw = candidate();
+        let collect = || CollectedPromotion::from_candidate(&raw, "collector", &context).unwrap();
+        let candidate_sha256 = collect().candidate_sha256().to_owned();
+        let action_sha256 = collect().action_sha256().to_owned();
+        let review = review(&candidate_sha256, &action_sha256);
+        let binding = approval(&action_sha256, &context);
+        let attempt = || collect().review(review, NOW).unwrap();
+        let approval = || Approval {
+            binding: &binding,
+            review,
+            expires_at: NOW + time::Duration::seconds(1),
+        };
+        let calls = Cell::new(0);
+        let receiver = |_: &Proposal, _: &AdmissionContext| {
+            calls.set(calls.get() + 1);
+            Err::<(), _>(io::Error::other("private synthetic receiver result"))
+        };
+        let check_receipt = |result: Result<io::Result<()>, AgentGuardError>| {
+            let error = result.unwrap().unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::Other);
+            assert_eq!(error.to_string(), "private synthetic receiver result");
+            assert_eq!(calls.replace(0), 1);
+        };
+
+        let mut closed_journal: &mut [u8] = &mut [];
+        let (result, diagnostics) = attempt().execute_with_diagnostics(
+            &context,
+            approval(),
+            NOW,
+            receiver,
+            &mut closed_journal,
+            &mut io::stderr().lock(),
+        );
+        check_receipt(result);
+        assert!(diagnostics.console.is_none());
+        assert_eq!(diagnostics.journal.unwrap().kind(), io::ErrorKind::WriteZero);
+
+        let mut journal = tempfile::NamedTempFile::new().unwrap();
+        let mut closed_console: &mut [u8] = &mut [];
+        let (result, diagnostics) = attempt().execute_with_diagnostics(
+            &context,
+            approval(),
+            NOW,
+            receiver,
+            &mut journal,
+            &mut closed_console,
+        );
+        check_receipt(result);
+        assert!(diagnostics.journal.is_none());
+        assert_eq!(diagnostics.console.unwrap().kind(), io::ErrorKind::WriteZero);
+        assert_eq!(
+            std::fs::read(journal.path()).unwrap(),
+            b"INFO biba-git-handoff: q03-receiver-returned: verify the receiver outcome before claiming a Git effect\n"
+        );
+
+        let (result, diagnostics) = attempt().execute_with_diagnostics(
+            &context,
+            approval(),
+            approval().expires_at,
+            receiver,
+            &mut closed_journal,
+            &mut closed_console,
+        );
+        assert_eq!(refusal(result).code(), "q03-approval-expired");
+        assert_eq!(calls.get(), 0);
+        assert_eq!(diagnostics.journal.unwrap().kind(), io::ErrorKind::WriteZero);
+        assert_eq!(diagnostics.console.unwrap().kind(), io::ErrorKind::WriteZero);
+    }
 }

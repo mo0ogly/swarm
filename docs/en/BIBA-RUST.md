@@ -945,6 +945,9 @@ journal and console. It reports either the guard's refusal code or that the
 receiver returned. Operators must verify the receiver outcome before claiming a
 Git effect. The typed result and both potential reporting failures are
 returned separately.
+The Rust fixture checks that the receiver result remains available if one
+output fails. It also checks that an expired approval triggers no receiver
+call even if both outputs fail.
 
 
 The Rust fixture decodes a Git proposal with the production PAEA decoder.
