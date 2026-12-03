@@ -56,13 +56,22 @@ La session seule ne confère pas l’autorité de ces opérations. Ces recettes 
 ne qualifient pas les modes d’accès Authority/enrôlement développés dans d’autres lots.
 
 Le corps de `blp-preparation-check` contient uniquement `schema_version:1`,
-`expected_revision` (révision BLP observée), `preparation_id` et `turn_id`.
+`expected_revision` (révision BLP observée), `preparation_id`, `turn_id` et,
+en option, `engine_source_index` pour vérifier une source précise.
 Son résultat comporte acteur, révision, digest du prompt, nombre de parties et
 classification combinée, avec `diagnostic_only:true` et `runtime_authorized:false`.
 Il ne rend aucun texte du prompt. Chaque digest concerne les octets transmis,
 y compris l’échappement JSON ; attribuer un document brut ne suffit pas.
 Les valeurs structurées restent des parties agrégées et aucun écran d’inventaire
 de leurs digests n’est livré.
+
+Pour un refus `blp-preparation-check-invalid`, le statut HTTP 400 et le code
+restent stables. `failure.reason` indique `blp-preparation-request-decode` si le
+document ne peut pas être décodé ou `blp-preparation-request-fields` si les
+champs décodés sont invalides. Le motif fixe apparaît aussi dans
+`outcome.error_reason` sur la console du service, redirigée vers `server.log`
+par le lanceur local. Les identifiants de la requête et le texte du décodeur
+restent hors de ces sorties.
 
 Les refus HTTP du diagnostic distinguent intention invalide (400), identité ou
 habilitation (403), tour absent (404) et précondition à corriger (409). Provenance

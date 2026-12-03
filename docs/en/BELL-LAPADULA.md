@@ -54,12 +54,21 @@ The session alone grants no authority for these operations. These BLP recipes
 do not qualify the Authority/enrollment access modes developed in other packages.
 
 `blp-preparation-check` accepts only `schema_version:1`, `expected_revision`
-(observed BLP revision), `preparation_id` and `turn_id`. Result contains actor,
+(observed BLP revision), `preparation_id`, `turn_id` and an optional
+`engine_source_index` for checking a specific source. Result contains actor,
 revision, prompt digest, part count and joined classification, with
 `diagnostic_only:true` and `runtime_authorized:false`. No prompt text is returned.
 Digests concern transmitted bytes including JSON escaping; attributing the raw
 document is insufficient. Structured values remain aggregate slices and no
 slice-digest inventory screen is provided.
+
+An invalid diagnostic request retains HTTP 400 and code
+`blp-preparation-check-invalid`. `failure.reason` identifies either
+`blp-preparation-request-decode` for a decoding failure or
+`blp-preparation-request-fields` for invalid decoded fields.
+The fixed reason also appears in `outcome.error_reason` on the service console,
+which the local launcher redirects to `server.log`. Request identifiers and
+decoder text stay outside those outputs.
 
 HTTP diagnostic refusals distinguish invalid intent (400), identity/clearance
 (403), missing turn (404) and a prerequisite requiring correction (409).
