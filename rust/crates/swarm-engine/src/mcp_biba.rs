@@ -680,4 +680,88 @@ mod tests {
         assert_eq!(journal, b"WARN biba-mcp-write: mcp-mandate-expired\n");
         assert_eq!(console, b"mcp-mandate-expired\n");
     }
+
+    /// A reporting flush failure preserves the receiver receipt, the number
+    /// of calls and the exact safe diagnostic written to each output.
+    #[test]
+    fn write_diagnostics_flush_failures_preserve_applied_receipt() {
+        use std::io::{self, Write};
+
+        struct FixtureSink {
+            bytes: Vec<u8>,
+            fail_flush: bool,
+        }
+
+        impl Write for FixtureSink {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.bytes.write(bytes)
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                if self.fail_flush {
+                    Err(io::Error::from(io::ErrorKind::BrokenPipe))
+                } else {
+                    Ok(())
+                }
+            }
+        }
+
+        let grant = mandate();
+        let calls = Cell::new(0);
+        let receiver = |effect, target, bytes: &[u8]| {
+            assert_eq!(effect, grant.effect_id);
+            assert!(target == grant.target);
+            assert_eq!(bytes, REPLY);
+            calls.set(calls.get() + 1);
+            Ok(WriteOutcome::Applied {
+                revision: 5,
+                payload_sha256: digest(REPLY),
+            })
+        };
+        let check_receipt = |result| {
+            assert!(matches!(
+                result,
+                Ok(WriteOutcome::Applied { revision: 5, payload_sha256 })
+                    if payload_sha256 == digest(REPLY)
+            ));
+            assert_eq!(calls.replace(0), 1);
+        };
+
+        let expected_journal = b"INFO biba-mcp-write: mcp-write-applied\n";
+        let expected_console = b"mcp-write-applied\n";
+        let mut journal = tempfile::NamedTempFile::new().unwrap();
+        let (result, outputs) = admitted(grant).apply_with_diagnostics(
+            approval(grant),
+            NOW,
+            receiver,
+            &mut journal,
+            &mut io::stderr().lock(),
+        );
+        check_receipt(result);
+        assert!(outputs.journal.is_none() && outputs.console.is_none());
+        assert_eq!(std::fs::read(journal.path()).unwrap(), expected_journal);
+
+        for (journal_failure, console_failure) in [(true, false), (false, true), (true, true)] {
+            let mut journal = FixtureSink { bytes: Vec::new(), fail_flush: journal_failure };
+            let mut console = FixtureSink { bytes: Vec::new(), fail_flush: console_failure };
+            let (result, outputs) = admitted(grant).apply_with_diagnostics(
+                approval(grant),
+                NOW,
+                receiver,
+                &mut journal,
+                &mut console,
+            );
+            check_receipt(result);
+            assert_eq!(journal.bytes, expected_journal);
+            assert_eq!(console.bytes, expected_console);
+            assert_eq!(
+                outputs.journal.map(|error| error.kind()),
+                journal_failure.then_some(io::ErrorKind::BrokenPipe)
+            );
+            assert_eq!(
+                outputs.console.map(|error| error.kind()),
+                console_failure.then_some(io::ErrorKind::BrokenPipe)
+            );
+        }
+    }
 }

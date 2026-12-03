@@ -917,6 +917,9 @@ authorized operator journal and console. It distinguishes refusal, observed
 effect, confirmed no effect and uncertainty. For an uncertain result, the
 message calls for reconciliation of the receiver and intent before retry.
 The original result and the two reporting failures are returned separately.
+The Rust fixture checks the journal and stderr for an observed effect.
+It exercises flush failures after the bytes have been written and checks
+that the receiver result and each output diagnostic remain available.
 
 
 The Rust `mcp_biba` module supplies three gates for a trusted host adapter.

@@ -20,8 +20,9 @@
       "write_rechecks_approval_and_never_touches_receiver_on_refusal ... ok",
       "receiver_observation_distinguishes_uncertain_commit_and_repeated_intent ... ok",
       "write_diagnostics_distinguish_receipts_and_preserve_the_original_effect_error ... ok",
-      "5 passed; 0 failed"
+      "write_diagnostics_flush_failures_preserve_applied_receipt ... ok",
+      "6 passed; 0 failed"
     ],
-    "required_stderr": []
+    "required_stderr": ["mcp-write-applied"]
   }]
 }
