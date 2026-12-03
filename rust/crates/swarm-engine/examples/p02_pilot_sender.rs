@@ -51,9 +51,14 @@ fn grant(batch: &str) -> P02Grant {
 
 /// Run the genuine Swarm sender against one host-verified inherited socket.
 /// The root and entire data set belong to a new fictional qualification run.
-fn main() {
+/// Expected refusals preserve the JSON observation on stdout and emit a fixed
+/// diagnostic on stderr. A diagnostic write or flush failure exits unsuccessfully
+/// after publishing the observation. The transport is never retried.
+fn main() -> std::process::ExitCode {
     use std::{
+        io::{self, Write},
         os::{fd::AsFd, unix::net::UnixStream},
+        process::ExitCode,
         time::Instant,
     };
     use swarm_engine::{P02DraftDeliveryError, P02DraftDestination};
@@ -143,19 +148,45 @@ fn main() {
         }
         _ => panic!("unknown fixture case"),
     }
-    let observation = match batch.deliver_draft(destination, subject, RESOLVER) {
-        Ok(receipt) => json!({"state":"confirmed","digest": receipt.sha256.iter()
-            .map(|b| format!("{b:02x}")).collect::<String>()}),
-        Err(P02DraftDeliveryError::Preparation(error)) => json!({
-            "state":"refused_before_send",
-            "cause": if let Some(failure) = error.trust_failure() { failure.code() } else { "comparison" }
-        }),
-        Err(P02DraftDeliveryError::InvalidReceipt | P02DraftDeliveryError::Unconfirmed(_)) => {
-            json!({"state":"unconfirmed"})
-        }
+    let (observation, diagnostic) = match batch.deliver_draft(destination, subject, RESOLVER) {
+        Ok(receipt) => (
+            json!({"state":"confirmed","digest": receipt.sha256.iter()
+                .map(|b| format!("{b:02x}")).collect::<String>()}),
+            None,
+        ),
+        Err(P02DraftDeliveryError::Preparation(error)) => (
+            json!({
+                "state":"refused_before_send",
+                "cause": if let Some(failure) = error.trust_failure() { failure.code() } else { "comparison" }
+            }),
+            Some("P02 draft refused before send"),
+        ),
+        Err(P02DraftDeliveryError::InvalidReceipt | P02DraftDeliveryError::Unconfirmed(_)) => (
+            json!({"state":"unconfirmed"}),
+            Some("P02 draft delivery is unconfirmed"),
+        ),
         Err(_) => panic!("unexpected transport configuration failure"),
     };
-    println!("{observation}");
     drop(batch);
     store.close().unwrap();
+    // Publish the transport observation before attempting the optional diagnostic.
+    {
+        let mut output = io::stdout().lock();
+        if writeln!(output, "{observation}")
+            .and_then(|()| output.flush())
+            .is_err()
+        {
+            return ExitCode::FAILURE;
+        }
+    }
+    if let Some(message) = diagnostic {
+        let mut output = io::stderr().lock();
+        if writeln!(output, "{message}")
+            .and_then(|()| output.flush())
+            .is_err()
+        {
+            return ExitCode::FAILURE;
+        }
+    }
+    ExitCode::SUCCESS
 }

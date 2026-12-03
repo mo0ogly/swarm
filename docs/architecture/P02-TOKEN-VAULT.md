@@ -135,6 +135,10 @@ non confirmées. Elle vérifie zéro octet reçu après refus d’audience ou re
 
 ### Recette complète du pilote simulé
 
+Le pilote Rust émet sur stderr un diagnostic fixe pour chaque refus avant envoi ou remise non confirmée.
+La recette compare les octets et conserve la ligne dans son journal sans inclure la cause privée. Le JSON
+sur stdout conserve sa structure. Un échec de stderr signale une erreur du pilote après le JSON, sans renvoi.
+
 La recette [p02-pilot-simulated](../../tools/verification/recipes/p02-pilot-simulated.json)
 est destinée au banc local Linux. Cargo verrouillé et hors ligne construit
 l’exemple Rust avec `test-fixtures`. Python 3.11 ou ultérieur exécute deux

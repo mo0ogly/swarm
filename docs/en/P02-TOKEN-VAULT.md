@@ -126,6 +126,10 @@ that the receiver sees zero bytes after an audience denial or revocation.
 
 ### Complete simulated pilot recipe
 
+The Rust pilot emits a fixed stderr diagnostic for each pre-send refusal or unconfirmed delivery.
+The recipe checks the bytes and retains the line in its record without the private cause. The stdout
+JSON keeps its existing structure. A stderr failure reports pilot failure after the JSON, without retry.
+
 The [p02-pilot-simulated recipe](../../tools/verification/recipes/p02-pilot-simulated.json)
 targets the local Linux fixture. Offline, locked Cargo builds the Rust example
 with `test-fixtures`. Python 3.11 or later runs two independent fictional-invoice
