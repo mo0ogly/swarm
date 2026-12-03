@@ -480,6 +480,11 @@ The five historical-read and current-status labels are defined in `locales/en.js
 
 ### Manual retry of a managed-repository worker
 
+The `agent-state-preserved` diagnostic reports a recorded agent state and
+a failed operation. Use the typed cause to distinguish a process registration
+refusal from a cleanup failure. Re-read the recorded state before considering
+a retry.
+
 A task blocked by a native failure can be retried in its existing scope. If its
 attempt ceiling is missing, the operator uses `task update` with the current
 revision, `id`, `max_attempts`, `confirm_contract_revision: true`, and

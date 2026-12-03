@@ -231,8 +231,8 @@ pub enum RootStoreError {
     Launch(Box<crate::AgentLaunchError>),
     RunLimits(crate::RuntimeLimitError),
     RunLimitsBody(WorkError),
-    /// Lifecycle transaction committed before a later cleanup failure. Re-read;
-    /// neither rollback nor task acceptance follows from this diagnostic.
+    /// A lifecycle transaction committed and an operation or cleanup failed.
+    /// Re-read the recorded state and inspect the original typed cause.
     LifecycleRecorded {
         primary: Box<Self>,
     },
@@ -529,7 +529,7 @@ impl fmt::Display for RootStoreError {
             #[cfg(target_os = "linux")]
             Self::Launch(e) => fmt::Display::fmt(e, f),
             Self::LifecycleRecorded { .. } => {
-                f.write_str("agent state recorded; cleanup failed; re-read before retrying")
+                f.write_str("agent state recorded; operation failed; re-read before retrying")
             }
             Self::PreparationRecorded { id, revision, .. } => write!(f,"preparation-state-preserved ({id}, revision {revision}); re-read the same event before retrying"),
             Self::WorkRecorded { work, revision, .. } => write!(f,"work state recorded ({work}, revision {revision}); operation refused or failed; re-read before retrying"),
@@ -3888,6 +3888,35 @@ mod material_path_tests;
 #[cfg(test)]
 mod migration_review_error_tests {
     use super::*;
+
+    /// The recorded-state wrapper covers both an execution error and a
+    /// cleanup error. Its public message preserves the readback instruction,
+    /// while callers can distinguish those cases through the original cause.
+    #[test]
+    fn lifecycle_recorded_reports_failure_without_attributing_it_to_cleanup() {
+        let operation = RootStoreError::Refused("fixture-process-registration");
+        let cleanup = finished(Ok(()), Err(RootStoreError::Refused("fixture-close"))).unwrap_err();
+        for (primary, code) in [
+            (operation, "fixture-process-registration"),
+            (cleanup, "root-cleanup"),
+        ] {
+            let error = RootStoreError::LifecycleRecorded {
+                primary: Box::new(primary),
+            };
+            assert_eq!(error.code(), "agent-state-preserved");
+            assert_eq!(
+                error.to_string(),
+                "agent state recorded; operation failed; re-read before retrying"
+            );
+            let cause = error
+                .source()
+                .unwrap()
+                .downcast_ref::<RootStoreError>()
+                .unwrap();
+            assert_eq!(cause.code(), code);
+        }
+    }
+
     /// A precommit refusal has no known Work. Newer same-Work commits behind
     /// launch/custom-IO/cleanup survive an older stage snapshot; no rollback,
     /// current revision, execution or cross-Work ordering is inferred.

@@ -508,6 +508,11 @@ Les cinq libellés de lecture historique et de vérification du statut actuel so
 
 ### Reprise manuelle d’un worker en dépôt géré
 
+Le diagnostic `agent-state-preserved` indique que l’état de l’agent est
+enregistré et qu’une opération a échoué. Vérifier la cause typée pour
+distinguer un refus d’enregistrement du processus d’un échec de nettoyage.
+Relire l’état enregistré avant d’envisager une nouvelle tentative.
+
 Une tâche bloquée par un échec natif peut reprendre dans le même périmètre. Quand
 son plafond est absent, l’opérateur utilise `task update` avec la révision
 courante, `id`, `max_attempts`, `confirm_contract_revision: true` et
