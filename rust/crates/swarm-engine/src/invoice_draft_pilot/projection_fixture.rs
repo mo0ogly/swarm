@@ -672,10 +672,19 @@ mod tests {
 
         let mut used = Receiver::for_fixture(&authority, &endpoint);
         used.receive(issue(), &policy, REVISION).unwrap();
+        let refusal = ActiveSession::open(used, issue())
+            .err()
+            .expect("an already used receiver refuses a new session");
+        assert_eq!(refusal, ReceiverAlreadyUsed);
+        journal.clear();
+        console.clear();
+        let outputs = refusal.write_operator_diagnostics(&mut journal, &mut console);
+        assert!(outputs.journal.is_none() && outputs.console.is_none());
         assert_eq!(
-            ActiveSession::open(used, issue()).err(),
-            Some(ReceiverAlreadyUsed)
+            journal,
+            b"WARN biba-session-open: delivery-session-receiver-already-used\n"
         );
+        assert_eq!(console, b"delivery-session-receiver-already-used\n");
     }
 
     #[test]

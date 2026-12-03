@@ -152,6 +152,11 @@ The recipe covers abort before effect, the recorded effect readback,
 and receiver reuse refusal. Processes, network queues, and in-flight
 service outputs require separate qualification.
 
+A caller authorized to know the open refusal can write the fixed
+`delivery-session-receiver-already-used` code to its journal and console. The
+code never identifies the receiver. The two output errors remain separate,
+and reporting does not open another session.
+
 ## T2.08 · Logical fixture cadence
 
 The fixture queues one receipt. The host supplies the origin, period and

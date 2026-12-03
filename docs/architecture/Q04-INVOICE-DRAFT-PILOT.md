@@ -164,6 +164,11 @@ La recette vérifie l’abandon avant effet, la relecture d’un effet enregistr
 et le refus de réutiliser le récepteur. Les processus, files réseau et
 sorties en vol d’un service restent à qualifier.
 
+Un appelant autorisé à connaître le refus d’ouverture peut envoyer le code
+`delivery-session-receiver-already-used` au journal et à la console. Le code
+n’identifie pas le récepteur. Les erreurs des deux sorties restent distinctes
+et l’émission n’ouvre pas de session.
+
 ## T2.08 · Cadence logique du pilote
 
 La file du témoin attend au plus un accusé. L’hôte fournit l’origine,

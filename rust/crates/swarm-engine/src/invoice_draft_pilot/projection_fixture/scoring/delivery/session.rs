@@ -5,10 +5,34 @@ use super::observation::PublicReceipt;
 use super::{Delivery, Grant, Policy, Receiver};
 pub use crate::tool_diagnostics::ToolWriteDiagnosticErrors;
 use crate::tool_diagnostics::write_tool_diagnostics;
+use std::{error::Error, fmt, io};
 
 /// Failure to open a new fixture session with an already used receiver.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ReceiverAlreadyUsed;
+
+impl fmt::Display for ReceiverAlreadyUsed {
+    /// Return the fixed diagnostic without identifying the receiver.
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str("delivery-session-receiver-already-used")
+    }
+}
+
+impl Error for ReceiverAlreadyUsed {}
+
+impl ReceiverAlreadyUsed {
+    /// Report a refused open to a journal and console authorized to know
+    /// that the receiver had already recorded an effect. Failures of the
+    /// two sinks are returned independently. This does not open a session,
+    /// publish a receipt, retry, or change any history.
+    pub fn write_operator_diagnostics(
+        &self,
+        journal: &mut impl io::Write,
+        console: &mut impl io::Write,
+    ) -> ToolWriteDiagnosticErrors {
+        write_tool_diagnostics("WARN biba-session-open", self, journal, console)
+    }
+}
 
 /// A single pending delivery. Closing or running the session consumes it.
 pub struct ActiveSession<'receiver, 'scope, 'approval> {
