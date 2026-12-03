@@ -236,16 +236,21 @@ mod terminal_diagnostics_tests {
         );
     }
 
+    /// Exercise the readonly command whether one or both output streams fail.
+    /// The public summary contains only counters, and the CLI retains the
+    /// reporting error independently from an earlier stdout flush failure.
     #[cfg(target_os = "linux")]
     #[test]
     fn terminal_diagnostics_use_the_readonly_cli_and_propagate_flush_failure() {
-        struct FailFlush;
+        const PRIVATE_FLUSH_CAUSE: &str = "private synthetic stdout flush cause";
+        #[derive(Default)]
+        struct FailFlush(Vec<u8>);
         impl Write for FailFlush {
             fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-                Ok(data.len())
+                self.0.write(data)
             }
             fn flush(&mut self) -> io::Result<()> {
-                Err(io::Error::from(io::ErrorKind::BrokenPipe))
+                Err(io::Error::new(io::ErrorKind::BrokenPipe, PRIVATE_FLUSH_CAUSE))
             }
         }
 
@@ -297,18 +302,33 @@ mod terminal_diagnostics_tests {
             serde_json::json!({"schema_version":1,"failed":0,"interrupted":0})
         );
         assert!(errors.is_empty());
-        let failed = crate::run_detailed(&args, "en", &mut FailFlush, &mut errors);
+        let mut stdout = FailFlush::default();
+        let failed = crate::run_detailed(&args, "en", &mut stdout, &mut errors);
         assert_eq!(failed.code, 2);
-        let mut cause: Option<&(dyn std::error::Error + 'static)> =
-            failed.error.as_ref().map(|error| error as _);
-        assert!(std::iter::from_fn(|| {
-            let item = cause?;
-            cause = item.source();
-            Some(item)
-        })
-        .any(|item| item
-            .downcast_ref::<io::Error>()
-            .is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe)));
+        assert!(failed.diagnostic_error.is_none());
+        assert_eq!(stdout.0, journal);
+        let diagnostic: serde_json::Value = serde_json::from_slice(&errors).unwrap();
+        assert_eq!(diagnostic["failure"]["code"], "command_failed");
+        assert_eq!(
+            diagnostic["failure"]["causes"],
+            serde_json::json!(["io-kind:BrokenPipe"])
+        );
+        assert!(!String::from_utf8_lossy(&errors).contains(PRIVATE_FLUSH_CAUSE));
+
+        let mut stdout = FailFlush::default();
+        let mut closed_stderr: &mut [u8] = &mut [];
+        let failed = crate::run_detailed(&args, "en", &mut stdout, &mut closed_stderr);
+        assert_eq!(failed.code, 2);
+        assert_eq!(stdout.0, journal);
+        let Some(CliError::Output(error)) = failed.error else {
+            panic!("expected the original stdout failure");
+        };
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(error.to_string(), PRIVATE_FLUSH_CAUSE);
+        assert_eq!(
+            failed.diagnostic_error.unwrap().kind(),
+            io::ErrorKind::WriteZero
+        );
 
         args[2] = "q05-does-not-exist".into();
         journal.clear();
