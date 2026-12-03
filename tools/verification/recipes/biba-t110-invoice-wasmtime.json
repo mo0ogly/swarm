@@ -6,6 +6,7 @@
     "tools/verification/recipe.py",
     "tests/fixture_area.py",
     "rust/crates/swarm-engine/src/invoice_draft_pilot.rs",
+    "rust/crates/swarm-engine/src/tool_diagnostics.rs",
     "rust/crates/swarm-engine/tests/invoice_wasmtime.rs",
     "rust/crates/swarm-engine/tests/fixtures/t110/*",
     "tools/wasm-validation/Cargo.lock",

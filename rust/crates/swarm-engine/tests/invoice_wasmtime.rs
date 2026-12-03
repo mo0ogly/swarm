@@ -87,12 +87,18 @@ fn extracted_invoice_crosses_wasmtime_before_the_mandated_draft() {
     let mut receiver = InvoiceDraftReceiver::new(RECIPIENT.into(), label("internal"));
     let workspace = tempfile::tempdir().expect("create isolated fixture directory");
     let input = workspace.path().join("candidate.json");
-    for (pdf, level, decision) in [
-        ("nominal.pdf", "internal", Ok(())),
+    for (pdf, level, decision, code) in [
+        (
+            "nominal.pdf",
+            "internal",
+            Ok(()),
+            "invoice-draft-recorded-in-memory",
+        ),
         (
             "bad-amount.pdf",
             "internal",
             Err(InvoiceDraftRefusal::MandateMismatch),
+            "invoice-draft-mandate-mismatch",
         ),
         (
             "nominal.pdf",
@@ -100,70 +106,95 @@ fn extracted_invoice_crosses_wasmtime_before_the_mandated_draft() {
             Err(InvoiceDraftRefusal::Confidentiality(
                 ConfidentialityError::AccessDenied,
             )),
+            "blp-access-denied",
         ),
     ] {
         let domain = ExecutionDomain::prepare(&policy, REVISION, "pilot", &[Some(label(level))])
             .expect("attribute the source before extraction");
         let text = extract(extractor, pdf);
         let mut verified = false;
-        assert_eq!(
-            receiver.record_transcription(
-                &text,
-                &mandate,
-                &domain,
-                &policy,
-                REVISION,
-                |candidate| {
-                    std::fs::write(&input, candidate).expect("write fixture candidate");
-                    let output = verify_echo(validator, &input, level, candidate);
-                    assert!(
-                        output.status.success(),
-                        "validator failed for {pdf} at {level}: {:?}",
-                        output.stderr
-                    );
-                    assert_eq!(output.stdout, b"WASM_CONTROL_PASS\n");
-                    assert!(output.stderr.is_empty());
-                    verified = true;
-                    Ok(())
-                }
-            ),
-            decision
+        let (mut journal, mut console) = (Vec::new(), Vec::new());
+        let (result, outputs) = receiver.record_transcription_with_diagnostics(
+            &text,
+            &mandate,
+            &domain,
+            &policy,
+            REVISION,
+            |candidate| {
+                assert!(!verified, "validator must run once");
+                std::fs::write(&input, candidate).expect("write fixture candidate");
+                let output = verify_echo(validator, &input, level, candidate);
+                assert!(
+                    output.status.success(),
+                    "validator failed for {pdf} at {level}: {:?}",
+                    output.stderr
+                );
+                assert_eq!(output.stdout, b"WASM_CONTROL_PASS\n");
+                assert!(output.stderr.is_empty());
+                verified = true;
+                Ok(())
+            },
+            &mut journal,
+            &mut console,
         );
+        assert_eq!(result, decision);
+        assert!(outputs.journal.is_none() && outputs.console.is_none());
+        let severity = if decision.is_ok() { "INFO" } else { "WARN" };
+        assert_eq!(
+            journal,
+            format!("{severity} biba-invoice-draft: {code}\n").as_bytes()
+        );
+        assert_eq!(console, format!("{code}\n").as_bytes());
         assert!(verified);
         assert_eq!(receiver.drafts(), std::slice::from_ref(&expected));
     }
 
     let domain = ExecutionDomain::prepare(&policy, REVISION, "pilot", &[Some(label("internal"))])
         .expect("attribute the source before extraction");
-    assert_eq!(
-        receiver.record_transcription(
-            &extract(extractor, "nominal.pdf"),
-            &mandate,
-            &domain,
-            &policy,
-            REVISION,
-            |candidate| {
-                std::fs::write(&input, candidate).expect("write fixture candidate");
-                let refused =
-                    verify_echo(validator, &input, "internal", b"different fixture bytes");
-                assert_eq!(refused.status.code(), Some(1));
-                assert!(refused.stdout.is_empty());
-                assert_eq!(refused.stderr, b"wasm-control-refused\n");
-                Err(InvoiceDraftRefusal::ValidatorRefused)
-            }
-        ),
-        Err(InvoiceDraftRefusal::ValidatorRefused)
+    let (mut journal, mut console) = (Vec::new(), Vec::new());
+    let (result, outputs) = receiver.record_transcription_with_diagnostics(
+        &extract(extractor, "nominal.pdf"),
+        &mandate,
+        &domain,
+        &policy,
+        REVISION,
+        |candidate| {
+            std::fs::write(&input, candidate).expect("write fixture candidate");
+            let refused = verify_echo(validator, &input, "internal", b"different fixture bytes");
+            assert_eq!(refused.status.code(), Some(1));
+            assert!(refused.stdout.is_empty());
+            assert_eq!(refused.stderr, b"wasm-control-refused\n");
+            Err(InvoiceDraftRefusal::ValidatorRefused)
+        },
+        &mut journal,
+        &mut console,
     );
+    assert_eq!(result, Err(InvoiceDraftRefusal::ValidatorRefused));
+    assert!(outputs.journal.is_none() && outputs.console.is_none());
     assert_eq!(
-        receiver.record_transcription(
-            &extract(extractor, "unknown-field.pdf"),
-            &mandate,
-            &domain,
-            &policy,
-            REVISION,
-            |_| panic!("invalid transcription must not reach the validator"),
-        ),
-        Err(InvoiceDraftRefusal::InvalidCandidate)
+        journal,
+        b"WARN biba-invoice-draft: invoice-draft-validator-refused\n"
     );
+    assert_eq!(console, b"invoice-draft-validator-refused\n");
+
+    journal.clear();
+    console.clear();
+    let (result, outputs) = receiver.record_transcription_with_diagnostics(
+        &extract(extractor, "unknown-field.pdf"),
+        &mandate,
+        &domain,
+        &policy,
+        REVISION,
+        |_| panic!("invalid transcription must not reach the validator"),
+        &mut journal,
+        &mut console,
+    );
+    assert_eq!(result, Err(InvoiceDraftRefusal::InvalidCandidate));
+    assert!(outputs.journal.is_none() && outputs.console.is_none());
+    assert_eq!(
+        journal,
+        b"WARN biba-invoice-draft: invoice-draft-invalid-candidate\n"
+    );
+    assert_eq!(console, b"invoice-draft-invalid-candidate\n");
     assert_eq!(receiver.drafts(), std::slice::from_ref(&expected));
 }
