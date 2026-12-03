@@ -130,6 +130,11 @@ declared observation window, and an incomplete sample. The witness
 supplies the duration. This representation adds no delay or runtime
 latency guarantee. Measuring a configured interface remains separate.
 
+After a refused decode, an authorized caller can write the fixed
+`delivery-receipt-invalid` code to the journal and console. The output
+contains no received bytes and creates no delivery observation. The two
+sink failures remain separate.
+
 ## T2.06 · Fixture replay and history
 
 The pilot keeps one attempt's report in memory before returning the
