@@ -159,6 +159,21 @@ pub enum HttpServiceError {
     TelemetryInput(swarm_engine::TelemetryInputError),
 }
 impl HttpServiceError {
+    /// Fixed reason from the authenticated security observation producer.
+    /// Only the direct Trust command refusal is projected. Authorization,
+    /// decoder, storage and compound failures retain their existing output.
+    fn security_schema_reason(&self) -> Option<&'static str> {
+        let Self::Root { operation: "trust-command", cause } = self else {
+            return None;
+        };
+        match cause.as_ref() {
+            RootStoreError::Trust(error) if matches!(
+                error.as_ref(), swarm_engine::TrustError::Invalid("security-schema-unsupported")
+            ) => Some("security-schema-unsupported"),
+            _ => None,
+        }
+    }
+
     /// Fixed reasons for the direct BLP preparation request refusal. Retain the
     /// distinction between decoding and field validation without rendering
     /// request fields, decoder details, or unrelated/compound errors.
@@ -1609,7 +1624,10 @@ fn error_reply(error: HttpServiceError, head: bool) -> Result<HttpReply, HttpSer
     {
         document["failure"]["reason"]=reason.into();
     }
-    if let Some(reason) = error.checkpoint_reason().or_else(|| error.preparation_check_reason()) {
+    if let Some(reason) = error.checkpoint_reason()
+        .or_else(|| error.preparation_check_reason())
+        .or_else(|| error.security_schema_reason())
+    {
         document["failure"]["reason"] = reason.into();
     }
     if let Some((work, revision)) = error.recorded_work() {
@@ -2011,6 +2029,54 @@ mod tests {
             cleanup:Box::new(RootStoreError::Refused("fixture-close-failed")),
         });
         assert_eq!(wrapped.status(),StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    /// Exercise the authenticated readonly producer and both safe error projections.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn security_observation_schema_reason_is_scoped_and_preserves_authorization() {
+        let fixture = swarm_engine::fixture_root("security-observation-schema-");
+        let store = RootStore::initialize(&fixture, &mut SystemEnvironment).unwrap();
+        store.trust_as_principal("config-apply", br#"{
+            "schema_version":1,"event_id":"init","expected_revision":0,"reason":"owned fixture",
+            "policy":{"mandate_ttl_seconds":3600,"unknown_reconcile_seconds":0,
+                      "evidence_retention_days":365,"require_separation":true},
+            "identities":[
+                {"subject":"admin","integrity":3,"roles":["admin"],"token":"fixture-admin-token"},
+                {"subject":"worker","integrity":1,"roles":["requester"],"token":"fixture-worker-token"},
+                {"subject":"approver","integrity":2,"roles":["approver"],"token":"fixture-approver-token"}
+            ]
+        }"#, "").unwrap();
+        let state = fixture.join(".swarm/trust-actions.json");
+        let before = std::fs::read(&state).unwrap();
+        let reason = "security-schema-unsupported";
+        for (operation, raw, token, status, code, expected) in [
+            ("trust-command", r#"{"schema_version":2}"#, "fixture-admin-token",
+                StatusCode::BAD_REQUEST, "format", Some(reason)),
+            ("trust-command", r#"{"schema_version":2}"#, "fixture-worker-token",
+                StatusCode::FORBIDDEN, "authorization_required", None),
+            ("trust-command", r#"{"schema_version":"fixture-private-value"}"#, "fixture-admin-token",
+                StatusCode::BAD_REQUEST, "format", None),
+            ("other-operation", r#"{"schema_version":2}"#, "fixture-admin-token",
+                StatusCode::BAD_REQUEST, "format", None),
+        ] {
+            let failure = store.trust_as_principal("security-show", raw.as_bytes(), token).err().unwrap();
+            let reply = error_reply(root(operation, failure), false).unwrap();
+            let (outcome, response) = NativeJobOutcome::from_reply(reply);
+            assert_eq!(response.status(), status);
+            let http: serde_json::Value = serde_json::from_slice(response.body()).unwrap();
+            let log = serde_json::to_value(outcome.record()).unwrap();
+            assert_eq!(http["failure"]["code"], code);
+            assert_eq!(log["error"], code);
+            assert_eq!(http["failure"].get("reason").and_then(serde_json::Value::as_str), expected);
+            assert_eq!(log.get("error_reason").and_then(serde_json::Value::as_str), expected);
+            for redacted in [token, "fixture-private-value"] {
+                assert!(!http.to_string().contains(redacted));
+                assert!(!log.to_string().contains(redacted));
+            }
+        }
+        store.close().unwrap();
+        assert_eq!(std::fs::read(state).unwrap(), before);
     }
 
     /// Exercise the response encoder and observer projection for typed derivation

@@ -134,6 +134,7 @@ impl NativeJobOutcome {
             error_reason: self.failure.as_ref().and_then(|error| {
                 error.checkpoint_reason()
                     .or_else(|| error.preparation_check_reason())
+                    .or_else(|| error.security_schema_reason())
                     .or_else(|| super::project_memory::derivation_reason(error))
             }),
             observation_causes: self.observation_causes.iter().map(|cause| cause.code()).collect(),

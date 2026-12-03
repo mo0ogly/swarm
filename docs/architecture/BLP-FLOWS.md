@@ -32,6 +32,13 @@ Le test `security-proofs-engine` compare aussi l’empreinte et les champs
 exposés par `security-show` aux octets de l’inventaire source. Une divergence
 au point de lecture ne constitue pas une qualification.
 
+Sur l’API native, une requête `security-show` d’un administrateur authentifié
+par jeton Trust avec une version de schéma non prise en charge garde le statut HTTP 400 et le code
+`format`. Le motif fixe `security-schema-unsupported` apparaît dans
+`failure.reason` et dans `outcome.error_reason` de la ligne console
+`web-outcome`, redirigée vers `server.log` par le lanceur local.
+Les refus d’accès et les erreurs de décodage gardent leur diagnostic.
+
 ## Frontières recensées
 
 | Flux | Sources → destinataires | Raccord restant |
