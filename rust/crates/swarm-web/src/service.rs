@@ -159,6 +159,24 @@ pub enum HttpServiceError {
     TelemetryInput(swarm_engine::TelemetryInputError),
 }
 impl HttpServiceError {
+    /// Fixed reasons for the direct BLP preparation request refusal. Retain the
+    /// distinction between decoding and field validation without rendering
+    /// request fields, decoder details, or unrelated/compound errors.
+    fn preparation_check_reason(&self) -> Option<&'static str> {
+        let Self::Root { operation: "trust-command", cause } = self else {
+            return None;
+        };
+        match cause.as_ref() {
+            RootStoreError::Preparation(error) if error.code() == "blp-preparation-check-invalid" => {
+                Some("blp-preparation-request-decode")
+            }
+            RootStoreError::Refused("blp-preparation-check-invalid") => {
+                Some("blp-preparation-request-fields")
+            }
+            _ => None,
+        }
+    }
+
     /// Fixed public reason from strict checkpoint verification. Used by the
     /// HTTP reply and native observer without exposing the underlying error text.
     fn checkpoint_reason(&self) -> Option<&'static str> {
@@ -1591,7 +1609,7 @@ fn error_reply(error: HttpServiceError, head: bool) -> Result<HttpReply, HttpSer
     {
         document["failure"]["reason"]=reason.into();
     }
-    if let Some(reason) = error.checkpoint_reason() {
+    if let Some(reason) = error.checkpoint_reason().or_else(|| error.preparation_check_reason()) {
         document["failure"]["reason"] = reason.into();
     }
     if let Some((work, revision)) = error.recorded_work() {
@@ -1876,14 +1894,38 @@ mod tests {
         let missing_policy = store.trust_as_principal("blp-preparation-check", well_formed, token).err().unwrap();
         assert_eq!(missing_policy.code(), "blp-policy-required");
         let request = br#"{"schema_version":1,"expected_revision":1,
-            "preparation_id":"preparation","turn_id":"turn","engine_source_index":-1}"#;
-        let failure = store.trust_as_principal("blp-preparation-check", request, token).err().unwrap();
-        assert!(matches!(&failure,RootStoreError::Preparation(_)));
-        let cause = std::error::Error::source(&failure).unwrap();
-        assert!(cause.source().is_some());
-        let response = root("trust-command", failure);
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        assert_eq!(response.code(), "blp-preparation-check-invalid");
+            "preparation_id":"preparation","turn_id":"fixture-private-turn","engine_source_index":-1}"#;
+        let invalid_fields = br#"{"schema_version":0,"expected_revision":1,
+            "preparation_id":"preparation","turn_id":"fixture-private-turn"}"#;
+        for (request, decode, reason) in [
+            (request.as_slice(), true, "blp-preparation-request-decode"),
+            (invalid_fields.as_slice(), false, "blp-preparation-request-fields"),
+        ] {
+            let failure = store.trust_as_principal("blp-preparation-check", request, token).err().unwrap();
+            assert_eq!(matches!(&failure, RootStoreError::Preparation(_)), decode);
+            if decode {
+                let cause = std::error::Error::source(&failure).unwrap();
+                assert!(cause.source().is_some(), "decoder cause must remain available");
+            }
+            let reply = error_reply(root("trust-command", failure), false).unwrap();
+            let (outcome, response) = NativeJobOutcome::from_reply(reply);
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(outcome.failure.as_ref().unwrap().code(), "blp-preparation-check-invalid");
+            let body: serde_json::Value = serde_json::from_slice(response.body()).unwrap();
+            let record = serde_json::to_value(outcome.record()).unwrap();
+            assert_eq!(body["failure"]["code"], "blp-preparation-check-invalid");
+            assert_eq!(body["failure"]["reason"], reason);
+            assert_eq!(record["error_reason"], reason);
+            assert!(!body.to_string().contains("fixture-private-turn"));
+            assert!(!record.to_string().contains("fixture-private-turn"));
+        }
+        let unrelated = root("other-operation", RootStoreError::Refused("blp-preparation-check-invalid"));
+        assert_eq!(unrelated.preparation_check_reason(), None);
+        let cleanup = root("trust-command", RootStoreError::Cleanup {
+            primary: Some(Box::new(RootStoreError::Refused("blp-preparation-check-invalid"))),
+            cleanup: Box::new(RootStoreError::Refused("fixture-close-failed")),
+        });
+        assert_eq!(cleanup.preparation_check_reason(), None);
         store.close().unwrap();
     }
     /// Quota validation refusals are client/state/capability responses. Corrupt
