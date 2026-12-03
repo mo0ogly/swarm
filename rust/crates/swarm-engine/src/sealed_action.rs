@@ -57,6 +57,25 @@ impl std::error::Error for SealError {
     }
 }
 
+impl SealError {
+    /// Report an envelope refusal to the trusted host's journal and console.
+    /// Both sinks must be authorized to observe the refusal. Every cause uses
+    /// the same code. The underlying error and input are never formatted here.
+    /// Returns independent write or flush failures without retrying the action.
+    pub fn write_refusal_diagnostics(
+        &self,
+        journal: &mut impl io::Write,
+        console: &mut impl io::Write,
+    ) -> ToolWriteDiagnosticErrors {
+        write_tool_diagnostics(
+            "WARN biba-action-envelope",
+            "action-envelope-refused",
+            journal,
+            console,
+        )
+    }
+}
+
 /// Issuer and verifier owned by one trusted host. The fixture authenticates
 /// a binding. Callers still own authority, source attribution and last-use IO.
 pub struct ActionSealer {
@@ -327,10 +346,19 @@ mod tests {
             issuer.verify(identity, &context, &envelope).unwrap(),
             &proposal.action
         );
-        assert!(matches!(
-            other.verify(identity, &context, &envelope),
-            Err(SealError::Authentication)
-        ));
+        let refusal = other.verify(identity, &context, &envelope).err().unwrap();
+        assert!(matches!(refusal, SealError::Authentication));
+        for failure in [refusal, SealError::Identity] {
+            let mut journal = Vec::new();
+            let mut console = Vec::new();
+            let outputs = failure.write_refusal_diagnostics(&mut journal, &mut console);
+            assert!(outputs.journal.is_none() && outputs.console.is_none());
+            assert_eq!(
+                journal,
+                b"WARN biba-action-envelope: action-envelope-refused\n"
+            );
+            assert_eq!(console, b"action-envelope-refused\n");
+        }
         let wrong = ActionIdentity {
             attempt: "second",
             ..identity
