@@ -119,6 +119,11 @@ The receiver separates a closed public acknowledgement from the fixture
 host's diagnostic. Recorded and unavailable each have a one-byte
 representation. Detailed refusal causes remain in the host report.
 
+The receipt decoder accepts exactly one ASCII byte, `0` or `1`. An invalid
+encoding returns `delivery-receipt-invalid` without including received bytes
+or producing a completed observation. Format validation does not authenticate
+the sender.
+
 The synthetic observation distinguishes completion, absence within a
 declared observation window, and an incomplete sample. The witness
 supplies the duration. This representation adds no delay or runtime

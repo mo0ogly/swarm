@@ -128,6 +128,11 @@ fixture. L’accusé est fermé et représente l’effet enregistré ou une
 indisponibilité. Les deux valeurs occupent un octet. Les motifs de
 refus détaillés restent dans le rapport de l’hôte.
 
+Le lecteur du reçu accepte exactement un octet ASCII `0` ou `1`. Une forme
+invalide produit `delivery-receipt-invalid`, sans reprendre les octets reçus
+ni créer un relevé complet. Ce contrôle de format ne prouve pas l’identité
+de l’émetteur.
+
 Le relevé synthétique distingue une observation complète, une absence
 durant une fenêtre déclarée et un relevé incomplet. La durée est fournie
 par le témoin. Aucune attente supplémentaire ni garantie de délai ne
