@@ -92,22 +92,47 @@ def scenario(binary, profile, out, settings):
 
 
 def main():
-    """Bind the controlled binary and retained qualified Swarm profile to both cases."""
+    """Bind the qualified engine, profile receipt and control to both cases.
+
+    Preserve their identities through the run. A changed input refuses before
+    a PASS receipt is written. This exercises an isolated graph and accepts
+    no task or deployment.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('binary', 'profile', 'control', 'output'):
         parser.add_argument('--' + name, required=True, type=Path)
     args = parser.parse_args()
     out = args.output.resolve()
     out.mkdir(mode=0o700)
+    binary, profile, control = (
+        args.binary.resolve(), args.profile.resolve(), args.control.resolve()
+    )
+    binary_sha = digest(binary.read_bytes())
+    profile_bytes = profile.read_bytes()
+    profile_sha = digest(profile_bytes)
+    qualified = json.loads(profile_bytes)
+    if (
+        qualified.get('status') != 'VERIFIED_DEFAULT_NATIVE_PROFILE'
+        or qualified.get('no_fixture_feature') is not True
+        or qualified.get('sha256') != binary_sha
+    ):
+        raise ValueError('managed-wasm-engine-profile-mismatch')
+    control_sha = digest(control.read_bytes())
+    publish(out / 'inputs.json', dict(
+        swarm_sha256=binary_sha,
+        profile_sha256=profile_sha,
+        control_sha256=control_sha,
+        module_sha256=digest(MODULE),
+    ))
     # The fixture authorizes the basename by the normal settings operation.
     # Use an owned local executable directory, never a path on removable media.
     from fixture_area import fixture_root
     tools = fixture_root('wasm-control-tools-')
     program = tools / 'swarm-wasm-validation'
-    shutil.copyfile(args.control, program)
+    shutil.copyfile(control, program)
     program.chmod(0o700)
-    control_sha = digest(args.control.read_bytes())
-    assert digest(program.read_bytes()) == control_sha
+    if digest(program.read_bytes()) != control_sha:
+        raise ValueError('managed-wasm-control-copy-mismatch')
     original_path = os.environ.get('PATH')
     os.environ['PATH'] = str(tools) + os.pathsep + (original_path or os.defpath)
     try:
@@ -115,13 +140,18 @@ def main():
             'cargo', 'git', 'go', 'node', 'npm', 'pytest', 'python', 'python3', 'rustc',
             'swarm-wasm-validation',
         ])
-        binary, profile = args.binary.resolve(), args.profile.resolve()
         results = scenario(binary, profile, out / 'managed', settings)
-        assert digest(program.read_bytes()) == control_sha
+        if (
+            digest(binary.read_bytes()) != binary_sha
+            or digest(profile.read_bytes()) != profile_sha
+            or digest(control.read_bytes()) != control_sha
+            or digest(program.read_bytes()) != control_sha
+        ):
+            raise ValueError('managed-wasm-input-changed')
         publish(out / 'result.json', dict(
             status='PASS', **results, accepted_task=False,
-            swarm_sha256=digest(binary.read_bytes()), control_sha256=control_sha,
-            module_sha256=digest(MODULE),
+            swarm_sha256=binary_sha, profile_sha256=profile_sha,
+            control_sha256=control_sha, module_sha256=digest(MODULE),
         ))
     finally:
         if original_path is None:
