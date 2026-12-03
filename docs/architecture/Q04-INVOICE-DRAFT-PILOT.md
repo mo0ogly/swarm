@@ -140,6 +140,11 @@ par le témoin. Aucune attente supplémentaire ni garantie de délai ne
 découle de cette représentation. Les distributions d’une interface
 réelle restent à établir.
 
+Après un décodage refusé, l’appelant habilité peut écrire le code fixe
+`delivery-receipt-invalid` dans le journal et sur la console. L’écriture
+n’inclut aucun octet reçu et ne produit aucun relevé de livraison. Les
+erreurs des deux sorties restent distinctes.
+
 ## T2.06 · Rejeu et historique du pilote
 
 Le pilote conserve le rapport d’une seule tentative en mémoire avant de

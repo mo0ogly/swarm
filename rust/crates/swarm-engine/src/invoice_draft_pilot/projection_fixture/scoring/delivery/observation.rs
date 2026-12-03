@@ -1,7 +1,9 @@
 //! Closed acknowledgement and trusted observations for the in-memory fixture.
 
 use super::{Delivery, DeliveryRefusal, Policy, Receiver};
-use std::{error::Error, fmt, time::Duration};
+pub use crate::tool_diagnostics::ToolWriteDiagnosticErrors;
+use crate::tool_diagnostics::write_tool_diagnostics;
+use std::{error::Error, fmt, io, time::Duration};
 
 /// The acknowledgement discloses only whether the fixture effect was recorded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +35,20 @@ impl fmt::Display for InvalidReceiptEncoding {
 }
 
 impl Error for InvalidReceiptEncoding {}
+
+impl InvalidReceiptEncoding {
+    /// Write the fixed refusal code to caller-authorized operator outputs
+    /// after a malformed decode. The error holds no input bytes. Returns
+    /// independent sink failures without recording a completed observation
+    /// or attempting to decode again.
+    pub fn write_operator_diagnostics(
+        &self,
+        journal: &mut impl io::Write,
+        console: &mut impl io::Write,
+    ) -> ToolWriteDiagnosticErrors {
+        write_tool_diagnostics("WARN biba-delivery-receipt", self, journal, console)
+    }
+}
 
 impl TryFrom<&[u8]> for PublicReceipt {
     type Error = InvalidReceiptEncoding;
@@ -137,6 +153,37 @@ mod tests {
             let error = PublicReceipt::try_from(bytes).unwrap_err();
             assert_eq!(error.to_string(), "delivery-receipt-invalid");
         }
+    }
+
+    #[test]
+    fn malformed_wire_observation_reports_fixed_code_when_journal_flush_fails() {
+        #[derive(Default)]
+        struct FailsFlush(Vec<u8>);
+
+        impl io::Write for FailsFlush {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::Error::from(io::ErrorKind::BrokenPipe))
+            }
+        }
+
+        let error =
+            Observation::from_wire(b"invalid receipt fixture", Duration::from_secs(2)).unwrap_err();
+        assert_eq!(error, InvalidReceiptEncoding);
+        let mut journal = FailsFlush::default();
+        let mut console = Vec::new();
+        let failures = error.write_operator_diagnostics(&mut journal, &mut console);
+        assert_eq!(failures.journal.unwrap().kind(), io::ErrorKind::BrokenPipe);
+        assert!(failures.console.is_none());
+        assert_eq!(
+            journal.0,
+            b"WARN biba-delivery-receipt: delivery-receipt-invalid\n"
+        );
+        assert_eq!(console, b"delivery-receipt-invalid\n");
     }
 
     #[test]
