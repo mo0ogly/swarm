@@ -1918,6 +1918,9 @@ fn safe_causes(error: &(dyn std::error::Error + 'static)) -> Vec<String> {
 /// omitted rather than asserted rolled back; output failures retain the original
 /// diagnostic and secondary writer error in RunOutcome. This writes/flushes only
 /// the supplied error sink, performs no Root IO/retry and grants no acceptance.
+/// Write and flush the localized text or structured CLI diagnostic. Text also
+/// identifies typed API failures by their static codes, without exposing their
+/// sources. Output errors are retained separately from the original failure.
 fn report(error: CliError, json_mode: bool, english: bool, err: &mut dyn Write) -> RunOutcome {
     // A Root apply may return Err after known publication, before the command's
     // local applied flag. Normalize that typed marker even through a second close.
@@ -1966,6 +1969,20 @@ fn report(error: CliError, json_mode: bool, english: bool, err: &mut dyn Write) 
         Ok(if plain {
             format!("{message}\n")
         } else {
+            #[cfg(target_os = "linux")]
+            let message = {
+                let causes: std::collections::BTreeSet<_> = error
+                    .typed_causes()
+                    .into_iter()
+                    .filter_map(|cause| cause.downcast_ref::<swarm_api_client::Error>())
+                    .map(swarm_api_client::Error::code)
+                    .collect();
+                if causes.is_empty() {
+                    message
+                } else {
+                    format!("{message} ({})", causes.into_iter().collect::<Vec<_>>().join(", "))
+                }
+            };
             format!(
                 "{} {message}\n",
                 if english { "Error:" } else { "Erreur :" }
@@ -2038,6 +2055,70 @@ pub fn run_os_detailed(
 #[cfg(test)]
 mod diagnostic_tests {
     use super::*;
+
+    /// Real API preflight failures exercise the CLI sink without a provider.
+    /// The text diagnostic retains the typed cause, and a broken stderr retains
+    /// both the original refusal and the independent output failure.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "current_thread")]
+    async fn preparation_api_cause_reaches_text_stderr() {
+        // Produce the same typed API wrapper used by the preparation worker.
+        async fn failure() -> CliError {
+            let request = swarm_api_client::Request {
+                base_url: "http://127.0.0.1:0/v1".into(),
+                key: "PRIVATE_DIAGNOSTIC_FIXTURE".into(),
+                model: "fixture".into(),
+                prompt: "PRIVATE_DIAGNOSTIC_FIXTURE".into(),
+                transport: swarm_api_client::Transport::Sse,
+                response_max_bytes: None,
+                event_max_bytes: None,
+                http1_max_headers: 100,
+                http2_max_header_bytes: 16384,
+            };
+            let contact = swarm_api_client::ContactObservation::default();
+            let cause = match swarm_api_client::probe(request, &contact).await {
+                Err(cause) => cause,
+                Ok(_) => panic!("SSE probe unexpectedly accepted"),
+            };
+            assert!(!contact.may_have_occurred());
+            CliError::Root(Box::new(swarm_engine::preparation_worker_error(
+                "preparation-api-call",
+                cause,
+            )))
+        }
+
+        let mut output = Vec::new();
+        let result = report(failure().await, true, true, &mut output);
+        let structured: serde_json::Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(result.code, 2);
+        assert_eq!(structured["failure"]["code"], "preparation-api-call");
+        assert!(structured["failure"]["causes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|value| value == "api-probe-transport-invalid"));
+        for (english, prefix) in [(true, "Error:"), (false, "Erreur :")] {
+            output.clear();
+            let result = report(failure().await, false, english, &mut output);
+            assert_eq!(result.code, 2);
+            assert!(result.diagnostic_error.is_none());
+            assert_eq!(
+                std::str::from_utf8(&output).unwrap(),
+                format!("{prefix} preparation-api-call (api-probe-transport-invalid)\n"),
+            );
+        }
+
+        let mut closed_sink: &mut [u8] = &mut [];
+        let result = report(failure().await, false, true, &mut closed_sink);
+        assert_eq!(
+            result.error.as_ref().unwrap().code(),
+            "preparation-api-call",
+        );
+        assert_eq!(
+            result.diagnostic_error.unwrap().kind(),
+            io::ErrorKind::WriteZero,
+        );
+    }
     /// Known typed commit wrappers must reach structured output independently
     /// of a web error. A bare output failure supplies no revision; cleanup nesting
     /// preserves known state/cause and never publishes the private IO message.
