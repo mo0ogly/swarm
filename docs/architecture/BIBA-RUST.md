@@ -260,6 +260,12 @@ les preuves, refus et critères ouverts. Les sources raccordent agent, planning,
 reviewer et préparation CLI au transport `native_provider_exec`. Une erreur
 refuse avant exec sans repli non confiné ; aucun privilège n’est augmenté.
 
+Une attribution d’espace de travail absente arrête le helper avant l’exécution
+du fournisseur. La trame de diagnostic destinée au superviseur porte le code
+`agent-execution-workspace-witness-required`. La CLI conserve ce code et demande
+de vérifier l’attribution autorisée avant de reprendre, en français et en
+anglais. Ce message n’inclut ni chemin ni contenu d’entrée.
+
 Le gate fournit l’inode attendu du workspace. `Sandbox::prepare_bound` ouvre et
 épingle cet inode avant inspection ; règles Landlock et `fchdir` utilisent ce
 même descripteur. Un remplacement refuse. Tout descripteur détenu par la crate
