@@ -121,6 +121,10 @@ Le refus conserve sa cause de confidentialité typée pour les appelants Rust
 de confiance. Le formatage générique, le journal et la console autorisés
 affichent le même code `delivery-refused-in-fixture` pour tous les refus.
 La consultation explicite de la cause reste réservée à l’appelant habilité.
+Après un refus du récepteur direct, cet appelant peut appeler
+`DeliveryRefusal::write_operator_diagnostics` pour écrire le code fixe dans
+le journal et la console. Chaque erreur de sortie est restituée séparément.
+Cette opération ne modifie ni le refus ni l’état du récepteur.
 
 ## T2.05 · Accusé public et relevé du pilote
 
