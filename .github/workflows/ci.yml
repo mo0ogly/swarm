@@ -44,7 +44,30 @@ jobs:
       - run: python3 tools/agent-workflows/check.py
       - run: bash -n install.sh swarm.sh && sh -n deploy/entrypoint.sh
       - run: python3 tests/test_authority_restart_verification.py -v
-      - run: make build
+      - name: Build and bind the native candidate receipt
+        shell: bash
+        run: |
+          mkdir -p .cache/ci-native-candidate
+          make build | tee .cache/ci-native-candidate/build.stdout
+          python3 - <<'PYEOF'
+          from pathlib import Path
+          import hashlib
+          import json
+
+          directory = Path('.cache/ci-native-candidate')
+          build = json.loads((directory / 'build.stdout').read_text().splitlines()[-1])
+          with Path('bin/swarm').open('rb') as binary:
+              sha256 = hashlib.file_digest(binary, 'sha256').hexdigest()
+          if build['status'] != 'VERIFIED_NATIVE_CANDIDATE' or build['sha256'] != sha256:
+              raise SystemExit('managed Wasmtime native candidate digest mismatch')
+          profile_bytes = Path(build['profile']).read_bytes()
+          profile = json.loads(profile_bytes)
+          if (profile['status'] != 'VERIFIED_DEFAULT_NATIVE_PROFILE'
+                  or profile['no_fixture_feature'] is not True
+                  or profile['sha256'] != sha256):
+              raise SystemExit('managed Wasmtime native profile mismatch')
+          (directory / 'profile.json').write_bytes(profile_bytes)
+          PYEOF
       - name: Retain native compiler failure channels
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -103,27 +126,8 @@ jobs:
         run: |
           export TMPDIR="$SWARM_RUNNER_TMPDIR"
           export SWARM_PROTECTED_FIXTURE_AREA="$SWARM_RUNNER_TMPDIR"
-          profile="$(python3 - <<'PYEOF'
-          from pathlib import Path
-          import hashlib
-          import json
-
-          with Path('bin/swarm').open('rb') as binary:
-              sha256 = hashlib.file_digest(binary, 'sha256').hexdigest()
-          matches = []
-          for path in Path('.cache/local-delivery').glob('build-sh-*/build/profile/result.json'):
-              result = json.loads(path.read_bytes())
-              if (result.get('status') == 'VERIFIED_DEFAULT_NATIVE_PROFILE'
-                      and result.get('no_fixture_feature') is True
-                      and result.get('sha256') == sha256):
-                  matches.append(path)
-          if len(matches) != 1:
-              raise SystemExit('managed Wasmtime requires one exact native profile')
-          print(matches[0])
-          PYEOF
-          )"
           cargo build --locked --manifest-path tools/wasm-validation/Cargo.toml --target-dir "$SWARM_RUNNER_TMPDIR/wasm-control-target" --bin swarm-wasm-validation
-          python3 tests/rust_wasm_validation_control.py --binary bin/swarm --profile "$profile" \
+          python3 tests/rust_wasm_validation_control.py --binary bin/swarm --profile .cache/ci-native-candidate/profile.json \
             --control "$SWARM_RUNNER_TMPDIR/wasm-control-target/debug/swarm-wasm-validation" --output .cache/ci-wasm-native-graph
       - name: Check authority log rotation and history through Admin
         env:
@@ -256,6 +260,8 @@ jobs:
             .cache/ci-exchange-navigation/browser.stderr
             .cache/ci-exchange-navigation/browser/failure.json
             .cache/ci-cockpit/result.json
+            .cache/ci-native-candidate/build.stdout
+            .cache/ci-native-candidate/profile.json
             .cache/ci-wasm-native-graph/inputs.json
             .cache/ci-wasm-native-graph/result.json
             .cache/ci-authority-logs/binaries.sha256

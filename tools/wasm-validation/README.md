@@ -89,10 +89,14 @@ shipped command shape and its output. The existing managed journey below
 exercises the scalar profile.
 
 La CI lie les deux verdicts du graphe au binaire Swarm, à son profil,
-au validateur et au module via leurs empreintes.
+au validateur et au module via leurs empreintes. Le reçu est lu au
+chemin émis par la compilation courante. Une empreinte incohérente
+interrompt le contrôle avant l’exécution du graphe.
 
 CI binds both graph decisions to the engine binary, native profile,
-validator and module by their digests.
+validator and module by their digests. The profile receipt comes from the
+path reported by the current build. A digest mismatch aborts before the
+graph runs.
 
 ## Build and verification / Construction et vérification
 
