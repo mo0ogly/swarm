@@ -957,6 +957,11 @@ Lors d’un commit incertain, l’erreur nomme l’installation du schéma,
 l’inscription de la fenêtre ou la réservation concernée. Le responsable
 relit cette étape et conserve la cause SQLite avant la reprise.
 
+Sur un verrou avant commit, le témoin vérifie le journal et stderr avec le
+message fixe `P01 ledger operation failed`. La cause `DatabaseBusy` reste
+accessible au code. Le registre de fixture passe de zéro à une réservation
+après libération du verrou.
+
 
 ## Contrôles d’intégrité MCP — Q02
 

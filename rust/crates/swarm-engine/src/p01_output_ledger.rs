@@ -418,6 +418,8 @@ mod tests {
         );
     }
 
+    /// Exercise the safe operator outputs for a real pre-commit lock refusal.
+    /// The failure leaves the ledger uncharged and preserves the typed cause.
     #[test]
     fn p01_busy_writer_preserves_the_final_available_charge() {
         let directory = tempfile::tempdir().unwrap();
@@ -438,15 +440,31 @@ mod tests {
         let held = writer
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .unwrap();
-        match reserve(&mut contender, &window, 21, "same", "é") {
-            Err(BudgetError::Storage(cause)) => {
-                assert_eq!(
-                    cause.sqlite_error_code(),
-                    Some(rusqlite::ErrorCode::DatabaseBusy)
-                );
-            }
-            result => panic!("expected the ledger write lock to hold, got {result:?}"),
-        }
+        let error = reserve(&mut contender, &window, 21, "same", "é").unwrap_err();
+        let BudgetError::Storage(cause) = &error else {
+            panic!("expected the ledger write lock to hold, got {error:?}");
+        };
+        assert_eq!(
+            cause.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DatabaseBusy)
+        );
+        let mut journal = tempfile::NamedTempFile::new().unwrap();
+        let outputs = crate::tool_diagnostics::write_tool_diagnostics(
+            "WARN biba-p01-ledger",
+            &error,
+            &mut journal,
+            &mut std::io::stderr().lock(),
+        );
+        assert!(outputs.journal.is_none() && outputs.console.is_none());
+        assert_eq!(
+            std::fs::read(journal.path()).unwrap(),
+            b"WARN biba-p01-ledger: P01 ledger operation failed\n"
+        );
+
+        let charged: i64 = held
+            .query_row("SELECT COUNT(*) FROM p01_charges", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(charged, 0);
         held.rollback().unwrap();
         assert_eq!(
             reserve(&mut contender, &window, 21, "same", "é").unwrap(),
@@ -456,5 +474,11 @@ mod tests {
             reserve(&mut writer, &window, 21, "other", ""),
             Err(BudgetError::Exhausted)
         ));
+        let charged: (i64, i64) = writer
+            .query_row("SELECT COUNT(*), SUM(bytes) FROM p01_charges", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(charged, (1, 2));
     }
 }

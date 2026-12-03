@@ -29,7 +29,7 @@
         "p01_busy_writer_preserves_the_final_available_charge ... ok",
         "p01_window_refuses_overlap_and_stale_policy_before_new_charge ... ok"
       ],
-      "required_stderr": []
+      "required_stderr": ["P01 ledger operation failed"]
     }
   ]
 }
