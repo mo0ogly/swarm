@@ -2,6 +2,9 @@
 
 use super::observation::{DeliveryReport, PublicReceipt};
 use super::{Delivery, DeliveryRefusal, Endpoint, Grant, Policy, Receiver, ReviewDecision};
+pub use crate::tool_diagnostics::ToolWriteDiagnosticErrors;
+use crate::tool_diagnostics::write_tool_diagnostics;
+use std::io::Write;
 
 /// One in-memory record associated with its bound receiving instance. No
 /// history, identifiers or authority are persisted outside the fixture.
@@ -65,6 +68,48 @@ impl<'receiver, 'scope> AttemptHistory<'receiver, 'scope> {
             return None;
         }
         self.recorded.as_ref().map(|report| &report.diagnostic)
+    }
+
+    /// Write the retained outcome to caller-authorized operator outputs.
+    /// Empty history or a refused read writes nothing. The two sink failures
+    /// are independent and reporting leaves the receipt and effect unchanged.
+    #[must_use]
+    pub fn write_operator_diagnostics(
+        &self,
+        grant: &Grant<'_, '_>,
+        policy: &Policy,
+        revision: u64,
+        journal: &mut impl Write,
+        console: &mut impl Write,
+    ) -> Option<ToolWriteDiagnosticErrors> {
+        self.write_operator_diagnostics_with_headers(
+            grant,
+            policy,
+            revision,
+            ("INFO biba-attempt-history", "WARN biba-attempt-history"),
+            journal,
+            console,
+        )
+    }
+
+    /// Keep the calling boundary's fixed journal labels after authorizing
+    /// the history read. The console uses the same fixed outcome codes.
+    pub(super) fn write_operator_diagnostics_with_headers(
+        &self,
+        grant: &Grant<'_, '_>,
+        policy: &Policy,
+        revision: u64,
+        (recorded, refused): (&'static str, &'static str),
+        journal: &mut impl Write,
+        console: &mut impl Write,
+    ) -> Option<ToolWriteDiagnosticErrors> {
+        let diagnostic = self.operator_diagnostic(grant, policy, revision)?;
+        Some(match diagnostic {
+            Ok(()) => {
+                write_tool_diagnostics(recorded, "delivery-recorded-in-fixture", journal, console)
+            }
+            Err(refusal) => write_tool_diagnostics(refused, refusal, journal, console),
+        })
     }
 
     /// Observe the receiver effect through this trusted fixture handle.

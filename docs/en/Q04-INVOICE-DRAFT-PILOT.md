@@ -141,6 +141,11 @@ unauthorized history return the same empty result to the fixture caller.
 Trust persistence and diagnostic protection, durable attempt identity,
 and deployed interface observables require separate qualification.
 
+The history can write the already recorded outcome to an authorized journal
+and console. The same grant and policy checks apply. Refused reads and empty
+history produce no output. The two sink errors remain separate. The closed
+session keeps its existing journal labels.
+
 ## T2.07 · Closing an in-memory session
 
 An active session owns one pending delivery. Aborting consumes the
