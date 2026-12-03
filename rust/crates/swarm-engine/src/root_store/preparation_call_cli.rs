@@ -332,6 +332,9 @@ impl std::error::Error for HelperFailure {
 /// typed frame and OS cause remain chained for diagnosis in all cases.
 fn helper_failure(frame: crate::agent_execution_gate::GateFailure) -> E {
     let code = match frame.code.as_str() {
+        "agent-execution-workspace-witness-required" => {
+            "agent-execution-workspace-witness-required"
+        }
         "preparation-cli-workspace-witness-invalid" => "preparation-cli-workspace-witness-invalid",
         "preparation-cli-workspace-identity-changed" => "preparation-cli-workspace-identity-changed",
         _ => "preparation-cli-helper",
@@ -356,11 +359,19 @@ fn workspace_witness(identity: (u64, u64)) -> [u8; WORKSPACE_WITNESS_SIZE] {
 }
 
 /// Decode the fixed workspace observation and require the expected boundary.
-/// Short input, an unknown version or trailing bytes refuse before preparation.
-/// Read failures keep their cause and no workspace is inferred from incomplete data.
+/// EOF before the first byte reports missing attribution. Nonempty short input,
+/// an unknown version or trailing bytes refuse as malformed before preparation.
+/// OS read failures keep their cause and no workspace is inferred from incomplete data.
 fn read_workspace_witness(mut source: impl Read) -> Result<(u64, u64), E> {
     let mut bytes = [0; WORKSPACE_WITNESS_SIZE];
-    source.read_exact(&mut bytes).map_err(|error| {
+    match source.read_exact(&mut bytes[..1]) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
+            return Err(E::Refused("agent-execution-workspace-witness-required"));
+        }
+        Err(error) => return Err(cause("preparation-cli-workspace-witness-read", error)),
+    }
+    source.read_exact(&mut bytes[1..]).map_err(|error| {
         let code = if error.kind() == io::ErrorKind::UnexpectedEof {
             "preparation-cli-workspace-witness-invalid"
         } else {
@@ -784,6 +795,10 @@ mod level_tests {
     #[test]
     fn preparation_cli_parent_projects_workspace_helper_diagnostic() {
         for (helper_code, public_code) in [
+            (
+                "agent-execution-workspace-witness-required",
+                "agent-execution-workspace-witness-required",
+            ),
             ("preparation-cli-workspace-witness-invalid", "preparation-cli-workspace-witness-invalid"),
             ("preparation-cli-workspace-identity-changed", "preparation-cli-workspace-identity-changed"),
             ("preparation-cli-exit-failed", "preparation-cli-helper"),
@@ -827,12 +842,19 @@ mod level_tests {
         let identity = (17, u64::MAX - 1);
         let bytes = workspace_witness(identity);
         assert_eq!(read_workspace_witness(&bytes[..]).unwrap(), identity);
+        let missing = read_workspace_witness(&[][..]).unwrap_err();
+        assert_eq!(missing.code(), "agent-execution-workspace-witness-required");
+        assert!(std::error::Error::source(&missing).is_none());
+        for len in 1..bytes.len() {
+            let truncated = read_workspace_witness(&bytes[..len]).unwrap_err();
+            assert_eq!(truncated.code(), "preparation-cli-workspace-witness-invalid");
+        }
 
         let mut wrong_version = bytes;
         wrong_version[0] = WORKSPACE_WITNESS_VERSION + 1;
         let mut excess = bytes.to_vec();
         excess.push(0);
-        for invalid in [&wrong_version[..], &bytes[..bytes.len() - 1], &excess[..]] {
+        for invalid in [&wrong_version[..], &excess[..]] {
             let error = read_workspace_witness(invalid).unwrap_err();
             assert_eq!(error.code(), "preparation-cli-workspace-witness-invalid");
         }

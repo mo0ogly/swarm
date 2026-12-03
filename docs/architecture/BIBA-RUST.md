@@ -280,8 +280,9 @@ descripteur épinglé bas. Le descripteur de ruleset Landlock est épinglé à l
 création (`landlock_restrict_self` le refuse `EBADFD` sinon, étape `biba-restrict`). Le parent de la préparation CLI conserve un descripteur du répertoire de
 travail privé créé sous `<Root>/preparation-cli/`. Le canal interne transmet
 l’observation versionnée de son identité. Le helper vérifie le parent, le jeton
-et l’identité du répertoire avant de remettre cette dernière au sandbox. Un
-format invalide remonte `preparation-cli-workspace-witness-invalid` et une
+et l’identité du répertoire avant de remettre cette dernière au sandbox. Un canal fermé avant le premier octet
+du témoin remonte `agent-execution-workspace-witness-required`. Un
+format invalide, y compris une trame non vide tronquée, remonte `preparation-cli-workspace-witness-invalid` et une
 identité différente remonte `preparation-cli-workspace-identity-changed` dans
 les diagnostics de préparation. Le descripteur reste détenu pendant
 l’exécution contrôlée et le nettoyage connu. Le nettoyage refuse une instance

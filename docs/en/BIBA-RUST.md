@@ -274,8 +274,9 @@ behind the crate's back. The Landlock ruleset FD is pinned at creation
 (otherwise `landlock_restrict_self` refuses `EBADFD`, stage `biba-restrict`). The CLI preparation parent retains a descriptor for the private workspace
 created under `<Root>/preparation-cli/`. Its internal channel carries the
 versioned identity observation. The helper checks the parent, token and
-actual directory identity before passing that identity to the sandbox. An
-invalid format reports `preparation-cli-workspace-witness-invalid` and an
+actual directory identity before passing that identity to the sandbox. A channel closed before the first witness byte reports
+`agent-execution-workspace-witness-required`. An invalid format, including a
+truncated nonempty frame, reports `preparation-cli-workspace-witness-invalid` and an
 identity mismatch reports `preparation-cli-workspace-identity-changed` in the
 preparation diagnostics. The descriptor stays open through controlled
 execution and confirmed cleanup. Cleanup refuses a different instance. The
