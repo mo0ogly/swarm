@@ -45,6 +45,11 @@ checks that one admitted draft is added if the journal or stderr fails. It
 also checks that stale policy preserves the typed refusal and existing drafts
 if both outputs fail.
 
+`record_transcription_with_diagnostics` applies the same contract to the
+transcription path, including parsing and validation refusals. The authorized
+journal and console receive only a result code. The function returns their
+write and flush failures separately without retrying the attempt.
+
 The `tools/verification/recipes/biba-t110-invoice-wasmtime.json` recipe takes
 absolute paths to `pdftotext` and the Wasmtime validator via `T110_PDFTOTEXT`
 and `T110_WASM_VALIDATOR`. The test uses synthetic PDF files and an in-memory

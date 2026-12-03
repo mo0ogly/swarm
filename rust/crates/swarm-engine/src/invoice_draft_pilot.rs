@@ -165,17 +165,7 @@ impl InvoiceDraftReceiver {
         console: &mut impl std::io::Write,
     ) -> (Result<(), InvoiceDraftRefusal>, ToolWriteDiagnosticErrors) {
         let result = self.record(candidate, mandate, domain, current_policy, revision);
-        let diagnostics = match &result {
-            Ok(()) => write_tool_diagnostics(
-                "INFO biba-invoice-draft",
-                "invoice-draft-recorded-in-memory",
-                journal,
-                console,
-            ),
-            Err(error) => {
-                write_tool_diagnostics("WARN biba-invoice-draft", error, journal, console)
-            }
-        };
+        let diagnostics = write_record_diagnostics(&result, journal, console);
         (result, diagnostics)
     }
 
@@ -199,10 +189,51 @@ impl InvoiceDraftReceiver {
         self.record(&candidate, mandate, domain, current_policy, revision)
     }
 
+    /// Attempt exactly one transcription and report its in-memory outcome.
+    /// The caller authorizes the journal and console to observe a fixed result
+    /// code. Parsing, validation and record refusals remain typed and leave
+    /// drafts unchanged. Independent write and flush errors never retry or
+    /// roll back the attempt. No transcription or invoice values are rendered.
+    #[must_use]
+    pub fn record_transcription_with_diagnostics(
+        &mut self,
+        text: &str,
+        mandate: &InvoiceDraftMandate<'_>,
+        domain: &ExecutionDomain,
+        current_policy: &Policy,
+        revision: u64,
+        validate: impl FnOnce(&[u8]) -> Result<(), InvoiceDraftRefusal>,
+        journal: &mut impl std::io::Write,
+        console: &mut impl std::io::Write,
+    ) -> (Result<(), InvoiceDraftRefusal>, ToolWriteDiagnosticErrors) {
+        let result =
+            self.record_transcription(text, mandate, domain, current_policy, revision, validate);
+        let diagnostics = write_record_diagnostics(&result, journal, console);
+        (result, diagnostics)
+    }
+
     /// Read the committed drafts in arrival order. The host protects access to
     /// this view according to its receiver classification.
     pub fn drafts(&self) -> &[InvoiceDraftTerms] {
         &self.drafts
+    }
+}
+
+/// Render only the fixed record outcome to the two authorized diagnostic sinks.
+/// Preserve both independent I/O failures without changing the record result.
+fn write_record_diagnostics(
+    result: &Result<(), InvoiceDraftRefusal>,
+    journal: &mut impl std::io::Write,
+    console: &mut impl std::io::Write,
+) -> ToolWriteDiagnosticErrors {
+    match result {
+        Ok(()) => write_tool_diagnostics(
+            "INFO biba-invoice-draft",
+            "invoice-draft-recorded-in-memory",
+            journal,
+            console,
+        ),
+        Err(error) => write_tool_diagnostics("WARN biba-invoice-draft", error, journal, console),
     }
 }
 

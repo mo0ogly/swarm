@@ -47,6 +47,11 @@ témoin Rust vérifie qu’un brouillon admis est ajouté une fois si le journal
 ou stderr échoue. Il vérifie qu’une politique périmée conserve le refus
 typé et les brouillons déjà présents si les deux sorties échouent.
 
+`record_transcription_with_diagnostics` applique ce même contrat au parcours
+de transcription, y compris les refus du parseur et du validateur. Le journal
+et la console autorisés reçoivent uniquement un code de résultat. Leurs erreurs
+d’écriture et de vidage sont renvoyées séparément, sans rejouer la tentative.
+
 La recette `tools/verification/recipes/biba-t110-invoice-wasmtime.json`
 exige les chemins absolus de `pdftotext` et du validateur `candidate-submit-v1`
 via `T110_PDFTOTEXT` et `T110_WASM_VALIDATOR`. Le lot met en œuvre une recette
