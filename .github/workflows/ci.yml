@@ -99,6 +99,32 @@ jobs:
           export SWARM_PROTECTED_FIXTURE_AREA="$SWARM_RUNNER_TMPDIR"
           output_parent="$(mktemp -d "$SWARM_RUNNER_TMPDIR/preparation-cli.XXXXXXXX")"
           python3 tests/rust_preparation_cli_calls.py --binary bin/swarm --output "$output_parent/flow"
+      - name: Check the Wasmtime control on the native graph
+        run: |
+          export TMPDIR="$SWARM_RUNNER_TMPDIR"
+          export SWARM_PROTECTED_FIXTURE_AREA="$SWARM_RUNNER_TMPDIR"
+          profile="$(python3 - <<'PYEOF'
+          from pathlib import Path
+          import hashlib
+          import json
+
+          with Path('bin/swarm').open('rb') as binary:
+              sha256 = hashlib.file_digest(binary, 'sha256').hexdigest()
+          matches = []
+          for path in Path('.cache/local-delivery').glob('build-sh-*/build/profile/result.json'):
+              result = json.loads(path.read_bytes())
+              if (result.get('status') == 'VERIFIED_DEFAULT_NATIVE_PROFILE'
+                      and result.get('no_fixture_feature') is True
+                      and result.get('sha256') == sha256):
+                  matches.append(path)
+          if len(matches) != 1:
+              raise SystemExit('managed Wasmtime requires one exact native profile')
+          print(matches[0])
+          PYEOF
+          )"
+          cargo build --locked --manifest-path tools/wasm-validation/Cargo.toml --target-dir "$SWARM_RUNNER_TMPDIR/wasm-control-target" --bin swarm-wasm-validation
+          python3 tests/rust_wasm_validation_control.py --binary bin/swarm --profile "$profile" \
+            --control "$SWARM_RUNNER_TMPDIR/wasm-control-target/debug/swarm-wasm-validation" --output .cache/ci-wasm-native-graph
       - name: Check authority log rotation and history through Admin
         env:
           CHROME_BIN: /usr/bin/google-chrome
@@ -230,6 +256,8 @@ jobs:
             .cache/ci-exchange-navigation/browser.stderr
             .cache/ci-exchange-navigation/browser/failure.json
             .cache/ci-cockpit/result.json
+            .cache/ci-wasm-native-graph/inputs.json
+            .cache/ci-wasm-native-graph/result.json
             .cache/ci-authority-logs/binaries.sha256
             .cache/ci-authority-logs/browser/checks.json
             .cache/ci-task-detail-human-review/result.json

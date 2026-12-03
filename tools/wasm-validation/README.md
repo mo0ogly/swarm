@@ -88,6 +88,12 @@ ownership, profile refusals and bounds. `tests/candidate_command.rs` exercises t
 shipped command shape and its output. The existing managed journey below
 exercises the scalar profile.
 
+La CI lie les deux verdicts du graphe au binaire Swarm, à son profil,
+au validateur et au module via leurs empreintes.
+
+CI binds both graph decisions to the engine binary, native profile,
+validator and module by their digests.
+
 ## Build and verification / Construction et vérification
 
 Build with `cargo build --locked --manifest-path tools/wasm-validation/Cargo.toml`.
