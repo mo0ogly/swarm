@@ -46,10 +46,16 @@ def connect(work, database, sender_binary, cases, invoice, label, *, fault="none
                 sender = subprocess.run(
                     [str(sender_binary), invoice, mode], cwd=case, stdin=channel, capture_output=True,
                 )
-                assert sender.returncode == 0 and sender.stderr == b"", (
-                    sender.returncode, sender.stderr.decode(errors="replace")
-                )
+                assert sender.returncode == 0, sender.returncode
                 observation = json.loads(sender.stdout)
+                expected_diagnostic = {
+                    "confirmed": b"",
+                    "refused_before_send": b"P02 draft refused before send\n",
+                    "unconfirmed": b"P02 draft delivery is unconfirmed\n",
+                }[observation["state"]]
+                assert sender.stderr == expected_diagnostic, (label, observation["state"])
+                if expected_diagnostic:
+                    observation["sender_diagnostic"] = sender.stderr.decode("ascii").rstrip("\n")
         output, err = receiver.communicate()
         assert err == b"", err
     finally:
