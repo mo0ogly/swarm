@@ -118,8 +118,9 @@ instances divergentes, la révision périmée ou la politique modifiée.
 L’authentification réseau et l’effet d’un webhook restent à qualifier.
 
 Le refus conserve sa cause de confidentialité typée pour les appelants Rust
-de confiance. Le journal et la console autorisés affichent le même code
-`delivery-refused-in-fixture` pour tous les refus.
+de confiance. Le formatage générique, le journal et la console autorisés
+affichent le même code `delivery-refused-in-fixture` pour tous les refus.
+La consultation explicite de la cause reste réservée à l’appelant habilité.
 
 ## T2.05 · Accusé public et relevé du pilote
 

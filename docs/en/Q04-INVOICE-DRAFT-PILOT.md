@@ -110,8 +110,9 @@ instance, stale revision, or changed policy. Network authentication and
 webhook effects require separate qualification.
 
 The refusal retains its typed confidentiality cause for trusted Rust callers.
-The authorized journal and console display the same
-`delivery-refused-in-fixture` code for every refusal.
+Generic formatting and the authorized journal and console display the same
+`delivery-refused-in-fixture` code for every refusal. An authorized caller
+can explicitly inspect the typed cause.
 
 ## T2.05 · Public receipt and observation
 

@@ -55,7 +55,7 @@ impl<'scope> ScoringAuthority<'scope> {
 
 /// Guard failures at the in-memory receiving boundary. No refusal records a
 /// decision or reveals the source data.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(PartialEq, Eq)]
 pub enum DeliveryRefusal {
     WrongAuthority,
     WrongEndpoint,
@@ -69,6 +69,13 @@ impl fmt::Display for DeliveryRefusal {
     /// The typed cause is available separately to trusted Rust callers.
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.write_str("delivery-refused-in-fixture")
+    }
+}
+
+impl fmt::Debug for DeliveryRefusal {
+    /// Format the outer refusal without disclosing its trusted cause.
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, out)
     }
 }
 
@@ -160,6 +167,8 @@ mod tests {
             ),
         ] {
             assert_eq!(refusal.to_string(), "delivery-refused-in-fixture");
+            assert_eq!(format!("{refusal:?}"), "delivery-refused-in-fixture");
+            assert_eq!(format!("{refusal:#?}"), "delivery-refused-in-fixture");
             assert_eq!(
                 refusal.source().map(|cause| {
                     cause
