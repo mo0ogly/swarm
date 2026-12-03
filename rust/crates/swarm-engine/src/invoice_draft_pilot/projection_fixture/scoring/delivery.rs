@@ -9,7 +9,9 @@ use super::{
     Grant, Policy, Projected, ProjectionRefusal, ReviewDecision, ScoredSource, ScoringAuthority,
 };
 use crate::invoice_draft_pilot::artifact::RestitutionChecked;
-use std::{error::Error, fmt};
+pub use crate::tool_diagnostics::ToolWriteDiagnosticErrors;
+use crate::tool_diagnostics::write_tool_diagnostics;
+use std::{error::Error, fmt, io};
 use swarm_confidentiality::ConfidentialityError;
 
 /// A negotiated fixture endpoint, distinct from other endpoints with its name.
@@ -90,6 +92,20 @@ impl Error for DeliveryRefusal {
     }
 }
 
+impl DeliveryRefusal {
+    /// Write the same fixed refusal code to trusted journal and console sinks.
+    /// The caller must be authorized to report this outcome. The typed cause
+    /// stays available in process. Each sink error is returned independently.
+    /// This does not retry delivery, report a receipt, or change receiver state.
+    pub fn write_operator_diagnostics(
+        &self,
+        journal: &mut impl io::Write,
+        console: &mut impl io::Write,
+    ) -> ToolWriteDiagnosticErrors {
+        write_tool_diagnostics("WARN biba-delivery", self, journal, console)
+    }
+}
+
 /// In-memory receiver configured with a fixture authority and endpoint.
 pub struct Receiver<'receiver, 'scope> {
     authority: &'receiver ScoringAuthority<'scope>,
@@ -150,6 +166,44 @@ impl<'receiver, 'scope> Receiver<'receiver, 'scope> {
 mod tests {
     use super::*;
 
+    /// A late diagnostic failure in one sink does not suppress the other.
+    #[test]
+    fn direct_delivery_refusal_attempts_both_operator_sinks() {
+        use io::{Read, Seek};
+
+        struct FlushFails(Vec<u8>);
+
+        impl io::Write for FlushFails {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                self.0.extend_from_slice(data);
+                Ok(data.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::Error::from(io::ErrorKind::BrokenPipe))
+            }
+        }
+
+        let refusal = DeliveryRefusal::Domain(ConfidentialityError::PolicyChanged);
+        let mut journal = tempfile::tempfile().unwrap();
+        let mut console = FlushFails(Vec::new());
+        let errors = refusal.write_operator_diagnostics(&mut journal, &mut console);
+        assert!(errors.journal.is_none());
+        assert_eq!(errors.console.unwrap().kind(), io::ErrorKind::BrokenPipe);
+        journal.rewind().unwrap();
+        let mut logged = Vec::new();
+        journal.read_to_end(&mut logged).unwrap();
+        assert_eq!(logged, b"WARN biba-delivery: delivery-refused-in-fixture\n");
+        assert_eq!(console.0, b"delivery-refused-in-fixture\n");
+
+        let mut journal = FlushFails(Vec::new());
+        let mut console = Vec::new();
+        let errors = refusal.write_operator_diagnostics(&mut journal, &mut console);
+        assert_eq!(errors.journal.unwrap().kind(), io::ErrorKind::BrokenPipe);
+        assert!(errors.console.is_none());
+        assert_eq!(console, b"delivery-refused-in-fixture\n");
+    }
+
     #[test]
     fn refusal_display_keeps_the_same_code_without_losing_the_typed_cause() {
         for (refusal, expected_cause) in [
@@ -169,6 +223,12 @@ mod tests {
             assert_eq!(refusal.to_string(), "delivery-refused-in-fixture");
             assert_eq!(format!("{refusal:?}"), "delivery-refused-in-fixture");
             assert_eq!(format!("{refusal:#?}"), "delivery-refused-in-fixture");
+            let mut journal = Vec::new();
+            let mut console = Vec::new();
+            let errors = refusal.write_operator_diagnostics(&mut journal, &mut console);
+            assert!(errors.journal.is_none() && errors.console.is_none());
+            assert_eq!(journal, b"WARN biba-delivery: delivery-refused-in-fixture\n");
+            assert_eq!(console, b"delivery-refused-in-fixture\n");
             assert_eq!(
                 refusal.source().map(|cause| {
                     cause

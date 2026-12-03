@@ -113,6 +113,10 @@ The refusal retains its typed confidentiality cause for trusted Rust callers.
 Generic formatting and the authorized journal and console display the same
 `delivery-refused-in-fixture` code for every refusal. An authorized caller
 can explicitly inspect the typed cause.
+After a direct receiver refusal, that caller can use
+`DeliveryRefusal::write_operator_diagnostics` to write the fixed code to the
+journal and console. Each output failure is returned independently. Reporting
+does not change the refusal or receiver state.
 
 ## T2.05 · Public receipt and observation
 
