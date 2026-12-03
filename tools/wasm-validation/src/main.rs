@@ -23,6 +23,8 @@ enum Failure {
     InvalidModule,
     ModuleSignature,
     UnsupportedProfile,
+    UnsupportedProfileImports,
+    UnsupportedProfileMemory,
     Engine,
     Execution,
     FuelExhausted,
@@ -52,6 +54,16 @@ impl Failure {
         }
     }
 
+    /// Return one fixed operator diagnostic for a rejected submission ABI.
+    /// No guest-provided import name, memory detail or source path is rendered.
+    fn capability_code(&self) -> Option<&'static str> {
+        match self {
+            Self::UnsupportedProfileImports => Some("wasm-control-profile-imports"),
+            Self::UnsupportedProfileMemory => Some("wasm-control-profile-memory"),
+            _ => None,
+        }
+    }
+
     /// Return a stable diagnostic without printing module bytes or a private path.
     fn code(&self) -> &'static str {
         match self {
@@ -60,7 +72,9 @@ impl Failure {
             Self::ModuleTooLarge => "wasm-control-module-too-large",
             Self::InvalidModule => "wasm-control-invalid-module",
             Self::ModuleSignature => "wasm-control-module-signature",
-            Self::UnsupportedProfile => "wasm-control-unsupported-profile",
+            Self::UnsupportedProfile
+            | Self::UnsupportedProfileImports
+            | Self::UnsupportedProfileMemory => "wasm-control-unsupported-profile",
             Self::Engine => "wasm-control-engine",
             Self::Execution => "wasm-control-execution",
             Self::FuelExhausted => "wasm-control-fuel-exhausted",
@@ -118,7 +132,7 @@ fn check_submission_imports(module: &Module, metered: bool) -> Result<(), Failur
     let (mut submit, mut fuel) = (false, false);
     for import in module.imports() {
         let ExternType::Func(signature) = import.ty() else {
-            return Err(Failure::UnsupportedProfile);
+            return Err(Failure::UnsupportedProfileImports);
         };
         match (import.module(), import.name()) {
             ("swarm", "submit")
@@ -138,15 +152,16 @@ fn check_submission_imports(module: &Module, metered: bool) -> Result<(), Failur
             {
                 fuel = true;
             }
-            _ => return Err(Failure::UnsupportedProfile),
+            _ => return Err(Failure::UnsupportedProfileImports),
         }
     }
-    if !submit
-        || fuel != metered
-        || !matches!(module.get_export("memory"), Some(ExternType::Memory(memory))
-            if !memory.is_64() && !memory.is_shared())
+    if !submit || fuel != metered {
+        return Err(Failure::UnsupportedProfileImports);
+    }
+    if !matches!(module.get_export("memory"), Some(ExternType::Memory(memory))
+        if !memory.is_64() && !memory.is_shared())
     {
-        return Err(Failure::UnsupportedProfile);
+        return Err(Failure::UnsupportedProfileMemory);
     }
     Ok(())
 }
@@ -346,6 +361,9 @@ fn main() -> ExitCode {
                     Failure::Arguments | Failure::ModuleSignature => ("warn", "refused"),
                     _ => ("error", "failed"),
                 };
+                if let Some(code) = failure.capability_code() {
+                    signed_diagnostic("warn", "capabilities", "refused", Some(code));
+                }
                 signed_diagnostic(level, "outcome", result, Some(failure.code()));
             } else {
                 write_diagnostic(format_args!("{}", failure.code()));
