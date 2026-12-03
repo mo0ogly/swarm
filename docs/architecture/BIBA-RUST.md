@@ -965,6 +965,9 @@ le journal et la console fournis par un opérateur autorisé. Il distingue le
 refus, l’effet observé, son absence confirmée et l’issue incertaine. Dans ce
 dernier cas, le message demande de rapprocher le récepteur et l’intention avant
 rejeu. Le résultat d’origine et les pannes de sortie sont conservés séparément.
+Le témoin Rust vérifie le journal et stderr pour un effet observé. Il exerce
+les échecs de vidage après écriture des octets et vérifie que le résultat
+du récepteur reste intact et que chaque sortie garde son diagnostic.
 
 
 Le module Rust `mcp_biba` fournit trois contrôles à un adaptateur de confiance.
