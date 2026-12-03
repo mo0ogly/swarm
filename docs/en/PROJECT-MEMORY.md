@@ -120,6 +120,15 @@ selection and catalog. Previously issued outputs, external indexes, and
 in-flight provider calls belong to separate boundaries. Use a runtime that
 understands the links when consuming derived versions.
 
+The native API keeps HTTP 400 and the `project-memory-refused` code for
+preview and apply requests rejected for duplicate or cyclic links.
+`failure.reason` identifies `project-memory-derivation-duplicate` or
+`project-memory-derivation-cycle`. The same fixed reason appears in
+`outcome.error_reason` on the service's `web-outcome` line. The local
+launcher redirects this output to `server.log`. The reason carries no
+memory identifiers or contents. Other refusals and compound failures keep
+their existing diagnostics.
+
 ## Operator workflow
 
 1. Select the source mission, verified RETEX and `experience` or `procedure` type.

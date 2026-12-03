@@ -131,6 +131,7 @@ impl NativeJobOutcome {
             schema_version: 1,
             status: self.status.as_u16(),
             error: self.failure.as_ref().map(HttpServiceError::code),
+            error_reason: self.failure.as_ref().and_then(super::project_memory::derivation_reason),
             observation_causes: self.observation_causes.iter().map(|cause| cause.code()).collect(),
             recorded_work: self
                 .recorded_work
@@ -195,6 +196,8 @@ pub struct NativeOutcomeRecord<'a> {
     schema_version: u8,
     status: u16,
     error: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error_reason: Option<&'static str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     observation_causes: Vec<&'static str>,
     recorded_work: Option<RecordedWork<'a>>,
