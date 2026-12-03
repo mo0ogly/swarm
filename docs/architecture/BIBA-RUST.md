@@ -872,6 +872,8 @@ Une mémoire admissible apparaît une seule fois par travail et identifiant.
 Un doublon refuse le lot avant calcul, y compris si les deux copies ont été
 chiffrées séparément. Les entrées expirées ou refusées sont exclues de ce contrôle.
 
+Le témoin Rust vérifie que les deux parcours écrivent le code `project-memory-selected-twice` dans un journal de fixture et sur stderr. Il exerce chaque erreur d’écriture séparément. Le raccordement au récepteur en exploitation reste à qualifier.
+
 ## Ouverture d’un document attribué — T4.02
 
 Le producteur de confiance peut lier l’identifiant, la génération, la

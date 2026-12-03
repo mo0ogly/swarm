@@ -1645,6 +1645,8 @@ mod tests {
 
     /// Repeating an eligible memory fails both ranking paths before any score.
     /// A valid row with the same reference as an expired row remains eligible.
+    /// For each typed refusal, a protected fixture journal and stderr publish
+    /// only its stable reason. A failure on either sink is reported separately.
     #[test]
     fn derivation_ranking_refuses_duplicate_memory_before_scoring() {
         use crate::document_cipher::{
@@ -1712,19 +1714,61 @@ mod tests {
                 sealed_score,
             );
             if decision_time == now {
-                assert!(matches!(
-                    raw,
-                    Err(MemoryRankingError::Memory(MemoryError::Refused(
-                        "project-memory-selected-twice"
-                    )))
-                ));
-                assert!(matches!(
-                    encrypted,
-                    Err(DocumentCipherError::Memory(MemoryError::Refused(
-                        "project-memory-selected-twice"
-                    )))
-                ));
+                let (
+                    Err(MemoryRankingError::Memory(raw_cause)),
+                    Err(DocumentCipherError::Memory(sealed_cause)),
+                ) = (raw, encrypted)
+                else {
+                    panic!("expected duplicate refusals before scoring");
+                };
                 assert_eq!(calls.replace(0), 0);
+
+                for cause in [raw_cause, sealed_cause] {
+                    assert!(matches!(
+                        &cause,
+                        MemoryError::Refused("project-memory-selected-twice")
+                    ));
+                    let mut journal = tempfile::NamedTempFile::new().unwrap();
+                    let written = crate::tool_diagnostics::write_tool_diagnostics(
+                        "WARN memory-ranking",
+                        cause.reason(),
+                        &mut journal,
+                        &mut std::io::stderr().lock(),
+                    );
+                    assert!(written.journal.is_none() && written.console.is_none());
+                    let line = b"WARN memory-ranking: project-memory-selected-twice\n";
+                    assert_eq!(std::fs::read(journal.path()).unwrap(), line);
+
+                    let mut closed_journal: &mut [u8] = &mut [];
+                    let mut console = Vec::new();
+                    let written = crate::tool_diagnostics::write_tool_diagnostics(
+                        "WARN memory-ranking",
+                        cause.reason(),
+                        &mut closed_journal,
+                        &mut console,
+                    );
+                    assert_eq!(
+                        written.journal.unwrap().kind(),
+                        std::io::ErrorKind::WriteZero
+                    );
+                    assert!(written.console.is_none());
+                    assert_eq!(console, b"project-memory-selected-twice\n");
+
+                    let mut journal = Vec::new();
+                    let mut closed_console: &mut [u8] = &mut [];
+                    let written = crate::tool_diagnostics::write_tool_diagnostics(
+                        "WARN memory-ranking",
+                        cause.reason(),
+                        &mut journal,
+                        &mut closed_console,
+                    );
+                    assert!(written.journal.is_none());
+                    assert_eq!(
+                        written.console.unwrap().kind(),
+                        std::io::ErrorKind::WriteZero
+                    );
+                    assert_eq!(journal, line);
+                }
             } else {
                 assert_eq!(raw.unwrap(), vec![&reference]);
                 assert_eq!(encrypted.unwrap(), vec![&reference]);
