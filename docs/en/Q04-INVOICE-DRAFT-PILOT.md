@@ -165,5 +165,9 @@ A late observation sees the latest slot and counts skipped slots. A
 repeated or regressed observation emits no new receipt. Cancellation
 drops only the pending receipt.
 
+Generic refusal formatting displays only `delivery-cadence-refused`.
+The authorized operator's journal and console retain the reason-specific
+code. Formatting produces no receipt and changes no slot.
+
 The 500 ms period is a test input. An actual Tokio schedule, jitter, and
 receiving latency require separate qualification.

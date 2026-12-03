@@ -177,5 +177,9 @@ créneau strictement suivant. Un relevé tardif observe le dernier créneau
 et compte les créneaux sautés. Un relevé répété ou régressif n’émet pas
 de nouvel accusé. L’annulation retire exclusivement l’accusé en attente.
 
+Le formatage générique du refus affiche uniquement `delivery-cadence-refused`.
+Le journal et la console d’un opérateur habilité conservent le code propre à
+la cause. Le formatage ne produit aucun accusé et ne change aucun créneau.
+
 Les 500 ms sont une entrée de recette. Une cadence Tokio réelle, la gigue
 et la distribution au récepteur restent des qualifications distinctes.

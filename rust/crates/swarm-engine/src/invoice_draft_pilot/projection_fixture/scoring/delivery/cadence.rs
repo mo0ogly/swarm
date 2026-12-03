@@ -1,17 +1,35 @@
 //! Logical receipt slots for a single in-memory fixture channel.
 
 use super::observation::PublicReceipt;
-use crate::tool_diagnostics::write_tool_diagnostics;
 pub use crate::tool_diagnostics::ToolWriteDiagnosticErrors;
-use std::{io::Write, time::Duration};
+use crate::tool_diagnostics::write_tool_diagnostics;
+use std::{error::Error, fmt, io::Write, time::Duration};
 
 /// An invalid schedule, temporal ordering or unavailable single slot.
-#[derive(Debug, PartialEq, Eq)]
+/// General formatting conceals the cause. Authorized callers can use
+/// structured matching or the explicit operator diagnostics.
+#[derive(PartialEq, Eq)]
 pub enum CadenceRefusal {
     ZeroPeriod,
     RegressedTime,
     Busy,
 }
+
+impl fmt::Display for CadenceRefusal {
+    /// Format the refusal without revealing the queue or clock condition.
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str("delivery-cadence-refused")
+    }
+}
+
+impl fmt::Debug for CadenceRefusal {
+    /// Keep diagnostic wrappers from printing the internal variant name.
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, out)
+    }
+}
+
+impl Error for CadenceRefusal {}
 
 impl CadenceRefusal {
     /// Write a fixed refusal code to trusted operator sinks after a decision.
@@ -114,5 +132,34 @@ impl Cadence {
             return Err(CadenceRefusal::RegressedTime);
         }
         Ok((now - self.origin).as_nanos() / self.period_nanos)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cadence_refusal_formats_coarsely_and_operator_keeps_reason() {
+        for (refusal, code) in [
+            (CadenceRefusal::ZeroPeriod, "delivery-cadence-zero-period"),
+            (
+                CadenceRefusal::RegressedTime,
+                "delivery-cadence-regressed-time",
+            ),
+            (CadenceRefusal::Busy, "delivery-cadence-busy"),
+        ] {
+            assert_eq!(format!("{refusal:?}"), "delivery-cadence-refused");
+            assert_eq!(format!("{refusal:#?}"), "delivery-cadence-refused");
+            let mut journal = Vec::new();
+            let mut console = Vec::new();
+            let outputs = refusal.write_operator_diagnostics(&mut journal, &mut console);
+            assert!(outputs.journal.is_none() && outputs.console.is_none());
+            assert_eq!(
+                journal,
+                format!("WARN biba-delivery-cadence: {code}\n").as_bytes()
+            );
+            assert_eq!(console, format!("{code}\n").as_bytes());
+        }
     }
 }
