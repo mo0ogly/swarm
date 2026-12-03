@@ -3,7 +3,7 @@ use super::*;
 use crate::{ModelRoute, Provider};
 use std::{
     collections::BTreeSet,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     process::Command,
     time::{Duration, Instant},
@@ -327,11 +327,94 @@ impl std::error::Error for HelperFailure {
             .map(|e| e as &(dyn std::error::Error + 'static))
     }
 }
+/// Promote only fixed workspace diagnostic codes from the already validated
+/// private helper frame. Other failures keep the existing generic code. The
+/// typed frame and OS cause remain chained for diagnosis in all cases.
+fn helper_failure(frame: crate::agent_execution_gate::GateFailure) -> E {
+    let code = match frame.code.as_str() {
+        "preparation-cli-workspace-witness-invalid" => "preparation-cli-workspace-witness-invalid",
+        "preparation-cli-workspace-identity-changed" => "preparation-cli-workspace-identity-changed",
+        _ => "preparation-cli-helper",
+    };
+    let io = frame.io_errno.map(io::Error::from_raw_os_error);
+    cause(code, HelperFailure { frame, io })
+}
+
+/// First byte is the internal workspace observation format version. Two big
+/// endian u64 fields carry the device and inode of the retained directory.
+const WORKSPACE_WITNESS_VERSION: u8 = 1;
+const WORKSPACE_WITNESS_SIZE: usize = 1 + 8 + 8;
+
+/// Encode an engine-owned observation for the helper's private channel.
+/// The bytes carry no permission and do not replace the registration check.
+fn workspace_witness(identity: (u64, u64)) -> [u8; WORKSPACE_WITNESS_SIZE] {
+    let mut bytes = [0; WORKSPACE_WITNESS_SIZE];
+    bytes[0] = WORKSPACE_WITNESS_VERSION;
+    bytes[1..9].copy_from_slice(&identity.0.to_be_bytes());
+    bytes[9..].copy_from_slice(&identity.1.to_be_bytes());
+    bytes
+}
+
+/// Decode the fixed workspace observation and require the expected boundary.
+/// Short input, an unknown version or trailing bytes refuse before preparation.
+/// Read failures keep their cause and no workspace is inferred from incomplete data.
+fn read_workspace_witness(mut source: impl Read) -> Result<(u64, u64), E> {
+    let mut bytes = [0; WORKSPACE_WITNESS_SIZE];
+    source.read_exact(&mut bytes).map_err(|error| {
+        let code = if error.kind() == io::ErrorKind::UnexpectedEof {
+            "preparation-cli-workspace-witness-invalid"
+        } else {
+            "preparation-cli-workspace-witness-read"
+        };
+        cause(code, error)
+    })?;
+    let mut excess = [0; 1];
+    if bytes[0] != WORKSPACE_WITNESS_VERSION
+        || source.read(&mut excess).map_err(|error| {
+            cause("preparation-cli-workspace-witness-read", error)
+        })? != 0
+    {
+        return Err(E::Refused("preparation-cli-workspace-witness-invalid"));
+    }
+    let (_, values) = bytes.split_at(1);
+    let (device, inode) = values.split_at(8);
+    let invalid = |_| E::Refused("preparation-cli-workspace-witness-invalid");
+    Ok((
+        u64::from_be_bytes(device.try_into().map_err(invalid)?),
+        u64::from_be_bytes(inode.try_into().map_err(invalid)?),
+    ))
+}
+
+/// Retain the checked private directory through subprocess cleanup. Identity
+/// or ownership failure keeps its source and any independent descriptor close error.
+fn retain_workspace(workspace: &Path) -> Result<(crate::local_storage::LocalDirectory, (u64, u64)), E> {
+    let directory = crate::local_storage::LocalDirectory::open(workspace).map_err(E::Storage)?;
+    match directory.identity() {
+        Ok(identity) => Ok((directory, identity)),
+        Err(error) => finished(Err(E::Storage(error)), directory.close().map_err(E::Storage)),
+    }
+}
+
+/// Remove only a workspace that still names the retained directory. This check
+/// bounds cleanup in the engine-owned private tree. It does not guard concurrent
+/// pathname changes by arbitrary processes sharing the engine UID.
+fn remove_attributed_workspace(workspace: &Path, expected: (u64, u64)) -> Result<(), E> {
+    use std::os::unix::fs::MetadataExt;
+    let observed = std::fs::symlink_metadata(workspace)
+        .map_err(|error| cause("preparation-cli-workspace-cleanup-observation", error))?;
+    if !observed.is_dir() || (observed.dev(), observed.ino()) != expected {
+        return Err(E::Refused("preparation-cli-workspace-cleanup-instance-changed"));
+    }
+    std::fs::remove_dir_all(workspace)
+        .map_err(|error| cause("preparation-cli-workspace-remove", error))
+}
+
 struct Control<'a> {
     root: &'a RootStore,
     id: &'a str,
     gate: Option<std::os::unix::net::UnixStream>,
     token: &'a str,
+    workspace_identity: (u64, u64),
     next: Instant,
     period: Duration,
 }
@@ -350,6 +433,7 @@ impl crate::validation_run::OwnedProcessControl for Control<'_> {
             .as_mut()
             .ok_or_else(|| io::Error::other("preparation-cli-gate-missing"))?;
         gate.write_all(self.token.as_bytes())?;
+        gate.write_all(&workspace_witness(self.workspace_identity))?;
         gate.shutdown(std::net::Shutdown::Write)?;
         Ok(())
     }
@@ -450,6 +534,18 @@ impl RootStore {
                 nix::unistd::close(child).map_err(|e| cause("preparation-cli-gate-close", e)),
             );
         }
+        let (workspace_binding, workspace_identity) = match retain_workspace(&workspace) {
+            Ok(binding) => binding,
+            Err(error) => {
+                return finished(
+                    finished(
+                        Err(error),
+                        nix::unistd::close(parent).map_err(|e| cause("preparation-cli-gate-close", e)),
+                    ),
+                    nix::unistd::close(child).map_err(|e| cause("preparation-cli-gate-close", e)),
+                );
+            }
+        };
         let mut command = Command::new("/proc/self/exe");
         command.args(["--root", root_text, "_prepare_cli_exec", id, workspace_text]);
         let mut control = Control {
@@ -457,6 +553,7 @@ impl RootStore {
             id,
             gate: Some(parent),
             token,
+            workspace_identity,
             next: now,
             period: Duration::from_millis(n.policy.observation),
         };
@@ -491,8 +588,7 @@ impl RootStore {
                 if frame.schema_version != 1 || frame.kind != "pre_exec_failure" {
                     return Err(E::Refused("preparation-cli-helper-frame-invalid"));
                 }
-                let io = frame.io_errno.map(io::Error::from_raw_os_error);
-                Err(cause("preparation-cli-helper", HelperFailure { frame, io }))
+                Err(helper_failure(frame))
             })
         } else {
             Err(E::Refused("preparation-cli-gate-missing"))
@@ -504,14 +600,16 @@ impl RootStore {
             || run.as_ref().is_err_and(|e| {
                 e.unresolved_process_id().is_none() && e.ownership_lost_process_id().is_none()
             }) {
-            std::fs::remove_dir_all(&workspace)
-                .map_err(|e| cause("preparation-cli-workspace-remove", e))
+            remove_attributed_workspace(&workspace, workspace_identity)
         } else {
             Ok(())
         };
         let run = finished(
-            finished(run.map_err(|e| cause("preparation-cli-process", e)), helper),
-            cleaned,
+            finished(
+                finished(run.map_err(|e| cause("preparation-cli-process", e)), helper),
+                cleaned,
+            ),
+            workspace_binding.close().map_err(E::Storage),
         )?;
         if run.timed_out {
             return Err(E::Refused("preparation-call-timeout"));
@@ -537,6 +635,7 @@ impl RootStore {
         id: &str,
         token: &str,
         workspace: &Path,
+        expected_workspace: (u64, u64),
     ) -> Result<crate::native_provider_exec::PreparedExec, E> {
         crate::supervisor_identity::arm_parent_death_signal()
             .map_err(|e| cause("preparation-cli-parent-death", e))?;
@@ -584,13 +683,16 @@ impl RootStore {
             || observed.mode() & 0o077 != 0 {
             return Err(E::Refused("preparation-cli-workspace-not-private"));
         }
+        if (observed.dev(), observed.ino()) != expected_workspace {
+            return Err(E::Refused("preparation-cli-workspace-identity-changed"));
+        }
         let prepared = crate::native_provider_exec::PreparedExec::prepare(
             &provider,
             &environment,
             workspace,
             t.prompt.as_bytes(),
         )?
-        .with_workspace_identity((observed.dev(), observed.ino()))
+        .with_workspace_identity(expected_workspace)
         // Frozen engine-read operator policy: this helper's own store snapshot
         // decides the additive kernel refusal the exec point will pose.
         .with_internet_denied(self.provider_internet_denied_snapshot()?);
@@ -615,12 +717,13 @@ impl RootStore {
 /// Consume the owned helper's private gate and close Root before direct provider
 /// exec. Parent/kernel/token/source checks remain internal; argv carries no prompt.
 /// Returns only on refusal/setup/close/exec failure, retaining all cleanup causes.
-/// The shared transport additionally requires an isolated I0 Linux boundary.
+/// The owned channel supplies the registration material and workspace observation
+/// without buffered reads splitting the frame. The workspace is still checked
+/// against the actual directory and the shared I0 Linux boundary.
 /// Unsafe workspace/backend failure refuses before provider exec, without fallback.
 pub fn execute_preparation_cli_gate(
     root: &Path,
     id: &str,
-    token: &str,
     workspace: &Path,
 ) -> Result<std::convert::Infallible, E> {
     let fd = match rustix::io::fcntl_dupfd_cloexec(std::io::stdin(), 3) {
@@ -639,8 +742,15 @@ pub fn execute_preparation_cli_gate(
         channel
             .peer_addr()
             .map_err(|e| cause("preparation-cli-helper-channel-kind", e))?;
+        let mut token = [0; 64];
+        channel
+            .read_exact(&mut token)
+            .map_err(|error| cause("preparation-cli-gate-read", error))?;
+        let token = std::str::from_utf8(&token)
+            .map_err(|error| cause("preparation-cli-gate-invalid", error))?;
+        let expected = read_workspace_witness(&mut channel)?;
         let store = RootStore::open(root, false)?;
-        let prepared = store.preparation_cli_prepare(id, token, workspace);
+        let prepared = store.preparation_cli_prepare(id, token, workspace, expected);
         match (prepared, store.close()) {
             // Shared exec requires the I0 boundary; failure never falls back to raw exec.
             (Ok(prepared), Ok(())) => prepared.execute(root),
@@ -669,6 +779,65 @@ pub fn execute_preparation_cli_gate(
 #[cfg(test)]
 mod level_tests {
     use super::*;
+    /// The parent projects only recognized workspace codes from its typed
+    /// helper diagnostics, while preserving the original cause of other failures.
+    #[test]
+    fn preparation_cli_parent_projects_workspace_helper_diagnostic() {
+        for (helper_code, public_code) in [
+            ("preparation-cli-workspace-witness-invalid", "preparation-cli-workspace-witness-invalid"),
+            ("preparation-cli-workspace-identity-changed", "preparation-cli-workspace-identity-changed"),
+            ("preparation-cli-exit-failed", "preparation-cli-helper"),
+        ] {
+            let frame = crate::agent_execution_gate::diagnostic(&E::Refused(helper_code));
+            let error = helper_failure(frame);
+            assert_eq!(error.code(), public_code);
+            assert!(std::error::Error::source(&error).is_some());
+        }
+    }
+
+    /// Keep a normal workspace descriptor through cleanup and refuse removal
+    /// when the supplied observation belongs to another owned directory.
+    #[test]
+    fn preparation_cli_cleanup_respects_retained_workspace_identity() {
+        use std::os::unix::fs::DirBuilderExt;
+
+        let fixture = tempfile::tempdir().unwrap();
+        let workspace = fixture.path().join("workspace");
+        let other = fixture.path().join("other");
+        for path in [&workspace, &other] {
+            std::fs::DirBuilder::new().mode(0o700).create(path).unwrap();
+        }
+        let (retained, expected) = retain_workspace(&workspace).unwrap();
+        let (other_retained, distinct) = retain_workspace(&other).unwrap();
+        assert_ne!(expected, distinct);
+        let refused = remove_attributed_workspace(&workspace, distinct).unwrap_err();
+        assert_eq!(refused.code(), "preparation-cli-workspace-cleanup-instance-changed");
+        assert!(workspace.is_dir());
+        remove_attributed_workspace(&workspace, expected).unwrap();
+        assert!(!workspace.exists());
+        assert!(other.is_dir());
+        retained.close().unwrap();
+        other_retained.close().unwrap();
+    }
+
+    /// The actual witness codec round-trips the engine observation and retains
+    /// a distinct typed refusal when the format is incomplete or unsupported.
+    #[test]
+    fn preparation_cli_workspace_witness_codec_refuses_invalid_format() {
+        let identity = (17, u64::MAX - 1);
+        let bytes = workspace_witness(identity);
+        assert_eq!(read_workspace_witness(&bytes[..]).unwrap(), identity);
+
+        let mut wrong_version = bytes;
+        wrong_version[0] = WORKSPACE_WITNESS_VERSION + 1;
+        let mut excess = bytes.to_vec();
+        excess.push(0);
+        for invalid in [&wrong_version[..], &bytes[..bytes.len() - 1], &excess[..]] {
+            let error = read_workspace_witness(invalid).unwrap_err();
+            assert_eq!(error.code(), "preparation-cli-workspace-witness-invalid");
+        }
+    }
+
     #[test]
     fn workspace_path_stays_inside_root_outside_private_scope_and_tmp() {
         // Operator interdiction + Biba overlap guards: the CLI preparation

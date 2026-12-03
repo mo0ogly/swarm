@@ -277,13 +277,16 @@ même descripteur. Un remplacement refuse. Tout descripteur détenu par la crate
 vit au-dessus de 2 (`biba-path-repin` sinon) : l’appelant possède 0–2 et peut les
 réaffecter (dup2 stdin) pendant la vie du profil, ce qui refermerait sinon un
 descripteur épinglé bas. Le descripteur de ruleset Landlock est épinglé à la
-création (`landlock_restrict_self` le refuse `EBADFD` sinon, étape `biba-restrict`). La préparation CLI observe son
-répertoire de travail privé après vérification du parent et du jeton ; ce
-répertoire vit sous `<Root>/preparation-cli/`, jamais sous `/tmp` (interdiction
-opérateur du 31 octobre 2026 : aucune donnée de projet dans le temporaire
-système) ni sous `.swarm` (les deux gardes de chevauchement Biba restent
-applicables). Le transfert du descripteur original depuis le parent reste à
-qualifier.
+création (`landlock_restrict_self` le refuse `EBADFD` sinon, étape `biba-restrict`). Le parent de la préparation CLI conserve un descripteur du répertoire de
+travail privé créé sous `<Root>/preparation-cli/`. Le canal interne transmet
+l’observation versionnée de son identité. Le helper vérifie le parent, le jeton
+et l’identité du répertoire avant de remettre cette dernière au sandbox. Un
+format invalide remonte `preparation-cli-workspace-witness-invalid` et une
+identité différente remonte `preparation-cli-workspace-identity-changed` dans
+les diagnostics de préparation. Le descripteur reste détenu pendant
+l’exécution contrôlée et le nettoyage connu. Le nettoyage refuse une instance
+différente. Le répertoire est hors de `/tmp` et de `.swarm`. Le descripteur
+original du parent ne traverse pas le canal interne.
 
 Les sorties tool-free se trouvent sous `.swarm/biba-i0/planning/<claim_id>` ou
 `.swarm/biba-i0/reviewer/<event_id>`. Le moteur les ouvre relativement au

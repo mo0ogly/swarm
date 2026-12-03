@@ -271,11 +271,16 @@ FD. Replacement refuses. Every descriptor this crate holds lives above 2
 (`biba-path-repin` otherwise): the caller owns 0–2 and may reassign them (stdin
 dup2) while the profile lives, which would otherwise close a pinned low FD
 behind the crate's back. The Landlock ruleset FD is pinned at creation
-(otherwise `landlock_restrict_self` refuses `EBADFD`, stage `biba-restrict`). CLI preparation observes its private working directory
-after checking parent and token; that directory lives under `<Root>/preparation-cli/`,
-never under `/tmp` (operator interdiction of 31 October 2026: no project data in
-the system temporary area) nor under `.swarm` (both Biba overlap guards remain
-applicable). Transfer of the parent's original FD remains unqualified.
+(otherwise `landlock_restrict_self` refuses `EBADFD`, stage `biba-restrict`). The CLI preparation parent retains a descriptor for the private workspace
+created under `<Root>/preparation-cli/`. Its internal channel carries the
+versioned identity observation. The helper checks the parent, token and
+actual directory identity before passing that identity to the sandbox. An
+invalid format reports `preparation-cli-workspace-witness-invalid` and an
+identity mismatch reports `preparation-cli-workspace-identity-changed` in the
+preparation diagnostics. The descriptor stays open through controlled
+execution and confirmed cleanup. Cleanup refuses a different instance. The
+workspace remains outside `/tmp` and `.swarm`. The parent’s original descriptor
+does not cross the internal channel.
 
 Tool-free output lives under `.swarm/biba-i0/planning/<claim_id>` or
 `.swarm/biba-i0/reviewer/<event_id>`. The engine opens these relative to its owned
