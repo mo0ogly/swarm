@@ -259,6 +259,14 @@ Les critères, exigences, budgets et résultats des autres tâches restent intac
 l’ancien et le nouveau graphe sont attribués dans un événement. Modifier l’ordre
 ne vaut jamais acceptation du résultat dont la dépendance a été retirée.
 
+Le raccord Rust transmet cette décision dans la transaction du superviseur en
+conservant les dépendances existantes d’autres périmètres et en refusant tout
+nouvel ajout hors du périmètre propriétaire. La décision laisse inchangés les
+critères et la politique de validation, puis inscrit les listes précédente et
+nouvelle dans l’événement. Les réservations de préparation, de production et
+de revue restent opposables. La qualification de ce raccord est suivie dans le
+DAT BIBA avant son emploi sur la mission réelle.
+
 ```mermaid
 flowchart TD
     P[Superviseur reserve et demande une lecture] --> G[Moteur lit le commit accepte]
