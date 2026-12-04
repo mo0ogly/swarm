@@ -811,6 +811,10 @@ the batch before scoring and preserves the cause. The caller must supply
 trusted labels and a current snapshot. External vector indexes, in-flight
 delivery and copies already disclosed remain outside this check.
 
+The T3.05 test checks that a stale domain stops the request before RETEX
+verification and scoring. Preparing a fresh domain at the current revision
+allows ranking to resume with the same eligible memory.
+
 After a ranking refusal, an authorized host can write only the stable code to its operator journal and protected console. The two output errors are returned separately. The typed cause remains available to trusted in-process callers. The diagnostic emits no score, passage, or memory identifier. Integration with an external index and operational receiver remains unqualified.
 
 ## Process-local keys for versioned memories — T3.06

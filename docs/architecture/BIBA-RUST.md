@@ -852,6 +852,10 @@ avant le calcul et conserve la cause. L'appelant fournit les labels attribués
 et l'instantané courant. Les index vectoriels externes, la remise en cours
 et les copies déjà divulguées restent hors de ce contrôle.
 
+Le témoin T3.05 vérifie qu’un domaine périmé arrête la requête avant la
+vérification RETEX et le calcul des scores. Un nouveau domaine préparé à la
+révision courante permet de reprendre sur la même mémoire admissible.
+
 Après un refus du classement, un hôte habilité peut écrire uniquement le code stable dans son journal opérateur et sur sa console protégée. Les erreurs des deux sorties sont retournées séparément. La cause typée reste accessible aux appelants internes habilités. Le diagnostic ne produit ni score, ni extrait de passage, ni identifiant de mémoire. Le raccordement à l’index externe et au récepteur en exploitation reste à qualifier.
 
 ## Clés locales des mémoires versionnées — T3.06
