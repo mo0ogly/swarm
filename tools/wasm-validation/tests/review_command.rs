@@ -52,15 +52,20 @@ fn provision(root: &Path, instruction: &str, artifact: &[u8]) {
     fs::write(root.join("terms"), terms).unwrap();
 }
 
-fn call(root: &Path) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_swarm-wasm-validation"))
+/// Prepare the public command with a fixture's exact artifact and grant.
+fn receiver_command(root: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_swarm-wasm-validation"));
+    command
         .arg("endorse-review-v1")
         .arg(root)
         .arg(root.join("grant"))
         .arg(root.join("artifact"))
-        .args(["operation-A", "attempt-A"])
-        .output()
-        .unwrap()
+        .args(["operation-A", "attempt-A"]);
+    command
+}
+
+fn call(root: &Path) -> Output {
+    receiver_command(root).output().unwrap()
 }
 
 /// Reopen independently after the CLI exits and compare the actual stored pair.
@@ -199,4 +204,36 @@ fn public_receiver_reports_invalid_json_with_only_a_stable_code() {
     assert!(restored.status.success());
     assert!(restored.stderr.is_empty());
     assert_eq!(pair(root).0, b"reviewed content");
+}
+
+/// Reopen the committed pair after failed delivery and replay the exact grant.
+#[test]
+fn public_receiver_keeps_committed_receipt_when_stdout_fails() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    fs::set_permissions(root, fs::Permissions::from_mode(0o700)).unwrap();
+    let artifact = b"reviewed content";
+    provision(root, "i32.const 1", artifact);
+
+    // /dev/full fails the child's stdout writes with ENOSPC without filling a disk.
+    let sink = fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let failed = receiver_command(root).stdout(sink).output().unwrap();
+    assert_eq!(failed.status.code(), Some(2));
+    assert_eq!(
+        failed.stderr,
+        b"review-artifact: receipt-committed-output-failed\n"
+    );
+
+    let original = pair(root);
+    assert_eq!(original.0, artifact);
+    let replay = call(root);
+    assert!(replay.status.success(), "{:?}", replay.stderr);
+    assert!(replay.stderr.is_empty());
+    let mut expected = original.2.clone();
+    expected.push(b'\n');
+    assert_eq!(replay.stdout, expected);
+    assert_eq!(pair(root), original);
 }
