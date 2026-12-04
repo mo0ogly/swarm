@@ -767,6 +767,10 @@ The T4.01 witness exercises explicit writing of the combined code to the operato
 
 The T4.02 witness also checks the operator journal and stderr after key withdrawal. When an opening is refused for a different object, these two protected outputs receive only document-cipher-access-denied. A journal write failure leaves the console available. Qualification of the operational copy and its receiver remains open.
 
+The T4.03 vault reserves the entry and key buffer before requesting entropy.
+A reservation failure returns `ephemeral-key-allocation` and retains its
+cause. It leaves issued keys and the vault sequence unchanged.
+
 After a T4.03 vault refusal, an authorized host can write only the stable code to its operator journal and protected console. The two output errors are returned separately. Diagnostics do not read key bytes, the handle, or entropy details. Integration with an operational receiver remains unqualified.
 
 ## Bounded guard sequences — T4.04

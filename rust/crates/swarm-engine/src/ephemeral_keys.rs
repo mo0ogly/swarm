@@ -3,7 +3,13 @@
 
 pub use crate::tool_diagnostics::ToolWriteDiagnosticErrors;
 use crate::tool_diagnostics::write_tool_diagnostics;
-use std::{collections::HashMap, fmt, io::Write, num::NonZeroUsize, sync::Arc};
+use std::{
+    collections::{HashMap, TryReserveError},
+    fmt,
+    io::Write,
+    num::NonZeroUsize,
+    sync::Arc,
+};
 use zeroize::Zeroizing;
 
 const KEY_BYTES: usize = 32;
@@ -22,6 +28,8 @@ pub enum KeyError {
     Capacity,
     /// This vault has used its key sequence and must be replaced.
     SequenceExhausted,
+    /// The vault could not reserve space for the key or its entry.
+    Allocation(TryReserveError),
     /// The operating system did not supply the requested entropy.
     Entropy(getrandom::Error),
     /// The handle is foreign or no longer identifies a live key.
@@ -49,6 +57,7 @@ impl KeyError {
         match self {
             Self::Capacity => "ephemeral-key-capacity",
             Self::SequenceExhausted => "ephemeral-key-sequence-exhausted",
+            Self::Allocation(_) => "ephemeral-key-allocation",
             Self::Entropy(_) => "ephemeral-key-entropy",
             Self::Unavailable => "ephemeral-key-unavailable",
         }
@@ -67,6 +76,7 @@ impl fmt::Display for KeyError {
         output.write_str(match self {
             Self::Capacity => "ephemeral key vault at capacity",
             Self::SequenceExhausted => "ephemeral key sequence exhausted",
+            Self::Allocation(_) => "ephemeral key vault allocation failed",
             Self::Entropy(_) => "ephemeral key generation failed",
             Self::Unavailable => "ephemeral key unavailable",
         })
@@ -74,9 +84,10 @@ impl fmt::Display for KeyError {
 }
 
 impl std::error::Error for KeyError {
-    /// Preserve the operating-system entropy error when generation failed.
+    /// Preserve the allocation or operating-system entropy failure.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::Allocation(error) => Some(error),
             Self::Entropy(error) => Some(error),
             _ => None,
         }
@@ -89,7 +100,7 @@ pub struct EphemeralKeyVault {
     identity: Arc<()>,
     sequence: u64,
     capacity: NonZeroUsize,
-    keys: HashMap<u64, Zeroizing<Box<[u8]>>>,
+    keys: HashMap<u64, Zeroizing<Vec<u8>>>,
 }
 
 impl EphemeralKeyVault {
@@ -105,8 +116,9 @@ impl EphemeralKeyVault {
     }
 
     /// Fill a protected fixed-size buffer from the operating system and return
-    /// its instance-bound handle. Capacity, sequence and entropy failures leave
-    /// the live keys and sequence unchanged. A partly filled buffer is dropped.
+    /// its instance-bound handle. Capacity, sequence, allocation and entropy
+    /// failures leave the live keys and sequence unchanged. A partly filled
+    /// buffer is zeroized on drop.
     pub fn generate(&mut self) -> Result<KeyHandle, KeyError> {
         if self.keys.len() >= self.capacity.get() {
             return Err(KeyError::Capacity);
@@ -115,7 +127,12 @@ impl EphemeralKeyVault {
             .sequence
             .checked_add(1)
             .ok_or(KeyError::SequenceExhausted)?;
-        let mut bytes = Zeroizing::new(vec![0; KEY_BYTES].into_boxed_slice());
+        self.keys.try_reserve(1).map_err(KeyError::Allocation)?;
+        let mut bytes = Zeroizing::new(Vec::new());
+        bytes
+            .try_reserve_exact(KEY_BYTES)
+            .map_err(KeyError::Allocation)?;
+        bytes.resize(KEY_BYTES, 0);
         getrandom::getrandom(&mut bytes).map_err(KeyError::Entropy)?;
         self.keys.insert(sequence, bytes);
         self.sequence = sequence;
@@ -244,14 +261,40 @@ mod tests {
     }
 
     #[test]
-    fn held_key_buffer_zeroize_overwrites_the_full_allocation() {
+    fn allocation_refusal_preserves_cause_and_reports_to_operator_sinks() {
+        use std::error::Error;
+
+        let mut bytes = Vec::<u8>::new();
+        let cause = bytes.try_reserve_exact(usize::MAX).unwrap_err();
+        let refusal = KeyError::Allocation(cause);
+        assert_eq!(format!("{refusal:?}"), "ephemeral-key-allocation");
+        assert_eq!(refusal.to_string(), "ephemeral key vault allocation failed");
+        assert!(refusal.source().unwrap().is::<TryReserveError>());
+
+        let mut journal = tempfile::NamedTempFile::new().unwrap();
+        let emitted =
+            refusal.write_operator_diagnostics(&mut journal, &mut std::io::stderr().lock());
+        assert!(emitted.journal.is_none() && emitted.console.is_none());
+        assert_eq!(
+            std::fs::read(journal.path()).unwrap(),
+            b"WARN biba-ephemeral-key: ephemeral-key-allocation\n",
+        );
+    }
+
+    #[test]
+    fn held_key_buffer_zeroize_overwrites_the_key_and_clears_length() {
         let mut vault = EphemeralKeyVault::new(NonZeroUsize::MIN);
         let key = vault.generate().unwrap();
         let buffer = vault.keys.get_mut(&key.sequence).unwrap();
         buffer.fill(0xa5);
-        // Inspect the same zeroize implementation used by Drop while the
-        // allocation is still valid. No observation of freed RAM is implied.
+        let allocation = buffer.as_ptr();
         buffer.zeroize();
-        assert_eq!(&buffer[..], &[0; KEY_BYTES]);
+        assert!(buffer.is_empty());
+        assert_eq!(buffer.as_ptr(), allocation);
+        assert!(buffer.spare_capacity_mut()[..KEY_BYTES].iter().all(|byte| {
+            // SAFETY: fill initialized these u8 bytes in the same live allocation.
+            // Clearing the length drops no u8 value with a destructor.
+            unsafe { byte.assume_init() == 0 }
+        }));
     }
 }
