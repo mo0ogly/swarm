@@ -187,8 +187,8 @@ pub(crate) fn register_ranked_memory<'a>(
     Ok(())
 }
 
-/// Apply the scorer only to the already checked batch, preserving input order
-/// for ties and returning at most the caller-supplied nonzero limit.
+/// Score the checked batch once in input order. Return at most the caller's
+/// nonzero limit, highest scores first, with ties in input order.
 pub(crate) fn rank_eligible<T>(
     eligible: Vec<T>,
     limit: NonZeroUsize,
@@ -196,14 +196,20 @@ pub(crate) fn rank_eligible<T>(
 ) -> Vec<T> {
     let mut ranked: Vec<_> = eligible
         .into_iter()
-        .map(|payload| (score(&payload), payload))
+        .enumerate()
+        .map(|(ordinal, payload)| (score(&payload), ordinal, payload))
         .collect();
-    ranked.sort_by(|left, right| right.0.cmp(&left.0));
-    ranked
-        .into_iter()
-        .take(limit.get())
-        .map(|(_, payload)| payload)
-        .collect()
+    let best_first = |left: &(i64, usize, T), right: &(i64, usize, T)| {
+        right.0.cmp(&left.0).then(left.1.cmp(&right.1))
+    };
+    let limit = limit.get();
+    if limit < ranked.len() {
+        // The element at the partition index is the first excluded rank.
+        ranked.select_nth_unstable_by(limit, best_first);
+        ranked.truncate(limit);
+    }
+    ranked.sort_unstable_by(best_first);
+    ranked.into_iter().map(|(_, _, payload)| payload).collect()
 }
 
 #[cfg(test)]
@@ -270,6 +276,38 @@ pub(crate) mod tests {
                 .and_then(|cause| cause.downcast_ref::<MemoryError>()),
             Some(MemoryError::Refused("fixture-private-reason"))
         ));
+    }
+
+    #[test]
+    fn ranking_limited_prefix_matches_stable_full_sort() {
+        let scores = [i64::MIN, 7, 7, i64::MAX, 0, i64::MIN, 7, i64::MAX];
+        for size in 0..=2 * scores.len() {
+            for shift in 0..scores.len() {
+                let input: Vec<_> = (0..size)
+                    .map(|index| (index, scores[(index + shift) % scores.len()]))
+                    .collect();
+                for limit in 1..=size + 1 {
+                    let mut expected = input.clone();
+                    expected.sort_by(|left, right| right.1.cmp(&left.1));
+                    expected.truncate(limit);
+
+                    let mut scored = Vec::new();
+                    let actual = rank_eligible(
+                        input.clone(),
+                        NonZeroUsize::new(limit).unwrap(),
+                        |payload| {
+                            scored.push(*payload);
+                            payload.1
+                        },
+                    );
+                    assert_eq!(scored, input, "scorer calls for size={size}, shift={shift}");
+                    assert_eq!(
+                        actual, expected,
+                        "ranking for size={size}, shift={shift}, limit={limit}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

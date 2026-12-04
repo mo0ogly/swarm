@@ -791,9 +791,11 @@ stale domain before using any passage. It excludes unattributed, expired,
 out-of-domain and insufficient-integrity passages. An invalid classification
 among unexpired passages stops the query before scoring. The scorer sees
 only admitted payloads. Equal scores retain input order. The caller supplies
-the decision time and result limit. Source attribution must come from a
-trusted producer. An external index transaction and revalidation at context
-delivery remain to be qualified.
+the decision time and result limit. The engine scores each admitted
+passage once. When the limit is smaller than the admitted set, it
+selects the highest-ranked passages and sorts only those returned.
+Source attribution must come from a trusted producer. An external index
+transaction and revalidation at context delivery remain to be qualified.
 
 For memory ranking, the Rust diagnostic uses the originating code, such as
 `blp-policy-changed` for stale policy or `project-memory-refused` for a
