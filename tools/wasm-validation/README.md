@@ -144,7 +144,9 @@ décodage distinguent la politique (`invalid-receiver-policy`) du mandat
 (`invalid-review-grant`). Les causes internes restent dans l’erreur typée. Le
 code `receiver-commit-outcome-unconfirmed` demande de vérifier le magasin avant
 rejeu. `receipt-committed-output-failed` indique que le commit est passé et que
-la remise du reçu a échoué.
+la remise du reçu a échoué. Le test Linux redirige uniquement le stdout du
+processus de test vers `/dev/full`. Il vérifie le code sur stderr, relit la
+ligne commise et rejoue le mandat exact pour obtenir le même reçu.
 
 The command reserves `stdout` for the JSON receipt and writes one stable code
 to `stderr` with the `review-artifact: ` prefix. A refusal or failure exits 2.
@@ -152,7 +154,9 @@ Decoding failures distinguish the policy (`invalid-receiver-policy`) from the
 grant (`invalid-review-grant`). Internal causes remain in the typed error.
 `receiver-commit-outcome-unconfirmed` requires checking storage before replay.
 `receipt-committed-output-failed` means the commit succeeded and delivery of the
-receipt failed.
+receipt failed. The Linux test redirects only the test process's stdout to
+`/dev/full`. It checks the stderr diagnostic, reopens the committed row, and
+replays the exact grant for the same receipt.
 
 
 ## T1.07 — Fuel et échéance invitée / Fuel and guest deadline
