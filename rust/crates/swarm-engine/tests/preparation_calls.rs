@@ -374,6 +374,75 @@ fn worker_finish_persists_a_nonempty_failure_diagnostic() {
     }
 }
 
+/// Exercise both orders of stop and candidate finalization at the store boundary.
+/// This uses a registered inert fixture and no provider, HTTP or scheduler race.
+#[test]
+fn preparation_stop_and_finish_preserve_the_first_terminal_outcome() {
+    for (label, stop_first) in [("stop-first", true), ("finish-first", false)] {
+        let f = Fixture::new(label);
+        let turn = f.admit(label);
+        let token = f.register(&turn.id);
+        f.root.preparation_worker_claim(&turn.id, &token).unwrap();
+
+        let before = f.root.preparation_show(&f.preparation.id, None).unwrap().value;
+        let candidate = serde_json::json!({
+            "message": format!("Inert candidate {}", turn.id),
+            "brief": "Inert brief"
+        }).to_string();
+        let stop = || {
+            f.root.preparation_stop(&f.preparation.id, &turn.id, &mut SystemEnvironment, None)
+                .unwrap()
+        };
+        let finalize = || {
+            f.root.preparation_worker_finish(
+                &turn.id, Some(&candidate), None, "", &mut SystemEnvironment,
+            ).unwrap()
+        };
+
+        if stop_first {
+            let stopping = stop();
+            assert_eq!(stopping.status, "stopping");
+            assert!(stopping.answer.is_none());
+            assert!(stopping.ended_at.is_empty());
+        }
+
+        let terminal = finalize();
+        assert!(!terminal.ended_at.is_empty());
+        if stop_first {
+            assert_eq!(terminal.status, "interrupted");
+            assert_eq!(terminal.error, "preparation-call-interrupted");
+            assert!(terminal.answer.is_none());
+        } else {
+            assert_eq!(terminal.status, "answered");
+            assert!(terminal.error.is_empty());
+            let answer = terminal.answer.as_ref().unwrap();
+            assert_eq!(answer.message, format!("Inert candidate {}", turn.id));
+            assert_eq!(answer.brief, "Inert brief");
+        }
+
+        let after_stop = stop();
+        let replay = f.root.preparation_worker_finish(
+            &turn.id, None, None, "fixture-replay-failure", &mut SystemEnvironment,
+        ).unwrap();
+        let dialogue = f.root.preparation_dialogue(&f.preparation.id, None).unwrap();
+        assert_eq!(dialogue.value.len(), 1);
+        for observed in [&after_stop, &replay, &dialogue.value[0]] {
+            assert_eq!(observed.id, turn.id);
+            assert_eq!(observed.status, terminal.status);
+            assert_eq!(observed.ended_at, terminal.ended_at);
+            assert_eq!(observed.error, terminal.error);
+            assert!(observed.answer == terminal.answer);
+        }
+
+        let after = f.root.preparation_show(&f.preparation.id, None).unwrap().value;
+        assert!(after.adopted_brief.is_none());
+        assert_eq!(after.revision, before.revision);
+        assert!(after.documents == before.documents);
+        println!("D11_PREPARATION_TERMINAL {label} {}", terminal.status);
+        f.close();
+    }
+}
+
 /// Use public send, claim, finish and adoption with an inert answer. First
 /// adopt native and legacy-shaped controls, then change only the body's status
 /// in a separate owned fixture. The same request must succeed after restoring

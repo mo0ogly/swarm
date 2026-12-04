@@ -111,6 +111,16 @@ Le parcours de revalidation est dans
 Le témoin de revalidation utilise l’option de préparation ciblée sur la
 revue. Le premier échec sur la file de préparation reste conservé.
 
+## Frontière Rust entre arrêt et enregistrement
+
+Le test d’intégration moteur `preparation_stop_and_finish_preserve_the_first_terminal_outcome`
+exerce les deux ordres sur une fixture inerte, sans fournisseur ni réseau. L’arrêt
+enregistré avant la finalisation interrompt le tour et écarte le candidat. Une
+finalisation enregistrée avant l’arrêt conserve la proposition et sa date de fin.
+La relecture du dialogue et de la préparation vérifie qu’aucun document n’est
+adopté dans les deux cas. Cette preuve situe la transaction du moteur. Elle ne
+mesure ni l’ordonnancement Tokio, ni le drainage ou la réception de la réponse HTTP.
+
 ## Repères des preuves dev 380
 
 Le binaire natif exercé porte le SHA-256 `f0e92ce3749855bee14f2b6ea68037c0e5532ac58308e36988f76ad6b46678a1`. Dans la fixture de saturation, le harnais atteste les lancements du fournisseur avec un marqueur corroboré par le PID, ses ticks de démarrage et un pidfd. Les lectures publiques par la CLI établissent l’état visible du dialogue, des tours, du budget et du brief adopté. Au refus HTTP 503, le harnais n’a observé aucun lancement et les instantanés publics avant et après le refus concordent. Les SHA-256 ci-dessous identifient les manifestes des dossiers conservés dans le registre local de recherche.
