@@ -115,18 +115,24 @@ impl EphemeralKeyVault {
         }
     }
 
+    /// Return the next sequence when the vault can issue a key.
+    /// Check live capacity first. This does not allocate, draw entropy or
+    /// change the sequence or key set.
+    pub(crate) fn next_key_sequence(&self) -> Result<u64, KeyError> {
+        if self.keys.len() >= self.capacity.get() {
+            return Err(KeyError::Capacity);
+        }
+        self.sequence
+            .checked_add(1)
+            .ok_or(KeyError::SequenceExhausted)
+    }
+
     /// Fill a protected fixed-size buffer from the operating system and return
     /// its instance-bound handle. Capacity, sequence, allocation and entropy
     /// failures leave the live keys and sequence unchanged. A partly filled
     /// buffer is zeroized on drop.
     pub fn generate(&mut self) -> Result<KeyHandle, KeyError> {
-        if self.keys.len() >= self.capacity.get() {
-            return Err(KeyError::Capacity);
-        }
-        let sequence = self
-            .sequence
-            .checked_add(1)
-            .ok_or(KeyError::SequenceExhausted)?;
+        let sequence = self.next_key_sequence()?;
         self.keys.try_reserve(1).map_err(KeyError::Allocation)?;
         let mut bytes = Zeroizing::new(Vec::new());
         bytes
@@ -218,6 +224,27 @@ mod tests {
             vault.with_key(&key, |_| panic!("handle was reused")),
             Err(KeyError::Unavailable)
         ));
+    }
+
+    #[test]
+    fn vault_preflight_checks_capacity_before_sequence_without_consuming_either() {
+        let mut vault = EphemeralKeyVault::new(NonZeroUsize::MIN);
+        assert_eq!(vault.next_key_sequence().unwrap(), 1);
+        assert_eq!(vault.sequence, 0);
+        let key = vault.generate().unwrap();
+        vault.sequence = u64::MAX;
+
+        assert!(matches!(vault.next_key_sequence(), Err(KeyError::Capacity)));
+        assert!(matches!(vault.generate(), Err(KeyError::Capacity)));
+        assert_eq!(vault.keys.len(), 1);
+        vault.revoke(&key).unwrap();
+        assert!(matches!(
+            vault.next_key_sequence(),
+            Err(KeyError::SequenceExhausted)
+        ));
+        assert!(matches!(vault.generate(), Err(KeyError::SequenceExhausted)));
+        assert_eq!(vault.sequence, u64::MAX);
+        assert!(vault.keys.is_empty());
     }
 
     #[test]

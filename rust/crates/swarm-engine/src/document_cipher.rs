@@ -194,8 +194,10 @@ impl DocumentCipher {
     }
 
     /// Issue one fresh 256-bit DEK and seal the given bytes once. The caller
-    /// provides the trusted object ID and generation. After a failed seal,
-    /// the owned buffer is zeroized and withdrawal is attempted. If withdrawal
+    /// provides the trusted object ID and generation. A vault capacity or
+    /// sequence refusal precedes scratch allocation. If encryption fails
+    /// after key issuance, the buffer is zeroized and withdrawal is attempted.
+    /// If withdrawal
     /// also fails, the error preserves both causes without claiming key removal.
     pub fn seal(
         &mut self,
@@ -203,6 +205,9 @@ impl DocumentCipher {
         generation: u64,
         plaintext: &[u8],
     ) -> Result<SealedDocument, DocumentCipherError> {
+        self.vault
+            .next_key_sequence()
+            .map_err(DocumentCipherError::Key)?;
         let mut bytes = Zeroizing::new(Vec::new());
         bytes
             .try_reserve_exact(plaintext.len().saturating_add(AES_256_GCM.tag_len()))
@@ -582,10 +587,25 @@ mod tests {
             foreign.open(b"document-a", 1, &sealed),
             Err(DocumentCipherError::Key(KeyError::Unavailable))
         ));
+        let Err(refusal) = cipher.seal(b"document-a", 2, b"replacement") else {
+            panic!("a full vault must refuse sealing");
+        };
         assert!(matches!(
-            cipher.seal(b"document-a", 2, b"replacement"),
-            Err(DocumentCipherError::Key(KeyError::Capacity))
+            &refusal,
+            DocumentCipherError::Key(KeyError::Capacity)
         ));
+        let mut journal = tempfile::NamedTempFile::new().unwrap();
+        let emitted =
+            refusal.write_operator_diagnostics(&mut journal, &mut std::io::stderr().lock());
+        assert!(emitted.journal.is_none() && emitted.console.is_none());
+        assert_eq!(
+            std::fs::read(journal.path()).unwrap(),
+            b"WARN biba-document-cipher: document-cipher-key\n",
+        );
+        assert_eq!(
+            &*cipher.open(b"document-a", 1, &sealed).unwrap(),
+            b"example"
+        );
         cipher.revoke(&sealed).unwrap();
         let replacement = cipher.seal(b"document-a", 2, b"replacement").unwrap();
         assert_eq!(
