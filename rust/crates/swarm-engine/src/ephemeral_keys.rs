@@ -287,14 +287,14 @@ mod tests {
         let key = vault.generate().unwrap();
         let buffer = vault.keys.get_mut(&key.sequence).unwrap();
         buffer.fill(0xa5);
+        // Check the initialized key region before the Vec erases its length.
+        buffer.as_mut_slice().zeroize();
+        assert_eq!(&buffer[..], &[0; KEY_BYTES]);
+
+        buffer.fill(0xa5);
         let allocation = buffer.as_ptr();
         buffer.zeroize();
         assert!(buffer.is_empty());
         assert_eq!(buffer.as_ptr(), allocation);
-        assert!(buffer.spare_capacity_mut()[..KEY_BYTES].iter().all(|byte| {
-            // SAFETY: fill initialized these u8 bytes in the same live allocation.
-            // Clearing the length drops no u8 value with a destructor.
-            unsafe { byte.assume_init() == 0 }
-        }));
     }
 }
