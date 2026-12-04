@@ -832,6 +832,9 @@ insuffisante. Une classification invalide parmi les passages encore valides
 en temps arrête la requête avant tout classement. Le scoreur reçoit les
 seules données admissibles et le classement conserve l’ordre d’entrée
 en cas d’égalité. L’appelant fournit la limite et l’instant de décision.
+Le moteur calcule chaque score admissible une fois. Lorsque la limite
+est inférieure au nombre de passages admissibles, il sélectionne les
+meilleurs passages puis trie uniquement ceux qu’il renvoie.
 Les sources doivent être attribuées par un producteur de confiance. La
 transaction d’un index externe et la revalidation avant remise au contexte
 restent à qualifier.
