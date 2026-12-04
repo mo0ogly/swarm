@@ -804,6 +804,10 @@ Le témoin T4.01 exerce l’écriture explicite du code agrégé dans le journal
 
 Le témoin T4.02 vérifie aussi le journal opérateur et stderr après retrait de la clé. Pour une ouverture refusée sur un autre objet, ces deux sorties protégées reçoivent uniquement document-cipher-access-denied. Une erreur d’écriture du journal laisse la console disponible. La qualification de la copie et de son récepteur en exploitation reste ouverte.
 
+Le coffre T4.03 réserve l’entrée et le tampon avant de demander l’entropie.
+Un échec de réservation renvoie le code `ephemeral-key-allocation` et
+conserve sa cause. Le coffre garde les clés déjà émises et la même séquence.
+
 Après un refus du coffre T4.03, l’hôte habilité peut écrire uniquement le code stable dans son journal et sur sa console protégée. Les erreurs des deux sorties sont retournées séparément. Le diagnostic ne lit ni la clé, ni le handle, ni le détail d’entropie. Le raccordement au récepteur d’exploitation reste à qualifier.
 
 ## Séquences bornées des gardes — T4.04
