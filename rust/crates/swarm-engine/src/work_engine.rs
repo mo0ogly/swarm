@@ -1072,6 +1072,23 @@ fn apply<E: WorkEnvironment>(
                 for op in request.operations.iter().flatten().filter(|op| matches!(op.kind.as_str(), "retry" | "review-retry" | "revise-instructions")) {
                     require_native_task_idle(tx, &candidate.id, &op.id, "planning-retry-worker-active")?;
                 }
+                for op in request.operations.iter().flatten().filter(|op| op.kind == "revise-dependencies") {
+                    #[cfg(target_os = "linux")]
+                    {
+                        require_native_task_idle(tx, &candidate.id, &op.id, "planning-dependency-worker-active")?;
+                        let reserved = crate::agent_launch::query(tx,
+                            "SELECT 1 FROM main.preparation_launch_locks WHERE work_id=? AND task_id=? AND released=0 LIMIT 1",
+                            rusqlite::params![candidate.id, op.id], |rows| Ok(rows.next()?.is_some()))
+                            .map_err(|error| WorkEngineError::PlanningActivation(Box::new(error)))?;
+                        if reserved {
+                            return Err(WorkEngineError::PlanningActivation(Box::new(
+                                crate::AgentLaunchError::Refused("planning-dependency-preparation-reserved"),
+                            )));
+                        }
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    return Err(WorkEngineError::UnportedStatus);
+                }
                 candidate = prepared;
             } else {
                 // Keep the original request in mutation intent/replay. Only this

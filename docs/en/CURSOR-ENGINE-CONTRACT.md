@@ -147,6 +147,12 @@ spent budgets and blocked producer results are preserved. The old and new
 dependencies are attributed to the supervisor decision. Reordering never accepts
 the producer whose ordering prerequisite was removed.
 
+The Rust route carries this decision through the supervisor transaction. It
+preserves existing cross-scope dependencies and refuses new dependencies
+outside the owning scope. Criteria and validation policy stay intact. The
+event records the old and new lists. Preparation, worker and review reservations
+remain authoritative. BIBA tracks qualification before use on the live mission.
+
 ```mermaid
 flowchart TD
     P[Supervisor requests immutable exploration] --> E[Engine records whole originals]
