@@ -800,6 +800,10 @@ retrait de sa clé échouent tous deux, le code `document-cipher-seal-cleanup`
 désigne l’échec combiné. L’appelant peut examiner séparément la cause du
 scellement et celle du retrait. Le retrait reste non confirmé.
 
+Le scellement vérifie d’abord la capacité et la séquence du coffre. Un refus
+à ce stade intervient avant la réservation du tampon de chiffrement. Le coffre
+n’émet une clé qu’après la réservation réussie de ce tampon.
+
 Le témoin T4.01 exerce l’écriture explicite du code agrégé dans le journal opérateur et sur stderr. Il vérifie que la console reçoit le même code malgré une erreur d’écriture du journal. Les deux causes typées sont toujours disponibles dans la même erreur après les écritures. La garde des clés en exploitation reste à qualifier.
 
 Le témoin T4.02 vérifie aussi le journal opérateur et stderr après retrait de la clé. Pour une ouverture refusée sur un autre objet, ces deux sorties protégées reçoivent uniquement document-cipher-access-denied. Une erreur d’écriture du journal laisse la console disponible. La qualification de la copie et de son récepteur en exploitation reste ouverte.

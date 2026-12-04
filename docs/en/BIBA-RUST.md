@@ -763,6 +763,9 @@ both fail, `document-cipher-seal-cleanup` identifies the combined failure.
 The caller can inspect the sealing and withdrawal causes separately.
 Withdrawal remains unconfirmed.
 
+Sealing checks vault capacity and sequence before reserving its encryption
+buffer. The vault issues a key only after the buffer reservation succeeds.
+
 The T4.01 witness exercises explicit writing of the combined code to the operator journal and stderr. It verifies that the console receives the same code when the journal write fails. Both typed causes are still available in the original error after the writes. Operational key custody remains unqualified.
 
 The T4.02 witness also checks the operator journal and stderr after key withdrawal. When an opening is refused for a different object, these two protected outputs receive only document-cipher-access-denied. A journal write failure leaves the console available. Qualification of the operational copy and its receiver remains open.
