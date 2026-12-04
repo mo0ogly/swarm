@@ -1777,6 +1777,71 @@ mod tests {
         }
     }
 
+    /// A stale domain must stop ranking before either callback.
+    #[test]
+    fn derivation_ranking_refuses_stale_domain_before_provenance_and_scoring() {
+        use crate::passage_rank::{MemoryRankingError, Passage, PassageReadSnapshot, tests};
+        use std::{cell::Cell, num::NonZeroUsize};
+        use swarm_confidentiality::{ConfidentialityError, ExecutionDomain};
+        use time::{Duration, OffsetDateTime};
+
+        let mut work = fixture_work();
+        let reference = record_derivation(&mut work, "admit", &admit_request());
+        let (policy, domain) = tests::setup();
+        let refreshed =
+            ExecutionDomain::prepare(&policy, 2, "worker", &[Some(tests::label("a"))]).unwrap();
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let mut query = PassageReadSnapshot {
+            domain: &domain,
+            current_policy: &policy,
+            revision: 1,
+            subject_integrity: crate::Integrity::I3,
+            decision_time: now,
+        };
+        let passages = [Passage {
+            classification: Some(tests::label("a")),
+            integrity: crate::Integrity::I3,
+            expires_at: now + Duration::seconds(1),
+            payload: reference,
+        }];
+        let verified = Cell::new(0);
+        let scored = Cell::new(0);
+        let verify = |_: &Work, _: &Retex| {
+            verified.set(verified.get() + 1);
+            Ok(())
+        };
+        let score = |_: &MemoryVersion| {
+            scored.set(scored.get() + 1);
+            0
+        };
+        let rank = |query: &PassageReadSnapshot<'_>| {
+            query.rank_memory(&work, PROJECT, &passages, NonZeroUsize::MIN, &verify, score)
+        };
+        assert_eq!(rank(&query).unwrap(), [&passages[0].payload]);
+        assert_eq!((verified.replace(0), scored.replace(0)), (1, 1));
+
+        query.revision = 2;
+        let failure = rank(&query).unwrap_err();
+        assert!(matches!(
+            &failure,
+            MemoryRankingError::Policy(ConfidentialityError::PolicyChanged)
+        ));
+        assert_eq!((verified.get(), scored.get()), (0, 0));
+        let mut journal = tempfile::NamedTempFile::new().unwrap();
+        let mut console = Vec::new();
+        let errors = failure.write_operator_diagnostics(&mut journal, &mut console);
+        assert!(errors.journal.is_none() && errors.console.is_none());
+        assert_eq!(
+            std::fs::read(journal.path()).unwrap(),
+            b"WARN biba-memory-ranking: blp-policy-changed\n"
+        );
+        assert_eq!(console, b"blp-policy-changed\n");
+
+        query.domain = &refreshed;
+        assert_eq!(rank(&query).unwrap(), [&passages[0].payload]);
+        assert_eq!((verified.get(), scored.get()), (1, 1));
+    }
+
     /// Nominal links are accepted, malformed and circular attributions refuse,
     /// and omission keeps the legacy wire shape.
     #[test]
