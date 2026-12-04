@@ -7,7 +7,7 @@ pub use crate::tool_diagnostics::ToolWriteDiagnosticErrors;
 use crate::tool_diagnostics::write_tool_diagnostics;
 use crate::{
     Integrity,
-    passage_rank::{PassageReadSnapshot, rank_eligible, register_ranked_memory},
+    passage_rank::{PassageReadSnapshot, rank_scored, register_ranked_memory},
 };
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use sha2::{Digest, Sha256};
@@ -371,7 +371,8 @@ impl DocumentCipher {
     ///
     /// Denied or expired candidates are skipped before source or key access.
     /// A duplicate eligible memory or a broken source, label or key stops the
-    /// batch before scoring. The scorer borrows plaintext. Results are references.
+    /// batch before scoring. The scorer borrows each plaintext before its
+    /// buffer is zeroized on drop. Ranking retains only scores and references.
     /// The caller bounds its candidate collection and rechecks before delivery
     /// when a subsequent operation may see a changed snapshot.
     pub fn rank_sealed_memories<'a>(
@@ -407,10 +408,11 @@ impl DocumentCipher {
                 eligible.push((&candidate.reference, plaintext));
             }
         }
-        Ok(rank_eligible(eligible, limit, |(_, bytes)| score(bytes))
-            .into_iter()
-            .map(|(reference, _)| reference)
-            .collect())
+        let scored = eligible.into_iter().map(|(reference, bytes)| {
+            let value = score(&bytes);
+            (value, reference)
+        });
+        Ok(rank_scored(scored, limit))
     }
 
     /// Destroy this memory ciphertext's local key. Other versions keep their

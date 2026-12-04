@@ -891,9 +891,10 @@ Le diagnostic de mémoire scellée s’écrit sur demande de l’hôte habilité
 Le classement local filtre les candidats selon l’autorité courante de lecture
 et l’expiration. Il revalide les sources et ouvre les chiffrés retenus avant de
 calculer le premier score. Une erreur de provenance ou un refus du coffre
-arrête le lot avant calcul. Le score emprunte le clair dans un tampon
-effaçable. Le résultat contient les références. L’appelant reste responsable
-de l’inventaire, de sa taille et de la revalidation avant remise.
+arrête le lot avant calcul. Le scoreur emprunte chaque tampon de clair.
+Le moteur efface ce tampon à la fin de l’appel au scoreur. Le tri reçoit les
+scores et les références. L’appelant reste responsable de l’inventaire, de
+sa taille et de la revalidation avant remise.
 
 Une mémoire admissible apparaît une seule fois par travail et identifiant.
 Un doublon refuse le lot avant calcul, y compris si les deux copies ont été
