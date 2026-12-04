@@ -807,9 +807,10 @@ directly to the Admin console.
 
 For memory-backed ranking, the Rust engine applies the passage read policy,
 then resolves each eligible reference against the supplied current Work and
-RETEX verifier, including transitive dependencies. The scorer receives the
-resolved version. Stale ancestry or a source verification failure aborts
-the batch before scoring and preserves the cause. The caller must supply
+RETEX verifier, including transitive dependencies. The scorer borrows each
+resolved version from the supplied Work. Stale ancestry or a source
+verification failure aborts the batch before scoring and preserves the cause.
+The caller must supply
 trusted labels and a current snapshot. External vector indexes, in-flight
 delivery and copies already disclosed remain outside this check.
 

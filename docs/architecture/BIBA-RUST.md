@@ -849,9 +849,10 @@ Ce composant interne ne publie pas directement dans la console Admin.
 
 Le moteur Rust applique la politique de lecture des passages, puis résout
 chaque référence admissible dans le Work courant fourni, avec le vérificateur
-RETEX et les dépendances transitives. Le calcul du score reçoit la version
-résolue. Une ascendance périmée ou une erreur du vérificateur interrompt le lot
-avant le calcul et conserve la cause. L'appelant fournit les labels attribués
+RETEX et les dépendances transitives. Le scoreur emprunte chaque version
+résolue dans le Work fourni. Une ascendance périmée ou une erreur du
+vérificateur interrompt le lot avant le calcul et conserve la cause.
+L'appelant fournit les labels attribués
 et l'instantané courant. Les index vectoriels externes, la remise en cours
 et les copies déjà divulguées restent hors de ce contrôle.
 
