@@ -1406,9 +1406,15 @@ mod tests {
             0
         };
         let limit = NonZeroUsize::new(1).unwrap();
+        let mut originals = passages
+            .iter()
+            .map(|passage| current_memory(&work, &passage.payload).unwrap().1);
         assert_eq!(
             snapshot
-                .rank_memory(&work, PROJECT, &passages, limit, &noop(), score)
+                .rank_memory(&work, PROJECT, &passages, limit, &noop(), |version| {
+                    assert!(std::ptr::eq(version, originals.next().unwrap()));
+                    score(version)
+                })
                 .unwrap(),
             vec![&unrelated],
         );

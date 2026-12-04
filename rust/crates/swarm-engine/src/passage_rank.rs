@@ -1,7 +1,7 @@
 //! Defensive prefilter for scoring attributed passages within a fixed domain.
 
 use crate::models::{MemoryReference, MemoryVersion, Retex, Work};
-use crate::project_memory::{MemoryError, resolve_memory};
+use crate::project_memory::{MemoryError, resolve_memory_version};
 pub use crate::tool_diagnostics::ToolWriteDiagnosticErrors;
 use crate::tool_diagnostics::write_tool_diagnostics;
 use crate::{BibaAccess, Integrity, check_biba};
@@ -59,9 +59,9 @@ impl PassageReadSnapshot<'_> {
     /// Rank exact project-memory references against current Work and policy.
     ///
     /// The caller supplies an authorized snapshot and current RETEX verifier.
-    /// The scorer only receives resolved versions, never a cached vector or
-    /// fragment. Duplicate eligible memories and stale sources abort before
-    /// any score, preserving the cause. Recheck at delivery if the snapshot can change.
+    /// The scorer borrows each resolved version from the supplied Work.
+    /// Duplicate eligible memories and stale sources abort before any score,
+    /// preserving the cause. Recheck at delivery if the snapshot can change.
     pub fn rank_memory<'a>(
         &self,
         work: &Work,
@@ -86,14 +86,15 @@ impl PassageReadSnapshot<'_> {
                 .map_err(MemoryRankingError::Policy)?
             {
                 let reference = &passage.payload;
-                let version = resolve_memory(work, reference, project_hash, verified_source)
-                    .map_err(MemoryRankingError::Memory)?;
+                let version =
+                    resolve_memory_version(work, reference, project_hash, verified_source)
+                        .map_err(MemoryRankingError::Memory)?;
                 register_ranked_memory(&mut seen, reference).map_err(MemoryRankingError::Memory)?;
                 eligible.push((reference, version));
             }
         }
         Ok(
-            rank_eligible(eligible, limit, |(_, version)| score(version))
+            rank_eligible(eligible, limit, |&(_, version)| score(version))
                 .into_iter()
                 .map(|(reference, _)| reference)
                 .collect(),
