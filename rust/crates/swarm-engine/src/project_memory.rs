@@ -1842,6 +1842,70 @@ mod tests {
         assert_eq!((verified.get(), scored.get()), (1, 1));
     }
 
+    /// Reusing a local key slot must not restore a withdrawn ciphertext.
+    #[test]
+    fn derivation_resealing_same_memory_preserves_key_withdrawal() {
+        use crate::document_cipher::{
+            DocumentCipher, DocumentCipherError, MemoryDocumentAttribution, SealedMemory,
+        };
+        use crate::ephemeral_keys::KeyError;
+        use crate::passage_rank::{PassageReadSnapshot, tests};
+        use std::num::NonZeroUsize;
+        use time::{Duration, OffsetDateTime};
+
+        let mut work = fixture_work();
+        let mut request = admit_request();
+        request.body = "fixture memory".into();
+        let reference = record_derivation(&mut work, "admit", &request);
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let (policy, domain) = tests::setup();
+        let snapshot = PassageReadSnapshot {
+            domain: &domain,
+            current_policy: &policy,
+            revision: 1,
+            subject_integrity: crate::Integrity::I3,
+            decision_time: now,
+        };
+        let attribution = || MemoryDocumentAttribution {
+            classification: tests::label("a"),
+            integrity: crate::Integrity::I3,
+            expires_at: now + Duration::seconds(1),
+        };
+        let mut cipher = DocumentCipher::new(NonZeroUsize::MIN);
+        let open = |cipher: &DocumentCipher, memory: &SealedMemory| {
+            cipher.open_memory(&snapshot, &work, &reference, PROJECT, &noop(), memory)
+        };
+        let first = cipher
+            .seal_memory(&work, &reference, PROJECT, &noop(), attribution())
+            .unwrap();
+        assert_eq!(&*open(&cipher, &first).unwrap(), b"fixture memory");
+
+        cipher.revoke_memory(&first).unwrap();
+        assert!(matches!(
+            open(&cipher, &first),
+            Err(DocumentCipherError::Key(KeyError::Unavailable))
+        ));
+
+        let second = cipher
+            .seal_memory(&work, &reference, PROJECT, &noop(), attribution())
+            .unwrap();
+        assert_eq!(&*open(&cipher, &second).unwrap(), b"fixture memory");
+        let failure = open(&cipher, &first).unwrap_err();
+        assert!(matches!(
+            &failure,
+            DocumentCipherError::Key(KeyError::Unavailable)
+        ));
+        let mut journal = tempfile::NamedTempFile::new().unwrap();
+        let mut console = Vec::new();
+        let errors = failure.write_operator_diagnostics(&mut journal, &mut console);
+        assert!(errors.journal.is_none() && errors.console.is_none());
+        assert_eq!(
+            std::fs::read(journal.path()).unwrap(),
+            b"WARN biba-document-cipher: document-cipher-key\n"
+        );
+        assert_eq!(console, b"document-cipher-key\n");
+    }
+
     /// Nominal links are accepted, malformed and circular attributions refuse,
     /// and omission keeps the legacy wire shape.
     #[test]
