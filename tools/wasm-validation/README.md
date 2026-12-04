@@ -63,6 +63,8 @@ du module parmi les intrants du contrôle. Le module core exporte une mémoire
 `memory` et `candidate_len(i32) -> i32`. La fonction rend la longueur du
 candidat en mémoire à l’adresse zéro. Le profil refuse imports, WASI, tables
 et fonction de démarrage. Le Store et le tampon hôte sont propres à l’invocation.
+Le test de mémoire enchaîne deux appels du même module. Le second retrouve
+les données initiales après l’écriture effectuée par le premier.
 Le contrôle compare l’empreinte du tampon et publie seulement le verdict.
 Une empreinte différente donne le refus métier (1). Un profil invalide, une
 longueur hors contrat ou un échec d’exécution donne une erreur (2). Le chemin
@@ -77,7 +79,8 @@ SHA-256 from a trusted source and declare the module file as a control input.
 A core module exports `memory` and `candidate_len(i32) -> i32`. The function
 returns the length of the candidate at address zero. Imports, WASI, tables,
 and start functions are excluded. Each invocation owns its Store and host
-buffer. The control checks the buffer digest and emits only the verdict.
+buffer. The memory test invokes the same module twice and checks that the
+second invocation sees the initial data after the first invocation writes. The control checks the buffer digest and emits only the verdict.
 Digest mismatch gives a policy refusal (1). Invalid profile, length or execution
 gives an error (2). The scalar ABI remains available. The control deadline spans
 the process. Fuel and the Wasm memory limit cover guest execution. Compilation

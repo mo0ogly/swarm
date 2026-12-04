@@ -285,6 +285,30 @@ mod tests {
         assert_eq!(second.candidate.as_deref(), Some(&[8][..]));
     }
 
+    /// A read-only second call must observe the initial guest data segment.
+    #[test]
+    fn second_invocation_starts_from_declared_initial_memory() {
+        let bytes = wat::parse_str(
+            r#"(module
+                (memory (export "memory") 1)
+                (data (i32.const 0) "\2a")
+                (func (export "candidate_len") (param i32) (result i32)
+                    local.get 0 if
+                        i32.const 0 i32.const 99 i32.store8
+                    end
+                    i32.const 1))"#,
+        )
+        .unwrap();
+        let first = invoke(&bytes, attempt("fresh-write"), 1, &policy()).unwrap();
+        assert_eq!(first.attribution, attempt("fresh-write"));
+        assert_eq!(first.candidate.as_deref(), Some(&[99][..]));
+
+        let second = invoke(&bytes, attempt("fresh-read"), 0, &policy()).unwrap();
+        assert_eq!(second.attribution, attempt("fresh-read"));
+        assert_eq!(second.candidate.as_deref(), Some(&[42][..]));
+        assert_eq!(first.candidate.as_deref(), Some(&[99][..]));
+    }
+
     #[test]
     fn guest_profile_declines_capabilities_and_unexpected_resources() {
         let bytes = wat::parse_str(MODULE).unwrap();
