@@ -195,10 +195,23 @@ pub(crate) fn rank_eligible<T>(
     limit: NonZeroUsize,
     mut score: impl FnMut(&T) -> i64,
 ) -> Vec<T> {
-    let mut ranked: Vec<_> = eligible
+    let scored = eligible
+        .into_iter()
+        .map(|payload| (score(&payload), payload));
+    rank_scored(scored, limit)
+}
+
+/// Select at most the nonzero limit from an already admitted scoring stream.
+/// Higher scores win, and ties keep stream order. The stream is exhausted
+/// before partitioning. Only the score and supplied payload enter the sort.
+pub(crate) fn rank_scored<T>(
+    scored: impl IntoIterator<Item = (i64, T)>,
+    limit: NonZeroUsize,
+) -> Vec<T> {
+    let mut ranked: Vec<_> = scored
         .into_iter()
         .enumerate()
-        .map(|(ordinal, payload)| (score(&payload), ordinal, payload))
+        .map(|(ordinal, (score, payload))| (score, ordinal, payload))
         .collect();
     let best_first = |left: &(i64, usize, T), right: &(i64, usize, T)| {
         right.0.cmp(&left.0).then(left.1.cmp(&right.1))
