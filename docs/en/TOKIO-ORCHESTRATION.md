@@ -110,6 +110,16 @@ The revalidation flow is in
 The revalidation witness uses the review-focused preparation option.
 The first failure in the preparation queue remains archived.
 
+## Rust boundary between stop and recording
+
+The engine integration test `preparation_stop_and_finish_preserve_the_first_terminal_outcome`
+exercises both orders on an inert fixture without a provider or network. A stop
+recorded before finalization interrupts the turn and drops the candidate. A
+finalization recorded before stop preserves the proposal and its completion time.
+Readback checks that no preparation document was adopted in either case. This
+covers the engine transaction. Tokio scheduling, transport drainage and HTTP
+response delivery remain outside the test's scope.
+
 ## Evidence references for dev 380
 
 The exercised native binary has SHA-256 `f0e92ce3749855bee14f2b6ea68037c0e5532ac58308e36988f76ad6b46678a1`. In the saturation fixture, the harness records provider launches using a marker corroborated by the PID, its start ticks, and a pidfd. Public CLI reads establish the visible dialogue, turns, budget, and adopted brief. At the HTTP 503 refusal, the harness observed zero launches and the public snapshots before and after the refusal matched. The SHA-256 values below identify the manifests retained in the local research register.

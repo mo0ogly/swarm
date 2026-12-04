@@ -123,6 +123,7 @@ jobs:
           export TMPDIR="$SWARM_RUNNER_TMPDIR"
           cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test preparation_calls use_proposal_refuses_divergent_answered_turn_status -- --exact --nocapture
           cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test preparation_calls worker_finish_persists_a_nonempty_failure_diagnostic -- --exact --nocapture
+          cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test preparation_calls preparation_stop_and_finish_preserve_the_first_terminal_outcome -- --exact --nocapture
           cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test preparation_dialogue_readers use_proposal_replay_and_list -- --nocapture
       - name: Check the owned preparation CLI helper handoff
         run: |
