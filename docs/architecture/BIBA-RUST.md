@@ -868,6 +868,10 @@ préserve les autres clés. L’appelant fournit la politique et les sources
 courantes. Le stockage de Work, le coffre persistant, les répliques et les
 copies de clair déjà retournées restent hors de ce périmètre.
 
+Le témoin T3.06 retire la clé d’un chiffré, puis rescelle la même version
+encore admissible dans le coffre local. Le nouveau chiffré s’ouvre avec sa
+propre clé. Le premier chiffré reste illisible.
+
 Pour ses diagnostics, l’appelant Rust utilise le code stable de
 `DocumentCipherError`. `document-cipher-memory-provenance` signale un refus
 de provenance avant l’accès à la clé. `document-cipher-key` signale un

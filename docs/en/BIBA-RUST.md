@@ -827,6 +827,10 @@ other ciphertexts. The caller owns current policy and source snapshots.
 This path leaves Work storage, persistent key custody, replicas and previously
 returned plaintext outside its scope.
 
+The T3.06 test withdraws a ciphertext’s key and seals the same still-eligible
+version again in the local vault. The new ciphertext opens with its own key.
+The original ciphertext remains unreadable.
+
 Rust callers can use the stable `DocumentCipherError` code for diagnostics.
 `document-cipher-memory-provenance` identifies a provenance refusal before
 key access. `document-cipher-key` identifies a vault failure. `Debug` prints
