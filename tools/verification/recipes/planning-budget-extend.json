@@ -13,7 +13,8 @@
     "docs/architecture/CURSOR-ENGINE-EVOLUTION-20261010.md",
     "docs/en/CURSOR-ENGINE-CONTRACT.md",
     "rust/crates/swarm-engine/src/work_engine.rs",
-    "rust/crates/swarm-engine/tests/planning_control.rs"
+    "rust/crates/swarm-engine/tests/planning_control.rs",
+    "rust/crates/swarm-engine/src/planning_decision.rs"
   ],
   "environment": {
     "CARGO_TARGET_DIR": "/run/media/fpizzi/SWARM2/biba-budget-extend-worktree/rust/target/budget-extend",
@@ -44,6 +45,29 @@
         "budget_extend_refuses_decrease_absence_and_empty_change ... ok",
         "budget_extend_refuses_foreign_scope_and_revokes_leases ... ok",
         "3 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "root-revision-unit",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--locked",
+        "--offline",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "root_revision_covers",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "root_revision_covers_direct_child_task_and_keeps_containment ... ok",
+        "1 passed; 0 failed"
       ],
       "required_stderr": []
     },

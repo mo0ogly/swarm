@@ -581,7 +581,18 @@ fn revise_future_dependencies(
     let index = tasks.iter().position(|task| task.id == op.id)
         .ok_or(E::Refused("planning-dependency-task-not-found"))?;
     let current = &tasks[index];
-    if current.scope_id != request.scope {
+    // The owning scope, or the root supervisor for a live-mission structural
+    // decision: a cross-scope prerequisite attached before the first claim of
+    // the owning scope refuses that scope's own claim (context contract), so
+    // only the root can revise it. New dependencies still belong to the task's
+    // own scope, never to the caller's.
+    let root_revision = request.scope == "root" && {
+        // Direct child of root only: the chain is [task scope, ..., root].
+        let chain = crate::planning_scope_ancestors(work, &current.scope_id);
+
+        chain.ok().is_some_and(|chain| chain.len() == 2 && chain[1].id == "root")
+    };
+    if current.scope_id != request.scope && !root_revision {
         return Err(E::Refused("planning-operation-task-outside-scope"));
     }
     if current.status != "todo" || current.attempts.as_ref().is_some_and(|attempts| !attempts.is_empty())
@@ -595,7 +606,7 @@ fn revise_future_dependencies(
         return Err(E::Refused("planning-dependency-list-unchanged"));
     }
     for dependency in dependencies.iter().filter(|dependency| !previous.contains(dependency)) {
-        if !tasks.iter().any(|task| &task.id == dependency && task.scope_id == request.scope) {
+        if !tasks.iter().any(|task| &task.id == dependency && task.scope_id == current.scope_id) {
             return Err(E::Refused("planning-task-dependency-outside-scope"));
         }
     }
@@ -1010,4 +1021,76 @@ mod tests {
         );
         assert!(!task.validation_policy.as_ref().unwrap().actor.is_empty());
     }
+    /// The root supervisor revises a direct child scope's future task when that
+    /// task carries a cross-scope prerequisite attached before the child's first
+    /// claim; the child itself cannot claim while the containment contract sees
+    /// that prerequisite. New dependencies stay inside the task's own scope.
+    #[test]
+    fn root_revision_covers_direct_child_task_and_keeps_containment() {
+        let settings = crate::EngineSettingsValues::installation_defaults().unwrap();
+        let policy = settings.planning_decision_policy().unwrap();
+        let mut work = closure_work();
+        // Hierarchy: root -> transport (direct child). The pilot task sits in
+        // transport and depends on a task owned by another child scope.
+        work.criteria.as_mut().unwrap().push("Verify the gRPC peer".into());
+        work.planning.as_mut().unwrap().scopes.as_mut().unwrap().push(crate::PlanningScope {
+            id: "transport".into(),
+            parent: "root".into(),
+            objective: "Transport".into(),
+            requirements: Some(vec!["req-2".into()]),
+            revision: 1,
+            state: "ready".into(),
+            ..Default::default()
+        });
+        work.criteria.as_mut().unwrap().push("Verify the prerequisite".into());
+        work.planning.as_mut().unwrap().scopes.as_mut().unwrap().push(crate::PlanningScope {
+            id: "other".into(),
+            parent: "root".into(),
+            objective: "Other".into(),
+            requirements: Some(vec!["req-3".into()]),
+            revision: 1,
+            state: "ready".into(),
+            ..Default::default()
+        });
+        work.tasks = Some(vec![
+            crate::Task {
+                id: "prerequisite".into(), scope_id: "other".into(), status: "blocked".into(),
+                requirements: Some(vec!["req-3".into()]),
+                ..Default::default()
+            },
+            crate::Task {
+                id: "pilot".into(), scope_id: "transport".into(), status: "todo".into(),
+                depends: Some(vec!["prerequisite".into()]),
+                requirements: Some(vec!["req-2".into()]),
+                criteria: Some(vec!["Verify the peer and current mandate".into()]),
+                validation_policy: Some(Box::new(crate::ValidationPolicy { mode: "human".into(), ..Default::default() })),
+                ..Default::default()
+            },
+        ]);
+        let at = "2026-10-22T12:00:00Z";
+        // Root revises the child task: the cross-scope prerequisite is dropped.
+        let mut operation = PlanningOperation { kind: "revise-dependencies".into(), id: "pilot".into(), depends: Some(vec![]), ..Default::default() };
+        let request = PlanningRequest { scope: "root".into(), event_id: "root-dependency-decision".into(), ..Default::default() };
+        revise_future_dependencies(&mut work, &operation, &request, at, &policy).unwrap();
+        let tasks = work.tasks.as_ref().unwrap();
+        assert_eq!(tasks[1].depends, Some(Vec::<String>::new()));
+        let event = work.planning.as_ref().unwrap().inbox.as_ref().unwrap().last().unwrap();
+        assert_eq!(event.kind, "task_dependencies_revised");
+        assert!(event.message.contains("prerequisite"));
+        // Containment: root cannot ADD a dependency owned by another child scope.
+        operation.depends = Some(vec!["prerequisite".into()]);
+        let before = crate::encode_model(&work).unwrap();
+        assert!(matches!(
+            revise_future_dependencies(&mut work, &operation, &request, at, &policy),
+            Err(E::Refused("planning-task-dependency-outside-scope"))
+        ));
+        assert_eq!(crate::encode_model(&work).unwrap(), before);
+        // A non-root caller may not revise another scope's task.
+        let child_request = PlanningRequest { scope: "validation-et-promotion".into(), event_id: "child-decision".into(), ..Default::default() };
+        assert!(matches!(
+            revise_future_dependencies(&mut work, &operation, &child_request, at, &policy),
+            Err(E::Refused("planning-operation-task-outside-scope"))
+        ));
+    }
+
 }

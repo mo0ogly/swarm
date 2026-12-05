@@ -149,7 +149,13 @@ the producer whose ordering prerequisite was removed.
 
 The Rust route carries this decision through the supervisor transaction. It
 preserves existing cross-scope dependencies and refuses new dependencies
-outside the owning scope. Criteria and validation policy stay intact. The
+outside the owning scope. The live mission exposed one covered case: a
+cross-scope prerequisite attached before the owning scope's first claim makes
+that claim impossible (the containment contract refuses the observed graph),
+while the decision that would remove the prerequisite needs that scope's own
+lease. The root supervisor can therefore revise the dependencies of a future
+task in a direct child scope; every new dependency stays confined to the
+task's own scope, never to the caller's. Criteria and validation policy stay intact. The
 event records the old and new lists. Preparation, worker and review reservations
 remain authoritative. BIBA tracks qualification before use on the live mission.
 

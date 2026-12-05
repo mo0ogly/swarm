@@ -261,7 +261,14 @@ ne vaut jamais acceptation du résultat dont la dépendance a été retirée.
 
 Le raccord Rust transmet cette décision dans la transaction du superviseur en
 conservant les dépendances existantes d’autres périmètres et en refusant tout
-nouvel ajout hors du périmètre propriétaire. La décision laisse inchangés les
+nouvel ajout hors du périmètre propriétaire. La mission réelle a révélé un cas
+couvert depuis la fusion : un prérequis inter-périmètres attaché avant le
+premier claim du périmètre propriétaire rend ce claim impossible (le contrat
+de contenance refuse le graphe observé), et la décision qui retirerait ce
+prérequis exige le bail de ce même périmètre. Le superviseur racine peut donc
+réviser les dépendances d’une tâche future d’un périmètre enfant direct ;
+toute nouvelle dépendance reste confinée au périmètre de la tâche, jamais à
+celui de l’appelant. La décision laisse inchangés les
 critères et la politique de validation, puis inscrit les listes précédente et
 nouvelle dans l’événement. Les réservations de préparation, de production et
 de revue restent opposables. La qualification de ce raccord est suivie dans le
