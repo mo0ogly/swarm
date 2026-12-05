@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "id": "planning-budget-extend",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    "rust/crates/swarm-engine/src/planning_control.rs",
+    "rust/crates/swarm-engine/src/planning_request.rs",
+    "rust/crates/swarm-engine/src/planning_state.rs",
+    "rust/crates/swarm-engine/src/planning_budget.rs",
+    "rust/crates/swarm-engine/src/models.rs",
+    "rust/crates/swarm-cli/src/lib.rs",
+    "docs/architecture/CURSOR-ENGINE-EVOLUTION-20261010.md",
+    "docs/en/CURSOR-ENGINE-CONTRACT.md"
+  ],
+  "environment": {
+    "CARGO_TARGET_DIR": "/run/media/fpizzi/SWARM2/biba-budget-extend-worktree/rust/target/budget-extend",
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+    "CARGO_INCREMENTAL": "0"
+  },
+  "steps": [
+    {
+      "id": "budget-extend-unit-controls",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--locked",
+        "--offline",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "budget_extend",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "budget_extend_raises_and_records_attribution ... ok",
+        "budget_extend_refuses_decrease_absence_and_empty_change ... ok",
+        "budget_extend_refuses_foreign_scope_and_revokes_leases ... ok",
+        "3 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "planning-controls-integration-regression",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--locked",
+        "--offline",
+        "-p",
+        "swarm-engine",
+        "--test",
+        "planning_control",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "planning_controls_revoke_every_lease_and_preserve_budget_and_input ... ok",
+        "6 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

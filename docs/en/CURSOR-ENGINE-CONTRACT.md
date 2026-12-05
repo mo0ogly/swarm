@@ -153,6 +153,18 @@ outside the owning scope. Criteria and validation policy stay intact. The
 event records the old and new lists. Preparation, worker and review reservations
 remain authoritative. BIBA tracks qualification before use on the live mission.
 
+The `planning.budget-extend` control completes this path: while an exhausted
+activation or decision budget had no supported extension route, any structural
+supervisor decision stayed blocked on a live mission. The root operator can now
+raise the global `max_activations` and `max_decisions` counters (zero keeps a
+dimension unchanged); any value at or below the recorded limit refuses, with no
+decrease, reset or refund. The control revokes every lease like a pause,
+attributes the old and new budgets in an `operator_budget_extension` event, and
+admits no activation or decision by itself: ordinary admission checks still
+apply. No hidden ceiling is added; planning consistency invariants (usage ≤
+limit) remain the only bound. A scope declaration other than `root` refuses
+before any mutation.
+
 ```mermaid
 flowchart TD
     P[Supervisor requests immutable exploration] --> E[Engine records whole originals]
