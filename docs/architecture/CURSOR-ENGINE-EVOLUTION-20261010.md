@@ -267,6 +267,20 @@ nouvelle dans l’événement. Les réservations de préparation, de production 
 de revue restent opposables. La qualification de ce raccord est suivie dans le
 DAT BIBA avant son emploi sur la mission réelle.
 
+Le contrôle `planning.budget-extend` complète ce parcours : quand le budget de
+décisions ou d’activations d’une mission vivante est épuisé, aucune opération
+supportée ne l’étendait, ce qui bloquait toute décision structurelle du
+superviseur. L’opérateur racine peut désormais relever les compteurs globaux
+`max_activations` et `max_decisions` (zéro laisse une dimension inchangée) ;
+toute valeur inférieure ou égale au plafond enregistré est refusée, sans baisse,
+réinitialisation ni remboursement. L’opération révoque tous les baux comme la
+pause, attribue l’ancien et le nouveau budget dans un événement
+`operator_budget_extension`, et n’admets par elle-même aucune activation ou
+décision : les contrôles d’admission habituels restent applicables. Aucun
+plafond caché n’est ajouté ; les invariants de cohérence du planning (usage ≤
+plafond) restent la seule borne. Le refus d’une déclaration de périmètre autre
+que `root` précède toute mutation.
+
 ```mermaid
 flowchart TD
     P[Superviseur reserve et demande une lecture] --> G[Moteur lit le commit accepte]

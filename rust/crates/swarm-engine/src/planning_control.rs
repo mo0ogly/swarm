@@ -66,6 +66,9 @@ pub enum PlanningControlAction {
     RejectInstructions,
     Pause,
     Resume,
+    /// Root-only operator increase of the global activation/decision budgets on a
+    /// live mission; never a decrease, reset, refund or new admission by itself.
+    BudgetExtend,
 }
 impl PlanningControlAction {
     /// Protocol classification for canonical mission-state fencing, not an
@@ -75,7 +78,7 @@ impl PlanningControlAction {
     pub(crate) fn requires_active_mission(self) -> bool {
         match self {
             Self::Claim | Self::Decide | Self::LeaseRenew | Self::Judge | Self::CycleRenew => true,
-            Self::Enable | Self::Attach | Self::Pause | Self::Resume | Self::RejectInstructions => false,
+            Self::Enable | Self::Attach | Self::Pause | Self::Resume | Self::RejectInstructions | Self::BudgetExtend => false,
         }
     }
     /// Select the exact supported recorded operation; unknown kinds remain unported.
@@ -91,6 +94,7 @@ impl PlanningControlAction {
             "planning.pause" => Some(Self::Pause),
             "planning.resume" => Some(Self::Resume),
             "planning.reject-instructions" => Some(Self::RejectInstructions),
+            "planning.budget-extend" => Some(Self::BudgetExtend),
             _ => None,
         }
     }
@@ -294,6 +298,30 @@ pub(crate) fn apply_planning_control_prepared(
     let scopes = planning.scopes.as_deref().unwrap_or_default();
     let reason = action == PlanningControlAction::Resume
         && !crate::text::trim_space(&request.reason).is_empty();
+    // Budget extension: zero keeps a dimension unchanged; a supplied value must be
+    // a strict raise above the persisted limit (never a decrease, reset or refund).
+    // Usage invariants stay owned by validate_planning_state; no ceiling is invented.
+    // Like pause/resume this control applies through the transaction adapter; the
+    // global budgets it edits belong to the root scope only, so any other scope
+    // declaration refuses before the lease-revoking mutation.
+    let extension = if action == PlanningControlAction::BudgetExtend {
+        if !request.scope.is_empty() && request.scope != "root" {
+            return Err(E::Refused("planning-budget-extend-scope-invalid"));
+        }
+        let activations_ok = request.max_activations == 0
+            || request.max_activations > planning.max_activations;
+        let decisions_ok =
+            request.max_decisions == 0 || request.max_decisions > planning.max_decisions;
+        if !activations_ok || !decisions_ok {
+            return Err(E::Refused("planning-budget-extend-not-an-increase"));
+        }
+        if request.max_activations == 0 && request.max_decisions == 0 {
+            return Err(E::Refused("planning-budget-extend-no-change"));
+        }
+        Some((request.max_activations, request.max_decisions))
+    } else {
+        None
+    };
     let selected = if reason {
         let cap = settings
             .values
@@ -350,6 +378,39 @@ pub(crate) fn apply_planning_control_prepared(
     planning.paused = action == PlanningControlAction::Pause;
     if action == PlanningControlAction::Resume {
         planning.failure.clear();
+    }
+    if let Some((new_activations, new_decisions)) = extension {
+        if new_activations > 0 {
+            planning.max_activations = new_activations;
+        }
+        if new_decisions > 0 {
+            planning.max_decisions = new_decisions;
+        }
+        let previous = work
+            .planning
+            .as_deref()
+            .ok_or(E::Refused("planning-not-enabled"))?;
+        planning
+            .inbox
+            .get_or_insert_with(Vec::new)
+            .push(crate::PlanningEvent {
+                id: request.event_id.clone(),
+                scope: "root".into(),
+                kind: "operator_budget_extension".into(),
+                message: format!(
+                    "Budgets précédents : activations {}/{} ({} utilisée(s)), décisions {}/{} ({} utilisée(s)). Budgets retenus : activations {}, décisions {}.",
+                    previous.max_activations,
+                    previous.activations,
+                    previous.activations,
+                    previous.max_decisions,
+                    previous.decisions,
+                    previous.decisions,
+                    planning.max_activations,
+                    planning.max_decisions,
+                ),
+                at: timestamp.clone(),
+                ..Default::default()
+            });
     }
     for (scope, generation) in planning.scopes.iter_mut().flatten().zip(generations) {
         scope.generation = generation;
@@ -681,4 +742,142 @@ fn apply_local_planning_enable(
     next.planning = Some(Box::new(planning));
     crate::validate_planning_state(&next).map_err(E::State)?;
     Ok(next)
+}
+
+#[cfg(test)]
+mod budget_extend_tests {
+    use super::*;
+
+    fn enabled_work() -> crate::Work {
+        let settings = crate::EngineSettingsDocument::initial(
+            crate::EngineSettingsValues::installation_defaults().unwrap(),
+            "fixture".into(),
+            "2026-10-22T12:00:00Z".into(),
+        )
+        .unwrap();
+        let w = crate::Work {
+            schema_version: 1,
+            id: "budget-extend-work".into(),
+            criteria: Some(vec!["Requirement".into()]),
+            ..Default::default()
+        };
+        crate::apply_planning_control(
+            &w,
+            PlanningControlAction::Enable,
+            &crate::PlanningRequest {
+                schema_version: 1,
+                event_id: "budget-enable".into(),
+                max_tasks: 60,
+                max_activations: 24,
+                max_decisions: 3,
+                ..Default::default()
+            },
+            "2026-10-22T12:00:00Z",
+            &settings,
+        )
+        .unwrap()
+    }
+
+    fn extend(action: PlanningControlAction, request: &crate::PlanningRequest, work: &crate::Work) -> Result<crate::Work, PlanningControlError> {
+        let settings = crate::EngineSettingsDocument::initial(
+            crate::EngineSettingsValues::installation_defaults().unwrap(),
+            "fixture".into(),
+            "2026-10-22T12:00:00Z".into(),
+        )
+        .unwrap();
+        crate::apply_planning_control(work, action, request, "2026-10-22T12:05:00Z", &settings)
+    }
+
+    #[test]
+    fn budget_extend_raises_and_records_attribution() {
+        let work = enabled_work();
+        let request = crate::PlanningRequest {
+            schema_version: 1,
+            event_id: "budget-extend-decision".into(),
+            max_decisions: 6,
+            ..Default::default()
+        };
+        let next = extend(PlanningControlAction::BudgetExtend, &request, &work).unwrap();
+        let planning = next.planning.as_deref().unwrap();
+        assert_eq!(planning.max_decisions, 6);
+        assert_eq!(planning.max_activations, work.planning.as_deref().unwrap().max_activations);
+        let event = planning
+            .inbox
+            .as_ref()
+            .unwrap()
+            .last()
+            .unwrap();
+        assert_eq!(event.kind, "operator_budget_extension");
+        assert_eq!(event.scope, "root");
+        assert!(event.message.contains("décisions 3/0"));
+        assert!(event.message.contains("6"));
+        // Historical state remains readable in the original Work.
+        assert_eq!(work.planning.as_deref().unwrap().max_decisions, 3);
+    }
+
+    #[test]
+    fn budget_extend_refuses_decrease_absence_and_empty_change() {
+        let work = enabled_work();
+        let decrease = crate::PlanningRequest {
+            schema_version: 1,
+            event_id: "budget-extend-decrease".into(),
+            max_decisions: 2,
+            ..Default::default()
+        };
+        assert!(matches!(
+            extend(PlanningControlAction::BudgetExtend, &decrease, &work),
+            Err(PlanningControlError::Refused("planning-budget-extend-not-an-increase"))
+        ));
+        let same = crate::PlanningRequest {
+            schema_version: 1,
+            event_id: "budget-extend-same".into(),
+            max_decisions: 3,
+            ..Default::default()
+        };
+        assert!(matches!(
+            extend(PlanningControlAction::BudgetExtend, &same, &work),
+            Err(PlanningControlError::Refused("planning-budget-extend-not-an-increase"))
+        ));
+        let empty = crate::PlanningRequest {
+            schema_version: 1,
+            event_id: "budget-extend-empty".into(),
+            ..Default::default()
+        };
+        assert!(matches!(
+            extend(PlanningControlAction::BudgetExtend, &empty, &work),
+            Err(PlanningControlError::Refused("planning-budget-extend-no-change"))
+        ));
+    }
+
+    #[test]
+    fn budget_extend_refuses_foreign_scope_and_revokes_leases() {
+        let work = enabled_work();
+        let request = crate::PlanningRequest {
+            schema_version: 1,
+            event_id: "budget-extend-decision".into(),
+            max_decisions: 6,
+            ..Default::default()
+        };
+        // The edited budgets belong to the root scope; a scope declaration refuses.
+        let child = crate::PlanningRequest {
+            scope: "child".into(),
+            ..request.clone()
+        };
+        assert!(matches!(
+            extend(PlanningControlAction::BudgetExtend, &child, &work),
+            Err(PlanningControlError::Refused("planning-budget-extend-scope-invalid"))
+        ));
+        // A lease present before the extension is revoked by the shared pause/resume path.
+        let mut leased = work.clone();
+        let planning = leased.planning.as_deref_mut().unwrap();
+        let scope = planning.scopes.as_mut().unwrap().get_mut(0).unwrap();
+        scope.holder = "lease-holder".into();
+        scope.lease_until = "2099-01-01T00:00:00Z".into();
+        let next = extend(PlanningControlAction::BudgetExtend, &request, &leased).unwrap();
+        let planning = next.planning.as_deref().unwrap();
+        assert_eq!(planning.max_decisions, 6);
+        let scope = planning.scopes.as_ref().unwrap().get(0).unwrap();
+        assert!(scope.holder.is_empty());
+        assert!(scope.lease_until.is_empty());
+    }
 }
