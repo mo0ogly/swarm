@@ -977,7 +977,8 @@ fn apply<E: WorkEnvironment>(
         | "planning.renew"
         | "planning.pause"
         | "planning.resume"
-        | "planning.reject-instructions" => {
+        | "planning.reject-instructions"
+        | "planning.budget-extend" => {
             let (request, action) = planning.ok_or(WorkEngineError::UnportedStatus)?;
             let settings = planning_settings.ok_or(WorkEngineError::PlanningControl(
                 crate::PlanningControlError::Refused("planning-policy-not-supplied"),

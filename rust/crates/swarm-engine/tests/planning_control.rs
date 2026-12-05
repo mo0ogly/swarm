@@ -418,3 +418,42 @@ fn root_planning_controls_commit_replay_and_refuse_atomically() {
     assert_eq!(store.events(&work.id).unwrap().len(), 2);
     store.close().unwrap();
 }
+
+/// The engine dispatch accepts the budget-extend kind: the root transaction
+/// raises only a supplied dimension, revokes leases, and records attribution.
+#[cfg(unix)]
+#[test]
+fn root_planning_budget_extend_raises_decisions_through_engine() {
+    use swarm_engine::{RootStore, SystemEnvironment};
+    let f = ControlRoot::new();
+    RootStore::initialize(&f.0, &mut SystemEnvironment)
+        .unwrap()
+        .close()
+        .unwrap();
+    let work = controlled_work();
+    f.seed(&work);
+    let mut store = RootStore::open(&f.0, true).unwrap();
+    let before = work.planning.as_ref().unwrap();
+    assert_eq!(before.max_decisions, 10);
+    let raw = encode_planning_request(&swarm_engine::PlanningRequest {
+        schema_version: 1,
+        event_id: "budget-extend-engine".into(),
+        expected_revision: work.revision,
+        max_decisions: 12,
+        ..Default::default()
+    })
+    .unwrap();
+    let extended = store
+        .execute_external(&work.id, "planning.budget-extend", &raw, &mut SystemEnvironment)
+        .unwrap();
+    assert_eq!(extended.result.work.revision, work.revision + 1);
+    let p = extended.result.work.planning.as_ref().unwrap();
+    assert_eq!(p.max_decisions, 12);
+    assert_eq!(p.max_activations, before.max_activations);
+    assert!(p.scopes.iter().flatten().all(|s| s.holder.is_empty()));
+    let event = p.inbox.as_ref().unwrap().last().unwrap();
+    assert_eq!(event.kind, "operator_budget_extension");
+    assert!(event.message.contains("10"));
+    assert!(event.message.contains("12"));
+    store.close().unwrap();
+}
