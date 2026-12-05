@@ -457,3 +457,59 @@ fn root_planning_budget_extend_raises_decisions_through_engine() {
     assert!(event.message.contains("12"));
     store.close().unwrap();
 }
+
+/// The engine dispatch reaches the model-reannounce control: a live mission
+/// without a saved provider refuses with the typed cause, input preserved.
+/// A positive re-announcement needs an observable saved provider and stays
+/// covered by the unit controls plus the real-mission application.
+#[test]
+fn root_planning_model_reannounce_dispatch_reaches_typed_refusal() {
+    use swarm_engine::{RootStore, SystemEnvironment};
+    let f = ControlRoot::new();
+    RootStore::initialize(&f.0, &mut SystemEnvironment)
+        .unwrap()
+        .close()
+        .unwrap();
+    let work = controlled_work();
+    f.seed(&work);
+    assert!(work.planning.as_ref().unwrap().provider.is_empty());
+    let mut store = RootStore::open(&f.0, true).unwrap();
+    let raw = encode_planning_request(&swarm_engine::PlanningRequest {
+        schema_version: 1,
+        event_id: "model-reannounce-engine".into(),
+        expected_revision: work.revision,
+        ..Default::default()
+    })
+    .unwrap();
+    let error = store
+        .execute_external(
+            &work.id,
+            "planning.model-reannounce",
+            &raw,
+            &mut SystemEnvironment,
+        )
+        .err()
+        .expect("model-reannounce must refuse without a saved provider");
+    assert!(format!("{error}").contains("planning-model-reannounce-provider-absent"));
+    // A scope declaration is part of the same request envelope; the provider
+    // refusal still precedes anything else.
+    let raw_unknown = encode_planning_request(&swarm_engine::PlanningRequest {
+        schema_version: 1,
+        event_id: "model-reannounce-foreign-scope".into(),
+        expected_revision: work.revision,
+        scope: "child".into(),
+        ..Default::default()
+    })
+    .unwrap();
+    let error_scope = store
+        .execute_external(
+            &work.id,
+            "planning.model-reannounce",
+            &raw_unknown,
+            &mut SystemEnvironment,
+        )
+        .err()
+        .expect("foreign-scope re-announce must also reach the typed refusal");
+    assert!(format!("{error_scope}").contains("planning-model-reannounce-provider-absent"));
+    store.close().unwrap();
+}

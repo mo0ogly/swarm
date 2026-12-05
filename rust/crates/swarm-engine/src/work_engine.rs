@@ -978,7 +978,8 @@ fn apply<E: WorkEnvironment>(
         | "planning.pause"
         | "planning.resume"
         | "planning.reject-instructions"
-        | "planning.budget-extend" => {
+        | "planning.budget-extend"
+        | "planning.model-reannounce" => {
             let (request, action) = planning.ok_or(WorkEngineError::UnportedStatus)?;
             let settings = planning_settings.ok_or(WorkEngineError::PlanningControl(
                 crate::PlanningControlError::Refused("planning-policy-not-supplied"),
@@ -1024,6 +1025,44 @@ fn apply<E: WorkEnvironment>(
                 }
                 #[cfg(not(target_os = "linux"))]
                 {
+                    return Err(WorkEngineError::UnportedStatus);
+                }
+            } else if action == crate::PlanningControlAction::ModelReannounce {
+                // Root supplies the mission root for the readonly provider
+                // re-observation; the operator has already revised the saved
+                // policy through the Admin route, this control only aligns the
+                // announcement. No model call is started here.
+                #[cfg(target_os = "linux")]
+                {
+                    // Replay returned above; a live claim prepared against the
+                    // old announcement is fenced by the generation bump inside
+                    // the re-announcement itself — but a physically active run
+                    // keeps its own ownership, so refuse while one exists.
+                    crate::planning_run_store::require_claim_available(
+                        tx,
+                        &candidate.id,
+                        "root",
+                    )
+                    .map_err(|e| {
+                        WorkEngineError::PlanningActivation(Box::new(
+                            crate::AgentLaunchError::caused(
+                                "planning-model-reannounce-owner-active",
+                                e,
+                            ),
+                        ))
+                    })?;
+                    candidate = crate::planning_activation::model_reannounce(
+                        root,
+                        &candidate,
+                        request,
+                        &at,
+                        settings,
+                    )
+                    .map_err(|e| WorkEngineError::PlanningActivation(Box::new(e)))?;
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    let _ = (&root, &at, settings);
                     return Err(WorkEngineError::UnportedStatus);
                 }
             } else if action == crate::PlanningControlAction::LeaseRenew {

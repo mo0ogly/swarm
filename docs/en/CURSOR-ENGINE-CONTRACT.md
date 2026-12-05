@@ -171,6 +171,24 @@ apply. No hidden ceiling is added; planning consistency invariants (usage ≤
 limit) remain the only bound. A scope declaration other than `root` refuses
 before any mutation.
 
+The `planning.model-reannounce` control covers a saved model policy that no
+longer names a model announced by the local catalogue (for example a model
+retired by the provider between attach and a claim). The saved policy remains
+the single source: the operator revises it first through the existing Admin
+route (`providers policies preview|apply`, `POST /api/v1/provider-policies`),
+which validates each level against the current catalogue. The control then
+re-observes the saved configuration (read-only, the same reservation as
+claims), brings `PlanningState.provider_digest` and `model_route` to that
+observation, revokes every lease like a pause, and records a
+`provider_model_reannounce` event with the previous and announced models. It
+refuses in pure calls (the engine supplies the root), for a mission without a
+saved provider, and when the request names a different provider than the saved
+one. No provider call, agent launch or catalogue admission starts by itself;
+typed re-observation refusals surface unchanged (for example
+`agent-model-choice-not-announced` while the saved policy still names a hidden
+model). A later claim re-observes the same configuration and no longer sees
+`planning-claim-model-changed` divergence while the policy stays identical.
+
 ```mermaid
 flowchart TD
     P[Supervisor requests immutable exploration] --> E[Engine records whole originals]

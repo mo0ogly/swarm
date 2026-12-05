@@ -42,6 +42,8 @@ fn kind(action: Option<&str>) -> Result<&'static str, E> {
         Some("pause") => Ok("planning.pause"),
         Some("resume") => Ok("planning.resume"),
         Some("reject-instructions") => Ok("planning.reject-instructions"),
+        Some("budget-extend") => Ok("planning.budget-extend"),
+        Some("model-reannounce") => Ok("planning.model-reannounce"),
         _ => Err(E::Refused("web-operation-unported")),
     }
 }
@@ -50,7 +52,7 @@ fn kind(action: Option<&str>) -> Result<&'static str, E> {
 /// particular Work or platform. Root still validates policy, ownership, schema
 /// and current state; no model launch or managed preview is promised.
 /// Allocation is proportional to this fixed protocol vocabulary, with no IO.
-pub(super) fn capabilities() -> [&'static str; 11] {
+pub(super) fn capabilities() -> [&'static str; 13] {
     [
         "show",
         "enable",
@@ -63,6 +65,8 @@ pub(super) fn capabilities() -> [&'static str; 11] {
         "pause",
         "resume",
         "reject-instructions",
+        "budget-extend",
+        "model-reannounce",
     ]
 }
 
