@@ -288,6 +288,26 @@ plafond caché n’est ajouté ; les invariants de cohérence du planning (usage
 plafond) restent la seule borne. Le refus d’une déclaration de périmètre autre
 que `root` précède toute mutation.
 
+Le contrôle `planning.model-reannounce` traite le cas d’une politique modèle
+sauvegardée qui ne désigne plus un modèle annoncé par le catalogue local
+(par exemple un modèle retiré chez le fournisseur entre l’attachement et un
+claim). La politique sauvegardée reste la seule source : l’opérateur la révise
+d’abord par le parcours Admin existant (`providers policies preview|apply`,
+`POST /api/v1/provider-policies`), qui valide chaque niveau contre le
+catalogue courant. Le contrôle re-observe ensuite la configuration
+sauvegardée (lecture seule, même réservation que les claims), met
+`PlanningState.provider_digest` et `model_route` au niveau de l’observation,
+révoque tous les baux comme la pause et inscrit un événement
+`provider_model_reannounce` avec les modèles précédent et annoncé. Il refuse
+en pure (le moteur fournit la racine), en cas de mission sans fournisseur
+sauvegardé et si la requête nomme un fournisseur différent de celui
+sauvegardé. Aucun appel fournisseur, lancement d’agent ou admission de
+catalogue ne démarre par lui-même ; les refus de re-observation typés
+(`agent-model-choice-not-announced` quand la politique sauvegardée désigne
+encore un modèle masqué, par exemple) remontent tels quels. Un claim
+postérieur re-observe la même configuration et ne voit plus de divergence
+`planning-claim-model-changed` tant que la politique reste identique.
+
 ```mermaid
 flowchart TD
     P[Superviseur reserve et demande une lecture] --> G[Moteur lit le commit accepte]

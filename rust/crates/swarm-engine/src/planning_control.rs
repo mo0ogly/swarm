@@ -69,6 +69,12 @@ pub enum PlanningControlAction {
     /// Root-only operator increase of the global activation/decision budgets on a
     /// live mission; never a decrease, reset, refund or new admission by itself.
     BudgetExtend,
+    /// Root-only re-observation of the saved provider policy on a live mission:
+    /// the operator revises the saved model policy through the supported Admin
+    /// route first; this control re-resolves provider digest and model route and
+    /// updates the mission announcement to match the saved policy. Never starts
+    /// a provider call, agent launch or catalogue admission by itself.
+    ModelReannounce,
 }
 impl PlanningControlAction {
     /// Protocol classification for canonical mission-state fencing, not an
@@ -78,7 +84,7 @@ impl PlanningControlAction {
     pub(crate) fn requires_active_mission(self) -> bool {
         match self {
             Self::Claim | Self::Decide | Self::LeaseRenew | Self::Judge | Self::CycleRenew => true,
-            Self::Enable | Self::Attach | Self::Pause | Self::Resume | Self::RejectInstructions | Self::BudgetExtend => false,
+            Self::Enable | Self::Attach | Self::Pause | Self::Resume | Self::RejectInstructions | Self::BudgetExtend | Self::ModelReannounce => false,
         }
     }
     /// Select the exact supported recorded operation; unknown kinds remain unported.
@@ -95,6 +101,7 @@ impl PlanningControlAction {
             "planning.resume" => Some(Self::Resume),
             "planning.reject-instructions" => Some(Self::RejectInstructions),
             "planning.budget-extend" => Some(Self::BudgetExtend),
+            "planning.model-reannounce" => Some(Self::ModelReannounce),
             _ => None,
         }
     }
@@ -278,6 +285,12 @@ pub(crate) fn apply_planning_control_prepared(
     if action == PlanningControlAction::Attach {
         return attach_planning(work, request, at, settings, provider);
     }
+    if action == PlanningControlAction::ModelReannounce {
+        // Provider re-observation reads the saved configuration and the local
+        // catalogue under the mission root: only the trusted engine adapter has
+        // that root, so the pure builder refuses without changing input.
+        return Err(E::Refused("planning-model-reannounce-requires-root"));
+    }
     let root_reason = match action {
         PlanningControlAction::Claim => Some("planning-claim-requires-root"),
         PlanningControlAction::Decide => Some("planning-decision-requires-root"),
@@ -285,8 +298,7 @@ pub(crate) fn apply_planning_control_prepared(
         PlanningControlAction::LeaseRenew => Some("planning-lease-renew-requires-root"),
         PlanningControlAction::Judge | PlanningControlAction::CycleRenew => Some("planning-judge-operator-requires-root"),
         _ => None,
-    };
-    if let Some(reason) = root_reason {
+    };    if let Some(reason) = root_reason {
         return Err(E::Refused(reason));
     }
     settings.validate().map_err(E::Settings)?;
