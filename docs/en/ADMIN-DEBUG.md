@@ -74,6 +74,17 @@ rollback and the write loses the refusal trace without altering the mutation
 state. A journal write failure never cancels the mutation: the flow's primary
 error is returned unchanged.
 
+**Foreign-key limit**: the shared root schema carries
+`agent_logs.agent_id → agents(id)` and the engine opens its connection with
+`PRAGMA foreign_keys=ON`. A row without an existing agent is therefore
+impossible — including with an empty id, which the identity contract rejects
+outright. A refusal whose claimed agent does not exist (or that carries no
+reliable id) writes **no** row: the write fails and stays silenced
+engine-side, the flow's primary error returned unchanged. That case's trace
+lives at the call site: the stable code (notably `task-report-agent-invalid`)
+appears in the CLI/API response and, for an authenticated relayed call, an
+`outcome` row of the daemon's attribution ledger correlates the request.
+
 ## Application logs for the relay
 
 Open the dedicated console in **Administration → Accounts and access →

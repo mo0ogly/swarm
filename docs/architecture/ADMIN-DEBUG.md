@@ -81,6 +81,18 @@ retour arrière et l’écriture perd la trace du refus sans altérer l’état 
 mutation. Un échec d’écriture du journal n’annule jamais la mutation :
 l’erreur primaire du parcours est retournée inchangée.
 
+**Limite de la clé étrangère** : le schéma racine partagé porte
+`agent_logs.agent_id → agents(id)` et le moteur ouvre sa connexion avec
+`PRAGMA foreign_keys=ON`. Une ligne sans agent existant est donc impossible —
+y compris avec un identifiant vide, que le contrat d’identité refuse
+d’office. Un refus dont l’agent réclamé n’existe pas (ou qui ne porte pas
+d’identifiant fiable) n’écrit **pas** de ligne : l’écriture échoue et reste
+tuée côté moteur, l’erreur primaire du parcours étant retournée inchangée. La
+trace de ce cas vit au point d’appel : le code stable (`task-report-agent-invalid`
+notamment) figure dans la réponse CLI/API et, pour un appel relayé
+authentifié, une ligne `outcome` du registre d’attribution du démon corrèle la
+requête.
+
 ## Journal d’accès
 
 **Connexions**, les exports et le **Tableau de bord** partagent les filtres
