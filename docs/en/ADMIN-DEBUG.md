@@ -50,6 +50,30 @@ If Monaco cannot load, the log remains readable as text. A read refusal remains
 visible, with its code when available. Close and reopen a project branch to
 retry a failed read. See the [French version](../architecture/ADMIN-DEBUG.md).
 
+### `task.submit.*` submission events
+
+The engine writes four event kinds to the retained agent log (`main.agent_logs`,
+read through Monitoring → Logs and `/api/v1/agent-logs`) at the effect point of
+a task report submission. Producer: the engine, never the agent. Consumer: the
+protected history read, restricted to the owning (work, agent) pair.
+
+| Kind | Meaning | Write channel |
+| --- | --- | --- |
+| `task.submit.applied` | Submission recorded: the mutation and its handoff are durable | Inside the engine transaction, visible after commit only |
+| `task.submit.resumed` | Resume reconciled: an identical intent was already durable, zero mutation | Inside the transaction, like `applied`; at most one row per decision |
+| `task.submit.refused` | Deterministic effect-point refusal (mandate, terms, reconciliation); zero effect produced | After the owner's rollback, in autocommit |
+| `task.submit.failed` | Non-decisional failure (storage, commit); state must be re-read | After the rollback, like `refused` |
+
+Messages carry identifiers (`work=… task=… attempt=…`), the stable cause code
+(`code=…`) and, for `applied`/`resumed` only, the report digest
+(`report_sha256=…`). They exclude paths, secrets, prompts and raw error text.
+The agent id on a `refused`/`failed` row is the one claimed by the request: its
+presence establishes neither the agent's existence nor a permission. The `seq`
+order is insertion order; concurrent refusals may interleave. A crash between
+rollback and the write loses the refusal trace without altering the mutation
+state. A journal write failure never cancels the mutation: the flow's primary
+error is returned unchanged.
+
 ## Application logs for the relay
 
 Open the dedicated console in **Administration → Accounts and access →

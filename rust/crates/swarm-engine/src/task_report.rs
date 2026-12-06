@@ -107,6 +107,239 @@ pub(crate) fn completed_producer(
     }
     Ok(agent)
 }
+/// Issue d'un `task.submit` au point de durabilité. `Applied` : cet appel a
+/// rendu l'intention durable (mutation fraîche + handoff + ligne de journal
+/// `task.submit.applied` dans la transaction). `Reconciled` : une intention
+/// identique est déjà durable (reprise après perte de réponse) ; aucune
+/// mutation planning, ligne `task.submit.resumed` dans la transaction. Les
+/// deux variantes sont des `Ok` ordinaires (`replayed=false`) et passent par
+/// le commit de l'appelant ; le bras `replayed` de `execute_external`
+/// rollbacke — ne pas y router `Reconciled`.
+/// EN: Outcome of a `task.submit` at the durability point. `Applied`: this
+/// call made the intent durable (fresh mutation + handoff + a
+/// `task.submit.applied` journal row in the transaction). `Reconciled`: an
+/// identical intent is already durable (lost-response resume); no planning
+/// mutation, a `task.submit.resumed` row in the transaction. Both variants are
+/// plain `Ok`s (`replayed=false`) and go through the caller's commit;
+/// `execute_external`'s `replayed` arm rolls back — never route `Reconciled`
+/// there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TaskReportOutcome {
+    Applied,
+    Reconciled,
+}
+
+/// Porte managée extraite telle quelle de l'inline historique (comportement et
+/// codes inchangés) pour être réutilisée par le chemin de reprise : revalide le
+/// worker (`WorkerCheck::Observe`), le résultat retenu et la cohérence des
+/// termes réclamés avec le dépôt managé.
+/// EN: Managed gate extracted verbatim from the historical inline (behavior
+/// and codes unchanged) so the resume path can reuse it: revalidates the
+/// worker (`WorkerCheck::Observe`), the retained result and the coherence of
+/// the claimed terms with the managed repository.
+fn managed_report_gate(
+    root: &std::path::Path,
+    db: &rusqlite::Connection,
+    w: &Work,
+    agent: &crate::Agent,
+    settings: &crate::EngineSettingsDocument,
+    r: &TaskReportRequest,
+) -> Result<(), E> {
+    crate::managed_repository::verify_worker(
+        root,
+        db,
+        w,
+        agent,
+        settings,
+        crate::managed_repository::WorkerCheck::Observe,
+    )?;
+    let retained = crate::managed_repository::verify_result(root, w, agent, settings)?;
+    if retained.report_path != r.report_path || retained.report_sha256 != r.report_sha256 {
+        return Err(E::Refused("task-report-managed-result-mismatch"));
+    }
+    Ok(())
+}
+
+/// Porte mandat pour les works SANS dépôt managé (comblement du trou : la
+/// porte managée ne couvrait que `planning.repository.is_some()`). Lecture
+/// seule, aucun stockage géré requis :
+/// - `operateur` sans mission : l'autorité opérateur est établie à la création
+///   de l'agent, `task_report` ne peut pas la re-dériver ; rien à revalider,
+///   accepté. Cohérence des octets de launch request enregistrés s'ils
+///   existent (origine `""`/`operateur`, `conductor_id` vide) ; la colonne
+///   `main.agents.request` étant nullable, l'absence est tolérée.
+/// - `operateur` avec mission native, ou `conducteur` : revalidation du
+///   binding mission via `mission_agent::inspect(Check::Original)`, comme
+///   `verify_worker` côté managé ; `Ok(None)` défensif => refus.
+/// - toute autre origine => refus.
+/// EN: Mandate gate for works WITHOUT a managed repository (gap fill: the
+/// managed gate only covered `planning.repository.is_some()`). Read-only, no
+/// managed storage required:
+/// - `operateur` without mission: operator authority is established at agent
+///   creation, `task_report` cannot re-derive it; nothing to revalidate,
+///   accepted. Coherence of the recorded launch request bytes when present
+///   (origin `""`/`operateur`, empty `conductor_id`); the
+///   `main.agents.request` column is nullable, so absence is tolerated.
+/// - `operateur` with a native mission, or `conducteur`: mission binding
+///   revalidation via `mission_agent::inspect(Check::Original)`, as
+///   `verify_worker` does on the managed side; defensive `Ok(None)` =>
+///   refusal.
+/// - any other origin => refusal.
+fn verify_unmanaged_worker(
+    db: &rusqlite::Connection,
+    agent: &crate::Agent,
+    settings: &crate::EngineSettingsDocument,
+) -> Result<(), E> {
+    match agent.origin.as_str() {
+        // L'origine vide est traitée comme opérateur : le lancement natif
+        // écrit toujours `operateur`/`conducteur` (agent_launch), et le
+        // code existant (`agent_launch.rs`, `managed_repository_worker`)
+        // assimile déjà `""` à `operateur` pour les requêtes. Les storage
+        // doubles legacy sans `origin` restent donc admis.
+        // EN: empty origin is treated as operator: native launch always
+        // writes `operateur`/`conducteur` (agent_launch), and existing code
+        // (`agent_launch.rs`, `managed_repository_worker`) already equates
+        // `""` with `operateur` for requests. Legacy storage doubles without
+        // `origin` therefore stay admitted.
+        "" | "operateur" if agent.native_mission.is_none() => {
+            match query_launch_request(db, &agent.id) {
+                Ok(None) => Ok(()),
+                Ok(Some(bytes)) => {
+                    let request = crate::decode_launch(&bytes)
+                        .map_err(|e| E::caused("task-report-mandate-request-mismatch", e))?;
+                    if !(request.origin.as_str().is_empty() || request.origin == "operateur")
+                        || !request.conductor_id.is_empty()
+                    {
+                        return Err(E::Refused("task-report-mandate-request-mismatch"));
+                    }
+                    Ok(())
+                }
+                Err(e) => Err(E::caused("task-report-mandate-request-invalid", e)),
+            }
+        }
+        "operateur" | "" | "conducteur" => {
+            // inspect ne retourne Ok(None) que pour un opérateur sans mission —
+            // déjà traité ci-dessus ; Ok(None) ici est défensif.
+            // EN: inspect returns Ok(None) only for an operator without a
+            // mission — handled above; Ok(None) here is defensive.
+            match crate::root_store::mission_agent::inspect(
+                db,
+                agent,
+                settings,
+                crate::root_store::mission_agent::Check::Original,
+            ) {
+                Ok(Some(_binding)) => Ok(()),
+                Ok(None) => Err(E::Refused("task-report-mandate-binding-required")),
+                Err(e) => Err(E::caused("task-report-mandate-binding-invalid", e)),
+            }
+        }
+        _ => Err(E::Refused("task-report-mandate-origin-unknown")),
+    }
+}
+
+/// Octets de launch request de l'agent ; `Ok(None)` quand la colonne est NULL
+/// (tolérance opérateur non managé). La ligne existe forcément
+/// (`completed_producer` a déjà lu l'agent).
+/// EN: Agent's launch request bytes; `Ok(None)` when the column is NULL
+/// (unmanaged operator tolerance). The row necessarily exists
+/// (`completed_producer` already read the agent).
+fn query_launch_request(
+    db: &rusqlite::Connection,
+    agent_id: &str,
+) -> Result<Option<Vec<u8>>, rusqlite::Error> {
+    db.query_row(
+        "SELECT request FROM main.agents WHERE id=?1",
+        [agent_id],
+        |row| row.get::<_, Option<Vec<u8>>>(0),
+    )
+}
+
+/// Rapprochement de reprise hors managé. La liaison durable est lue dans
+/// l'ordre du contrat : (1) `task.revalidation.{report, report_hash}` —
+/// écrite par le premier apply dans la même transaction que la transition,
+/// présente pour tout work dont la tâche porte une revalidation ; (2) le
+/// dernier événement planning `handoff` du (task, attempt) dans
+/// `planning.inbox` — appendu par `agent_scope_signals::handoff` dans la même
+/// transaction. Ni l'un ni l'autre => `task-report-resume-unverifiable`
+/// (issue incertaine conservée, jamais devinée) ; artefact différent =>
+/// `task-report-reconcile-artifact-mismatch`. AUCUNE écriture planning ici :
+/// seule la ligne `task.submit.resumed` est journalisée (dans la transaction ;
+/// commitée car `Reconciled` est un `Ok` ordinaire).
+/// EN: Unmanaged resumption reconciliation. The durable binding is read in
+/// contract order: (1) `task.revalidation.{report, report_hash}` — written by
+/// the first apply in the same transaction as the transition, present for any
+/// work whose task carries a revalidation; (2) the last `handoff` planning
+/// event for (task, attempt) from `planning.inbox` — appended by
+/// `agent_scope_signals::handoff` in the same transaction. Neither =>
+/// `task-report-resume-unverifiable` (uncertain outcome retained, never
+/// guessed); differing artifact => `task-report-reconcile-artifact-mismatch`.
+/// NO planning write here: only the `task.submit.resumed` row is recorded (in
+/// the transaction; committed because `Reconciled` is a plain `Ok`).
+fn reconcile_submitted_unmanaged(
+    tx: &rusqlite::Transaction<'_>,
+    w: &Work,
+    task: &crate::Task,
+    agent: &crate::Agent,
+    r: &TaskReportRequest,
+    at: &str,
+) -> Result<TaskReportOutcome, E> {
+    let attempt = task
+        .attempts
+        .as_ref()
+        .and_then(|a| a.last())
+        .ok_or(E::Refused("task-report-completed-attempt-required"))?;
+    let bound = task
+        .revalidation
+        .as_ref()
+        .filter(|v| !v.report.is_empty() && !v.report_hash.is_empty())
+        .map(|v| (v.report.clone(), v.report_hash.clone()))
+        .or_else(|| {
+            w.planning
+                .as_deref()
+                .and_then(|p| p.inbox.as_deref())
+                .and_then(|inbox| {
+                    inbox
+                        .iter()
+                        .rev()
+                        .find(|e| e.kind == "handoff" && e.task == task.id && e.attempt == attempt.id)
+                        .and_then(|e| e.handoff.as_deref())
+                        .map(|h| (h.path.clone(), h.sha256.clone()))
+                })
+        })
+        .ok_or(E::Refused("task-report-resume-unverifiable"))?;
+    if bound.0 != r.report_path || bound.1 != r.report_sha256 {
+        return Err(E::Refused("task-report-reconcile-artifact-mismatch"));
+    }
+    // Une décision = au plus une ligne : une re-émission identique de reprise
+    // (l'événement de reprise n'étant pas enregistré — aucune mutation — son
+    // event_id ne rejoue pas par le chemin recorded) réconcile sans écrire de
+    // seconde ligne resumed.
+    // EN: one decision = at most one row: an identical resume re-emission (the
+    // resume event is not recorded — no mutation — so its event_id does not
+    // replay through the recorded path) reconciles without writing a second
+    // resumed row.
+    let already_resumed: i64 = tx
+        .query_row(
+            "SELECT count(*) FROM main.agent_logs WHERE agent_id=?1 AND kind='task.submit.resumed' AND message LIKE '%' || ?2 || '%'",
+            rusqlite::params![agent.id, &bound.1],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+    if already_resumed == 0 {
+        crate::task_report_journal::record_in_tx(
+            tx,
+            crate::task_report_journal::SubmitJournalKind::Resumed,
+            &agent.id,
+            at,
+            &w.id,
+            &task.id,
+            Some(&attempt.id),
+            Some(&bound.1),
+        );
+    }
+    Ok(TaskReportOutcome::Reconciled)
+}
+
 /// Stage a manual or scoped operator handoff on a private Work candidate after replay/revision and
 /// active-agent guards. Require one current completed native worker attempt and
 /// consistent persisted ownership/snapshot; no synthetic attempt or budget edit.
@@ -116,14 +349,35 @@ pub(crate) fn completed_producer(
 /// changed report and malformed/stale records refuse; original causes survive.
 /// This observes report bytes, never authenticates its author/model or accepts
 /// quality. Caller owns transaction, event, rollback and later operator/gate choice.
+/// FR: reprise — une re-soumission identique d'une tâche déjà `submitted`
+/// rapproche l'état durable (`Reconciled`, zéro mutation planning) ou refuse ;
+/// une divergence en reprise managée garde le code `task-report-mandate-…` non
+/// : `task-report-managed-result-mismatch` (porte d'abord). Le mandat courant
+/// est vérifié au point d'effet, avant toute mutation : la porte managée
+/// historique couvre les works à dépôt managé, `verify_unmanaged_worker`
+/// comble le trou des autres (opérateur sans mission accepté ; conducteur ou
+/// mission revalidés par le binding). Le journal (`task_report_journal`)
+/// n'annule jamais la mutation ; refused/failed sont écrits après rollback par
+/// le propriétaire de la transaction, pas ici.
+/// EN: resume — re-submitting an identical request for an already-`submitted`
+/// task reconciles the durable state (`Reconciled`, zero planning mutation) or
+/// refuses; a managed-resume divergence keeps the existing
+/// `task-report-managed-result-mismatch` code (gate first). The current
+/// mandate is checked at the point of effect, before any mutation: the
+/// historical managed gate covers works with a managed repository, and
+/// `verify_unmanaged_worker` fills the gap for the others (operator without
+/// mission accepted; conductor or mission revalidated through the binding).
+/// The journal (`task_report_journal`) never cancels the mutation;
+/// refused/failed are written after rollback by the transaction owner, not
+/// here.
 pub(crate) fn apply<Ev: crate::WorkEnvironment>(
-    db: &rusqlite::Connection,
+    tx: &rusqlite::Transaction<'_>,
     root: &std::path::Path,
     w: &mut Work,
     r: &TaskReportRequest,
     settings: &crate::EngineSettingsDocument,
     environment: &mut Ev,
-) -> Result<(), E> {
+) -> Result<TaskReportOutcome, E> {
     if w.planning.is_some() {
         crate::validate_planning_state(w).map_err(|e| E::caused("task-report-scope-invalid", e))?;
     }
@@ -144,9 +398,15 @@ pub(crate) fn apply<Ev: crate::WorkEnvironment>(
         .tasks
         .as_ref()
         .ok_or(E::Refused("task-report-task-missing"))?[i];
-    if !matches!(task.status.as_str(), "blocked" | "todo") {
+    if !matches!(task.status.as_str(), "blocked" | "todo" | "submitted") {
         return Err(E::Refused("task-report-status-refused"));
     }
+    let managed = w.planning.as_deref().is_some_and(|p| p.repository.is_some());
+    // La reprise est classée avant toute IO de rapport : le rapprochement lit
+    // l'état durable seulement et ne relit jamais l'artefact.
+    // EN: resume is classified before any report IO: reconciliation reads
+    // durable state only and never re-reads the artifact.
+    let resume = task.status == "submitted";
     if task.independent_review.is_some()
         || task.corrective_recovery.is_some()
         || task.recovered_result.is_some()
@@ -155,13 +415,58 @@ pub(crate) fn apply<Ev: crate::WorkEnvironment>(
     {
         return Err(E::Refused("task-report-review-recovery-unported"));
     }
-    let agent = completed_producer(db, &w.id, task, &r.agent_id)?;
-    if w.planning.as_deref().is_some_and(|p|p.repository.is_some()) {
-        crate::managed_repository::verify_worker(root, db, w, &agent, settings, crate::managed_repository::WorkerCheck::Observe)?;
-        let retained = crate::managed_repository::verify_result(root, w, &agent, settings)?;
-        if retained.report_path != r.report_path || retained.report_sha256 != r.report_sha256 {
-            return Err(E::Refused("task-report-managed-result-mismatch"));
+    let agent = completed_producer(tx, &w.id, task, &r.agent_id)?;
+    if resume {
+        // Reprise managée : porte complète repassée (le rapprochement par
+        // simple comparaison d'artefact accepterait un stockage managé dérivé),
+        // puis Reconciled sans ré-append de handoff. En reprise managée
+        // divergente, le code existant `task-report-managed-result-mismatch`
+        // prime.
+        // EN: managed resume: full gate re-run (artifact-only reconciliation
+        // would accept a derived managed store), then Reconciled without a
+        // second handoff append. A managed-resume divergence keeps the
+        // existing `task-report-managed-result-mismatch` code.
+        if managed {
+            managed_report_gate(root, tx, w, &agent, settings, r)?;
+            let at = environment
+                .timestamp()
+                .map_err(|e| E::caused("task-report-clock", e))?;
+            let attempt = task
+                .attempts
+                .as_ref()
+                .and_then(|a| a.last())
+                .ok_or(E::Refused("task-report-completed-attempt-required"))?;
+            // Une décision = au plus une ligne (voir le chemin non managé).
+            // EN: one decision = at most one row (see the unmanaged path).
+            let already_resumed: i64 = tx
+                .query_row(
+                    "SELECT count(*) FROM main.agent_logs WHERE agent_id=?1 AND kind='task.submit.resumed' AND message LIKE '%' || ?2 || '%'",
+                    rusqlite::params![agent.id, &r.report_sha256],
+                    |row| row.get(0),
+                )
+                .unwrap_or(0);
+            if already_resumed == 0 {
+                crate::task_report_journal::record_in_tx(
+                    tx,
+                    crate::task_report_journal::SubmitJournalKind::Resumed,
+                    &agent.id,
+                    &at,
+                    &w.id,
+                    &task.id,
+                    Some(&attempt.id),
+                    Some(&r.report_sha256),
+                );
+            }
+            return Ok(TaskReportOutcome::Reconciled);
         }
+        return reconcile_submitted_unmanaged(tx, w, task, &agent, r, &environment
+            .timestamp()
+            .map_err(|e| E::caused("task-report-clock", e))?);
+    }
+    if managed {
+        managed_report_gate(root, tx, w, &agent, settings, r)?;
+    } else {
+        verify_unmanaged_worker(tx, &agent, settings)?;
     }
     let limits = settings
         .values
@@ -184,6 +489,7 @@ pub(crate) fn apply<Ev: crate::WorkEnvironment>(
     {
         return Err(E::Refused("task-report-revalidation-old-content"));
     }
+    let task_id = r.id.clone();
     let task = &mut w
         .tasks
         .as_mut()
@@ -198,13 +504,14 @@ pub(crate) fn apply<Ev: crate::WorkEnvironment>(
         "Évaluer les preuves et la gate delivery ; handoff : {}",
         r.report_path
     );
+    drop(task);
+    let at = environment
+        .timestamp()
+        .map_err(|e| E::caused("task-report-clock", e))?;
     if w.planning.is_some() {
-        let at = environment
-            .timestamp()
-            .map_err(|e| E::caused("task-report-clock", e))?;
         crate::agent_scope_signals::handoff(
             w,
-            &r.id,
+            &task_id,
             &agent.attempt_id,
             crate::ExchangeArtifact {
                 path: r.report_path.clone(),
@@ -213,7 +520,22 @@ pub(crate) fn apply<Ev: crate::WorkEnvironment>(
             &at,
         )?;
     }
-    Ok(())
+    // Journal applied DANS la transaction : visible après commit seulement.
+    // Best-effort — le journal n'annule jamais la mutation (échec tu).
+    // EN: applied journal row INSIDE the transaction: visible after commit
+    // only. Best-effort — journaling never cancels the mutation (failure
+    // silenced).
+    crate::task_report_journal::record_in_tx(
+        tx,
+        crate::task_report_journal::SubmitJournalKind::Applied,
+        &agent.id,
+        &at,
+        &w.id,
+        &task_id,
+        Some(&agent.attempt_id),
+        Some(&r.report_sha256),
+    );
+    Ok(TaskReportOutcome::Applied)
 }
 #[cfg(test)]
 mod tests {

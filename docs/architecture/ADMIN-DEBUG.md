@@ -55,6 +55,32 @@ Un refus de lecture reste visible dans la console avec son code quand celui-ci
 est fourni. Pour reprendre une lecture de projet en échec, refermez et rouvrez
 sa branche. Consultez la [version anglaise](../en/ADMIN-DEBUG.md).
 
+### Événements de soumission `task.submit.*`
+
+Le moteur écrit quatre types d’événements dans le journal conservé d’agent
+(`main.agent_logs`, lus par Suivi → Journaux et `/api/v1/agent-logs`) au point
+d’effet de la soumission d’un rapport de tâche. Producteur : le moteur, jamais
+l’agent. Consommateur : la lecture d’historique protégée, restreinte au couple
+(mission, agent) propriétaire.
+
+| Kind | Sens | Canal d’écriture |
+| --- | --- | --- |
+| `task.submit.applied` | Soumission enregistrée : la mutation et son handoff sont durables | Dans la transaction du moteur, visible après commit seulement |
+| `task.submit.resumed` | Reprise rapprochée : une intention identique était déjà durable, zéro mutation | Dans la transaction, comme `applied` ; une ligne au plus par décision |
+| `task.submit.refused` | Refus déterministe du point d’effet (mandat, termes, rapprochement) ; zéro effet produit | Après le retour arrière du propriétaire, en autocommit |
+| `task.submit.failed` | Échec non décisionnel (stockage, commit) ; état à relire | Après le retour arrière, comme `refused` |
+
+Les messages portent des identifiants (`work=… task=… attempt=…`), le code
+stable de la cause (`code=…`) et, pour `applied`/`resumed` seulement, l’empreinte
+du rapport (`report_sha256=…`). Ils excluent les chemins, les secrets, les
+prompts et le texte d’erreur brut. L’identifiant d’agent d’une ligne
+`refused`/`failed` est celui réclamé par la requête : sa présence n’établit ni
+l’existence de l’agent ni une permission. L’ordre `seq` est un ordre
+d’insertion ; deux refus concurrents peuvent s’intercaler. Un crash entre le
+retour arrière et l’écriture perd la trace du refus sans altérer l’état de
+mutation. Un échec d’écriture du journal n’annule jamais la mutation :
+l’erreur primaire du parcours est retournée inchangée.
+
 ## Journal d’accès
 
 **Connexions**, les exports et le **Tableau de bord** partagent les filtres

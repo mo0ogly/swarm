@@ -4,7 +4,7 @@
 use hyper_util::rt::TokioIo;
 use std::{
     fs::{self, File},
-    io::{BufRead, BufReader},
+    io::Read,
     os::{fd::AsRawFd, unix::fs::MetadataExt},
     path::Path,
     process::{self, Child, Command, Stdio},
@@ -25,6 +25,25 @@ struct Server(Child);
 impl Server {
     /// Start a fixture child and wait for its socket-ready protocol marker.
     /// The guard cleans up the child even if readiness validation fails.
+    /// The child's stdout is kept open for the process lifetime: the fixture
+    /// writes its structured journal lines there, and dropping the pipe early
+    /// would turn every later journal write into a broken pipe.
+    ///
+    /// FR — But : démarrer l'enfant fixture et attendre le marqueur READY. Le
+    /// stdout de l'enfant reste ouvert jusqu'à la fin du processus (le journal
+    /// structuré y est écrit ; fermer le tube plus tôt transformerait chaque
+    /// écriture suivante en pipe cassé). Entrées : `root` (cwd privé),
+    /// `pid` (principal attendu). Sorties : enfant démarré. Erreurs : panique
+    /// sur échec de spawn ou de lecture READY. Limites : le journal fixture
+    /// n'est pas relu par ce harnais (q05_journey le fait).
+    ///
+    /// EN — Purpose: start the fixture child and wait for the READY marker.
+    /// The child's stdout stays open for the process lifetime (the structured
+    /// journal is written there; dropping the pipe early would break every
+    /// later write). Inputs: `root` (private cwd), `pid` (expected principal).
+    /// Output: started child. Errors: panic on spawn or READY-read failure.
+    /// Limits: this harness does not re-read the fixture journal (q05_journey
+    /// does).
     fn start(root: &Path, pid: u32) -> Self {
         let mut server = Self(
             Command::new(env!("CARGO_BIN_EXE_swarm-d11-tonic-fixture"))
@@ -35,11 +54,24 @@ impl Server {
                 .spawn()
                 .expect("start owned fixture server"),
         );
-        let mut line = String::new();
-        BufReader::new(server.0.stdout.take().expect("ready pipe"))
-            .read_line(&mut line)
-            .expect("read readiness marker");
-        assert_eq!(line.trim_end(), "READY");
+        let mut line = Vec::new();
+        // Une copie du descripteur lit READY ; l'original reste dans Child :
+        // les lignes de journal ultérieures du serveur trouvent un tube vivant.
+        // Lecture Read (octet à octet) : ChildStdout n'implémente que Read,
+        // pas BufRead.
+        // EN: a duplicate descriptor reads READY; the original stays in
+        // Child: later server journal lines find a live pipe. Plain Read
+        // (byte at a time): ChildStdout implements Read, not BufRead.
+        let mut ready = server.0.stdout.as_mut().expect("ready pipe");
+        loop {
+            let mut byte = [0u8; 1];
+            ready.read_exact(&mut byte).expect("read readiness marker");
+            if byte[0] == b'\n' {
+                break;
+            }
+            line.push(byte[0]);
+        }
+        assert_eq!(String::from_utf8_lossy(&line), "READY");
         server
     }
 }

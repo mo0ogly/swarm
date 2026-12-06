@@ -239,6 +239,66 @@ pub struct WorkEngine<'a, E: WorkEnvironment> {
     fence: Option<&'a dyn MutationFence>,
 }
 impl<'a, E: WorkEnvironment> WorkEngine<'a, E> {
+    /// Journalise best-effort un refus/échec `task.submit` après la fin de la
+    /// transaction (seulement si `execute_external` a ouvert sa transaction —
+    /// un échec de décodage antérieur n'a pas d'identifiant fiable). Sortir du
+    /// chemin de mutation, jamais un journal : l'appelant retourne ensuite son
+    /// erreur primaire inchangée. Classification : `TaskReport(Refused)` =>
+    /// `task.submit.refused` avec son code ; `TaskReport(autre)` et autres
+    /// variantes => `task.submit.failed` avec le code stable de la variante.
+    /// L'instant est pris à l'écriture (post-rollback) ; si l'horloge échoue,
+    /// un horodatage vide est conservé (le lecteur affiche l'inconnu).
+    /// EN: Best-effort journals a `task.submit` refusal/failure after the
+    /// transaction ends (only when `execute_external` opened its transaction —
+    /// an earlier decode failure has no reliable id). Kept off the mutation
+    /// path, never the reverse: the caller then returns its primary error
+    /// unchanged. Classification: `TaskReport(Refused)` =>
+    /// `task.submit.refused` with its code; `TaskReport(other)` and other
+    /// variants => `task.submit.failed` with the variant's stable code. The
+    /// instant is taken at write time (post-rollback); a failing clock keeps
+    /// an empty timestamp (readers render the unknown).
+    fn journal_submit_outcome(
+        &mut self,
+        kind: &str,
+        request: Option<&crate::TaskReportRequest>,
+        primary: &WorkEngineError,
+        fallback_code: &str,
+    ) {
+        if kind != "task.submit" {
+            return;
+        }
+        let (journal_kind, code) = match primary {
+            WorkEngineError::TaskReport(error) => (
+                crate::task_report_journal::submit_journal_kind(error),
+                crate::task_report_journal::submit_journal_code(error),
+            ),
+            _ => (
+                crate::task_report_journal::SubmitJournalKind::Failed,
+                if fallback_code.is_empty() {
+                    primary.code().to_string()
+                } else {
+                    fallback_code.to_string()
+                },
+            ),
+        };
+        let at = self
+            .environment
+            .timestamp()
+            .unwrap_or_default();
+        // L'identifiant de work n'est pas transporté par l'erreur ; un champ
+        // vide reste sûr (omis du message composé).
+        // EN: the work id is not carried by the error; an empty field stays
+        // safe (omitted from the composed message).
+        crate::task_report_journal::record_after_rollback_best_effort(
+            self.db,
+            journal_kind,
+            request.map(|r| r.agent_id.as_str()),
+            &at,
+            None,
+            request.map(|r| r.id.as_str()),
+            &code,
+        );
+    }
     /// The caller owns database/root selection and must supply effective settings,
     /// not an agent-supplied authority assertion. This opens or migrates no root.
     pub fn new(
@@ -575,11 +635,36 @@ impl<'a, E: WorkEnvironment> WorkEngine<'a, E> {
             Err(primary) => {
                 if tx.is_autocommit() {
                     drop(tx);
+                    // État incertain (mutation jamais encadrée par une
+                    // transaction) : journal `failed` best-effort, erreur
+                    // primaire inchangée.
+                    // EN: uncertain state (mutation never framed by a
+                    // transaction): `failed` best-effort journal, primary
+                    // error unchanged.
+                    self.journal_submit_outcome(kind, task_report.as_ref(), &primary, "command-transaction-lost");
                     return Err(WorkEngineError::TransactionLost {
                         primary: Box::new(primary),
                     });
                 }
-                match tx.rollback() {
+                let rollback = tx.rollback();
+                // `rollback()` a consommé `tx` : l'emprunt &mut de self.db est
+                // déjà libéré pour l'INSERT journal en autocommit.
+                // EN: `rollback()` consumed `tx`: the &mut borrow of self.db
+                // is already released for the autocommit journal INSERT.
+                // transaction aurait été annulé par le rollback ci-dessus —
+                // l'écriture se fait donc ICI, après rollback, en autocommit.
+                // Elle n'altère jamais l'erreur primaire retournée (le journal
+                // n'annule jamais la mutation). Limite assumée : crash entre
+                // rollback et INSERT => trace perdue, état correct.
+                // EN: T8 constraint: any refusal INSERT made in the
+                // transaction would have been erased by the rollback above —
+                // the write therefore happens HERE, after rollback, in
+                // autocommit. It never alters the returned primary error
+                // (journaling never cancels the mutation). Accepted limit: a
+                // crash between rollback and INSERT loses the trace, state
+                // stays correct.
+                self.journal_submit_outcome(kind, task_report.as_ref(), &primary, "");
+                match rollback {
                     Ok(()) => Err(primary),
                     Err(cleanup) => Err(WorkEngineError::Rollback {
                         primary: Box::new(primary),
@@ -764,8 +849,26 @@ fn apply<E: WorkEnvironment>(
             let settings = planning_settings.ok_or(WorkEngineError::TaskReport(
                 crate::AgentLaunchError::Refused("task-report-settings-required"),
             ))?;
-            crate::task_report::apply(tx, root, &mut candidate, request, settings, environment)
+            let submit_outcome = crate::task_report::apply(tx, root, &mut candidate, request, settings, environment)
                 .map_err(WorkEngineError::TaskReport)?;
+            // Une reprise rapprochée (`Reconciled`) ne mute pas : retour
+            // anticipé avant l'épilogue partagé (bump de révision +
+            // enregistrement), sinon la reprise produirait une seconde
+            // mutation et une seconde entrée enregistrée. La ligne de journal
+            // `task.submit.resumed` déjà écrite dans la transaction sera
+            // rendue visible par le commit du bras Ok ordinaire.
+            // EN: a reconciled resume does not mutate: early return before the
+            // shared epilogue (revision bump + recorded change), otherwise a
+            // resume would produce a second mutation and a second recorded
+            // entry. The `task.submit.resumed` journal row already written in
+            // the transaction becomes visible through the plain-Ok commit.
+            if submit_outcome == crate::task_report::TaskReportOutcome::Reconciled {
+                return Ok(WorkMutationOutcome {
+                    work: candidate,
+                    replayed: false,
+                    git_issues: vec![],
+                });
+            }
         }
         "task.model" => {
             let request = task_model.ok_or(WorkEngineError::UnportedStatus)?;
