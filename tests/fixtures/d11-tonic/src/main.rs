@@ -44,11 +44,51 @@ fn socket_path() -> String {
     env::var("Q05_SOCKET").unwrap_or_else(|_| SOCK.to_string())
 }
 
-/// Journal de qualification : une ligne JSON par décision observable, jamais de
-/// charge utile ni de chemin privé — le contenu utile est l'événement et l'identité
-/// noyau déjà fournie par le noyau au récepteur.
+/// Journal de qualification structuré (règle de journalisation Swarm) : une ligne
+/// JSON par décision observable avec horodatage RFC3339, niveau, composant, famille,
+/// opération, étape et résultat ; le motif conserve `event`/`detail` pour les lecteurs
+/// existants. Jamais de charge utile ni de chemin privé — le contenu utile est
+/// l'événement et l'identité noyau déjà fournie par le noyau au récepteur.
 fn log_event(event: &str, detail: &str) {
-    let line = format!("{{\"event\":\"{}\",\"detail\":\"{}\"}}\n", event, detail);
+    // Horodatage RFC3339 UTC calculé sans dépendance (jours civils depuis l'époque,
+    // algorithme de conversion date durable).
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let days = secs / 86_400;
+    let rem = secs % 86_400;
+    let (h, mi, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+    // Civil-from-days (Howard Hinnant) : y/m/d depuis 1970-01-01.
+    let z = days as i64 + 719_468;
+    let era = z / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    let timestamp = format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+        y, m, d, h, mi, s
+    );
+    let level = match event {
+        "peer_refused" | "refused" => "warn",
+        "ready" | "commit" | "replay" | "read" => "info",
+        _ => "debug",
+    };
+    let line = format!(
+        "{{\"timestamp\":\"{}\",\"level\":\"{}\",\"component\":\"q05-tonic-server\",\"family\":\"biba-transport\",\"operation\":\"{}\",\"step\":\"{}\",\"result\":\"{}\",\"event\":\"{}\",\"detail\":\"{}\"}}\n",
+        timestamp,
+        level,
+        event,
+        "effect-point",
+        if level == "warn" { "refused" } else { "ok" },
+        event,
+        detail
+    );
     let _ = std::io::stdout().write_all(line.as_bytes());
     let _ = std::io::stdout().flush();
 }
