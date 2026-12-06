@@ -41,13 +41,20 @@
 //!   One decision = at most one row; a replayed outcome writes nothing — the
 //!   original decision's row prevails.
 //! - Une ligne refused/failed référence l'identifiant d'agent RÉCLAMÉ par la
-//!   requête ; sa présence n'est pas une preuve d'existence de l'agent (pas de
-//!   FK `agent_logs`→`agents`) et le texte enregistré n'est ni authentification
-//!   ni permission (doc-comment `HistoricalAgentLog`).
+//!   requête ; sa présence n'est ni authentification ni permission. Le schéma
+//!   racine partagé porte une clé étrangère `agent_logs.agent_id ->
+//!   agents(id)` (`PRAGMA foreign_keys=ON`) : un refus dont l'agent réclamé
+//!   n'existe pas (ou sans identifiant fiable) N'ÉCRIT PAS de ligne — l'INSERT
+//!   échoue et reste tu côté moteur ; sa trace vit au point d'appel (code
+//!   stable dans la réponse, ligne outcome du registre d'attribution pour un
+//!   appel relayé).
 //!   A refused/failed row references the agent id CLAIMED by the request; its
-//!   presence is not proof the agent exists (no `agent_logs`→`agents` FK) and
-//!   recorded text is neither authentication nor permission
-//!   (`HistoricalAgentLog` doc-comment).
+//!   presence is neither authentication nor permission. The shared root
+//!   schema carries an `agent_logs.agent_id -> agents(id)` foreign key
+//!   (`PRAGMA foreign_keys=ON`): a refusal whose claimed agent does not exist
+//!   (or without a reliable id) writes NO row — the INSERT fails and is
+//!   silenced engine-side; its trace lives at the call site (stable code in
+//!   the response, attribution-ledger outcome row for a relayed call).
 //! - Limites assumées : (1) crash du processus entre rollback et INSERT =>
 //!   trace refused/failed perdue, état de mutation correct ; (2) l'ordre `seq`
 //!   (AUTOINCREMENT) est un ordre d'insertion, pas un ordre de décision sous
@@ -195,17 +202,43 @@ pub(crate) fn record_in_tx(
 /// atomique, durable au retour). Ne doit JAMAIS être appelé avec une
 /// transaction encore ouverte sur la même connexion (emprunt `&mut` exclusif
 /// ; et le rollback l'annulerait). L'identifiant d'agent est celui RÉCLAMÉ par
-/// la requête — sa présence en journal n'est pas une preuve d'existence de
-/// l'agent. Retourne l'erreur SQL brute pour le test de seam ; le point
-/// d'entrée moteur est [`record_after_rollback_best_effort`].
+/// la requête ; sa présence en journal n'est ni authentification ni preuve
+/// d'existence.
+///
+/// Limite contractuelle (clé étrangère du schéma racine partagé, Go compris) :
+/// `agent_logs.agent_id REFERENCES agents(id)` (initial_schema_37.sql:31) et
+/// `PRAGMA foreign_keys=ON` (root_store.rs) interdisent toute ligne sans agent
+/// existant — y compris `agent_id=''`, qui ne peut jamais référencer une ligne
+/// (`swarm_identity_contract::name` refuse la chaîne vide ; aucun lancement
+/// n'écrit d'identifiant vide). Un refus portant un agent réclamé inexistant
+/// (ou sans agent réclamé fiable) n'écrit donc PAS de ligne : l'INSERT échoue
+/// et l'erreur SQL brute est retournée pour le test de seam ; le point
+/// d'entrée moteur ([`record_after_rollback_best_effort`]) la tue et l'erreur
+/// primaire de la mutation reste inchangée. La trace de ce cas vit au point
+/// d'appel : code stable porté par la réponse CLI/API et, pour un appel
+/// relayé authentifié, ligne outcome du registre d'attribution du daemon
+/// (chaîne SHA-256 — jamais écrite par le moteur).
 /// EN: Writes `task.submit.refused` or `task.submit.failed` AFTER
 /// `execute_external`'s rollback, on the root connection in autocommit
 /// (single INSERT = atomic, durable on return). MUST NEVER be called with a
 /// transaction still open on the same connection (exclusive `&mut` borrow;
 /// and the rollback would erase it). The agent id is the one CLAIMED by the
-/// request — its journal presence is not proof the agent exists. Returns the
-/// raw SQL error for the seam test; the engine entry point is
-/// [`record_after_rollback_best_effort`].
+/// request; its journal presence is neither authentication nor proof of
+/// existence.
+///
+/// Contractual limit (shared root schema foreign key, Go included):
+/// `agent_logs.agent_id REFERENCES agents(id)` (initial_schema_37.sql:31) and
+/// `PRAGMA foreign_keys=ON` (root_store.rs) forbid any row without an
+/// existing agent — including `agent_id=''`, which can never reference a row
+/// (`swarm_identity_contract::name` rejects the empty string; no launch
+/// writes an empty id). A refusal carrying a claimed nonexistent agent (or no
+/// reliable claimed agent) therefore writes NO row: the INSERT fails and the
+/// raw SQL error is returned for the seam test; the engine entry point
+/// ([`record_after_rollback_best_effort`]) silences it and the mutation's
+/// primary error stays unchanged. That case's trace lives at the call site:
+/// the stable code carried by the CLI/API response and, for an authenticated
+/// relayed call, the daemon's attribution ledger outcome row (SHA-256 chain —
+/// never written by the engine).
 pub(crate) fn record_after_rollback(
     db: &Connection,
     kind: SubmitJournalKind,
@@ -218,12 +251,13 @@ pub(crate) fn record_after_rollback(
     if !matches!(kind, SubmitJournalKind::Refused | SubmitJournalKind::Failed) {
         return Ok(());
     }
+    let claimed = agent_id.unwrap_or("");
     let message = cap_message(compose_message(work_id, task_id, None, None, Some(code)));
     db.execute(
         "INSERT INTO main.agent_logs(agent_id,at,kind,message) VALUES(?,?,?,?)",
-        params![agent_id.unwrap_or(""), at, kind.as_str(), message],
-    )?;
-    Ok(())
+        params![claimed, at, kind.as_str(), message],
+    )
+    .map(|_| ())
 }
 
 /// Variante best-effort, point d'entrée unique pour `execute_external` : toute
@@ -302,5 +336,96 @@ mod tests {
         assert_eq!(submit_journal_kind(&caused), SubmitJournalKind::Failed);
         assert_eq!(submit_journal_code(&caused), "task-report-clock");
         assert_eq!(submit_journal_code(&crate::AgentLaunchError::Refused("task-report-empty")), "task-report-empty");
+    }
+
+    /// Garde de régression de la FK du schéma racine réel : avec
+    /// `agent_logs.agent_id REFERENCES agents(id)` et `foreign_keys=ON`
+    /// (initial_schema_37.sql:31, root_store.rs), un agent existant reçoit sa
+    /// ligne directe ; un agent réclamé inexistant ne peut PAS produire de
+    /// ligne (erreur SQL brute, tuée par la variante best-effort) — le repli
+    /// `agent_id=''` est lui-même impossible (aucun agent vide n'existe :
+    /// `swarm_identity_contract::name` refuse la chaîne vide). La trace de ce
+    /// cas vit au point d'appel (code stable dans la réponse CLI/API, ligne
+    /// outcome du registre d'attribution pour un appel relayé authentifié).
+    #[test]
+    fn refused_row_survives_missing_agent_foreign_key() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        db.pragma_update(None, "foreign_keys", true).unwrap();
+        db.execute_batch(
+            "CREATE TABLE agents(id TEXT PRIMARY KEY, at TEXT NOT NULL);
+             CREATE TABLE agent_logs(seq INTEGER PRIMARY KEY AUTOINCREMENT, agent_id TEXT NOT NULL REFERENCES agents(id), at TEXT NOT NULL, kind TEXT NOT NULL, message TEXT NOT NULL);
+             INSERT INTO agents(id,at) VALUES('known','2026-12-06T00:00:00Z');",
+        )
+        .unwrap();
+        // Agent existant : ligne directe, code stable, pas de chemin.
+        record_after_rollback(
+            &db,
+            SubmitJournalKind::Refused,
+            Some("known"),
+            "2026-12-06T00:00:01Z",
+            Some("w-x"),
+            Some("task"),
+            "task-report-empty",
+        )
+        .unwrap();
+        let row: (String, String) = db
+            .query_row(
+                "SELECT agent_id, message FROM agent_logs WHERE seq=1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(row.0, "known");
+        assert!(row.1.contains("code=task-report-empty"));
+        // Agent réclamé inexistant : la FK refuse l'INSERT — aucune ligne,
+        // erreur SQL brute retournée (la variante best-effort la tue).
+        record_after_rollback(
+            &db,
+            SubmitJournalKind::Refused,
+            Some("ghost-agent"),
+            "2026-12-06T00:00:02Z",
+            Some("w-x"),
+            Some("task"),
+            "task-report-agent-invalid",
+        )
+        .unwrap_err();
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM agent_logs", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        // Aucun agent réclamé : la FK refuse aussi (`agents(id='')` ne peut
+        // pas exister) — aucune ligne, erreur SQL brute retournée.
+        record_after_rollback(
+            &db,
+            SubmitJournalKind::Failed,
+            None,
+            "2026-12-06T00:00:03Z",
+            None,
+            None,
+            "work-engine-internal",
+        )
+        .unwrap_err();
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM agent_logs", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        // Kinds applied/resumed refusés sur ce canal.
+        record_after_rollback(
+            &db,
+            SubmitJournalKind::Applied,
+            Some("known"),
+            "2026-12-06T00:00:04Z",
+            Some("w-x"),
+            Some("task"),
+            "task-report-empty",
+        )
+        .unwrap();
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM agent_logs", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
     }
 }
