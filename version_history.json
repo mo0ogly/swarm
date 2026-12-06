@@ -1957,6 +1957,10 @@
       {
         "fr": "Fenêtres : le libellé Fermer reste entier sur une ligne, y compris sur mobile ; le titre peut revenir à la ligne. Fermeture au clic et par Échap conservée.",
         "en": "Dialogs: the Close label stays whole on one line, including on mobile; the title may wrap. Click and Escape closure retained."
+      },
+      {
+        "fr": "Journal de soumission task.submit : le refus d'un agent réclamé inexistant n'écrit pas de ligne — la clé étrangère partagée agent_logs→agents (foreign_keys=ON) l'interdit, y compris pour un identifiant vide. La trace vit au point d'appel (code stable dans la réponse CLI/API, registre d'attribution du démon pour un appel relayé). Garde de non-régression sur un schéma avec FK activée ; doc Admin-Debug FR/EN.",
+        "en": "task.submit submission journal: a refusal carrying a nonexistent claimed agent writes no row — the shared agent_logs→agents foreign key (foreign_keys=ON) forbids it, including for an empty id. The trace lives at the call site (stable code in the CLI/API response, the daemon attribution ledger for a relayed call). Regression guard on an FK-enabled schema; Admin-Debug FR/EN doc."
       }
     ]
   },
