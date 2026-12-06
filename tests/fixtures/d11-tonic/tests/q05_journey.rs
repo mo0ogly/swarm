@@ -196,6 +196,111 @@ impl Server {
     }
 }
 
+/// Schéma attendu du journal fixture : huit clés exactement, dans cet ordre.
+const JOURNAL_KEYS: [&str; 8] = [
+    "timestamp",
+    "level",
+    "component",
+    "family",
+    "operation",
+    "step",
+    "result",
+    "code",
+];
+
+/// Vérifie le schéma complet d'une ligne de journal fixture : objet JSON,
+/// clés exactes et ordonnées, timestamp RFC3339 UTC `Z` (AAAA-MM-JJTHH:MM:SS),
+/// cohérence level/result, composant et famille constants. Retourne la valeur
+/// pour les assertions de code.
+///
+/// FR — But : remplacer les assertions par sous-chaîne par un contrôle de
+/// schéma et d'absence de données privées. Entrées : `line` (une ligne du
+/// flux stdout du serveur). Sorties : objet JSON décodé. Erreurs : panique
+/// avec la ligne fautive. Effets de bord : aucun. Limites : la ligne
+/// `READY` plain-text n'est pas une ligne de journal ; l'appelant filtre.
+///
+/// EN — Purpose: replace substring assertions with a schema and
+/// private-data-absence control. Input: `line` (one server stdout line).
+/// Output: decoded JSON object. Errors: panic with the offending line. Side
+/// effects: none. Limits: the plain-text `READY` line is not a journal line;
+/// the caller filters.
+fn assert_journal_line(line: &str) -> serde_json::Value {
+    let value: serde_json::Value = serde_json::from_str(line)
+        .unwrap_or_else(|cause| panic!("invalid journal line ({cause}): {line}"));
+    let keys: Vec<&str> = value
+        .as_object()
+        .expect("journal line is a JSON object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    // serde_json trie les clés (BTreeMap) : la comparaison porte sur
+    // l'ensemble exact des huit clés, pas sur l'ordre d'insertion du serveur.
+    // EN: serde_json sorts keys (BTreeMap): the comparison covers the exact
+    // eight-key set, not the server's insertion order.
+    let mut expected = JOURNAL_KEYS.to_vec();
+    expected.sort_unstable();
+    assert_eq!(keys, expected, "unexpected journal schema: {line}");
+    let timestamp = value["timestamp"].as_str().expect("timestamp is a string");
+    assert!(
+        timestamp.len() == 20
+            && timestamp.ends_with('Z')
+            && timestamp.as_bytes()[10] == b'T',
+        "expected RFC3339 UTC Z timestamp: {timestamp}"
+    );
+    let expected_level = match value["result"].as_str().expect("result is a string") {
+        "ok" => "info",
+        "refused" => "warn",
+        "failed" => "error",
+        other => panic!("unknown result: {other}"),
+    };
+    assert_eq!(
+        value["level"], expected_level,
+        "level/result mismatch: {line}"
+    );
+    assert_eq!(value["component"], "q05-tonic-server");
+    assert_eq!(value["family"], "biba-transport");
+    value
+}
+
+/// Vérifie l'opération, l'étape, le résultat et le code stable d'une ligne.
+fn assert_code(value: &serde_json::Value, operation: &str, step: &str, result: &str, code: &str) {
+    assert_eq!(value["operation"], operation);
+    assert_eq!(value["step"], step);
+    assert_eq!(value["result"], result);
+    assert_eq!(value["code"], code);
+}
+
+/// Vérifie qu'aucune ligne JSON du journal ne porte de données privées :
+/// chemin de socket, champs legacy `event`/`detail`, charge utile, identité
+/// brute (pid/uid/gid).
+///
+/// FR — But : garantir l'absence de données privées et de champs legacy sur
+/// tout le journal fixture. Entrées : `events` (lignes du flux), `socket_path`
+/// (chemin à ne jamais retrouver). Erreurs : panique avec la ligne fautive.
+/// Limites : contrôle de texte, pas une preuve cryptographique.
+///
+/// EN — Purpose: guarantee the fixture journal carries no private data and no
+/// legacy fields. Inputs: `events` (stream lines), `socket_path` (path that
+/// must never appear). Errors: panic with the offending line. Limits: text
+/// control, not a cryptographic proof.
+fn assert_no_private_data(events: &[String], socket_path: &str) {
+    for line in events {
+        if !line.starts_with('{') {
+            continue;
+        }
+        assert!(
+            !line.contains(socket_path)
+                && !line.contains("\"detail\"")
+                && !line.contains("\"event\"")
+                && !line.contains("\"payload\"")
+                && !line.contains("\"pid\"")
+                && !line.contains("\"uid\"")
+                && !line.contains("\"gid\""),
+            "private or legacy data in journal line: {line}"
+        );
+    }
+}
+
 impl Drop for Server {
     fn drop(&mut self) {
         if matches!(self.child.try_wait(), Ok(None)) {
@@ -344,20 +449,30 @@ async fn q05_kernel_identity_socket_rights_and_single_mutation_recovery() {
     assert_eq!(code, 0, "idempotent resubmit failed: {out}{err}");
     assert_eq!(sudo_stat_record(&root), original, "resubmit must not rewrite");
 
-    // 4. Journal structuré : dépôt, relecture et idempotence observés côté serveur.
+    // 4. Journal structuré : dépôt, relecture et idempotence observés côté
+    //    serveur, au schéma complet et sans données privées.
     let events = server.events();
-    assert!(
-        events.iter().any(|l| l.contains("\"event\":\"commit\"")),
-        "commit event missing in {events:?}"
-    );
-    assert!(
-        events.iter().any(|l| l.contains("\"event\":\"replay\"")),
-        "replay event missing in {events:?}"
-    );
-    assert!(
-        events.iter().any(|l| l.contains("\"event\":\"read\"")),
-        "read event missing in {events:?}"
-    );
+    let commit = events
+        .iter()
+        .find(|l| l.starts_with('{') && l.contains("q05-fixture-submit-applied"))
+        .expect("commit journal line missing");
+    assert_code(&assert_journal_line(commit), "submit", "effect-point", "ok", "q05-fixture-submit-applied");
+    let replay = events
+        .iter()
+        .find(|l| l.starts_with('{') && l.contains("q05-fixture-submit-replay"))
+        .expect("replay journal line missing");
+    assert_code(&assert_journal_line(replay), "submit", "effect-point", "ok", "q05-fixture-submit-replay");
+    let read_hit = events
+        .iter()
+        .find(|l| l.starts_with('{') && l.contains("q05-fixture-read-hit"))
+        .expect("read journal line missing");
+    assert_code(&assert_journal_line(read_hit), "read", "effect-point", "ok", "q05-fixture-read-hit");
+    for line in &events {
+        if line.starts_with('{') {
+            assert_journal_line(line);
+        }
+    }
+    assert_no_private_data(&events, Q05_SOCKET);
     drop(server);
 
     // 5. Rupture après dépôt : le témoin perd la réponse, le serveur s'arrête
@@ -382,10 +497,17 @@ async fn q05_kernel_identity_socket_rights_and_single_mutation_recovery() {
         "recovery must keep a single mutation (inode+bytes)"
     );
     let events = server.events();
-    assert!(
-        events.iter().any(|l| l.contains("\"event\":\"replay\"")),
-        "recovery replay event missing in {events:?}"
-    );
+    let recovery_replay = events
+        .iter()
+        .find(|l| l.starts_with('{') && l.contains("q05-fixture-submit-replay"))
+        .expect("recovery replay journal line missing");
+    assert_code(&assert_journal_line(recovery_replay), "submit", "effect-point", "ok", "q05-fixture-submit-replay");
+    for line in &events {
+        if line.starts_with('{') {
+            assert_journal_line(line);
+        }
+    }
+    assert_no_private_data(&events, Q05_SOCKET);
     drop(server);
 
 }
