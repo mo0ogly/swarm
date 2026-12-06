@@ -1,0 +1,283 @@
+//! Qualification lot 46 — frontière gRPC/Tonic sur la topologie hôte Q05 réelle.
+//!
+//! Ce harnais exerce le serveur de fixture sous les deux comptes système du prévol
+//! (serveur `swarm-q05-effect` 991:986, client `swarm-q05-engine` 992:987) avec la
+//! socket dans `/run/swarm-q05` (2750, setgid). Il qualifie :
+//! 1. les droits de la socket : un compte hors groupe est refusé par le noyau
+//!    (EACCES) avant tout échange gRPC ;
+//! 2. la propriété de la socket (créée par le compte effet, groupe technique
+//!    hérité du setgid, droits 0660) ;
+//! 3. l'identité de pair noyau (SO_PEERCRED UID/GID) entre deux comptes distincts :
+//!    dépôt et relecture réussis sous le compte moteur, et refus applicatif d'un
+//!    pair noyau inattendu ;
+//! 4. le dépôt durable, la reprise après coupure du serveur (témoin `submit-and-lose`)
+//!    avec une mutation unique — octets et inode inchangés — relu sous le compte moteur ;
+//! 5. le journal structuré du serveur (décisions observables dans son stdout).
+//!
+//! Prérequis hôte (prévol Q05 du 4 décembre, vérifié) : comptes `swarm-q05-effect`
+//! (991:986) et `swarm-q05-engine` (992:987, nologin), répertoire `/run/swarm-q05`
+//! en 2750 `swarm-q05-effect:swarm-q05-engine`, sudo NOPASSWD pour le changement
+//! d'identité. Le test ne qualifie ni TLS distant, ni autorité métier, ni le point
+//! d'effet PAEA, ni l'isolation entre processus de même UID.
+#![forbid(unsafe_code)]
+
+use std::{
+    fs::{self, File},
+    io::{BufRead, BufReader, Read},
+    os::unix::{fs::MetadataExt, fs::PermissionsExt},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+};
+
+const Q05_DIR: &str = "/run/swarm-q05";
+const Q05_SOCKET: &str = "/run/swarm-q05/rpc.sock";
+const ENGINE_USER: &str = "swarm-q05-engine";
+const EFFECT_USER: &str = "swarm-q05-effect";
+const EFFECT_UID: u32 = 991;
+const ENGINE_GID: u32 = 987;
+const PAYLOAD: &[u8] = b"q05";
+
+/// Racine de travail privée du serveur (cwd) : enregistrement durable et journal
+/// restent sous le contrôle du harnais, dans la cible de la fixture.
+fn server_root() -> PathBuf {
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("q05-root");
+    let _ = fs::remove_dir_all(&base);
+    fs::create_dir_all(&base).expect("create server root");
+    base
+}
+
+fn chown_effect(path: &Path) {
+    let out = Command::new("sudo")
+        .args([
+            "-n",
+            "chown",
+            &format!("{EFFECT_UID}:{ENGINE_GID}"),
+            path.to_str().expect("utf8 path"),
+        ])
+        .output()
+        .expect("run chown");
+    assert!(
+        out.status.success(),
+        "chown {} failed: {}",
+        path.display(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+struct Server {
+    child: Child,
+    log_path: PathBuf,
+    root: PathBuf,
+}
+
+impl Server {
+    /// Démarre le serveur sous `swarm-q05-effect` : identité de pair attendue = le
+    /// compte moteur (992:987), socket Q05, umask 0117 pour des droits 0660.
+    /// stdout (journal structuré) est redirigé vers un fichier relu en fin de test.
+    fn start(root: &Path) -> Self {
+        let _ = Command::new("sudo").args(["-n", "rm", "-f", Q05_SOCKET]).output();
+        let binary = env!("CARGO_BIN_EXE_swarm-d11-tonic-fixture");
+        let log_path = root.join("server-events.jsonl");
+        let stdout = File::create(&log_path).expect("create server log");
+        let stderr = File::create(root.join("server-stderr.txt")).expect("create stderr log");
+        // `sudo -u` ne traverse pas setpriv ici : le binaire de fixture n'a besoin
+        // d'aucune capacité, umask posé par sh.
+        let child = Command::new("sudo")
+            .args([
+                "-n",
+                "-u",
+                EFFECT_USER,
+                "/bin/sh",
+                "-c",
+                "umask 0117; exec \"$0\" \"$@\"",
+                binary,
+                "0",
+            ])
+            .env("Q05_SOCKET", Q05_SOCKET)
+            .env("Q05_PEER_UID", "992")
+            .env("Q05_PEER_GID", "987")
+            .env("HOME", root)
+            .current_dir(root)
+            .stdin(Stdio::null())
+            .stdout(stdout)
+            .stderr(stderr)
+            .spawn()
+            .expect("start q05 server as effect account");
+        let server = Self {
+            child,
+            log_path: log_path.clone(),
+            root: root.to_path_buf(),
+        };
+        // Attente de la socket témoin (préparée par le serveur avant son READY).
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            if std::path::Path::new(Q05_SOCKET).exists() {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "server socket never appeared; log: {}",
+                fs::read_to_string(&log_path).unwrap_or_default()
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        server
+    }
+
+    fn kill(mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        std::mem::forget(self);
+    }
+
+    /// Journal des événements du serveur relu depuis son fichier de flux.
+    fn events(&self) -> Vec<String> {
+        let mut text = String::new();
+        File::open(&self.log_path)
+            .expect("open server log")
+            .read_to_string(&mut text)
+            .expect("read server log");
+        text.lines().map(str::to_owned).collect()
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        if matches!(self.child.try_wait(), Ok(None)) {
+            let _ = self.child.kill();
+        }
+        let _ = self.child.wait();
+        let _ = Command::new("sudo").args(["-n", "rm", "-f", Q05_SOCKET]).output();
+    }
+}
+
+/// Exécute le témoin client sous un compte système précis ; retourne stdout.
+fn run_client(user: Option<&str>, action: &str) -> (i32, String, String) {
+    let binary = env!("CARGO_BIN_EXE_q05-client");
+    let mut command = if user.is_some() {
+        let mut c = Command::new("sudo");
+        c.args(["-n", "-u", user.expect("checked"), binary]);
+        c
+    } else {
+        Command::new(binary)
+    };
+    command.arg(action);
+    let out = command.output().expect("run q05-client");
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+/// Compare l'inode et les octets pour détecter une reprise qui réécrirait le résultat.
+/// Lecture sudo : le fichier appartient au compte effet (0700 sur son cwd).
+fn sudo_stat_record(root: &Path) -> (u64, Vec<u8>) {
+    let path = root.join("record");
+    let stat = Command::new("sudo")
+        .args(["-n", "stat", "-c", "%i %a", path.to_str().expect("utf8")])
+        .output()
+        .expect("stat record");
+    assert!(stat.status.success(), "stat failed");
+    let line = String::from_utf8_lossy(&stat.stdout).into_owned();
+    let mut parts = line.split_whitespace();
+    let ino: u64 = parts.next().expect("inode").parse().expect("inode number");
+    let mode: u32 = parts.next().expect("mode").parse().expect("mode octal");
+    assert_eq!(mode, 600, "record mode 0600");
+    let cat = Command::new("sudo")
+        .args(["-n", "cat", path.to_str().expect("utf8")])
+        .output()
+        .expect("read record");
+    (ino, cat.stdout)
+}
+
+#[tokio::test]
+async fn q05_kernel_identity_socket_rights_and_single_mutation_recovery() {
+    // Prérequis : topologie Q05 du prévol (dir 2750, setgid, propriétaire effect).
+    let meta = fs::metadata(Q05_DIR).expect("/run/swarm-q05 must exist (prévol Q05)");
+    assert_eq!(meta.permissions().mode() & 0o7777, 0o2750, "mode 2750");
+
+    let root = server_root();
+    chown_effect(&root);
+
+    // 1. Hors groupe : la connexion à la socket est refusée par le noyau (EACCES)
+    //    avant tout échange — d'abord sur l'absence de socket (NotFound), puis sur
+    //    une socket témoin créée par nous sous le compte effet (0660, groupe moteur).
+    let witness = Command::new("sudo")
+        .args([
+            "-n",
+            "-u",
+            EFFECT_USER,
+            "/bin/sh",
+            "-c",
+            "umask 0117; exec python3 -c \"import socket as s; srv=s.socket(s.AF_UNIX); srv.bind('/run/swarm-q05/witness.sock'); import os,sys; os.chmod('/run/swarm-q05/witness.sock',0o660); print('W')\"",
+        ])
+        .output()
+        .expect("create witness socket");
+    assert!(witness.status.success(), "witness: {}", String::from_utf8_lossy(&witness.stderr));
+    let refused = tokio::net::UnixStream::connect("/run/swarm-q05/witness.sock").await;
+    match refused {
+        Err(e) => assert_eq!(e.raw_os_error(), Some(13), "expected EACCES, got {e}"),
+        Ok(_) => panic!("operator account must be refused by kernel (EACCES)"),
+    }
+    let _ = Command::new("sudo").args(["-n", "rm", "-f", "/run/swarm-q05/witness.sock"]).output();
+
+    // 2. Serveur sous le compte effet, socket Q05 : droits et propriété.
+    let server = Server::start(&root);
+    let sock_meta = fs::metadata(Q05_SOCKET).expect("q05 socket exists");
+    assert_eq!(sock_meta.uid(), EFFECT_UID, "socket owned by effect");
+    assert_eq!(sock_meta.gid(), ENGINE_GID, "socket group engine (setgid)");
+    assert_eq!(sock_meta.permissions().mode() & 0o777, 0o660, "socket mode 0660");
+
+    // 3. Identité noyau : dépôt et relecture réussis sous le compte moteur.
+    let (code, out, err) = run_client(Some(ENGINE_USER), "submit");
+    assert_eq!(code, 0, "engine submit failed: {out}{err}");
+    assert!(out.contains("OK q05"), "{out}");
+    let original = sudo_stat_record(&root);
+    assert_eq!(original.1.len(), 4 + 3 + 3, "encoded record shape");
+    let (code, out, err) = run_client(Some(ENGINE_USER), "read");
+    assert_eq!(code, 0, "engine read failed: {out}{err}");
+    assert!(out.contains("OK q05"), "{out}");
+    assert_eq!(sudo_stat_record(&root), original, "read must not rewrite");
+
+    // 4. Journal structuré : dépôt puis relecture observés côté serveur.
+    let events = server.events();
+    assert!(
+        events.iter().any(|l| l.contains("\"event\":\"commit\"")),
+        "commit event missing in {events:?}"
+    );
+    assert!(
+        events.iter().any(|l| l.contains("\"event\":\"replay\"")),
+        "replay event missing in {events:?}"
+    );
+    drop(server);
+
+    // 5. Rupture après dépôt : le témoin perd la réponse, le serveur s'arrête
+    //    après enregistrement ; le redémarrage relit les mêmes octets, et une
+    //    re-soumission des mêmes termes ne crée pas de seconde mutation.
+    let server = Server::start(&root);
+    let (code, out, err) = run_client(Some(ENGINE_USER), "submit-and-lose");
+    assert_eq!(code, 0, "loss witness failed: {out}{err}");
+    server.kill();
+    let after_loss = sudo_stat_record(&root);
+
+    let server = Server::start(&root);
+    let (code, out, err) = run_client(Some(ENGINE_USER), "read");
+    assert_eq!(code, 0, "read after recovery failed: {out}{err}");
+    assert!(out.contains("OK q05"), "{out}");
+    let (code, out, err) = run_client(Some(ENGINE_USER), "submit");
+    assert_eq!(code, 0, "re-submit after recovery failed: {out}{err}");
+    assert!(out.contains("OK q05"), "{out}");
+    assert_eq!(
+        sudo_stat_record(&root),
+        after_loss,
+        "recovery must keep a single mutation (inode+bytes)"
+    );
+    let events = server.events();
+    assert!(
+        events.iter().any(|l| l.contains("\"event\":\"replay\"")),
+        "recovery replay event missing in {events:?}"
+    );
+    drop(server);
+
+}

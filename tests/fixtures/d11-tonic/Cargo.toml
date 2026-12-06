@@ -1,0 +1,28 @@
+[package]
+name = "swarm-d11-tonic-fixture"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+hyper-util = { version = "=0.1.20", features = ["tokio"] }
+prost = "=0.14.3"
+tokio = { version = "=1.52.3", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-stream = { version = "=0.1.18", features = ["net"] }
+tonic = "=0.14.3"
+tonic-prost = "=0.14.3"
+tower = { version = "=0.5.3", features = ["util"] }
+
+[build-dependencies]
+prost-build = "=0.14.3"
+protoc-bin-vendored = "=3.2.0"
+tonic-prost-build = "=0.14.3"
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+
+[[bin]]
+name = "q05-client"
+path = "src/bin/q05-client.rs"
+
+[workspace]
