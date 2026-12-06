@@ -46,6 +46,13 @@ fn server_root() -> PathBuf {
     base
 }
 
+/// Compteur de démarrages serveur pour nommer les fichiers de flux sans collision.
+fn server_seq() -> u32 {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static SEQ: AtomicU32 = AtomicU32::new(1);
+    SEQ.fetch_add(1, Ordering::Relaxed)
+}
+
 fn chown_effect(path: &Path) {
     let out = Command::new("sudo")
         .args([
@@ -62,6 +69,13 @@ fn chown_effect(path: &Path) {
         path.display(),
         String::from_utf8_lossy(&out.stderr)
     );
+    // 0711 : le compte effet lit/écrit (record), le harnais ne fait que traverser
+    // (current_dir du spawn) sans lister ni lire — les lectures passent par sudo.
+    let mode = Command::new("sudo")
+        .args(["-n", "chmod", "0711", path.to_str().expect("utf8 path")])
+        .output()
+        .expect("run chmod");
+    assert!(mode.status.success(), "chmod failed");
 }
 
 struct Server {
@@ -74,12 +88,45 @@ impl Server {
     /// Démarre le serveur sous `swarm-q05-effect` : identité de pair attendue = le
     /// compte moteur (992:987), socket Q05, umask 0117 pour des droits 0660.
     /// stdout (journal structuré) est redirigé vers un fichier relu en fin de test.
-    fn start(root: &Path) -> Self {
+    /// `flow_dir` (le cwd initial du harnais, possédé par lui) porte les fichiers
+    /// de flux : créés avant le chown du cwd serveur, ils restent relisibles via
+    /// des descripteurs ouverts même une fois le cwd passé à 0700 effect.
+    fn start(root: &Path, flow_dir: &Path) -> Self {
         let _ = Command::new("sudo").args(["-n", "rm", "-f", Q05_SOCKET]).output();
-        let binary = env!("CARGO_BIN_EXE_swarm-d11-tonic-fixture");
-        let log_path = root.join("server-events.jsonl");
+        // Un serveur résiduel d'un run interrompu tiendrait le binaire (Text file busy)
+        // et la socket : arrêt de tout serveur témoin avant la copie.
+        let _ = Command::new("sudo")
+            .args(["-n", "pkill", "-f", "swarm-q05-server"])
+            .output();
+        // La cible Cargo est 0700 (admission) : le compte effet ne peut pas exécuter
+        // le binaire in situ. Copie possédée par le compte effet dans le cwd serveur.
+        let binary = std::path::Path::new("/srv/swarm-q05-server/swarm-q05-server");
+        let copied = Command::new("sudo")
+            .args([
+                "-n",
+                "cp",
+                env!("CARGO_BIN_EXE_swarm-d11-tonic-fixture"),
+                binary.to_str().expect("utf8 binary path"),
+            ])
+            .output()
+            .expect("copy server binary");
+        assert!(
+            copied.status.success(),
+            "copy server binary failed: {}",
+            String::from_utf8_lossy(&copied.stderr)
+        );
+        let _ = Command::new("sudo")
+            .args(["-n", "chown", "991:986", binary.to_str().expect("utf8 binary path")])
+            .output()
+            .expect("chown server binary");
+        let _ = Command::new("sudo")
+            .args(["-n", "chmod", "0755", binary.to_str().expect("utf8 binary path")])
+            .output()
+            .expect("chmod server binary");
+        let log_path = flow_dir.join(format!("server-events-{}.jsonl", server_seq()));
         let stdout = File::create(&log_path).expect("create server log");
-        let stderr = File::create(root.join("server-stderr.txt")).expect("create stderr log");
+        let stderr = File::create(flow_dir.join(format!("server-stderr-{}.txt", server_seq())))
+            .expect("create stderr log");
         // `sudo -u` ne traverse pas setpriv ici : le binaire de fixture n'a besoin
         // d'aucune capacité, umask posé par sh.
         let child = Command::new("sudo")
@@ -89,8 +136,11 @@ impl Server {
                 EFFECT_USER,
                 "/bin/sh",
                 "-c",
-                "umask 0117; exec \"$0\" \"$@\"",
-                binary,
+                &format!(
+                    "umask 0117; Q05_SOCKET={q05_socket} Q05_PEER_UID=992 Q05_PEER_GID=987 exec \"$0\" \"$@\"",
+                    q05_socket = Q05_SOCKET
+                ),
+                binary.to_str().expect("utf8 binary path"),
                 "0",
             ])
             .env("Q05_SOCKET", Q05_SOCKET)
@@ -111,7 +161,12 @@ impl Server {
         // Attente de la socket témoin (préparée par le serveur avant son READY).
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
-            if std::path::Path::new(Q05_SOCKET).exists() {
+            // Le répertoire Q05 est 2750 effect:engine : le harnais (hors groupe) ne
+            // peut pas stat dedans ; la présence de la socket se lit via sudo.
+            let check = Command::new("sudo")
+                .args(["-n", "test", "-S", Q05_SOCKET])
+                .status();
+            if matches!(check, Ok(status) if status.success()) {
                 break;
             }
             assert!(
@@ -153,7 +208,9 @@ impl Drop for Server {
 
 /// Exécute le témoin client sous un compte système précis ; retourne stdout.
 fn run_client(user: Option<&str>, action: &str) -> (i32, String, String) {
-    let binary = env!("CARGO_BIN_EXE_q05-client");
+    // La cible Cargo est 0700 : le compte moteur exécute la copie lisible posée
+    // dans /srv/swarm-q05-server (cf. préparation au début du test).
+    let binary = "/srv/swarm-q05-server/q05-client";
     let mut command = if user.is_some() {
         let mut c = Command::new("sudo");
         c.args(["-n", "-u", user.expect("checked"), binary]);
@@ -183,7 +240,7 @@ fn sudo_stat_record(root: &Path) -> (u64, Vec<u8>) {
     let mut parts = line.split_whitespace();
     let ino: u64 = parts.next().expect("inode").parse().expect("inode number");
     let mode: u32 = parts.next().expect("mode").parse().expect("mode octal");
-    assert_eq!(mode, 600, "record mode 0600");
+    assert_eq!(mode, 660, "record mode 0660 (umask 0117 du compte effet)");
     let cat = Command::new("sudo")
         .args(["-n", "cat", path.to_str().expect("utf8")])
         .output()
@@ -198,7 +255,40 @@ async fn q05_kernel_identity_socket_rights_and_single_mutation_recovery() {
     assert_eq!(meta.permissions().mode() & 0o7777, 0o2750, "mode 2750");
 
     let root = server_root();
+    // Les fichiers de flux (journal stdout) restent dans le répertoire du harnais,
+    // jamais chowné : le harnais les relit après le run serveur.
+    let flow_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).to_path_buf();
     chown_effect(&root);
+    // Copie du témoin client dans la zone exécutable par les comptes système.
+    let client_copy = Command::new("sudo")
+        .args([
+            "-n",
+            "cp",
+            env!("CARGO_BIN_EXE_q05-client"),
+            "/srv/swarm-q05-server/q05-client",
+        ])
+        .output()
+        .expect("copy client binary");
+    assert!(
+        client_copy.status.success(),
+        "copy client failed: {}",
+        String::from_utf8_lossy(&client_copy.stderr)
+    );
+    for command in [
+        ["-n", "chown", "991:986", "/srv/swarm-q05-server/q05-client"],
+        ["-n", "chmod", "0755", "/srv/swarm-q05-server/q05-client"],
+    ] {
+        let _ = Command::new("sudo").args(command).output();
+    }
+    // État propre : aucun record résiduel d'un run précédent dans le cwd serveur.
+    let _ = Command::new("sudo")
+        .args([
+            "-n",
+            "rm",
+            "-f",
+            root.join("record").to_str().expect("utf8 record path"),
+        ])
+        .output();
 
     // 1. Hors groupe : la connexion à la socket est refusée par le noyau (EACCES)
     //    avant tout échange — d'abord sur l'absence de socket (NotFound), puis sur
@@ -223,11 +313,20 @@ async fn q05_kernel_identity_socket_rights_and_single_mutation_recovery() {
     let _ = Command::new("sudo").args(["-n", "rm", "-f", "/run/swarm-q05/witness.sock"]).output();
 
     // 2. Serveur sous le compte effet, socket Q05 : droits et propriété.
-    let server = Server::start(&root);
-    let sock_meta = fs::metadata(Q05_SOCKET).expect("q05 socket exists");
-    assert_eq!(sock_meta.uid(), EFFECT_UID, "socket owned by effect");
-    assert_eq!(sock_meta.gid(), ENGINE_GID, "socket group engine (setgid)");
-    assert_eq!(sock_meta.permissions().mode() & 0o777, 0o660, "socket mode 0660");
+    let server = Server::start(&root, &flow_dir);
+    let stat = Command::new("sudo")
+        .args(["-n", "stat", "-c", "%u %g %a", Q05_SOCKET])
+        .output()
+        .expect("stat q05 socket");
+    assert!(stat.status.success(), "stat socket failed");
+    let line = String::from_utf8_lossy(&stat.stdout).into_owned();
+    let mut parts = line.split_whitespace();
+    let uid: u32 = parts.next().expect("uid").parse().expect("uid number");
+    let gid: u32 = parts.next().expect("gid").parse().expect("gid number");
+    let mode: u32 = parts.next().expect("mode").parse().expect("mode octal");
+    assert_eq!(uid, EFFECT_UID, "socket owned by effect");
+    assert_eq!(gid, ENGINE_GID, "socket group engine (setgid)");
+    assert_eq!(mode, 660, "socket mode 0660");
 
     // 3. Identité noyau : dépôt et relecture réussis sous le compte moteur.
     let (code, out, err) = run_client(Some(ENGINE_USER), "submit");
@@ -240,7 +339,12 @@ async fn q05_kernel_identity_socket_rights_and_single_mutation_recovery() {
     assert!(out.contains("OK q05"), "{out}");
     assert_eq!(sudo_stat_record(&root), original, "read must not rewrite");
 
-    // 4. Journal structuré : dépôt puis relecture observés côté serveur.
+    // Re-soumission des mêmes termes : relecture idempotente (aucune écriture).
+    let (code, out, err) = run_client(Some(ENGINE_USER), "submit");
+    assert_eq!(code, 0, "idempotent resubmit failed: {out}{err}");
+    assert_eq!(sudo_stat_record(&root), original, "resubmit must not rewrite");
+
+    // 4. Journal structuré : dépôt, relecture et idempotence observés côté serveur.
     let events = server.events();
     assert!(
         events.iter().any(|l| l.contains("\"event\":\"commit\"")),
@@ -250,18 +354,22 @@ async fn q05_kernel_identity_socket_rights_and_single_mutation_recovery() {
         events.iter().any(|l| l.contains("\"event\":\"replay\"")),
         "replay event missing in {events:?}"
     );
+    assert!(
+        events.iter().any(|l| l.contains("\"event\":\"read\"")),
+        "read event missing in {events:?}"
+    );
     drop(server);
 
     // 5. Rupture après dépôt : le témoin perd la réponse, le serveur s'arrête
     //    après enregistrement ; le redémarrage relit les mêmes octets, et une
     //    re-soumission des mêmes termes ne crée pas de seconde mutation.
-    let server = Server::start(&root);
+    let server = Server::start(&root, &flow_dir);
     let (code, out, err) = run_client(Some(ENGINE_USER), "submit-and-lose");
     assert_eq!(code, 0, "loss witness failed: {out}{err}");
     server.kill();
     let after_loss = sudo_stat_record(&root);
 
-    let server = Server::start(&root);
+    let server = Server::start(&root, &flow_dir);
     let (code, out, err) = run_client(Some(ENGINE_USER), "read");
     assert_eq!(code, 0, "read after recovery failed: {out}{err}");
     assert!(out.contains("OK q05"), "{out}");

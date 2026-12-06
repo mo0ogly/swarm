@@ -216,10 +216,16 @@ impl Fixture for FixtureSvc {
             .lock()
             .map_err(|_| Status::internal("record lock poisoned"))?;
         match load()? {
-            Some(rec) if rec.id == req.id => Ok(Response::new(Reply {
-                payload: rec.payload.clone(),
-            })),
-            _ => Err(Status::not_found("no committed record")),
+            Some(rec) if rec.id == req.id => {
+                log_event("read", "committed record replayed, no write");
+                Ok(Response::new(Reply {
+                    payload: rec.payload.clone(),
+                }))
+            }
+            _ => {
+                log_event("refused", "no committed record for read");
+                Err(Status::not_found("no committed record"))
+            }
         }
     }
 }
