@@ -38,6 +38,7 @@ mod task_model;
 mod graph_batch;
 pub use graph_batch::{decode_graph_batch, GraphBatchRequest, GraphBatchPreview, GraphTaskChange, GraphTaskDefinition};
 mod task_report;
+mod task_report_journal;
 pub use task_model::{decode_task_model_request, TaskModelPreview, TaskModelRequest};
 pub use task_report::{decode_task_report_request, TaskReportRequest};
 #[cfg(target_os = "linux")]
