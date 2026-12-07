@@ -465,6 +465,67 @@ mod tests {
         assert_eq!(console, b"invoice-draft-recorded-in-memory\n");
     }
 
+    /// Lot 49 (Q04), absent right: a mandate issued for ANOTHER recipient
+    /// confers nothing on this receiver. Same receiver, domain, policy,
+    /// revision and exact candidate as the valid control recorded by
+    /// `witness`; only the mandate's recipient differs. Proves the typed
+    /// `MandateMismatch` on the plain and on the diagnosed path, an unchanged
+    /// draft list after each refusal, the fixed safe code in journal and
+    /// console with neither recipient nor any invoice value, and that the
+    /// valid mandate then appends exactly one more draft. In-memory pilot
+    /// only: no authenticated mandate issuer, storage or delivery is proven.
+    #[test]
+    fn mandate_for_another_recipient_preserves_receiver_and_hides_recipients() {
+        const OTHER: &str = "other-receiver";
+        let policy = policy();
+        let terms = expected();
+        let valid = InvoiceDraftMandate {
+            terms: &terms,
+            recipient: RECIPIENT,
+        };
+        let other = InvoiceDraftMandate {
+            terms: &terms,
+            recipient: OTHER,
+        };
+        let (mut receiver, domain) = witness(&policy, &valid);
+        assert_eq!(
+            receiver.record(VALID, &other, &domain, &policy, REVISION),
+            Err(InvoiceDraftRefusal::MandateMismatch)
+        );
+        assert_eq!(receiver.drafts(), &[expected()]);
+
+        let mut journal = Vec::new();
+        let mut console = Vec::new();
+        let (result, outputs) = receiver.record_with_diagnostics(
+            VALID,
+            &other,
+            &domain,
+            &policy,
+            REVISION,
+            &mut journal,
+            &mut console,
+        );
+        assert_eq!(result, Err(InvoiceDraftRefusal::MandateMismatch));
+        assert!(outputs.journal.is_none() && outputs.console.is_none());
+        assert_eq!(receiver.drafts(), &[expected()]);
+        assert_eq!(
+            journal,
+            b"WARN biba-invoice-draft: invoice-draft-mandate-mismatch\n"
+        );
+        assert_eq!(console, b"invoice-draft-mandate-mismatch\n");
+        for output in [&journal, &console] {
+            let text = String::from_utf8(output.clone()).expect("ASCII diagnostics");
+            for private in [OTHER, RECIPIENT, "demo", "7000", "EUR"] {
+                assert!(!text.contains(private), "diagnostic exposed {private}");
+            }
+        }
+
+        receiver
+            .record(VALID, &valid, &domain, &policy, REVISION)
+            .expect("the valid mandate still records after the refusals");
+        assert_eq!(receiver.drafts(), &[expected(), expected()]);
+    }
+
     /// Failed diagnostics preserve the single draft append or the typed policy
     /// refusal. Observe the actual safe journal and stderr bytes separately.
     #[test]
