@@ -372,6 +372,96 @@ fn settlement_call_cli_separated_exact_agreement_and_recovery() {
     owned.project.close().unwrap();
 }
 
+/// Lot 47: a mandate that expires before the first effect refuses the public
+/// commitment and writes nothing; a fresh mandate on the same retained request
+/// then records exactly one effect.
+///
+/// The valid control shares every precondition (separated policy, exact
+/// request/approval bytes, signed grant fixture): only the mandate deadline
+/// differs. The expiry is real: the mandate carries an explicit short
+/// `expires_at` and the test waits for that deadline on the system clock, the
+/// contract value under test, not a verification timeout. Request and approval
+/// run in-process before the deadline; if the host is too slow they fail
+/// loudly instead of producing a false refusal witness. Refusal output must
+/// carry no fixture token or startup password. Fictitious SQLite effects only;
+/// this neither proves a commit-time expiry race nor an accepted service.
+#[test]
+fn settlement_call_cli_expired_mandate_refuses_before_first_effect() {
+    let mut owned = owned();
+    let view: Value = serde_json::from_slice(&owned.project.trust("show", b"{}", "").unwrap().bytes).unwrap();
+    let mut ids = view["identities"].clone();
+    for id in ids.as_array_mut().unwrap() {
+        if id["enrollment_principal"].is_null() {
+            id["token"] = format!("fixture-{}-token", id["subject"].as_str().unwrap()).into();
+        }
+    }
+    ids.as_array_mut().unwrap().push(json!({"subject":"agreement-admin","token":"fixture-admin-token","integrity":3,"roles":["admin"]}));
+    let mut policy = view["policy"].clone();
+    policy["require_separation"] = true.into();
+    let change = json!({"schema_version":1,"event_id":"expiry-config","expected_revision":owned.trust_revision,
+        "reason":"Lot 47 expired mandate fixture","policy":policy,"identities":ids});
+    owned.project.trust("config-apply", &serde_json::to_vec(&change).unwrap(), "").unwrap();
+    owned.trust_revision += 1;
+    let (proposal, context, _) = document();
+    let prepared = owned.project.paea_settlement_request(&owned.ledger, &proposal, &context,
+        swarm_enrollment_authority::paea_action::Operation::Commit).unwrap();
+    let resource = prepared.approval_resource();
+    let action: Value = serde_json::from_slice(prepared.canonical().bytes()).unwrap();
+    let amount = action["action"]["amount_minor"].as_str().unwrap().parse::<i64>().unwrap();
+    let currency = action["action"]["currency"].as_str().unwrap();
+    let beneficiary = action["action"]["beneficiary_account_id"].as_str().unwrap();
+    let trust = |op: &str, command: Value, token: &str| -> Value {
+        serde_json::from_slice(&owned.project.trust(op, &serde_json::to_vec(&command).unwrap(), token).unwrap().bytes).unwrap()
+    };
+    // Whole-second deadline a few seconds ahead: mandates store second precision.
+    let deadline = time::OffsetDateTime::now_utc().replace_nanosecond(0).unwrap() + time::Duration::seconds(4);
+    let expires_at = deadline.format(&time::format_description::well_known::Rfc3339).unwrap();
+    let agree = |suffix: &str, expires: Option<&str>| -> Value {
+        let mandate = format!("lot47-mandate-{suffix}");
+        let mut create = json!({"schema_version":1,"event_id":format!("lot47-mandate-{suffix}"),"mandate_id":mandate,
+            "subject":"requester","actions":["settle"],"resource":resource,"max_amount_minor":amount,
+            "currency":currency,"beneficiary":beneficiary});
+        if let Some(expires) = expires {
+            create["expires_at"] = expires.into();
+        }
+        trust("mandate-create", create, "fixture-admin-token");
+        let requested = trust("request", json!({"schema_version":1,"event_id":format!("lot47-request-{suffix}"),"mandate_id":mandate,
+            "resource":resource,"amount_minor":amount,"currency":currency,"beneficiary":beneficiary,
+            "idempotency_key":format!("lot47-key-{suffix}")}),"fixture-requester-token");
+        assert_eq!(requested["state"], "pending_approval");
+        let approved = trust("approve", json!({"schema_version":1,"event_id":format!("lot47-approve-{suffix}"),
+            "action_id":requested["id"],"mandate_id":mandate,"content_digest":requested["content_digest"],
+            "resource":resource,"amount_minor":amount,"currency":currency,"beneficiary":beneficiary}),"fixture-approver-token");
+        assert_eq!(approved["state"], "approved");
+        approved
+    };
+    agree("expired", Some(&expires_at));
+    assert!(time::OffsetDateTime::now_utc() < deadline, "approval completed after the mandate deadline: no valid expiry witness");
+    while time::OffsetDateTime::now_utc() <= deadline {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let (status, output, error) = invoke(&owned, "commit", false);
+    assert!(!status.success(), "expired mandate reached the effect: {output}");
+    assert_eq!(count(owned.ledger_dir.path()), 0);
+    for secret in ["fixture-requester-token", "fixture-approver-token", "fixture-admin-token", "STARTUP_FIXTURE_PASSWORD"] {
+        assert!(!output.contains(secret) && !error.contains(secret), "refusal output leaked {secret}");
+    }
+    let refusal: Value = serde_json::from_str(error.trim()).expect("refusal must be one JSON diagnostic");
+    assert_eq!(refusal["error"], "paea-settlement-attributed-admission-required");
+    println!("lot47-expired-refusal code={}", refusal["error"]);
+    // Same request bytes and grant fixture, only a current mandate differs.
+    let approved = agree("current", None);
+    prepared.close().unwrap();
+    let (status, output, error) = invoke(&owned, "commit", false);
+    assert!(status.success(), "{error}");
+    let reply: Value = serde_json::from_str(output.trim()).unwrap();
+    assert_eq!(reply["replayed"], false);
+    assert_eq!(reply["agreement"]["action_id"], approved["id"]);
+    assert_eq!(count(owned.ledger_dir.path()), 1);
+    owned.ledger.close().unwrap();
+    owned.project.close().unwrap();
+}
+
 /// Select the designated production image with a mandatory full hash witness at
 /// every spawn, or the Cargo test binary when no image is designated. Reuses the
 /// retained delivered-settlement harness contract; a wrong pin fails before exec.
