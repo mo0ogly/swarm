@@ -206,13 +206,21 @@ fn effect_config(root: &Path) -> Vec<u8> {
 fn effect_config_agreement(root: &Path) -> Vec<u8> {
     // Idempotent on both regimes: a fresh root (no state file) applies at
     // expected revision 0 with a stable event id; a retained root already
-    // configured applies a run-unique event at its actual current revision.
+    // configured applies an event unique per harness CALL (process id plus a
+    // per-process sequence, like `effect_config`) at its actual current
+    // revision. A process-only nonce conflicted (`event_conflict`) as soon as
+    // two tests of one run used this agreement configuration.
     let fresh = !root.join(".swarm/trust-actions.json").exists();
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let (event_id, expected) = if fresh {
         ("promote-effect-config-agreement".to_owned(), 0)
     } else {
         (
-            format!("promote-effect-config-agreement-{}", std::process::id()),
+            format!(
+                "promote-effect-config-agreement-{}-{}",
+                std::process::id(),
+                SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            ),
             current_trust_revision(root),
         )
     };
