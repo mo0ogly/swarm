@@ -29,7 +29,8 @@
         "debug_omits_invoice_values_without_changing_json ... ok",
         "record_diagnostics_preserve_drafts_and_hide_invoice_fields ... ok",
         "record_diagnostic_write_failures_preserve_draft_and_policy_refusal ... ok",
-        "7 passed; 0 failed"
+        "mandate_for_another_recipient_preserves_receiver_and_hides_recipients ... ok",
+        "8 passed; 0 failed"
       ],
       "required_stderr": ["invoice-draft-recorded-in-memory"]
     }
