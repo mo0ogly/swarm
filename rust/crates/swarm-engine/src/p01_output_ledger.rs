@@ -481,4 +481,248 @@ mod tests {
             .unwrap();
         assert_eq!(charged, (1, 2));
     }
+
+    /// Final outcome of one witness request: what the ledger answered once it
+    /// was reachable, how many pre-commit lock refusals preceded it and how
+    /// many commits were reported with an unknown outcome.
+    struct Attempt {
+        outcome: Result<Reservation, BudgetError>,
+        busy_refusals: usize,
+        unknown_commits: usize,
+    }
+
+    /// Shared progress of the witness presenters: number of completed ledger
+    /// attempts and number of presenters that returned their final outcome.
+    struct Turns {
+        state: std::sync::Mutex<(u64, usize)>,
+        changed: std::sync::Condvar,
+        presenters: usize,
+    }
+
+    impl Turns {
+        fn new(presenters: usize) -> Self {
+            Self {
+                state: std::sync::Mutex::new((0, 0)),
+                changed: std::sync::Condvar::new(),
+                presenters,
+            }
+        }
+
+        /// Record one completed attempt. When `retry` is set, block until
+        /// another presenter completes an attempt or every other presenter
+        /// has returned: the wait follows the competitor's actual progress.
+        fn completed(&self, retry: bool) {
+            let mut state = self.state.lock().unwrap();
+            state.0 += 1;
+            let mine = state.0;
+            if !retry {
+                state.1 += 1;
+            }
+            self.changed.notify_all();
+            while retry && state.0 == mine && state.1 + 1 < self.presenters {
+                state = self.changed.wait(state).unwrap();
+            }
+        }
+    }
+
+    /// Witness consumer for the tests below, not a product emitter: it opens
+    /// its own zero-wait connection, asks for the reservation and appends the
+    /// emission identifier to `emitted` only after `Reservation::Charged`. A
+    /// replay acknowledges an existing charge and never emits: the ledger does
+    /// not say which presenter charged, so after an unknown commit a replay is
+    /// not proof that this presenter owns the emission (at most one emission
+    /// per charge, possibly none). A `DatabaseBusy` refusal or an unknown
+    /// commit emits nothing and the same identifier and bytes are presented
+    /// again, which is the ledger reread required before retry. Each new
+    /// presentation waits for the competing presenter to complete an attempt
+    /// (`Turns`), never for a count or a delay.
+    fn request(
+        path: &std::path::Path,
+        window: &BudgetWindow<'_>,
+        start: &std::sync::Barrier,
+        turns: &Turns,
+        emission: &str,
+        text: &str,
+        emitted: &std::sync::Mutex<Vec<String>>,
+    ) -> Attempt {
+        let mut db = Connection::open(path).unwrap();
+        db.busy_timeout(std::time::Duration::ZERO).unwrap();
+        start.wait();
+        let (mut busy_refusals, mut unknown_commits) = (0, 0);
+        loop {
+            let outcome = reserve(&mut db, window, 21, emission, text);
+            match &outcome {
+                Err(BudgetError::Storage(cause))
+                    if cause.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) =>
+                {
+                    busy_refusals += 1;
+                    turns.completed(true);
+                    continue;
+                }
+                Err(BudgetError::CommitUnknown { operation, cause }) => {
+                    assert_eq!(*operation, "reservation");
+                    assert_eq!(
+                        cause.sqlite_error_code(),
+                        Some(rusqlite::ErrorCode::DatabaseBusy)
+                    );
+                    unknown_commits += 1;
+                    turns.completed(true);
+                    continue;
+                }
+                _ => {}
+            }
+            if matches!(outcome, Ok(Reservation::Charged)) {
+                emitted.lock().unwrap().push(emission.to_owned());
+            }
+            turns.completed(false);
+            return Attempt {
+                outcome,
+                busy_refusals,
+                unknown_commits,
+            };
+        }
+    }
+
+    /// Run two witness requests released together on separate connections.
+    fn race(
+        path: &std::path::Path,
+        window: &BudgetWindow<'_>,
+        requests: [(&str, &str); 2],
+        emitted: &std::sync::Mutex<Vec<String>>,
+    ) -> Vec<Attempt> {
+        let start = std::sync::Barrier::new(2);
+        let turns = Turns::new(2);
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = requests
+                .iter()
+                .map(|(emission, text)| {
+                    let (start, turns) = (&start, &turns);
+                    scope.spawn(move || {
+                        request(path, window, start, turns, emission, text, emitted)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .collect()
+        })
+    }
+
+    /// Rows and bytes charged in one scope, read on a fresh connection.
+    fn charged(path: &std::path::Path, scope: &str) -> (i64, i64) {
+        Connection::open(path)
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM p01_charges WHERE scope = ?1",
+                [scope],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+    }
+
+    /// Lot 51. Under a one-call ceiling, two concurrent requests with distinct
+    /// identifiers yield exactly one charge and one emission; the other is
+    /// refused as exhausted and emits nothing. Two concurrent presentations of
+    /// the same identifier and bytes yield one charge, one replay and a single
+    /// emission. An unconfigured ceiling and a ledger whose tables are absent
+    /// refuse before any emission and leave the charges unchanged.
+    ///
+    /// Observed while writing this witness: with zero-wait connections the
+    /// commit of a reservation can itself be refused as busy by the competing
+    /// presenter. The ledger then reports an unknown commit although nothing
+    /// was charged; presenting the same request again settles it. The counts
+    /// of such refusals depend on scheduling and are printed, not asserted.
+    ///
+    /// Scope: isolated file database and the test's own witness consumer. No
+    /// product emitter calls this ledger, so the order "reservation before
+    /// emission" is established for this witness only.
+    #[test]
+    fn p01_concurrent_requests_charge_once_and_emit_only_after_reservation() {
+        let directory = tempfile::tempdir_in(crate::fallback_area()).unwrap();
+        let path = directory.path().join("concurrent-p01.sqlite");
+        let mut settings = settings();
+        settings.p01_output_max_calls = Some(SettingCap(Some(SettingCount(1))));
+        let distinct = BudgetWindow {
+            scope: "distinct",
+            starts_at: 20,
+            policy_revision: 2,
+            settings: &settings,
+        };
+        let replayed = BudgetWindow {
+            scope: "replayed",
+            ..distinct
+        };
+        let mut db = Connection::open(&path).unwrap();
+        install(&mut db).unwrap();
+        register(&mut db, &distinct).unwrap();
+        register(&mut db, &replayed).unwrap();
+        drop(db);
+        let emitted = std::sync::Mutex::new(Vec::new());
+
+        let attempts = race(&path, &distinct, [("left", "é"), ("right", "é")], &emitted);
+        let won: Vec<_> = attempts
+            .iter()
+            .filter(|attempt| matches!(attempt.outcome, Ok(Reservation::Charged)))
+            .collect();
+        let refused: Vec<_> = attempts
+            .iter()
+            .filter(|attempt| matches!(attempt.outcome, Err(BudgetError::Exhausted)))
+            .collect();
+        assert_eq!(
+            (won.len(), refused.len()),
+            (1, 1),
+            "outcomes: {:?}",
+            attempts
+                .iter()
+                .map(|attempt| match &attempt.outcome {
+                    Err(BudgetError::Storage(cause)) => format!("storage {:?}", cause.sqlite_error()),
+                    other => format!("{other:?}"),
+                })
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(charged(&path, "distinct"), (1, 2));
+        let first = emitted.lock().unwrap().clone();
+        assert_eq!(first.len(), 1);
+        assert!(first[0] == "left" || first[0] == "right");
+
+        let attempts = race(&path, &replayed, [("same", "é"), ("same", "é")], &emitted);
+        let mut outcomes: Vec<_> = attempts
+            .iter()
+            .map(|attempt| *attempt.outcome.as_ref().unwrap())
+            .collect();
+        outcomes.sort_by_key(|outcome| *outcome == Reservation::Replay);
+        assert_eq!(outcomes, [Reservation::Charged, Reservation::Replay]);
+        assert_eq!(charged(&path, "replayed"), (1, 2));
+        assert_eq!(*emitted.lock().unwrap(), [first[0].as_str(), "same"]);
+        println!(
+            "p01-concurrency-witness same-identifier busy_refusals={} unknown_commits={}",
+            attempts
+                .iter()
+                .map(|attempt| attempt.busy_refusals)
+                .sum::<usize>(),
+            attempts
+                .iter()
+                .map(|attempt| attempt.unknown_commits)
+                .sum::<usize>()
+        );
+
+        let (single, alone) = (std::sync::Barrier::new(1), Turns::new(1));
+        let unconfigured = EngineSettingsValues::installation_defaults().unwrap();
+        let no_ceiling = BudgetWindow {
+            settings: &unconfigured,
+            ..distinct
+        };
+        let attempt = request(&path, &no_ceiling, &single, &alone, "no-ceiling", "é", &emitted);
+        assert!(matches!(attempt.outcome, Err(BudgetError::Unconfigured)));
+        let absent = directory.path().join("absent-ledger.sqlite");
+        let attempt = request(&absent, &distinct, &single, &alone, "no-ledger", "é", &emitted);
+        let Err(BudgetError::Storage(cause)) = &attempt.outcome else {
+            panic!("expected the absent ledger to refuse");
+        };
+        assert_eq!(cause.sqlite_error_code(), Some(rusqlite::ErrorCode::Unknown));
+        assert_eq!(emitted.lock().unwrap().len(), 2);
+        assert_eq!(charged(&path, "distinct"), (1, 2));
+        assert_eq!(charged(&path, "replayed"), (1, 2));
+    }
 }
