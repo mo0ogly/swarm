@@ -508,25 +508,58 @@ mod tests {
             }
         }
 
-        /// Record one completed attempt. When `retry` is set, block until
+        /// Lock the shared progress even if a presenter panicked while
+        /// holding it: the counters stay meaningful for the surviving peer.
+        fn state(&self) -> std::sync::MutexGuard<'_, (u64, usize)> {
+            self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+        }
+
+        /// Register one presenter. Dropping the returned guard records its
+        /// end and wakes the peer, on normal return and on panic alike.
+        fn enter(&self) -> Presenter<'_> {
+            Presenter(self)
+        }
+
+        /// Record one attempt that must be presented again, then block until
         /// another presenter completes an attempt or every other presenter
-        /// has returned: the wait follows the competitor's actual progress.
-        fn completed(&self, retry: bool) {
-            let mut state = self.state.lock().unwrap();
+        /// has ended: the wait follows the competitor's actual progress.
+        fn retry_after_peer(&self) {
+            let mut state = self.state();
             state.0 += 1;
             let mine = state.0;
-            if !retry {
-                state.1 += 1;
-            }
             self.changed.notify_all();
-            while retry && state.0 == mine && state.1 + 1 < self.presenters {
-                state = self.changed.wait(state).unwrap();
+            while state.0 == mine && state.1 + 1 < self.presenters {
+                state = self
+                    .changed
+                    .wait(state)
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
             }
         }
     }
 
-    /// Witness consumer for the tests below, not a product emitter: it opens
-    /// its own zero-wait connection, asks for the reservation and appends the
+    /// Presence of one witness presenter; its drop is the observable end.
+    struct Presenter<'a>(&'a Turns);
+
+    impl Drop for Presenter<'_> {
+        fn drop(&mut self) {
+            let mut state = self.0.state();
+            state.0 += 1;
+            state.1 += 1;
+            self.0.changed.notify_all();
+        }
+    }
+
+    /// Open one zero-wait witness connection. Callers prepare every
+    /// connection before the presenters meet, so a failure here ends the test
+    /// before any thread waits for a peer.
+    fn connect(path: &std::path::Path) -> Connection {
+        let db = Connection::open(path).unwrap();
+        db.busy_timeout(std::time::Duration::ZERO).unwrap();
+        db
+    }
+
+    /// Witness consumer for the tests below, not a product emitter: on the
+    /// prepared zero-wait connection it asks for the reservation and appends the
     /// emission identifier to `emitted` only after `Reservation::Charged`. A
     /// replay acknowledges an existing charge and never emits: the ledger does
     /// not say which presenter charged, so after an unknown commit a replay is
@@ -535,9 +568,11 @@ mod tests {
     /// commit emits nothing and the same identifier and bytes are presented
     /// again, which is the ledger reread required before retry. Each new
     /// presentation waits for the competing presenter to complete an attempt
-    /// (`Turns`), never for a count or a delay.
+    /// or to end (`Turns`), never for a count or a delay. Nothing fallible
+    /// precedes the rendezvous, and the presenter's end is recorded by a drop
+    /// guard, so a failing presenter cannot leave its peer waiting.
     fn request(
-        path: &std::path::Path,
+        mut db: Connection,
         window: &BudgetWindow<'_>,
         start: &std::sync::Barrier,
         turns: &Turns,
@@ -545,8 +580,7 @@ mod tests {
         text: &str,
         emitted: &std::sync::Mutex<Vec<String>>,
     ) -> Attempt {
-        let mut db = Connection::open(path).unwrap();
-        db.busy_timeout(std::time::Duration::ZERO).unwrap();
+        let _presence = turns.enter();
         start.wait();
         let (mut busy_refusals, mut unknown_commits) = (0, 0);
         loop {
@@ -556,7 +590,7 @@ mod tests {
                     if cause.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy) =>
                 {
                     busy_refusals += 1;
-                    turns.completed(true);
+                    turns.retry_after_peer();
                     continue;
                 }
                 Err(BudgetError::CommitUnknown { operation, cause }) => {
@@ -566,7 +600,7 @@ mod tests {
                         Some(rusqlite::ErrorCode::DatabaseBusy)
                     );
                     unknown_commits += 1;
-                    turns.completed(true);
+                    turns.retry_after_peer();
                     continue;
                 }
                 _ => {}
@@ -574,7 +608,6 @@ mod tests {
             if matches!(outcome, Ok(Reservation::Charged)) {
                 emitted.lock().unwrap().push(emission.to_owned());
             }
-            turns.completed(false);
             return Attempt {
                 outcome,
                 busy_refusals,
@@ -592,14 +625,14 @@ mod tests {
     ) -> Vec<Attempt> {
         let start = std::sync::Barrier::new(2);
         let turns = Turns::new(2);
+        let connections = [connect(path), connect(path)];
         std::thread::scope(|scope| {
-            let handles: Vec<_> = requests
-                .iter()
-                .map(|(emission, text)| {
+            let handles: Vec<_> = connections
+                .into_iter()
+                .zip(requests)
+                .map(|(db, (emission, text))| {
                     let (start, turns) = (&start, &turns);
-                    scope.spawn(move || {
-                        request(path, window, start, turns, emission, text, emitted)
-                    })
+                    scope.spawn(move || request(db, window, start, turns, emission, text, emitted))
                 })
                 .collect();
             handles
@@ -713,10 +746,10 @@ mod tests {
             settings: &unconfigured,
             ..distinct
         };
-        let attempt = request(&path, &no_ceiling, &single, &alone, "no-ceiling", "é", &emitted);
+        let attempt = request(connect(&path), &no_ceiling, &single, &alone, "no-ceiling", "é", &emitted);
         assert!(matches!(attempt.outcome, Err(BudgetError::Unconfigured)));
         let absent = directory.path().join("absent-ledger.sqlite");
-        let attempt = request(&absent, &distinct, &single, &alone, "no-ledger", "é", &emitted);
+        let attempt = request(connect(&absent), &distinct, &single, &alone, "no-ledger", "é", &emitted);
         let Err(BudgetError::Storage(cause)) = &attempt.outcome else {
             panic!("expected the absent ledger to refuse");
         };
@@ -724,5 +757,29 @@ mod tests {
         assert_eq!(emitted.lock().unwrap().len(), 2);
         assert_eq!(charged(&path, "distinct"), (1, 2));
         assert_eq!(charged(&path, "replayed"), (1, 2));
+    }
+
+    /// A presenter that fails after the rendezvous still ends observably: the
+    /// peer waiting for its progress is released instead of waiting forever.
+    #[test]
+    fn p01_witness_peer_is_released_when_a_presenter_fails() {
+        let turns = Turns::new(2);
+        let start = std::sync::Barrier::new(2);
+        let failed = std::thread::scope(|scope| {
+            let failing = scope.spawn(|| {
+                let _presence = turns.enter();
+                start.wait();
+                panic!("synthetic presenter failure");
+            });
+            let waiting = scope.spawn(|| {
+                let _presence = turns.enter();
+                start.wait();
+                turns.retry_after_peer();
+            });
+            waiting.join().unwrap();
+            failing.join().is_err()
+        });
+        assert!(failed);
+        assert_eq!(*turns.state(), (3, 2));
     }
 }

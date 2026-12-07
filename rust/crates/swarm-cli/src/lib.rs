@@ -1974,6 +1974,19 @@ fn report(error: CliError, json_mode: bool, english: bool, err: &mut dyn Write) 
     } else if matches!(
         &error,
         CliError::Root(cause)
+            if cause.code() == "preparation-cli-workspace-witness-invalid"
+    ) {
+        // Distinct from the missing attribution above: bytes were received but
+        // they are not a usable attribution, so checking is not enough.
+        let detail = if english {
+            "The workspace attribution received by the helper is malformed. Have the engine issue a new attribution before preparing again."
+        } else {
+            "L’attribution d’espace de travail reçue par le helper est malformée. Faites émettre une nouvelle attribution par le moteur avant de refaire la préparation."
+        };
+        format!("{} — {detail}", error.code())
+    } else if matches!(
+        &error,
+        CliError::Root(cause)
             if matches!(cause.as_ref(), swarm_engine::RootStoreError::Launch(launch)
                 if matches!(launch.as_ref(), swarm_engine::AgentLaunchError::Cause {
                     code: "biba-workspace-instance-changed",
@@ -2403,6 +2416,52 @@ mod recorded_work_tests {
                     assert!(result.diagnostic_error.is_none());
                     let message = String::from_utf8(stderr).unwrap();
                     assert!(!message.contains("private fixture cause"));
+                    if json {
+                        let failure: serde_json::Value = serde_json::from_str(&message).unwrap();
+                        assert_eq!(failure["failure"]["code"], code);
+                        assert_eq!(failure["failure"]["retryable"], false);
+                        assert!(failure["failure"]["message"].as_str().unwrap().ends_with(detail));
+                    } else {
+                        assert!(message.contains(code));
+                        assert!(message.trim_end().ends_with(detail));
+                    }
+                }
+            }
+        }
+    }
+
+    /// A malformed workspace attribution gets its own operator guidance in both
+    /// languages and formats, distinct from the missing-attribution guidance,
+    /// for the direct refusal and for the caused form (truncated frame). The
+    /// stable code, exit status and non-retryable flag are kept and the private
+    /// cause text is never rendered.
+    #[test]
+    fn cli_malformed_workspace_attribution_explains_safe_recovery() {
+        let code = "preparation-cli-workspace-witness-invalid";
+        let missing = [
+            "Check the workspace attribution before retrying.",
+            "Vérifiez l’attribution de l’espace de travail avant de reprendre.",
+        ];
+        for (english, detail) in [
+            (false, "Faites émettre une nouvelle attribution par le moteur avant de refaire la préparation."),
+            (true, "Have the engine issue a new attribution before preparing again."),
+        ] {
+            for json in [false, true] {
+                for cause in [
+                    swarm_engine::RootStoreError::Refused(code),
+                    swarm_engine::preparation_worker_error(
+                        code,
+                        std::io::Error::other("private fixture cause"),
+                    ),
+                ] {
+                    let error = CliError::Root(Box::new(cause));
+                    let mut stderr = Vec::new();
+                    let result = report(error, json, english, &mut stderr);
+                    assert_eq!(result.code, 2);
+                    assert!(result.diagnostic_error.is_none());
+                    let message = String::from_utf8(stderr).unwrap();
+                    assert!(!message.contains("private fixture cause"));
+                    assert!(missing.iter().all(|other| !message.contains(other)));
                     if json {
                         let failure: serde_json::Value = serde_json::from_str(&message).unwrap();
                         assert_eq!(failure["failure"]["code"], code);

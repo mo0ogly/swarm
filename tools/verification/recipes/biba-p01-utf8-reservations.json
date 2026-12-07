@@ -28,7 +28,8 @@
         "p01_reservations_reopen_without_charging_exact_replay ... ok",
         "p01_busy_writer_preserves_the_final_available_charge ... ok",
         "p01_window_refuses_overlap_and_stale_policy_before_new_charge ... ok",
-        "p01_concurrent_requests_charge_once_and_emit_only_after_reservation ... ok"
+        "p01_concurrent_requests_charge_once_and_emit_only_after_reservation ... ok",
+        "p01_witness_peer_is_released_when_a_presenter_fails ... ok"
       ],
       "required_stderr": ["P01 ledger operation failed"]
     }

@@ -270,6 +270,14 @@ Si l’instance ouverte diffère de l’attribution retenue, le helper refuse
 avec le code `biba-workspace-instance-changed`. La CLI conserve le code et
 indique de vérifier l’attribution courante avant de refaire la préparation.
 Le motif est distinct de l’attribution absente et du changement d’exécutable.
+Un test Rust de la frontière (`workspace_instance`) prépare d’abord la même
+instance, remplace ensuite le répertoire au même chemin et présente l’ancienne
+attribution : la préparation refuse avec ce code, sans rien laisser dans les
+deux répertoires, et la répétition de l’ancienne attribution reste refusée. Une
+attribution fraîche de l’instance désormais présente est acceptée. Ce test
+exige Landlock ABI 6 ; sans lui, il constate seulement le refus
+d’indisponibilité et l’écrit. Il ne lance aucun fournisseur et ne couvre ni le
+parcours public du refus ni le journal d’exploitation.
 
 Le gate fournit l’inode attendu du workspace. `Sandbox::prepare_bound` ouvre et
 épingle cet inode avant inspection ; règles Landlock et `fchdir` utilisent ce
@@ -284,7 +292,31 @@ et l’identité du répertoire avant de remettre cette dernière au sandbox. Un
 du témoin remonte `agent-execution-workspace-witness-required`. Un
 format invalide, y compris une trame non vide tronquée, remonte `preparation-cli-workspace-witness-invalid` et une
 identité différente remonte `preparation-cli-workspace-identity-changed` dans
-les diagnostics de préparation. Le descripteur reste détenu pendant
+les diagnostics de préparation. Une erreur de lecture du canal, avant le premier
+octet, au milieu de la trame ou après une trame complète, n’est jamais rapportée
+comme une attribution absente : le décodeur remonte
+`preparation-cli-workspace-witness-read` avec l’erreur système d’origine, et la
+trame de diagnostic du helper comme sa projection par le parent en conservent
+l’errno. Le parent projette ce cas sous le code générique
+`preparation-cli-helper`. Ce comportement est vérifié sur le décodeur et la
+projection avec un lecteur en mémoire, pas sur le canal réel du helper. Un test
+au niveau processus (`preparation_cli_gate`) lance le helper réel avec une
+socket en entrée : une attribution bien formée franchit le contrôle de format et
+atteint le contrôle suivant, alors que dix-huit formes invalides (trame
+tronquée, version inconnue, octet excédentaire) sont refusées avec le code de
+format, y compris quand le chemin de la racine n’existe pas. Le refus précède
+donc l’ouverture de la racine, et avec elle la préparation et l’exécution du
+fournisseur. Base et répertoire de travail restent inchangés. Ce test n’exerce
+pas le parcours nominal enregistré jusqu’au fournisseur. La CLI accompagne le
+code de format invalide d’une consigne propre, en français et en anglais, en
+texte et en JSON : faire émettre une nouvelle attribution par le moteur avant de
+refaire la préparation. Elle est distincte de la consigne de l’attribution
+absente. Un test au niveau processus (`preparation_cli_attribution_classes`)
+compare sur une même base un témoin valide, l’attribution absente et
+l’attribution invalide : codes distincts sur le canal du parent, consignes
+distinctes pour l’opérateur, même code de sortie. L’instance changée et l’erreur
+de lecture du canal ne sont pas atteignables sur cette entrée avec un tour non
+enregistré et n’y sont pas comparées. Le descripteur reste détenu pendant
 l’exécution contrôlée et le nettoyage connu. Le nettoyage refuse une instance
 différente. Le répertoire est hors de `/tmp` et de `.swarm`. Le descripteur
 original du parent ne traverse pas le canal interne.
