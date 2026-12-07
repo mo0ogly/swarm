@@ -13,7 +13,8 @@ l'ordre et sur la même racine :
      mutation (un seul événement `task.submit`) ;
   3. second serveur pendant le bail : refus `mission-lease-already-held`.
 Les comparaisons d'état portent sur toutes les tables SQLite sauf la tenue du
-bail (`mission_supervision*`, `native_mission_lease*`), listée dans la preuve.
+bail (`LEASE_TABLES`), listée dans la preuve ; un écart publie les tables
+divergentes dans `<cas>-state-diff.json`.
 Aucune écriture SQL du harnais, aucun délai global : l'attente du serveur suit
 sa ligne `q05-bind-ready` ou sa sortie. Les preuves vont dans --output.
 
@@ -40,7 +41,10 @@ import rust_mission_watch_worker as worker
 import rust_native_parent_death as parent_death
 
 check = worker.check
-LEASE_TABLE_PREFIXES = ('mission_supervision', 'native_mission_lease')
+# Lease bookkeeping written by any claim/renewal/stop of the native mission
+# lease, including this server's own: current lease row, epoch and the claim
+# receipt. Everything else is business state and must not change on refusal.
+LEASE_TABLES = ('mission_supervision', 'native_mission_lease_epochs', 'native_mission_claim_receipts')
 
 
 def snapshot(owned):
@@ -52,7 +56,7 @@ def snapshot(owned):
     db = sqlite3.connect((owned.root / '.swarm/state.db').as_uri() + '?mode=ro', uri=True, timeout=0)
     try:
         names = [r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")]
-        excluded = [n for n in names if n.startswith(LEASE_TABLE_PREFIXES)]
+        excluded = [n for n in names if n in LEASE_TABLES]
         tables = {}
         for name in names:
             if name in excluded:
@@ -62,6 +66,15 @@ def snapshot(owned):
         return tables, excluded
     finally:
         db.close()
+
+
+def unchanged(owned, before, out, name, code):
+    """Require business tables to equal `before`; publish differing table names."""
+    after = snapshot(owned)[0]
+    if after != before:
+        fixture.publish(out / f'{name}-state-diff.json', dict(
+            differing_tables=sorted(t for t in set(before) | set(after) if before.get(t) != after.get(t))))
+    check(after == before, code)
 
 
 def submit_events(owned):
@@ -153,7 +166,7 @@ def run(swarm, server_bin, client_bin, out):
     r0 = call(client_bin, socket, 'submit', agent, out, 'case0-submit')
     check(not r0['ok'] and r0['code'] == 'PermissionDenied', 'wrong peer was not refused')
     check(wrong.stop() == 0, 'case0 server exit')
-    check(snapshot(owned)[0] == base, 'wrong peer changed business state')
+    unchanged(owned, base, out, 'case0', 'wrong peer changed business state')
     check('q05-bind-peer-identity-mismatch' in codes(wrong), 'peer refusal not journaled')
 
     # 1. Mandat retiré après la prise du bail, avant l'effet.
@@ -165,11 +178,10 @@ def run(swarm, server_bin, client_bin, out):
              expected_revision=current['revision'], reason='Lot 46 bind: revoke mandate before effect'))
     before, _ = snapshot(owned)
     r1 = call(client_bin, socket, 'submit', agent, out, 'case1-submit')
-    after, _ = snapshot(owned)
     r1_read = call(client_bin, socket, 'read', agent, out, 'case1-read-after')
     check(s1.stop() == 0, 'case1 server exit')
     check(not r1['ok'], 'submit under revoked mandate succeeded')
-    check(after == before, 'refused submit changed business state')
+    unchanged(owned, before, out, 'case1', 'refused submit changed business state')
     check(r1_read['payload'] == 'blocked' and submit_events(owned) == 0, 'refusal produced a submission')
     evidence['case1'] = dict(code=r1['code'], message=r1['message'], journal=codes(s1))
 
@@ -184,7 +196,8 @@ def run(swarm, server_bin, client_bin, out):
     check(submit_events(owned) == 1, 'expected exactly one task.submit event')
     replay = call(client_bin, socket, 'submit', agent, out, 'case2-replay')
     check(replay['ok'] and replay['payload'] == 'not-applicable', 'replay was not recognized as already applied')
-    check(snapshot(owned)[0] == committed and submit_events(owned) == 1, 'replay mutated business state')
+    unchanged(owned, committed, out, 'case2-replay', 'replay mutated business state')
+    check(submit_events(owned) == 1, 'replay added a task.submit event')
 
     # 3. Bail exclusif : un second serveur est refusé au démarrage.
     other_socket = sockets / 'rpc2.sock'
