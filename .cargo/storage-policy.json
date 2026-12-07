@@ -1,4 +1,4 @@
 {
   "schema_version": 1,
-  "minimum_free_bytes": 21474836480
+  "minimum_free_bytes": 5000000000
 }
