@@ -276,6 +276,67 @@ fn transport_decision_is_fixed_authorized_and_never_emissive() {
     std::fs::remove_dir_all(&fixture_path).ok();
 }
 
+/// Lot 48 (envelope, unauthorized destination): a destination that IS
+/// attributed, but at a label below the admitted capsule, refuses the
+/// transport decision and nothing is emitted or reserved.
+///
+/// The existing decision test only attributes the destination at the exact
+/// label of the sources, so the BLP output check (no write-down, no
+/// compartment loss, `ExecutionDomain::check_output`) had no transport-level
+/// witness. Two independent owned fixtures vary one thing each from the valid
+/// control: a lower level (`public`) and a lost compartment (`secret`/`a`
+/// instead of `a`,`b`). The valid control is a third fixture built by the same
+/// `bootstrap`, attributed at `secret`/`a`,`b`, which is authorized. Each
+/// attribution is itself accepted (the admin's clearance dominates it): the
+/// refusal comes from the transport-side comparison with the capsule, with the
+/// typed code `blp-access-denied`, and it is stable on repetition.
+///
+/// Proves for each refused fixture: typed refusal on the first call and on an
+/// identical second call, and zero reservation rows after the Root is closed.
+/// Does not prove: any real transmission (the decision is never emissive),
+/// provider confinement, Biba at the effect point, re-attribution of an
+/// existing destination, HTTP or CLI rendering of this refusal.
+#[test]
+fn transport_refuses_destination_labelled_below_the_capsule_without_emission() {
+    let attribute = |f: &Fixture, event: &str, classification: Value| -> Value {
+        call(&f.root, "blp-preparation-destination-attribute", json!({
+            "schema_version":1,"event_id":event,"expected_revision":1,"expected_trust_revision":f.trust_revision(),
+            "connection":"api-local","classification":classification,
+            "expected_base_url":"https://example.invalid/v1","expected_model":"fixed-model",
+            "reason":"explicit destination decision"}), "fixture-admin-token").unwrap()
+    };
+    // Valid control: same construction, destination at the capsule's label.
+    let control = Fixture::new("write-down-control");
+    let admission = bootstrap(&control);
+    attribute(&control, "dest-equal", json!({"level":"secret","compartments":["a","b"]}));
+    let decision = call(&control.root, "blp-preparation-transport", transport(&control, &admission), "fixture-sender-token").unwrap();
+    assert_eq!(decision["authorized"], true);
+    assert_eq!(decision["state"], "transport-authorized-not-sent");
+    let control_path = control.path.clone();
+    control.close();
+    assert_eq!(read_reservations(&control_path), 0, "the control decision must not reserve either");
+    std::fs::remove_dir_all(&control_path).ok();
+    // One difference per fixture: lower level, then one lost compartment.
+    for (label, classification) in [
+        ("write-down-level", json!({"level":"public","compartments":[]})),
+        ("write-down-compartment", json!({"level":"secret","compartments":["a"]})),
+    ] {
+        let f = Fixture::new(label);
+        let admission = bootstrap(&f);
+        let recorded = attribute(&f, "dest-low", classification.clone());
+        assert_eq!(recorded["capture_phase"], "destination-binding", "{label}: attribution itself is accepted");
+        for attempt in 0..2 {
+            let err = codes(call(&f.root, "blp-preparation-transport", transport(&f, &admission), "fixture-sender-token").unwrap_err());
+            assert!(err.contains("blp-access-denied"), "{label} attempt {attempt}: {err}");
+            assert!(!err.contains("PRIVATE_FIXTURE_KEY"), "{label}: refusal leaked the connection key");
+        }
+        let path = f.path.clone();
+        f.close();
+        assert_eq!(read_reservations(&path), 0, "{label}: a refused transport must not reserve");
+        std::fs::remove_dir_all(&path).ok();
+    }
+}
+
 /// Read the reservations count from the fixture database after the Root closed.
 fn read_reservations(path: &PathBuf) -> i64 {
     let db = rusqlite::Connection::open_with_flags(
