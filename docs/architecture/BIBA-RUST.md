@@ -284,7 +284,15 @@ et l’identité du répertoire avant de remettre cette dernière au sandbox. Un
 du témoin remonte `agent-execution-workspace-witness-required`. Un
 format invalide, y compris une trame non vide tronquée, remonte `preparation-cli-workspace-witness-invalid` et une
 identité différente remonte `preparation-cli-workspace-identity-changed` dans
-les diagnostics de préparation. Le descripteur reste détenu pendant
+les diagnostics de préparation. Un test au niveau processus
+(`preparation_cli_gate`) lance le helper réel avec une socket en entrée : une
+attribution bien formée franchit le contrôle de format et atteint le contrôle
+suivant, alors que dix-huit formes invalides (trame tronquée, version inconnue,
+octet excédentaire) sont refusées avec le code de format, y compris quand le
+chemin de la racine n’existe pas. Le refus précède donc l’ouverture de la
+racine, et avec elle la préparation et l’exécution du fournisseur. Base et
+répertoire de travail restent inchangés. Ce test n’exerce pas le parcours
+nominal enregistré jusqu’au fournisseur. Le descripteur reste détenu pendant
 l’exécution contrôlée et le nettoyage connu. Le nettoyage refuse une instance
 différente. Le répertoire est hors de `/tmp` et de `.swarm`. Le descripteur
 original du parent ne traverse pas le canal interne.

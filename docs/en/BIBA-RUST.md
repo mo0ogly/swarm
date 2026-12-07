@@ -278,7 +278,14 @@ actual directory identity before passing that identity to the sandbox. A channel
 `agent-execution-workspace-witness-required`. An invalid format, including a
 truncated nonempty frame, reports `preparation-cli-workspace-witness-invalid` and an
 identity mismatch reports `preparation-cli-workspace-identity-changed` in the
-preparation diagnostics. The descriptor stays open through controlled
+preparation diagnostics. A process-level test (`preparation_cli_gate`) runs the
+real helper with a socket as input: a well-formed attribution passes the format
+gate and reaches the next control, while eighteen malformed forms (truncated
+frame, unknown version, trailing byte) are refused with the format code, even
+when the Root path does not exist. The refusal therefore precedes the Root
+open, and with it preparation and provider execution. Database and workspace
+stay unchanged. This test does not exercise the registered nominal journey up
+to the provider. The descriptor stays open through controlled
 execution and confirmed cleanup. Cleanup refuses a different instance. The
 workspace remains outside `/tmp` and `.swarm`. The parent’s original descriptor
 does not cross the internal channel.
