@@ -12,6 +12,13 @@ independent review, installation, paid provider, retry or global watchdog.
 """
 import argparse,hashlib,importlib.util,json,os,re,shlex,subprocess,tempfile,tarfile
 from pathlib import Path
+import sys
+
+# Native entry-point imports must not create checkout caches before admission.
+if __name__ == '__main__':
+    sys.dont_write_bytecode = True
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import delivery_storage
 
 _storage_spec=importlib.util.spec_from_file_location('native_build_storage',Path(__file__).with_name('build_storage.py'))
 storage=importlib.util.module_from_spec(_storage_spec);_storage_spec.loader.exec_module(storage)
@@ -210,6 +217,30 @@ def run(root,out,target):
         return _run_admitted(root,out,target,admission)
 
 
+def fingerprint_path(target, artifact):
+    """Locate the fingerprint matching Cargo's reported library and profile.
+
+    Accept the observed Cargo build-directory and legacy deps layouts only.
+    Reject foreign or ambiguous paths before the caller reads the fingerprint.
+    """
+    name=artifact['target']['name']
+    libraries=[Path(p) for p in artifact['filenames'] if p.endswith('.rlib')]
+    require(len(libraries)==1,'profile-library-count')
+    library=libraries[0]
+    match=re.fullmatch(r'lib'+re.escape(name)+r'-([a-f0-9]+)\.rlib',library.name)
+    require(match is not None,'profile-library-name')
+    package=name.replace('_','-')
+    debug=target/'debug'
+    build=debug/'build'/package/match[1]
+    if library.parent==build/'out':
+        path=build/'fingerprint'/f'lib-{name}.json'
+    else:
+        require(library.parent==debug/'deps','profile-library-outside-known-layout')
+        path=debug/'.fingerprint'/f'{package}-{match[1]}'/f'lib-{name}.json'
+    require(path.resolve()==path,'profile-fingerprint-path-changed')
+    return path
+
+
 def _run_admitted(root,out,target,admission):
     """Build offline/locked without fixture features, retain exact observations.
 
@@ -217,7 +248,7 @@ def _run_admitted(root,out,target,admission):
     failures preserve stdout/stderr and leave the build unqualified. The caller
     must keep sources stable and avoid competing writers to this target directory.
     """
-    out.mkdir(parents=False,exist_ok=False)
+    out.mkdir(parents=False,exist_ok=False,mode=0o700)
     publish(out/'method.py',Path(__file__).read_bytes())
     try:
         target_proof=admission.check()
@@ -241,16 +272,17 @@ def _run_admitted(root,out,target,admission):
         fingerprints={}
         for artifact in selected:
             if artifact['target']['name']=='swarm-rust':continue
-            filename=next(p for p in artifact['filenames'] if p.endswith('.rlib'));match=re.fullmatch(r'lib(.+)-([0-9a-f]+)\.rlib',Path(filename).name);require(match is not None,'profile-library-name')
-            package=artifact['target']['name'].replace('_','-');path=target/'debug/.fingerprint'/(package+'-'+match[2])/('lib-'+artifact['target']['name']+'.json');value=json.loads(path.read_bytes());require(value['rustflags']==[],'profile-compiler-flags')
+            path=fingerprint_path(target,artifact)
+            value=json.loads(path.read_bytes())
+            require(value['rustflags']==[],'profile-compiler-flags')
             fingerprints[str(path.relative_to(root)) if path.is_relative_to(root) else str(path)]=dict(sha256=digest(path),features=value['features'],rustflags=value['rustflags'],compile_kind=value['compile_kind'])
         actual=dependencies(root,depfile);publish(out/'after.json',json.dumps(actual,indent=2)+'\n');effective_unchanged(root,before,actual)
         source_archive=archive_effective_sources(root,out,actual)
-        binary=Path(next(e for e in selected if e['target']['name']=='swarm-rust')['executable']);raw=binary.read_bytes();sha=hashlib.sha256(raw).hexdigest();frozen=root/'.cache/rust-migration-binaries'/('swarm-rust-'+sha);frozen.parent.mkdir(parents=True,exist_ok=True)
+        binary=Path(next(e for e in selected if e['target']['name']=='swarm-rust')['executable']);raw=binary.read_bytes();sha=hashlib.sha256(raw).hexdigest();frozen=delivery_storage.frozen_path(root,out,sha);frozen.parent.mkdir(parents=True,exist_ok=True)
         if frozen.exists():require(digest(frozen)==sha,'profile-frozen-binary-mismatch')
         else:publish(frozen,raw);frozen.chmod(0o700)
         require(digest(frozen)==sha,'profile-frozen-readback')
-        proof=dict(storage_admission=admission.check(),native_build_metadata=metadata,status='VERIFIED_DEFAULT_NATIVE_PROFILE',binary=str(frozen.relative_to(root)),sha256=sha,artifacts_observed=len(artifacts),selected_core_artifacts=4,all_core_features_empty=True,all_core_test_false=True,no_fixture_feature=True,ambient_override_presence=presence,actual_dependencies_stable=True,cargo_config_inputs=config_manifest(actual),configuration_scope='Checkout config bytes and declared pre-Cargo environment; not observed C flags or runtime capability',effective_sources_archived=source_archive,installed=False,global_watchdog=None)
+        proof=dict(storage_admission=admission.check(),native_build_metadata=metadata,status='VERIFIED_DEFAULT_NATIVE_PROFILE',binary=str(frozen.relative_to(root) if frozen.is_relative_to(root) else frozen),sha256=sha,artifacts_observed=len(artifacts),selected_core_artifacts=4,all_core_features_empty=True,all_core_test_false=True,no_fixture_feature=True,ambient_override_presence=presence,actual_dependencies_stable=True,cargo_config_inputs=config_manifest(actual),configuration_scope='Checkout config bytes and declared pre-Cargo environment; not observed C flags or runtime capability',effective_sources_archived=source_archive,installed=False,global_watchdog=None)
         publish(out/'artifacts.json',json.dumps(selected,indent=2)+'\n');publish(out/'fingerprints.json',json.dumps(fingerprints,indent=2)+'\n');publish(out/'result.json',json.dumps(proof,indent=2)+'\n');return proof
     except BaseException as error:
         try:publish(out/'failure.json',json.dumps(dict(status='FAIL',**outcomes.failure_document(error),scope='Build unqualified; inspect original Cargo channels',global_watchdog=None),indent=2)+'\n')
