@@ -183,10 +183,31 @@ fn classified_failed_dialogue() -> (PathBuf, String) {
     (path, preparation.id)
 }
 
+/// Select the binary under test. By default the Cargo-built binary of this
+/// workspace. When the test environment designates a delivered binary with
+/// `SWARM_PAEA_DELIVERED_BIN` (same convention as the delivered settlement
+/// suite), that exact file is used and its SHA-256 must equal the mandatory
+/// `SWARM_PAEA_DELIVERED_BIN_SHA256` at every spawn; the witness line is
+/// printed. Test-environment selection only: it does not establish how that
+/// file was built nor that it is the installed one.
+fn binary() -> Command {
+    match std::env::var_os("SWARM_PAEA_DELIVERED_BIN") {
+        None => Command::new(env!("CARGO_BIN_EXE_swarm-rust")),
+        Some(path) => {
+            let expected = std::env::var("SWARM_PAEA_DELIVERED_BIN_SHA256")
+                .expect("SWARM_PAEA_DELIVERED_BIN_SHA256 must accompany SWARM_PAEA_DELIVERED_BIN");
+            let actual = format!("{:x}", Sha256::digest(fs::read(&path).expect("designated delivered binary readable")));
+            assert_eq!(actual, expected, "designated delivered binary hash mismatch: {path:?}");
+            println!("delivered-binary-witness path={} sha256={actual}", path.to_string_lossy());
+            Command::new(path)
+        }
+    }
+}
+
 /// Run the CLI read as one reader. `token` None is a bare session: the
 /// variable is removed, never inherited from the test environment.
 fn diagnostics(root: &Path, id: &str, token: Option<&str>, json: bool) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_swarm-rust"));
+    let mut command = binary();
     command.args(["prepare", "dialogue-diagnostics", id, "--root"]).arg(root);
     if json {
         command.arg("--json");
@@ -220,9 +241,9 @@ fn assert_refused(output: &Output, cause: &str, token: Option<&str>) {
 /// exactly the counters (one failed turn) and none of the turn content. The
 /// database bytes are identical before and after all five reads.
 ///
-/// Scope: fixture Root and the Cargo-built binary of this workspace; the
-/// worker identity of the turn is injected by the fixture. This is not a
-/// qualification of an installed instance.
+/// Scope: fixture Root built by this workspace's engine, read by the binary
+/// selected by `binary()`; the worker identity of the turn is injected by the
+/// fixture. This is not a qualification of an installed instance.
 #[test]
 fn classified_dialogue_counters_require_a_cleared_reader() {
     let (root, id) = classified_failed_dialogue();
