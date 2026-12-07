@@ -1060,3 +1060,21 @@ Owned follow-ups (outside this lot): `tests/paea_effects_ui.cjs` and the native
 driver of `tests/paea-approval-form-ui.cjs` qualified the reconcile's former 500
 as expected behavior; behind the reader gate (typed 403) that classification is
 stale and their updates remain separate lots.
+
+## Common Biba guard at the points of effect — witnesses per consumer
+
+Three points of effect call the common guard `check_biba` with the same rule,
+`Invoke` on an I2 target: PAEA settlement (`paea-settlement-effect-integrity`),
+Git promotion (`paea-git-promote-effect-integrity`) and Git transfer
+(`paea-git-transfer-effect-integrity`). The guard itself is not modified.
+
+For Git promotion, the test
+`promote_call_refuses_effect_subject_below_i2_then_i2_promotes_once` lowers the
+enrolled `effect` subject to I1 through a real Trust configuration change: the
+commit refuses with the integrity code and the official reference still names
+the old value. A grant signed for the earlier revision refuses on the revision,
+a distinct code checked before integrity. With the subject restored to I2, a
+commit prepared at that revision promotes exactly once.
+
+Limits: fixtures and retained source Root, delivered binary not exercised. The
+integrity refusal of Git transfer has no named witness yet.

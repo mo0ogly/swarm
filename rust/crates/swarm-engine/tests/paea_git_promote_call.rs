@@ -886,6 +886,150 @@ fn promote_call_refuses_mandate_expired_after_agreement_then_readmits_once() {
     owned.service.close().unwrap();
     owned.project.close().unwrap();
 }
+/// Lot 59, common Biba guard at a current consumer: the Git promotion effect
+/// is an `Invoke` on an I2 target. The enrolled `effect` subject is lowered to
+/// I1 through a real Trust configuration change, everything else unchanged,
+/// and a grant is signed for that current revision. The commit refuses with
+/// `paea-git-promote-effect-integrity` and the official reference still names
+/// OLD. A grant signed for the earlier revision refuses on the revision, a
+/// distinct code checked before integrity. The subject is then restored to I2
+/// and a commit prepared at that revision promotes exactly once: the boundary
+/// value is accepted. The common guard itself is not modified.
+///
+/// Scope: fixture Roots and the retained source fixture; the identity set of
+/// that retained project is replaced here and restored by the next fixture
+/// configuration. Not a qualification of a delivered binary.
+#[test]
+#[ignore = "requires explicit retained native source fixture"]
+fn promote_call_refuses_effect_subject_below_i2_then_i2_promotes_once() {
+    let owned = owned_with(effect_config_agreement);
+    let resource = promotion_resource(&owned);
+    let candidate = owned.candidate.clone();
+    let release = |owned: &Owned| -> String {
+        let refs = Command::new(git_executable())
+            .args([
+                "--git-dir",
+                owned._service_dir.path().join(".swarm/bare").to_str().unwrap(),
+                "rev-parse",
+                "--verify",
+                "refs/heads/release",
+            ])
+            .output()
+            .unwrap();
+        assert!(refs.status.success());
+        String::from_utf8(refs.stdout).unwrap().trim().to_owned()
+    };
+    let before = release(&owned);
+    assert_ne!(before, candidate, "fixture must start with OLD at the official reference");
+    seed_agreement(&owned, "integrity", &resource);
+    // Read the applied identity set and vary only the effect subject integrity.
+    let view: Value =
+        serde_json::from_slice(&owned.project.trust("show", b"{}", "").unwrap().bytes).unwrap();
+    let mut identities = view["identities"].clone();
+    for identity in identities.as_array_mut().unwrap() {
+        if identity["enrollment_principal"].is_null() {
+            identity["token"] =
+                format!("fixture-{}-token", identity["subject"].as_str().unwrap()).into();
+        }
+    }
+    let admin = identities
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|identity| identity["subject"] == "agreement-admin")
+        .expect("fixture agreement administrator");
+    admin["token"] = "fixture-admin-token".into();
+    let effect = identities
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|identity| !identity["enrollment_principal"].is_null())
+        .expect("fixture enrolled effect identity");
+    let mut apply = |integrity: i64| -> i64 {
+        identities[effect]["integrity"] = integrity.into();
+        let revision = current_trust_revision(&owned.project_path);
+        let change = json!({
+            "schema_version":1,
+            "event_id":format!("lot59-effect-integrity-{integrity}-{}-{revision}", std::process::id()),
+            "expected_revision":revision,
+            "reason":"Explicit fixture subject integrity",
+            "policy":view["policy"],
+            "identities":identities,
+        });
+        owned
+            .project
+            .trust("config-apply", &serde_json::to_vec(&change).unwrap(), "")
+            .unwrap_or_else(|e| panic!("fixture integrity {integrity} refused: {}", e.code()));
+        current_trust_revision(&owned.project_path)
+    };
+    let invoke_at = |prepared: &swarm_engine::PaeaGitPromoteCall, revision: i64| {
+        let f = fixture::Fixture::build_for_trust(
+            prepared.request().permission(),
+            owned.scope.clone(),
+            revision,
+        );
+        let (app, head) =
+            authenticated_startup::open(&Context::new(), f.path.to_str().unwrap(), &f.pin).unwrap();
+        let result = owned
+            .service
+            .call_paea_git_promote(
+                &owned.project,
+                prepared,
+                &app,
+                &UseContext::new(),
+                &head,
+                b"STARTUP_FIXTURE_PASSWORD",
+            )
+            .map_err(|e| match e {
+                PaeaGitPromoteCallError::Action(error) => error,
+                other => panic!("unexpected authority refusal: {}", other.code()),
+            });
+        app.close().unwrap();
+        f.close();
+        result
+    };
+
+    let low = apply(1);
+    assert!(low > owned.trust_revision);
+    let earlier = invoke_at(&owned.commit_prepared, owned.trust_revision).unwrap_err();
+    assert!(
+        matches!(earlier, RootStoreError::Refused("paea-git-promote-trust-revision")),
+        "grant for the earlier revision: {earlier:?}"
+    );
+    let refused = invoke_at(&owned.commit_prepared, low).unwrap_err();
+    assert!(
+        matches!(refused, RootStoreError::Refused("paea-git-promote-effect-integrity")),
+        "I1 effect subject must refuse on integrity, got {refused:?}"
+    );
+    assert_eq!(release(&owned), before, "refused commit must leave the official reference unchanged");
+
+    let restored = apply(2);
+    let commit_at_i2 = owned
+        .service
+        .paea_git_promote_call(
+            &owned.project,
+            owned.commit_prepared.proposal(),
+            &context(restored),
+            swarm_enrollment_authority::paea_action::Operation::Commit,
+            &owned.work,
+            "bare",
+            PIN,
+        )
+        .unwrap_or_else(|e| panic!("commit preparation at I2 refused: {:?}", e));
+    seed_agreement(&owned, "integrity-i2", &resource);
+    let outcome = invoke_at(&commit_at_i2, restored).unwrap();
+    let PaeaGitPromoteOutcome::Recorded { new_oid, replayed, .. } = &outcome else {
+        panic!("I2 effect subject expected a recorded outcome, got {outcome:?}");
+    };
+    assert!(!replayed);
+    assert_eq!(new_oid, &candidate);
+    assert_eq!(release(&owned), candidate);
+    commit_at_i2.close().unwrap();
+    owned.commit_prepared.close().unwrap();
+    owned.reconcile_prepared.close().unwrap();
+    owned.service.close().unwrap();
+    owned.project.close().unwrap();
+}
 /// A wrong-root permission cannot consume this prepared call: the signed grant
 /// binds the physical witness digest of the preparing pair.
 #[test]

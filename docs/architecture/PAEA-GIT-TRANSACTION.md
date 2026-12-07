@@ -1076,3 +1076,22 @@ Suivis détenus (hors lot) : `tests/paea_effects_ui.cjs` et le driver natif de
 `tests/paea-approval-form-ui.cjs` qualifiaient l'ancien 500 du reconcile comme
 comportement attendu ; derrière la garde lecteur (403 typé), cette
 classification est périmée et leurs mises à jour restent des lots séparés.
+
+## Garde Biba commune aux points d'effet — témoins par consommateur
+
+Trois points d'effet appellent la garde commune `check_biba` avec la même
+règle, `Invoke` sur une cible I2 : le règlement PAEA
+(`paea-settlement-effect-integrity`), la promotion Git
+(`paea-git-promote-effect-integrity`) et le transfert Git
+(`paea-git-transfer-effect-integrity`). La garde elle-même n'est pas modifiée.
+
+Pour la promotion Git, le test
+`promote_call_refuses_effect_subject_below_i2_then_i2_promotes_once` abaisse à
+I1 le sujet `effect` enrôlé par un vrai changement de configuration Trust : le
+commit refuse avec le code d'intégrité et la référence officielle désigne
+toujours l'ancienne valeur. Une autorisation signée pour la révision précédente
+refuse sur la révision, code distinct vérifié avant l'intégrité. Le sujet remis
+à I2, un commit préparé à cette révision promeut exactement une fois.
+
+Limites : fixtures et racine source conservée, binaire livré non exercé. Le
+refus d'intégrité du transfert Git n'a pas encore de témoin nommé.
