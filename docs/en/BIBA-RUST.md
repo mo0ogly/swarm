@@ -291,8 +291,15 @@ while eighteen malformed forms (truncated frame, unknown version, trailing byte)
 are refused with the format code, even when the Root path does not exist. The
 refusal therefore precedes the Root open, and with it preparation and provider
 execution. Database and workspace stay unchanged. This test does not exercise
-the registered nominal journey up to the provider. The descriptor stays open
-through controlled
+the registered nominal journey up to the provider. The CLI adds its own guidance
+to the invalid-format code, in French and English, in text and JSON: have the
+engine issue a new attribution before preparing again. It is distinct from the
+missing-attribution guidance. A process-level test
+(`preparation_cli_attribution_classes`) compares on one base a valid witness,
+the missing attribution and the invalid one: distinct codes on the parent
+channel, distinct operator guidance, same exit status. The changed instance and
+the channel read error are not reachable on this entry with an unregistered turn
+and are not compared there. The descriptor stays open through controlled
 execution and confirmed cleanup. Cleanup refuses a different instance. The
 workspace remains outside `/tmp` and `.swarm`. The parent’s original descriptor
 does not cross the internal channel.

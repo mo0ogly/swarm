@@ -299,8 +299,16 @@ tronquée, version inconnue, octet excédentaire) sont refusées avec le code de
 format, y compris quand le chemin de la racine n’existe pas. Le refus précède
 donc l’ouverture de la racine, et avec elle la préparation et l’exécution du
 fournisseur. Base et répertoire de travail restent inchangés. Ce test n’exerce
-pas le parcours nominal enregistré jusqu’au fournisseur. Le descripteur reste
-détenu pendant
+pas le parcours nominal enregistré jusqu’au fournisseur. La CLI accompagne le
+code de format invalide d’une consigne propre, en français et en anglais, en
+texte et en JSON : faire émettre une nouvelle attribution par le moteur avant de
+refaire la préparation. Elle est distincte de la consigne de l’attribution
+absente. Un test au niveau processus (`preparation_cli_attribution_classes`)
+compare sur une même base un témoin valide, l’attribution absente et
+l’attribution invalide : codes distincts sur le canal du parent, consignes
+distinctes pour l’opérateur, même code de sortie. L’instance changée et l’erreur
+de lecture du canal ne sont pas atteignables sur cette entrée avec un tour non
+enregistré et n’y sont pas comparées. Le descripteur reste détenu pendant
 l’exécution contrôlée et le nettoyage connu. Le nettoyage refuse une instance
 différente. Le répertoire est hors de `/tmp` et de `.swarm`. Le descripteur
 original du parent ne traverse pas le canal interne.
