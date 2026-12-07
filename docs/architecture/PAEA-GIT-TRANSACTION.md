@@ -1093,5 +1093,12 @@ toujours l'ancienne valeur. Une autorisation signée pour la révision précéde
 refuse sur la révision, code distinct vérifié avant l'intégrité. Le sujet remis
 à I2, un commit préparé à cette révision promeut exactement une fois.
 
-Limites : fixtures et racine source conservée, binaire livré non exercé. Le
-refus d'intégrité du transfert Git n'a pas encore de témoin nommé.
+Pour le transfert Git, le test
+`transfer_call_refuses_effect_subject_below_i2_then_i2_imports_once` suit le
+même schéma : à I1, refus avec le code d'intégrité et objet candidat toujours
+absent du dépôt de service ; à I2, le même appel préparé importe le pack une
+fois et l'objet est présent. L'intégrité d'origine du sujet est ensuite remise.
+Les tests de ce fichier partagent une racine conservée et sont sérialisés.
+
+Limites : fixtures et racine source conservée, binaire livré non exercé. Ces
+tests sont ignorés par défaut et ne tournent pas en CI.

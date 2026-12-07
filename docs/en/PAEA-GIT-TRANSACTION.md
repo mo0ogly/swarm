@@ -1076,5 +1076,13 @@ the old value. A grant signed for the earlier revision refuses on the revision,
 a distinct code checked before integrity. With the subject restored to I2, a
 commit prepared at that revision promotes exactly once.
 
-Limits: fixtures and retained source Root, delivered binary not exercised. The
-integrity refusal of Git transfer has no named witness yet.
+For Git transfer, the test
+`transfer_call_refuses_effect_subject_below_i2_then_i2_imports_once` follows the
+same pattern: at I1, refusal with the integrity code and the candidate object
+still absent from the service repository; at I2, the same prepared call imports
+the pack once and the object is present. The subject's original integrity is
+then put back. The tests of that file share one retained Root and are
+serialized.
+
+Limits: fixtures and retained source Root, delivered binary not exercised.
+These tests are ignored by default and do not run in CI.
