@@ -860,6 +860,72 @@ mod level_tests {
         }
     }
 
+    /// Channel that delivers `prefix`, then fails with a raw OS error instead
+    /// of reporting end of file.
+    struct BrokenChannel<'a> {
+        prefix: &'a [u8],
+        errno: i32,
+    }
+    impl Read for BrokenChannel<'_> {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            if self.prefix.is_empty() || buffer.is_empty() {
+                return Err(io::Error::from_raw_os_error(self.errno));
+            }
+            let count = self.prefix.len().min(buffer.len());
+            buffer[..count].copy_from_slice(&self.prefix[..count]);
+            self.prefix = &self.prefix[count..];
+            Ok(count)
+        }
+    }
+
+    /// Lot 54. A channel that breaks is never reported as a missing
+    /// attribution. Whether the read fails before the first byte, inside the
+    /// frame or after a complete frame, the refusal is the read code with the
+    /// original OS error as source, no workspace identity is returned, and
+    /// the helper frame and its parent projection keep the errno. A source
+    /// that ends without a byte stays the distinct missing-attribution
+    /// refusal, with no OS cause.
+    ///
+    /// Scope: the codec and the diagnostic projection, on an in-memory
+    /// reader. The helper subprocess and its real channel are not exercised.
+    #[test]
+    fn preparation_cli_workspace_witness_keeps_channel_failure_distinct_from_absence() {
+        let errno = nix::errno::Errno::EIO as i32;
+        let frame = workspace_witness((17, 23));
+        for delivered in 0..=frame.len() {
+            let error = read_workspace_witness(BrokenChannel {
+                prefix: &frame[..delivered],
+                errno,
+            })
+            .unwrap_err();
+            assert_eq!(error.code(), "preparation-cli-workspace-witness-read", "after {delivered} bytes");
+            // The typed wrapper sits between the refusal and the OS error:
+            // follow the source chain down to it.
+            let mut source = std::error::Error::source(&error);
+            let mut found = None;
+            while let Some(link) = source {
+                found = found.or(link.downcast_ref::<io::Error>());
+                source = link.source();
+            }
+            let found = found.unwrap_or_else(|| panic!("channel cause lost after {delivered} bytes"));
+            assert_eq!(found.raw_os_error(), Some(errno));
+            let helper = crate::agent_execution_gate::diagnostic(&error);
+            assert_eq!(helper.code, "preparation-cli-workspace-witness-read");
+            assert_eq!(helper.io_errno, Some(errno));
+            let projected = helper_failure(helper);
+            assert_eq!(projected.code(), "preparation-cli-helper");
+            assert_eq!(
+                crate::agent_execution_gate::diagnostic(&projected).io_errno,
+                Some(errno),
+                "parent projection lost the channel errno after {delivered} bytes"
+            );
+        }
+        let absent = read_workspace_witness(&[][..]).unwrap_err();
+        assert_eq!(absent.code(), "agent-execution-workspace-witness-required");
+        assert!(std::error::Error::source(&absent).is_none());
+        assert_eq!(crate::agent_execution_gate::diagnostic(&absent).io_errno, None);
+    }
+
     #[test]
     fn workspace_path_stays_inside_root_outside_private_scope_and_tmp() {
         // Operator interdiction + Biba overlap guards: the CLI preparation

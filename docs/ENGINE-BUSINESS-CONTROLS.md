@@ -150,3 +150,14 @@ distinguent réussites, échecs, échecs d’environnement, non-exécutions
 observées et résultats inconnus ou incohérents. Les contrôles configurés
 sans résultat et l’historique sont exclus. Aucune commande, sortie privée
 ou décision d’acceptation n’est diffusée. Cette lecture ne lance aucun contrôle.
+
+Un test au niveau processus (`task_validation_diagnostics`) lance le binaire
+sur un dossier dont l’enregistrement contient un contrôle dans chaque état.
+Chaque état a son propre compteur, aucune commande enregistrée n’est exécutée,
+les sorties ne reprennent ni identifiant ni diagnostic enregistré, et les
+octets de la base ne changent pas. Un dossier sans résultat enregistré donne
+zéro partout : un contrôle absent n’est jamais compté comme réussi, mais il
+n’a pas de compteur propre. Un dossier introuvable, un répertoire sans racine
+et une base illisible échouent avec une sortie standard vide, sans résumé à
+zéro. Les résultats sont injectés par la fixture ; ce n’est pas une
+qualification d’une instance installée.
