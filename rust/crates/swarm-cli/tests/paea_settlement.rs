@@ -550,12 +550,13 @@ fn assert_no_private(stream: &str, terms: bool, what: &str) {
 /// one `recorded` line with the exact public key set and empty stderr; (3) the
 /// different terms now refuse with `paea-settlement-business-intent-conflict`
 /// and the known-outcome label `paea-settlement-replayed`, row count
-/// unchanged; (4) `reconcile` with the declared request document refuses with
-/// the same conflict code and known-effect label, because a reconciliation
-/// keeps its declared context while the commit recorded the policy fields it
-/// attributed, and writes nothing; (5) `reconcile` carrying those attributed
-/// policy fields re-reads the same durable intent (`recorded`,
-/// `replayed: true`) without writing. No stream carries the private fixture
+/// unchanged; (4) `reconcile` with the declared request document re-reads the
+/// same durable intent (`recorded`, `replayed: true`) without writing, the
+/// engine taking the attributed policy fields from the durable receipt; (4b)
+/// a declared context differing in a field the engine does not attribute
+/// still refuses with the conflict code and known-effect label; (5)
+/// `reconcile` carrying the attributed policy fields explicitly re-reads the
+/// same intent. No stream carries the private fixture
 /// values checked by `assert_no_private`.
 ///
 /// Does not prove: an uncertain outcome (see the next test), a reply lost
@@ -621,19 +622,35 @@ fn settlement_call_cli_renders_refusal_confirmed_effect_and_known_conflict_disti
     }
     assert_no_private(&error, true, "conflict stderr");
     assert_eq!(count(&ledger), before + 1);
-    // (4) Reconciliation with the declared document: the engine keeps a
-    // reconciliation's declared context, while the commit recorded the policy
-    // fields it attributed itself, so the canonical digests differ. The
-    // operator gets the conflict code plus the known-effect label, no write.
+    // (4) Reconciliation with the operator's declared document: the commit
+    // recorded the policy fields the engine attributed itself; reconciliation
+    // re-reads them from the durable receipt, so the original document finds
+    // its own recorded effect and nothing is written.
     owned.document = original.clone();
     let (status, output, error) = invoke(&owned, "reconcile", false);
-    assert!(!status.success(), "declared-context reconciliation succeeded: {output}");
-    assert!(output.is_empty(), "declared-context reconciliation wrote a result line: {output}");
+    assert!(status.success(), "declared-context reconciliation refused: {error}");
+    assert!(error.is_empty(), "declared-context reconciliation wrote a diagnostic: {error}");
+    let declared: Value = serde_json::from_str(output.trim()).unwrap();
+    println!("lot47-render reconcile-declared outcome={} replayed={}", declared["outcome"], declared["replayed"]);
+    assert_eq!(declared["outcome"], "recorded");
+    assert_eq!(declared["replayed"], true);
+    assert_eq!(declared["intent_id"], recorded["intent_id"]);
+    assert_eq!(declared["action_digest"], recorded["action_digest"]);
+    assert_no_private(&output, true, "declared reconciliation stdout");
+    assert_eq!(count(&ledger), before + 1);
+    // (4b) Guard: a declared context that differs in a field the engine does
+    // NOT attribute stays a conflict carrying the known effect, no write.
+    let mut other: Value = serde_json::from_slice(&original).unwrap();
+    other["context"]["instance_id"] = "different-instance".into();
+    owned.document = serde_json::to_vec(&other).unwrap();
+    let (status, output, error) = invoke(&owned, "reconcile", false);
+    assert!(!status.success(), "foreign-context reconciliation succeeded: {output}");
+    assert!(output.is_empty(), "foreign-context reconciliation wrote a result line: {output}");
     let (code, causes) = failure(&error);
-    println!("lot47-render reconcile-declared code={code} causes={causes:?}");
+    println!("lot47-render reconcile-foreign code={code} causes={causes:?}");
     assert_eq!(code, "paea-settlement-business-intent-conflict");
     assert!(causes.iter().any(|c| c == "paea-settlement-replayed"), "{causes:?}");
-    assert_no_private(&error, true, "declared reconciliation stderr");
+    assert_no_private(&error, true, "foreign reconciliation stderr");
     assert_eq!(count(&ledger), before + 1);
     // (5) Reconciliation carrying the policy fields the commit attributed
     // (read from the engine's own preparation, never invented): the same
