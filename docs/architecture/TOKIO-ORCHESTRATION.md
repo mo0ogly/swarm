@@ -66,6 +66,13 @@ Un refus n’écrit aucun résumé. Une erreur de sortie ne change pas le dialog
 Le témoin CLI vérifie aussi la séparation entre une panne de vidage du résumé
 sur stdout et une panne d’écriture du diagnostic sur stderr. Les deux causes
 restent disponibles au lanceur et le contenu du résumé reste limité aux compteurs.
+Un test CLI distinct (`preparation_dialogue_diagnostics`) lance le binaire
+construit par Cargo sur un dialogue classifié : une session sans jeton, un jeton
+inconnu et un lecteur authentifié sans habilitation sont chacun refusés avec une
+sortie standard vide, si bien que les compteurs eux-mêmes ne sont pas révélés ;
+le lecteur habilité reçoit les seuls compteurs et les octets de la base ne
+changent pas. C’est une preuve de fixture, pas une qualification d’une instance
+installée.
 
 Sur dev.380, les fixtures avec fournisseur inerte ont vérifié le nominal, l’arrêt avec sortie retenue, le refus de saturation avec reprise explicite et la persistance après déconnexion. La qualification ciblée a aussi observé un arrêt qui conserve un candidat déjà enregistré, puis un arrêt qui interrompt un tour après drainage des octets du fournisseur mais avant publication. Le drainage ne situe pas la fin du parsing ni le dernier contrôle avant le commit. Le périmètre général D11 dépend de preuves propres à chaque frontière. [Preuves D11 sur dev.380](#repères-des-preuves-dev-380).
 

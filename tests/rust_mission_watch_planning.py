@@ -178,6 +178,24 @@ def planner_request(path, conductor):
     return identity, worker.attach(identity), frame
 
 
+def await_planner_gate(root, conductor, conductor_fd, refusal):
+    """Wait for the first planner gate request of this conductor, or its exit.
+
+    The planner's I0 leaf does not exist before the engine claims the run, so
+    it cannot be watched in advance: the request file is looked up at the
+    PLANNER_GATE_POLL_SECONDS observation cadence while the conductor pidfd is
+    not readable. This is no deadline and no attempt ceiling; conductor exit
+    ends the wait with RuntimeError(refusal). Returns (path, identity, pidfd,
+    frame) from planner_request; the caller owns the pidfd and still matches
+    the process to the engine's native_planning_runs row. Grants nothing.
+    """
+    while True:
+        for path in planner_gate_requests(root, set()):
+            return (path, *planner_request(path, conductor))
+        if select.select([conductor_fd], [], [], PLANNER_GATE_POLL_SECONDS)[0]:
+            raise RuntimeError(refusal)
+
+
 def release_planner(path, root):
     """Deliver the bound proposal into the planner's I0 leaf, then release it.
 

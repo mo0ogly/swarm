@@ -101,6 +101,7 @@ const CODE_ENGINE_REFUSED: &str = "q05-bind-engine-refused";
 const CODE_ENGINE_RECORDED: &str = "q05-bind-engine-recorded-uncertain";
 const CODE_READ_DONE: &str = "q05-bind-read";
 const CODE_READ_FAILED: &str = "q05-bind-read-failed";
+const CODE_READ_WORK_MISMATCH: &str = "q05-bind-read-work-mismatch";
 const CODE_SHUTDOWN: &str = "q05-bind-shutdown";
 const CODE_SHUTDOWN_FAILED: &str = "q05-bind-shutdown-failed";
 
@@ -179,10 +180,12 @@ fn log(operation: &str, step: &str, result: &str, code: &str, engine_code: Optio
     }
 }
 
-/// Racine ouverte et bail possédé par ce processus.
+/// Racine ouverte, bail possédé par ce processus et Work de la mission
+/// configurée (`Q05_ENGINE_WORK_ID`), seule portée servie en lecture.
 struct Engine {
     store: RootStore,
     lease: MissionLease,
+    work_id: String,
 }
 
 /// Service gRPC : moteur sérialisé par un verrou (`None` après l'arrêt) et
@@ -296,12 +299,16 @@ impl Fixture for BindService {
         }
     }
 
-    /// Relecture sans mutation du statut de la tâche d'un agent.
+    /// Relecture sans mutation du statut de la tâche d'un agent de la mission.
     ///
     /// Entrées : `id` = identifiant d'agent, `revision` = 1. Sortie : statut
-    /// enregistré de sa tâche (`submitted`, `blocked`…). Erreurs : identité,
-    /// requête hors contrat, tâche absente (`not_found`), lecture moteur
-    /// refusée. Aucun effet hors journal ; le bail n'est pas renouvelé.
+    /// enregistré de sa tâche (`submitted`, `blocked`…). Portée : l'agent doit
+    /// appartenir au Work de la mission configurée, comme pour le dépôt ; un
+    /// agent d'un autre Work est refusé (`permission_denied`,
+    /// `q05-bind-read-work-mismatch`) avant toute lecture de ce Work et sans
+    /// rien révéler de son statut. Autres erreurs : identité, requête hors
+    /// contrat, tâche absente (`not_found`), lecture moteur refusée. Aucun
+    /// effet hors journal ; le bail n'est ni vérifié ni renouvelé.
     async fn read(&self, request: Request<ReadRequest>) -> Result<Response<Reply>, Status> {
         authorize(&request, self.peer, "read")?;
         let req = request.into_inner();
@@ -314,14 +321,27 @@ impl Fixture for BindService {
             .lock()
             .map_err(|_| Status::internal("q05-bind-lock-poisoned"))?;
         let engine = guard.as_ref().ok_or_else(|| Status::unavailable(CODE_SHUTDOWN))?;
-        let status = engine.store.read_agent(&req.id).and_then(|agent| {
-            let work = engine.store.read_work(&agent.work_id)?;
-            Ok(work
+        let agent = match engine.store.read_agent(&req.id) {
+            Ok(agent) => agent,
+            Err(error) => {
+                log("read", "engine", RESULT_REFUSED, CODE_READ_FAILED, Some(error.code()));
+                return Err(Status::failed_precondition(format!(
+                    "{CODE_READ_FAILED}: {}",
+                    error.code()
+                )));
+            }
+        };
+        if agent.work_id != engine.work_id {
+            log("read", "scope", RESULT_REFUSED, CODE_READ_WORK_MISMATCH, None);
+            return Err(Status::permission_denied(CODE_READ_WORK_MISMATCH));
+        }
+        let status = engine.store.read_work(&engine.work_id).map(|work| {
+            work
                 .tasks
                 .iter()
                 .flatten()
                 .find(|t| t.id == agent.task_id)
-                .map(|t| t.status.clone()))
+                .map(|t| t.status.clone())
         });
         match status {
             Ok(Some(status)) => {
@@ -367,7 +387,7 @@ fn open_engine(root: &str, work: &str) -> Result<Engine, String> {
                 .map_err(|error| (error.code().to_string(), error.code().to_string()))
         });
     match claimed {
-        Ok(lease) => Ok(Engine { store, lease }),
+        Ok(lease) => Ok(Engine { store, lease, work_id: work.to_owned() }),
         Err((engine_code, message)) => {
             log("ready", "lease", RESULT_REFUSED, CODE_LEASE_REFUSED, Some(&engine_code));
             if let Err(close) = store.close() {

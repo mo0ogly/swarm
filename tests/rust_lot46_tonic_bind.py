@@ -11,7 +11,10 @@ l'ordre et sur la même racine :
   2. nouveau consentement public et nouveau bail : dépôt avec perte simulée de
      la réponse, relecture `submitted`, rejeu `not-applicable` sans seconde
      mutation (un seul événement `task.submit`) ;
-  3. second serveur pendant le bail : refus `mission-lease-already-held`.
+  3. second serveur pendant le bail : refus `mission-lease-already-held` ;
+  4. portée de lecture : un serveur lié à un autre Work de la même racine
+     refuse la lecture de cet agent (`PermissionDenied`,
+     `q05-bind-read-work-mismatch`) sans renvoyer son statut, état inchangé.
 Les comparaisons d'état portent sur toutes les tables SQLite sauf la tenue du
 bail (`LEASE_TABLES`), listée dans la preuve ; un écart publie les tables
 divergentes dans `<cas>-state-diff.json`.
@@ -87,14 +90,15 @@ class BindServer:
 
     Start waits for the ready journal line or process exit (failure keeps the
     journal). The journal is drained by a thread into out/<label>.jsonl.
+    work selects the mission Work of the server (default: the fixture Work).
     """
 
-    def __init__(self, binary, owned, out, label, socket, peer):
+    def __init__(self, binary, owned, out, label, socket, peer, work=None):
         self.out = out
         self.label = label
         self.lines = []
         env = dict(owned.environment, Q05_SOCKET=str(socket), Q05_PEER_UID=str(peer[0]),
-                   Q05_PEER_GID=str(peer[1]), Q05_ENGINE_ROOT=str(owned.root), Q05_ENGINE_WORK_ID=owned.work)
+                   Q05_PEER_GID=str(peer[1]), Q05_ENGINE_ROOT=str(owned.root), Q05_ENGINE_WORK_ID=work or owned.work)
         self.stderr = open(out / f'{label}.stderr', 'wb')
         self.process = subprocess.Popen([str(binary)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.stderr)
         self.ready = False
@@ -210,6 +214,25 @@ def run(swarm, server_bin, client_bin, out):
     check(journal2.count('q05-bind-submitted') == 1 and journal2.count('q05-bind-reply-dropped') == 1
           and journal2.count('q05-bind-not-applicable') == 1, 'case2 journal does not match a single effect')
     evidence['case2'] = dict(journal=journal2, submit_events=1)
+
+    # 4. Portée de lecture : serveur lié à un autre Work de la même racine.
+    # The lease claim only requires a recorded Work; no consent is needed to
+    # hold a lease, and none is given on this unrelated Work.
+    other = owned.ok(['work', 'create'], dict(schema_version=1, event_id='lot46-bind-other-work', expected_revision=0,
+                     title='Lot 46 other Work', objective='Hold a mission lease unrelated to the fixture agent',
+                     scope='Isolated fixture scope, no execution', criteria=['Read scope stays inside the mission Work']))['work']
+    check(other['id'] != owned.work, 'second Work reused the fixture Work id')
+    foreign, _ = snapshot(owned)
+    s4 = BindServer(server_bin, owned, out, 'case4-server', socket, peer, work=other['id'])
+    check(s4.ready, 'case4 server not ready')
+    r4 = call(client_bin, socket, 'read', agent, out, 'case4-read-foreign')
+    check(s4.stop() == 0, 'case4 server exit')
+    check(not r4['ok'] and r4['code'] == 'PermissionDenied' and r4['message'] == 'q05-bind-read-work-mismatch'
+          and not r4['payload'], 'read of an agent outside the mission Work was not refused')
+    unchanged(owned, foreign, out, 'case4', 'refused foreign read changed business state')
+    check(codes(s4).count('q05-bind-read-work-mismatch') == 1 and 'q05-bind-read' not in codes(s4),
+          'foreign read refusal not journaled exactly once')
+    evidence['case4'] = dict(other_work=other['id'], code=r4['code'], message=r4['message'], journal=codes(s4))
     task = next(t for t in relay.work(owned)['tasks'] if t['id'] == 'task')
     return dict(status='PASS', **evidence, final_task_status=task['status'], task_accepted=False,
                 cross_account_topology=False, installed=False, global_watchdog=None)
@@ -232,7 +255,7 @@ def main():
                                     lambda e: fixture.publish(out / 'failure.json', dict(status='FAIL', cause=''.join(traceback.format_exception(e)))),
                                     parent_death.subreaper)
     fixture.publish(out / 'result.json', result)
-    print('PASS lot46 Tonic bind: peer refusal, revoked mandate zero effect, single effect after lost reply, exclusive lease', flush=True)
+    print('PASS lot46 Tonic bind: peer refusal, revoked mandate zero effect, single effect after lost reply, exclusive lease, read scope', flush=True)
 
 
 if __name__ == '__main__':
