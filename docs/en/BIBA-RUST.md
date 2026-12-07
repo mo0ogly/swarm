@@ -278,7 +278,13 @@ actual directory identity before passing that identity to the sandbox. A channel
 `agent-execution-workspace-witness-required`. An invalid format, including a
 truncated nonempty frame, reports `preparation-cli-workspace-witness-invalid` and an
 identity mismatch reports `preparation-cli-workspace-identity-changed` in the
-preparation diagnostics. The descriptor stays open through controlled
+preparation diagnostics. A channel read error, before the first byte, inside the
+frame or after a complete frame, is never reported as a missing attribution:
+the decoder reports `preparation-cli-workspace-witness-read` with the original
+OS error, and both the helper diagnostic frame and its parent projection keep
+the errno. The parent projects this case under the generic
+`preparation-cli-helper` code. This is checked on the decoder and the
+projection with an in-memory reader, not on the helper's real channel. The descriptor stays open through controlled
 execution and confirmed cleanup. Cleanup refuses a different instance. The
 workspace remains outside `/tmp` and `.swarm`. The parent’s original descriptor
 does not cross the internal channel.
