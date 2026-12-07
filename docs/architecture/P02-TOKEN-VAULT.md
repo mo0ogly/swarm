@@ -129,6 +129,16 @@ Le test du brouillon vérifie les deux schémas sérialisés, les alias communs 
 séparés, le résultat calculé, les refus sans remise au récepteur inerte et
 la reprise après échec d'un lot partiellement préparé.
 
+Un test dédié compare les refus de résolution entre eux : mauvais résolveur,
+émetteur utilisé comme résolveur, périmètre étranger, jeton d'un autre coffre,
+jeton inconnu, alias retiré, mandat expiré et mandat révoqué. Leurs rendus
+`Display`, `Debug`, code stable et arbre des causes sont identiques, si bien
+qu'un diagnostic ne permet pas de savoir si un jeton existe. Aucun rendu ne
+contient le jeton, la valeur ni un secret d'identité, et le journal Trust reste
+inchangé. Ce test porte sur le type d'erreur public ; les écritures de journal,
+de console et d'interface d'un appelant produit ne sont pas exercées, et une
+lecture interrompue n'y est pas provoquée.
+
 La recette lance aussi le récepteur Python dans un processus distinct. Elle
 relit les brouillons fictifs côté réception, les accusés exacts et les issues
 non confirmées. Elle vérifie zéro octet reçu après refus d’audience ou retrait.
