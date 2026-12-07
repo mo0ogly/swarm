@@ -955,6 +955,19 @@ the fixed message `P01 ledger operation failed`. The typed `DatabaseBusy`
 cause remains available to the caller. The fixture ledger goes from zero to
 one reservation after the lock is released.
 
+A concurrency witness presents two requests at once on two zero-wait
+connections. Under a one-call ceiling, two distinct identifiers yield one
+reservation and one exhaustion refusal; the same identifier presented twice
+yields one reservation and one replay, with no second charge. The test's
+consumer emits only after a new reservation: a replay does not emit, because
+the ledger does not say which presenter was charged. An unconfigured ceiling
+or a ledger without tables refuses before any emission. While the witness was
+being written, the commit of a reservation was sometimes refused as busy by
+the competing presenter: the ledger then reports an unknown commit outcome
+although nothing is charged, and presenting the same request again settles
+it. This witness covers the test's consumer; no product emitter calls this
+ledger.
+
 ## MCP integrity gates — Q02
 
 The `apply_with_diagnostics` entry point records the guarded result to the
