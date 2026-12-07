@@ -1003,6 +1003,19 @@ message fixe `P01 ledger operation failed`. La cause `DatabaseBusy` reste
 accessible au code. Le registre de fixture passe de zéro à une réservation
 après libération du verrou.
 
+Un témoin de concurrence présente deux demandes en même temps sur deux
+connexions sans attente. Sous un plafond d’un appel, deux identifiants
+distincts donnent une seule réservation et un refus d’épuisement ; le même
+identifiant présenté deux fois donne une réservation et un rejeu, sans second
+débit. Le consommateur du test n’émet qu’après une réservation nouvelle : un
+rejeu n’émet pas, car le registre ne dit pas quel demandeur a été débité. Un
+plafond non configuré ou un registre sans tables refuse avant toute émission.
+Pendant la mise au point, le commit d’une réservation a parfois été refusé
+pour verrou par le demandeur concurrent : le registre annonce alors une issue
+de commit inconnue alors que rien n’est débité, et la même demande
+représentée règle le cas. Ce témoin porte sur le consommateur du test ; aucun
+émetteur du produit n’appelle ce registre.
+
 
 ## Contrôles d’intégrité MCP — Q02
 

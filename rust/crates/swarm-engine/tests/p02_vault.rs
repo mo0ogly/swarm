@@ -525,3 +525,119 @@ fn fictional_receiver_rejects_nonobject_and_oversized_drafts() {
         }
     }
 }
+
+/// Every rendering an authorized diagnostic path can obtain from one refusal:
+/// `Display`, both `Debug` forms, the stable code, then for each node of the
+/// known error tree its branch name, safe labels, `Display` and `Debug`.
+fn renderings(error: &RootStoreError) -> Vec<String> {
+    let mut out = vec![
+        error.to_string(),
+        format!("{error:?}"),
+        format!("{error:#?}"),
+        error.code().to_owned(),
+    ];
+    let mut pending: Vec<(&'static str, &(dyn std::error::Error + 'static))> = vec![("root", error)];
+    let mut visited = 0;
+    while let Some((branch, node)) = pending.pop() {
+        // The tree of one refusal is finite; a cycle would be an engine defect
+        // and is reported instead of looping.
+        visited += 1;
+        assert!(visited <= 64, "P02 refusal error tree does not terminate");
+        let links = swarm_engine::native_error_links(node);
+        out.push(format!("{branch}|{:?}|{node}|{node:?}", links.labels));
+        pending.extend(links.children);
+        if let Some(source) = node.source() {
+            pending.push(("source", source));
+        }
+    }
+    out
+}
+
+/// Lot 52. With a synthetic account and its opaque token, the authorized
+/// resolver obtains the value; every other resolution attempt is refused, and
+/// the refusals are indistinguishable from one another in all their
+/// renderings, so a diagnostic cannot tell an unknown token from a wrong
+/// resolver, a foreign scope, a withdrawn alias, a revoked mandate or an
+/// expired one. No rendering contains the token, the account bytes or a
+/// credential. The Trust journal bytes are unchanged by the whole sequence.
+///
+/// Scope: in-process vault on a fixture Root with synthetic identities. The
+/// renderings are those reachable through the public error type; journal,
+/// console and UX writers of a product caller are not exercised, and an
+/// interrupted read is not provoked here.
+#[test]
+fn refused_resolutions_are_uniform_and_disclose_neither_token_nor_value() {
+    let area = std::env::var_os("SWARM_PROTECTED_FIXTURE_AREA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(swarm_engine::fallback_area);
+    let work = tempfile::tempdir_in(area).unwrap();
+    let root_path = work.path().to_path_buf();
+    RootStore::initialize(&root_path, &mut SystemEnvironment)
+        .unwrap()
+        .close()
+        .unwrap();
+    configure(&root_path, 0);
+    let store = RootStore::open(&root_path, false).unwrap();
+    let a = grant("batch-a").context;
+    let b = grant("batch-b").context;
+    let mut vault = store.open_p02_vault(grant("batch-a"), ISSUER).unwrap();
+    let mut other_vault = store.open_p02_vault(grant("batch-b"), ISSUER).unwrap();
+    let token = vault.tokenize(&a, ACCOUNT_A, ISSUER).unwrap();
+    let withdrawn = vault.tokenize(&a, ACCOUNT_B, ISSUER).unwrap();
+    let foreign = other_vault.tokenize(&b, ACCOUNT_A, ISSUER).unwrap();
+    assert!(vault.revoke(&withdrawn, ISSUER).unwrap());
+    let mut short = grant("expires");
+    short.lifetime = Duration::from_nanos(1);
+    let (lease, expiry_context) = (short.lifetime, short.context.clone());
+    let expiring = store.open_p02_vault(short, ISSUER).unwrap();
+    // Same contract wait as the first test: one full synthetic lease. The
+    // expired mandate is then asked for a token it never issued: expiry is
+    // checked before the lookup, so no issuance has to win a race.
+    std::thread::sleep(lease);
+    let journal = root_path.join(".swarm/trust-actions.json");
+    let before = std::fs::read(&journal).unwrap();
+
+    // Valid witness under the same preconditions as the refusals below.
+    let resolved = vault.resolve(&a, &token, RESOLVER).unwrap();
+    assert_eq!(resolved.as_bytes(), ACCOUNT_A);
+    assert_eq!(format!("{resolved:?}"), "P02ResolvedValue([redacted])");
+    drop(resolved);
+
+    let unknown = "A".repeat(token.len());
+    let mut refusals = vec![
+        ("wrong resolver", vault.resolve(&a, &token, OTHER)),
+        ("issuer as resolver", vault.resolve(&a, &token, ISSUER)),
+        ("foreign scope", vault.resolve(&b, &token, RESOLVER)),
+        ("token of another vault", vault.resolve(&a, &foreign, RESOLVER)),
+        ("unknown token", vault.resolve(&a, &unknown, RESOLVER)),
+        ("withdrawn alias", vault.resolve(&a, &withdrawn, RESOLVER)),
+    ];
+    refusals.push(("expired mandate", expiring.resolve(&expiry_context, &unknown, RESOLVER)));
+    vault.revoke_mandate(ISSUER).unwrap();
+    refusals.push(("revoked mandate", vault.resolve(&a, &token, RESOLVER)));
+
+    let mut secrets: Vec<String> = vec![token.clone(), withdrawn.clone(), foreign.clone(), unknown.clone()];
+    secrets.extend([ISSUER, RESOLVER, OTHER].map(String::from));
+    secrets.extend([ACCOUNT_A, ACCOUNT_B].map(|bytes| String::from_utf8(bytes.to_vec()).unwrap()));
+    let mut reference: Option<(&str, Vec<String>)> = None;
+    for (case, result) in &refusals {
+        let Err(error) = result else {
+            panic!("{case}: resolution unexpectedly authorized");
+        };
+        assert_eq!(error.trust_failure().unwrap().code(), "authorization_required", "{case}");
+        let rendered = renderings(error);
+        for text in &rendered {
+            for secret in &secrets {
+                assert!(!text.contains(secret.as_str()), "{case}: a rendering discloses fixture material");
+            }
+        }
+        match &reference {
+            None => reference = Some((case, rendered)),
+            Some((first, expected)) => assert_eq!(&rendered, expected, "{case} is distinguishable from {first}"),
+        }
+    }
+    assert_eq!(refusals.len(), 8);
+    assert_eq!(std::fs::read(&journal).unwrap(), before, "a P02 resolution attempt changed the Trust journal");
+    drop((vault, other_vault, expiring));
+    store.close().unwrap();
+}
