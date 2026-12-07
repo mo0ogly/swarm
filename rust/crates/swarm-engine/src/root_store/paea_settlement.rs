@@ -295,6 +295,43 @@ fn released(
     }
     result
 }
+/// Decide whether a reconciliation prepared from the operator's DECLARED
+/// context designates this already recorded effect.
+///
+/// A commit canonicalizes the context after `policy::attribute` replaced
+/// `policy_revision`/`policy_digest` with the values read from Trust storage,
+/// while a reconciliation keeps its declared context; the two digests can
+/// therefore differ although the operator supplied the same document. This
+/// reads the two attributed fields back from the durable receipt's retained
+/// canonical action, applies them to the declared context and compares the
+/// resulting canonical digest with the recorded one. Every other declared
+/// field (terms, sources, principal, instance…) must still match exactly.
+///
+/// Preconditions: `receipt` was validated by `validate_receipt` and shares the
+/// request's intent id. Returns false, keeping the typed conflict and its
+/// known effect, when the retained bytes are not the expected JSON shape or
+/// the recomputed digest differs. Read-only: no write, no authority and no
+/// commit-path change; it never makes a Commit accept a different context.
+fn reconciles_recorded_attribution(
+    prepared: &PaeaSettlementRequest,
+    receipt: &PaeaSettlementReceipt,
+) -> bool {
+    let Ok(recorded) = serde_json::from_slice::<serde_json::Value>(&receipt.canonical_action)
+    else {
+        return false;
+    };
+    let (Some(revision), Some(digest)) = (
+        recorded["context"]["policy_revision"].as_i64(),
+        recorded["context"]["policy_digest"].as_str(),
+    ) else {
+        return false;
+    };
+    let mut context = prepared.context.clone();
+    context.policy_revision = revision;
+    context.policy_digest = digest.to_owned();
+    canonicalize(&prepared.proposal, &context)
+        .is_ok_and(|canonical| canonical.digest() == receipt.action_digest)
+}
 /// Validate a stored canonical action independently of the current request.
 /// Bind observed project/policy metadata to retained ledger/canonical facts and
 /// validate enrollment/time representation without a new freshness cutoff.
@@ -425,7 +462,9 @@ impl RootStore {
     /// ledger. Retains both inode witnesses and canonical action, grants nothing.
     /// Commit policy revision/digest come from current opened Trust storage;
     /// supplied context is validated and cloned without mutation. Reconcile keeps
-    /// its historical context. Other fields remain declarations: upstream control
+    /// its declared context; when an effect is already recorded for the intent,
+    /// the consuming call re-reads the two attributed policy fields from the
+    /// durable receipt, so the operator's original document finds its effect. Other fields remain declarations: upstream control
     /// still owes mandate/approval/lineage/agent attribution before granting rights.
     /// Caller must explicitly close the request on every success/refusal path.
     pub fn paea_settlement_request(
@@ -586,8 +625,15 @@ impl RootStore {
                     PaeaSettlementError::caused("paea-settlement-receipt-decode", e)
                 })?;
                 validate_receipt(&receipt, &intent, &invoice, &action, &project_digest)?;
-                let incompatible = receipt.intent_id != prepared.canonical.intent_id()
+                let mut incompatible = receipt.intent_id != prepared.canonical.intent_id()
                     || receipt.action_digest != prepared.canonical.digest();
+                if incompatible
+                    && prepared.request.operation() == Operation::Reconcile
+                    && receipt.intent_id == prepared.canonical.intent_id()
+                    && reconciles_recorded_attribution(prepared, &receipt)
+                {
+                    incompatible = false;
+                }
                 let old = PaeaSettlementOutcome::Recorded {
                     receipt,
                     replayed: true,

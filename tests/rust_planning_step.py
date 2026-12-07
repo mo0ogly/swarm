@@ -118,7 +118,7 @@ def active_claim_guard(binary,out):
     """
     owned=fixture.Fixture(binary,out,'active-claim-guard')
     barrier="import socket\nwith socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as gate:\n gate.connect('step-fixture.sock')\n gate.sendall(b'R')\n assert gate.recv(1)==b'1'\n"
-    program=run.PROGRAM.replace("proposal=json.load(open('planning-proposal.json'))",barrier+"proposal=json.load(open('planning-proposal.json'))")
+    program=run.PROGRAM.replace("proposal=json.load(open(planning_proposal_path()))",barrier+"proposal=json.load(open(planning_proposal_path()))")
     fixture.publish(owned.root/'codex',program.encode());os.chmod(owned.root/'codex',0o700)
     apply_policy(owned,'guard-settings',dict(planning_scope_lease_min_seconds='1',planning_default_lease_seconds='2',planning_lease_renew_after_percent='0',planning_provider_silence_seconds='0',planning_provider_max_duration_seconds='0'))
     enabled=configured(owned,'guard');original=claim_request(enabled,'guard-original',lease_seconds=2);w=owned.ok(['planning','claim',owned.work],original);scope=next(s for s in w['planning']['scopes'] if s['id']=='root')

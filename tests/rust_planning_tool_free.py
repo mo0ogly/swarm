@@ -19,8 +19,8 @@ def rejected(binary, out, event, label):
     """
     out.mkdir()
     owned = native.fixture.Fixture(binary, out, label)
-    program = native.PROGRAM.replace("proposal=json.load(open('planning-proposal.json'))",
-        'print(' + repr(json.dumps(event)) + ',flush=True)\n' + "proposal=json.load(open('planning-proposal.json'))")
+    program = native.PROGRAM.replace("proposal=json.load(open(planning_proposal_path()))",
+        'print(' + repr(json.dumps(event)) + ',flush=True)\n' + "proposal=json.load(open(planning_proposal_path()))")
     native.fixture.publish(owned.root / 'codex', program.encode())
     os.chmod(owned.root / 'codex', 0o700)
     enabled = native.configured(owned, label)

@@ -632,7 +632,21 @@ def run(binary, profile, out, *, project_subdir="", publication_refusal=False, g
                 waiting=rows(f,'SELECT workspace,state FROM workspace_turns WHERE work_id=? AND task_id=?',(f.work,other))
                 assert not (storage/'copies'/(other+'-1')).exists()
                 if check_fifo:
-                    assert waiting==[(str(storage/'copies'/(other+'-1')/project_subdir),'waiting')],waiting
+                    # The mission was publicly paused above. The engine contract
+                    # (sync_mission_workspace_queue) releases waiting claims at
+                    # the next synchronization after a pause, while acquired
+                    # Agents stay. Whether a cycle runs before the server stops
+                    # depends on the saved poll interval (2000 ms measured
+                    # against 3.6 s between pause and stop on 7 December 2026),
+                    # so both `waiting` and `released` are contract-conforming.
+                    # The property under test is asserted directly: the other
+                    # task keeps its exact canonical path, was never acquired,
+                    # carries no Agent, and no second copy exists (above).
+                    expected=str(storage/'copies'/(other+'-1')/project_subdir)
+                    assert len(waiting)==1 and waiting[0][0]==expected and waiting[0][1] in ('waiting','released'),waiting
+                    history=rows(f,'SELECT transition,agent_id,acquired_at FROM workspace_turn_events WHERE work_id=? AND task_id=? ORDER BY event_seq',(f.work,other))
+                    assert history in ([('enqueued','','')],[('enqueued','',''),('released','','')]),history
+                    assert (waiting[0][1]=='released')==(len(history)==2),(waiting,history)
                     passed('managed-auto-waiting-FIFO-does-not-create-second-copy')
                 else:
                     fixture.publish(out/'other-turn-before-resume.json',waiting)

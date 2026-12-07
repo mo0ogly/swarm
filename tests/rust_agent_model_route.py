@@ -28,6 +28,13 @@ def publish(path, raw):
     path = Path(path)
     if not isinstance(raw, bytes):
         raw = (json.dumps(raw, ensure_ascii=False, indent=2) + '\n').encode()
+    if path.name == 'planning-proposal.json' and (path.parent / '.swarm').is_dir():
+        # I0 boundary: a native planner has no right on the private Root. Mirror
+        # the fixture proposal to the sibling `<root>.exchange/` directory, which
+        # stays readable; rust_planning_native_run.PROGRAM falls back to it.
+        exchange = Path(str(path.parent) + '.exchange')
+        exchange.mkdir(mode=0o700, exist_ok=True)
+        publish(exchange / path.name, raw)
     fd, name = tempfile.mkstemp(dir=path.parent, prefix='.model-proof-')
     try:
         with os.fdopen(fd, 'wb') as stream:

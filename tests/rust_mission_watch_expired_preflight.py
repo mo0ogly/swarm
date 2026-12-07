@@ -66,7 +66,7 @@ def prepare_work(owned):
         reply = dict(input_events=planning.pending(work,scope), reason='Explicit FIFO fixture', operations=[operation])
         assert reply['input_events']
         fixture.publish(owned.output/(scope+'-proposal.json'),reply)
-        needle = "proposal=json.load(open('planning-proposal.json'))"
+        needle = "proposal=json.load(open(planning_proposal_path()))"
         assert feedback.PROGRAM.count(needle) == 1
         program = feedback.PROGRAM.replace(needle, 'proposal=json.loads('+repr(json.dumps(reply))+')')
         fixture.publish(owned.root/'codex',program.encode())

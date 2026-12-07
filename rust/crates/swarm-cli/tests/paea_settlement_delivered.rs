@@ -1447,6 +1447,23 @@ fn delivered_settlement_lost_stdout_after_commit_replays_without_second_effect()
     // exact output loss must be the top-level failure, not a hidden success.
     assert!(!status.success());
     assert_eq!(code, "paea-settlement-call-output", "stderr: {stderr}");
+    // The operator must be able to tell this loss from a failure without
+    // effect: the diagnostic carries the known recorded outcome label and
+    // never the not-attempted or uncertain ones.
+    let causes: Vec<&str> = error["failure"]["causes"]
+        .as_array()
+        .expect("failure causes")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    println!("lost-response-causes {causes:?}");
+    assert!(
+        causes.contains(&"paea-settlement-recorded"),
+        "lost reply after a durable commit lacks the known-effect label: {stderr}"
+    );
+    for other in ["paea-settlement-commit-not-attempted", "paea-settlement-commit-uncertain"] {
+        assert!(!causes.contains(&other), "lost reply labelled {other}: {stderr}");
+    }
     // Independent durable observation: exactly one effect bound to the
     // provisioned terms; the debt never changed.
     assert_eq!(durable, 1);
