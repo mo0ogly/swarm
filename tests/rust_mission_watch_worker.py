@@ -159,8 +159,13 @@ class FileProviderChannel:
 
     Mirrors the socket subset used by callers: recv(1), sendall(b'Q'), close().
     Frames are read from `provider-channel.jsonl`; each sendall publishes the
-    next `probe-N` file. recv blocks on inotify until bytes arrive and returns
-    b'' (EOF) once the declared provider process is gone with no unread bytes.
+    next `probe-N` file. recv blocks until bytes arrive or the declared
+    provider process ends: the wait is bound to a pidfd of that process, never
+    to a duration. Bytes written before the exit are delivered first; b'' (EOF)
+    is returned only once the process is gone and nothing remains unread.
+    Limits: the PID comes from the first frame, so the pidfd proves the end of
+    that PID, not provider identity; callers still verify parentage and start
+    stamp (owned_provider_peer). Descriptor errors propagate.
     """
 
     def __init__(self, directory):
@@ -169,29 +174,54 @@ class FileProviderChannel:
         self.offset = 0
         self.probes = 0
         self.pid = None
+        self.process = None
+        self.gone = False
         self.notify = watch_directory(self.directory, modifications=True)
+
+    def bind_process(self):
+        """Read the declared PID once and own a pidfd of it for end-of-stream.
+
+        A process already gone at open time is recorded as ended (EOF follows
+        the unread bytes). Any other failure propagates.
+        """
+        if self.pid is None:
+            first = self.path.read_bytes().split(b'\n', 1)[0]
+            self.pid = json.loads(first)['pid']
+            try:
+                self.process = os.pidfd_open(self.pid)
+            except ProcessLookupError:
+                self.gone = True
+        return self.pid
 
     def peer_credentials(self):
         """PID from the first frame, UID owning the channel file."""
-        first = self.path.read_bytes().split(b'\n', 1)[0]
-        self.pid = json.loads(first)['pid']
-        return self.pid, self.path.stat().st_uid
+        return self.bind_process(), self.path.stat().st_uid
 
     def recv(self, size):
+        """Return up to size unread bytes, or b'' after the provider ended."""
         while True:
+            # Sample the end of the process before reading: bytes written
+            # before the exit are then always seen by the read below.
+            ended = self.gone
             with open(self.path, 'rb') as stream:
                 stream.seek(self.offset)
                 data = stream.read(size)
             if data:
                 self.offset += len(data)
                 return data
-            if self.pid is not None and not Path('/proc', str(self.pid)).exists():
+            if ended:
                 return b''
-            select.select([self.notify], [], [])
-            try:
-                os.read(self.notify, 65536)
-            except BlockingIOError:
-                pass
+            self.bind_process()
+            if self.gone:
+                continue
+            ready, _, _ = select.select([self.notify, self.process], [], [])
+            if self.process in ready:
+                self.gone = True
+            if self.notify in ready:
+                try:
+                    os.read(self.notify, 65536)
+                except BlockingIOError:
+                    pass
 
     def sendall(self, data):
         for byte in data:
@@ -199,17 +229,31 @@ class FileProviderChannel:
             fixture.publish(self.directory / ('probe-' + str(self.probes)), bytes([byte]))
 
     def close(self):
-        if self.notify is not None:
-            fd, self.notify = self.notify, None
-            os.close(fd)
+        """Close both owned descriptors; a second failure joins the first."""
+        errors = []
+        for name in ('notify', 'process'):
+            fd = getattr(self, name)
+            setattr(self, name, None)
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except BaseException as error:
+                    errors.append(error)
+        if len(errors) == 1:
+            raise errors[0]
+        if errors:
+            raise BaseExceptionGroup('provider channel close', errors)
 
 
 class FileProviderListener:
     """Replace the provider Unix listener under the I0 boundary.
 
-    fileno() is an inotify descriptor on the provider workspace that wakes on
-    the atomic rename publishing `provider-channel.jsonl`; accept() returns a
-    FileProviderChannel once that file exists. No socket is created.
+    fileno() is an inotify descriptor on the provider workspace. It wakes on
+    any publication there, so readiness is decided by ready() (the channel file
+    exists and was not accepted yet), never by the wake-up alone. accept()
+    refuses when no channel is published instead of blocking. retire() archives
+    one finished channel so a later provider of the same workspace starts a
+    fresh one. No socket is created.
     """
 
     def __init__(self, workspace):
@@ -222,12 +266,9 @@ class FileProviderListener:
         return self.notify
 
     def accept(self):
-        while not (self.workspace / 'provider-channel.jsonl').exists():
-            select.select([self.notify], [], [])
-            try:
-                os.read(self.notify, 65536)
-            except BlockingIOError:
-                pass
+        """Return (channel, None) for the published channel; refuse otherwise."""
+        check(not self.accepted and (self.workspace / 'provider-channel.jsonl').exists(),
+              'provider channel is not published or was already accepted')
         self.accepted = True
         return FileProviderChannel(self.workspace), None
 
@@ -239,10 +280,46 @@ class FileProviderListener:
             pass
         return not self.accepted and (self.workspace / 'provider-channel.jsonl').exists()
 
+    def retire(self, archive):
+        """Move the accepted channel and its probes into a new archive directory.
+
+        Precondition: the channel was accepted and its provider has ended (the
+        caller reaped its supervisor). Only `provider-channel.jsonl` and
+        `probe-N` files move; unknown files stay. Afterwards the listener
+        accepts the next provider. IO errors propagate with files left in place.
+        """
+        check(self.accepted, 'no accepted provider channel to retire')
+        archive = Path(archive)
+        archive.mkdir(mode=0o700)
+        names = ['provider-channel.jsonl'] + sorted(
+            item.name for item in self.workspace.iterdir()
+            if item.name.startswith('probe-') and item.name[6:].isdigit())
+        for name in names:
+            os.rename(self.workspace / name, archive / name)
+        self.accepted = False
+
     def close(self):
         if self.notify is not None:
             fd, self.notify = self.notify, None
             os.close(fd)
+
+
+def await_provider(listener, exits, refusal):
+    """Wait for the provider channel or the end of an owned process.
+
+    listener is a FileProviderListener; exits lists the pidfds of the owned
+    processes whose end makes the entry impossible (conductor, server,
+    supervisor). A published channel wins when both are
+    ready. Returns the accepted FileProviderChannel; raises RuntimeError with
+    refusal when an owned process ends first. No duration bounds the wait: it
+    ends on one of these two kernel events.
+    """
+    while True:
+        ready, _, _ = select.select([listener, *exits], [], [])
+        if listener.ready():
+            return listener.accept()[0]
+        if any(fd in ready for fd in exits):
+            raise RuntimeError(refusal)
 
 
 def wait_running(owned, agent_id, conductor_fd, supervisor_fd):
@@ -798,10 +875,9 @@ def run_case(binary, sdk, normal, profile, out, mode):
     fixture.publish(root / '.swarm/verification-watch-worker.json', request)
     fixture.publish(out / 'request.json', request)
     try:
-        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        listener.bind(str(root / 'watch-provider.sock'))
-        os.chmod(root / 'watch-provider.sock', 0o600)
-        listener.listen(1)
+        # I0 boundary: the provider cannot create a socket; it publishes a
+        # file channel in its own workspace.
+        listener = FileProviderListener(root / 'watch-worker')
         notify_fd = watch_directory(out)
         stdout = spool(out / 'conductor.stdout')
         channels.append(stdout)
@@ -823,15 +899,7 @@ def run_case(binary, sdk, normal, profile, out, mode):
         cli_fd = attach(cli)
         check(spawned['session_state'] == 'pending', 'spawn must not claim verified session')
         cli = supervisor_session(cli, conductor, False)
-        with selectors.DefaultSelector() as selector:
-            selector.register(listener, selectors.EVENT_READ, 'provider')
-            selector.register(sdk_fd, selectors.EVENT_READ, 'conductor')
-            selector.register(cli_fd, selectors.EVENT_READ, 'supervisor')
-            while connection is None:
-                for key, _ in selector.select():
-                    if key.data != 'provider':
-                        raise RuntimeError('owned process exited before actual provider entry')
-                    connection, _ = listener.accept()
+        connection = await_provider(listener, [sdk_fd, cli_fd], 'owned process exited before actual provider entry')
         provider, provider_fd = owned_provider_peer(connection, cli)
         peer = provider['pid']
         entry = frame(connection)

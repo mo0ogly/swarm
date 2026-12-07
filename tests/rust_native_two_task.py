@@ -99,14 +99,15 @@ def run(binary, profile, out):
     current=f.ok(['work','show',f.work])['work']
     f.ok(['planning','pause',f.work],dict(schema_version=1,event_id='two-task-planning-pause',expected_revision=current['revision'],reason='Isolate public worker cycles from planner roles'))
     fixture.publish(out/'fixture.json',dict(root=str(root),work=f.work,paid_provider=False,private_sql_writes=False))
-    listener=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+    listener=None
     server=connection=supervisor=None;fds=[];agents=[];checks=[];errors=[];primary=None;reaped=True;nonce=None
     path=lambda action:'/api/v1/mission?'+urlencode(dict(work=f.work,action=action))
     def passed(name):
         """Emit and retain each actual assertion, not an exit-only success."""
         checks.append(name);print('PASS '+name,flush=True)
     try:
-        listener.bind(str(root/'watch-provider.sock'));os.chmod(root/'watch-provider.sock',0o600);listener.listen(1)
+        # I0 boundary: the provider publishes a file channel in its workspace.
+        listener=worker.FileProviderListener(workspace)
         for turn in range(2):
             nonce=fixture.digest((str(root)+':'+str(turn)).encode())
             fixture.publish(root/'codex',worker.provider_program(nonce).encode());(root/'codex').chmod(0o700)
@@ -123,9 +124,7 @@ def run(binary, profile, out):
             if turn==0:body.update(slots=1,profile=dict(provider='fixture',role='worker',workspace='watch-worker',level='standard',capture_output=True))
             request(server,'POST',path('start' if turn==0 else 'resume'),body,csrf)
             print('STAGE awaiting-two-task-provider-'+str(turn),flush=True)
-            ready,_,_=select.select([listener,server_fd],[],[])
-            assert listener in ready and server_fd not in ready,'server exited before provider'
-            connection,_=listener.accept()
+            connection=worker.await_provider(listener,[server_fd],'server exited before provider')
             supervisor,supervisor_fd,provider,provider_fd,agent_id=public.attach_provider(connection,identity,binary,root)
             fds.extend([supervisor_fd,provider_fd]);reaped=False
             entry=worker.frame(connection);assert entry['nonce']==nonce and entry['pid']==provider['pid']
@@ -151,6 +150,8 @@ def run(binary, profile, out):
             fixture.publish(out/('turn-'+str(turn)+'-completed.json'),dict(agent=agent,work=work))
             connection.close();connection=None
             archive_markers(workspace,out/('provider-'+str(turn)),nonce)
+            # The ended provider's channel leaves the workspace before the next one.
+            listener.retire(out/('provider-'+str(turn))/'channel')
             passed('two-task-cycle-'+str(turn+1)+'-settles-once-with-durable-original')
         assert len(agents)==2
         assert agents[0]['attempt_id']!=agents[1]['attempt_id']

@@ -59,12 +59,15 @@ def flow(binary,out,authorized=True,control_script=None,control_inputs=None,extr
     proposal(owned,work,'root',[dict(kind='delegate',id='child',title='OWN-SCOPE',next='Produce only the owned requirement',requirements=['req-1'],max_tasks=child_task_budget,max_activations=child_activation_budget)])
     first=owned.ok(['planning','step',owned.work]);assert first['run']['decision_applied'];work=first['run']['work'];assert not work.get('tasks')
     child=next(s for s in work['planning']['scopes'] if s['id']=='child');assert child['parent']=='root' and child['requirements']==['req-1']
-    before=set(owned.root.glob('fixture-prompt-*.bin'))
+    # I0 boundary: the native planner writes its witness in its own leaf
+    # `.swarm/biba-i0/planning/<claim>/`; older binaries wrote in the Root.
+    witnesses=lambda:set(owned.root.glob('fixture-prompt-*.bin'))|set(owned.root.glob('.swarm/biba-i0/planning/*/fixture-prompt-*.bin'))
+    before=witnesses()
     operations=[dict(kind='task',id='task',title='OWN-TASK',next='Produce the actual local handoff',requirements=['req-1'],deliverable=deliverable,criteria=['OWN-CRITERION'])]
     if extra_worker:operations.append(dict(kind='task',id='task-2',title='SECOND-OWN-TASK',next='Produce the second owned handoff',requirements=['req-1'],deliverable='second/handoff.md',criteria=['OWN-CRITERION']))
     proposal(owned,work,'child',operations)
     second=owned.ok(['planning','step',owned.work]);assert second['run']['decision_applied'];work=second['run']['work'];task=work['tasks'][0];assert task['scope_id']=='child' and task['plan_role']=='worker'
-    prompts=set(owned.root.glob('fixture-prompt-*.bin'))-before;assert len(prompts)==1;child_prompt=next(iter(prompts)).read_bytes();assert b'OWN-SCOPE' in child_prompt and b'ROOT-PRIVATE-TITLE' not in child_prompt and b'ROOT-PRIVATE-OBJECTIVE' not in child_prompt
+    prompts=witnesses()-before;assert len(prompts)==1;child_prompt=next(iter(prompts)).read_bytes();assert b'OWN-SCOPE' in child_prompt and b'ROOT-PRIVATE-TITLE' not in child_prompt and b'ROOT-PRIVATE-OBJECTIVE' not in child_prompt
     work=owned.ok(['budget','apply',owned.work],dict(schema_version=1,event_id='public-worker-budget',expected_revision=work['revision'],budget=dict(limit_usd=10,reserve_per_launch_usd=1,estimate_source='Owned inert integration fixture, not measured pricing',reference_date='2026-10-21')))
     fixture.publish(owned.root/'codex',mission.PROGRAM.encode());os.chmod(owned.root/'codex',0o700)
     owned.request=dict(schema_version=1,event_id='session',expected_revision=work['revision'],task_id='task',provider='fixture',capture_output=True)
