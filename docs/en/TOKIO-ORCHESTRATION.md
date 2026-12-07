@@ -67,6 +67,12 @@ output failure leaves the dialogue unchanged.
 The CLI fixture also checks the separation between a summary flush failure
 on stdout and a diagnostic write failure on stderr. The launcher retains both
 causes and the summary bytes remain limited to the counts.
+A separate CLI test (`preparation_dialogue_diagnostics`) runs the Cargo-built
+binary against a classified dialogue: a bare session, an unknown credential and
+an authenticated reader without clearance are each refused with empty stdout,
+so the counts themselves are not disclosed; the cleared reader gets the counts
+only, and the database bytes are unchanged. This is fixture evidence, not a
+qualification of an installed instance.
 
 ## Replay the focused qualification
 
