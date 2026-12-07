@@ -91,6 +91,20 @@ def subreaper_scope(operation, report, control):
     return result
 
 
+def peer_credentials(connection):
+    """Return (pid, uid) of a provider control peer.
+
+    A Unix socket yields kernel SO_PEERCRED. A FileProviderChannel (I0 boundary:
+    providers may not create sockets) yields the PID declared in its first frame
+    and the owner UID of the channel file; callers must still verify live
+    parentage and start stamp, which is weaker than kernel credentials.
+    """
+    if isinstance(connection, FileProviderChannel):
+        return connection.peer_credentials()
+    pid, uid, _ = struct.unpack('3i', connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+    return pid, uid
+
+
 def owned_provider_peer(connection, supervisor):
     """Authenticate the kernel peer/parent and hold its pidfd before reading.
 
@@ -100,7 +114,7 @@ def owned_provider_peer(connection, supervisor):
     on refusal close any opened fd and retain a secondary close error. This
     grants no Agent authority and does not read peer-controlled frame bytes.
     """
-    peer, uid, _ = struct.unpack('3i', connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+    peer, uid = peer_credentials(connection)
     check(uid == os.getuid(), 'provider kernel peer UID mismatch')
     identity = observation(peer)
     check(identity['ppid'] == supervisor['pid'], 'provider kernel parent is not supervisor')
@@ -138,6 +152,97 @@ def watch_directory(path, modifications=False):
             raise BaseExceptionGroup('inotify setup/close', [error, cleanup])
         raise error
     return fd
+
+
+class FileProviderChannel:
+    """Harness side of the I0 file control channel of one provider workspace.
+
+    Mirrors the socket subset used by callers: recv(1), sendall(b'Q'), close().
+    Frames are read from `provider-channel.jsonl`; each sendall publishes the
+    next `probe-N` file. recv blocks on inotify until bytes arrive and returns
+    b'' (EOF) once the declared provider process is gone with no unread bytes.
+    """
+
+    def __init__(self, directory):
+        self.directory = Path(directory)
+        self.path = self.directory / 'provider-channel.jsonl'
+        self.offset = 0
+        self.probes = 0
+        self.pid = None
+        self.notify = watch_directory(self.directory, modifications=True)
+
+    def peer_credentials(self):
+        """PID from the first frame, UID owning the channel file."""
+        first = self.path.read_bytes().split(b'\n', 1)[0]
+        self.pid = json.loads(first)['pid']
+        return self.pid, self.path.stat().st_uid
+
+    def recv(self, size):
+        while True:
+            with open(self.path, 'rb') as stream:
+                stream.seek(self.offset)
+                data = stream.read(size)
+            if data:
+                self.offset += len(data)
+                return data
+            if self.pid is not None and not Path('/proc', str(self.pid)).exists():
+                return b''
+            select.select([self.notify], [], [])
+            try:
+                os.read(self.notify, 65536)
+            except BlockingIOError:
+                pass
+
+    def sendall(self, data):
+        for byte in data:
+            self.probes += 1
+            fixture.publish(self.directory / ('probe-' + str(self.probes)), bytes([byte]))
+
+    def close(self):
+        if self.notify is not None:
+            fd, self.notify = self.notify, None
+            os.close(fd)
+
+
+class FileProviderListener:
+    """Replace the provider Unix listener under the I0 boundary.
+
+    fileno() is an inotify descriptor on the provider workspace that wakes on
+    the atomic rename publishing `provider-channel.jsonl`; accept() returns a
+    FileProviderChannel once that file exists. No socket is created.
+    """
+
+    def __init__(self, workspace):
+        self.workspace = Path(workspace)
+        self.workspace.mkdir(mode=0o700, exist_ok=True)
+        self.notify = watch_directory(self.workspace)
+        self.accepted = False
+
+    def fileno(self):
+        return self.notify
+
+    def accept(self):
+        while not (self.workspace / 'provider-channel.jsonl').exists():
+            select.select([self.notify], [], [])
+            try:
+                os.read(self.notify, 65536)
+            except BlockingIOError:
+                pass
+        self.accepted = True
+        return FileProviderChannel(self.workspace), None
+
+    def ready(self):
+        """True once the provider has published its channel (drains events)."""
+        try:
+            os.read(self.notify, 65536)
+        except BlockingIOError:
+            pass
+        return not self.accepted and (self.workspace / 'provider-channel.jsonl').exists()
+
+    def close(self):
+        if self.notify is not None:
+            fd, self.notify = self.notify, None
+            os.close(fd)
 
 
 def wait_running(owned, agent_id, conductor_fd, supervisor_fd):
@@ -369,7 +474,7 @@ def provider_program(nonce):
     arbitrary timeout, retry ceiling or positive runtime-state seed is used.
     """
     return r'''#!/usr/bin/python3
-import ctypes, hashlib, json, os, selectors, socket, sys
+import ctypes, hashlib, json, os, select, sys
 from pathlib import Path
 nonce = ''' + repr(nonce) + r'''
 args=sys.argv[1:];model=args[args.index('--model')+1];raw=sys.stdin.buffer.read()
@@ -383,22 +488,30 @@ fd=libc.inotify_init1(os.O_CLOEXEC|os.O_NONBLOCK)
 if fd<0:raise OSError(ctypes.get_errno(),'provider inotify')
 try:
     if libc.inotify_add_watch(fd,b'.',8|128|256)<0:raise OSError(ctypes.get_errno(),'provider release watch')
-    with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as control,selectors.DefaultSelector() as selector:
-        control.connect('../watch-provider.sock')
-        def reply():
-            value=dict(pid=os.getpid(),ppid=os.getppid(),sid=os.getsid(0),pgid=os.getpgrp(),nonce=nonce)
-            control.sendall((json.dumps(value)+'\n').encode())
-        selector.register(control,selectors.EVENT_READ,'probe');selector.register(fd,selectors.EVENT_READ,'release')
-        reply()
-        while not Path('release-worker.json').exists():
-            for key,_ in selector.select():
-                if key.data=='probe':
-                    if control.recv(1)!=b'Q':raise RuntimeError('provider control closed or invalid')
-                    reply()
-                else:
-                    try:os.read(fd,65536)
-                    except BlockingIOError:pass
-        if json.loads(Path('release-worker.json').read_bytes())!={'nonce':nonce,'release':True}:raise RuntimeError('provider release mismatch')
+    # I0 file channel: frames are appended to provider-channel.jsonl in the
+    # provider's own writable workspace; probe-N files carry harness commands.
+    def reply():
+        value=dict(pid=os.getpid(),ppid=os.getppid(),sid=os.getsid(0),pgid=os.getpgrp(),nonce=nonce)
+        line=(json.dumps(value)+'\n').encode()
+        if Path('provider-channel.jsonl').exists():
+            with open('provider-channel.jsonl','ab') as stream:
+                stream.write(line);stream.flush();os.fsync(stream.fileno())
+        else:
+            with open('provider-channel.tmp','xb') as stream:
+                stream.write(line);stream.flush();os.fsync(stream.fileno())
+            os.rename('provider-channel.tmp','provider-channel.jsonl')
+    probes=0
+    reply()
+    while True:
+        while Path('probe-'+str(probes+1)).exists():
+            probes+=1
+            if Path('probe-'+str(probes)).read_bytes()!=b'Q':raise RuntimeError('provider control closed or invalid')
+            reply()
+        if Path('release-worker.json').exists():break
+        select.select([fd],[],[])
+        try:os.read(fd,65536)
+        except BlockingIOError:pass
+    if json.loads(Path('release-worker.json').read_bytes())!={'nonce':nonce,'release':True}:raise RuntimeError('provider release mismatch')
 finally:os.close(fd)
 with open('handoff.md','x',encoding='utf-8') as report:
     report.write('Owned inert worker\nInput SHA256: '+observed['stdin_sha256']+'\n');report.flush();os.fsync(report.fileno())

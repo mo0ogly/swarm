@@ -200,7 +200,7 @@ def attach_provider(connection, conductor, binary, root):
     are all checked; peer-supplied JSON cannot authorize an arbitrary PID signal.
     Return supervisor/provider identities, pidfds and real helper Agent id.
     """
-    peer, uid, _ = struct.unpack('3i', connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+    peer, uid = worker.peer_credentials(connection)
     check(uid == os.getuid(), 'owned public provider UID mismatch')
     provider = worker.observation(peer)
     supervisor = worker.observation(provider['ppid'])

@@ -31,7 +31,7 @@ def held_judge(binary,root,work,out,scope,code):
     proposal=json.loads((root/'planning-proposal.json').read_text());proposal['input_events']=current['delivery']['events'];acceptance.public.f.publish(root/'planning-proposal.json',proposal)
     status,preview=acceptance.public.native.invoke(binary,root,out,'held-preview',['planning','call-preview',work],request,environment=environment);assert status==0 and preview['prepared_inputs_verified'],preview
     barrier="import socket\nwith socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as gate:\n gate.connect('closure-fixture.sock')\n gate.sendall(b'R')\n assert gate.recv(1)==b'1'\n"
-    marker=b"proposal=json.load(open('planning-proposal.json'))";assert marker in code
+    marker=b"proposal=json.load(open(planning_proposal_path()))";assert marker in code
     code=code.replace(marker,barrier.encode()+marker);acceptance.public.f.publish(root/'codex',code);(root/'codex').chmod(0o700)
     acceptance.public.f.publish(out/'held-run.input.json',request)
     listener=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);selector=selectors.DefaultSelector();connection=None;process=None;pidfd=None;childfd=None;errors=[];answer=None
