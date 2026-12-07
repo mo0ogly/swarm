@@ -139,3 +139,13 @@ passes, failures, environment failures, observed non-execution, and unknown
 or inconsistent results. Configured controls without a result and historical
 receipts are excluded. The summary contains no command, private output, or
 acceptance decision. The read does not run any control.
+
+A process-level test (`task_validation_diagnostics`) runs the binary on a Work
+whose stored record holds one control in each state. Each state gets its own
+count, no stored command runs, the outputs repeat no stored identifier or
+diagnostic, and the database bytes are unchanged. A Work without stored
+results yields zero in every count, so an absent control is never counted as
+passed; it has no counter of its own. A missing Work, a directory without Root
+and an unreadable database fail with empty stdout instead of a zero summary.
+The stored results are injected by the fixture; this is not a qualification
+of an installed instance.
