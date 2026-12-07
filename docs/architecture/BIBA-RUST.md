@@ -291,7 +291,16 @@ comme une attribution absente : le décodeur remonte
 trame de diagnostic du helper comme sa projection par le parent en conservent
 l’errno. Le parent projette ce cas sous le code générique
 `preparation-cli-helper`. Ce comportement est vérifié sur le décodeur et la
-projection avec un lecteur en mémoire, pas sur le canal réel du helper. Le descripteur reste détenu pendant
+projection avec un lecteur en mémoire, pas sur le canal réel du helper. Un test
+au niveau processus (`preparation_cli_gate`) lance le helper réel avec une
+socket en entrée : une attribution bien formée franchit le contrôle de format et
+atteint le contrôle suivant, alors que dix-huit formes invalides (trame
+tronquée, version inconnue, octet excédentaire) sont refusées avec le code de
+format, y compris quand le chemin de la racine n’existe pas. Le refus précède
+donc l’ouverture de la racine, et avec elle la préparation et l’exécution du
+fournisseur. Base et répertoire de travail restent inchangés. Ce test n’exerce
+pas le parcours nominal enregistré jusqu’au fournisseur. Le descripteur reste
+détenu pendant
 l’exécution contrôlée et le nettoyage connu. Le nettoyage refuse une instance
 différente. Le répertoire est hors de `/tmp` et de `.swarm`. Le descripteur
 original du parent ne traverse pas le canal interne.
