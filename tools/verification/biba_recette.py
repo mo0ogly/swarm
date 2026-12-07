@@ -9,7 +9,7 @@ to the entries.
 
 Usage:
     biba_recette.py --manifest M --out DIR --target-dir rust/Cargo.toml=PATH \
-        [--target-dir OTHER/Cargo.toml=PATH] [--only KEY ...] [--list]
+        [--target-dir OTHER/Cargo.toml=PATH] [--only KEY ...] [--include-ignored] [--list]
 
 Preconditions: `TMPDIR` must be set by the caller to a directory outside
 `/tmp`; every Cargo manifest of the selection needs a `--target-dir` entry
@@ -24,7 +24,10 @@ a summary on stdout. Exit code 0 when no test failed and none is missing,
 Limits: a green entry means the named tests passed on the checked-out sources
 with the test profile. It proves neither the delivered binary, nor an
 operational journey, nor a native acceptance. Ignored tests are reported as
-ignored, never as passed. There is no global watchdog: Cargo runs to its own
+ignored, never as passed. With `--include-ignored` they are executed: the
+caller must then provide what each one requires through the environment (for
+example a retained source fixture or a delivered binary and its digest); a
+missing precondition makes the test fail, which is reported as a failure. There is no global watchdog: Cargo runs to its own
 end and its progress is visible in the log files.
 """
 import argparse
@@ -59,12 +62,12 @@ def plan(rows):
     return targets
 
 
-def run_target(index, key, names, target_dirs, out, repo):
+def run_target(index, key, names, target_dirs, out, repo, include_ignored=False):
     """Run one Cargo target; return {test name: outcome} and the exit code."""
     manifest, package, target = key
     selector = {"lib": ["--lib"], "bins": ["--bins"]}.get(target, ["--test", target])
     command = ["cargo", "test", "--offline", "--locked", "--manifest-path", manifest,
-               "-p", package, *selector, "--", *sorted(names)]
+               "-p", package, *selector, "--", *(["--include-ignored"] if include_ignored else []), *sorted(names)]
     log = out / f"{index:02d}-{package}-{target}.log"
     env = dict(os.environ, CARGO_TARGET_DIR=target_dirs[manifest])
     with log.open("w") as handle:
@@ -94,6 +97,8 @@ def main():
     parser.add_argument("--out")
     parser.add_argument("--target-dir", action="append", default=[], metavar="CARGO_MANIFEST=PATH")
     parser.add_argument("--only", action="append", default=[], metavar="KEY")
+    parser.add_argument("--include-ignored", action="store_true",
+                        help="also run ignored tests; the caller provides the fixtures and binaries they require")
     parser.add_argument("--list", action="store_true", help="print the plan without running")
     args = parser.parse_args()
 
@@ -128,7 +133,7 @@ def main():
     observed, exits = {}, {}
     for index, (key, names) in enumerate(sorted(targets.items()), 1):
         print(f"[{index}/{len(targets)}] {key[1]} {key[2]} ({len(names)} tests)", flush=True)
-        seen, code = run_target(index, key, names, target_dirs, out, repo)
+        seen, code = run_target(index, key, names, target_dirs, out, repo, args.include_ignored)
         exits["/".join(key)] = code
         for name, outcome in seen.items():
             observed[(key, name)] = outcome

@@ -5574,3 +5574,13 @@ without a declared output directory, and an existing result directory. It
 has no global timeout: progress is visible in the per-target logs. `--list`
 prints the plan without running anything; `--only KEY` restricts the run to
 the named entries.
+
+`--include-ignored` exécute aussi les tests ignorés. L'appelant fournit alors
+par l'environnement ce que chacun exige (fixture source conservée, binaire
+livré et son empreinte) ; une précondition absente fait échouer le test.
+Lancer ces tests un par un tant qu'ils partagent une même fixture conservée.
+
+`--include-ignored` also runs ignored tests. The caller then provides through
+the environment what each one requires (retained source fixture, delivered
+binary and its digest); a missing precondition makes the test fail. Run such
+tests one at a time while they share one retained fixture.
