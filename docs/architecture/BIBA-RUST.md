@@ -1082,3 +1082,27 @@ récepteur mémoire. Les erreurs d’écriture sont retournées séparément.
 La lecture ne rappelle pas le récepteur et préserve le reçu public à un octet.
 
 Dans la fixture mémoire T2.08, l’hôte habilité peut appeler explicitement la méthode opérateur de CadenceRefusal après un refus. Le journal et la console reçoivent uniquement un code prédéfini correspondant à une période nulle, un temps décroissant ou un créneau occupé. Les deux sorties sont réservées aux opérateurs habilités à distinguer les motifs. Les erreurs d’écriture ou de vidage des tampons sont retournées par sortie. La cadence, les décisions et le reçu public suivent le même parcours. Le raccordement à un hôte d’exploitation reste à qualifier.
+
+## Traçabilité du DAT de référence — intégrité au point de règlement
+
+Exigence retenue du [DAT de référence](../recherche/biba-blp-swarm-20261119/DAT-BIBA-BLP.md)
+(position 57 de R233) : seul un sujet d’intégrité suffisante engage l’effet.
+
+| Élément | Référence |
+| --- | --- |
+| Règle | Biba, accès `Invoke` : intégrité du sujet ≥ intégrité de la cible, ici I2. `check_biba` dans `rust/crates/swarm-engine/src/biba.rs`. |
+| Autorité | Trust : identité enrôlée non désactivée portant le rôle `effect`, avec son niveau d’intégrité enregistré. |
+| Garde | `rust/crates/swarm-engine/src/root_store/paea_settlement/policy.rs`, refus `paea-settlement-effect-integrity`, cause Biba conservée en source. |
+| Opération publique | Règlement PAEA (`call_paea_settlement`, `paea settlement-call commit`). |
+| Consommateur | Écriture SQLite du registre `paea_settlement_effects`, après la garde. |
+| Témoin nominal | À I2, la demande écrit exactement une ligne. |
+| Témoin négatif | À I1, premier règlement refusé, issue connue « non tentée », zéro ligne, refus stable à la répétition. |
+| Test | `settlement_effect_integrity_below_i2_refuses_before_first_effect_then_i2_writes_once`, `rust/crates/swarm-engine/tests/paea_settlement.rs`. |
+
+Le test garde le même principal, le même rôle, le même plan, la même
+proposition et le même registre ; seule l’intégrité enregistrée du sujet varie.
+Limites : effets SQLite fictifs, binaire livré non exercé, rendu CLI de ce refus
+non vérifié. La confidentialité relève d’un contrat BLP distinct et reste
+ouverte : classification du registre et du reçu, habilitation du lecteur et
+destination lors de la réconciliation n’ont ni consommateur attribué ni témoin.
+Aucun autre lot Rust n’est déduit de ce document.
