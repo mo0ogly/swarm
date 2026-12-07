@@ -270,6 +270,14 @@ Si l’instance ouverte diffère de l’attribution retenue, le helper refuse
 avec le code `biba-workspace-instance-changed`. La CLI conserve le code et
 indique de vérifier l’attribution courante avant de refaire la préparation.
 Le motif est distinct de l’attribution absente et du changement d’exécutable.
+Un test Rust de la frontière (`workspace_instance`) prépare d’abord la même
+instance, remplace ensuite le répertoire au même chemin et présente l’ancienne
+attribution : la préparation refuse avec ce code, sans rien laisser dans les
+deux répertoires, et la répétition de l’ancienne attribution reste refusée. Une
+attribution fraîche de l’instance désormais présente est acceptée. Ce test
+exige Landlock ABI 6 ; sans lui, il constate seulement le refus
+d’indisponibilité et l’écrit. Il ne lance aucun fournisseur et ne couvre ni le
+parcours public du refus ni le journal d’exploitation.
 
 Le gate fournit l’inode attendu du workspace. `Sandbox::prepare_bound` ouvre et
 épingle cet inode avant inspection ; règles Landlock et `fchdir` utilisent ce

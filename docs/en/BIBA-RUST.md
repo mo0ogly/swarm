@@ -264,6 +264,14 @@ If the opened workspace differs from its retained attribution, the helper
 refuses with `biba-workspace-instance-changed`. The CLI keeps that code and
 asks the operator to check the current attribution before preparing again.
 This reason is distinct from missing attribution and executable changes.
+A Rust test of the boundary (`workspace_instance`) first prepares the same
+instance, then replaces the directory at the same pathname and presents the
+earlier attribution: preparation refuses with this code, leaves nothing in
+either directory, and repeating the stale attribution stays refused. A fresh
+attribution of the instance now present is accepted. The test requires
+Landlock ABI 6; without it, it only observes the unavailability refusal and
+says so. It runs no provider and covers neither the public refusal journey nor
+the operating journal.
 
 The gate supplies the expected workspace inode. `Sandbox::prepare_bound` opens
 and pins that inode before inspection; Landlock rules and `fchdir` use the same
