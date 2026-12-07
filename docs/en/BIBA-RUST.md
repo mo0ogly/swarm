@@ -264,6 +264,14 @@ If the opened workspace differs from its retained attribution, the helper
 refuses with `biba-workspace-instance-changed`. The CLI keeps that code and
 asks the operator to check the current attribution before preparing again.
 This reason is distinct from missing attribution and executable changes.
+A Rust test of the boundary (`workspace_instance`) first prepares the same
+instance, then replaces the directory at the same pathname and presents the
+earlier attribution: preparation refuses with this code, leaves nothing in
+either directory, and repeating the stale attribution stays refused. A fresh
+attribution of the instance now present is accepted. The test requires
+Landlock ABI 6; without it, it only observes the unavailability refusal and
+says so. It runs no provider and covers neither the public refusal journey nor
+the operating journal.
 
 The gate supplies the expected workspace inode. `Sandbox::prepare_bound` opens
 and pins that inode before inspection; Landlock rules and `fchdir` use the same
@@ -278,7 +286,28 @@ actual directory identity before passing that identity to the sandbox. A channel
 `agent-execution-workspace-witness-required`. An invalid format, including a
 truncated nonempty frame, reports `preparation-cli-workspace-witness-invalid` and an
 identity mismatch reports `preparation-cli-workspace-identity-changed` in the
-preparation diagnostics. The descriptor stays open through controlled
+preparation diagnostics. A channel read error, before the first byte, inside the
+frame or after a complete frame, is never reported as a missing attribution: the
+decoder reports `preparation-cli-workspace-witness-read` with the original OS
+error, and both the helper diagnostic frame and its parent projection keep the
+errno. The parent projects this case under the generic `preparation-cli-helper`
+code. This is checked on the decoder and the projection with an in-memory
+reader, not on the helper's real channel. A process-level test
+(`preparation_cli_gate`) runs the real helper with a socket as input: a
+well-formed attribution passes the format gate and reaches the next control,
+while eighteen malformed forms (truncated frame, unknown version, trailing byte)
+are refused with the format code, even when the Root path does not exist. The
+refusal therefore precedes the Root open, and with it preparation and provider
+execution. Database and workspace stay unchanged. This test does not exercise
+the registered nominal journey up to the provider. The CLI adds its own guidance
+to the invalid-format code, in French and English, in text and JSON: have the
+engine issue a new attribution before preparing again. It is distinct from the
+missing-attribution guidance. A process-level test
+(`preparation_cli_attribution_classes`) compares on one base a valid witness,
+the missing attribution and the invalid one: distinct codes on the parent
+channel, distinct operator guidance, same exit status. The changed instance and
+the channel read error are not reachable on this entry with an unregistered turn
+and are not compared there. The descriptor stays open through controlled
 execution and confirmed cleanup. Cleanup refuses a different instance. The
 workspace remains outside `/tmp` and `.swarm`. The parent’s original descriptor
 does not cross the internal channel.
@@ -1031,3 +1060,27 @@ fixture receiver's outcome. Separate writer errors are returned.
 Reading diagnostics never calls the receiver or changes the one-byte public receipt.
 
 In the T2.08 in-memory fixture, an authorized host can explicitly call the CadenceRefusal operator method after a refusal. The journal and console get only a fixed code for a zero period, regressed time, or a busy slot. Both sinks must be restricted to operators authorized to distinguish these causes. Write and flush errors are returned per sink. Cadence, decisions, and the public receipt follow the existing path. Integration with an operational host remains unqualified.
+
+## Reference DAT traceability — integrity at the settlement point
+
+Requirement taken from the reference DAT “Biba et Bell–LaPadula dans Swarm”
+(position 57 of R233; research document not versioned in this repository): only a subject of sufficient integrity commits the effect.
+
+| Item | Reference |
+| --- | --- |
+| Rule | Biba, `Invoke` access: subject integrity ≥ target integrity, here I2. `check_biba` in `rust/crates/swarm-engine/src/biba.rs`. |
+| Authority | Trust: enrolled, non-disabled identity holding the `effect` role, with its recorded integrity level. |
+| Guard | `rust/crates/swarm-engine/src/root_store/paea_settlement/policy.rs`, refusal `paea-settlement-effect-integrity`, Biba cause kept as source. |
+| Public operation | PAEA settlement (`call_paea_settlement`, `paea settlement-call commit`). |
+| Consumer | SQLite write of the `paea_settlement_effects` ledger, after the guard. |
+| Nominal witness | At I2 the request writes exactly one row. |
+| Negative witness | At I1 the first settlement is refused, outcome known as not attempted, zero rows, refusal stable on repetition. |
+| Test | `settlement_effect_integrity_below_i2_refuses_before_first_effect_then_i2_writes_once`, `rust/crates/swarm-engine/tests/paea_settlement.rs`. |
+
+The test keeps the same principal, role, plan, proposal and ledger; only the
+recorded integrity of the subject varies. Limits: fictitious SQLite effects,
+delivered binary not exercised, CLI rendering of this refusal not checked.
+Confidentiality belongs to a separate BLP contract and stays open: the
+classification of the ledger and receipt, the reader's clearance and the
+destination during reconciliation have neither an attributed consumer nor a
+witness. No other Rust lot is derived from this document.

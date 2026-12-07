@@ -120,6 +120,15 @@ The draft test checks both serialized schemas, shared and distinct aliases, the
 computed result, refusals without delivery to an inert receiver, and recovery
 from a partially prepared batch.
 
+A dedicated test compares resolution refusals with one another: wrong
+resolver, issuer used as resolver, foreign scope, token of another vault,
+unknown token, withdrawn alias, expired mandate and revoked mandate. Their
+`Display`, `Debug`, stable code and cause tree are identical, so a diagnostic
+cannot reveal whether a token exists. No rendering contains the token, the
+value or an identity secret, and the Trust journal is unchanged. This test
+covers the public error type; journal, console and interface writers of a
+product caller are not exercised, and an interrupted read is not provoked.
+
 The recipe also launches the Python receiver in a separate process. It reads
 back fictional drafts, exact receipts and unconfirmed outcomes, and checks
 that the receiver sees zero bytes after an audience denial or revocation.

@@ -270,6 +270,14 @@ Si l’instance ouverte diffère de l’attribution retenue, le helper refuse
 avec le code `biba-workspace-instance-changed`. La CLI conserve le code et
 indique de vérifier l’attribution courante avant de refaire la préparation.
 Le motif est distinct de l’attribution absente et du changement d’exécutable.
+Un test Rust de la frontière (`workspace_instance`) prépare d’abord la même
+instance, remplace ensuite le répertoire au même chemin et présente l’ancienne
+attribution : la préparation refuse avec ce code, sans rien laisser dans les
+deux répertoires, et la répétition de l’ancienne attribution reste refusée. Une
+attribution fraîche de l’instance désormais présente est acceptée. Ce test
+exige Landlock ABI 6 ; sans lui, il constate seulement le refus
+d’indisponibilité et l’écrit. Il ne lance aucun fournisseur et ne couvre ni le
+parcours public du refus ni le journal d’exploitation.
 
 Le gate fournit l’inode attendu du workspace. `Sandbox::prepare_bound` ouvre et
 épingle cet inode avant inspection ; règles Landlock et `fchdir` utilisent ce
@@ -284,7 +292,31 @@ et l’identité du répertoire avant de remettre cette dernière au sandbox. Un
 du témoin remonte `agent-execution-workspace-witness-required`. Un
 format invalide, y compris une trame non vide tronquée, remonte `preparation-cli-workspace-witness-invalid` et une
 identité différente remonte `preparation-cli-workspace-identity-changed` dans
-les diagnostics de préparation. Le descripteur reste détenu pendant
+les diagnostics de préparation. Une erreur de lecture du canal, avant le premier
+octet, au milieu de la trame ou après une trame complète, n’est jamais rapportée
+comme une attribution absente : le décodeur remonte
+`preparation-cli-workspace-witness-read` avec l’erreur système d’origine, et la
+trame de diagnostic du helper comme sa projection par le parent en conservent
+l’errno. Le parent projette ce cas sous le code générique
+`preparation-cli-helper`. Ce comportement est vérifié sur le décodeur et la
+projection avec un lecteur en mémoire, pas sur le canal réel du helper. Un test
+au niveau processus (`preparation_cli_gate`) lance le helper réel avec une
+socket en entrée : une attribution bien formée franchit le contrôle de format et
+atteint le contrôle suivant, alors que dix-huit formes invalides (trame
+tronquée, version inconnue, octet excédentaire) sont refusées avec le code de
+format, y compris quand le chemin de la racine n’existe pas. Le refus précède
+donc l’ouverture de la racine, et avec elle la préparation et l’exécution du
+fournisseur. Base et répertoire de travail restent inchangés. Ce test n’exerce
+pas le parcours nominal enregistré jusqu’au fournisseur. La CLI accompagne le
+code de format invalide d’une consigne propre, en français et en anglais, en
+texte et en JSON : faire émettre une nouvelle attribution par le moteur avant de
+refaire la préparation. Elle est distincte de la consigne de l’attribution
+absente. Un test au niveau processus (`preparation_cli_attribution_classes`)
+compare sur une même base un témoin valide, l’attribution absente et
+l’attribution invalide : codes distincts sur le canal du parent, consignes
+distinctes pour l’opérateur, même code de sortie. L’instance changée et l’erreur
+de lecture du canal ne sont pas atteignables sur cette entrée avec un tour non
+enregistré et n’y sont pas comparées. Le descripteur reste détenu pendant
 l’exécution contrôlée et le nettoyage connu. Le nettoyage refuse une instance
 différente. Le répertoire est hors de `/tmp` et de `.swarm`. Le descripteur
 original du parent ne traverse pas le canal interne.
@@ -1082,3 +1114,27 @@ récepteur mémoire. Les erreurs d’écriture sont retournées séparément.
 La lecture ne rappelle pas le récepteur et préserve le reçu public à un octet.
 
 Dans la fixture mémoire T2.08, l’hôte habilité peut appeler explicitement la méthode opérateur de CadenceRefusal après un refus. Le journal et la console reçoivent uniquement un code prédéfini correspondant à une période nulle, un temps décroissant ou un créneau occupé. Les deux sorties sont réservées aux opérateurs habilités à distinguer les motifs. Les erreurs d’écriture ou de vidage des tampons sont retournées par sortie. La cadence, les décisions et le reçu public suivent le même parcours. Le raccordement à un hôte d’exploitation reste à qualifier.
+
+## Traçabilité du DAT de référence — intégrité au point de règlement
+
+Exigence retenue du DAT de référence « Biba et Bell–LaPadula dans Swarm »
+(position 57 de R233 ; document de recherche non versionné dans ce dépôt) : seul un sujet d’intégrité suffisante engage l’effet.
+
+| Élément | Référence |
+| --- | --- |
+| Règle | Biba, accès `Invoke` : intégrité du sujet ≥ intégrité de la cible, ici I2. `check_biba` dans `rust/crates/swarm-engine/src/biba.rs`. |
+| Autorité | Trust : identité enrôlée non désactivée portant le rôle `effect`, avec son niveau d’intégrité enregistré. |
+| Garde | `rust/crates/swarm-engine/src/root_store/paea_settlement/policy.rs`, refus `paea-settlement-effect-integrity`, cause Biba conservée en source. |
+| Opération publique | Règlement PAEA (`call_paea_settlement`, `paea settlement-call commit`). |
+| Consommateur | Écriture SQLite du registre `paea_settlement_effects`, après la garde. |
+| Témoin nominal | À I2, la demande écrit exactement une ligne. |
+| Témoin négatif | À I1, premier règlement refusé, issue connue « non tentée », zéro ligne, refus stable à la répétition. |
+| Test | `settlement_effect_integrity_below_i2_refuses_before_first_effect_then_i2_writes_once`, `rust/crates/swarm-engine/tests/paea_settlement.rs`. |
+
+Le test garde le même principal, le même rôle, le même plan, la même
+proposition et le même registre ; seule l’intégrité enregistrée du sujet varie.
+Limites : effets SQLite fictifs, binaire livré non exercé, rendu CLI de ce refus
+non vérifié. La confidentialité relève d’un contrat BLP distinct et reste
+ouverte : classification du registre et du reçu, habilitation du lecteur et
+destination lors de la réconciliation n’ont ni consommateur attribué ni témoin.
+Aucun autre lot Rust n’est déduit de ce document.
