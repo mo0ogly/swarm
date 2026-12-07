@@ -1035,7 +1035,7 @@ In the T2.08 in-memory fixture, an authorized host can explicitly call the Caden
 ## Reference DAT traceability — integrity at the settlement point
 
 Requirement taken from the reference DAT “Biba et Bell–LaPadula dans Swarm”
-(position 57 of R233; research document kept outside this repository): only a subject of sufficient integrity commits the effect.
+(position 57 of R233; research document not versioned in this repository): only a subject of sufficient integrity commits the effect.
 
 | Item | Reference |
 | --- | --- |
