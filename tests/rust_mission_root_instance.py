@@ -700,10 +700,9 @@ def probe_case(binary, sdk, normal, out, replace, expected_code, variant='direct
         expected_binding_version=expected_binding_version, binding_root_identity_asserted=expected_binding_version == 4,
         instance_refusal_code=expected_code, probe_schema_version=probe_schema_version))
     try:
-        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        listener.bind(str(root / 'watch-provider.sock'))
-        os.chmod(root / 'watch-provider.sock', 0o600)
-        listener.listen(1)
+        # I0 boundary: the provider publishes a file channel in its workspace,
+        # which the `.swarm` replacement below leaves in place.
+        listener = watch.FileProviderListener(root / 'watch-worker')
         notify_fd = watch.watch_directory(out)
         for name in ('conductor.stdout', 'conductor.stderr'):
             channels.append(watch.spool(out / name))
@@ -771,8 +770,10 @@ def probe_case(binary, sdk, normal, out, replace, expected_code, variant='direct
             selector.register(sdk_fd, selectors.EVENT_READ, 'conductor')
             while connection is None and not child_closed:
                 events = selector.select()
-                # Drain actual socket entry first if exit and entry are both ready.
-                if any(key.data == 'provider' for key, _ in events):
+                # Drain actual channel entry first if exit and entry are both ready.
+                # The workspace watch also wakes on other files: only a
+                # published channel counts as an entry.
+                if listener.ready():
                     connection, _ = listener.accept()
                     provider, provider_fd = watch.owned_provider_peer(connection, cli)
                     entry = watch.frame(connection)

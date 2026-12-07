@@ -43,7 +43,7 @@ def run(binary, profile, out):
     fixture.publish(root/'codex',worker.provider_program(nonce).encode());(root/'codex').chmod(0o700)
     (root/'watch-worker').mkdir(mode=0o700)
     fixture.publish(out/'fixture.json',dict(root=str(root),work=f.work,setup_inert_planning=True,paid_provider=False))
-    listener=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+    listener=None
     server=connection=supervisor=provider=None
     server_fd=supervisor_fd=provider_fd=None
     reaped=False;checks=[];errors=[];primary=None
@@ -52,7 +52,8 @@ def run(binary, profile, out):
         """Retain named successful assertions, never infer PASS from process exit."""
         checks.append(name);print('PASS '+name,flush=True)
     try:
-        listener.bind(str(root/'watch-provider.sock'));os.chmod(root/'watch-provider.sock',0o600);listener.listen(1)
+        # I0 boundary: the provider publishes a file channel in its workspace.
+        listener=worker.FileProviderListener(root/'watch-worker')
         server=native.Server(binary,root,out,'web',environment=f.environment)
         server_identity=worker.observation(server.process.pid);server_fd=worker.attach(server_identity)
         csrf=server.request('/api/v1/native-session')['csrf_token']
@@ -65,12 +66,7 @@ def run(binary, profile, out):
             profile=dict(provider='fixture',role='worker',workspace='watch-worker',level='standard',capture_output=True))
         request(server,'POST',path('start'),start,csrf)
         print('STAGE awaiting-server-owned-provider',flush=True)
-        with selectors.DefaultSelector() as selector:
-            selector.register(listener,selectors.EVENT_READ,'provider');selector.register(server_fd,selectors.EVENT_READ,'server')
-            while connection is None:
-                for key,_ in selector.select():
-                    assert key.data=='provider','server exited before worker entry'
-                    connection,_=listener.accept()
+        connection=worker.await_provider(listener,[server_fd],'server exited before worker entry')
         supervisor,supervisor_fd,provider,provider_fd,agent_id=public.attach_provider(connection,server_identity,binary,root)
         entry=worker.frame(connection);assert entry['nonce']==nonce and entry['pid']==provider['pid']
         agent=worker.wait_running(f,agent_id,server_fd,supervisor_fd)
@@ -182,17 +178,18 @@ def held_planner(binary,out):
     out.mkdir(parents=True,mode=0o700,exist_ok=False)
     f,nonce,_=planner.setup(binary,out/'setup')
     fixture.publish(out/'fixture.json',dict(root=str(f.root),work=f.work))
-    listener=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
-    server=peer=None;child_fd=server_fd=None;primary=None;errors=[]
+    server=None;child_fd=server_fd=None;primary=None;errors=[]
     try:
-        listener.bind(str(f.root/'watch-planner.sock'));os.chmod(f.root/'watch-planner.sock',0o600);listener.listen(1)
         server=native.Server(binary,f.root,out,'held-planner',environment=f.environment)
         identity=worker.observation(server.process.pid);server_fd=worker.attach(identity)
-        ready,_,_=select.select([listener,server_fd],[],[]);assert listener in ready and server_fd not in ready
-        peer,_=listener.accept();child,child_fd=planner.planner_peer(peer,identity)
-        assert worker.frame(peer)['nonce']==nonce
-        job=rows(f,'SELECT claim_id,permission,phase,child_pid,owner_pid FROM native_planning_runs WHERE work_id=? AND child_pid=?',(f.work,child['pid']))
-        assert len(job)==1 and job[0][1:]==(1,'permitted',child['pid'],identity['pid'])
+        # I0 boundary: the planner publishes a file gate request in its leaf and
+        # stays held because no release is ever published here.
+        _,child,child_fd,frame=planner.await_planner_gate(f.root,identity,server_fd,'server exited before planner gate')
+        assert frame['nonce']==nonce and frame['pid']==child['pid']
+        # Zero-wait reads collide with live engine writes; the shared observer
+        # repeats the same read until the server pidfd ends the wait.
+        job=planner.observe_planning_run(f,'root',child['pid'],identity['pid'],server_fd)
+        assert len(job)==1 and job[0][3:5]==(1,'permitted')
         path='/api/v1/mission?'+urlencode(dict(work=f.work,action='show'))
         assert request(server,'GET',path)['consent_enabled'] is True
         assert not select.select([child_fd],[],[],0)[0]
@@ -213,8 +210,6 @@ def held_planner(binary,out):
         worker.retain_failure(errors,lambda:fixture.publish(out/'failure.json',dict(status='FAIL',cause=''.join(traceback.format_exception(error)))))
     finally:
         if server is not None:worker.retain_failure(errors,lambda:native.finish(server,None))
-        for item in [peer,listener]:
-            if item is not None:worker.retain_failure(errors,item.close)
         for fd in [child_fd,server_fd]:
             if fd is not None:worker.retain_failure(errors,lambda fd=fd:os.close(fd))
     if primary is not None or errors:raise BaseExceptionGroup('Held web planner and cleanup',([primary] if primary else [])+errors)

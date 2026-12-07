@@ -415,7 +415,7 @@ def run_case(binary, sdk, out):
     fixture.publish(out / 'before.json', dict(admissions=before, costs=costs_before, turn=turn_before,
                     original_agent_id=original['id'], original_attempt_id=original['attempt_id'],
                     original_generation=seed['generation']))
-    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener = None
     process = connection = None
     watch_fd = supervisor_fd = provider_fd = None
     supervisor = provider = None
@@ -425,9 +425,8 @@ def run_case(binary, sdk, out):
     supervisor_reaped = False
     result = None
     try:
-        listener.bind(str(root / 'watch-provider.sock'))
-        os.chmod(root / 'watch-provider.sock', 0o600)
-        listener.listen(1)
+        # I0 boundary: the provider publishes a file channel in its workspace.
+        listener = worker.FileProviderListener(root / 'watch-worker')
         stdout, stderr = worker.spool(out / 'watch.stdout'), worker.spool(out / 'watch.stderr')
         channels.extend((stdout, stderr))
         argv = [str(binary), 'mission', 'watch', owned.work, '--root', str(root), '--json']
@@ -435,13 +434,7 @@ def run_case(binary, sdk, out):
         process = subprocess.Popen(argv, env=owned.environment, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr)
         conductor = worker.observation(process.pid)
         watch_fd = worker.attach(conductor)
-        with selectors.DefaultSelector() as selector:
-            selector.register(listener, selectors.EVENT_READ, 'provider')
-            selector.register(watch_fd, selectors.EVENT_READ, 'conductor')
-            while connection is None:
-                for key, _ in selector.select():
-                    check(key.data == 'provider', 'restarted public watch exited before provider entry')
-                    connection, _ = listener.accept()
+        connection = worker.await_provider(listener, [watch_fd], 'restarted public watch exited before provider entry')
         supervisor, supervisor_fd, provider, provider_fd, agent_id = public.attach_provider(connection, conductor, binary, root)
         check(agent_id == original['id'], 'watch created a second Agent instead of continuing queued intention')
         entry = worker.frame(connection)

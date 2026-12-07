@@ -312,7 +312,7 @@ def run_case(binary, out, mode, while_running=None):
         profile=dict(provider='fixture', role='worker', workspace='watch-worker', level='standard', capture_output=True)))
     initial = status_native(owned)
     fixture.publish(out / 'native-status-before.json', initial)
-    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listener = None
     process = connection = None
     watch_fd = supervisor_fd = provider_fd = None
     supervisor = provider = None
@@ -322,9 +322,8 @@ def run_case(binary, out, mode, while_running=None):
     supervisor_reaped = False
     result = None
     try:
-        listener.bind(str(root / 'watch-provider.sock'))
-        os.chmod(root / 'watch-provider.sock', 0o600)
-        listener.listen(1)
+        # I0 boundary: the provider publishes a file channel in its workspace.
+        listener = worker.FileProviderListener(root / 'watch-worker')
         stdout, stderr = worker.spool(out / 'watch.stdout'), worker.spool(out / 'watch.stderr')
         channels.extend((stdout, stderr))
         argv = [str(binary), 'mission', 'watch', owned.work, '--root', str(root), '--json']
@@ -332,13 +331,7 @@ def run_case(binary, out, mode, while_running=None):
         process = subprocess.Popen(argv, env=owned.environment, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr)
         conductor = worker.observation(process.pid)
         watch_fd = worker.attach(conductor)
-        with selectors.DefaultSelector() as selector:
-            selector.register(listener, selectors.EVENT_READ, 'provider')
-            selector.register(watch_fd, selectors.EVENT_READ, 'conductor')
-            while connection is None:
-                for key, _ in selector.select():
-                    check(key.data == 'provider', 'public watch exited before provider entry')
-                    connection, _ = listener.accept()
+        connection = worker.await_provider(listener, [watch_fd], 'public watch exited before provider entry')
         supervisor, supervisor_fd, provider, provider_fd, agent_id = attach_provider(connection, conductor, binary, root)
         entry = worker.frame(connection)
         check(entry['nonce'] == nonce and entry['pid'] == provider['pid']
