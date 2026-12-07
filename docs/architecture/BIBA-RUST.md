@@ -284,7 +284,16 @@ et l’identité du répertoire avant de remettre cette dernière au sandbox. Un
 du témoin remonte `agent-execution-workspace-witness-required`. Un
 format invalide, y compris une trame non vide tronquée, remonte `preparation-cli-workspace-witness-invalid` et une
 identité différente remonte `preparation-cli-workspace-identity-changed` dans
-les diagnostics de préparation. Le descripteur reste détenu pendant
+les diagnostics de préparation. La CLI accompagne le code de format invalide
+d’une consigne propre, en français et en anglais, en texte et en JSON : faire
+émettre une nouvelle attribution par le moteur avant de refaire la préparation.
+Elle est distincte de la consigne de l’attribution absente. Un test au niveau
+processus (`preparation_cli_attribution_classes`) compare sur une même base un
+témoin valide, l’attribution absente et l’attribution invalide : codes distincts
+sur le canal du parent, consignes distinctes pour l’opérateur, même code de
+sortie. L’instance changée et l’erreur de lecture du canal ne sont pas
+atteignables sur cette entrée avec un tour non enregistré et n’y sont pas
+comparées. Le descripteur reste détenu pendant
 l’exécution contrôlée et le nettoyage connu. Le nettoyage refuse une instance
 différente. Le répertoire est hors de `/tmp` et de `.swarm`. Le descripteur
 original du parent ne traverse pas le canal interne.
