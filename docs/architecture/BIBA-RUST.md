@@ -1085,8 +1085,8 @@ Dans la fixture mémoire T2.08, l’hôte habilité peut appeler explicitement l
 
 ## Traçabilité du DAT de référence — intégrité au point de règlement
 
-Exigence retenue du [DAT de référence](../recherche/biba-blp-swarm-20261119/DAT-BIBA-BLP.md)
-(position 57 de R233) : seul un sujet d’intégrité suffisante engage l’effet.
+Exigence retenue du DAT de référence « Biba et Bell–LaPadula dans Swarm »
+(position 57 de R233 ; document de recherche conservé hors de ce dépôt) : seul un sujet d’intégrité suffisante engage l’effet.
 
 | Élément | Référence |
 | --- | --- |
