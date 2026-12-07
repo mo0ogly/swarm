@@ -5530,3 +5530,47 @@ valid witness precedes the truncated document. The test requires the typed
 refusal, empty stdout, identical ledger rows and Trust bytes, then one durable
 effect after a valid retry. CI exercises the same case with its built binary
 and hash witness. The local recipe defaults to Cargo’s test binary.
+
+
+## Recette BIBA par entrée / Per-entry BIBA acceptance run
+
+`biba-recette-61.json` rattache à chacune des 60 entrées du manifeste R233
+les tests Rust ajoutés ou modifiés par ses PR fusionnées et encore présents
+sur `main`, regroupés par cible Cargo, ainsi que les recettes permanentes à
+son nom. `biba_recette.py` exécute chaque cible une fois puis rend un verdict
+par entrée. Le rattachement suit le titre et la branche des PR : il indique
+un lien, pas la suffisance du critère de l'entrée. Les entrées BT02 et D11
+partagent leurs PR. Un verdict « réussie » porte sur les sources extraites
+et le profil de test. Il ne qualifie ni le binaire livré, ni un parcours
+d'exploitation, ni une acceptation native. Les tests ignorés sont rapportés
+comme ignorés.
+
+`biba-recette-61.json` links each of the 60 entries of the R233 manifest to
+the Rust tests added or changed by its merged PRs that still exist on `main`,
+grouped by Cargo target, and to the permanent recipes named after it.
+`biba_recette.py` runs each target once and reports one verdict per entry.
+The link follows PR titles and branch names: it shows a relation, not that
+the entry's criterion is sufficiently covered. BT02 and D11 entries share
+their PRs. A "passed" verdict covers the checked-out sources and the test
+profile. It qualifies neither the delivered binary, nor an operational
+journey, nor a native acceptance. Ignored tests are reported as ignored.
+
+```bash
+TMPDIR="$fixtures/tmp" python3 tools/verification/biba_recette.py \
+  --manifest tools/verification/biba-recette-61.json --out "$evidence/run-1" \
+  --target-dir rust/Cargo.toml="$rust_target" \
+  --target-dir tests/fixtures/d11-tonic/Cargo.toml="$pilot_target" \
+  --target-dir tools/wasm-validation/Cargo.toml="$pilot_target"
+```
+
+Le lanceur refuse un `TMPDIR` absent ou sous `/tmp`, une cible Cargo sans
+répertoire de sortie déclaré et un dossier de résultat existant. Il n'a pas
+de délai global : l'avancement se lit dans les journaux par cible. `--list`
+affiche le plan sans rien exécuter, `--only CLÉ` restreint aux entrées
+nommées.
+
+The runner refuses a missing `TMPDIR` or one under `/tmp`, a Cargo target
+without a declared output directory, and an existing result directory. It
+has no global timeout: progress is visible in the per-target logs. `--list`
+prints the plan without running anything; `--only KEY` restricts the run to
+the named entries.
