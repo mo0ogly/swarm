@@ -36,6 +36,16 @@ La commande ne rend pas les octets et refuse toute lecture au compte worker.
 Le résultat est une observation ponctuelle. L’application doit encore contrôler
 l’état courant sous le mandat et la réservation de publication.
 
+En mode supervisé, `swarm paea file-target-check-packet PARENT FICHIER UID GID --json`
+attend sur stdin un paquet exact `swarm-paea-file-target-observe-v1` et exige
+l’ancre pidfd héritée du lanceur sur le descripteur 3. L’identité de connexion
+ne suffit pas. Les UID/GID configurés et le processus exact doivent correspondre
+aux justificatifs Linux par paquet avant toute ouverture du fichier. Le paquet
+ne désigne ni chemin ni destinataire de sortie. Aucun retour n’est envoyé sur
+la socket de requête. Le lanceur protège stdout pour l’observateur habilité.
+Ce mode exerce l’observation du destinataire, sans lecture des octets par le
+worker ni permission d’appliquer ou de réconcilier.
+
 ## Capacité actuelle
 
 Le [plan PAEA](../plans/actions-confiance/PAEA-APEX.md) conserve les versions

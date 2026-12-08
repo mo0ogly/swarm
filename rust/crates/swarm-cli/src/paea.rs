@@ -18,7 +18,9 @@ use swarm_engine::RootStore;
 /// authority and proves no acceptance.
 pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
     #[cfg(target_os = "linux")]
-    if a.pos.get(1).is_some_and(|operation| operation == "file-target-check") {
+    if a.pos.get(1).is_some_and(|operation| matches!(operation.as_str(),
+        "file-target-check" | "file-target-check-packet"))
+    {
         return file_target_check(a, out);
     }
     if a.pos.len() != 3
@@ -83,7 +85,9 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
 /// Malformed options, storage refusals and output failures retain their causes.
 #[cfg(target_os = "linux")]
 fn file_target_check(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
-    if a.pos.len() != 4
+    let packet = a.pos[1] == "file-target-check-packet";
+    let count = if packet { 6 } else { 4 };
+    if a.pos.len() != count
         || a.root != "."
         || !a.input.is_empty()
         || !a.output.is_empty()
@@ -93,8 +97,16 @@ fn file_target_check(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError>
     {
         return Err(CliError::Usage);
     }
-    let report = swarm_engine::observe_paea_file_target(Path::new(&a.pos[2]), &a.pos[3])
-        .map_err(|error| CliError::Root(Box::new(error)))?;
+    let parent = Path::new(&a.pos[2]);
+    let name = &a.pos[3];
+    let report = if packet {
+        let uid = a.pos[4].parse::<u32>().map_err(|_| CliError::Usage)?;
+        let gid = a.pos[5].parse::<u32>().map_err(|_| CliError::Usage)?;
+        swarm_engine::observe_paea_file_target_packet(parent, name, &std::io::stdin(), uid, gid)
+    } else {
+        swarm_engine::observe_paea_file_target(parent, name)
+    }
+    .map_err(|error| CliError::Root(Box::new(error)))?;
     write_output(out, &json_bytes(&report).map_err(CliError::Output)?)?;
     Ok(0)
 }

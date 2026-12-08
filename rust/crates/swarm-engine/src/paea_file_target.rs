@@ -174,3 +174,54 @@ pub fn observe_paea_file_target(parent: &Path, name: &str) -> Result<PaeaFileTar
     })();
     finished(result, directory.close().map_err(E::Storage))
 }
+
+/// Check one exact observation request against the authority process pinned by
+/// the trusted launcher on descriptor 3. Use per-packet credentials and the
+/// held pidfd, not the socket creator's identity. UID/GID come from the trusted
+/// local launch configuration. No packet can select a target or return channel.
+/// Check/close the packet and process anchor before opening the target. The CLI
+/// writes the observation on its separately held output; this request socket
+/// carries no replies. The launcher must restrict output to an authorized
+/// observer. This boundary cannot admit a replacement or disclose file bytes.
+pub fn observe_paea_file_target_packet(
+    parent: &Path,
+    name: &str,
+    socket: &impl std::os::fd::AsFd,
+    expected_uid: u32,
+    expected_gid: u32,
+) -> Result<PaeaFileTargetObservation, E> {
+    use swarm_linux_identity_channel::{configure, Error, ProcessAnchor};
+    const REQUEST: &[u8] = b"swarm-paea-file-target-observe-v1";
+    fn channel_error(error: Error) -> E {
+        E::Launch(Box::new(AgentLaunchError::caused(
+            "paea-file-recipient-channel",
+            error,
+        )))
+    }
+
+    let anchor = ProcessAnchor::from_recipient_startup_slot().map_err(channel_error)?;
+    let admitted = (|| {
+        let mut channel = configure(socket).map_err(channel_error)?;
+        // Fixed protocol frame length, not an operator limit. A larger,
+        // truncated or otherwise nonconforming packet refuses.
+        let packet = channel
+            .receive(zeroize::Zeroizing::new(vec![0; REQUEST.len()]))
+            .map_err(channel_error)?;
+        let checked = (|| {
+            let (_, uid, gid) = packet.credentials();
+            if uid != expected_uid || gid != expected_gid {
+                return Err(E::Refused("paea-file-recipient-peer-identity"));
+            }
+            if !anchor.matches(&packet).map_err(channel_error)? {
+                return Err(E::Refused("paea-file-recipient-peer-process"));
+            }
+            if packet.data() != REQUEST {
+                return Err(E::Refused("paea-file-recipient-request"));
+            }
+            Ok(())
+        })();
+        finished(checked, packet.close().map_err(channel_error))
+    })();
+    finished(admitted, anchor.close().map_err(channel_error))?;
+    observe_paea_file_target(parent, name)
+}

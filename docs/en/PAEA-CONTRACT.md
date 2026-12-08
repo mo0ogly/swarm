@@ -36,6 +36,16 @@ digest. The command returns no file bytes and requires the recipient's
 existing OS access. The result is a point-in-time observation. Publication
 still has to check current state under the mandate and held reservation.
 
+In supervised mode, `swarm paea file-target-check-packet PARENT FILE UID GID --json`
+expects the exact packet `swarm-paea-file-target-observe-v1` on stdin and
+requires the launcher's inherited pidfd anchor on descriptor 3. Connection
+credentials alone are insufficient. The configured UID/GID and held process
+must match the Linux per-packet credentials before the target is opened. The
+request selects neither a path nor an output recipient. The request socket
+carries no reply. The launcher restricts stdout to the authorized observer.
+This mode performs a recipient observation. It neither gives the worker the
+file contents nor grants permission to apply or reconcile.
+
 ## Current capability
 
 The [PAEA plan](plans/actions-confiance/PAEA-APEX.md) retains delivered versions,

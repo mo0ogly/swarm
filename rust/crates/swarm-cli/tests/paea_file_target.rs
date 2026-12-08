@@ -113,3 +113,27 @@ fn recipient_observation_refuses_aliases_and_unsafe_names_then_recovers() {
     assert_eq!(first["expected_sha256"], second["expected_sha256"]);
     assert_ne!(first["expected_version"], second["expected_version"]);
 }
+
+/// A normal terminal invocation has neither a supervised request socket nor
+/// an inherited pidfd. Refuse before any stat of the supplied private path.
+#[test]
+fn recipient_packet_command_requires_inherited_process_anchor() {
+    let output = Command::new(env!("CARGO_BIN_EXE_swarm-rust"))
+        .args([
+            "paea",
+            "file-target-check-packet",
+            "/PRIVATE_TARGET_CANARY",
+            "document.txt",
+            "980",
+            "980",
+            "--json",
+        ])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let diagnostic = String::from_utf8_lossy(&output.stderr);
+    assert!(diagnostic.contains("paea-file-recipient-channel"));
+    assert!(!diagnostic.contains("PRIVATE_TARGET_CANARY"));
+}
