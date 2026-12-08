@@ -77,6 +77,10 @@ fn write(value: &Value, out: &mut Vec<u8>) -> Result<(), Error> {
 /// Compute canonical action and domain-derived intent from validated data.
 /// Payment intent is project+invoice, not version/amount/request key. Git intent
 /// is project+repository+direct ref+expected old OID, not the candidate/request key.
+/// File identity is project+target+expected version, independent of attempts and
+/// proposed bytes. The exact action digest still binds those terms and the old
+/// content digest. A recipient must establish target uniqueness and the current
+/// version under its own authority.
 /// Those identities prevent transport aliases from defining business uniqueness;
 /// only a future effect service can enforce it. Label sets are sorted, source
 /// order is preserved. All original inputs remain unchanged. No external state,
@@ -99,6 +103,16 @@ pub fn canonicalize(
         } => {
             json!({"kind":"repository.promote","project_id":context.project_id,"repository_id":repository_id,"target_ref":target_ref,"expected_old_oid":expected_old_oid})
         }
+        Action::FileReplace {
+            target_id,
+            expected_version,
+            ..
+        } => json!({
+            "kind": "file.replace",
+            "project_id": context.project_id,
+            "target_id": target_id,
+            "expected_version": expected_version,
+        }),
     };
     let mut intent_bytes = b"paea-intent-v1\n".to_vec();
     write(&intent, &mut intent_bytes)?;

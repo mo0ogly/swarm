@@ -3,6 +3,23 @@
 [Français](../architecture/PAEA-CONTRACT.md) ·
 [Plan and execution state](plans/actions-confiance/PAEA-APEX.md)
 
+## Local file replacement terms — A1
+
+The `file.replace` domain adds `work_id`, `task_id`, `attempt_id`, `target_id`,
+`expected_version`, and the two SHA-256 digests `expected_sha256` and
+`replacement_sha256` to the v1 offline representation. The target identifier
+is logical. A path, malformed digest or missing attempt is rejected.
+`swarm protection inspect --input FILE --json` reports the exact terms and
+digests with `authority` and `effect` set to `not-established`.
+
+The action digest binds all terms and the declared context. The intent identity
+binds the project, target and expected version so concurrent requests and
+transport keys cannot split the business effect. The recipient must establish
+those facts at the point of effect. Payment and Git retain their representations
+and digest rules. The existing fixture receiver refuses this domain, and the
+payment and Git journals do not interpret it. Protected reads, the current
+mandate, replacement and the A1 journal require a separate integration.
+
 ## Current capability
 
 The [PAEA plan](plans/actions-confiance/PAEA-APEX.md) retains delivered versions,

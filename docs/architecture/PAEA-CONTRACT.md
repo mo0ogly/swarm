@@ -3,6 +3,23 @@
 [English](../en/PAEA-CONTRACT.md) ·
 [Plan et état d’exécution](../plans/actions-confiance/PAEA-APEX.md)
 
+## Termes de remplacement d’un fichier local — A1
+
+Le domaine `file.replace` ajoute à la représentation hors ligne v1 les identifiants
+`work_id`, `task_id`, `attempt_id`, `target_id` et `expected_version`, ainsi que les
+SHA-256 `expected_sha256` et `replacement_sha256`. L’identifiant de cible est logique.
+Le décodeur refuse un chemin, un digest mal formé ou une tentative absente. La commande
+`swarm protection inspect --input FILE --json` restitue les termes exacts et leurs
+empreintes, avec `authority` et `effect` à `not-established`.
+
+L’empreinte d’action lie tous les termes et le contexte déclaré. L’identité d’intention
+lie le projet, la cible et la version attendue afin que les demandes concurrentes et
+leurs clés de transport ne scindent pas l’effet métier. Le destinataire doit établir
+ces faits au point d’effet. Les représentations et empreintes des domaines paiement
+et Git gardent leurs règles. Le récepteur de fixture existant refuse ce domaine et les
+journaux de paiement et Git ne l’interprètent pas. La lecture protégée, le mandat
+courant, le remplacement et le journal A1 demandent un raccord distinct.
+
 ## Capacité actuelle
 
 Le [plan PAEA](../plans/actions-confiance/PAEA-APEX.md) conserve les versions

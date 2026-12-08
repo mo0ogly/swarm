@@ -105,6 +105,13 @@
     "/action/target_ref": "Référence Git cible",
     "/action/expected_old_oid": "Ancien objet Git attendu",
     "/action/candidate_oid": "Objet Git candidat",
+    "/action/work_id": "Identifiant du travail",
+    "/action/task_id": "Identifiant de la tâche",
+    "/action/attempt_id": "Identifiant de la tentative",
+    "/action/target_id": "Fichier cible",
+    "/action/expected_version": "Version du fichier attendue",
+    "/action/expected_sha256": "Empreinte du fichier attendu",
+    "/action/replacement_sha256": "Empreinte du contenu proposé",
     "/context/project_id": "Projet",
     "/context/principal_id": "Principal déclaré",
     "/context/instance_id": "Instance déclarée",
@@ -169,7 +176,13 @@
       return context.source;
     });
     if(!exact(data,['schema_version','canonicalization','action','context'])||data.schema_version!==1||data.canonicalization!=='paea-json-v1')throw invalid();
-    const a=data.action,c=data.context,keys=a?.kind==='payment.settle'?['kind','invoice_id','invoice_version','amount_minor','currency','beneficiary_account_id']:a?.kind==='repository.promote'?['kind','repository_id','target_ref','expected_old_oid','candidate_oid']:null;
+    const a=data.action,c=data.context;
+    const actionFields = {
+      'payment.settle': ['kind','invoice_id','invoice_version','amount_minor','currency','beneficiary_account_id'],
+      'repository.promote': ['kind','repository_id','target_ref','expected_old_oid','candidate_oid'],
+      'file.replace': ['kind','work_id','task_id','attempt_id','target_id','expected_version','expected_sha256','replacement_sha256']
+    };
+    const keys=Object.hasOwn(actionFields,a?.kind)?actionFields[a.kind]:null;
     if(!keys||!exact(a,keys)||!Object.values(a).every(v=>typeof v==='string')||!keys.every(k=>Object.hasOwn(comparisonFields,'/action/'+k))||
       !exact(c,['project_id','principal_id','instance_id','mandate_id','mandate_revision','policy_revision','policy_digest','tool_manifest_digest','sources'])||
       !['project_id','principal_id','instance_id','mandate_id','mandate_revision','policy_revision'].every(k=>typeof c[k]==='string')||!hash(c.policy_digest)||!hash(c.tool_manifest_digest)||!Array.isArray(c.sources)||
@@ -181,7 +194,11 @@
    * remains exact; this enables only download, never approval or execution. */
   function renderInspection(value, raw, data) {
     const add=(id,label,text)=>{const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=t(label);dd.textContent=text;$(id).append(dt,dd)};
-    const kind=data.action.kind==='payment.settle'?'Règlement fictif':'Promotion Git';
+    const kind={
+      'payment.settle':'Règlement fictif',
+      'repository.promote':'Promotion Git',
+      'file.replace':'Remplacement de fichier local'
+    }[data.action.kind];
     $('paea-summary').textContent=t(kind);
     for(const [key,text]of Object.entries(data.action))add('paea-terms',comparisonFields['/action/'+key],key==='kind'?t(kind):text);
     for(const [key,text]of Object.entries(data.context))if(key!=='sources')add('paea-context',comparisonFields['/context/'+key],text);
