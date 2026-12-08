@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "id": "biba-t303-checkpoint-retention",
+  "inputs": [
+    "rust/Cargo.lock",
+    "rust/crates/swarm-engine/src/trust/public_evidence.rs",
+    "rust/crates/swarm-engine/tests/trust_governance.rs",
+    "tests/fixture_area.py",
+    "tools/verification/recipe.py"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "retain-verified-public-checkpoint",
+      "command": [
+        "cargo", "+1.96.0", "test", "--locked", "--manifest-path", "rust/Cargo.toml",
+        "-p", "swarm-engine", "--test", "trust_governance",
+        "governance_public_signatures_checkpoints_and_revocation"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "governance_public_signatures_checkpoints_and_revocation ... ok",
+        "test result: ok. 1 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

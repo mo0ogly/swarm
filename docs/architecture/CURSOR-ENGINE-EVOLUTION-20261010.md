@@ -259,6 +259,55 @@ Les critères, exigences, budgets et résultats des autres tâches restent intac
 l’ancien et le nouveau graphe sont attribués dans un événement. Modifier l’ordre
 ne vaut jamais acceptation du résultat dont la dépendance a été retirée.
 
+Le raccord Rust transmet cette décision dans la transaction du superviseur en
+conservant les dépendances existantes d’autres périmètres et en refusant tout
+nouvel ajout hors du périmètre propriétaire. La mission réelle a révélé un cas
+couvert depuis la fusion : un prérequis inter-périmètres attaché avant le
+premier claim du périmètre propriétaire rend ce claim impossible (le contrat
+de contenance refuse le graphe observé), et la décision qui retirerait ce
+prérequis exige le bail de ce même périmètre. Le superviseur racine peut donc
+réviser les dépendances d’une tâche future d’un périmètre enfant direct ;
+toute nouvelle dépendance reste confinée au périmètre de la tâche, jamais à
+celui de l’appelant. La décision laisse inchangés les
+critères et la politique de validation, puis inscrit les listes précédente et
+nouvelle dans l’événement. Les réservations de préparation, de production et
+de revue restent opposables. La qualification de ce raccord est suivie dans le
+DAT BIBA avant son emploi sur la mission réelle.
+
+Le contrôle `planning.budget-extend` complète ce parcours : quand le budget de
+décisions ou d’activations d’une mission vivante est épuisé, aucune opération
+supportée ne l’étendait, ce qui bloquait toute décision structurelle du
+superviseur. L’opérateur racine peut désormais relever les compteurs globaux
+`max_activations` et `max_decisions` (zéro laisse une dimension inchangée) ;
+toute valeur inférieure ou égale au plafond enregistré est refusée, sans baisse,
+réinitialisation ni remboursement. L’opération révoque tous les baux comme la
+pause, attribue l’ancien et le nouveau budget dans un événement
+`operator_budget_extension`, et n’admets par elle-même aucune activation ou
+décision : les contrôles d’admission habituels restent applicables. Aucun
+plafond caché n’est ajouté ; les invariants de cohérence du planning (usage ≤
+plafond) restent la seule borne. Le refus d’une déclaration de périmètre autre
+que `root` précède toute mutation.
+
+Le contrôle `planning.model-reannounce` traite le cas d’une politique modèle
+sauvegardée qui ne désigne plus un modèle annoncé par le catalogue local
+(par exemple un modèle retiré chez le fournisseur entre l’attachement et un
+claim). La politique sauvegardée reste la seule source : l’opérateur la révise
+d’abord par le parcours Admin existant (`providers policies preview|apply`,
+`POST /api/v1/provider-policies`), qui valide chaque niveau contre le
+catalogue courant. Le contrôle re-observe ensuite la configuration
+sauvegardée (lecture seule, même réservation que les claims), met
+`PlanningState.provider_digest` et `model_route` au niveau de l’observation,
+révoque tous les baux comme la pause et inscrit un événement
+`provider_model_reannounce` avec les modèles précédent et annoncé. Il refuse
+en pure (le moteur fournit la racine), en cas de mission sans fournisseur
+sauvegardé et si la requête nomme un fournisseur différent de celui
+sauvegardé. Aucun appel fournisseur, lancement d’agent ou admission de
+catalogue ne démarre par lui-même ; les refus de re-observation typés
+(`agent-model-choice-not-announced` quand la politique sauvegardée désigne
+encore un modèle masqué, par exemple) remontent tels quels. Un claim
+postérieur re-observe la même configuration et ne voit plus de divergence
+`planning-claim-model-changed` tant que la politique reste identique.
+
 ```mermaid
 flowchart TD
     P[Superviseur reserve et demande une lecture] --> G[Moteur lit le commit accepte]

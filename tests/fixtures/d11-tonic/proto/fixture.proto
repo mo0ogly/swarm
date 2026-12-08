@@ -1,0 +1,23 @@
+syntax = "proto3";
+package d11;
+
+service Fixture {
+  rpc Submit(SubmitRequest) returns (Reply);
+  rpc Read(ReadRequest) returns (Reply);
+}
+
+message SubmitRequest {
+  string id = 1;
+  uint64 revision = 2;
+  bytes payload = 3;
+  uint32 mode = 4;
+}
+
+message ReadRequest {
+  string id = 1;
+  uint64 revision = 2;
+}
+
+message Reply {
+  bytes payload = 1;
+}

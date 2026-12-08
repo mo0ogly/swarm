@@ -32,7 +32,7 @@ def main():
     def check(name,value):
         assert value,name
         checks.append(name);print('PASS '+name,flush=True)
-    def cli(args,body=None,actor='',expected=0,selected_root=None):
+    def cli(args,body=None,actor='',expected=0,selected_root=None,clean_channels=False):
         """Invoke the exact binary, retain both channels and assert its exit."""
         env=os.environ.copy();env.pop('SWARM_TRUST_TOKEN',None)
         if actor:env['SWARM_TRUST_TOKEN']=TOKENS[actor]
@@ -42,6 +42,9 @@ def main():
         r=subprocess.run(argv,input=raw,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env)
         n=len(calls);publish(out/f'cli-{n}.stdout',r.stdout);publish(out/f'cli-{n}.stderr',r.stderr);calls.append(dict(argv=argv,exit=r.returncode))
         assert r.returncode==expected,(args,r.returncode,r.stderr.decode())
+        if clean_channels:
+            assert not (r.stdout if expected else r.stderr), 'unexpected secondary CLI channel'
+            assert not any(token.encode() in (r.stdout+r.stderr) for token in TOKENS.values())
         return json.loads(r.stdout if r.returncode==0 else r.stderr)
     cli(['init']);cli(['trust','config-apply'],configuration(0,'configure',True))
     server=Server(binary,root,out,'governance-server');server.capture_async(out/'server-stream.jsonl')
@@ -82,6 +85,10 @@ def main():
         check('reconcile-single-effect',http('reconcile',command('reconcile',action_id=action['id']),'executor')['state']=='reconciled' and len(cli(['trust','show'])['ledger'])==1)
         audit=http('audit-transaction',dict(action_id=action['id']))
         check('audit-complete-links',audit['chain_verified'] and audit['transaction_verified'] and audit['complete'] and len(audit['events'])==5)
+        cli_audit=cli(['trust','audit-transaction'],dict(action_id=action['id']),'admin',clean_channels=True)
+        check('audit-cli-success-stdout-only',cli_audit['access_recorded'] and bool(cli_audit['report_prefix_hash']))
+        cli_refusal=cli(['trust','audit-transaction'],dict(action_id=action['id']),'requester',expected=4,clean_channels=True)
+        check('audit-cli-refusal-stderr-only',cli_refusal['failure']['code']=='authorization_required')
         prepare=command('prepare-key',expected_registry_revision=0,reason='Prepare independent public fixture key')
         prepared=http('evidence-key-prepare',prepare);key_id=prepared['key_id']
         activate=command('activate-key',expected_registry_revision=1,key_id=key_id,reason='Second principal activates exact candidate')
@@ -93,14 +100,36 @@ def main():
         decode=lambda raw:json.loads(base64.urlsafe_b64decode(raw+'='*((4-len(raw)%4)%4)))
         proof=dict(export=decode(bundle['export_base64']),anchor=decode(bundle['anchor_base64']),trusted_key=json.loads((pins/'public-key.json').read_bytes()))
         check('no-pin-in-signed-bundle','trusted_key' not in bundle)
-        verified=cli(['trust','public-verify'],proof,selected_root=out/'absent-root')
+        signer_unavailable=cli(['trust','public-anchor'],{},'admin',expected=2,clean_channels=True)
+        check('public-anchor-cli-signing-refusal-stderr-only', signer_unavailable['failure']['code']=='trust-signing-private-unavailable')
+        verified=cli(['trust','public-verify'],proof,selected_root=out/'absent-root',clean_channels=True)
         check('pure-public-verification',verified['verified'] and not verified['checkpoint_verified'] and not (out/'absent-root').exists())
+        check('public-anchor-cli-verdict-stdout-only',verified['signature_verified'] is True)
         checkpoint=dict(anchor=proof['anchor'],trusted_key=proof['trusted_key']);publish(pins/'checkpoint.json',json.dumps(checkpoint).encode())
         with_checkpoint=dict(proof,trusted_checkpoint=json.loads((pins/'checkpoint.json').read_bytes()))
         check('separate-checkpoint-verifies',cli(['trust','public-verify'],with_checkpoint)['checkpoint_verified'])
+        strict = 'public-verify-checkpoint'
+        cli_missing = cli(['trust',strict],proof,expected=2,selected_root=out/'absent-root',clean_channels=True)['failure']
+        check('strict-cli-checkpoint-missing', cli_missing['code']=='trust-proof-integrity' and 'trust-public-checkpoint-required' in cli_missing['message'])
+        http_missing = http(strict,proof,actor='',status=409)['failure']
+        check('strict-http-checkpoint-missing', http_missing['code']=='trust-proof-integrity' and http_missing['reason']=='trust-public-checkpoint-required')
+        check('strict-cli-checkpoint-verified', cli(['trust',strict],with_checkpoint,selected_root=out/'absent-root',clean_channels=True)['checkpoint_verified'] and not (out/'absent-root').exists())
+        check('strict-http-checkpoint-verified', http(strict,with_checkpoint,actor='')['checkpoint_verified'])
         changed=copy.deepcopy(with_checkpoint);changed['export']['evidence'][0]['actor']='forged'
         check('altered-proof-denied',cli(['trust','public-verify'],changed,expected=2)['failure']['code']=='trust-proof-integrity')
-        server.cleanup();server=Server(binary,root,out,'governance-restarted');server.capture_async(out/'restarted-stream.jsonl')
+        server.cleanup()
+        server=Server(binary,root,out,'governance-restarted');server.capture_async(out/'restarted-stream.jsonl')
+        # The first owned reader joined during cleanup. Read its complete file,
+        # written from the native console stream, without polling or a new call.
+        captured=(out/'server-stream.jsonl').read_text()
+        outcomes=[frame['outcome'] for frame in map(json.loads,captured.splitlines())
+                  if frame.get('event')=='web-outcome']
+        missing_outcomes=[outcome for outcome in outcomes
+                          if outcome.get('error_reason')==http_missing['reason']]
+        check('strict-native-checkpoint-reason-logged',len(missing_outcomes)==1 and
+              missing_outcomes[0]['status']==409 and missing_outcomes[0]['error']==http_missing['code'])
+        check('strict-native-checkpoint-log-omits-proof',all(
+            value not in captured for value in (proof['anchor']['signature'],proof['trusted_key']['public_key'])))
         reopened=server.request('/api/v1/trust-actions',observe=False)
         check('business-replay-after-server-restart',http('reconcile',command('reconcile',action_id=action['id']),'executor')['state']=='reconciled' and len(cli(['trust','show'])['ledger'])==1)
         check('restart-loses-private-capability',reopened['public_evidence_runtime']['private_available'][key_id] is False)
@@ -112,8 +141,10 @@ def main():
         fresh=http('public-anchor',{})
         extension=dict(export=decode(fresh['export_base64']),anchor=decode(fresh['anchor_base64']),trusted_key=rotated['registry']['keys'][new_id],trusted_checkpoint=checkpoint)
         check('extension-across-rotation',cli(['trust','public-verify'],extension)['checkpoint_verified'])
+        check('strict-extension-across-rotation',cli(['trust',strict],extension)['checkpoint_verified'])
         rollback=dict(proof,trusted_checkpoint=dict(anchor=extension['anchor'],trusted_key=extension['trusted_key']))
         check('authentic-rollback-denied',cli(['trust','public-verify'],rollback,expected=2)['failure']['code']=='trust-proof-integrity')
+        check('strict-authentic-rollback-denied',cli(['trust',strict],rollback,expected=2)['failure']['code']=='trust-proof-integrity')
         if a.browser:
             cfg=dict(base_url='http://'+server.address,cookie=server.cookie,tokens=TOKENS,output=str(out/'browser'),configuration=configuration(2,'browser-config'),action_id=action['id'])
             publish(out/'browser-input.json',json.dumps(cfg).encode());subprocess.run(['node','tests/rust_trust_governance_ui.cjs',str(out/'browser-input.json')],check=True)

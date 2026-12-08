@@ -30,12 +30,13 @@ pub struct MemoryUse {
 /// Versioned-memory cycle refusals. Codes are stable diagnostics; the source
 /// chain keeps the underlying SQL/decode cause when one exists. No variant
 /// proves or grants authority.
-#[derive(Debug)]
 pub enum MemoryError {
     /// Stable canonical reason, mirroring the Go message semantics.
     Refused(&'static str),
     /// Stored-row envelope/identity/revision incoherence.
     Row(crate::WorkError),
+    /// The attached scope cannot be resolved from the recorded planning state.
+    SummaryScope(crate::PlanningBudgetError),
     /// A revision mismatch that a caller must resolve by re-examining.
     RevisionConflict(&'static str),
     Sql(rusqlite::Error),
@@ -46,7 +47,7 @@ pub enum MemoryError {
 impl MemoryError {
     pub fn code(&self) -> &'static str {
         match self {
-            Self::Refused(_) => "project-memory-refused",
+            Self::Refused(_) | Self::SummaryScope(_) => "project-memory-refused",
             Self::Row(_) => "row-incoherent",
             Self::RevisionConflict(_) => "revision-conflict",
             Self::Sql(_) => "project-memory-storage",
@@ -58,6 +59,7 @@ impl MemoryError {
         match self {
             Self::Refused(reason)
             | Self::RevisionConflict(reason) => reason,
+            Self::SummaryScope(_) => "project-summary-source-task-scope-invalid",
             Self::Row(e) => e.code(),
             Self::Sql(_) => "project-memory-sql",
             Self::IdentityMismatch => "project-memory-identity-mismatch",
@@ -70,10 +72,18 @@ impl fmt::Display for MemoryError {
         write!(f, "{}: {}", self.code(), self.reason())
     }
 }
+impl fmt::Debug for MemoryError {
+    /// Keep diagnostic formatting safe even when the typed cause contains SQL
+    /// values. Authorized in-process consumers can still inspect `source()`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
 impl std::error::Error for MemoryError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Row(e) => Some(e),
+            Self::SummaryScope(e) => Some(e),
             Self::Sql(e) => Some(e),
             _ => None,
         }
@@ -331,13 +341,28 @@ pub fn verified_memory_source(
     resolve_dialogue(work, &retex.source).map(|_| ())
 }
 
-/// Go `validateMemoryVersion`: imported/foreign-project refusal, version digest,
-/// withdrawn action, then RETEX source coherence (verified status + exact
-/// source digest) and the IO-performing verified-source check. The checker
-/// callback (Go `s.verifiedMemorySource`) rechecks the source task's fresh
-/// acceptance or the dialogue exchange against live evidence; this function
-/// never touches the filesystem itself.
+/// Check the version and every attributed source using the current Work.
+/// Errors preserve the first invalid reference or failed authority check.
 pub fn validate_memory_version(
+    work: &Work,
+    entry: &ProjectMemory,
+    version: &MemoryVersion,
+    project_hash: &str,
+    verified_source: &dyn Fn(&Work, &Retex) -> Result<(), MemoryError>,
+) -> Result<(), MemoryError> {
+    validate_memory_source(work, entry, version, project_hash, verified_source)?;
+    validate_derivation(
+        work,
+        &entry.id,
+        version.derived_from.as_deref().unwrap_or_default(),
+        project_hash,
+        verified_source,
+    )
+}
+
+/// Verify one version's project binding, content, retirement state and RETEX.
+/// The callback rechecks external evidence. This function makes no writes.
+fn validate_memory_source(
     work: &Work,
     entry: &ProjectMemory,
     version: &MemoryVersion,
@@ -362,16 +387,15 @@ pub fn validate_memory_version(
     verified_source(work, retex)
 }
 
-/// Go `resolveMemory`: read the entry's latest version, refuse a selection that
-/// no longer matches it (replacement/withdrawal), then run full validation.
-/// This is the withdrawal-blocks-new-uses guard (R3): a replaced version can
-/// never be re-resolved by an old reference.
-pub fn resolve_memory(
-    work: &Work,
+/// Resolve an exact version in the same Work snapshot. A replacement or
+/// withdrawal supersedes the reference. No history or partial result is read.
+fn current_memory<'a>(
+    work: &'a Work,
     reference: &MemoryReference,
-    project_hash: &str,
-    verified_source: &dyn Fn(&Work, &Retex) -> Result<(), MemoryError>,
-) -> Result<MemoryVersion, MemoryError> {
+) -> Result<(&'a ProjectMemory, &'a MemoryVersion), MemoryError> {
+    if reference.work != work.id {
+        return Err(MemoryError::Refused("project-memory-foreign-work"));
+    }
     let entry = memory_entry(work, &reference.id)?;
     let version = entry
         .versions
@@ -383,8 +407,78 @@ pub fn resolve_memory(
             "project-memory-version-replaced",
         ));
     }
+    Ok((entry, version))
+}
+
+/// Walk attributed edges without recursion. Each frame tracks duplicate
+/// sources for its node, ancestor IDs detect cycles, and a checked exact
+/// version is reused within this snapshot. Stale, missing or unauthorised
+/// dependencies refuse before the caller publishes content or a new version.
+fn validate_derivation<'a>(
+    work: &'a Work,
+    root_id: &'a str,
+    sources: &'a [MemoryReference],
+    project_hash: &str,
+    verified_source: &dyn Fn(&Work, &Retex) -> Result<(), MemoryError>,
+) -> Result<(), MemoryError> {
+    use std::collections::BTreeSet;
+
+    if sources.is_empty() {
+        return Ok(());
+    }
+    let mut stack = vec![(root_id, sources.iter(), BTreeSet::new())];
+    let mut ancestors = BTreeSet::from([root_id]);
+    let mut checked = BTreeSet::new();
+    while let Some((id, sources, seen)) = stack.last_mut() {
+        let Some(source) = sources.next() else {
+            ancestors.remove(*id);
+            stack.pop();
+            continue;
+        };
+        if !seen.insert(source.id.as_str()) {
+            return Err(MemoryError::Refused("project-memory-derivation-duplicate"));
+        }
+        if ancestors.contains(source.id.as_str()) {
+            return Err(MemoryError::Refused("project-memory-derivation-cycle"));
+        }
+        let (entry, version) = current_memory(work, source)?;
+        if checked.insert(entry.id.as_str()) {
+            validate_memory_source(work, entry, version, project_hash, verified_source)?;
+            ancestors.insert(entry.id.as_str());
+            stack.push((
+                entry.id.as_str(),
+                version.derived_from.as_deref().unwrap_or_default().iter(),
+                BTreeSet::new(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Go `resolveMemory`: read the entry's latest version, refuse a selection that
+/// no longer matches it (replacement/withdrawal), then run full validation.
+/// This is the withdrawal-blocks-new-uses guard (R3): a replaced version can
+/// never be re-resolved by an old reference.
+pub fn resolve_memory(
+    work: &Work,
+    reference: &MemoryReference,
+    project_hash: &str,
+    verified_source: &dyn Fn(&Work, &Retex) -> Result<(), MemoryError>,
+) -> Result<MemoryVersion, MemoryError> {
+    resolve_memory_version(work, reference, project_hash, verified_source).cloned()
+}
+
+/// Borrow the exact version from this Work only after checking its source and
+/// dependency tree. Callers that only need the body avoid another plaintext copy.
+pub(crate) fn resolve_memory_version<'a>(
+    work: &'a Work,
+    reference: &MemoryReference,
+    project_hash: &str,
+    verified_source: &dyn Fn(&Work, &Retex) -> Result<(), MemoryError>,
+) -> Result<&'a MemoryVersion, MemoryError> {
+    let (entry, version) = current_memory(work, reference)?;
     validate_memory_version(work, entry, version, project_hash, verified_source)?;
-    Ok(version.clone())
+    Ok(version)
 }
 
 /// Go `memoryAttachments`: worker-only joined context text for the exact
@@ -440,7 +534,9 @@ pub fn memory_attachments(
 /// the exact current version digest and refuse imports, foreign projects,
 /// altered versions and double withdrawals. Content actions validate kind/body/
 /// conditions, refuse recognizable secrets and bind the verified RETEX source;
-/// the IO-performing verified-source checker runs where Go calls
+/// derived sources use current same-Work references and fall back to the
+/// previous links on replacement when omitted. The IO-performing source
+/// checker runs where Go calls
 /// `s.verifiedMemorySource` (after the verified-status check, before field
 /// binding). Revision candidates carry the current version's content forward
 /// (Go copies the latest version before editing); a withdrawal keeps
@@ -531,6 +627,16 @@ pub fn next_memory(
         version.source_retex = retex.id.clone();
         version.source_sha256 = memory_source_sha(work, retex)?;
         version.project_sha256 = project_hash.to_string();
+        if let Some(sources) = &request.derived_from {
+            version.derived_from = (!sources.is_empty()).then(|| sources.clone());
+        }
+        validate_derivation(
+            work,
+            &request.id,
+            version.derived_from.as_deref().unwrap_or_default(),
+            project_hash,
+            verified_source,
+        )?;
     }
     version.sha256 = String::new();
     Ok(version)
@@ -748,7 +854,7 @@ fn agent_memory_references(
 /// worker context (selection), the impact list on active attempts
 /// (replace/withdraw) and the token binding them all. `revision` observes the
 /// Work at read time; the mutation rechecks it under the transaction.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ProjectMemoryPreview {
     pub preview_token: String,
     pub preview: MemoryVersion,
@@ -756,6 +862,13 @@ pub struct ProjectMemoryPreview {
     pub context: String,
     pub revision: i64,
     pub affected_attempts: Vec<MemoryUse>,
+}
+
+impl fmt::Debug for ProjectMemoryPreview {
+    /// Render a fixed diagnostic without memory content or request metadata.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ProjectMemoryPreview { .. }")
+    }
 }
 
 /// Go `projectMemoryPreview`: read-only proposed outcome at the Work's current
@@ -869,9 +982,10 @@ pub fn preview(
 }
 
 /// Go `ProjectMemoryRequest`: admission/revision/selection request DTO.
-/// Shape follows the retained Go JSON exactly; the wire projection and schema
+/// The optional Rust derivation field is present only on content actions.
+/// The strict wire projection and schema
 /// checks belong to the dispatching caller.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct ProjectMemoryRequest {
     #[serde(rename = "schema_version")]
@@ -911,13 +1025,24 @@ pub struct ProjectMemoryRequest {
     #[serde(rename = "selections")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selections: Option<Vec<MemoryReference>>,
+    /// Exact source versions attributed by the operator. Omission on replace
+    /// keeps prior links. An explicit empty list declares a new independent version.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub derived_from: Option<Vec<MemoryReference>>,
+}
+
+impl fmt::Debug for ProjectMemoryRequest {
+    /// Render a fixed diagnostic without memory content or request metadata.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ProjectMemoryRequest { .. }")
+    }
 }
 
 /// Go transport ceiling: the re-encoded request must stay under 1 MiB
 /// (`projectMemoryTransportBytes`, `1 << 20`), mirroring Go's exact bound.
 pub const PROJECT_MEMORY_TRANSPORT_BYTES: usize = 1 << 20;
 
-/// Wire fields inherited from Go `ProjectMemoryRequest`; the strict projector
+/// Wire fields for the memory request, including Rust derivation links. The strict projector
 /// refuses unknown fields and invalid types. Selections bind the memory
 /// reference object shape. No defaults are created beyond Go's zero values.
 fn request_shape() -> crate::model_wire::Fields {
@@ -936,6 +1061,7 @@ fn request_shape() -> crate::model_wire::Fields {
         ("reason", Kind::String),
         ("expected_sha256", Kind::String),
         ("preview_token", Kind::String),
+        ("derived_from", Kind::Array(&Kind::Object(crate::shape_memory_reference))),
         (
             "selections",
             Kind::Array(&Kind::Object(crate::shape_memory_reference)),
@@ -948,6 +1074,7 @@ fn request_shape() -> crate::model_wire::Fields {
 /// re-encoded request. Validation per action (shape-only, no Work read)
 /// mirrors Go's exact order: select takes references only, revision actions
 /// refuse task selections, withdraw takes the expected digest and motif only.
+/// Derivation links are accepted only for admission and replacement.
 ///
 /// # Errors
 ///
@@ -988,6 +1115,7 @@ pub fn decode_project_memory_request(
             || !request.body.is_empty()
             || !request.conditions.is_empty()
             || !request.expected_sha256.is_empty()
+            || request.derived_from.is_some()
         {
             return Err(MemoryError::Refused(
                 "project-memory-select-fields-refused",
@@ -1009,7 +1137,8 @@ pub fn decode_project_memory_request(
             && (!request.body.is_empty()
                 || !request.conditions.is_empty()
                 || !request.kind.is_empty()
-                || !request.source_retex.is_empty())
+                || !request.source_retex.is_empty()
+                || request.derived_from.is_some())
         {
             return Err(MemoryError::Refused(
                 "project-memory-withdraw-fields-refused",
@@ -1026,6 +1155,47 @@ mod tests {
 
     const PROJECT: &str = "project-hash-fixture";
     const OPERATOR: &str = "operator-fixture";
+
+    #[test]
+    fn derivation_diagnostics_omit_sql_detail_but_keep_the_cause() {
+        let detail = "private-memory-sql-detail";
+        let error = MemoryError::Sql(rusqlite::Error::InvalidParameterName(detail.into()));
+        for rendered in [
+            format!("{error}"),
+            format!("{error:?}"),
+            format!("{error:#?}"),
+        ] {
+            assert_eq!(rendered, "project-memory-storage: project-memory-sql");
+        }
+        let cause = std::error::Error::source(&error).unwrap();
+        assert!(matches!(
+            cause.downcast_ref::<rusqlite::Error>(),
+            Some(rusqlite::Error::InvalidParameterName(name)) if name == detail
+        ));
+    }
+
+    #[test]
+    fn derivation_cipher_diagnostics_keep_the_typed_provenance_cause() {
+        use crate::document_cipher::DocumentCipherError;
+        use std::error::Error;
+
+        let detail = "private-cipher-source-detail";
+        let error = DocumentCipherError::Memory(MemoryError::Sql(
+            rusqlite::Error::InvalidParameterName(detail.into()),
+        ));
+        assert_eq!(error.code(), "document-cipher-memory-provenance");
+        assert_eq!(format!("{error:?}"), error.code());
+        assert_eq!(format!("{error:#?}"), error.code());
+        assert_eq!(
+            format!("{error}"),
+            "document cipher memory provenance failed"
+        );
+        let cause = error.source().unwrap().downcast_ref::<MemoryError>().unwrap();
+        assert!(matches!(
+            cause.source().unwrap().downcast_ref::<rusqlite::Error>(),
+            Some(rusqlite::Error::InvalidParameterName(name)) if name == detail
+        ));
+    }
 
     /// One verified RETEX fact with a nonempty proof; the caller owns the
     /// fresh-acceptance gate check, so tests exercise the pure projection.
@@ -1070,6 +1240,709 @@ mod tests {
             conditions: "conditions".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn memory_debug_omits_request_and_preview_payloads() {
+        let request = ProjectMemoryRequest {
+            body: "fixture-private-body".into(),
+            preview_token: "fixture-private-token".into(),
+            ..Default::default()
+        };
+        let preview = ProjectMemoryPreview {
+            preview_token: "fixture-private-token".into(),
+            preview: MemoryVersion {
+                body: "fixture-private-version".into(),
+                ..Default::default()
+            },
+            before: None,
+            context: "fixture-private-context".into(),
+            revision: 1,
+            affected_attempts: Vec::new(),
+        };
+        assert_eq!(format!("{request:?}"), "ProjectMemoryRequest { .. }");
+        assert_eq!(format!("{request:#?}"), "ProjectMemoryRequest { .. }");
+        assert_eq!(format!("{preview:?}"), "ProjectMemoryPreview { .. }");
+        assert_eq!(format!("{preview:#?}"), "ProjectMemoryPreview { .. }");
+
+        let request_json = serde_json::to_value(&request).unwrap();
+        assert_eq!(request_json["body"], "fixture-private-body");
+        assert_eq!(request_json["preview_token"], "fixture-private-token");
+        let preview_json = serde_json::to_value(&preview).unwrap();
+        assert_eq!(preview_json["preview_token"], "fixture-private-token");
+        assert_eq!(preview_json["context"], "fixture-private-context");
+        assert_eq!(preview_json["preview"]["body"], "fixture-private-version");
+        assert_eq!(
+            serde_json::from_value::<ProjectMemoryRequest>(request_json).unwrap(),
+            request
+        );
+        assert_eq!(
+            serde_json::from_value::<ProjectMemoryPreview>(preview_json).unwrap(),
+            preview
+        );
+    }
+
+    /// Seal and store a version through the candidate builder, using the
+    /// fixture's deterministic source checker and timestamp.
+    fn record_derivation(
+        work: &mut Work,
+        action: &str,
+        request: &ProjectMemoryRequest,
+    ) -> MemoryReference {
+        let mut version = next_memory(work, action, request, PROJECT, OPERATOR, &noop()).unwrap();
+        version.at = "now".into();
+        version.sha256 = memory_version_sha(&version).unwrap();
+        let reference = MemoryReference {
+            work: work.id.clone(),
+            id: request.id.clone(),
+            version: version.version,
+            sha256: version.sha256.clone(),
+        };
+        let entries = work.project_memory.get_or_insert_with(Vec::new);
+        if let Some(entry) = entries.iter_mut().find(|entry| entry.id == request.id) {
+            entry.versions.as_mut().unwrap().push(version);
+        } else {
+            entries.push(ProjectMemory {
+                id: request.id.clone(),
+                imported: false,
+                versions: Some(vec![version]),
+            });
+        }
+        reference
+    }
+
+    /// Exercise admission, exact version resolution, catalog projection and
+    /// withdrawal against a serialized Work with an independent control.
+    #[test]
+    fn derivation_revocation_reaches_transitive_uses_and_recovers() {
+        let mut work = fixture_work();
+        let mut request = admit_request();
+        let root = record_derivation(&mut work, "admit", &request);
+        request.id = "independent".into();
+        let independent = record_derivation(&mut work, "admit", &request);
+        request.id = "middle".into();
+        request.derived_from = Some(vec![root.clone()]);
+        let middle = record_derivation(&mut work, "admit", &request);
+        request.id = "leaf".into();
+        request.body = "unique derived body".into();
+        request.derived_from = Some(vec![middle.clone()]);
+        let leaf = record_derivation(&mut work, "admit", &request);
+        let leaf_request = request.clone();
+
+        let original = resolve_memory(&work, &leaf, PROJECT, &noop()).unwrap();
+        let mut changed = original.clone();
+        changed.derived_from = None;
+        assert_ne!(memory_version_sha(&original).unwrap(), memory_version_sha(&changed).unwrap());
+        assert!(memory_attachments(&work, &[leaf.clone()], "worker", PROJECT, &noop())
+            .unwrap().contains("unique derived body"));
+
+        let withdraw = ProjectMemoryRequest {
+            id: root.id.clone(),
+            expected_sha256: root.sha256.clone(),
+            reason: "source withdrawn".into(),
+            ..ProjectMemoryRequest::default()
+        };
+        record_derivation(&mut work, "withdraw", &withdraw);
+        let raw = crate::encode_model(&work).unwrap();
+        let mut work = crate::decode_work(&raw).unwrap();
+        let before_replacement = crate::encode_model(&work).unwrap();
+        for reference in [&root, &middle, &leaf] {
+            assert!(resolve_memory(&work, reference, PROJECT, &noop()).is_err());
+        }
+        assert!(resolve_memory(&work, &independent, PROJECT, &noop()).is_ok());
+        let catalog = crate::memory_catalog(&[work.clone()], &[], PROJECT, &noop(), "");
+        let line = catalog.entries.iter().find(|line| line.reference == leaf).unwrap();
+        assert_eq!(line.status, "unavailable");
+        assert!(line.version.body.is_empty());
+        assert!(crate::memory_catalog(&[work.clone()], &[], PROJECT, &noop(), "unique derived body")
+            .entries.is_empty());
+        assert_eq!(memory_entry(&work, &leaf.id).unwrap().versions.as_ref().unwrap()[0], original);
+
+        let mut replace = leaf_request;
+        replace.expected_sha256 = leaf.sha256;
+        replace.derived_from = None;
+        assert!(next_memory(&work, "replace", &replace, PROJECT, OPERATOR, &noop()).is_err());
+        assert_eq!(crate::encode_model(&work).unwrap(), before_replacement);
+        replace.derived_from = Some(vec![independent]);
+        let recovered = record_derivation(&mut work, "replace", &replace);
+        assert!(resolve_memory(&work, &recovered, PROJECT, &noop()).is_ok());
+    }
+
+    /// Withdrawal must stop the whole scoring batch before the scorer sees
+    /// any content, even when an unrelated valid row precedes a stale child.
+    #[test]
+    fn derivation_ranking_refuses_withdrawn_ancestry_before_scoring() {
+        use crate::passage_rank::{MemoryRankingError, Passage, PassageReadSnapshot, tests};
+        use std::{cell::Cell, num::NonZeroUsize};
+        use time::{Duration, OffsetDateTime};
+
+        let mut work = fixture_work();
+        let mut request = admit_request();
+        let root = record_derivation(&mut work, "admit", &request);
+        request.id = "unrelated".into();
+        let unrelated = record_derivation(&mut work, "admit", &request);
+        request.id = "child".into();
+        request.derived_from = Some(vec![root.clone()]);
+        let child = record_derivation(&mut work, "admit", &request);
+
+        let (policy, domain) = tests::setup();
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let snapshot = PassageReadSnapshot {
+            domain: &domain,
+            current_policy: &policy,
+            revision: 1,
+            subject_integrity: crate::Integrity::I3,
+            decision_time: now,
+        };
+        let passages = [unrelated.clone(), child].map(|payload| Passage {
+            classification: Some(tests::label("a")),
+            integrity: crate::Integrity::I3,
+            expires_at: now + Duration::seconds(1),
+            payload,
+        });
+        let calls = Cell::new(0);
+        let score = |_: &MemoryVersion| {
+            calls.set(calls.get() + 1);
+            0
+        };
+        let limit = NonZeroUsize::new(1).unwrap();
+        let mut originals = passages
+            .iter()
+            .map(|passage| current_memory(&work, &passage.payload).unwrap().1);
+        assert_eq!(
+            snapshot
+                .rank_memory(&work, PROJECT, &passages, limit, &noop(), |version| {
+                    assert!(std::ptr::eq(version, originals.next().unwrap()));
+                    score(version)
+                })
+                .unwrap(),
+            vec![&unrelated],
+        );
+        assert_eq!(calls.replace(0), 2);
+
+        let withdraw = ProjectMemoryRequest {
+            id: root.id,
+            expected_sha256: root.sha256,
+            reason: "withdraw indexed source".into(),
+            ..ProjectMemoryRequest::default()
+        };
+        record_derivation(&mut work, "withdraw", &withdraw);
+        let failure = snapshot
+            .rank_memory(&work, PROJECT, &passages, limit, &noop(), score)
+            .unwrap_err();
+        assert!(matches!(
+            failure,
+            MemoryRankingError::Memory(MemoryError::RevisionConflict(
+                "project-memory-version-replaced"
+            ))
+        ));
+        let mut journal = tempfile::NamedTempFile::new().unwrap();
+        let errors = failure.write_operator_diagnostics(&mut journal, &mut std::io::stderr().lock());
+        assert!(errors.journal.is_none() && errors.console.is_none());
+        assert_eq!(
+            std::fs::read(journal.path()).unwrap(),
+            b"WARN biba-memory-ranking: revision-conflict\n"
+        );
+
+        let mut closed_journal: &mut [u8] = &mut [];
+        let mut console = Vec::new();
+        let errors = failure.write_operator_diagnostics(&mut closed_journal, &mut console);
+        assert_eq!(errors.journal.unwrap().kind(), std::io::ErrorKind::WriteZero);
+        assert!(errors.console.is_none());
+        assert_eq!(console, b"revision-conflict\n");
+        assert_eq!(calls.get(), 0);
+        assert_eq!(
+            snapshot
+                .rank_memory(&work, PROJECT, &passages[..1], limit, &noop(), score)
+                .unwrap(),
+            vec![&unrelated],
+        );
+    }
+
+    /// One DEK per exact memory reference and a fresh provenance check at open.
+    #[test]
+    fn derivation_sealed_memory_refuses_stale_source_and_isolates_key_withdrawal() {
+        use crate::document_cipher::{DocumentCipher, DocumentCipherError, MemoryDocumentAttribution};
+        use crate::passage_rank::{PassageReadSnapshot, tests};
+        use std::num::NonZeroUsize;
+        use time::{Duration, OffsetDateTime};
+
+        let mut work = fixture_work();
+        let mut request = admit_request();
+        let root = record_derivation(&mut work, "admit", &request);
+        request.id = "unrelated".into();
+        request.body = "independent body".into();
+        let unrelated = record_derivation(&mut work, "admit", &request);
+        request.id = "child".into();
+        request.body = "derived body".into();
+        request.derived_from = Some(vec![root.clone()]);
+        let child = record_derivation(&mut work, "admit", &request);
+
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let (policy, domain) = tests::setup();
+        let snapshot = PassageReadSnapshot {
+            domain: &domain,
+            current_policy: &policy,
+            revision: 1,
+            subject_integrity: crate::Integrity::I3,
+            decision_time: now,
+        };
+        let attribution = || MemoryDocumentAttribution {
+            classification: tests::label("a"),
+            integrity: crate::Integrity::I3,
+            expires_at: now + Duration::seconds(1),
+        };
+        let mut cipher = DocumentCipher::new(NonZeroUsize::new(2).unwrap());
+        let sealed_child = cipher
+            .seal_memory(&work, &child, PROJECT, &noop(), attribution())
+            .unwrap();
+        let sealed_unrelated = cipher
+            .seal_memory(&work, &unrelated, PROJECT, &noop(), attribution())
+            .unwrap();
+        assert_eq!(
+            &*cipher.open_memory(&snapshot, &work, &child, PROJECT, &noop(), &sealed_child).unwrap(),
+            b"derived body",
+        );
+        assert!(matches!(
+            cipher.open_memory(&snapshot, &work, &unrelated, PROJECT, &noop(), &sealed_child),
+            Err(DocumentCipherError::AccessDenied),
+        ));
+
+        let withdraw = ProjectMemoryRequest {
+            id: root.id,
+            expected_sha256: root.sha256,
+            reason: "withdraw source".into(),
+            ..ProjectMemoryRequest::default()
+        };
+        record_derivation(&mut work, "withdraw", &withdraw);
+        let Err(stale_source) =
+            cipher.open_memory(&snapshot, &work, &child, PROJECT, &noop(), &sealed_child)
+        else {
+            panic!("stale provenance must refuse opening");
+        };
+        assert_eq!(stale_source.code(), "document-cipher-memory-provenance");
+        assert!(matches!(
+            stale_source,
+            DocumentCipherError::Memory(MemoryError::RevisionConflict(
+                "project-memory-version-replaced"
+            ))
+        ));
+        cipher.revoke_memory(&sealed_child).unwrap();
+        assert_eq!(
+            &*cipher.open_memory(&snapshot, &work, &unrelated, PROJECT, &noop(), &sealed_unrelated).unwrap(),
+            b"independent body",
+        );
+        cipher.revoke_memory(&sealed_unrelated).unwrap();
+        let Err(unavailable_key) =
+            cipher.open_memory(&snapshot, &work, &unrelated, PROJECT, &noop(), &sealed_unrelated)
+        else {
+            panic!("withdrawn key must refuse opening");
+        };
+        assert_eq!(unavailable_key.code(), "document-cipher-key");
+        assert!(matches!(
+            unavailable_key,
+            DocumentCipherError::Key(crate::ephemeral_keys::KeyError::Unavailable),
+        ));
+
+        let mut journal = Vec::new();
+        let mut console = Vec::new();
+        let mut closed_journal: &mut [u8] = &mut [];
+        let mut working_console = Vec::new();
+        let errors = unavailable_key.write_operator_diagnostics(
+            &mut closed_journal,
+            &mut working_console,
+        );
+        assert_eq!(
+            errors.journal.unwrap().kind(),
+            std::io::ErrorKind::WriteZero
+        );
+        assert!(errors.console.is_none());
+        assert_eq!(working_console, b"document-cipher-key\n");
+
+        for refusal in [stale_source, unavailable_key] {
+            let errors = refusal.write_operator_diagnostics(&mut journal, &mut console);
+            assert!(errors.journal.is_none() && errors.console.is_none());
+        }
+        assert_eq!(
+            journal,
+            b"WARN biba-document-cipher: document-cipher-memory-provenance\n\
+              WARN biba-document-cipher: document-cipher-key\n"
+        );
+        assert_eq!(
+            console,
+            b"document-cipher-memory-provenance\ndocument-cipher-key\n"
+        );
+    }
+
+    /// The scorer never runs for a batch containing an admitted but unreadable
+    /// ciphertext. An expired candidate is excluded before vault lookup.
+    #[test]
+    fn derivation_sealed_ranking_admits_only_current_readable_content() {
+        use crate::document_cipher::{DocumentCipher, DocumentCipherError, MemoryDocumentAttribution};
+        use crate::passage_rank::{PassageReadSnapshot, tests};
+        use std::{cell::RefCell, num::NonZeroUsize};
+        use time::{Duration, OffsetDateTime};
+
+        let mut work = fixture_work();
+        let mut request = admit_request();
+        request.body = "first candidate".into();
+        let first = record_derivation(&mut work, "admit", &request);
+        request.id = "second".into();
+        request.body = "second candidate".into();
+        let second = record_derivation(&mut work, "admit", &request);
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let (policy, domain) = tests::setup();
+        let mut query = PassageReadSnapshot {
+            domain: &domain,
+            current_policy: &policy,
+            revision: 1,
+            subject_integrity: crate::Integrity::I3,
+            decision_time: now,
+        };
+        let mut cipher = DocumentCipher::new(NonZeroUsize::new(2).unwrap());
+        let sealed = [&first, &second].map(|reference| {
+            let lifetime = if reference == &first { 2 } else { 1 };
+            cipher
+                .seal_memory(
+                    &work,
+                    reference,
+                    PROJECT,
+                    &noop(),
+                    MemoryDocumentAttribution {
+                        classification: tests::label("a"),
+                        integrity: crate::Integrity::I3,
+                        expires_at: now + Duration::seconds(lifetime),
+                    },
+                )
+                .unwrap()
+        });
+        let scored = RefCell::new(Vec::new());
+        let score = |body: &[u8]| {
+            scored.borrow_mut().push(body == b"first candidate");
+            0
+        };
+        let limit = NonZeroUsize::MIN;
+        assert_eq!(
+            cipher
+                .rank_sealed_memories(&query, &work, PROJECT, &noop(), &sealed, limit, score)
+                .unwrap(),
+            vec![&first],
+        );
+        assert_eq!(&*scored.borrow(), &[true, false]);
+        scored.borrow_mut().clear();
+        cipher.revoke_memory(&sealed[1]).unwrap();
+        assert!(matches!(
+            cipher.rank_sealed_memories(&query, &work, PROJECT, &noop(), &sealed, limit, score),
+            Err(DocumentCipherError::Key(
+                crate::ephemeral_keys::KeyError::Unavailable
+            )),
+        ));
+        assert!(scored.borrow().is_empty());
+
+        query.decision_time += Duration::seconds(1);
+        assert_eq!(
+            cipher
+                .rank_sealed_memories(&query, &work, PROJECT, &noop(), &sealed, limit, score)
+                .unwrap(),
+            vec![&first],
+        );
+        assert_eq!(&*scored.borrow(), &[true]);
+    }
+
+    /// Repeating an eligible memory fails both ranking paths before any score.
+    /// A valid row with the same reference as an expired row remains eligible.
+    /// For each typed refusal, a protected fixture journal and stderr publish
+    /// only its stable reason. A failure on either sink is reported separately.
+    #[test]
+    fn derivation_ranking_refuses_duplicate_memory_before_scoring() {
+        use crate::document_cipher::{
+            DocumentCipher, DocumentCipherError, MemoryDocumentAttribution,
+        };
+        use crate::passage_rank::{MemoryRankingError, Passage, PassageReadSnapshot, tests};
+        use std::{cell::Cell, num::NonZeroUsize};
+        use time::{Duration, OffsetDateTime};
+
+        let mut work = fixture_work();
+        let reference = record_derivation(&mut work, "admit", &admit_request());
+        let (policy, domain) = tests::setup();
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let mut snapshot = PassageReadSnapshot {
+            domain: &domain,
+            current_policy: &policy,
+            revision: 1,
+            subject_integrity: crate::Integrity::I3,
+            decision_time: now,
+        };
+        let expirations = [now + Duration::seconds(2), now + Duration::seconds(1)];
+        let passages = expirations.map(|expires_at| Passage {
+            classification: Some(tests::label("a")),
+            integrity: crate::Integrity::I3,
+            expires_at,
+            payload: reference.clone(),
+        });
+        let mut cipher = DocumentCipher::new(NonZeroUsize::new(2).unwrap());
+        let sealed = expirations.map(|expires_at| {
+            cipher
+                .seal_memory(
+                    &work,
+                    &reference,
+                    PROJECT,
+                    &noop(),
+                    MemoryDocumentAttribution {
+                        classification: tests::label("a"),
+                        integrity: crate::Integrity::I3,
+                        expires_at,
+                    },
+                )
+                .unwrap()
+        });
+        let calls = Cell::new(0);
+        let plaintext_score = |_: &MemoryVersion| {
+            calls.set(calls.get() + 1);
+            0
+        };
+        let sealed_score = |_: &[u8]| {
+            calls.set(calls.get() + 1);
+            0
+        };
+        let limit = NonZeroUsize::new(2).unwrap();
+        for decision_time in [expirations[1], now, expirations[1]] {
+            snapshot.decision_time = decision_time;
+            let raw =
+                snapshot.rank_memory(&work, PROJECT, &passages, limit, &noop(), plaintext_score);
+            let encrypted = cipher.rank_sealed_memories(
+                &snapshot,
+                &work,
+                PROJECT,
+                &noop(),
+                &sealed,
+                limit,
+                sealed_score,
+            );
+            if decision_time == now {
+                let (
+                    Err(MemoryRankingError::Memory(raw_cause)),
+                    Err(DocumentCipherError::Memory(sealed_cause)),
+                ) = (raw, encrypted)
+                else {
+                    panic!("expected duplicate refusals before scoring");
+                };
+                assert_eq!(calls.replace(0), 0);
+
+                for cause in [raw_cause, sealed_cause] {
+                    assert!(matches!(
+                        &cause,
+                        MemoryError::Refused("project-memory-selected-twice")
+                    ));
+                    let mut journal = tempfile::NamedTempFile::new().unwrap();
+                    let written = crate::tool_diagnostics::write_tool_diagnostics(
+                        "WARN memory-ranking",
+                        cause.reason(),
+                        &mut journal,
+                        &mut std::io::stderr().lock(),
+                    );
+                    assert!(written.journal.is_none() && written.console.is_none());
+                    let line = b"WARN memory-ranking: project-memory-selected-twice\n";
+                    assert_eq!(std::fs::read(journal.path()).unwrap(), line);
+
+                    let mut closed_journal: &mut [u8] = &mut [];
+                    let mut console = Vec::new();
+                    let written = crate::tool_diagnostics::write_tool_diagnostics(
+                        "WARN memory-ranking",
+                        cause.reason(),
+                        &mut closed_journal,
+                        &mut console,
+                    );
+                    assert_eq!(
+                        written.journal.unwrap().kind(),
+                        std::io::ErrorKind::WriteZero
+                    );
+                    assert!(written.console.is_none());
+                    assert_eq!(console, b"project-memory-selected-twice\n");
+
+                    let mut journal = Vec::new();
+                    let mut closed_console: &mut [u8] = &mut [];
+                    let written = crate::tool_diagnostics::write_tool_diagnostics(
+                        "WARN memory-ranking",
+                        cause.reason(),
+                        &mut journal,
+                        &mut closed_console,
+                    );
+                    assert!(written.journal.is_none());
+                    assert_eq!(
+                        written.console.unwrap().kind(),
+                        std::io::ErrorKind::WriteZero
+                    );
+                    assert_eq!(journal, line);
+                }
+            } else {
+                assert_eq!(raw.unwrap(), vec![&reference]);
+                assert_eq!(encrypted.unwrap(), vec![&reference]);
+                assert_eq!(calls.replace(0), 2);
+            }
+        }
+    }
+
+    /// A stale domain must stop ranking before either callback.
+    #[test]
+    fn derivation_ranking_refuses_stale_domain_before_provenance_and_scoring() {
+        use crate::passage_rank::{MemoryRankingError, Passage, PassageReadSnapshot, tests};
+        use std::{cell::Cell, num::NonZeroUsize};
+        use swarm_confidentiality::{ConfidentialityError, ExecutionDomain};
+        use time::{Duration, OffsetDateTime};
+
+        let mut work = fixture_work();
+        let reference = record_derivation(&mut work, "admit", &admit_request());
+        let (policy, domain) = tests::setup();
+        let refreshed =
+            ExecutionDomain::prepare(&policy, 2, "worker", &[Some(tests::label("a"))]).unwrap();
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let mut query = PassageReadSnapshot {
+            domain: &domain,
+            current_policy: &policy,
+            revision: 1,
+            subject_integrity: crate::Integrity::I3,
+            decision_time: now,
+        };
+        let passages = [Passage {
+            classification: Some(tests::label("a")),
+            integrity: crate::Integrity::I3,
+            expires_at: now + Duration::seconds(1),
+            payload: reference,
+        }];
+        let verified = Cell::new(0);
+        let scored = Cell::new(0);
+        let verify = |_: &Work, _: &Retex| {
+            verified.set(verified.get() + 1);
+            Ok(())
+        };
+        let score = |_: &MemoryVersion| {
+            scored.set(scored.get() + 1);
+            0
+        };
+        let rank = |query: &PassageReadSnapshot<'_>| {
+            query.rank_memory(&work, PROJECT, &passages, NonZeroUsize::MIN, &verify, score)
+        };
+        assert_eq!(rank(&query).unwrap(), [&passages[0].payload]);
+        assert_eq!((verified.replace(0), scored.replace(0)), (1, 1));
+
+        query.revision = 2;
+        let failure = rank(&query).unwrap_err();
+        assert!(matches!(
+            &failure,
+            MemoryRankingError::Policy(ConfidentialityError::PolicyChanged)
+        ));
+        assert_eq!((verified.get(), scored.get()), (0, 0));
+        let mut journal = tempfile::NamedTempFile::new().unwrap();
+        let mut console = Vec::new();
+        let errors = failure.write_operator_diagnostics(&mut journal, &mut console);
+        assert!(errors.journal.is_none() && errors.console.is_none());
+        assert_eq!(
+            std::fs::read(journal.path()).unwrap(),
+            b"WARN biba-memory-ranking: blp-policy-changed\n"
+        );
+        assert_eq!(console, b"blp-policy-changed\n");
+
+        query.domain = &refreshed;
+        assert_eq!(rank(&query).unwrap(), [&passages[0].payload]);
+        assert_eq!((verified.get(), scored.get()), (1, 1));
+    }
+
+    /// Reusing a local key slot must not restore a withdrawn ciphertext.
+    #[test]
+    fn derivation_resealing_same_memory_preserves_key_withdrawal() {
+        use crate::document_cipher::{
+            DocumentCipher, DocumentCipherError, MemoryDocumentAttribution, SealedMemory,
+        };
+        use crate::ephemeral_keys::KeyError;
+        use crate::passage_rank::{PassageReadSnapshot, tests};
+        use std::num::NonZeroUsize;
+        use time::{Duration, OffsetDateTime};
+
+        let mut work = fixture_work();
+        let mut request = admit_request();
+        request.body = "fixture memory".into();
+        let reference = record_derivation(&mut work, "admit", &request);
+        let now = OffsetDateTime::UNIX_EPOCH;
+        let (policy, domain) = tests::setup();
+        let snapshot = PassageReadSnapshot {
+            domain: &domain,
+            current_policy: &policy,
+            revision: 1,
+            subject_integrity: crate::Integrity::I3,
+            decision_time: now,
+        };
+        let attribution = || MemoryDocumentAttribution {
+            classification: tests::label("a"),
+            integrity: crate::Integrity::I3,
+            expires_at: now + Duration::seconds(1),
+        };
+        let mut cipher = DocumentCipher::new(NonZeroUsize::MIN);
+        let open = |cipher: &DocumentCipher, memory: &SealedMemory| {
+            cipher.open_memory(&snapshot, &work, &reference, PROJECT, &noop(), memory)
+        };
+        let first = cipher
+            .seal_memory(&work, &reference, PROJECT, &noop(), attribution())
+            .unwrap();
+        assert_eq!(&*open(&cipher, &first).unwrap(), b"fixture memory");
+
+        cipher.revoke_memory(&first).unwrap();
+        assert!(matches!(
+            open(&cipher, &first),
+            Err(DocumentCipherError::Key(KeyError::Unavailable))
+        ));
+
+        let second = cipher
+            .seal_memory(&work, &reference, PROJECT, &noop(), attribution())
+            .unwrap();
+        assert_eq!(&*open(&cipher, &second).unwrap(), b"fixture memory");
+        let failure = open(&cipher, &first).unwrap_err();
+        assert!(matches!(
+            &failure,
+            DocumentCipherError::Key(KeyError::Unavailable)
+        ));
+        let mut journal = tempfile::NamedTempFile::new().unwrap();
+        let mut console = Vec::new();
+        let errors = failure.write_operator_diagnostics(&mut journal, &mut console);
+        assert!(errors.journal.is_none() && errors.console.is_none());
+        assert_eq!(
+            std::fs::read(journal.path()).unwrap(),
+            b"WARN biba-document-cipher: document-cipher-key\n"
+        );
+        assert_eq!(console, b"document-cipher-key\n");
+    }
+
+    /// Nominal links are accepted, malformed and circular attributions refuse,
+    /// and omission keeps the legacy wire shape.
+    #[test]
+    fn derivation_admission_rejects_cycles_duplicates_and_foreign_work() {
+        let mut work = fixture_work();
+        let mut request = admit_request();
+        let root = record_derivation(&mut work, "admit", &request);
+        let legacy = crate::encode_model(&resolve_memory(&work, &root, PROJECT, &noop()).unwrap()).unwrap();
+        assert!(!String::from_utf8(legacy).unwrap().contains("derived_from"));
+        let reloaded = crate::decode_work(&crate::encode_model(&work).unwrap()).unwrap();
+        let version = resolve_memory(&reloaded, &root, PROJECT, &noop()).unwrap();
+        assert_eq!(version.sha256, root.sha256);
+        assert_eq!(version.derived_from, None);
+        request.id = "child".into();
+        request.derived_from = Some(vec![root.clone()]);
+        let child = record_derivation(&mut work, "admit", &request);
+        request.id = root.id.clone();
+        request.expected_sha256 = root.sha256.clone();
+        request.derived_from = Some(vec![child]);
+        assert_eq!(next_memory(&work, "replace", &request, PROJECT, OPERATOR, &noop()).unwrap_err().reason(),
+            "project-memory-derivation-cycle");
+        request.id = "new".into();
+        request.expected_sha256.clear();
+        request.derived_from = Some(vec![root.clone(), root.clone()]);
+        assert_eq!(next_memory(&work, "admit", &request, PROJECT, OPERATOR, &noop()).unwrap_err().reason(),
+            "project-memory-derivation-duplicate");
+        request.derived_from = Some(vec![MemoryReference { work: "foreign".into(), ..root }]);
+        assert_eq!(next_memory(&work, "admit", &request, PROJECT, OPERATOR, &noop()).unwrap_err().reason(),
+            "project-memory-foreign-work");
+        let raw = crate::encode_model(&request).unwrap();
+        assert_eq!(decode_project_memory_request(&raw, "admit").unwrap().derived_from, request.derived_from);
     }
 
     /// Pure-projection checker: tests bind a no-op source check so the

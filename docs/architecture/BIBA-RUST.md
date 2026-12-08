@@ -162,6 +162,17 @@ distinctes (CLI 2/4/3, HTTP 400/403/409 selon la cause). `verify` est pur : expo
 v2, ancre HMAC schéma 1 et clé acquise séparément. La vérification n’atteste ni
 heure tierce, ni protection contre le même UID, ni acceptation indépendante.
 
+Le [coffre P02](P02-TOKEN-VAULT.md) expose une substitution en mémoire par lot
+et une résolution sous mandat dans l’API Rust locale. La préparation de facture
+Q04 utilise ce coffre pour produire une projection et un brouillon minimal.
+L’envoi du brouillon relève du pilote.
+
+Le récepteur mémoire `record_with_diagnostics` consigne le refus ou l’ajout
+d’un brouillon dans le journal et la console autorisés. Les sorties excluent
+les termes et le destinataire. Une panne de sortie laisse le résultat métier
+intact et fournit une erreur d’écriture ou de vidage pour le canal concerné.
+La trace d’ajout concerne ce seul récepteur mémoire.
+
 ## Confidentialité Bell-LaPadula — administration livrée, contrôle partiel
 
 Confidentialité distincte de l’intégrité Biba, indépendante et combinable :
@@ -249,19 +260,66 @@ les preuves, refus et critères ouverts. Les sources raccordent agent, planning,
 reviewer et préparation CLI au transport `native_provider_exec`. Une erreur
 refuse avant exec sans repli non confiné ; aucun privilège n’est augmenté.
 
+Une attribution d’espace de travail absente arrête le helper avant l’exécution
+du fournisseur. La trame de diagnostic destinée au superviseur porte le code
+`agent-execution-workspace-witness-required`. La CLI conserve ce code et demande
+de vérifier l’attribution autorisée avant de reprendre, en français et en
+anglais. Ce message n’inclut ni chemin ni contenu d’entrée.
+
+Si l’instance ouverte diffère de l’attribution retenue, le helper refuse
+avec le code `biba-workspace-instance-changed`. La CLI conserve le code et
+indique de vérifier l’attribution courante avant de refaire la préparation.
+Le motif est distinct de l’attribution absente et du changement d’exécutable.
+Un test Rust de la frontière (`workspace_instance`) prépare d’abord la même
+instance, remplace ensuite le répertoire au même chemin et présente l’ancienne
+attribution : la préparation refuse avec ce code, sans rien laisser dans les
+deux répertoires, et la répétition de l’ancienne attribution reste refusée. Une
+attribution fraîche de l’instance désormais présente est acceptée. Ce test
+exige Landlock ABI 6 ; sans lui, il constate seulement le refus
+d’indisponibilité et l’écrit. Il ne lance aucun fournisseur et ne couvre ni le
+parcours public du refus ni le journal d’exploitation.
+
 Le gate fournit l’inode attendu du workspace. `Sandbox::prepare_bound` ouvre et
 épingle cet inode avant inspection ; règles Landlock et `fchdir` utilisent ce
 même descripteur. Un remplacement refuse. Tout descripteur détenu par la crate
 vit au-dessus de 2 (`biba-path-repin` sinon) : l’appelant possède 0–2 et peut les
 réaffecter (dup2 stdin) pendant la vie du profil, ce qui refermerait sinon un
 descripteur épinglé bas. Le descripteur de ruleset Landlock est épinglé à la
-création (`landlock_restrict_self` le refuse `EBADFD` sinon, étape `biba-restrict`). La préparation CLI observe son
-répertoire de travail privé après vérification du parent et du jeton ; ce
-répertoire vit sous `<Root>/preparation-cli/`, jamais sous `/tmp` (interdiction
-opérateur du 31 octobre 2026 : aucune donnée de projet dans le temporaire
-système) ni sous `.swarm` (les deux gardes de chevauchement Biba restent
-applicables). Le transfert du descripteur original depuis le parent reste à
-qualifier.
+création (`landlock_restrict_self` le refuse `EBADFD` sinon, étape `biba-restrict`). Le parent de la préparation CLI conserve un descripteur du répertoire de
+travail privé créé sous `<Root>/preparation-cli/`. Le canal interne transmet
+l’observation versionnée de son identité. Le helper vérifie le parent, le jeton
+et l’identité du répertoire avant de remettre cette dernière au sandbox. Un canal fermé avant le premier octet
+du témoin remonte `agent-execution-workspace-witness-required`. Un
+format invalide, y compris une trame non vide tronquée, remonte `preparation-cli-workspace-witness-invalid` et une
+identité différente remonte `preparation-cli-workspace-identity-changed` dans
+les diagnostics de préparation. Une erreur de lecture du canal, avant le premier
+octet, au milieu de la trame ou après une trame complète, n’est jamais rapportée
+comme une attribution absente : le décodeur remonte
+`preparation-cli-workspace-witness-read` avec l’erreur système d’origine, et la
+trame de diagnostic du helper comme sa projection par le parent en conservent
+l’errno. Le parent projette ce cas sous le code générique
+`preparation-cli-helper`. Ce comportement est vérifié sur le décodeur et la
+projection avec un lecteur en mémoire, pas sur le canal réel du helper. Un test
+au niveau processus (`preparation_cli_gate`) lance le helper réel avec une
+socket en entrée : une attribution bien formée franchit le contrôle de format et
+atteint le contrôle suivant, alors que dix-huit formes invalides (trame
+tronquée, version inconnue, octet excédentaire) sont refusées avec le code de
+format, y compris quand le chemin de la racine n’existe pas. Le refus précède
+donc l’ouverture de la racine, et avec elle la préparation et l’exécution du
+fournisseur. Base et répertoire de travail restent inchangés. Ce test n’exerce
+pas le parcours nominal enregistré jusqu’au fournisseur. La CLI accompagne le
+code de format invalide d’une consigne propre, en français et en anglais, en
+texte et en JSON : faire émettre une nouvelle attribution par le moteur avant de
+refaire la préparation. Elle est distincte de la consigne de l’attribution
+absente. Un test au niveau processus (`preparation_cli_attribution_classes`)
+compare sur une même base un témoin valide, l’attribution absente et
+l’attribution invalide : codes distincts sur le canal du parent, consignes
+distinctes pour l’opérateur, même code de sortie. L’instance changée et l’erreur
+de lecture du canal ne sont pas atteignables sur cette entrée avec un tour non
+enregistré et n’y sont pas comparées. Le descripteur reste détenu pendant
+l’exécution contrôlée et le nettoyage connu. Le nettoyage refuse une instance
+différente. Le répertoire est hors de `/tmp` et de `.swarm`. Le descripteur
+original du parent ne traverse pas le canal interne.
 
 Les sorties tool-free se trouvent sous `.swarm/biba-i0/planning/<claim_id>` ou
 `.swarm/biba-i0/reviewer/<event_id>`. Le moteur les ouvre relativement au
@@ -687,7 +745,7 @@ ce contrat.
 La branche Api du travailleur Rust (`_prepare_turn` dans
 `swarm-cli/src/preparation_worker.rs`) applique désormais la décision avant
 toute émission classifiée, par
-`RootStore::preparation_worker_transport_gate(id, token, base_url, model)`,
+`RootStore::preparation_worker_transport_gate(id, token, base_url, model, prompt)`,
 exécutée dans la réservation egress partagée déjà tenue par le travailleur
 (`with_preparation_egress`) et appelée avant la construction de la requête :
 aucun socket ne s’ouvre sans décision.
@@ -747,3 +805,336 @@ sinon), la gate exige le claim, un seul tour actif par préparation. Portée
 egress. BF-16 (héritage des résultats) et le confinement OS/descendants
 restent ouverts ; non activé en production, non accepté, Bell-LaPadula non
 déclaré terminé.
+
+## Pilote Rust de chiffrement par document — T4.01 et T4.03
+
+Un appelant de confiance crée un `DocumentCipher` avec une capacité explicite.
+Chaque appel de scellement génère une DEK de 256 bits auprès du coffre
+éphémère et utilise cette clé pour un seul chiffrement AES-256-GCM. Le nonce
+fixe est réservé à cet usage unique de la clé. Les données associées lient
+le domaine du protocole, l’identifiant complet du document et la génération.
+L’ouverture redemande ces identifiants et vérifie le tag avant de retourner
+un tampon dont la mémoire possédée est effacée à la destruction.
+
+Une clé retirée ou étrangère rend les ouvertures suivantes impossibles dans
+ce coffre. Le détenteur doit retirer les clés des documents abandonnés pour
+libérer leur capacité. L’appelant reste responsable des identifiants, de la
+génération courante, des habilitations et de ses copies. Ce composant local
+ne persiste ni les clés ni les documents. Le parcours RAG, les copies déjà
+servies, les index externes et l’effacement physique global restent hors de
+la vérification. La recette `biba-t401-document-cipher` vérifie les refus et
+la reprise de la capacité en fixture. Le coffre expose des codes distincts
+pour la capacité, l’épuisement de la séquence, l’échec d’entropie et une clé
+indisponible. `Debug` affiche uniquement le code et `Display` garde un
+message générique. L’appelant Rust peut examiner la cause d’entropie typée.
+Ce coffre interne ne publie pas de journal lui-même. Si le scellement et le
+retrait de sa clé échouent tous deux, le code `document-cipher-seal-cleanup`
+désigne l’échec combiné. L’appelant peut examiner séparément la cause du
+scellement et celle du retrait. Le retrait reste non confirmé.
+
+Le scellement vérifie d’abord la capacité et la séquence du coffre. Un refus
+à ce stade intervient avant la réservation du tampon de chiffrement. Le coffre
+n’émet une clé qu’après la réservation réussie de ce tampon.
+
+Le témoin T4.01 exerce l’écriture explicite du code agrégé dans le journal opérateur et sur stderr. Il vérifie que la console reçoit le même code malgré une erreur d’écriture du journal. Les deux causes typées sont toujours disponibles dans la même erreur après les écritures. La garde des clés en exploitation reste à qualifier.
+
+Le témoin T4.02 vérifie aussi le journal opérateur et stderr après retrait de la clé. Pour une ouverture refusée sur un autre objet, ces deux sorties protégées reçoivent uniquement document-cipher-access-denied. Une erreur d’écriture du journal laisse la console disponible. La qualification de la copie et de son récepteur en exploitation reste ouverte.
+
+Le coffre T4.03 réserve l’entrée et le tampon avant de demander l’entropie.
+Un échec de réservation renvoie le code `ephemeral-key-allocation` et
+conserve sa cause. Le coffre garde les clés déjà émises et la même séquence.
+
+Après un refus du coffre T4.03, l’hôte habilité peut écrire uniquement le code stable dans son journal et sur sa console protégée. Les erreurs des deux sorties sont retournées séparément. Le diagnostic ne lit ni la clé, ni le handle, ni le détail d’entropie. Le raccordement au récepteur d’exploitation reste à qualifier.
+
+## Séquences bornées des gardes — T4.04
+
+Le harnais Rust combine les gardes actuelles Biba et BLP sur sept actions
+de fixture et exerce les 343 séquences de trois actions. Sa table d’attentes
+est séparée des gardes réelles. Elle inclut les refus de lecture sous
+l’intégrité du sujet et hors domaine, d’écriture vers une classification
+inférieure ou sous une révision périmée, et d’invocation vers une intégrité
+supérieure. La classification de sortie du domaine initial demeure stable
+à chaque étape. La recette `biba-t404-bounded-sequences` ajoute un contrôle
+de reprise après changement de révision. L’ancien domaine garde le refus
+`blp-policy-changed` même si ses étiquettes sont inchangées. Un domaine
+reconstruit permet la sortie à la classification autorisée et refuse toujours
+la sortie vers une classification inférieure.
+La borne et les labels sont propres à la fixture. La couverture ne porte
+ni sur un processus agent, ni sur des effets externes, ni sur des longueurs
+de séquence arbitraires.
+
+## Sélection de passages avant classement — T3.08
+
+Le moteur vérifie une politique courante fournie indépendamment et rejette
+un domaine périmé avant d’utiliser un passage. Il écarte les sources sans
+attribution, arrivées à expiration, extérieures au domaine ou d’intégrité
+insuffisante. Une classification invalide parmi les passages encore valides
+en temps arrête la requête avant tout classement. Le scoreur reçoit les
+seules données admissibles et le classement conserve l’ordre d’entrée
+en cas d’égalité. L’appelant fournit la limite et l’instant de décision.
+Le moteur calcule chaque score admissible une fois. Lorsque la limite
+est inférieure au nombre de passages admissibles, il sélectionne les
+meilleurs passages puis trie uniquement ceux qu’il renvoie.
+Les sources doivent être attribuées par un producteur de confiance. La
+transaction d’un index externe et la revalidation avant remise au contexte
+restent à qualifier.
+
+Pour le classement des mémoires, le diagnostic Rust reprend le code du
+producteur, par exemple `blp-policy-changed` pour une politique périmée ou
+`project-memory-refused` pour une source refusée. `Display` et `Debug`
+affichent uniquement ce code. La cause typée reste accessible à l’appelant.
+Ce composant interne ne publie pas directement dans la console Admin.
+
+## Classement des mémoires versionnées — T3.05
+
+Le moteur Rust applique la politique de lecture des passages, puis résout
+chaque référence admissible dans le Work courant fourni, avec le vérificateur
+RETEX et les dépendances transitives. Le scoreur emprunte chaque version
+résolue dans le Work fourni. Une ascendance périmée ou une erreur du
+vérificateur interrompt le lot avant le calcul et conserve la cause.
+L'appelant fournit les labels attribués
+et l'instantané courant. Les index vectoriels externes, la remise en cours
+et les copies déjà divulguées restent hors de ce contrôle.
+
+Le témoin T3.05 vérifie qu’un domaine périmé arrête la requête avant la
+vérification RETEX et le calcul des scores. Un nouveau domaine préparé à la
+révision courante permet de reprendre sur la même mémoire admissible.
+
+Après un refus du classement, un hôte habilité peut écrire uniquement le code stable dans son journal opérateur et sur sa console protégée. Les erreurs des deux sorties sont retournées séparément. La cause typée reste accessible aux appelants internes habilités. Le diagnostic ne produit ni score, ni extrait de passage, ni identifiant de mémoire. Le raccordement à l’index externe et au récepteur en exploitation reste à qualifier.
+
+## Clés locales des mémoires versionnées — T3.06
+
+Le moteur peut chiffrer le corps d’une mémoire vérifiée sous une DEK par
+document. La référence canonique de la mémoire entre dans la liaison authentifiée.
+L’ouverture exige l’autorité courante de lecture et les sources transitives
+courantes avant la recherche de la clé. Le retrait de la DEK d’un chiffré
+préserve les autres clés. L’appelant fournit la politique et les sources
+courantes. Le stockage de Work, le coffre persistant, les répliques et les
+copies de clair déjà retournées restent hors de ce périmètre.
+
+Le témoin T3.06 retire la clé d’un chiffré, puis rescelle la même version
+encore admissible dans le coffre local. Le nouveau chiffré s’ouvre avec sa
+propre clé. Le premier chiffré reste illisible.
+
+Pour ses diagnostics, l’appelant Rust utilise le code stable de
+`DocumentCipherError`. `document-cipher-memory-provenance` signale un refus
+de provenance avant l’accès à la clé. `document-cipher-key` signale un
+échec au niveau du coffre. Le rendu `Debug` affiche le code seul, sans
+identifiant, chemin, détail SQL ou contenu de clé. Le rendu `Display`
+conserve le message par étape et la cause typée reste accessible dans le
+processus. Le composant ne publie pas directement vers Admin ou le terminal.
+
+Le diagnostic de mémoire scellée s’écrit sur demande de l’hôte habilité après le refus. Le journal opérateur et la console ne reçoivent que le code d’étape. Chaque erreur d’écriture ou de vidage est retournée séparément. Ces sorties restent hors du parcours demandeur. Aucun octet du document, identifiant ni détail de la cause n’est émis par cette méthode. Le raccordement au récepteur d’exploitation reste à qualifier.
+
+## Classement des mémoires chiffrées — Q01
+
+Le classement local filtre les candidats selon l’autorité courante de lecture
+et l’expiration. Il revalide les sources et ouvre les chiffrés retenus avant de
+calculer le premier score. Une erreur de provenance ou un refus du coffre
+arrête le lot avant calcul. Le scoreur emprunte chaque tampon de clair.
+Le moteur efface ce tampon à la fin de l’appel au scoreur. Le tri reçoit les
+scores et les références. L’appelant reste responsable de l’inventaire, de
+sa taille et de la revalidation avant remise.
+
+Une mémoire admissible apparaît une seule fois par travail et identifiant.
+Un doublon refuse le lot avant calcul, y compris si les deux copies ont été
+chiffrées séparément. Les entrées expirées ou refusées sont exclues de ce contrôle.
+
+Le témoin Rust vérifie que les deux parcours écrivent le code `project-memory-selected-twice` dans un journal de fixture et sur stderr. Il exerce chaque erreur d’écriture séparément. Le raccordement au récepteur en exploitation reste à qualifier.
+
+## Ouverture d’un document attribué — T4.02
+
+Le producteur de confiance peut lier l’identifiant, la génération, la
+classification, l’intégrité et l’expiration au chiffré détenu en mémoire.
+L’ouverture attribuée vérifie la politique courante et la demande de la
+version exacte, puis exerce la même décision de lecture que le classement
+des passages. Un refus intervient avant la lecture de la clé. Un tag invalide
+ou le retrait de la clé refuse ensuite toute restitution. L’emprunt exclusif
+de l’instance protège l’ordre entre ouverture et retrait dans ce composant.
+La qualification ne couvre pas une clé persistante, une réplique ou une
+copie déjà restituée. La recette `biba-t402-guarded-document` compare les
+diagnostics après retrait d’une clé. Une demande encore admissible reçoit
+l’erreur de clé indisponible. Une autre version, un document expiré ou une
+politique périmée conserve le refus correspondant sans exposer l’état de la clé.
+
+Le témoin T4.04 écrit uniquement le code blp-policy-changed dans son journal et sur stderr. Il vérifie aussi que la console reçoit le code malgré un échec du journal. Les contrôles de reprise avec un domaine reconstruit et de refus de flux descendant demeurent exercés.
+
+## Révocation dans la variante dynamique de fixture — T4.05
+
+Le témoin T4.05 écrit le code fixe du refus après retrait dans le journal et sur stderr. Il exerce l’échec du journal séparément et vérifie que la console reçoit le code malgré cet échec. La sortie ne contient ni valeur, ni identité, ni label. Ce diagnostic est exercé dans la fixture. La qualification du moniteur en exploitation reste ouverte.
+
+La variante de recherche de T1.04 revalide maintenant sa révision et sa
+politique avant une lecture ou un engagement au puits mémoire. Les mêmes
+opérations détiennent le verrou des influences et du puits pendant cette
+vérification. Une habilitation retirée refuse aussi la nouvelle admission.
+Une habilitation restaurée à une autre révision impose une réadmission.
+Le test de reprise conserve en attente une valeur lue sous l’ancienne
+révision. Son émission est refusée après le retrait et après la restauration
+de l’habilitation. Les refus préservent les étiquettes et les effets acquis.
+Une nouvelle session émet une valeur relue sous l’habilitation courante.
+Ce code de fixture conserve les invariants de la variante de recherche.
+L’adoption dans le moniteur réel reste une décision distincte.
+
+## Registre isolé du budget de sortie — P01
+
+La fixture Rust lit les trois valeurs validées du réglage P01. Elle
+enregistre une fenêtre explicite par portée sous la révision fournie.
+Plafonds et bornes correspondent au registre avant chaque réservation.
+Une transaction SQLite d’écriture préalable compte les appels et les octets
+UTF-8, réserve ces unités et conserve l’identifiant d’émission et l’empreinte.
+Le rejeu exact retrouve l’imputation après réouverture et ne la répète pas.
+Un rejeu divergent, une fenêtre superposée, une nouvelle demande hors
+fenêtre ou à épuisement échoue. Une erreur de commit impose une relecture. Le diagnostic Rust `Debug`
+garde cette action de reprise et masque les détails des causes. Les appelants
+de confiance peuvent consulter la cause typée via `Error::source`.
+La fixture travaille sur sa propre base. Elle n’émet aucun appel et
+n’authentifie ni portée, ni récepteur. Ces preuves relèvent du point d’émission.
+
+## Enveloppe d’action attestée en fixture — T1.01 et T1.03
+
+L’émetteur Linux du pilote conserve une clé HMAC-SHA-256 propre à son
+instance. Il lie l’identité du message et de la tentative, la requête et
+l’empreinte canonique PAEA. Celle-ci couvre l’action et l’attribution
+ordonnée, y compris les révisions, l’instance et le manifeste.
+Le moniteur reconstruit ces entrées avec le contexte courant puis contrôle
+le tag avant de retourner la seule action typée. Le code de fixture
+n’émet aucun effet, ne consomme aucun mandat et ne produit aucun accord.
+La provenance effective et le point d’engagement d’un parcours en
+exploitation restent à qualifier.
+
+Un appelant autorisé à observer un refus de l’enveloppe peut écrire le code
+fixe `action-envelope-refused` dans le journal et sur la console. L’émission
+ne distingue pas les causes et ne reproduit aucune donnée de l’enveloppe.
+Les erreurs d’écriture ou de vidage des deux sorties restent distinctes.
+
+## Contrôle du destinataire au dernier usage — T1.05
+
+La fixture ouvre l’action attestée et compare l’identifiant du destinataire
+et l’empreinte du registre. Elle vérifie la politique courante et exige
+simultanément la dominance de confidentialité et l’intégrité d’écriture.
+Le rappel d’effet est ensuite invoqué sur le même destinataire attribué.
+Un refus antérieur préserve le puits. Une erreur de l’outil impose une
+observation de son effet avant reprise. La réussite est limitée au puits
+mémoire du pilote. L’attribution et la copie gérée réelles restent ouvertes.
+
+Le point d’appel de la fixture écrit le message opérateur dans le journal et
+la console via les sorties autorisées. Le détail de l’outil reste dans la cause
+typée. Les deux sorties sont tentées et leurs erreurs d’écriture ou de vidage
+sont remontées séparément. Le diagnostic n’exécute aucun rejeu.
+
+### Diagnostics de reprise P01
+
+Un identifiant d’émission vide est une erreur d’entrée. Un rejeu divergent
+désigne une identité conservée avec une fenêtre ou des octets différents.
+Lors d’un commit incertain, l’erreur nomme l’installation du schéma,
+l’inscription de la fenêtre ou la réservation concernée. Le responsable
+relit cette étape et conserve la cause SQLite avant la reprise.
+
+Sur un verrou avant commit, le témoin vérifie le journal et stderr avec le
+message fixe `P01 ledger operation failed`. La cause `DatabaseBusy` reste
+accessible au code. Le registre de fixture passe de zéro à une réservation
+après libération du verrou.
+
+Un témoin de concurrence présente deux demandes en même temps sur deux
+connexions sans attente. Sous un plafond d’un appel, deux identifiants
+distincts donnent une seule réservation et un refus d’épuisement ; le même
+identifiant présenté deux fois donne une réservation et un rejeu, sans second
+débit. Le consommateur du test n’émet qu’après une réservation nouvelle : un
+rejeu n’émet pas, car le registre ne dit pas quel demandeur a été débité. Un
+plafond non configuré ou un registre sans tables refuse avant toute émission.
+Pendant la mise au point, le commit d’une réservation a parfois été refusé
+pour verrou par le demandeur concurrent : le registre annonce alors une issue
+de commit inconnue alors que rien n’est débité, et la même demande
+représentée règle le cas. Ce témoin porte sur le consommateur du test ; aucun
+émetteur du produit n’appelle ce registre.
+
+
+## Contrôles d’intégrité MCP — Q02
+
+Le point d’appel `apply_with_diagnostics` consigne le résultat du garde dans
+le journal et la console fournis par un opérateur autorisé. Il distingue le
+refus, l’effet observé, son absence confirmée et l’issue incertaine. Dans ce
+dernier cas, le message demande de rapprocher le récepteur et l’intention avant
+rejeu. Le résultat d’origine et les pannes de sortie sont conservés séparément.
+Le témoin Rust vérifie le journal et stderr pour un effet observé. Il exerce
+les échecs de vidage après écriture des octets et vérifie que le résultat
+du récepteur reste intact et que chaque sortie garde son diagnostic.
+
+
+Le module Rust `mcp_biba` fournit trois contrôles à un adaptateur de confiance.
+Avant envoi, il vérifie le projet, l’acteur, l’outil autorisé en lecture seule,
+l’instance authentifiée du serveur, l’identifiant d’appel et l’empreinte des
+arguments. Le retour attribué doit correspondre à l’appel et à ses octets,
+puis satisfaire le contrôle Biba de lecture. Au point d’écriture, le contrôleur
+revérifie le mandat courant, sa validité temporelle, l’approbation du contenu
+exact et le contrôle Biba d’écriture.
+
+Le récepteur porte la comparaison atomique de l’instance, de l’objet, de la
+révision et de l’identifiant d’effet. Un succès observé doit rapporter une
+révision plus récente et l’empreinte approuvée. Si une réponse se perd après l’envoi,
+observer l’intention et la ressource avant toute répétition. L’adaptateur
+reste responsable de l’identité transport, de la stabilité de l’autorité,
+des volumes d’entrée et de la déduplication persistante. La fixture moteur
+vérifie ces contrôles. Le raccordement à un serveur MCP et son récepteur réel
+reste ouvert.
+
+
+## Transmission entre les rôles pour une promotion Git — Q03
+
+Le point d’appel `execute_with_diagnostics` écrit dans le journal et la console
+autorisés. Il rend le code d’un refus du garde ou signale que le récepteur a
+rendu la main. Le message demande de vérifier le résultat du récepteur avant
+d’affirmer un effet Git. Le résultat typé et les deux pannes de sortie
+éventuelles sont rendus séparément.
+Le témoin Rust vérifie que le résultat du récepteur reste accessible
+si une sortie échoue. Il vérifie aussi qu’une approbation expirée ne
+déclenche aucun appel, même si les deux sorties échouent.
+
+
+La fixture Rust décode une proposition Git avec le décodeur PAEA du moteur.
+Elle exige des sources attribuées et lie le verdict positif au collecteur,
+à l’empreinte des octets reçus, à l’action canonique et à la preuve de revue.
+Collecteur, validateur et exécuteur doivent être distincts. L’approbateur
+est distinct du collecteur et de l’exécuteur.
+
+Au dernier usage, le contrôle compare la revue courante, l’expiration de
+l’accord et l’action recalculée sous le contexte courant. Un refus intervient
+avant l’appel au récepteur. L’attribution des rôles et des preuves, le
+verrouillage d’autorité, la transaction Git réelle et le rapprochement de
+l’effet restent à la charge de l’hôte et du récepteur protégés. La fixture
+est compilée dans les tests ou avec la fonctionnalité test-fixtures explicite.
+
+## Diagnostic d’une session fermée — T2.07
+
+Le récepteur mémoire de test permet de journaliser un résultat après fermeture
+avec `write_operator_diagnostics`. Le même mandat courant que pour la relecture
+de la cause est requis. Une session sans reçu ou une lecture non autorisée
+n’écrit aucun octet. Le journal et la console ne contiennent que l’issue du
+récepteur mémoire. Les erreurs d’écriture sont retournées séparément.
+La lecture ne rappelle pas le récepteur et préserve le reçu public à un octet.
+
+Dans la fixture mémoire T2.08, l’hôte habilité peut appeler explicitement la méthode opérateur de CadenceRefusal après un refus. Le journal et la console reçoivent uniquement un code prédéfini correspondant à une période nulle, un temps décroissant ou un créneau occupé. Les deux sorties sont réservées aux opérateurs habilités à distinguer les motifs. Les erreurs d’écriture ou de vidage des tampons sont retournées par sortie. La cadence, les décisions et le reçu public suivent le même parcours. Le raccordement à un hôte d’exploitation reste à qualifier.
+
+## Traçabilité du DAT de référence — intégrité au point de règlement
+
+Exigence retenue du DAT de référence « Biba et Bell–LaPadula dans Swarm »
+(position 57 de R233 ; document de recherche non versionné dans ce dépôt) : seul un sujet d’intégrité suffisante engage l’effet.
+
+| Élément | Référence |
+| --- | --- |
+| Règle | Biba, accès `Invoke` : intégrité du sujet ≥ intégrité de la cible, ici I2. `check_biba` dans `rust/crates/swarm-engine/src/biba.rs`. |
+| Autorité | Trust : identité enrôlée non désactivée portant le rôle `effect`, avec son niveau d’intégrité enregistré. |
+| Garde | `rust/crates/swarm-engine/src/root_store/paea_settlement/policy.rs`, refus `paea-settlement-effect-integrity`, cause Biba conservée en source. |
+| Opération publique | Règlement PAEA (`call_paea_settlement`, `paea settlement-call commit`). |
+| Consommateur | Écriture SQLite du registre `paea_settlement_effects`, après la garde. |
+| Témoin nominal | À I2, la demande écrit exactement une ligne. |
+| Témoin négatif | À I1, premier règlement refusé, issue connue « non tentée », zéro ligne, refus stable à la répétition. |
+| Test | `settlement_effect_integrity_below_i2_refuses_before_first_effect_then_i2_writes_once`, `rust/crates/swarm-engine/tests/paea_settlement.rs`. |
+
+Le test garde le même principal, le même rôle, le même plan, la même
+proposition et le même registre ; seule l’intégrité enregistrée du sujet varie.
+Limites : effets SQLite fictifs, binaire livré non exercé, rendu CLI de ce refus
+non vérifié. La confidentialité relève d’un contrat BLP distinct et reste
+ouverte : classification du registre et du reçu, habilitation du lecteur et
+destination lors de la réconciliation n’ont ni consommateur attribué ni témoin.
+Aucun autre lot Rust n’est déduit de ce document.

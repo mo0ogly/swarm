@@ -7,7 +7,10 @@ use super::{
 use crate::{EngineSettingsValues, Preparation, PreparationCommand, PreparationTurn};
 use rusqlite::{params, Connection};
 
-/// Validate source-turn identity/status/freshness and prepare a save intention.
+/// Validate the retained source turn within the caller's write transaction and
+/// prepare a save intention. A row eligible by its SQL status must also decode
+/// as answered: a divergence returns a static refusal before any write.
+/// Historical active rows can differ during cancellation and remain ineligible.
 /// Answers supplied by the model are cleared; only identical existing operator
 /// questions may retain their answer. Saved documents keep source_turn, and
 /// receipt identity remains the original use-proposal request at the caller.
@@ -36,6 +39,9 @@ pub(super) fn edit(
         .map_err(|e| cause("preparation-dialogue-document-invalid", e))?;
         if t.id != r.turn_id || t.preparation_id != p.id {
             return Err(E::Refused("preparation-dialogue-row-identity-mismatch"));
+        }
+        if status == "answered" && t.status != status {
+            return Err(E::Refused("preparation-dialogue-row-status-mismatch"));
         }
         let a = t
             .answer

@@ -31,12 +31,16 @@ pub use paea_git_call::PaeaGitCallSource;
 pub use paea_git_call::PaeaGitCallApprovalSource;
 mod paea;
 mod planning;
+mod workflow_architecture;
 mod lifecycle_inventory;
 mod mission;
 mod cockpit_read;
 mod work_budget;
 mod work_resume;
 mod agent_logs;
+mod task_actions;
+#[cfg(target_os = "linux")]
+mod orchestration_signals;
 mod agent_transcript;
 mod pricing;
 mod provider_policies;
@@ -155,6 +159,50 @@ pub enum HttpServiceError {
     TelemetryInput(swarm_engine::TelemetryInputError),
 }
 impl HttpServiceError {
+    /// Fixed reason from the authenticated security observation producer.
+    /// Only the direct Trust command refusal is projected. Authorization,
+    /// decoder, storage and compound failures retain their existing output.
+    fn security_schema_reason(&self) -> Option<&'static str> {
+        let Self::Root { operation: "trust-command", cause } = self else {
+            return None;
+        };
+        match cause.as_ref() {
+            RootStoreError::Trust(error) if matches!(
+                error.as_ref(), swarm_engine::TrustError::Invalid("security-schema-unsupported")
+            ) => Some("security-schema-unsupported"),
+            _ => None,
+        }
+    }
+
+    /// Fixed reasons for the direct BLP preparation request refusal. Retain the
+    /// distinction between decoding and field validation without rendering
+    /// request fields, decoder details, or unrelated/compound errors.
+    fn preparation_check_reason(&self) -> Option<&'static str> {
+        let Self::Root { operation: "trust-command", cause } = self else {
+            return None;
+        };
+        match cause.as_ref() {
+            RootStoreError::Preparation(error) if error.code() == "blp-preparation-check-invalid" => {
+                Some("blp-preparation-request-decode")
+            }
+            RootStoreError::Refused("blp-preparation-check-invalid") => {
+                Some("blp-preparation-request-fields")
+            }
+            _ => None,
+        }
+    }
+
+    /// Fixed public reason from strict checkpoint verification. Used by the
+    /// HTTP reply and native observer without exposing the underlying error text.
+    fn checkpoint_reason(&self) -> Option<&'static str> {
+        match self {
+            Self::Root { operation: "trust-verify-checkpoint", cause } => {
+                cause.trust_failure().map(swarm_engine::TrustError::reason)
+            }
+            _ => None,
+        }
+    }
+
     /// Collect typed auxiliary effects through all primary and cleanup branches.
     /// No message parsing, mutation or inferred rollback; pending transport
     /// outcomes have their own accessor and must also be retained by their owner.
@@ -383,19 +431,22 @@ impl HttpServiceError {
                 // Only these typed Trust diagnostic refusals are caller states.
                 // Corrupt provenance, storage and wrapped cleanup stay server errors.
                 "blp-access-denied" if *operation=="trust-command" && matches!(cause.as_ref(),RootStoreError::Refused(_))=>StatusCode::FORBIDDEN,
-                "blp-policy-required"|"blp-policy-stale"|"blp-classification-required"|"blp-preparation-provenance-required"|"blp-preparation-parent-mismatch"|"preparation-revision-conflict"|"blp-admission-event-conflict"|"blp-admission-policy-changed"
+                "blp-policy-required"|"blp-policy-stale"|"blp-classification-required"|"blp-preparation-provenance-required"|"preparation-integrity-producer-not-attested"|"preparation-integrity-engine-bytes-unavailable"|"preparation-integrity-settings-unavailable"|"preparation-integrity-project-context-unavailable"|"blp-preparation-parent-mismatch"|"preparation-revision-conflict"|"blp-admission-event-conflict"|"blp-admission-policy-changed"
                     if *operation=="trust-command" && matches!(cause.as_ref(),RootStoreError::Refused(_))=>StatusCode::CONFLICT,
                 "preparation-send-invalid" if *operation=="trust-command" && matches!(cause.as_ref(),RootStoreError::Preparation(_))=>StatusCode::BAD_REQUEST,
                 "preparation-send-invalid"|"preparation-message-over-limit"|"preparation-context-over-limit"
                     if *operation=="trust-command" && matches!(cause.as_ref(),RootStoreError::Refused(_))=>StatusCode::BAD_REQUEST,
                 "preparation-capability-stale"|"preparation-method-unavailable"|"preparation-stale-method"|"preparation-turn-active"|"preparation-call-disabled"
                     if *operation=="trust-command" && matches!(cause.as_ref(),RootStoreError::Refused(_))=>StatusCode::CONFLICT,
+                "blp-preparation-check-invalid" if *operation=="trust-command" && matches!(cause.as_ref(),RootStoreError::Preparation(_))=>StatusCode::BAD_REQUEST,
                 "blp-admission-invalid"|"blp-preparation-check-invalid"|"blp-preparation-attribute-invalid"|"blp-classification-invalid" if *operation=="trust-command" && matches!(cause.as_ref(),RootStoreError::Refused(_))=>StatusCode::BAD_REQUEST,
                 "blp-transport-invalid"|"blp-destination-invalid"|"blp-destination-echo-mismatch" if *operation=="trust-command" && matches!(cause.as_ref(),RootStoreError::Refused(_))=>StatusCode::BAD_REQUEST,
                 "blp-destination-not-attributed" if *operation=="trust-command" && matches!(cause.as_ref(),RootStoreError::Refused(_))=>StatusCode::NOT_FOUND,
                 "blp-transport-connection-changed"|"blp-transport-provider-source-changed"|"blp-transport-settings-changed" if *operation=="trust-command" && matches!(cause.as_ref(),RootStoreError::Refused(_))=>StatusCode::CONFLICT,
                 "blp-admission-not-found"|"preparation-turn-not-found"|"blp-preparation-source-not-found" if *operation=="trust-command" && matches!(cause.as_ref(),RootStoreError::Refused(_))=>StatusCode::NOT_FOUND,
                 "blp-preparation-platform-unsupported" if *operation=="trust-command" && matches!(cause.as_ref(),RootStoreError::Refused(_))=>StatusCode::NOT_IMPLEMENTED,
+                "workflow-architecture-stale" | "workflow-architecture-insufficient"
+                    if *operation == "workflow-architecture" && matches!(cause.as_ref(), RootStoreError::Refused(_)) => StatusCode::CONFLICT,
                 "project-profile-conflict" if matches!(*operation,"project-profile-preview"|"project-profile-write") && matches!(cause.as_ref(),RootStoreError::Refused(_))=>StatusCode::CONFLICT,
                 "project-profile-choice-unknown" if *operation=="project-profile-write" && matches!(cause.as_ref(),RootStoreError::Refused(_))=>StatusCode::NOT_FOUND,
                 // The versioned-memory guard is ported (project_memory_source.rs),
@@ -498,6 +549,10 @@ impl HttpServiceError {
                 "blp-dialogue-authentication-required"|"blp-dialogue-policy-required"|"blp-dialogue-policy-stale"|"blp-dialogue-access-denied"
                     if *operation=="preparation-call" && matches!(cause.as_ref(),RootStoreError::Refused(_))=>StatusCode::FORBIDDEN,
                 "preparation-organization-mode-unported" | "preparation-organization-worker-role-required" | "preparation-release-scope-unported" => StatusCode::NOT_IMPLEMENTED,
+                // Only the typed invalidated status observation is a conflict.
+                // Independent close and storage errors keep their own status.
+                "mission-status-observation-changed" if *operation == "read"
+                    && matches!(cause.as_ref(), RootStoreError::MissionStatusChanged { .. }) => StatusCode::CONFLICT,
                 // Declared port boundary of the planning-tree status read, not a server fault.
                 "mission-status-planning-unported" if *operation == "read" && matches!(cause.as_ref(), RootStoreError::Refused(_)) => StatusCode::NOT_IMPLEMENTED,
                 "command_not_ported" if *operation == "resume-read" && matches!(cause.as_ref(), RootStoreError::Projection(_)) => StatusCode::NOT_IMPLEMENTED,
@@ -548,6 +603,19 @@ impl HttpServiceError {
                 | "preparation-revision-requirement-limit"
                 | "preparation-organization-already-configured" | "preparation-organization-contract-changed" | "preparation-organization-history-present" | "preparation-organization-target-invalid" | "preparation-already-released" | "preparation-stale-document" | "preparation-stale-brief" | "preparation-stale-method" | "preparation-stale-plan" => StatusCode::CONFLICT,
                 "preparation-write-disabled" => StatusCode::FORBIDDEN,
+                "task-review-file-not-declared" | "task-review-file-unavailable" if *operation == "task-review-files-read"
+                    && matches!(cause.as_ref(), RootStoreError::Refused(_)) => StatusCode::NOT_FOUND,
+                "review-revision-conflict" | "task-review-file-digest-changed" if *operation == "task-review-files-read"
+                    && matches!(cause.as_ref(), RootStoreError::Refused(_)) => StatusCode::CONFLICT,
+                "task-review-revision-changed" | "task-review-submission-required" | "task-review-human-policy-required"
+                    if *operation == "task-review-preview" && matches!(cause.as_ref(), RootStoreError::Refused(_)) => StatusCode::CONFLICT,
+                _ if *operation == "task-review-preview" && matches!(cause.as_ref(),
+                    RootStoreError::Mutation(swarm_engine::WorkEngineError::Lifecycle(
+                        swarm_engine::TaskLifecycleError::Refused(_)
+                        | swarm_engine::TaskLifecycleError::Gate(swarm_engine::GateContractError::Refused(_))
+                    ))) => StatusCode::CONFLICT,
+                "task-actions-task-missing" if matches!(*operation, "task-actions-read" | "task-review-preview") &&
+                    matches!(cause.as_ref(), RootStoreError::Refused(_)) => StatusCode::NOT_FOUND,
                 "preparation-not-found" | "work-missing" | "unknown_work" | "unknown_task" => StatusCode::NOT_FOUND,
                 "authorization_required" => StatusCode::FORBIDDEN,
                 // Read-only PA-09 reconciliation: the typed separation refusal
@@ -668,6 +736,7 @@ impl HttpReply {
 /// Internal encoded route result and known effects. Plain data has no claimed
 /// operation effect; it never establishes rollback after an unknown failure.
 struct RouteBody {
+    task_review_timing: Option<observation::TaskReviewTiming>,
     auxiliary_effects: Vec<swarm_engine::AuxiliaryEffect>,
     provider_probe: Option<std::sync::Arc<ProviderProbeReceipt>>,
     trust_publication:Option<&'static str>,
@@ -682,6 +751,7 @@ impl RouteBody {
     /// Wrap successful observational bytes without inventing a recorded mutation.
     fn plain(bytes: Vec<u8>) -> Self {
         Self {
+            task_review_timing: None,
             auxiliary_effects:Vec::new(),
             bytes,
             provider_probe:None,
@@ -749,6 +819,7 @@ pub struct NativeHttpService {
     /// v52 access gate read at start (owner key or authority assertions).
     access: AccessGate,
     probe_shutdown: std::sync::atomic::AtomicBool,
+    task_review_reader: swarm_engine::TaskReviewFileReader,
 }
 /// Read-only identity/readiness probes of the local launcher (`swarm.sh
 /// status|restart`): GET/HEAD of the compiled version and native capabilities
@@ -910,6 +981,7 @@ impl NativeHttpService {
                 cookie_max_age_seconds,
                 access,
                 probe_shutdown:std::sync::atomic::AtomicBool::new(false),
+                task_review_reader: swarm_engine::TaskReviewFileReader::default(),
             }),
             (Err(primary), cleanup) => close(Err(primary), cleanup),
             (Ok((_, binding)), Err(cause)) => {
@@ -980,6 +1052,7 @@ impl NativeHttpService {
                     cookie_max_age_seconds,
                     access,
                     probe_shutdown:std::sync::atomic::AtomicBool::new(false),
+                    task_review_reader: swarm_engine::TaskReviewFileReader::default(),
                 }),
                 Err(cause) => close(Err(root("bootstrap-close", cause)), binding.close()),
             },
@@ -1279,6 +1352,9 @@ impl NativeHttpService {
         match result {
             Ok(body) => {
                 let mut response = response(StatusCode::OK, body.bytes, head, None);
+                if let Some(timing) = body.task_review_timing {
+                    response.extensions_mut().insert(timing);
+                }
                 // Fixed protocol route only, after protected Root success. Errors remain JSON.
                 if request.uri().path()=="/api/v1/web-requests/script.js"{response.headers_mut().insert(CONTENT_TYPE,HeaderValue::from_static("application/javascript; charset=utf-8"));}
                 if !body.auxiliary_effects.is_empty(){response.extensions_mut().insert(observation::AuxiliaryEffects(body.auxiliary_effects));}
@@ -1399,13 +1475,22 @@ impl NativeHttpService {
             "/api/v1/work-recorded-resume" => self.work_resume(work_resume::Operation::Recorded, request),
             "/api/v1/agent-transcript" => self.agent_transcript(request),
             "/api/v1/agent-logs" => self.agent_logs(request),
+            "/api/v1/agent-logs/task-actions" => self.task_actions(request),
+            #[cfg(target_os = "linux")]
+            "/api/v1/agent-logs/task-review-files" => self.task_review_files(request),
+            #[cfg(target_os = "linux")]
+            "/api/v1/agent-logs/orchestration-signals" => self.orchestration_signals(request),
+            "/api/v1/planning/workflow-architecture" => self.workflow_architecture(request),
             "/api/v1/cockpit-read" => self.cockpit_read(request),
             "/api/v1/work-budget" => self.work_budget_route(work_budget::Operation::Show,request),
             "/api/v1/work-budget/preview" => self.work_budget_route(work_budget::Operation::Preview,request),
             "/api/v1/work-budget/apply" => self.work_budget_route(work_budget::Operation::Apply,request),
             "/api/v1/action" => {
+                if matches!(*request.method(), Method::GET | Method::HEAD) {
+                    return self.task_human_review_preview(request);
+                }
                 if request.method() != Method::POST {
-                    return Err(HttpServiceError::Method("POST"));
+                    return Err(HttpServiceError::Method("GET, HEAD, POST"));
                 }
                 let action = task_action(request.body())?;
                 self.task(action)
@@ -1506,7 +1591,7 @@ impl NativeHttpService {
             let work = outcome.result.work;
             recorded = Some((work.id.clone(), work.revision));
             swarm_engine::encode_model(&work)
-                .map(|bytes| RouteBody { auxiliary_effects:Vec::new(), provider_probe:None, trust_publication:None, preparation_receipt:None, observation_causes: Vec::new(),
+                .map(|bytes| RouteBody { task_review_timing:None, auxiliary_effects:Vec::new(), provider_probe:None, trust_publication:None, preparation_receipt:None, observation_causes: Vec::new(),
                     bytes,
                     recorded_work: recorded.clone(),
                     configuration_recorded: false,
@@ -1533,7 +1618,18 @@ fn error_reply(error: HttpServiceError, head: bool) -> Result<HttpReply, HttpSer
     if let Some(probe)=error.provider_probe(){document["provider_contact_may_have_occurred"]=probe.contact_may_have_occurred.into();}
     #[cfg(target_os="linux")]
     if let Some(reason)=project_profile::public_reason(&error){document["failure"]["reason"]=reason.into();}
-    if let Some(reason)=graph_batch::public_reason(&error){document["failure"]["reason"]=reason.into();}
+    if let Some(reason) = graph_batch::public_reason(&error)
+        .or_else(|| task_actions::public_reason(&error))
+        .or_else(|| project_memory::derivation_reason(&error))
+    {
+        document["failure"]["reason"]=reason.into();
+    }
+    if let Some(reason) = error.checkpoint_reason()
+        .or_else(|| error.preparation_check_reason())
+        .or_else(|| error.security_schema_reason())
+    {
+        document["failure"]["reason"] = reason.into();
+    }
     if let Some((work, revision)) = error.recorded_work() {
         document["recorded_work"] = serde_json::json!({"id":work,"revision":revision});
     }
@@ -1575,6 +1671,9 @@ fn error_reply(error: HttpServiceError, head: bool) -> Result<HttpReply, HttpSer
         _ => None,
     };
     let mut response=response(error.status(),body,head,allow);
+    if let Some(code) = swarm_authority::diag::engine_code(error.code()) {
+        response.headers_mut().insert(swarm_authority::diag::ENGINE_CODE_HEADER, HeaderValue::from_static(code));
+    }
     if let Some(receipt)=preparation_receipt {response.extensions_mut().insert(observation::PreparationReceipt(receipt));}
     Ok(HttpReply {
         response,
@@ -1757,6 +1856,10 @@ mod tests {
             ("blp-policy-stale",StatusCode::CONFLICT),
             ("blp-classification-required",StatusCode::CONFLICT),
             ("blp-preparation-provenance-required",StatusCode::CONFLICT),
+            ("preparation-integrity-producer-not-attested",StatusCode::CONFLICT),
+            ("preparation-integrity-engine-bytes-unavailable",StatusCode::CONFLICT),
+            ("preparation-integrity-settings-unavailable",StatusCode::CONFLICT),
+            ("preparation-integrity-project-context-unavailable",StatusCode::CONFLICT),
             ("blp-preparation-parent-mismatch",StatusCode::CONFLICT),
             ("blp-preparation-check-invalid",StatusCode::BAD_REQUEST),
             ("blp-preparation-attribute-invalid",StatusCode::BAD_REQUEST),
@@ -1784,6 +1887,64 @@ mod tests {
             cleanup:Box::new(RootStoreError::Refused("fixture-close-failed")),
         });
         assert_eq!(error.status(),StatusCode::INTERNAL_SERVER_ERROR);
+    }
+    /// A real malformed Trust diagnostic preserves its decoder cause and maps
+    /// to a client error through the same adapter as the bearer HTTP route.
+    /// The isolated Root has no provider and the diagnostic cannot publish.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn malformed_engine_source_index_is_a_typed_bad_request() {
+        let fixture = swarm_engine::fixture_root("blp-source-index-");
+        let store = RootStore::initialize(&fixture, &mut SystemEnvironment).unwrap();
+        let token = "fixture-admin-token";
+        store.trust_as_principal("config-apply", br#"{
+            "schema_version":1,"event_id":"init","expected_revision":0,"reason":"owned fixture",
+            "policy":{"mandate_ttl_seconds":3600,"unknown_reconcile_seconds":0,
+                      "evidence_retention_days":365,"require_separation":true},
+            "identities":[
+                {"subject":"admin","integrity":3,"roles":["admin"],"token":"fixture-admin-token"},
+                {"subject":"worker","integrity":1,"roles":["requester"],"token":"fixture-worker-token"},
+                {"subject":"approver","integrity":2,"roles":["approver"],"token":"fixture-approver-token"}
+            ]
+        }"#, "").unwrap_or_else(|error| panic!("fixture configuration: {error:?}"));
+        let well_formed = br#"{"schema_version":1,"expected_revision":1,
+            "preparation_id":"preparation","turn_id":"turn","engine_source_index":0}"#;
+        let missing_policy = store.trust_as_principal("blp-preparation-check", well_formed, token).err().unwrap();
+        assert_eq!(missing_policy.code(), "blp-policy-required");
+        let request = br#"{"schema_version":1,"expected_revision":1,
+            "preparation_id":"preparation","turn_id":"fixture-private-turn","engine_source_index":-1}"#;
+        let invalid_fields = br#"{"schema_version":0,"expected_revision":1,
+            "preparation_id":"preparation","turn_id":"fixture-private-turn"}"#;
+        for (request, decode, reason) in [
+            (request.as_slice(), true, "blp-preparation-request-decode"),
+            (invalid_fields.as_slice(), false, "blp-preparation-request-fields"),
+        ] {
+            let failure = store.trust_as_principal("blp-preparation-check", request, token).err().unwrap();
+            assert_eq!(matches!(&failure, RootStoreError::Preparation(_)), decode);
+            if decode {
+                let cause = std::error::Error::source(&failure).unwrap();
+                assert!(cause.source().is_some(), "decoder cause must remain available");
+            }
+            let reply = error_reply(root("trust-command", failure), false).unwrap();
+            let (outcome, response) = NativeJobOutcome::from_reply(reply);
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(outcome.failure.as_ref().unwrap().code(), "blp-preparation-check-invalid");
+            let body: serde_json::Value = serde_json::from_slice(response.body()).unwrap();
+            let record = serde_json::to_value(outcome.record()).unwrap();
+            assert_eq!(body["failure"]["code"], "blp-preparation-check-invalid");
+            assert_eq!(body["failure"]["reason"], reason);
+            assert_eq!(record["error_reason"], reason);
+            assert!(!body.to_string().contains("fixture-private-turn"));
+            assert!(!record.to_string().contains("fixture-private-turn"));
+        }
+        let unrelated = root("other-operation", RootStoreError::Refused("blp-preparation-check-invalid"));
+        assert_eq!(unrelated.preparation_check_reason(), None);
+        let cleanup = root("trust-command", RootStoreError::Cleanup {
+            primary: Some(Box::new(RootStoreError::Refused("blp-preparation-check-invalid"))),
+            cleanup: Box::new(RootStoreError::Refused("fixture-close-failed")),
+        });
+        assert_eq!(cleanup.preparation_check_reason(), None);
+        store.close().unwrap();
     }
     /// Quota validation refusals are client/state/capability responses. Corrupt
     /// history, encoding, clock and settings failures stay server errors; no
@@ -1868,6 +2029,126 @@ mod tests {
             cleanup:Box::new(RootStoreError::Refused("fixture-close-failed")),
         });
         assert_eq!(wrapped.status(),StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    /// Exercise the authenticated readonly producer and both safe error projections.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn security_observation_schema_reason_is_scoped_and_preserves_authorization() {
+        let fixture = swarm_engine::fixture_root("security-observation-schema-");
+        let store = RootStore::initialize(&fixture, &mut SystemEnvironment).unwrap();
+        store.trust_as_principal("config-apply", br#"{
+            "schema_version":1,"event_id":"init","expected_revision":0,"reason":"owned fixture",
+            "policy":{"mandate_ttl_seconds":3600,"unknown_reconcile_seconds":0,
+                      "evidence_retention_days":365,"require_separation":true},
+            "identities":[
+                {"subject":"admin","integrity":3,"roles":["admin"],"token":"fixture-admin-token"},
+                {"subject":"worker","integrity":1,"roles":["requester"],"token":"fixture-worker-token"},
+                {"subject":"approver","integrity":2,"roles":["approver"],"token":"fixture-approver-token"}
+            ]
+        }"#, "").unwrap();
+        let state = fixture.join(".swarm/trust-actions.json");
+        let before = std::fs::read(&state).unwrap();
+        let reason = "security-schema-unsupported";
+        for (operation, raw, token, status, code, expected) in [
+            ("trust-command", r#"{"schema_version":2}"#, "fixture-admin-token",
+                StatusCode::BAD_REQUEST, "format", Some(reason)),
+            ("trust-command", r#"{"schema_version":2}"#, "fixture-worker-token",
+                StatusCode::FORBIDDEN, "authorization_required", None),
+            ("trust-command", r#"{"schema_version":"fixture-private-value"}"#, "fixture-admin-token",
+                StatusCode::BAD_REQUEST, "format", None),
+            ("other-operation", r#"{"schema_version":2}"#, "fixture-admin-token",
+                StatusCode::BAD_REQUEST, "format", None),
+        ] {
+            let failure = store.trust_as_principal("security-show", raw.as_bytes(), token).err().unwrap();
+            let reply = error_reply(root(operation, failure), false).unwrap();
+            let (outcome, response) = NativeJobOutcome::from_reply(reply);
+            assert_eq!(response.status(), status);
+            let http: serde_json::Value = serde_json::from_slice(response.body()).unwrap();
+            let log = serde_json::to_value(outcome.record()).unwrap();
+            assert_eq!(http["failure"]["code"], code);
+            assert_eq!(log["error"], code);
+            assert_eq!(http["failure"].get("reason").and_then(serde_json::Value::as_str), expected);
+            assert_eq!(log.get("error_reason").and_then(serde_json::Value::as_str), expected);
+            for redacted in [token, "fixture-private-value"] {
+                assert!(!http.to_string().contains(redacted));
+                assert!(!log.to_string().contains(redacted));
+            }
+        }
+        store.close().unwrap();
+        assert_eq!(std::fs::read(state).unwrap(), before);
+    }
+
+    /// Exercise the response encoder and observer projection for typed derivation
+    /// refusals, checking that an unrelated operation or cleanup reveals no detail.
+    #[test]
+    fn memory_derivation_reports_only_allowed_reasons_to_http_and_observer() {
+        let refusal = |operation, reason| root(operation, RootStoreError::Mutation(
+            swarm_engine::WorkEngineError::Memory(swarm_engine::MemoryError::Refused(reason)),
+        ));
+        let preview = "project-memory-preview";
+        let mutate = "project-memory-mutate";
+        let cycle = "project-memory-derivation-cycle";
+        let duplicate = "project-memory-derivation-duplicate";
+        let cases = [
+            (refusal(preview, cycle), StatusCode::BAD_REQUEST, Some(cycle)),
+            (refusal(mutate, duplicate), StatusCode::BAD_REQUEST, Some(duplicate)),
+            (refusal(mutate, "fixture-private-reason"), StatusCode::BAD_REQUEST, None),
+            (refusal("other-operation", cycle), StatusCode::INTERNAL_SERVER_ERROR, None),
+            (root(mutate, RootStoreError::Cleanup {
+                primary: Some(Box::new(RootStoreError::Mutation(swarm_engine::WorkEngineError::Memory(
+                    swarm_engine::MemoryError::Refused(cycle),
+                )))),
+                cleanup: Box::new(RootStoreError::Refused("fixture-close-failed")),
+            }), StatusCode::INTERNAL_SERVER_ERROR, None),
+        ];
+        for (error, status, reason) in cases {
+            let code = error.code();
+            let reply = error_reply(error, false).unwrap();
+            let (outcome, response) = NativeJobOutcome::from_reply(reply);
+            assert_eq!(response.status(), status);
+            assert_eq!(outcome.failure.as_ref().unwrap().code(), code);
+            let http: serde_json::Value = serde_json::from_slice(response.body()).unwrap();
+            let log = serde_json::to_value(outcome.record()).unwrap();
+            assert_eq!(http["failure"]["code"], code);
+            assert_eq!(log["error"], code);
+            assert_eq!(http["failure"].get("reason").and_then(serde_json::Value::as_str), reason);
+            assert_eq!(log.get("error_reason").and_then(serde_json::Value::as_str), reason);
+            assert!(!log.to_string().contains("fixture-private-reason"));
+        }
+    }
+
+    /// The observer and HTTP share the fixed reason for strict checkpoints,
+    /// while raw parser errors and other Trust operations stay outside it.
+    #[test]
+    fn strict_checkpoint_safe_reason_matches_http_and_owner_record() {
+        let cases = [
+            ("trust-verify-checkpoint",
+             swarm_engine::TrustError::Integrity("trust-public-checkpoint-required"),
+             StatusCode::CONFLICT, Some("trust-public-checkpoint-required")),
+            ("trust-verify",
+             swarm_engine::TrustError::Integrity("trust-public-checkpoint-required"),
+             StatusCode::CONFLICT, None),
+            ("trust-verify-checkpoint",
+             swarm_engine::TrustError::Json(serde_json::from_str::<bool>(
+                 "\"fixture-private-checkpoint\"").unwrap_err()),
+             StatusCode::BAD_REQUEST, Some("document Actions de confiance invalide")),
+        ];
+        for (operation, error, status, reason) in cases {
+            let code = error.code();
+            let reply = error_reply(root(operation, RootStoreError::Trust(Box::new(error))), false).unwrap();
+            let (outcome, response) = NativeJobOutcome::from_reply(reply);
+            assert_eq!(response.status(), status);
+            assert_eq!(outcome.failure.as_ref().unwrap().code(), code);
+            let http: serde_json::Value = serde_json::from_slice(response.body()).unwrap();
+            let record = serde_json::to_value(outcome.record()).unwrap();
+            assert_eq!(http["failure"]["code"], code);
+            assert_eq!(record["error"], code);
+            assert_eq!(http["failure"].get("reason").and_then(serde_json::Value::as_str), reason);
+            assert_eq!(record.get("error_reason").and_then(serde_json::Value::as_str), reason);
+            assert!(!http.to_string().contains("fixture-private-checkpoint"));
+            assert!(!record.to_string().contains("fixture-private-checkpoint"));
+        }
     }
 
     /// Memory caller states on the four project-memory operations keep their

@@ -113,6 +113,11 @@ def verify_candidate(candidate,version,notes,metadata=None):
     refuse qualification, retain the previous server and preserve original causes.
     No global verification watchdog is invented. Per-request timeout only bounds
     one local probe; launcher startup policy separately owns startup waiting.
+    The 5 s per-request bound is a measured workstation floor: the isolated
+    candidate's first native-version answer took 1.06 s to 3.75 s under load
+    (2026-12-05 delivery measurements), so the previous 1 s bound refused
+    healthy candidates on a busy machine while the candidate itself answered
+    correctly and stopped cleanly on SIGINT.
     """
     print('Vérification isolée du serveur Rust et de sa version…',flush=True)
     with tempfile.TemporaryDirectory(prefix='swarm-native-delivery-', dir=fixture_area()) as temporary:
@@ -126,7 +131,7 @@ def verify_candidate(candidate,version,notes,metadata=None):
                 bound=json.loads(first)
                 if bound.get('event')!='web-bound':raise ValueError('Native listener announcement invalid')
                 request=session_request(bound['address'],root,'/api/v1/native-version')
-                with urllib.request.urlopen(request,timeout=1) as response:actual=json.load(response)
+                with urllib.request.urlopen(request,timeout=5) as response:actual=json.load(response)
                 if actual['binary']['version']!=version or actual['history'].get('local_changes')!=notes:
                     raise ValueError('Native candidate version/notes mismatch')
                 if metadata is not None and actual['binary']!={**{k:v for k,v in metadata.items() if k!='schema_version'},'provenance':'injected'}:

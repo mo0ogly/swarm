@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "id": "planning-model-reannounce",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    "rust/crates/swarm-engine/src/planning_control.rs",
+    "rust/crates/swarm-engine/src/planning_activation.rs",
+    "rust/crates/swarm-engine/src/planning_request.rs",
+    "rust/crates/swarm-engine/src/models.rs",
+    "rust/crates/swarm-engine/src/work_engine.rs",
+    "rust/crates/swarm-cli/src/lib.rs",
+    "rust/crates/swarm-web/src/service/planning.rs",
+    "docs/architecture/CURSOR-ENGINE-EVOLUTION-20261010.md",
+    "docs/en/CURSOR-ENGINE-CONTRACT.md",
+    "rust/crates/swarm-engine/tests/planning_control.rs"
+  ],
+  "environment": {
+    "CARGO_TARGET_DIR": "/run/media/fpizzi/SWARM2/biba-budget-extend-worktree/rust/target/budget-extend",
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+    "CARGO_INCREMENTAL": "0"
+  },
+  "steps": [
+    {
+      "id": "model-reannounce-unit-controls",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--locked",
+        "--offline",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "model_reannounce",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "model_reannounce_refuses_local_mission_and_provider_mismatch ... ok",
+        "model_reannounce_enforces_request_schema ... ok",
+        "2 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "model-reannounce-engine-dispatch",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--locked",
+        "--offline",
+        "-p",
+        "swarm-engine",
+        "--test",
+        "planning_control",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "root_planning_model_reannounce_dispatch_reaches_typed_refusal ... ok",
+        "root_planning_budget_extend_raises_decisions_through_engine ... ok",
+        "8 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

@@ -211,6 +211,9 @@ pub(crate) fn prepare_claim(
     if scope.revision != request.scope_revision {
         return Err(E::Refused("revision_conflict"));
     }
+    if crate::planning_rejection::scope_escalation_pending(work, &scope.id) {
+        return Err(E::Refused("planning-root-arbitration-pending"));
+    }
     if scope.state == "closed" {
         return Err(E::Refused("planning-scope-closed"));
     }
@@ -404,6 +407,173 @@ pub(crate) fn renew(
     scope.lease_until = until;
     crate::validate_planning_state(&next)
         .map_err(|e| E::caused("planning-renew-result-invalid", e))?;
+    Ok(next)
+}
+
+/// Root-only re-announcement of the saved provider policy on a live mission.
+///
+/// Purpose: the operator revises the saved model policy through the supported
+/// Admin route (`POST /api/v1/provider-policies`) first — this control never
+/// edits that policy — then re-resolves the provider digest and the model route
+/// from the SAVED configuration and updates the mission announcement
+/// (`PlanningState.provider_digest`/`model_route`) and the root scope's
+/// inherited `model_selection` fallback so that a later claim re-observes
+/// exactly what the mission now announces (`planning-claim-model-changed` and
+/// `planning-claim-provider-changed` stay armed for drift detection).
+///
+/// Inputs: `root` (mission root for the readonly provider observation under
+/// the shared directory reservation), `work` (the current transaction
+/// candidate), `request` (schema 1; `provider` must equal the saved planning
+/// provider; `event_id` unique), `at` (trusted RFC3339 observation),
+/// `settings` (validated document). Output: a new Work candidate with the
+/// refreshed provider digest/route, a `provider_model_reannounce` inbox event,
+/// every scope lease revoked (generation bump, holder/until cleared — the
+/// same pause/resume fencing: an announced-model change must not race a live
+/// claim prepared against the old announcement), the activation counter
+/// charged like any other control (the transaction owner's budget check has
+/// already run), and the state validation re-run.
+///
+/// Errors: `planning-model-reannounce-provider-absent` (no saved planning
+/// provider), `planning-model-reannounce-provider-mismatch` (request provider
+/// differs from the saved one), `planning-model-reannounce-request-invalid`
+/// (schema 1 or field rules), `planning-model-reannounce-clock-invalid`,
+/// the typed re-observation refusals (`planning-claim-provider-changed` is
+/// NOT raised here — this control intentionally re-observes; the underlying
+/// `agent-model-*` refusals surface as-is, e.g.
+/// `agent-model-choice-not-announced` when the saved policy still names a
+/// hidden model). No provider call, agent launch, account-health check or
+/// catalogue admission is performed: the observation is local saved data and
+/// the unverified local cache. Caller-owned transaction boundaries (CAS,
+/// revision, replay, budget) apply as for any control.
+#[cfg(target_os = "linux")]
+pub(crate) fn model_reannounce(
+    root: &Path,
+    work: &Work,
+    request: &PlanningRequest,
+    at: &str,
+    settings: &crate::EngineSettingsDocument,
+) -> Result<Work, E> {
+    // Control envelope (schema 1, reserved fields), not the claim whitelist:
+    // an operator control legitimately omits scope/holder.
+    crate::planning_control::validate_planning_control_request(request)
+        .map_err(|e| E::caused(e.reason(), e))?;
+    settings
+        .validate()
+        .map_err(|e| E::caused(e.reason(), e))?;
+    crate::validate_planning_state(work)
+        .map_err(|e| E::caused("planning-model-reannounce-state-invalid", e))?;
+    let previous = work
+        .planning
+        .as_deref()
+        .ok_or(E::Refused("planning-not-enabled"))?;
+    if previous.provider.is_empty() {
+        return Err(E::Refused("planning-model-reannounce-provider-absent"));
+    }
+    if !request.provider.is_empty() && request.provider != previous.provider {
+        return Err(E::Refused("planning-model-reannounce-provider-mismatch"));
+    }
+    swarm_wire_json::go_rfc3339::parse(at)
+        .map_err(|e| E::caused("planning-model-reannounce-clock-invalid", e))?;
+    // Re-observe the SAVED provider configuration exactly as a claim would
+    // (readonly reservation, same launch shape, same typed refusals). The
+    // digest may legitimately differ from the announced one: the operator has
+    // revised the saved policy; this control aligns the announcement.
+    let directory = crate::local_storage::LocalDirectory::open(&root.join(".swarm"))
+        .map_err(|e| E::caused("planning-model-reannounce-provider-directory", e))?;
+    let observed = (|| {
+        let reservation = directory
+            .reserve_provider_configuration()
+            .map_err(|e| E::caused("planning-model-reannounce-provider-reservation", e))?;
+        let result = (|| {
+            let launch = crate::Launch {
+                provider: previous.provider.clone(),
+                level: previous
+                    .model_route
+                    .as_ref()
+                    .map_or_else(String::new, |r| r.level.clone()),
+                model_policy_hash: String::new(),
+                ..Default::default()
+            };
+            let policy = settings
+                .values
+                .agent_launch_policy()
+                .map_err(|e| E::caused(e.reason(), e))?;
+            crate::reviewer_bootstrap::observe_provider(&directory, &launch, settings, &policy)
+        })();
+        crate::agent_launch_error::finish(
+            result,
+            reservation
+                .close()
+                .map_err(|e| E::caused("planning-model-reannounce-provider-reservation-close", e)),
+        )
+    })();
+    let (digest, route) = crate::agent_launch_error::finish(
+        observed,
+        directory
+            .close()
+            .map_err(|e| E::caused("planning-model-reannounce-provider-directory-close", e)),
+    )?;
+    if digest.is_empty() {
+        return Err(E::Refused("planning-model-reannounce-provider-empty"));
+    }
+    let instant = swarm_wire_json::go_rfc3339::parse(at)
+        .map_err(|e| E::caused("planning-model-reannounce-clock-invalid", e))?;
+    let timestamp = instant
+        .format(&time::format_description::well_known::Rfc3339)
+        .map_err(|e| E::caused("planning-model-reannounce-clock-format", e))?;
+    let mut next = work.clone();
+    {
+        let planning = next
+            .planning
+            .as_deref_mut()
+            .ok_or(E::Refused("planning-not-enabled"))?;
+        planning.provider_digest = digest.clone();
+        planning.model_route = route;
+        // Same lease-revoking fencing as pause/resume: an announcement change
+        // must not race a claim prepared against the old announcement.
+        if let Some(scopes) = planning.scopes.as_deref_mut() {
+            for scope in scopes.iter_mut() {
+                scope.generation = scope
+                    .generation
+                    .checked_add(1)
+                    .ok_or(E::Refused("planning-generation-representation"))?;
+                scope.holder.clear();
+                scope.lease_until.clear();
+            }
+        }
+        planning
+            .inbox
+            .get_or_insert_with(Vec::new)
+            .try_reserve(1)
+            .map_err(|e| E::caused("planning-model-reannounce-buffer", e))?;
+        let previous_model = previous
+            .model_route
+            .as_ref()
+            .map_or_else(String::new, |r| r.model.clone());
+        let announced_model = planning
+            .model_route
+            .as_ref()
+            .map_or_else(String::new, |r| r.model.clone());
+        planning
+            .inbox
+            .as_mut()
+            .expect("inbox reserved above")
+            .push(crate::PlanningEvent {
+                id: request.event_id.clone(),
+                scope: "root".into(),
+                kind: "provider_model_reannounce".into(),
+                message: format!(
+                    "Ré-annonce du fournisseur enregistré : digest {}, modèle annoncé « {} » (précédent « {} »). La politique sauvegardée est la source ; les claims re-observent la même configuration.",
+                    digest,
+                    announced_model,
+                    previous_model
+                ),
+                at: timestamp,
+                ..Default::default()
+            });
+    }
+    crate::validate_planning_state(&next)
+        .map_err(|e| E::caused("planning-model-reannounce-result-invalid", e))?;
     Ok(next)
 }
 
@@ -808,5 +978,69 @@ mod tests {
                 store.close().unwrap();
             }
         }
+    }
+
+    /// A local-only mission (no saved provider) refuses re-announcement without
+    /// changing the input; a request naming a different provider also refuses.
+    /// This is the pure-fixture twin of the engine-level integration controls.
+    #[test]
+    fn model_reannounce_refuses_local_mission_and_provider_mismatch() {
+        let f = Fixture::new();
+        let original = f.work.clone();
+        // The fixture planning is local-only: provider is empty.
+        assert!(f.work.planning.as_ref().unwrap().provider.is_empty());
+        let error = model_reannounce(
+            &f.root,
+            &f.work,
+            &PlanningRequest {
+                schema_version: 1,
+                event_id: "reannounce-1".into(),
+                ..Default::default()
+            },
+            "2026-10-20T12:00:00Z",
+            &f.settings,
+        )
+        .unwrap_err();
+        assert_eq!(error.code(), "planning-model-reannounce-provider-absent");
+        assert_eq!(f.work, original);
+        // A request naming a provider that the saved planning does not announce
+        // refuses before any observation. Use a nonempty saved provider first.
+        let mut announced = f.work.clone();
+        announced.planning.as_mut().unwrap().provider = "codex".into();
+        announced.planning.as_mut().unwrap().provider_digest =
+            "0".repeat(64);
+        let error = model_reannounce(
+            &f.root,
+            &announced,
+            &PlanningRequest {
+                schema_version: 1,
+                event_id: "reannounce-2".into(),
+                provider: "other".into(),
+                ..Default::default()
+            },
+            "2026-10-20T12:00:00Z",
+            &f.settings,
+        )
+        .unwrap_err();
+        assert_eq!(error.code(), "planning-model-reannounce-provider-mismatch");
+    }
+
+    /// Schema 1 and the field whitelist stay enforced for the re-announcement.
+    #[test]
+    fn model_reannounce_enforces_request_schema() {
+        let f = Fixture::new();
+        let error = model_reannounce(
+            &f.root,
+            &f.work,
+            &PlanningRequest {
+                schema_version: 2,
+                event_id: "reannounce-bad".into(),
+                ..Default::default()
+            },
+            "2026-10-20T12:00:00Z",
+            &f.settings,
+        )
+        .unwrap_err();
+        assert_eq!(error.code(), "planning-schema-required");
     }
 }

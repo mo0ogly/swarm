@@ -3,7 +3,9 @@ import argparse
 import contextlib
 import fcntl
 import hashlib
+from http.client import HTTPException
 import json
+import math
 import os
 from pathlib import Path
 import signal
@@ -16,6 +18,7 @@ import urllib.request
 from swarm_version import prepare as prepare_versioned_build, prepare_recorded, require_prepared_not_older, session_request
 
 SOURCE = Path(__file__).resolve().parent.parent
+LOCAL_STARTUP_TIMEOUT = 30
 
 
 def identity(pid):
@@ -134,7 +137,7 @@ def main():
     parser.add_argument("--address", default=os.environ.get("SWARM_WEB_ADDRESS", settings.get("address", "127.0.0.1:18792")))
     parser.add_argument("--binary", default=os.environ.get("SWARM_BINARY", settings.get("binary", "")))
     parser.add_argument("--prepared-build", help="SHA256 exact du dernier candidat source qualifié à installer sans reconstruire les sources courantes")
-    parser.add_argument("--startup-timeout", type=float, default=30)
+    parser.add_argument("--startup-timeout", type=float, default=LOCAL_STARTUP_TIMEOUT)
     parser.add_argument("--stop-timeout", type=float, default=15)
     parser.add_argument("--no-open", action="store_true")
     parser.add_argument("--mask-cifs", action="store_true", default=settings.get("mask_cifs",False), help="Masquer /cifs dans un espace de montages privé (bwrap requis)")
@@ -550,8 +553,45 @@ def set_access_mode(binary, root, mode, key):
     return True
 
 
+def restart_authority(startup_timeout):
+    """Restart a running local authority and verify its new executable.
+
+    Read the endpoint from the installed unit and pin the installed file's
+    digest before restart. Refuse a stopped service or invalid endpoint.
+    If the restart succeeds but HTTP or identity verification fails, report
+    that the restart was requested and leave the resulting state for inspection.
+    This operation only targets the authority unit and requires sudo.
+    """
+    from verification.verify_authority_restart import main_pid, verify_restart
+
+    listen, _ = unit_addresses()
+    host, _, port_text = listen.rpartition(":")
+    if host != "127.0.0.1" or not port_text.isascii() or not port_text.isdecimal():
+        raise RuntimeError("Adresse IPv4 locale du démon invalide.")
+    port = int(port_text)
+    if not 1 <= port <= 65535:
+        raise RuntimeError("Port du démon d’autorité invalide.")
+
+    subprocess.run(["sudo", "-v"], check=True)
+    previous_pid = main_pid()
+    if previous_pid <= 0:
+        raise RuntimeError("Démon d’autorité arrêté ; utilisez ./swarm.sh authority enable.")
+    with AUTHORITY_INSTALLED.open("rb") as executable:
+        expected_sha = hashlib.file_digest(executable, "sha256").hexdigest()
+
+    print("→ Redémarrage du démon d’autorité (sudo)", flush=True)
+    subprocess.run(["sudo", "-n", "--", "systemctl", "restart", "swarm-authority.service"], check=True)
+    try:
+        pid = verify_restart(previous_pid, expected_sha, port, startup_timeout)
+    except (OSError, ValueError, RuntimeError, HTTPException, subprocess.CalledProcessError) as error:
+        raise RuntimeError(
+            f"Redémarrage demandé ; disponibilité ou identité du démon non confirmée : {error}"
+        ) from error
+    print(f"Démon d’autorité prêt · PID {pid} · SHA-256 {expected_sha}")
+
+
 def authority(argv):
-    """`./swarm.sh authority install|enable|disable|status`: the one entry
+    """`./swarm.sh authority install|enable|disable|restart|status`: the one entry
     point for the cockpit authority daemon (phase B).
 
     - install [--admin LOGIN --display NOM] : build the release daemon, then run
@@ -568,6 +608,8 @@ def authority(argv):
       (an outdated daemon would be activated).
     - disable : `sudo systemctl disable --now`, back to `owner-key` mode, the
       engine on the daemon's former public address.
+    - restart : restart the running daemon only, then verify its HTTP response
+      and executable digest. It neither restarts the engine nor opens a browser.
     - status : unit, service, engine mode and whether the installed daemon
       equals the *last* release build (read only: it does not rebuild, so a
       stale build can hide newer sources; `enable` rebuilds before comparing).
@@ -583,12 +625,22 @@ def authority(argv):
     fixing: completed steps are no-ops). Uses only public commands.
     """
     parser = argparse.ArgumentParser(prog="swarm.sh authority", description="Démon d’autorité du cockpit (comptes, connexion)")
-    parser.add_argument("step", choices=["install", "enable", "disable", "status", "reset-password", "accept-restore"])
+    parser.add_argument("step", choices=["install", "enable", "disable", "restart", "status", "reset-password", "accept-restore"])
     parser.add_argument("login", nargs="?", help="compte (reset-password)")
     parser.add_argument("--admin")
     parser.add_argument("--display")
     parser.add_argument("--no-open", action="store_true")
+    parser.add_argument("--startup-timeout", type=float,
+                        help=f"attente HTTP du démon après restart en secondes (défaut : {LOCAL_STARTUP_TIMEOUT})")
     args = parser.parse_args(argv)
+    if args.startup_timeout is not None and args.step != "restart":
+        parser.error("--startup-timeout est réservé à authority restart")
+    if args.step == "restart":
+        timeout = LOCAL_STARTUP_TIMEOUT if args.startup_timeout is None else args.startup_timeout
+        if not math.isfinite(timeout) or timeout <= 0:
+            parser.error("--startup-timeout doit être positif et fini")
+        restart_authority(timeout)
+        return 0
     me = [sys.executable, str(Path(__file__).resolve())]
     built = SOURCE / "rust" / "target" / "release" / "swarm-authority"
     sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest() if p.exists() else None

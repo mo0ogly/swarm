@@ -31,9 +31,9 @@ use std::{
     io::{self, Write},
 };
 use swarm_enrollment_bootstrap as bootstrap;
-const USAGE:&str="swarm-rust init --root ROOT | work list --json --root ROOT | work show ID | resume ID | planning show|enable|claim|lease-renew|decide|judge|renew|pause|resume|reject-instructions ID | mission show|order|queue|priority|start|resume|pause|unpause|stop ID --input FILE | mission watch|status|changes|spending ID | mission status-native ID --json | costs show ID | budget show|preview|apply ID [--input FILE] | task add|update|submit|validation-preview|validation-candidate ID --input FILE | task-model show|preview|apply ID | providers config show|init|inspect|backups|preview|apply --root ROOT [--input FILE] | providers policies export|preview|apply --root ROOT [--input FILE] | pricing list|save|estimate --input FILE | engine-settings show|preview|apply|model-check --root ROOT [--input FILE] | admin-budget show|preview|apply --root ROOT [--input FILE] | identity initial-create|initial-reconcile REQUEST_SHA256 OPERATOR_DIRECTORY PRIVATE_ANCHOR --input PRIVATE_REQUEST | identity checkpoint-check REQUEST_SHA256 --input PRIVATE_ANCHOR | identity operator-check SHA256 --input PRIVATE_OPERATOR_DIRECTORY | identity service-export|service-export-reconcile SHA256 PRIVATE_OUTPUT --input PRIVATE_OPERATOR_DIRECTORY | identity provisioning-check SHA256 --input PRIVATE_REQUEST | identity bootstrap-check|control-check SHA256 --input FILE | identity personal-init|personal-enroll|personal-recover SHA256 SEED_PATH --input BOOTSTRAP | identity service-install|service-resume|service-reconcile SHA256 --input PRIVATE_ARTIFACT | identity service-call SHA256 SEED_PATH --input BOOTSTRAP | trust enrollment-call OPERATION ABSOLUTE_DECLARATION --input REQUESTFILE | trust enrollment-serve OPERATION ABSOLUTE_DECLARATION [LOOPBACK_ADDRESS] --input REQUESTFILE | paea transfer-call SERVICE PROJECT WORK CHILD PIN STAGING DECLARATION --input REQUESTFILE | paea promote-call OPERATION SERVICE PROJECT WORK CHILD PIN DECLARATION --input REQUESTFILE | paea settlement-call OPERATION PROJECT LEDGER DECLARATION --input REQUESTFILE | paea approval-web transfer|commit|reconcile APPROVAL_OPERATION SERVICE PROJECT WORK CHILD PIN STAGING COMMAND DECLARATION [ADDRESS] --input REQUESTFILE";
-const HELP_FR:&str="swarm-rust — développement : migration partielle\nCommandes disponibles :\n  swarm-rust lifecycle list --root ROOT --json\n  swarm-rust planning history WORK --root ROOT --json\n  swarm-rust visit show|mark WORK --root ROOT [--input INTENT.json] --json\n  swarm-rust runtime-health --root ROOT --json\n  swarm-rust logs query WORK AGENT --root ROOT [--input QUERY.json] --json\n  swarm-rust run-limits logs show|history|preview|apply --root ROOT [--input FILE] --json\n  swarm-rust activity show WORK --root ROOT [--input QUERY.json] --json\n  swarm-rust run-limits activity show|history|preview|apply --root ROOT [--input FILE] --json\n  swarm-rust exchange list WORK --root ROOT --json\n  swarm-rust run-limits performance show|history|preview|apply --root ROOT [--input FILE] --json\n  swarm-rust run-limits web-requests show|history|preview|apply [--input FICHIER] [--json]\n  swarm-rust paea reconcile-effects LEDGER --root ROOT --json\n    Rapprochement lecture seule des journaux d’effets réels (PA-09) ; aucun effet, aucune autorité.\n  swarm-rust paea transfer-call SERVICE PROJECT WORK CHILD PIN STAGING DECLARATION --input DEMANDE.json\n    Transfert Git gardé deux phases : préparation publique, provisionnement hors bande, frame privée stdin ; opération Reconcile native, aucun effet ref.\n  swarm-rust paea promote-call commit|reconcile SERVICE PROJECT WORK CHILD PIN DECLARATION --input DEMANDE.json\n    Promotion Git gardée deux phases : intention durable + transaction de ref avec OLD exact (commit) ou lecture pure du journal (reconcile) ; frame privée stdin.\n  swarm-rust paea settlement-call commit|reconcile PROJECT LEDGER DECLARATION --input DEMANDE.json\n    Règlement fictif gardé deux phases : effet durables du grand livre séparé (commit) ou lecture pure du journal (reconcile) ; frame privée stdin.\n  swarm-rust paea approval-web transfer|commit|reconcile APPROVAL_OPERATION SERVICE PROJECT WORK CHILD PIN STAGING COMMANDE DECLARATION [ADRESSE] --input DEMANDE.json\n    Démarrage CLI normal : prépare l'appel Git, fige la commande d'approbation, publie les DEUX permissions exactes, frame privée pin-only, puis lie le serveur natif existant au Root PROJET propre ; aucun compte, effet Git ou refus déguisé en prêt.\n  swarm-rust run-limits show|history|preview|apply SCOPE MISSION KEY --root ROOT [--input FILE] --json\n  swarm-rust run-limits effective MISSION ROLE TASK --root ROOT --json\n  swarm-rust run-limits rollback-preview|rollback SCOPE MISSION KEY REV --root ROOT --input FILE --json\n  swarm-rust trust show|security-show|config-preview|config-apply|mandate-create|request|approve|commit|reconcile|export|anchor|verify|blp-show|blp-policy-preview|blp-policy-apply|blp-check|blp-object-attribute|blp-preparation-check|blp-preparation-attribute|blp-preparation-input-attribute|blp-preparation-admit|blp-preparation-admission-show --root RACINE [--input FICHIER|-]\n    blp-* : contrôles partiels Bell-LaPadula : administration, attribution, diagnostic et quarantaine de préparation (runtime_enforced:false pour la protection globale). blp-show/blp-policy-preview/blp-object-attribute exigent I3/admin courant ; blp-check exige une identité authentifiée habilitée. blp-object-attribute classe un digest canonique/chemin exact à révisions courantes ; aucun déclassement ni preuve de filiation physique. blp-preparation-attribute classe une tranche capturée vérifiée, sous I3/admin habilité ; aucun droit d’envoi. blp-preparation-input-attribute classe avant admission ; blp-preparation-admit fige les sources sous le principal authentifié, sans tour exécutable ; admission-show relit ses métadonnées, sans droit fournisseur.\n  swarm-rust version [--json] [--root ROOT]\n  swarm-rust --version [--json]\n  swarm-rust init --root ROOT [--json]\n  swarm-rust web [ADDRESS] --root ROOT [--json]\n  swarm-rust web-ticket ADRESSE [CHEMIN] --root ROOT --json\n    Lien de connexion à usage unique pour le cockpit lancé ; secret sur stdout, à ne jamais journaliser.\n  swarm-rust web-rotate ADRESSE --root ROOT --json\n    Remplace la clé locale du cockpit (serveur arrêté) ; anciens cookies et tickets refusés au prochain démarrage.\n  swarm-rust prepare send|stop|use-proposal|create|save|method|adopt-brief|validate-plan|answer-questions|create-missions|revise-missions|configure-team|release-plan|budget|source-add|source-remove [ID] --root ROOT --input FILE [--json]\n  swarm-rust prepare list|methods|capabilities --root ROOT [--json]\n  swarm-rust prepare show|budget|release-review|dialogue ID --root ROOT [--json]\n  swarm-rust prepare files ID [SCOPE [QUERY]] --root ROOT [--json]\n  swarm-rust prepare templates | template ID | template-check --input JSON\n  swarm-rust project-profile show|check|list --root ROOT [--json]\n  swarm-rust project-profile preview|apply|select [PROFILE] --root ROOT --input JSON [--json]\n  swarm-rust memory list --root ROOT [--json]\n  swarm-rust memory summary-source --root ROOT --input FICHIER [--json]\n  swarm-rust memory admit-preview|admit|replace-preview|replace|withdraw-preview|withdraw|select-preview|select WORK --root ROOT --input FILE [--json]\n  swarm-rust prepare source ID PATH START END --root ROOT [--json]\n  swarm-rust prepare history ID besoin|brief|plan [BEFORE] --root ROOT [--json]\n  swarm-rust work list --root ROOT [--json]\n  swarm-rust work show ID --root ROOT [--json]\n  swarm-rust resume ID --root ROOT [--json]\n  swarm-rust planning show ID --root ROOT\n  swarm-rust costs show ID --root ROOT [--json]\n  swarm-rust budget show|preview|apply ID --root ROOT [--input FILE] [--json]\n  swarm-rust pricing list|save|estimate --root ROOT [--input FILE] [--json]\n  swarm-rust providers config show --root ROOT [--json]\n  swarm-rust providers config init --root ROOT --input FILE [--json]\n  swarm-rust providers config inspect [SNAPSHOT] --root ROOT [--json]\n  swarm-rust run-limits provider-wait show|history|preview|apply --root ROOT [--input FILE] --json\n  swarm-rust providers connections show|preview|apply --root ROOT [--input FILE] --json\n  swarm-rust providers policies export|preview|apply --root ROOT [--input FILE] --json\n  swarm-rust providers config backups --root ROOT [--json]\n  swarm-rust providers config preview|apply --root ROOT --input FILE [--json]\n  swarm-rust task review-reconcile|review-retire-stale REVIEW_ID --root ROOT [--json]\n  swarm-rust task review|review-preview|review-inputs|review-check|baseline-preview|publication-preview|publish|validation-preview|validation-candidate|validate|validation-reconcile|validation-retire ID --root ROOT --input FILE [--json]\n  swarm-rust agent run ID --root ROOT [--json]\n  swarm-rust agent show|stop|reconcile ID --root ROOT [--json]\n  swarm-rust agent history ID --root ROOT [--json]\n  swarm-rust agent logs ID [AFTER] --root ROOT [--json] [--output FILE]\n  swarm-rust agent preview|prepare WORK --root ROOT --input FILE [--json]\n  swarm-rust agent guard ID --root ROOT --input FILE [--json]\n  swarm-rust agent limits WORK ROLE TASK --root ROOT --input FILE [--json]\n  swarm-rust planning enable|claim|lease-renew|decide|judge|renew|pause|resume|reject-instructions|call-preview|run ID --root ROOT --input FILE\n  swarm-rust planning step WORK --root ROOT [--json]\n  swarm-rust planning reconcile CLAIM --root ROOT [--json]\n  swarm-rust work create|update [ID] --root ROOT --input FILE [--json]\n  swarm-rust task add|update|submit|graph-preview|graph-apply ID --root ROOT --input FILE [--json]\n  swarm-rust quotas show|preview|apply ID --root ROOT [--input FILE] [--json]\n  swarm-rust mission show|order|queue|priority|start|resume|pause|unpause|stop ID --root ROOT [--input FILE] [--json]\n  swarm-rust mission watch ID --root ROOT [--json]\n  swarm-rust mission changes|spending|seen ID --root ROOT [--json]\n  swarm-rust mission status ID --root ROOT [--json]\n  swarm-rust mission status-native ID --root ROOT --json\n  swarm-rust task-model show|preview|apply ID --root ROOT [--input FILE] --json\n  swarm-rust ooda|checkpoint ID --root ROOT --input FILE [--json]\n  swarm-rust gate ID --root ROOT --input FILE [--task TASK] [--json]\n  swarm-rust project-profile show|check --root ROOT [--json]\n  swarm-rust project-context ROLE --root ROOT [--json]\n  swarm-rust agent-workflow ROLE --root ROOT [--json]\n  swarm-rust planning-output check --root ROOT --input FILE [--json]\n  swarm-rust planning-report --root ROOT --input FILE [--json]\n  swarm-rust evaluate --root ROOT --input FILE [--phase entry|validation|delivery|audit] [--json]\n  swarm-rust admin-budget show|preview|apply --root ROOT [--input FILE] [--json]\n  swarm-rust engine-settings show|describe|quality-profile --root ROOT [--json]\n  swarm-rust engine-settings preview|apply|model-check --root ROOT --input FILE [--json]\n  swarm-rust identity linux-prerequisites --json [--lang fr|en]\n    Read-only current CLI namespace metadata; no launch or protection verified.\n  swarm-rust identity service-call SHA256 PRIVATE_SEED --input BOOTSTRAP [--json]\n    Appel opérateur local : paquet binaire sur stdin, aucun listener ou session.\n  swarm-rust identity service-install|service-resume|service-reconcile SHA256 --input ARTEFACT_PRIVE_ABSOLU [--json]\n    Installation initiale, sans compte humain ni démarrage de service.\n  swarm-rust identity personal-init|personal-enroll|personal-recover EMPREINTE_SHA256 CLE_PRIVEE --input BOOTSTRAP [--json]\n    personal-enroll : frame binaire sur stdin ; aucun secret dans argv.\n  swarm-rust identity initial-create|initial-reconcile PIN_DEMANDE DOSSIER_OPERATEUR ANCRE_PRIVEE --input DEMANDE_PRIVEE [--json]\n    Matière dormante uniquement ; intention avant génération, aucun compte/Root/service/humain admis.\n  swarm-rust identity checkpoint-check PIN_DEMANDE --input ANCRE_PRIVEE_ABSOLUE [--json]\n    Lecture uniquement ; confiance du localisateur à établir par l’appelant, aucun paquet lu/créé.\n  swarm-rust identity operator-check PIN --input DOSSIER_OPERATEUR_PRIVE [--json]\n  swarm-rust identity service-export|service-export-reconcile PIN SORTIE_PRIVEE --input DOSSIER_OPERATEUR_PRIVE [--json]\n    Artefact de service uniquement ; aucune installation, nouvelle clé/preuve ou identité humaine vérifiée.\n  swarm-rust identity provisioning-check EMPREINTE_SHA256 --input DEMANDE_PRIVEE_ABSOLUE [--json]\n    Précontrôle uniquement ; aucun secret créé, compte vérifié ou service démarré.\n  swarm-rust identity bootstrap-check EMPREINTE_SHA256 --input FILE [--json]\n  swarm-rust identity control-check EMPREINTE_SHA256 --input FILE [--json] (précontrôle, sans démarrage)\nLangue : --lang fr|en. init initialise sans service ; web lance l’API native de développement.\nMigration partielle : seules les commandes Rust listées sont actuellement disponibles.\n";
-const HELP_EN:&str="swarm-rust — development: partial migration\nAvailable commands:\n  swarm-rust lifecycle list --root ROOT --json\n  swarm-rust planning history WORK --root ROOT --json\n  swarm-rust visit show|mark WORK --root ROOT [--input INTENT.json] --json\n  swarm-rust runtime-health --root ROOT --json\n  swarm-rust logs query WORK AGENT --root ROOT [--input QUERY.json] --json\n  swarm-rust run-limits logs show|history|preview|apply --root ROOT [--input FILE] --json\n  swarm-rust activity show WORK --root ROOT [--input QUERY.json] --json\n  swarm-rust run-limits activity show|history|preview|apply --root ROOT [--input FILE] --json\n  swarm-rust exchange list WORK --root ROOT --json\n  swarm-rust run-limits performance show|history|preview|apply --root ROOT [--input FILE] --json\n  swarm-rust run-limits web-requests show|history|preview|apply [--input FILE] [--json]\n  swarm-rust paea reconcile-effects LEDGER --root ROOT --json\n    Read-only reconciliation of the real effect journals (PA-09); no effect, no authority.\n  swarm-rust paea transfer-call SERVICE PROJECT WORK CHILD PIN STAGING DECLARATION --input REQUEST.json\n    Guarded two-phase Git transfer: public preparation, out-of-band provisioning, private stdin frame; native Reconcile operation, no ref effect.\n  swarm-rust paea promote-call commit|reconcile SERVICE PROJECT WORK CHILD PIN DECLARATION --input REQUEST.json\n    Guarded two-phase Git promotion: durable intent + OLD-fenced reference transaction (commit) or pure journal read (reconcile); private stdin frame.\n  swarm-rust paea settlement-call commit|reconcile PROJECT LEDGER DECLARATION --input REQUEST.json\n    Guarded two-phase fictitious settlement: durable separate-ledger effect (commit) or pure journal read (reconcile); private stdin frame.\n  swarm-rust paea approval-web transfer|commit|reconcile APPROVAL_OPERATION SERVICE PROJECT WORK CHILD PIN STAGING COMMAND DECLARATION [ADDRESS] --input REQUEST.json\n    Normal CLI bootstrap: prepares the Git call, freezes the approval command, publishes BOTH exact permissions, pin-only private frame, then binds the existing native server to the clean PROJECT root; no account, Git effect or refusal disguised as ready.\n  swarm-rust run-limits show|history|preview|apply SCOPE MISSION KEY --root ROOT [--input FILE] --json\n  swarm-rust run-limits effective MISSION ROLE TASK --root ROOT --json\n  swarm-rust run-limits rollback-preview|rollback SCOPE MISSION KEY REV --root ROOT --input FILE --json\n  swarm-rust run-limits provider-wait show|history|preview|apply --root ROOT [--input FILE] --json\n  swarm-rust trust show|security-show|config-preview|config-apply|mandate-create|request|approve|commit|reconcile|export|anchor|verify|blp-show|blp-policy-preview|blp-policy-apply|blp-check|blp-object-attribute|blp-preparation-check|blp-preparation-attribute|blp-preparation-input-attribute|blp-preparation-admit|blp-preparation-admission-show --root ROOT [--input FILE|-]\n    blp-*: partial Bell-LaPadula controls: administration, attribution, diagnostics and preparation quarantine (runtime_enforced:false for overall protection). blp-show/blp-policy-preview/blp-object-attribute require a current I3/admin; blp-check requires an authenticated cleared identity. blp-object-attribute classifies an exact canonical digest/path at current revisions; no declassification or physical lineage proof. blp-preparation-attribute classifies a verified captured slice under cleared I3/admin authority; no send permission. blp-preparation-input-attribute classifies before admission; blp-preparation-admit freezes source exposure for the authenticated principal, without an executable turn; admission-show reads its metadata, without provider authority.\n  swarm-rust version [--json] [--root ROOT]\n  swarm-rust --version [--json]\n  swarm-rust init --root ROOT [--json]\n  swarm-rust web [ADDRESS] --root ROOT [--json]\n  swarm-rust web-ticket ADDRESS [PATH] --root ROOT --json\n    Single-use sign-in link for the running cockpit; secret on stdout, never log it.\n  swarm-rust web-rotate ADDRESS --root ROOT --json\n    Replace the cockpit local key (server stopped); old cookies and tickets refused at next start.\n  swarm-rust prepare send|stop|use-proposal|create|save|method|adopt-brief|validate-plan|answer-questions|create-missions|revise-missions|configure-team|release-plan|budget|source-add|source-remove [ID] --root ROOT --input FILE [--json]\n  swarm-rust prepare list|methods|capabilities --root ROOT [--json]\n  swarm-rust prepare show|budget|release-review|dialogue ID --root ROOT [--json]\n  swarm-rust prepare files ID [SCOPE [QUERY]] --root ROOT [--json]\n  swarm-rust prepare templates | template ID | template-check --input JSON\n  swarm-rust project-profile show|check|list --root ROOT [--json]\n  swarm-rust project-profile preview|apply|select [PROFILE] --root ROOT --input JSON [--json]\n  swarm-rust memory list --root ROOT [--json]\n  swarm-rust memory summary-source --root ROOT --input FILE [--json]\n  swarm-rust memory admit-preview|admit|replace-preview|replace|withdraw-preview|withdraw|select-preview|select WORK --root ROOT --input FILE [--json]\n  swarm-rust prepare source ID PATH START END --root ROOT [--json]\n  swarm-rust prepare history ID besoin|brief|plan [BEFORE] --root ROOT [--json]\n  swarm-rust work list --root ROOT [--json]\n  swarm-rust work show ID --root ROOT [--json]\n  swarm-rust resume ID --root ROOT [--json]\n  swarm-rust planning show ID --root ROOT\n  swarm-rust costs show ID --root ROOT [--json]\n  swarm-rust budget show|preview|apply ID --root ROOT [--input FILE] [--json]\n  swarm-rust pricing list|save|estimate --root ROOT [--input FILE] [--json]\n  swarm-rust providers config show --root ROOT [--json]\n  swarm-rust providers config init --root ROOT --input FILE [--json]\n  swarm-rust providers config inspect [SNAPSHOT] --root ROOT [--json]\n  swarm-rust providers policies export|preview|apply --root ROOT [--input FILE] --json\n  swarm-rust providers config backups --root ROOT [--json]\n  swarm-rust providers config preview|apply --root ROOT --input FILE [--json]\n  swarm-rust task review-reconcile|review-retire-stale REVIEW_ID --root ROOT [--json]\n  swarm-rust task review|review-preview|review-inputs|review-check|baseline-preview|publication-preview|publish|validation-preview|validation-candidate|validate|validation-reconcile|validation-retire ID --root ROOT --input FILE [--json]\n  swarm-rust agent run ID --root ROOT [--json]\n  swarm-rust agent show|stop|reconcile ID --root ROOT [--json]\n  swarm-rust agent history ID --root ROOT [--json]\n  swarm-rust agent logs ID [AFTER] --root ROOT [--json] [--output FILE]\n  swarm-rust agent preview|prepare WORK --root ROOT --input FILE [--json]\n  swarm-rust agent guard ID --root ROOT --input FILE [--json]\n  swarm-rust agent limits WORK ROLE TASK --root ROOT --input FILE [--json]\n  swarm-rust planning enable|claim|lease-renew|decide|judge|renew|pause|resume|reject-instructions|call-preview|run ID --root ROOT --input FILE\n  swarm-rust planning step WORK --root ROOT [--json]\n  swarm-rust planning reconcile CLAIM --root ROOT [--json]\n  swarm-rust work create|update [ID] --root ROOT --input FILE [--json]\n  swarm-rust task add|update|submit|graph-preview|graph-apply ID --root ROOT --input FILE [--json]\n  swarm-rust quotas show|preview|apply ID --root ROOT [--input FILE] [--json]\n  swarm-rust mission show|order|queue|priority|start|resume|pause|unpause|stop ID --root ROOT [--input FILE] [--json]\n  swarm-rust mission watch ID --root ROOT [--json]\n  swarm-rust mission changes|spending|seen ID --root ROOT [--json]\n  swarm-rust mission status ID --root ROOT [--json]\n  swarm-rust mission status-native ID --root ROOT --json\n  swarm-rust task-model show|preview|apply ID --root ROOT [--input FILE] --json\n  swarm-rust ooda|checkpoint ID --root ROOT --input FILE [--json]\n  swarm-rust gate ID --root ROOT --input FILE [--task TASK] [--json]\n  swarm-rust project-profile show|check --root ROOT [--json]\n  swarm-rust project-context ROLE --root ROOT [--json]\n  swarm-rust agent-workflow ROLE --root ROOT [--json]\n  swarm-rust planning-output check --root ROOT --input FILE [--json]\n  swarm-rust planning-report --root ROOT --input FILE [--json]\n  swarm-rust evaluate --root ROOT --input FILE [--phase entry|validation|delivery|audit] [--json]\n  swarm-rust admin-budget show|preview|apply --root ROOT [--input FILE] [--json]\n  swarm-rust engine-settings show|describe|quality-profile --root ROOT [--json]\n  swarm-rust engine-settings preview|apply|model-check --root ROOT --input FILE [--json]\n  swarm-rust identity service-call SHA256 PRIVATE_SEED --input BOOTSTRAP [--json]\n    Local operator call: binary stdin packet, no listener or session.\n  swarm-rust identity service-install|service-resume|service-reconcile SHA256 --input ABSOLUTE_PRIVATE_ARTIFACT [--json]\n    Initial installation only; no human account or service started.\n  swarm-rust identity personal-init|personal-enroll|personal-recover SHA256_DIGEST PRIVATE_KEY --input BOOTSTRAP [--json]\n    personal-enroll: binary frame on stdin; no secrets in argv.\n  swarm-rust identity initial-create|initial-reconcile REQUEST_PIN OPERATOR_DIRECTORY PRIVATE_ANCHOR --input PRIVATE_REQUEST [--json]\n    Dormant material only; intent before generation, no account/Root/service/human admitted.\n  swarm-rust identity checkpoint-check REQUEST_PIN --input ABSOLUTE_PRIVATE_ANCHOR [--json]\n    Read only; caller must establish locator trust, no package read/creation.\n  swarm-rust identity operator-check PIN --input PRIVATE_OPERATOR_DIRECTORY [--json]\n  swarm-rust identity service-export|service-export-reconcile PIN PRIVATE_OUTPUT --input PRIVATE_OPERATOR_DIRECTORY [--json]\n    Service artifact only; no installation, new keys/proof or verified human identity.\n  swarm-rust identity provisioning-check SHA256_DIGEST --input ABSOLUTE_PRIVATE_REQUEST [--json]\n    Preflight only; no material generated, account verified or service started.\n  swarm-rust identity bootstrap-check SHA256_DIGEST --input FILE [--json]\n  swarm-rust identity control-check SHA256_DIGEST --input FILE [--json] (preflight, no service start)\nLanguage: --lang fr|en. init starts no service; web starts the native development API.\nPartial migration: only the listed Rust commands are currently available.\n";
+const USAGE:&str="swarm-rust init --root ROOT | work list --json --root ROOT | work show ID | resume ID | planning show|enable|attach|claim|lease-renew|decide|judge|renew|pause|resume|reject-instructions ID | mission show|order|queue|priority|start|resume|pause|unpause|stop ID --input FILE | mission watch|status|changes|spending ID | mission status-native ID --json | costs show ID | budget show|preview|apply ID [--input FILE] | task add|update|submit|validation-preview|validation-candidate ID --input FILE | task-model show|preview|apply ID | providers config show|init|inspect|backups|preview|apply --root ROOT [--input FILE] | providers policies export|preview|apply --root ROOT [--input FILE] | pricing list|save|estimate --input FILE | engine-settings show|preview|apply|model-check --root ROOT [--input FILE] | admin-budget show|preview|apply --root ROOT [--input FILE] | identity initial-create|initial-reconcile REQUEST_SHA256 OPERATOR_DIRECTORY PRIVATE_ANCHOR --input PRIVATE_REQUEST | identity checkpoint-check REQUEST_SHA256 --input PRIVATE_ANCHOR | identity operator-check SHA256 --input PRIVATE_OPERATOR_DIRECTORY | identity service-export|service-export-reconcile SHA256 PRIVATE_OUTPUT --input PRIVATE_OPERATOR_DIRECTORY | identity provisioning-check SHA256 --input PRIVATE_REQUEST | identity bootstrap-check|control-check SHA256 --input FILE | identity personal-init|personal-enroll|personal-recover SHA256 SEED_PATH --input BOOTSTRAP | identity service-install|service-resume|service-reconcile SHA256 --input PRIVATE_ARTIFACT | identity service-call SHA256 SEED_PATH --input BOOTSTRAP | trust enrollment-call OPERATION ABSOLUTE_DECLARATION --input REQUESTFILE | trust enrollment-serve OPERATION ABSOLUTE_DECLARATION [LOOPBACK_ADDRESS] --input REQUESTFILE | paea transfer-call SERVICE PROJECT WORK CHILD PIN STAGING DECLARATION --input REQUESTFILE | paea promote-call OPERATION SERVICE PROJECT WORK CHILD PIN DECLARATION --input REQUESTFILE | paea settlement-call OPERATION PROJECT LEDGER DECLARATION --input REQUESTFILE | paea approval-web transfer|commit|reconcile APPROVAL_OPERATION SERVICE PROJECT WORK CHILD PIN STAGING COMMAND DECLARATION [ADDRESS] --input REQUESTFILE";
+const HELP_FR:&str="swarm-rust — développement : migration partielle\nCommandes disponibles :\n  swarm-rust lifecycle list --root ROOT --json\n  swarm-rust planning history WORK --root ROOT --json\n  swarm-rust planning graph WORK --root ROOT --json\n  swarm-rust visit show|mark WORK --root ROOT [--input INTENT.json] --json\n  swarm-rust runtime-health --root ROOT --json\n  swarm-rust logs query WORK AGENT --root ROOT [--input QUERY.json] --json\n  swarm-rust run-limits logs show|history|preview|apply --root ROOT [--input FILE] --json\n  swarm-rust activity show WORK --root ROOT [--input QUERY.json] --json\n  swarm-rust run-limits activity show|history|preview|apply --root ROOT [--input FILE] --json\n  swarm-rust exchange list WORK --root ROOT --json\n  swarm-rust run-limits performance show|history|preview|apply --root ROOT [--input FILE] --json\n  swarm-rust run-limits web-requests show|history|preview|apply [--input FICHIER] [--json]\n  swarm-rust paea reconcile-effects LEDGER --root ROOT --json\n    Rapprochement lecture seule des journaux d’effets réels (PA-09) ; aucun effet, aucune autorité.\n  swarm-rust paea transfer-call SERVICE PROJECT WORK CHILD PIN STAGING DECLARATION --input DEMANDE.json\n    Transfert Git gardé deux phases : préparation publique, provisionnement hors bande, frame privée stdin ; opération Reconcile native, aucun effet ref.\n  swarm-rust paea promote-call commit|reconcile SERVICE PROJECT WORK CHILD PIN DECLARATION --input DEMANDE.json\n    Promotion Git gardée deux phases : intention durable + transaction de ref avec OLD exact (commit) ou lecture pure du journal (reconcile) ; frame privée stdin.\n  swarm-rust paea settlement-call commit|reconcile PROJECT LEDGER DECLARATION --input DEMANDE.json\n    Règlement fictif gardé deux phases : effet durables du grand livre séparé (commit) ou lecture pure du journal (reconcile) ; frame privée stdin.\n  swarm-rust paea approval-web transfer|commit|reconcile APPROVAL_OPERATION SERVICE PROJECT WORK CHILD PIN STAGING COMMANDE DECLARATION [ADRESSE] --input DEMANDE.json\n    Démarrage CLI normal : prépare l'appel Git, fige la commande d'approbation, publie les DEUX permissions exactes, frame privée pin-only, puis lie le serveur natif existant au Root PROJET propre ; aucun compte, effet Git ou refus déguisé en prêt.\n  swarm-rust run-limits show|history|preview|apply SCOPE MISSION KEY --root ROOT [--input FILE] --json\n  swarm-rust run-limits effective MISSION ROLE TASK --root ROOT --json\n  swarm-rust run-limits rollback-preview|rollback SCOPE MISSION KEY REV --root ROOT --input FILE --json\n  swarm-rust trust show|security-show|config-preview|config-apply|mandate-create|request|approve|commit|reconcile|export|anchor|verify|blp-show|blp-policy-preview|blp-policy-apply|blp-check|blp-object-attribute|blp-preparation-check|blp-preparation-attribute|blp-preparation-input-attribute|blp-preparation-admit|blp-preparation-admission-show --root RACINE [--input FICHIER|-]\n    blp-* : contrôles partiels Bell-LaPadula : administration, attribution, diagnostic et quarantaine de préparation (runtime_enforced:false pour la protection globale). blp-show/blp-policy-preview/blp-object-attribute exigent I3/admin courant ; blp-check exige une identité authentifiée habilitée. blp-object-attribute classe un digest canonique/chemin exact à révisions courantes ; aucun déclassement ni preuve de filiation physique. blp-preparation-attribute classe une tranche capturée vérifiée, sous I3/admin habilité ; aucun droit d’envoi. blp-preparation-input-attribute classe avant admission ; blp-preparation-admit fige les sources sous le principal authentifié, sans tour exécutable ; admission-show relit ses métadonnées, sans droit fournisseur.\n  swarm-rust version [--json] [--root ROOT]\n  swarm-rust --version [--json]\n  swarm-rust init --root ROOT [--json]\n  swarm-rust web [ADDRESS] --root ROOT [--json]\n  swarm-rust web-ticket ADRESSE [CHEMIN] --root ROOT --json\n    Lien de connexion à usage unique pour le cockpit lancé ; secret sur stdout, à ne jamais journaliser.\n  swarm-rust web-rotate ADRESSE --root ROOT --json\n    Remplace la clé locale du cockpit (serveur arrêté) ; anciens cookies et tickets refusés au prochain démarrage.\n  swarm-rust prepare send|stop|use-proposal|create|save|method|adopt-brief|validate-plan|answer-questions|create-missions|revise-missions|configure-team|release-plan|budget|source-add|source-remove [ID] --root ROOT --input FILE [--json]\n  swarm-rust prepare list|methods|capabilities --root ROOT [--json]\n  swarm-rust prepare show|budget|release-review|dialogue|dialogue-diagnostics ID --root ROOT [--json]\n  swarm-rust prepare files ID [SCOPE [QUERY]] --root ROOT [--json]\n  swarm-rust prepare templates | template ID | template-check --input JSON\n  swarm-rust project-profile show|check|list --root ROOT [--json]\n  swarm-rust project-profile preview|apply|select [PROFILE] --root ROOT --input JSON [--json]\n  swarm-rust memory list --root ROOT [--json]\n  swarm-rust memory summary-source --root ROOT --input FICHIER [--json]\n  swarm-rust memory admit-preview|admit|replace-preview|replace|withdraw-preview|withdraw|select-preview|select WORK --root ROOT --input FILE [--json]\n  swarm-rust prepare source ID PATH START END --root ROOT [--json]\n  swarm-rust prepare history ID besoin|brief|plan [BEFORE] --root ROOT [--json]\n  swarm-rust work list --root ROOT [--json]\n  swarm-rust work show ID --root ROOT [--json]\n  swarm-rust resume ID --root ROOT [--json]\n  swarm-rust planning show ID --root ROOT\n  swarm-rust costs show ID --root ROOT [--json]\n  swarm-rust budget show|preview|apply ID --root ROOT [--input FILE] [--json]\n  swarm-rust pricing list|save|estimate --root ROOT [--input FILE] [--json]\n  swarm-rust providers config show --root ROOT [--json]\n  swarm-rust providers config init --root ROOT --input FILE [--json]\n  swarm-rust providers config inspect [SNAPSHOT] --root ROOT [--json]\n  swarm-rust run-limits provider-wait show|history|preview|apply --root ROOT [--input FILE] --json\n  swarm-rust providers connections show|preview|apply --root ROOT [--input FILE] --json\n  swarm-rust providers policies export|preview|apply --root ROOT [--input FILE] --json\n  swarm-rust providers config backups --root ROOT [--json]\n  swarm-rust providers config preview|apply --root ROOT --input FILE [--json]\n  swarm-rust task review-reconcile|review-retire-stale REVIEW_ID --root ROOT [--json]\n  swarm-rust task review|review-refresh|review-preview|review-inputs|review-check|baseline-preview|publication-preview|publish|validation-preview|validation-candidate|validate|validation-reconcile|validation-retire ID --root ROOT --input FILE [--json]\n  swarm-rust agent run ID --root ROOT [--json]\n  swarm-rust agent show|stop|reconcile ID --root ROOT [--json]\n  swarm-rust agent history ID --root ROOT [--json]\n  swarm-rust agent logs ID [AFTER] --root ROOT [--json] [--output FILE]\n  swarm-rust agent preview|prepare WORK --root ROOT --input FILE [--json]\n  swarm-rust agent guard ID --root ROOT --input FILE [--json]\n  swarm-rust agent limits WORK ROLE TASK --root ROOT --input FILE [--json]\n  swarm-rust planning enable|attach|claim|lease-renew|decide|judge|renew|pause|resume|reject-instructions|budget-extend|model-reannounce|call-preview|run ID --root ROOT --input FILE\n  swarm-rust planning step WORK --root ROOT [--json]\n  swarm-rust planning reconcile CLAIM --root ROOT [--json]\n  swarm-rust work create|update [ID] --root ROOT --input FILE [--json]\n  swarm-rust task add|update|submit|graph-preview|graph-apply ID --root ROOT --input FILE [--json]\n  swarm-rust quotas show|preview|apply ID --root ROOT [--input FILE] [--json]\n  swarm-rust mission show|order|queue|priority|start|resume|pause|unpause|stop ID --root ROOT [--input FILE] [--json]\n  swarm-rust mission watch ID --root ROOT [--json]\n  swarm-rust mission changes|spending|seen ID --root ROOT [--json]\n  swarm-rust mission status ID --root ROOT [--json]\n  swarm-rust mission status-native ID --root ROOT --json\n  swarm-rust task validation-diagnostics WORK --root ROOT [--json]\n  swarm-rust task retain-handoff WORK --root ROOT --input FILE --json\n  swarm-rust task-model show|preview|apply ID --root ROOT [--input FILE] --json\n  swarm-rust ooda|checkpoint ID --root ROOT --input FILE [--json]\n  swarm-rust gate ID --root ROOT --input FILE [--task TASK] [--json]\n  swarm-rust project-profile show|check --root ROOT [--json]\n  swarm-rust project-context ROLE --root ROOT [--json]\n  swarm-rust agent-workflow ROLE --root ROOT [--json]\n  swarm-rust planning-output check --root ROOT --input FILE [--json]\n  swarm-rust planning-report --root ROOT --input FILE [--json]\n  swarm-rust evaluate --root ROOT --input FILE [--phase entry|validation|delivery|audit] [--json]\n  swarm-rust admin-budget show|preview|apply --root ROOT [--input FILE] [--json]\n  swarm-rust engine-settings show|describe|quality-profile --root ROOT [--json]\n  swarm-rust engine-settings preview|apply|model-check --root ROOT --input FILE [--json]\n  swarm-rust identity linux-prerequisites --json [--lang fr|en]\n    Read-only current CLI namespace metadata; no launch or protection verified.\n  swarm-rust identity service-call SHA256 PRIVATE_SEED --input BOOTSTRAP [--json]\n    Appel opérateur local : paquet binaire sur stdin, aucun listener ou session.\n  swarm-rust identity service-install|service-resume|service-reconcile SHA256 --input ARTEFACT_PRIVE_ABSOLU [--json]\n    Installation initiale, sans compte humain ni démarrage de service.\n  swarm-rust identity personal-init|personal-enroll|personal-recover EMPREINTE_SHA256 CLE_PRIVEE --input BOOTSTRAP [--json]\n    personal-enroll : frame binaire sur stdin ; aucun secret dans argv.\n  swarm-rust identity initial-create|initial-reconcile PIN_DEMANDE DOSSIER_OPERATEUR ANCRE_PRIVEE --input DEMANDE_PRIVEE [--json]\n    Matière dormante uniquement ; intention avant génération, aucun compte/Root/service/humain admis.\n  swarm-rust identity checkpoint-check PIN_DEMANDE --input ANCRE_PRIVEE_ABSOLUE [--json]\n    Lecture uniquement ; confiance du localisateur à établir par l’appelant, aucun paquet lu/créé.\n  swarm-rust identity operator-check PIN --input DOSSIER_OPERATEUR_PRIVE [--json]\n  swarm-rust identity service-export|service-export-reconcile PIN SORTIE_PRIVEE --input DOSSIER_OPERATEUR_PRIVE [--json]\n    Artefact de service uniquement ; aucune installation, nouvelle clé/preuve ou identité humaine vérifiée.\n  swarm-rust identity provisioning-check EMPREINTE_SHA256 --input DEMANDE_PRIVEE_ABSOLUE [--json]\n    Précontrôle uniquement ; aucun secret créé, compte vérifié ou service démarré.\n  swarm-rust identity bootstrap-check EMPREINTE_SHA256 --input FILE [--json]\n  swarm-rust identity control-check EMPREINTE_SHA256 --input FILE [--json] (précontrôle, sans démarrage)\nLangue : --lang fr|en. init initialise sans service ; web lance l’API native de développement.\nMigration partielle : seules les commandes Rust listées sont actuellement disponibles.\n";
+const HELP_EN:&str="swarm-rust — development: partial migration\nAvailable commands:\n  swarm-rust lifecycle list --root ROOT --json\n  swarm-rust planning history WORK --root ROOT --json\n  swarm-rust planning graph WORK --root ROOT --json\n  swarm-rust visit show|mark WORK --root ROOT [--input INTENT.json] --json\n  swarm-rust runtime-health --root ROOT --json\n  swarm-rust logs query WORK AGENT --root ROOT [--input QUERY.json] --json\n  swarm-rust run-limits logs show|history|preview|apply --root ROOT [--input FILE] --json\n  swarm-rust activity show WORK --root ROOT [--input QUERY.json] --json\n  swarm-rust run-limits activity show|history|preview|apply --root ROOT [--input FILE] --json\n  swarm-rust exchange list WORK --root ROOT --json\n  swarm-rust run-limits performance show|history|preview|apply --root ROOT [--input FILE] --json\n  swarm-rust run-limits web-requests show|history|preview|apply [--input FILE] [--json]\n  swarm-rust paea reconcile-effects LEDGER --root ROOT --json\n    Read-only reconciliation of the real effect journals (PA-09); no effect, no authority.\n  swarm-rust paea transfer-call SERVICE PROJECT WORK CHILD PIN STAGING DECLARATION --input REQUEST.json\n    Guarded two-phase Git transfer: public preparation, out-of-band provisioning, private stdin frame; native Reconcile operation, no ref effect.\n  swarm-rust paea promote-call commit|reconcile SERVICE PROJECT WORK CHILD PIN DECLARATION --input REQUEST.json\n    Guarded two-phase Git promotion: durable intent + OLD-fenced reference transaction (commit) or pure journal read (reconcile); private stdin frame.\n  swarm-rust paea settlement-call commit|reconcile PROJECT LEDGER DECLARATION --input REQUEST.json\n    Guarded two-phase fictitious settlement: durable separate-ledger effect (commit) or pure journal read (reconcile); private stdin frame.\n  swarm-rust paea approval-web transfer|commit|reconcile APPROVAL_OPERATION SERVICE PROJECT WORK CHILD PIN STAGING COMMAND DECLARATION [ADDRESS] --input REQUEST.json\n    Normal CLI bootstrap: prepares the Git call, freezes the approval command, publishes BOTH exact permissions, pin-only private frame, then binds the existing native server to the clean PROJECT root; no account, Git effect or refusal disguised as ready.\n  swarm-rust run-limits show|history|preview|apply SCOPE MISSION KEY --root ROOT [--input FILE] --json\n  swarm-rust run-limits effective MISSION ROLE TASK --root ROOT --json\n  swarm-rust run-limits rollback-preview|rollback SCOPE MISSION KEY REV --root ROOT --input FILE --json\n  swarm-rust run-limits provider-wait show|history|preview|apply --root ROOT [--input FILE] --json\n  swarm-rust trust show|security-show|config-preview|config-apply|mandate-create|request|approve|commit|reconcile|export|anchor|verify|blp-show|blp-policy-preview|blp-policy-apply|blp-check|blp-object-attribute|blp-preparation-check|blp-preparation-attribute|blp-preparation-input-attribute|blp-preparation-admit|blp-preparation-admission-show --root ROOT [--input FILE|-]\n    blp-*: partial Bell-LaPadula controls: administration, attribution, diagnostics and preparation quarantine (runtime_enforced:false for overall protection). blp-show/blp-policy-preview/blp-object-attribute require a current I3/admin; blp-check requires an authenticated cleared identity. blp-object-attribute classifies an exact canonical digest/path at current revisions; no declassification or physical lineage proof. blp-preparation-attribute classifies a verified captured slice under cleared I3/admin authority; no send permission. blp-preparation-input-attribute classifies before admission; blp-preparation-admit freezes source exposure for the authenticated principal, without an executable turn; admission-show reads its metadata, without provider authority.\n  swarm-rust version [--json] [--root ROOT]\n  swarm-rust --version [--json]\n  swarm-rust init --root ROOT [--json]\n  swarm-rust web [ADDRESS] --root ROOT [--json]\n  swarm-rust web-ticket ADDRESS [PATH] --root ROOT --json\n    Single-use sign-in link for the running cockpit; secret on stdout, never log it.\n  swarm-rust web-rotate ADDRESS --root ROOT --json\n    Replace the cockpit local key (server stopped); old cookies and tickets refused at next start.\n  swarm-rust prepare send|stop|use-proposal|create|save|method|adopt-brief|validate-plan|answer-questions|create-missions|revise-missions|configure-team|release-plan|budget|source-add|source-remove [ID] --root ROOT --input FILE [--json]\n  swarm-rust prepare list|methods|capabilities --root ROOT [--json]\n  swarm-rust prepare show|budget|release-review|dialogue|dialogue-diagnostics ID --root ROOT [--json]\n  swarm-rust prepare files ID [SCOPE [QUERY]] --root ROOT [--json]\n  swarm-rust prepare templates | template ID | template-check --input JSON\n  swarm-rust project-profile show|check|list --root ROOT [--json]\n  swarm-rust project-profile preview|apply|select [PROFILE] --root ROOT --input JSON [--json]\n  swarm-rust memory list --root ROOT [--json]\n  swarm-rust memory summary-source --root ROOT --input FILE [--json]\n  swarm-rust memory admit-preview|admit|replace-preview|replace|withdraw-preview|withdraw|select-preview|select WORK --root ROOT --input FILE [--json]\n  swarm-rust prepare source ID PATH START END --root ROOT [--json]\n  swarm-rust prepare history ID besoin|brief|plan [BEFORE] --root ROOT [--json]\n  swarm-rust work list --root ROOT [--json]\n  swarm-rust work show ID --root ROOT [--json]\n  swarm-rust resume ID --root ROOT [--json]\n  swarm-rust planning show ID --root ROOT\n  swarm-rust costs show ID --root ROOT [--json]\n  swarm-rust budget show|preview|apply ID --root ROOT [--input FILE] [--json]\n  swarm-rust pricing list|save|estimate --root ROOT [--input FILE] [--json]\n  swarm-rust providers config show --root ROOT [--json]\n  swarm-rust providers config init --root ROOT --input FILE [--json]\n  swarm-rust providers config inspect [SNAPSHOT] --root ROOT [--json]\n  swarm-rust providers policies export|preview|apply --root ROOT [--input FILE] --json\n  swarm-rust providers config backups --root ROOT [--json]\n  swarm-rust providers config preview|apply --root ROOT --input FILE [--json]\n  swarm-rust task review-reconcile|review-retire-stale REVIEW_ID --root ROOT [--json]\n  swarm-rust task review|review-refresh|review-preview|review-inputs|review-check|baseline-preview|publication-preview|publish|validation-preview|validation-candidate|validate|validation-reconcile|validation-retire ID --root ROOT --input FILE [--json]\n  swarm-rust agent run ID --root ROOT [--json]\n  swarm-rust agent show|stop|reconcile ID --root ROOT [--json]\n  swarm-rust agent history ID --root ROOT [--json]\n  swarm-rust agent logs ID [AFTER] --root ROOT [--json] [--output FILE]\n  swarm-rust agent preview|prepare WORK --root ROOT --input FILE [--json]\n  swarm-rust agent guard ID --root ROOT --input FILE [--json]\n  swarm-rust agent limits WORK ROLE TASK --root ROOT --input FILE [--json]\n  swarm-rust planning enable|attach|claim|lease-renew|decide|judge|renew|pause|resume|reject-instructions|budget-extend|model-reannounce|call-preview|run ID --root ROOT --input FILE\n  swarm-rust planning step WORK --root ROOT [--json]\n  swarm-rust planning reconcile CLAIM --root ROOT [--json]\n  swarm-rust work create|update [ID] --root ROOT --input FILE [--json]\n  swarm-rust task add|update|submit|graph-preview|graph-apply ID --root ROOT --input FILE [--json]\n  swarm-rust quotas show|preview|apply ID --root ROOT [--input FILE] [--json]\n  swarm-rust mission show|order|queue|priority|start|resume|pause|unpause|stop ID --root ROOT [--input FILE] [--json]\n  swarm-rust mission watch ID --root ROOT [--json]\n  swarm-rust mission changes|spending|seen ID --root ROOT [--json]\n  swarm-rust mission status ID --root ROOT [--json]\n  swarm-rust mission status-native ID --root ROOT --json\n  swarm-rust task validation-diagnostics WORK --root ROOT [--json]\n  swarm-rust task retain-handoff WORK --root ROOT --input FILE --json\n  swarm-rust task-model show|preview|apply ID --root ROOT [--input FILE] --json\n  swarm-rust ooda|checkpoint ID --root ROOT --input FILE [--json]\n  swarm-rust gate ID --root ROOT --input FILE [--task TASK] [--json]\n  swarm-rust project-profile show|check --root ROOT [--json]\n  swarm-rust project-context ROLE --root ROOT [--json]\n  swarm-rust agent-workflow ROLE --root ROOT [--json]\n  swarm-rust planning-output check --root ROOT --input FILE [--json]\n  swarm-rust planning-report --root ROOT --input FILE [--json]\n  swarm-rust evaluate --root ROOT --input FILE [--phase entry|validation|delivery|audit] [--json]\n  swarm-rust admin-budget show|preview|apply --root ROOT [--input FILE] [--json]\n  swarm-rust engine-settings show|describe|quality-profile --root ROOT [--json]\n  swarm-rust engine-settings preview|apply|model-check --root ROOT --input FILE [--json]\n  swarm-rust identity service-call SHA256 PRIVATE_SEED --input BOOTSTRAP [--json]\n    Local operator call: binary stdin packet, no listener or session.\n  swarm-rust identity service-install|service-resume|service-reconcile SHA256 --input ABSOLUTE_PRIVATE_ARTIFACT [--json]\n    Initial installation only; no human account or service started.\n  swarm-rust identity personal-init|personal-enroll|personal-recover SHA256_DIGEST PRIVATE_KEY --input BOOTSTRAP [--json]\n    personal-enroll: binary frame on stdin; no secrets in argv.\n  swarm-rust identity initial-create|initial-reconcile REQUEST_PIN OPERATOR_DIRECTORY PRIVATE_ANCHOR --input PRIVATE_REQUEST [--json]\n    Dormant material only; intent before generation, no account/Root/service/human admitted.\n  swarm-rust identity checkpoint-check REQUEST_PIN --input ABSOLUTE_PRIVATE_ANCHOR [--json]\n    Read only; caller must establish locator trust, no package read/creation.\n  swarm-rust identity operator-check PIN --input PRIVATE_OPERATOR_DIRECTORY [--json]\n  swarm-rust identity service-export|service-export-reconcile PIN PRIVATE_OUTPUT --input PRIVATE_OPERATOR_DIRECTORY [--json]\n    Service artifact only; no installation, new keys/proof or verified human identity.\n  swarm-rust identity provisioning-check SHA256_DIGEST --input ABSOLUTE_PRIVATE_REQUEST [--json]\n    Preflight only; no material generated, account verified or service started.\n  swarm-rust identity bootstrap-check SHA256_DIGEST --input FILE [--json]\n  swarm-rust identity control-check SHA256_DIGEST --input FILE [--json] (preflight, no service start)\nLanguage: --lang fr|en. init starts no service; web starts the native development API.\nPartial migration: only the listed Rust commands are currently available.\n";
 pub enum CliError {
     Trust(Box<swarm_engine::TrustError>),
     TrustPublication { primary:Box<Self>, publication: &'static str },
@@ -726,6 +726,8 @@ mod mission_watch;
 #[cfg(target_os = "linux")]
 mod mission_status;
 #[cfg(target_os = "linux")]
+mod planning_graph;
+#[cfg(target_os = "linux")]
 mod mission_worker_entry;
 #[cfg(target_os = "linux")]
 mod costs;
@@ -881,6 +883,8 @@ fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
     #[cfg(target_os="linux")]
     if a.pos[0]=="planning" && a.pos.get(1).is_some_and(|v|v=="history"){return planning_history::execute(a,out);}
     #[cfg(target_os="linux")]
+    if a.pos[0]=="planning" && a.pos.get(1).is_some_and(|v|v=="graph"){return planning_graph::execute(a,out);}
+    #[cfg(target_os="linux")]
     if a.pos[0]=="lifecycle" && a.pos.get(1).is_some_and(|v|v=="list"){return lifecycle_inventory::execute(a,out);}
     #[cfg(target_os="linux")]
     if a.pos[0]=="memory" {return memory::execute(a,out);}
@@ -889,7 +893,10 @@ fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
     }
     #[cfg(target_os = "linux")]
     if a.pos[0]=="task" && a.pos.get(1).is_some_and(|v|matches!(v.as_str(),"review"|"review-reconcile"|"review-retire-stale")) {return task_review::execute(a,out);}
-    if a.pos[0] == "task" && a.pos.get(1).is_some_and(|v| matches!(v.as_str(), "review-preview" | "review-inputs" | "review-check" | "baseline-preview" | "publication-preview" | "publish" | "validation-preview" | "validation-candidate" | "validate" | "validation-reconcile" | "validation-retire")) {
+    if a.pos[0] == "task" && a.pos.get(1).is_some_and(|v| v == "validation-diagnostics") {
+        return task_validation::diagnostics(a, out);
+    }
+    if a.pos[0] == "task" && a.pos.get(1).is_some_and(|v| matches!(v.as_str(), "review-refresh" | "review-preview" | "review-inputs" | "review-check" | "baseline-preview" | "publication-preview" | "publish" | "retain-handoff" | "validation-preview" | "validation-candidate" | "validate" | "validation-reconcile" | "validation-retire")) {
         return task_validation::execute(a, out);
     }
     if matches!(
@@ -1284,6 +1291,7 @@ fn execute_control(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
         match action {
             "show" => None,
             "enable" => Some("planning.enable"),
+            "attach" => Some("planning.attach"),
             "claim" => Some("planning.claim"),
             "lease-renew" => Some("planning.lease-renew"),
             "decide" => Some("planning.decide"),
@@ -1292,6 +1300,8 @@ fn execute_control(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
             "pause" => Some("planning.pause"),
             "resume" => Some("planning.resume"),
             "reject-instructions" => Some("planning.reject-instructions"),
+            "budget-extend" => Some("planning.budget-extend"),
+            "model-reannounce" => Some("planning.model-reannounce"),
             _ => {
                 return Err(CliError::PlanningUnsupported {
                     english: a.language == "en",
@@ -1910,6 +1920,9 @@ fn safe_causes(error: &(dyn std::error::Error + 'static)) -> Vec<String> {
 /// omitted rather than asserted rolled back; output failures retain the original
 /// diagnostic and secondary writer error in RunOutcome. This writes/flushes only
 /// the supplied error sink, performs no Root IO/retry and grants no acceptance.
+/// Write and flush the localized text or structured CLI diagnostic. Text also
+/// identifies typed API failures by their static codes, without exposing their
+/// sources. Output errors are retained separately from the original failure.
 fn report(error: CliError, json_mode: bool, english: bool, err: &mut dyn Write) -> RunOutcome {
     // A Root apply may return Err after known publication, before the command's
     // local applied flag. Normalize that typed marker even through a second close.
@@ -1934,9 +1947,63 @@ fn report(error: CliError, json_mode: bool, english: bool, err: &mut dyn Write) 
         CliError::Language(_) | CliError::MissingValue { .. } | CliError::ArgumentEncoding
     );
     let as_json = !plain && json_mode;
-    let message = if english && matches!(&error, CliError::Unsupported) {
+    let message = if matches!(
+        &error,
+        CliError::Root(cause)
+            if matches!(cause.as_ref(), swarm_engine::RootStoreError::Refused(
+                "preparation-dialogue-row-status-mismatch"
+            ))
+    ) {
+        let detail = if english {
+            "The retained turn has inconsistent statuses. Check the protected source before retrying."
+        } else {
+            "Les statuts du tour conservé divergent. Vérifiez la source protégée avant de réessayer."
+        };
+        format!("{} — {detail}", error.code())
+    } else if matches!(
+        &error,
+        CliError::Root(cause)
+            if cause.code() == "agent-execution-workspace-witness-required"
+    ) {
+        let detail = if english {
+            "The helper received no workspace attribution. Check the workspace attribution before retrying."
+        } else {
+            "Le helper n’a reçu aucune attribution d’espace de travail. Vérifiez l’attribution de l’espace de travail avant de reprendre."
+        };
+        format!("{} — {detail}", error.code())
+    } else if matches!(
+        &error,
+        CliError::Root(cause)
+            if cause.code() == "preparation-cli-workspace-witness-invalid"
+    ) {
+        // Distinct from the missing attribution above: bytes were received but
+        // they are not a usable attribution, so checking is not enough.
+        let detail = if english {
+            "The workspace attribution received by the helper is malformed. Have the engine issue a new attribution before preparing again."
+        } else {
+            "L’attribution d’espace de travail reçue par le helper est malformée. Faites émettre une nouvelle attribution par le moteur avant de refaire la préparation."
+        };
+        format!("{} — {detail}", error.code())
+    } else if matches!(
+        &error,
+        CliError::Root(cause)
+            if matches!(cause.as_ref(), swarm_engine::RootStoreError::Launch(launch)
+                if matches!(launch.as_ref(), swarm_engine::AgentLaunchError::Cause {
+                    code: "biba-workspace-instance-changed",
+                    ..
+                }))
+    ) {
+        let detail = if english {
+            "The workspace instance has changed. Check the current attribution before preparing again."
+        } else {
+            "L’instance de l’espace de travail a changé. Vérifiez l’attribution courante avant de refaire la préparation."
+        };
+        format!("{} — {detail}", error.code())
+    } else if english && matches!(&error, CliError::Unsupported) {
         "Command is not yet ported in this Rust development binary.".into()
-    } else { error.message() };
+    } else {
+        error.message()
+    };
     let bytes = if as_json {
         let mut document = serde_json::json!({"schema_version":1,"error":message,"failure":Failure{code:error.code(),message:&message,retryable:false,causes:safe_causes(&error)}});
         if let Some(publication)=error.trust_publication(){document["trust_publication"]=serde_json::json!(publication);document["trust_state_may_be_recorded"]=serde_json::json!(true);}
@@ -1958,6 +2025,20 @@ fn report(error: CliError, json_mode: bool, english: bool, err: &mut dyn Write) 
         Ok(if plain {
             format!("{message}\n")
         } else {
+            #[cfg(target_os = "linux")]
+            let message = {
+                let causes: std::collections::BTreeSet<_> = error
+                    .typed_causes()
+                    .into_iter()
+                    .filter_map(|cause| cause.downcast_ref::<swarm_api_client::Error>())
+                    .map(swarm_api_client::Error::code)
+                    .collect();
+                if causes.is_empty() {
+                    message
+                } else {
+                    format!("{message} ({})", causes.into_iter().collect::<Vec<_>>().join(", "))
+                }
+            };
             format!(
                 "{} {message}\n",
                 if english { "Error:" } else { "Erreur :" }
@@ -2030,6 +2111,70 @@ pub fn run_os_detailed(
 #[cfg(test)]
 mod diagnostic_tests {
     use super::*;
+
+    /// Real API preflight failures exercise the CLI sink without a provider.
+    /// The text diagnostic retains the typed cause, and a broken stderr retains
+    /// both the original refusal and the independent output failure.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "current_thread")]
+    async fn preparation_api_cause_reaches_text_stderr() {
+        // Produce the same typed API wrapper used by the preparation worker.
+        async fn failure() -> CliError {
+            let request = swarm_api_client::Request {
+                base_url: "http://127.0.0.1:0/v1".into(),
+                key: "PRIVATE_DIAGNOSTIC_FIXTURE".into(),
+                model: "fixture".into(),
+                prompt: "PRIVATE_DIAGNOSTIC_FIXTURE".into(),
+                transport: swarm_api_client::Transport::Sse,
+                response_max_bytes: None,
+                event_max_bytes: None,
+                http1_max_headers: 100,
+                http2_max_header_bytes: 16384,
+            };
+            let contact = swarm_api_client::ContactObservation::default();
+            let cause = match swarm_api_client::probe(request, &contact).await {
+                Err(cause) => cause,
+                Ok(_) => panic!("SSE probe unexpectedly accepted"),
+            };
+            assert!(!contact.may_have_occurred());
+            CliError::Root(Box::new(swarm_engine::preparation_worker_error(
+                "preparation-api-call",
+                cause,
+            )))
+        }
+
+        let mut output = Vec::new();
+        let result = report(failure().await, true, true, &mut output);
+        let structured: serde_json::Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(result.code, 2);
+        assert_eq!(structured["failure"]["code"], "preparation-api-call");
+        assert!(structured["failure"]["causes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|value| value == "api-probe-transport-invalid"));
+        for (english, prefix) in [(true, "Error:"), (false, "Erreur :")] {
+            output.clear();
+            let result = report(failure().await, false, english, &mut output);
+            assert_eq!(result.code, 2);
+            assert!(result.diagnostic_error.is_none());
+            assert_eq!(
+                std::str::from_utf8(&output).unwrap(),
+                format!("{prefix} preparation-api-call (api-probe-transport-invalid)\n"),
+            );
+        }
+
+        let mut closed_sink: &mut [u8] = &mut [];
+        let result = report(failure().await, false, true, &mut closed_sink);
+        assert_eq!(
+            result.error.as_ref().unwrap().code(),
+            "preparation-api-call",
+        );
+        assert_eq!(
+            result.diagnostic_error.unwrap().kind(),
+            io::ErrorKind::WriteZero,
+        );
+    }
     /// Known typed commit wrappers must reach structured output independently
     /// of a web error. A bare output failure supplies no revision; cleanup nesting
     /// preserves known state/cause and never publishes the private IO message.
@@ -2209,6 +2354,170 @@ mod recorded_work_tests {
             "fixture-before-commit",
         )));
         assert!(refusal.recorded_work().is_none());
+    }
+
+    /// Exercise the CLI sink for the typed adoption refusal, with no datastore.
+    /// Both modes preserve the fixed code and carry only public recovery text.
+    #[test]
+    fn cli_d05_adoption_refusal_explains_status_mismatch() {
+        let code = "preparation-dialogue-row-status-mismatch";
+        for (english, detail) in [
+            (false, "Vérifiez la source protégée avant de réessayer."),
+            (true, "Check the protected source before retrying."),
+        ] {
+            for json in [false, true] {
+                let refusal = CliError::Root(Box::new(swarm_engine::RootStoreError::Refused(code)));
+                let mut stderr = Vec::new();
+                let outcome = report(refusal, json, english, &mut stderr);
+                assert_eq!(outcome.code, 2);
+                assert!(outcome.diagnostic_error.is_none());
+                assert_eq!(outcome.error.unwrap().code(), code);
+                let rendered = String::from_utf8(stderr).unwrap();
+                assert!(rendered.ends_with('\n'));
+                if json {
+                    let failure: serde_json::Value = serde_json::from_str(&rendered).unwrap();
+                    assert_eq!(failure["failure"]["code"], code);
+                    assert_eq!(failure["failure"]["retryable"], false);
+                    assert!(failure["failure"]["causes"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&serde_json::json!(code)));
+                    assert!(failure.get("recorded_preparation").is_none());
+                    assert!(failure["error"].as_str().unwrap().ends_with(detail));
+                } else {
+                    assert!(rendered.contains(code));
+                    assert!(rendered.trim_end().ends_with(detail));
+                }
+            }
+        }
+    }
+
+    /// Exercise the existing console encoder and preserve the non-retryable
+    /// code without turning the absence of an attribution into a new authority.
+    #[test]
+    fn cli_missing_workspace_attribution_explains_safe_recovery() {
+        let code = "agent-execution-workspace-witness-required";
+        for (english, detail) in [
+            (false, "Vérifiez l’attribution de l’espace de travail avant de reprendre."),
+            (true, "Check the workspace attribution before retrying."),
+        ] {
+            for json in [false, true] {
+                for cause in [
+                    swarm_engine::RootStoreError::Refused(code),
+                    swarm_engine::preparation_worker_error(
+                        code,
+                        std::io::Error::other("private fixture cause"),
+                    ),
+                ] {
+                    let error = CliError::Root(Box::new(cause));
+                    let mut stderr = Vec::new();
+                    let result = report(error, json, english, &mut stderr);
+                    assert_eq!(result.code, 2);
+                    assert!(result.diagnostic_error.is_none());
+                    let message = String::from_utf8(stderr).unwrap();
+                    assert!(!message.contains("private fixture cause"));
+                    if json {
+                        let failure: serde_json::Value = serde_json::from_str(&message).unwrap();
+                        assert_eq!(failure["failure"]["code"], code);
+                        assert_eq!(failure["failure"]["retryable"], false);
+                        assert!(failure["failure"]["message"].as_str().unwrap().ends_with(detail));
+                    } else {
+                        assert!(message.contains(code));
+                        assert!(message.trim_end().ends_with(detail));
+                    }
+                }
+            }
+        }
+    }
+
+    /// A malformed workspace attribution gets its own operator guidance in both
+    /// languages and formats, distinct from the missing-attribution guidance,
+    /// for the direct refusal and for the caused form (truncated frame). The
+    /// stable code, exit status and non-retryable flag are kept and the private
+    /// cause text is never rendered.
+    #[test]
+    fn cli_malformed_workspace_attribution_explains_safe_recovery() {
+        let code = "preparation-cli-workspace-witness-invalid";
+        let missing = [
+            "Check the workspace attribution before retrying.",
+            "Vérifiez l’attribution de l’espace de travail avant de reprendre.",
+        ];
+        for (english, detail) in [
+            (false, "Faites émettre une nouvelle attribution par le moteur avant de refaire la préparation."),
+            (true, "Have the engine issue a new attribution before preparing again."),
+        ] {
+            for json in [false, true] {
+                for cause in [
+                    swarm_engine::RootStoreError::Refused(code),
+                    swarm_engine::preparation_worker_error(
+                        code,
+                        std::io::Error::other("private fixture cause"),
+                    ),
+                ] {
+                    let error = CliError::Root(Box::new(cause));
+                    let mut stderr = Vec::new();
+                    let result = report(error, json, english, &mut stderr);
+                    assert_eq!(result.code, 2);
+                    assert!(result.diagnostic_error.is_none());
+                    let message = String::from_utf8(stderr).unwrap();
+                    assert!(!message.contains("private fixture cause"));
+                    assert!(missing.iter().all(|other| !message.contains(other)));
+                    if json {
+                        let failure: serde_json::Value = serde_json::from_str(&message).unwrap();
+                        assert_eq!(failure["failure"]["code"], code);
+                        assert_eq!(failure["failure"]["retryable"], false);
+                        assert!(failure["failure"]["message"].as_str().unwrap().ends_with(detail));
+                    } else {
+                        assert!(message.contains(code));
+                        assert!(message.trim_end().ends_with(detail));
+                    }
+                }
+            }
+        }
+    }
+
+    /// The production diagnostic writer distinguishes the direct workspace-instance
+    /// cause from an ordinary refusal. It keeps stable codes, safe causes and exit
+    /// status in both languages and output formats without exposing private context.
+    #[test]
+    fn cli_changed_workspace_instance_explains_safe_recovery() {
+        let code = "biba-workspace-instance-changed";
+        for (english, detail) in [
+            (true, "Check the current attribution before preparing again."),
+            (false, "Vérifiez l’attribution courante avant de refaire la préparation."),
+        ] {
+            for json in [true, false] {
+                let launch = swarm_engine::AgentLaunchError::Cause {
+                    code,
+                    cause: Box::new(io::Error::new(io::ErrorKind::InvalidInput, "PRIVATE context")),
+                };
+                let error = CliError::Root(Box::new(swarm_engine::RootStoreError::Launch(
+                    Box::new(launch),
+                )));
+                let mut output = Vec::new();
+                let result = report(error, json, english, &mut output);
+                assert_eq!(result.code, 2);
+                assert!(result.diagnostic_error.is_none());
+                let message = String::from_utf8(output).unwrap();
+                assert!(!message.contains("PRIVATE"));
+                if json {
+                    let failure: serde_json::Value = serde_json::from_str(&message).unwrap();
+                    assert_eq!(failure["failure"]["code"], code);
+                    assert_eq!(failure["failure"]["retryable"], false);
+                    assert!(failure["failure"]["message"].as_str().unwrap().ends_with(detail));
+                    assert!(failure["failure"]["causes"]
+                        .as_array().unwrap().iter().any(|cause| cause == "io-kind:InvalidInput"));
+                } else {
+                    assert!(message.contains(code));
+                    assert!(message.trim_end().ends_with(detail));
+                }
+
+                let mut neighbor = Vec::new();
+                let refusal = CliError::Root(Box::new(swarm_engine::RootStoreError::Refused(code)));
+                assert_eq!(report(refusal, json, english, &mut neighbor).code, 2);
+                assert!(!String::from_utf8(neighbor).unwrap().contains(detail));
+            }
+        }
     }
 
     /// Typed settings/publication metadata survives two cleanup branches and is

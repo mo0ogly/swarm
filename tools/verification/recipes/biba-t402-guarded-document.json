@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "id": "biba-t402-guarded-document",
+  "inputs": [
+    "rust/Cargo.lock",
+    "rust/crates/swarm-confidentiality/src/lib.rs",
+    "rust/crates/swarm-engine/src/document_cipher.rs",
+    "rust/crates/swarm-engine/src/ephemeral_keys.rs",
+    "rust/crates/swarm-engine/src/tool_diagnostics.rs",
+    "rust/crates/swarm-engine/src/passage_rank.rs"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "test-current-read-authorization",
+      "command": [
+        "cargo",
+        "+1.96.0",
+        "test",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "document_cipher::tests"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "document_cipher::tests::checks_attribution_and_current_policy_before_opening_a_document ... ok"
+      ],
+      "required_stderr": ["document-cipher-access-denied"]
+    }
+  ]
+}

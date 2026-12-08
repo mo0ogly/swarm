@@ -159,6 +159,17 @@ errors (CLI2/4/3, HTTP400/403/409 by cause). Pure `verify` takes a v2 export,
 schema1 HMAC anchor and separately acquired key. Verification establishes neither
 third-party time, protection against the same UID nor independent acceptance.
 
+The [P02 vault](P02-TOKEN-VAULT.md) exposes in-memory substitution per batch
+and resolution under a mandate in the local Rust API. Q04 invoice preparation
+uses this vault to produce a projection and a minimal draft. Draft delivery
+belongs to the proposed pilot.
+
+The in-memory receiver's `record_with_diagnostics` reports a refusal or a
+recorded draft to the authorized operator journal and console. Neither
+output contains invoice terms or recipient details. Each writer or flush
+failure is returned separately without changing the record result. A
+recorded draft refers only to the in-memory receiver.
+
 ## Bell-LaPadula confidentiality — delivered administration, undelivered control
 
 Confidentiality separate from Biba integrity, independent and combinable: a
@@ -243,17 +254,63 @@ proofs, refusals and open criteria. Sources connect agent, planner, reviewer and
 CLI preparation to `native_provider_exec`. Failures refuse before exec without
 an unconfined fallback; no privilege is increased.
 
+Missing workspace attribution stops the helper before provider execution.
+The gate diagnostic frame carries `agent-execution-workspace-witness-required`.
+The CLI keeps that code and asks the operator to check the authorized workspace
+attribution before retrying, in English and French. The message carries no path
+or input content.
+
+If the opened workspace differs from its retained attribution, the helper
+refuses with `biba-workspace-instance-changed`. The CLI keeps that code and
+asks the operator to check the current attribution before preparing again.
+This reason is distinct from missing attribution and executable changes.
+A Rust test of the boundary (`workspace_instance`) first prepares the same
+instance, then replaces the directory at the same pathname and presents the
+earlier attribution: preparation refuses with this code, leaves nothing in
+either directory, and repeating the stale attribution stays refused. A fresh
+attribution of the instance now present is accepted. The test requires
+Landlock ABI 6; without it, it only observes the unavailability refusal and
+says so. It runs no provider and covers neither the public refusal journey nor
+the operating journal.
+
 The gate supplies the expected workspace inode. `Sandbox::prepare_bound` opens
 and pins that inode before inspection; Landlock rules and `fchdir` use the same
 FD. Replacement refuses. Every descriptor this crate holds lives above 2
 (`biba-path-repin` otherwise): the caller owns 0–2 and may reassign them (stdin
 dup2) while the profile lives, which would otherwise close a pinned low FD
 behind the crate's back. The Landlock ruleset FD is pinned at creation
-(otherwise `landlock_restrict_self` refuses `EBADFD`, stage `biba-restrict`). CLI preparation observes its private working directory
-after checking parent and token; that directory lives under `<Root>/preparation-cli/`,
-never under `/tmp` (operator interdiction of 31 October 2026: no project data in
-the system temporary area) nor under `.swarm` (both Biba overlap guards remain
-applicable). Transfer of the parent's original FD remains unqualified.
+(otherwise `landlock_restrict_self` refuses `EBADFD`, stage `biba-restrict`). The CLI preparation parent retains a descriptor for the private workspace
+created under `<Root>/preparation-cli/`. Its internal channel carries the
+versioned identity observation. The helper checks the parent, token and
+actual directory identity before passing that identity to the sandbox. A channel closed before the first witness byte reports
+`agent-execution-workspace-witness-required`. An invalid format, including a
+truncated nonempty frame, reports `preparation-cli-workspace-witness-invalid` and an
+identity mismatch reports `preparation-cli-workspace-identity-changed` in the
+preparation diagnostics. A channel read error, before the first byte, inside the
+frame or after a complete frame, is never reported as a missing attribution: the
+decoder reports `preparation-cli-workspace-witness-read` with the original OS
+error, and both the helper diagnostic frame and its parent projection keep the
+errno. The parent projects this case under the generic `preparation-cli-helper`
+code. This is checked on the decoder and the projection with an in-memory
+reader, not on the helper's real channel. A process-level test
+(`preparation_cli_gate`) runs the real helper with a socket as input: a
+well-formed attribution passes the format gate and reaches the next control,
+while eighteen malformed forms (truncated frame, unknown version, trailing byte)
+are refused with the format code, even when the Root path does not exist. The
+refusal therefore precedes the Root open, and with it preparation and provider
+execution. Database and workspace stay unchanged. This test does not exercise
+the registered nominal journey up to the provider. The CLI adds its own guidance
+to the invalid-format code, in French and English, in text and JSON: have the
+engine issue a new attribution before preparing again. It is distinct from the
+missing-attribution guidance. A process-level test
+(`preparation_cli_attribution_classes`) compares on one base a valid witness,
+the missing attribution and the invalid one: distinct codes on the parent
+channel, distinct operator guidance, same exit status. The changed instance and
+the channel read error are not reachable on this entry with an unregistered turn
+and are not compared there. The descriptor stays open through controlled
+execution and confirmed cleanup. Cleanup refuses a different instance. The
+workspace remains outside `/tmp` and `.swarm`. The parent’s original descriptor
+does not cross the internal channel.
 
 Tool-free output lives under `.swarm/biba-i0/planning/<claim_id>` or
 `.swarm/biba-i0/reviewer/<event_id>`. The engine opens these relative to its owned
@@ -653,7 +710,7 @@ quarantine during classification does not change this contract.
 The Rust worker's Api branch (`_prepare_turn` in
 `swarm-cli/src/preparation_worker.rs`) now applies the decision before any
 classified emission, through
-`RootStore::preparation_worker_transport_gate(id, token, base_url, model)`,
+`RootStore::preparation_worker_transport_gate(id, token, base_url, model, prompt)`,
 executed inside the shared egress reservation the worker already holds
 (`with_preparation_egress`) and called before the request is built: no socket
 opens without a decision.
@@ -709,3 +766,321 @@ claim, one active turn per preparation. Scope: the worker's Api branch; the
 CLI path keeps its own egress control. BF-16 (result inheritance) and
 OS/descendant confinement remain open; not activated in production, not
 accepted, Bell-LaPadula not declared finished.
+
+## Rust document encryption pilot — T4.01 and T4.03
+
+A trusted caller constructs a `DocumentCipher` with an explicit capacity.
+Each sealing call obtains a fresh 256-bit DEK from the ephemeral vault and
+uses it for one AES-256-GCM encryption. The fixed nonce is reserved for that
+one encryption under the key. Associated data binds the protocol domain,
+complete document identifier and generation. Opening requires those values
+again and verifies the authentication tag before returning an owned buffer
+that zeroizes on drop.
+
+A revoked or foreign key prevents future opens in this vault. The holder
+must revoke keys for abandoned documents to recover their capacity. The
+caller owns identifiers, the current generation, authorization and any
+copies it makes. This local component persists neither keys nor documents.
+The RAG flow, previously served copies, external indexes and physical erasure
+remain outside verification. The `biba-t401-document-cipher` recipe covers
+refusal and capacity recovery in a fixture. The vault provides distinct
+codes for capacity, sequence exhaustion, entropy failure and an unavailable
+key. `Debug` prints only the code and `Display` retains a generic message.
+Rust callers can inspect the typed entropy cause. The in-process vault
+does not publish log events directly. If sealing and withdrawal of its key
+both fail, `document-cipher-seal-cleanup` identifies the combined failure.
+The caller can inspect the sealing and withdrawal causes separately.
+Withdrawal remains unconfirmed.
+
+Sealing checks vault capacity and sequence before reserving its encryption
+buffer. The vault issues a key only after the buffer reservation succeeds.
+
+The T4.01 witness exercises explicit writing of the combined code to the operator journal and stderr. It verifies that the console receives the same code when the journal write fails. Both typed causes are still available in the original error after the writes. Operational key custody remains unqualified.
+
+The T4.02 witness also checks the operator journal and stderr after key withdrawal. When an opening is refused for a different object, these two protected outputs receive only document-cipher-access-denied. A journal write failure leaves the console available. Qualification of the operational copy and its receiver remains open.
+
+The T4.03 vault reserves the entry and key buffer before requesting entropy.
+A reservation failure returns `ephemeral-key-allocation` and retains its
+cause. It leaves issued keys and the vault sequence unchanged.
+
+After a T4.03 vault refusal, an authorized host can write only the stable code to its operator journal and protected console. The two output errors are returned separately. Diagnostics do not read key bytes, the handle, or entropy details. Integration with an operational receiver remains unqualified.
+
+## Bounded guard sequences — T4.04
+
+The Rust harness composes the current Biba and BLP guards over seven
+fixture actions and exercises all 343 three-action sequences. Its expected
+verdict table is separate from the actual guards. This includes denials for
+reading below subject integrity or outside the domain, writing to a lower
+classification or under a stale policy revision, and invoking at a higher
+integrity. The original domain output classification remains stable at each
+step. The `biba-t404-bounded-sequences` recipe also checks recovery after a
+revision change. The old domain still returns `blp-policy-changed` when
+the labels are unchanged. A freshly prepared domain allows output at the
+permitted classification and still rejects output to a lower one.
+The bound and labels belong to the fixture. The coverage excludes agent processes,
+external effects and arbitrary sequence lengths.
+
+## Passage selection before ranking — T3.08
+
+The engine verifies independently supplied current policy and rejects a
+stale domain before using any passage. It excludes unattributed, expired,
+out-of-domain and insufficient-integrity passages. An invalid classification
+among unexpired passages stops the query before scoring. The scorer sees
+only admitted payloads. Equal scores retain input order. The caller supplies
+the decision time and result limit. The engine scores each admitted
+passage once. When the limit is smaller than the admitted set, it
+selects the highest-ranked passages and sorts only those returned.
+Source attribution must come from a trusted producer. An external index
+transaction and revalidation at context delivery remain to be qualified.
+
+For memory ranking, the Rust diagnostic uses the originating code, such as
+`blp-policy-changed` for stale policy or `project-memory-refused` for a
+refused source. `Display` and `Debug` emit only this code. The typed cause
+remains available to the caller. This internal component does not write
+directly to the Admin console.
+
+## Ranking versioned project memories — T3.05
+
+For memory-backed ranking, the Rust engine applies the passage read policy,
+then resolves each eligible reference against the supplied current Work and
+RETEX verifier, including transitive dependencies. The scorer borrows each
+resolved version from the supplied Work. Stale ancestry or a source
+verification failure aborts the batch before scoring and preserves the cause.
+The caller must supply
+trusted labels and a current snapshot. External vector indexes, in-flight
+delivery and copies already disclosed remain outside this check.
+
+The T3.05 test checks that a stale domain stops the request before RETEX
+verification and scoring. Preparing a fresh domain at the current revision
+allows ranking to resume with the same eligible memory.
+
+After a ranking refusal, an authorized host can write only the stable code to its operator journal and protected console. The two output errors are returned separately. The typed cause remains available to trusted in-process callers. The diagnostic emits no score, passage, or memory identifier. Integration with an external index and operational receiver remains unqualified.
+
+## Process-local keys for versioned memories — T3.06
+
+The engine can seal a verified memory body under a per-document DEK. The
+canonical memory reference supplies the authenticated object binding. At
+open, current read authority and current transitive provenance are required
+before key lookup. Withdrawing one ciphertext’s DEK preserves the keys of
+other ciphertexts. The caller owns current policy and source snapshots.
+This path leaves Work storage, persistent key custody, replicas and previously
+returned plaintext outside its scope.
+
+The T3.06 test withdraws a ciphertext’s key and seals the same still-eligible
+version again in the local vault. The new ciphertext opens with its own key.
+The original ciphertext remains unreadable.
+
+Rust callers can use the stable `DocumentCipherError` code for diagnostics.
+`document-cipher-memory-provenance` identifies a provenance refusal before
+key access. `document-cipher-key` identifies a vault failure. `Debug` prints
+only the code, without object IDs, paths, SQL values or key content. `Display`
+keeps the stage message and the typed cause remains available in process.
+The component does not write directly to Admin or the terminal.
+
+An authorized host explicitly writes the sealed-memory diagnostic after a refusal. The operator journal and console get only the stage code. Each write or flush error is returned separately. Both destinations stay outside the requester path. This method emits no document bytes, identifiers, or cause details. Integration with an operational receiver remains unqualified.
+
+## Ranking sealed memory candidates — Q01
+
+The in-process ranking entry point filters candidates by current read
+authority and expiry. It revalidates provenance and opens each remaining
+ciphertext before invoking the scorer. A failed key lookup or source check
+stops scoring for the batch. The scorer borrows each plaintext buffer,
+which zeroizes on drop when that scorer call returns. Sorting uses scores
+and references. The caller owns the candidate inventory, input size and
+revalidation before any later delivery.
+
+Eligible project memories are unique by Work and memory ID. A duplicate
+refuses the batch before scoring, including separately sealed copies of the
+same memory. Expired and denied entries do not participate in this check.
+
+The Rust fixture checks that both paths write `project-memory-selected-twice`
+to a fixture journal and stderr. It exercises each output failure separately.
+The deployed receiver remains to be qualified.
+
+## Opening an attributed document — T4.02
+
+A trusted producer may bind the identifier, generation, classification,
+integrity and expiry to the in-memory ciphertext. Attributed opening checks
+the current policy and requested exact version, then uses the same read
+decision as passage ranking. A denial precedes any key access. An invalid
+tag or withdrawn key then prevents plaintext delivery. Exclusive access
+to the cipher serializes withdrawal with opening within the instance.
+This does not qualify persistent keys, replicas or delivered copies.
+The `biba-t402-guarded-document` recipe compares diagnostics after key
+withdrawal. A still-admissible request receives the unavailable-key error.
+A different version, expired document or stale policy retains the matching
+denial without exposing key state.
+
+The T4.04 witness writes only blp-policy-changed to its journal and stderr. It also checks that the console receives the code when the journal fails. Recovery with a freshly prepared domain and denial of downward flow remain covered.
+
+## Revocation in the dynamic fixture variant — T4.05
+
+The T4.05 witness writes the fixed post-withdrawal refusal code to the operator journal and stderr. It exercises journal failure separately and verifies that the console still receives the code. The output contains no value, identity, or label. The diagnostic is exercised in the fixture. The operational monitor remains unqualified.
+
+The T1.04 research variant now revalidates the policy and revision before a
+read or commitment to its in-memory sink. These operations hold the
+influence and sink lock across the check. A withdrawn clearance also
+denies fresh admission. A clearance restored at a different revision
+requires readmission. The recovery test holds a value read under the old
+revision. The old session refuses its emission after both withdrawal and
+restoration and preserves prior labels and effects. A newly admitted session
+emits a value read under current authority. This fixture implements the research variant's invariants.
+Adoption in the actual monitor remains a separate decision.
+
+## Isolated output budget ledger — P01
+
+The Rust fixture reads the three validated P01 setting values and registers
+an explicit window per scope under the supplied revision. It matches limits
+and time bounds on each reservation. An immediate SQLite transaction counts
+calls and UTF-8 bytes, reserves them and retains the emission ID and digest.
+Exact replay finds the existing charge after reopening without counting it
+again. Divergent replay, overlapping windows, new requests outside the
+window and exhaustion refuse. A commit error requires rereading the ledger. The Rust `Debug` diagnostic retains
+that recovery action and omits the cause details. Trusted callers can
+inspect the typed cause through `Error::source`.
+The fixture uses its own database. It performs no emission and does not
+authenticate scope or receiver. Those proofs belong to the emission point.
+
+## Attested fixture action envelope — T1.01 and T1.03
+
+The Linux fixture issuer owns its HMAC-SHA-256 key. It binds the message
+and attempt identity, request, and canonical PAEA digest. The digest covers
+the action and ordered source attribution, including revisions, instance
+and manifest. The monitor rebuilds these inputs from current context and
+checks the tag before returning only the typed action. The fixture produces
+no effect or approval, and consumes no mandate. Effective provenance and
+the engagement boundary of a deployed flow remain to be qualified.
+
+A caller authorized to observe an envelope refusal can write the fixed
+`action-envelope-refused` code to the journal and console. The output exposes
+neither the cause nor any envelope data. The two sinks' write or flush
+failures remain separate.
+
+## Destination check at last use — T1.05
+
+The fixture opens the attested action and compares the receiver identity
+and registry digest. It verifies current policy and requires both
+confidentiality dominance and write integrity. It then invokes the effect
+callback on that same attributed destination. An admission refusal
+preserves the sink. A tool error requires observing its effect before
+retry. The result is limited to the pilot's memory sink. Actual registry
+attribution and managed-copy operation remain open.
+
+The fixture call site writes the operator message to the authorized journal
+and console. Tool details remain in the typed cause. Both outputs are
+attempted, with independent write or flush errors. Reporting never replays
+the tool action.
+
+### P01 recovery diagnostics
+
+An empty emission ID is an input error. A divergent replay identifies a
+stored request with a different window or bytes. When a commit outcome is
+unknown, the error names schema installation, window registration or
+reservation. The caller rereads that stage and retains the SQLite cause
+before resuming.
+
+For a pre-commit lock refusal, the fixture checks the journal and stderr for
+the fixed message `P01 ledger operation failed`. The typed `DatabaseBusy`
+cause remains available to the caller. The fixture ledger goes from zero to
+one reservation after the lock is released.
+
+A concurrency witness presents two requests at once on two zero-wait
+connections. Under a one-call ceiling, two distinct identifiers yield one
+reservation and one exhaustion refusal; the same identifier presented twice
+yields one reservation and one replay, with no second charge. The test's
+consumer emits only after a new reservation: a replay does not emit, because
+the ledger does not say which presenter was charged. An unconfigured ceiling
+or a ledger without tables refuses before any emission. While the witness was
+being written, the commit of a reservation was sometimes refused as busy by
+the competing presenter: the ledger then reports an unknown commit outcome
+although nothing is charged, and presenting the same request again settles
+it. This witness covers the test's consumer; no product emitter calls this
+ledger.
+
+## MCP integrity gates — Q02
+
+The `apply_with_diagnostics` entry point records the guarded result to the
+authorized operator journal and console. It distinguishes refusal, observed
+effect, confirmed no effect and uncertainty. For an uncertain result, the
+message calls for reconciliation of the receiver and intent before retry.
+The original result and the two reporting failures are returned separately.
+The Rust fixture checks the journal and stderr for an observed effect.
+It exercises flush failures after the bytes have been written and checks
+that the receiver result and each output diagnostic remain available.
+
+
+The Rust `mcp_biba` module supplies three gates for a trusted host adapter.
+Before dispatch it checks the exact project, actor, authorized read-only
+tool, authenticated server instance, request identifier and argument digest.
+The attributed reply must match that invocation and its received bytes,
+and satisfy Biba Read. Before writing, the host revalidates the current
+mandate and expiry, the explicit approval of the exact payload and Biba Write.
+
+The receiver owns the atomic match on instance, object, revision and effect
+identifier. An observed success must report a newer revision and the
+approved digest. A transport error or an inconsistent receipt is uncertain. Observe the
+receiver and intent before any repeat. The adapter owns authority fencing,
+input bounds, transport peer identity and durable deduplication. The
+engine fixture covers the gates and observed outcomes. Wiring a specific MCP
+server and enforcing its receiver contract remain open.
+
+
+## Git promotion role handoff — Q03
+
+The `execute_with_diagnostics` entry point writes to the authorized operator
+journal and console. It reports either the guard's refusal code or that the
+receiver returned. Operators must verify the receiver outcome before claiming a
+Git effect. The typed result and both potential reporting failures are
+returned separately.
+The Rust fixture checks that the receiver result remains available if one
+output fails. It also checks that an expired approval triggers no receiver
+call even if both outputs fail.
+
+
+The Rust fixture decodes a Git proposal with the production PAEA decoder.
+It requires attributed sources and binds the positive review to the
+collector, the SHA-256 of the received bytes, the canonical action and the
+review evidence. The collector, reviewer and executor must be distinct.
+The approving principal must differ from the collector and executor.
+
+At last use the gate compares the current review, approval expiry and
+canonical action recomputed under the current context. A refusal sends
+nothing to the receiver. Trusted role and review attribution, authority
+fencing, the actual Git transaction and real effect reconciliation remain
+responsibilities of the protected host and receiver. The fixture support
+is built only with tests or the explicit test-fixtures feature.
+
+## Closed-session diagnostics — T2.07
+
+The in-memory fixture can report its closed-session result through
+`write_operator_diagnostics`. It requires the same current grant as the
+original diagnostic reader. An absent record and an unauthorized read
+both leave the outputs empty. The journal and console state only the
+fixture receiver's outcome. Separate writer errors are returned.
+Reading diagnostics never calls the receiver or changes the one-byte public receipt.
+
+In the T2.08 in-memory fixture, an authorized host can explicitly call the CadenceRefusal operator method after a refusal. The journal and console get only a fixed code for a zero period, regressed time, or a busy slot. Both sinks must be restricted to operators authorized to distinguish these causes. Write and flush errors are returned per sink. Cadence, decisions, and the public receipt follow the existing path. Integration with an operational host remains unqualified.
+
+## Reference DAT traceability — integrity at the settlement point
+
+Requirement taken from the reference DAT “Biba et Bell–LaPadula dans Swarm”
+(position 57 of R233; research document not versioned in this repository): only a subject of sufficient integrity commits the effect.
+
+| Item | Reference |
+| --- | --- |
+| Rule | Biba, `Invoke` access: subject integrity ≥ target integrity, here I2. `check_biba` in `rust/crates/swarm-engine/src/biba.rs`. |
+| Authority | Trust: enrolled, non-disabled identity holding the `effect` role, with its recorded integrity level. |
+| Guard | `rust/crates/swarm-engine/src/root_store/paea_settlement/policy.rs`, refusal `paea-settlement-effect-integrity`, Biba cause kept as source. |
+| Public operation | PAEA settlement (`call_paea_settlement`, `paea settlement-call commit`). |
+| Consumer | SQLite write of the `paea_settlement_effects` ledger, after the guard. |
+| Nominal witness | At I2 the request writes exactly one row. |
+| Negative witness | At I1 the first settlement is refused, outcome known as not attempted, zero rows, refusal stable on repetition. |
+| Test | `settlement_effect_integrity_below_i2_refuses_before_first_effect_then_i2_writes_once`, `rust/crates/swarm-engine/tests/paea_settlement.rs`. |
+
+The test keeps the same principal, role, plan, proposal and ledger; only the
+recorded integrity of the subject varies. Limits: fictitious SQLite effects,
+delivered binary not exercised, CLI rendering of this refusal not checked.
+Confidentiality belongs to a separate BLP contract and stays open: the
+classification of the ledger and receipt, the reader's clearance and the
+destination during reconciliation have neither an attributed consumer nor a
+witness. No other Rust lot is derived from this document.

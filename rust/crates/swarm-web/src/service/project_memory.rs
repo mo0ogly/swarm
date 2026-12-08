@@ -89,6 +89,28 @@ pub(super) fn memory_caller_status(
     })
 }
 
+/// Disclose only the two fixed derivation reasons for a direct, typed project
+/// memory refusal. A wrapped or unrelated failure keeps its existing projection.
+pub(super) fn derivation_reason(error: &E) -> Option<&'static str> {
+    let E::Root { operation, cause } = error else {
+        return None;
+    };
+    if !matches!(*operation, "project-memory-preview" | "project-memory-mutate") {
+        return None;
+    }
+    let RootStoreError::Mutation(swarm_engine::WorkEngineError::Memory(
+        swarm_engine::MemoryError::Refused(reason),
+    )) = cause.as_ref()
+    else {
+        return None;
+    };
+    match *reason {
+        "project-memory-derivation-cycle" => Some("project-memory-derivation-cycle"),
+        "project-memory-derivation-duplicate" => Some("project-memory-derivation-duplicate"),
+        _ => None,
+    }
+}
+
 impl NativeHttpService {
     /// GET/HEAD catalog read with an optional folded literal `q` filter; empty
     /// body, readonly Root, shared scoped session and datastore binding precede

@@ -1,10 +1,89 @@
 # Fin native du worker et reprise
 
+### Ajouter un contrôle après la soumission
+
+Sur un worker géré déjà soumis, `task update WORK --input FILE --json`
+peut compléter une politique `human` autorisée sans contrôles. La requête
+contient l’identifiant de tâche, la révision attendue, `validation_policy`
+avec le premier ensemble de contrôles, `confirm_contract_revision: true`,
+`expected_contract` (empreinte courante du contrat) et
+`contract_revision_reason` (motif de la modification). Une requête mêlant
+statut, critères ou propriétaires garde les règles de modification ordinaires.
+
+Le moteur exige une mission active, un périmètre ouvert sans détenteur, aucun worker actif dans la mission, et une tâche sans contrôleur ni reviewer actif et sans preuve de validation courante. Il relit
+la soumission et la dernière tentative terminée, puis vérifie les octets
+conservés du rapport avant d’autoriser le contrôle selon les réglages Admin.
+Il conserve la soumission, les critères, les tentatives, les plafonds et le
+mode humain. La nouvelle autorisation de contrôle porte la date et
+l’acteur de l’opération. Une deuxième modification avec un identifiant
+différent ne remplace pas les contrôles déjà enregistrés.
+
+```mermaid
+flowchart LR
+    A["Soumission gérée + rapport conservé"] --> B["Révision et contrôle explicitement confirmés"]
+    B --> C["Candidat et exécution des contrôles"]
+    C --> D["Preuve en attente de validation humaine"]
+    D --> E["Revue indépendante et publication protégée"]
+```
+
+`task validation-candidate` relit la provenance Git, puis `task validate`
+exécute les contrôles déclarés sur le candidat. En mode humain, un contrôle
+réussi reste une preuve auxiliaire. La revue indépendante et la décision
+humaine restent exigées avant la publication. Un refus de rattachement laisse
+la soumission intacte. Si l’exécution enregistre des contrôles en échec ou
+incomplets, le moteur conserve le rapport et bloque la tâche avec
+`controls-failed-or-incomplete`. La reprise passe par une décision explicite
+avant un nouveau candidat de validation.
+Le rattachement ne déclenche aucune exécution. Un conducteur de mission déjà
+autorisé peut sélectionner cette soumission pour un contrôle ultérieur.
+
+### Relire le journal d’un worker terminé
+
+Le journal original conserve le dernier instantané des actions en direct.
+À la fin du worker, le moteur efface cette projection de la fiche terminale.
+La relecture du journal applique le même effacement avant de comparer
+l’état attendu à la fiche enregistrée. La recette de rattachement des contrôles
+vérifie cette reprise sur le binaire candidat, après un premier worker. Elle
+compare le journal d’origine avec la fiche terminale. Le mode de comparaison
+historique conserve le refus du binaire précédent dans une exécution distincte.
+
+### Coût des relectures du candidat
+
+Avant et après l’exécution d’un contrôle géré, Swarm vérifie les entrées et
+les empreintes du candidat. Le binaire local est construit avec le profil
+Cargo `dev`. Ce profil optimise les dépendances `sha2` utilisées par les
+relectures, y compris sur les gros candidats. Les chemins, octets, algorithmes,
+autorisations et délais du parcours de validation restent les mêmes.
+
+Pour vérifier un gain sur une machine, comparer les mêmes entrées et les
+mêmes empreintes, puis observer le résultat sur un contrôle natif. Le temps
+de hachage seul n’établit ni un résultat de contrôle ni sa durée maximale.
+
+Lors du démarrage manuel d’un worker géré, `agent run` peut renouveler un
+prévol expiré en observant de nouveau la route, la commande, le workspace et
+l’environnement sous la politique courante. La portée doit rester identique à
+celle de l’admission conservée. Chaque frontière du démarrage vérifie de nouveau
+la tentative, la réservation, la preuve de copie et l’identité des processus.
+Le renouvellement conserve l’original, la tentative et la réservation. Une
+dérive, une annulation ou une prise en charge existante reste refusée par la
+garde concernée. Les autres parcours gardent leur sélection du prévol existante.
+
+`task retain-handoff WORK --root ROOT --input FILE --json` retient le rapport
+d’un worker manuel géré achevé. Le fichier JSON contient `schema_version: 1`,
+`event_id`, `expected_revision` et `task_id`. Le moteur retrouve le producteur et
+la dernière tentative, vérifie le journal terminal et la provenance du workspace,
+puis retient les octets du rapport et la référence Git. Utiliser le producteur,
+le chemin relatif et le SHA-256 renvoyés avec `task submit`. Cette opération ne
+soumet ni ne valide la tâche. Le dépôt géré est ouvert depuis le descripteur
+du Root détenu et son association au datastore est revérifiée avant le reçu.
+Une erreur après rétention peut laisser les preuves
+en place. Relire la révision avant une nouvelle soumission.
+
 Implémentation Linux vérifiée sur fixtures natives isolées dans le lot169. Le journal original de fin est une frontière de confiance locale privée, pas une identité cryptographique ni une protection contre un auteur hostile du même UID. PID absent/mort, bail expiré ou message « terminé » ne suffisent jamais à autoriser une reprise.
 
 L’observateur en lecture seule partage la projection terminale Agent/réservation de recovery ; il n’appelle aucune récupération, n’écrit aucun état et ne rembourse aucune tentative. Il vérifie identité du Root original, ligne terminale complète, ownership normalisé, snapshot/contexte natifs, collecte kernel enregistrée, libération de workspace et disposition gate/sortie explicite. Attente/libération inconnue ou exécution en quarantaine/drainage refuse. Une sortie logique invalide connue peut être décrite pour correction, jamais comme acceptation de qualité. Un refus connu du helper est distingué d’un possible démarrage provider ; aucune exécution n’est devinée.
 
-`attempt_ended` est relié exactement à l’originale courante/antérieure, au résultat de l’agent et à son périmètre. Le contexte sélectionné `worker_completions` contient IDs événement/tâche/tentative/agent, résultat, SHA original et observations sortie/démarrage ; aucun prompt/capture brut ou host/stamp PID. Ces octets entrent dans le hash de contexte et le fence de fraîcheur de remise existants. Les anciens événements gardent leur contrat d’acquittement historique seul.
+`attempt_ended` est relié exactement à l’originale courante/antérieure, au résultat de l’agent et à son périmètre. Le contexte sélectionné `worker_completions` contient IDs événement/tâche/tentative/agent, résultat et observations sortie/démarrage. Une fin native inclut le SHA original. Une annulation manuelle avant démarrage prouvée porte `cancelled_before_start: true`. Aucun prompt/capture brut ou host/stamp PID. Ces octets entrent dans le hash de contexte et le fence de fraîcheur de remise existants. Les anciens événements gardent leur contrat d’acquittement historique seul.
 
 Seule une décision explicite de reprise avec correction nouvelle et capacité sauvegardée d’essais peut poser le signal persistant. Originale et décision/input/acquittement canoniques sont relus avant admission et avant exécution native après création de la nouvelle tentative. La reprise de revue reste distincte ; une ancienne revue non liée n’autorise jamais la reprise après un worker plus récent en échec. Pas de nouvelle tâche ou reset des compteurs pour contourner les limites. Les preuves du lot169 distinguent fin0 témoin, fin17 réelle, décision native, deuxième worker0 et rapport soumis. Cinq altérations avant modèle (attente, gate, projection, JSON invalide et originale absente), puis attente inconnue au préflight refusent sans mutation/appel/réserve/exécution ; restauration exacte et même agent queued exécuté. Les historiques et originaux restent conservés, le rapport nouveau est soumis et non accepté. Une interruption, un refus pré-exec ou une sortie logique invalide sont reconnus par le contrat, sans parcours natif positif revendiqué ici. Aucun conducteur autonome ni installation annoncé.
 
@@ -342,3 +421,124 @@ refus d’attribution/copie avant départ, reprise, perte de Git après départ 
 annulation avec workspace manquant). Vérification locale sans installation,
 revue indépendante ou acceptation globale :
 [preuves1390](../plans/migration-rust/evidence/20261024-managed-manual1390/PLAN.md).
+
+
+## Alias historiques du stockage géré
+
+Une référence conservée peut garder un ancien chemin du Root, par exemple un lien
+de compatibilité vers le même projet. La lecture et le garde commun du stockage
+ouvrent séparément l’état privé `.swarm` puis `managed/<work>` : les identités
+dev/inode doivent correspondre aux répertoires canoniques déjà ouverts. Les
+descripteurs restent possédés pendant l’opération ; une égalité de chemin, de
+contenu de manifeste ou d’UID ne suffit pas. Les enfants sont ouverts sans suivre
+de symlink. Un autre datastore, un alias absent ou une forme de chemin invalide
+refuse ; les causes IO et de fermeture restent conservées.
+
+La référence, les manifestes, reçus, copies, événements, tentatives et compteurs ne
+sont pas réécrits. Le lien ne remplace aucun contrôle de manifeste, commit ou
+attribution du worker. Lire une mission ne la reprend pas et n’accepte rien.
+Une vraie copie/délocalisation ayant changé les identités physiques ne bénéficie
+pas de cette équivalence : restaurer la référence exacte ou préparer une migration
+explicite autorisée avec ses propres preuves. Pas de confinement contre un acteur
+hostile de même UID. Le cas de référence et les limites d’exécution sont dans
+[le suivi de lecture historique](../reports/historical-mission-read-20261108.md).
+
+Le verrou de stockage géré respecte les deux formats existants : `operation.lock`
+(producteur Go) et `.engine-settings.lock` (producteur Rust). Si les deux existent,
+ils restent détenus dans cet ordre pendant l’opération. Seul ENOENT typé permet
+de rechercher l’autre format ; contention, permissions, liens ou fermeture refusent.
+La lecture ne crée rien et refuse si aucun verrou n’existe. La préparation neuve
+conserve le format Rust. Cela ne couvre pas un ancien writer qui créerait un
+nouveau nom de verrou en concurrence après cette observation.
+
+Le cockpit distingue la lecture des enregistrements (`read=history`) de la
+qualification actuelle (`read=current`). Les missions dont le contrôle enregistré
+est en pause ouvrent l’historique par défaut ; le bouton près d’Actualiser permet
+de choisir explicitement l’autre vue. Ce choix est une présentation, aucune
+politique d’exécution. L’historique consomme les Work et panneaux publics protégés
+existants : chaque tâche est dépliable avec tous ses champs enregistrés, dont les
+tentatives et revues antérieures. Aucun calcul de fraîcheur ni d’activité n’est
+déduit : leurs compteurs restent inconnus. La qualification actuelle utilise
+toujours le lecteur strict et expose ses refus ; elle n’est pas remplacée par
+l’historique. Les erreurs de lecture Work/contrôles/panneaux restent bloquantes.
+Les journaux gardent leur parcours public séparé. Ce n’est pas une qualification
+actuelle des anciennes preuves Go ni une relance ou migration de données.
+
+## Qualification courante et anciens avis Go
+
+La qualification se consulte avec `work show` ou le résumé calculé de Reprise et
+OODA (`/api/v1/work-resume?work=ID&lang=fr`). Ces parcours lisent les preuves
+actuelles via `inspect_work_view` et sa projection de validation ; ils restent
+distincts du résumé enregistré et du statut opérationnel global de mission.
+Une revue Go simple favorable conserve les gardes de contexte, contrat, candidat,
+fichiers et rapport Git. Une revue unknown/défavorable en protocole batch/fragment
+non porté est explicitement non qualifiée sur sa tâche ; son reçu de remplacement
+n’est pas consommé et elle ne bloque pas les revues simples voisines. Un avis
+favorable utilisant un protocole non porté refuse toujours. Aucun résultat
+unknown ne devient PASS, aucune preuve manquante n’est réparée et aucun agent
+n’est lancé par la lecture. Les erreurs IO des preuves consommées restent des
+refus ; restaurer les originaux permet de les réexaminer, sans réécrire l’histoire.
+Voir [le suivi de qualification Go](../reports/historical-go-qualification-20261108.md).
+
+Le bandeau de consultation historique indique « statut opérationnel non évalué » :
+il ne contredit pas la qualification des preuves demandée séparément dans le
+résumé calculé de Reprise et OODA. Le statut global et cette qualification sont
+deux observations différentes ; aucune n’accorde de droit d’exécution.
+
+Le lecteur de revue Git applique également la garde commune aux anciens chemins
+Go absolus passant par un alias racine. La forme standard .swarm/managed/Work,
+l’identité des états privés et des dossiers Work et le verrou partagé existant
+sont exigés ; les descripteurs restent ouverts pendant le calcul Git sur le
+chemin canonique contenu. Aucun fichier ni chemin enregistré n’est réécrit.
+Un autre état, un alias absent, une contention ou une erreur Git refuse ; la
+restauration des originaux permet la lecture suivante. Les causes de revue et
+de fermeture indépendantes sont conservées ensemble via Root Cleanup. Les
+observations protocol_verified/authority_verified restent fausses : il s’agit de
+concordance de données, pas d’un droit d’acceptation ni de confinement same-UID.
+
+
+### Attribution des commits de fixture historique
+
+Le témoin d'alias de racine utilise uniquement une identité synthétique locale à son dépôt fictif (`Fixture`, `fixture@invalid`), comme les fixtures Git existantes. Il ne lit ni n'écrit l'identité personnelle de l'opérateur et ne change pas l'attribution Git du produit. La recette `historical-mission-recorded-read` masque les configurations Git globale/système pour vérifier cette indépendance. Les témoins/refus/reprises d'alias restent requis ; un SDK retenu doit contenir le test corrigé. Ce contrat de fixture n'établit ni qualification d'une CI externe ni nouvelle acceptation produit.
+
+
+### Catalogue anglais de la lecture historique
+
+Les cinq libellés de lecture historique et de vérification du statut actuel sont définis dans `locales/en.json`, puis générés dans `web/i18n-en.js` par `node scripts/i18n/build.cjs`. Le catalogue source est également embarqué par le lecteur Rust `work_view.rs` : un fichier web modifié seul ne met pas à jour cette traduction côté moteur. `node scripts/i18n/build.cjs --check` et `node tests/i18n_test.cjs` contrôlent les octets générés et la parité. Ils ne prouvent ni un rebuild installé, ni la validité des preuves de la mission lue.
+
+### Reprise manuelle d’un worker en dépôt géré
+
+Le diagnostic `agent-state-preserved` indique que l’état de l’agent est
+enregistré et qu’une opération a échoué. Vérifier la cause typée pour
+distinguer un refus d’enregistrement du processus d’un échec de nettoyage.
+Relire l’état enregistré avant d’envisager une nouvelle tentative.
+
+Une tâche bloquée par un échec natif peut reprendre dans le même périmètre. Quand
+son plafond est absent, l’opérateur utilise `task update` avec la révision
+courante, `id`, `max_attempts`, `confirm_contract_revision: true` et
+`contract_revision_reason`. Il demande exactement une tentative de plus que le
+nombre consommé, dans la limite de la politique moteur. Le moteur exige le reçu
+natif original, un signal de fin en attente et un périmètre ouvert sans bail.
+Cette opération conserve les tentatives, les budgets et une éventuelle borne
+positive déjà enregistrée.
+
+Lors de `planning claim`, le moteur peut remettre l’événement de fin d’une
+annulation manuelle avant démarrage lorsque l’agent, la tentative, le journal
+de cycle de vie et l’état de la réservation concordent. La remise porte
+`cancelled_before_start: true` sans empreinte de reçu natif ni résultat complet.
+Elle conserve l’événement et la tentative. Une absence de reçu natif reste
+bloquante pour un worker démarré et les opérations de reprise et d’exécution
+continuent d’exiger le reçu natif original. Un reçu illisible ou invalide fait
+échouer la remise.
+
+Le détenteur du bail courant lie ensuite `planning decide` et son opération
+`retry` au signal de fin. `agent prepare` revalide cette décision et prépare
+une copie distincte de l’ordinal précédent à partir du commit candidat géré.
+`agent run` vérifie l’attribution de la copie et les preuves au départ effectif.
+La reprise gérée suit le parcours opérateur manuel. L’aperçu générique des
+lancements gérés conserve son refus. Une nouvelle tentative ne vaut ni validation
+ni acceptation.
+
+Les refus connus de budget ou d’occupation précèdent la création de la copie.
+Un refus plus tardif peut conserver la copie attribuée. Reprendre avec le même
+identifiant d’événement et les mêmes paramètres après vérification du refus.

@@ -95,6 +95,8 @@
   'input-document-io':'La lecture du document a échoué. Vérifiez la source avant de reprendre.',
   'root-schema-mismatch':'Le schéma du stockage est incomplet ou incompatible. Conservez les données et faites diagnostiquer la reprise.',
   "settings-web-policy-not-configured":"Adoptez explicitement les paramètres HTTP avant de démarrer ce serveur.",
+  "settings-p01-output-incomplete":"Renseignez les trois réglages P01 ensemble ou laissez-les tous non configurés.",
+  "settings-p01-output-window-required":"Saisissez une durée de fenêtre P01 strictement positive.",
   "settings-web-policy-incomplete":"Complétez le groupe de paramètres HTTP ; aucune valeur manquante n’est remplacée automatiquement.",
   "settings-web-requires-model-routing-policy":"Adoptez aussi les politiques précédentes avant le groupe HTTP.",
   "settings-web-address-invalid":"Saisissez une adresse locale valide : 127.0.0.1:PORT ou [::1]:PORT.",

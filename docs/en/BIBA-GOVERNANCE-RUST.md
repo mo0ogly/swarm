@@ -45,7 +45,9 @@ The `trust-transaction-audit-v1` report distinguishes `chain_verified`,
 `transaction_verified`, `complete` and `missing_evidence`. Completion requires a
 known completed effect; pending and unknown results remain explicit. The original
 mandate admission remains verifiable after revocation. `report_prefix_sequence`
-identifies the prefix before this read. `audit_access` carries sequence, hash,
+and `report_prefix_hash` identify the last entry in the verified prefix before
+this access. The entry may fall outside the transaction's filtered events.
+`audit_access` carries sequence, hash,
 actor and exact report digest; `report_base64` retains those report bytes before
 adding the access receipt. Compare this digest to the access event in a signed
 export. Internal verification does not recursively log reads. This does not
@@ -103,6 +105,14 @@ use different trusted keys for current and checkpoint anchors. Truncation and
 divergence from that prefix refuse. Caller-supplied trust inputs do not establish
 their own independence; copying them from an attacker-controlled bundle is unsafe.
 Admin deliberately never autofills the public pin from the signed bundle.
+
+To require this proof, use `trust public-verify-checkpoint --input verification.json`
+or `POST /api/v1/trust-actions?action=public-verify-checkpoint` in an authorized
+session. Supply the same request bytes with a separately acquired
+`trusted_checkpoint`. Success includes `checkpoint_verified:true`. A missing
+checkpoint fails with `trust-public-checkpoint-required`. Null and incomplete
+checkpoints fail with a format error. The existing operation keeps its optional
+checkpoint. Select strict mode outside the received document.
 
 The separate schema-1 domain is `swarm-rust-public-evidence-v1`. Ed25519 signs the
 shared Go-compatible codec's typed object in this order: `domain`, `schema_version`,
@@ -261,3 +271,14 @@ sequenceDiagram
 The enrolled-action button is resynchronized after every local action and respects the current in-flight gesture. An absent, unknown or out-of-scope source stays unavailable after success or error in another form. This update changes neither the prepared operation nor private fields and never supplies server authority.
 
 Local delivery: reusing an unchanged candidate also requires its retained qualification evidence. Missing proof requires a fresh build; incoherent proof refuses. A binary file alone does not establish a qualified reinstall.
+
+## Bounded proof of the Rust guard — T4.08
+
+The biba-t408-kani-strict-guard recipe runs Kani over the candidate's actual
+swarm-engine/src/biba.rs. Symbolic inputs cover all four levels and three
+operations. Four harnesses check the decision table, the fields retained
+on denial, and the absence of an integrity increase across read–write and
+read–invoke–write chains with fixed labels. A coverage check establishes that
+a chain including invocation can be fully allowed. The proof covers the pure
+function. Label attribution, transport,
+effect mediation and policy transitions require separate evidence.

@@ -61,7 +61,7 @@ mod tests {
         // location; a path never designates an initialized ledger nor proves
         // separation — the consumer enforces distinct roots at every call.
         // v50-v52 (ticket, temporary directory, access mode) are later groups.
-        assert_eq!(s.schema_version(), 52);
+        assert_eq!(s.schema_version(), 53);
         assert_eq!(
             s.paea_settlement_ledger_policy().unwrap(),
             "/var/lib/swarm/paea-settlement-ledger"
@@ -70,7 +70,7 @@ mod tests {
 
     #[test]
     fn historical_absence_refuses_without_fallback() {
-        let s = EngineSettingsValues::installation_defaults().unwrap();
+        let s = super::super::historical_settings_fixture(52);
         let mut v = serde_json::to_value(&s).unwrap();
         v.as_object_mut().unwrap().remove("paea_settlement_ledger_root");
         v.as_object_mut().unwrap().remove("web_login_ticket_seconds");
@@ -95,7 +95,7 @@ mod tests {
                 .insert("paea_settlement_ledger_root".into(), raw.into());
             let s: EngineSettingsValues = serde_json::from_value(v).unwrap();
             s.validate().unwrap();
-            assert_eq!(s.schema_version(), 52);
+            assert_eq!(s.schema_version(), 53);
             assert_eq!(s.paea_settlement_ledger_policy().unwrap(), raw);
         }
     }

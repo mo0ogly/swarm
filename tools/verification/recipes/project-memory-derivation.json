@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "id": "project-memory-derivation",
+  "inputs": [
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    "rust/crates/*/Cargo.toml",
+    "rust/crates/swarm-engine/src/**/*",
+    "tools/verification/cargo_space_guard.py",
+    "tools/verification/recipe.py"
+  ],
+  "environment": {
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+    "CARGO_INCREMENTAL": "0"
+  },
+  "steps": [
+    {
+      "id": "verify-attributed-derivation-and-withdrawal",
+      "command": [
+        "cargo", "test", "--locked", "--offline", "--manifest-path", "rust/Cargo.toml",
+        "-p", "swarm-engine", "--lib", "project_memory::tests::derivation_", "--", "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "derivation_admission_rejects_cycles_duplicates_and_foreign_work ... ok",
+        "derivation_revocation_reaches_transitive_uses_and_recovers ... ok",
+        "derivation_ranking_refuses_withdrawn_ancestry_before_scoring ... ok",
+        "derivation_sealed_memory_refuses_stale_source_and_isolates_key_withdrawal ... ok",
+        "derivation_sealed_ranking_admits_only_current_readable_content ... ok",
+        "derivation_ranking_refuses_duplicate_memory_before_scoring ... ok",
+        "derivation_diagnostics_omit_sql_detail_but_keep_the_cause ... ok",
+        "derivation_cipher_diagnostics_keep_the_typed_provenance_cause ... ok",
+        "8 passed; 0 failed"
+      ],
+      "required_stderr": ["revision-conflict", "project-memory-selected-twice"]
+    }
+  ]
+}
