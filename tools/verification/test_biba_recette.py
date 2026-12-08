@@ -19,33 +19,76 @@ ROW = {'position': 1, 'key': 'E1', 'id': 'biba-1',
        'cargo': [{'manifest': KEY[0], 'package': KEY[1], 'target': KEY[2], 'tests': ['a::tests::guard']}]}
 
 
+N = 'a::tests::guard'
+TOTAL_ONE = 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out\n'
+
+
 class ParseTests(unittest.TestCase):
     """Attribution of libtest lines to requested full paths."""
 
     def test_witness_full_path_is_credited(self):
-        """A valid line with the same preconditions as the fault cases passes."""
-        self.assertEqual(recette.parse_log('test a::tests::guard ... ok\n', {'a::tests::guard'}),
-                         {'a::tests::guard': 'ok'})
+        """A valid adjacent line with the same preconditions as the fault cases passes."""
+        self.assertEqual(recette.parse_log(f'test {N} ... ok\n' + TOTAL_ONE, {N}, 0), ({N: 'ok'}, set()))
 
     def test_homonym_in_another_module_is_not_credited(self):
         """Only the full path counts; the last segment alone proves nothing."""
-        self.assertEqual(recette.parse_log('test b::tests::guard ... ok\n', {'a::tests::guard'}), {})
+        self.assertEqual(recette.parse_log('test b::tests::guard ... ok\n' + TOTAL_ONE, {N}, 0)[0], {})
 
     def test_failure_wins_over_pass(self):
         """A repeated name keeps its failure."""
-        log = 'test a::tests::guard ... ok\ntest a::tests::guard ... FAILED\ntest a::tests::guard ... ok\n'
-        self.assertEqual(recette.parse_log(log, {'a::tests::guard'}), {'a::tests::guard': 'FAILED'})
+        log = f'test {N} ... ok\ntest {N} ... FAILED\ntest {N} ... ok\n'
+        self.assertEqual(recette.parse_log(log, {N}, 101)[0], {N: 'FAILED'})
 
-    def test_outcome_on_a_later_line_is_attached(self):
-        """A test printing on stdout reports its outcome on a following line."""
-        log = 'noise test a::tests::guard ... child output\nok\n'
-        self.assertEqual(recette.parse_log(log, {'a::tests::guard'}), {'a::tests::guard': 'ok'})
+    def test_ignored_line_with_its_reason_is_credited_as_ignored(self):
+        """libtest appends the ignore reason after the outcome."""
+        log = (f'test {N} ... ignored, requires explicit retained native source fixture\n'
+               'test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 9 filtered out\n')
+        self.assertEqual(recette.parse_log(log, {N}, 0), ({N: 'ignored'}, set()))
+
+    def test_ordinary_line_never_produces_a_pass(self):
+        """`setup ok` after an announced test is foreign output, not a verdict (second review)."""
+        log = f'test {N} ... \nsetup ok\n'
+        self.assertEqual(recette.parse_log(log, {N}, 0), ({}, set()))
+        self.assertEqual(recette.parse_log(log, {N}, 101), ({}, set()))
+
+    def test_separated_outcome_is_reconciled_by_exit_code_and_totals(self):
+        """Foreign output between name and outcome (pass 4, T3.05): totals decide."""
+        log = f'test {N} ... q03-receiver-returned: verify the receiver outcomeok\n' + TOTAL_ONE
+        self.assertEqual(recette.parse_log(log, {N}, 0), ({N: 'ok'}, {N}))
+
+    def test_reconciliation_is_refused_when_totals_do_not_match(self):
+        """A total that does not account for exactly the requested names credits nothing."""
+        log = f'test {N} ... noise\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out\n'
+        self.assertEqual(recette.parse_log(log, {N}, 0), ({}, set()))
+        two = f'test {N} ... noise\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out\n'
+        self.assertEqual(recette.parse_log(two, {N}, 0), ({}, set()))
+
+    def test_reconciliation_is_refused_on_cargo_failure(self):
+        """A non-zero exit never reconciles an announced test."""
+        self.assertEqual(recette.parse_log(f'test {N} ... noise\n' + TOTAL_ONE, {N}, 101), ({}, set()))
+
+    def test_failures_list_names_a_failed_test_without_adjacent_outcome(self):
+        """The libtest failures list is an unambiguous identity."""
+        log = (f'test {N} ... noise\nFAILED\n\nfailures:\n\n---- {N} stdout ----\npanic\n\nfailures:\n    {N}\n\n'
+               'test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out\n')
+        self.assertEqual(recette.parse_log(log, {N}, 101), ({N: 'FAILED'}, set()))
 
 
-    def test_outcome_after_foreign_output_on_the_same_line_is_attached(self):
-        """Another thread may print between the name and the outcome (pass 4, T3.05)."""
-        log = 'test a::tests::guard ... q03-receiver-returned: verify the receiver outcomeok\n'
-        self.assertEqual(recette.parse_log(log, {'a::tests::guard'}), {'a::tests::guard': 'ok'})
+class SourceTests(unittest.TestCase):
+    """Which working-tree states forbid binding a verdict to HEAD."""
+
+    def test_witness_clean_tree_with_foreign_notes_does_not_block(self):
+        """Untracked non-source files are recorded, not blocking."""
+        self.assertEqual(recette.blocking_changes('?? handoff.md\n?? deploy/build.json\n'), [])
+
+    def test_modified_tracked_file_blocks(self):
+        """Compiled sources would differ from the recorded commit."""
+        self.assertEqual(recette.blocking_changes(' M rust/crates/x/src/lib.rs\n?? notes.md\n'), [' M rust/crates/x/src/lib.rs'])
+
+    def test_untracked_rust_or_cargo_file_blocks(self):
+        """An untracked module or manifest can enter the build."""
+        self.assertEqual(recette.blocking_changes('?? rust/crates/x/src/new.rs\n?? rust/Cargo.lock\n'),
+                         ['?? rust/crates/x/src/new.rs', '?? rust/Cargo.lock'])
 
 
 class VerdictTests(unittest.TestCase):

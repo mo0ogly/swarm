@@ -37,9 +37,22 @@ caller must then provide what each one requires through the environment (for
 example a retained source fixture or a delivered binary and its digest); a
 missing precondition makes the test fail, which is reported as a failure.
 There is no global watchdog: Cargo runs to its own end and its progress is
-visible in the log files. A test that prints on stdout while another test of
-the same process reports its outcome can lose its own outcome line; it is then
-reported as not observed, never as passed.
+visible in the log files.
+
+Attribution: a test is credited from a line where its full name and its
+outcome are adjacent (`test NAME ... ok`), or from the libtest `failures:`
+list. No other line can produce an outcome. When foreign output separates a
+name from its outcome, the test is credited as passed only by reconciliation:
+the Cargo process exited 0 and its `test result:` totals account for exactly
+the requested names. Such tests are listed in `reconciled` in the receipt;
+without that reconciliation they are reported as not observed.
+
+Source identity: the runner refuses to start when a tracked file is modified
+or an untracked Rust or Cargo file exists, and records HEAD, its tree, the
+manifest base and whether that base is an ancestor of HEAD. The same state is
+read again after the last Cargo process; a difference fails the run
+(`sources.stable` false) because the verdicts can no longer be bound to the
+recorded commit. Ignored files (build outputs) are outside this control.
 """
 import argparse
 import json
@@ -49,10 +62,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-# A test may print on stdout between its name and its outcome, so the name is
-# searched anywhere in the line and the outcome may arrive on a later line.
-LINE = re.compile(r"test (\S+) \.\.\. ?(ok|FAILED|ignored)?")
-OUTCOME = re.compile(r"(ok|FAILED|ignored)\s*$")
+# An outcome counts only when adjacent to the full test name on one line.
+# libtest appends the ignore reason after the outcome: `... ignored, <reason>`.
+STRICT = re.compile(r"test (\S+) \.\.\. (?:(ok|FAILED|ignored)\s*$|(ignored), )")
+ANNOUNCED = re.compile(r"test (\S+) \.\.\. ")
+TOTALS = re.compile(r"^test result: \w+\. (\d+) passed; (\d+) failed; (\d+) ignored;")
+SOURCE_SUFFIXES = (".rs", ".toml", ".lock")
 
 
 def refuse(message):
@@ -82,32 +97,46 @@ def command_for(key, names, include_ignored, serial):
             *(["--test-threads=1"] if serial else []), *sorted(names)]
 
 
-def parse_log(text, names):
-    """Return {full test name: outcome} for the requested names found in a log.
+def parse_log(text, names, exit_code):
+    """Return ({full test name: outcome}, reconciled names) for one Cargo log.
 
-    Only a full libtest path equal to a requested name is credited. When a
-    name is reported several times, a failure wins over a pass.
+    A requested name is credited from a line where name and outcome are
+    adjacent, or as FAILED from the `failures:` list. A name announced without
+    an adjacent outcome is credited `ok` only when `exit_code` is 0 and the
+    `test result:` totals equal the requested set exactly; it is then also
+    returned in the reconciled set. A failure wins over a pass.
     """
-    seen, pending = {}, None
+    seen, announced, in_failures, totals = {}, set(), False, [0, 0, 0]
     rank = {"FAILED": 2, "ok": 1, "ignored": 0}
     for line in text.splitlines():
-        m = LINE.search(line)
-        if m:
-            name, outcome = m.group(1), m.group(2)
-            if not outcome and (o := OUTCOME.search(line[m.end():])):
-                outcome = o.group(1)  # foreign output sits between the name and the outcome
-            pending = None if outcome else name
-        elif pending and (o := OUTCOME.search(line)):
-            name, outcome, pending = pending, o.group(1), None
-        else:
+        if (t := TOTALS.match(line)):
+            totals = [a + int(b) for a, b in zip(totals, t.groups())]
+            in_failures = False
             continue
-        if outcome and name in names and rank[outcome] >= rank.get(seen.get(name, "ignored"), 0):
+        if line.strip() == "failures:":
+            in_failures = True
+            continue
+        name, outcome = None, None
+        if (m := STRICT.search(line)):
+            name, outcome = m.group(1), m.group(2) or m.group(3)
+        elif in_failures and line.startswith("    ") and line.strip() in names:
+            name, outcome = line.strip(), "FAILED"
+        elif (m := ANNOUNCED.search(line)) and m.group(1) in names:
+            announced.add(m.group(1))
+        if name in names and rank[outcome] >= rank.get(seen.get(name, "ignored"), 0):
             seen[name] = outcome
-    return seen
+    unresolved = announced - set(seen)
+    passed, failed, ignored = totals
+    accounted = (exit_code == 0 and failed == 0 and passed + ignored == len(names)
+                 and passed == sum(1 for o in seen.values() if o == "ok") + len(unresolved))
+    reconciled = unresolved if accounted else set()
+    for name in reconciled:
+        seen[name] = "ok"
+    return seen, reconciled
 
 
 def run_target(index, key, names, target_dirs, out, repo, include_ignored=False, serial=False):
-    """Run one Cargo target; return {test name: outcome} and the exit code."""
+    """Run one Cargo target; return {test name: outcome}, reconciled names, exit code."""
     command = command_for(key, names, include_ignored, serial)
     log = out / f"{index:02d}-{key[1]}-{key[2]}.log"
     env = dict(os.environ, CARGO_TARGET_DIR=target_dirs[key[0]])
@@ -115,7 +144,33 @@ def run_target(index, key, names, target_dirs, out, repo, include_ignored=False,
         handle.write("$ " + " ".join(command) + "\n")
         handle.flush()
         code = subprocess.run(command, cwd=repo, env=env, stdout=handle, stderr=subprocess.STDOUT).returncode
-    return parse_log(log.read_text(errors="replace"), names), code
+    seen, reconciled = parse_log(log.read_text(errors="replace"), set(names), code)
+    return seen, reconciled, code
+
+
+def blocking_changes(porcelain):
+    """Paths of `git status --porcelain` that can change what Cargo compiles.
+
+    Every modified, added, deleted or renamed tracked path blocks; an
+    untracked path blocks when it is a Rust or Cargo file.
+    """
+    blocking = []
+    for line in porcelain.splitlines():
+        state, path = line[:2], line[3:]
+        if state != "??" or path.endswith(SOURCE_SUFFIXES):
+            blocking.append(line)
+    return blocking
+
+
+def source_state(repo, base):
+    """Identity of the sources Cargo will read: commit, tree, base and status."""
+    def git(*args):
+        return subprocess.run(["git", *args], capture_output=True, text=True, cwd=repo)
+    status = git("status", "--porcelain=v1", "--untracked-files=all").stdout
+    return {"head": git("rev-parse", "HEAD").stdout.strip(), "tree": git("rev-parse", "HEAD^{tree}").stdout.strip(),
+            "base": base, "base_is_ancestor": bool(base) and git("merge-base", "--is-ancestor", base, "HEAD").returncode == 0,
+            "blocking_changes": blocking_changes(status),
+            "untracked_other": sorted(line[3:] for line in status.splitlines() if line[:2] == "??" and not line.endswith(SOURCE_SUFFIXES))}
 
 
 def verdicts(rows, observed, exits):
@@ -195,25 +250,35 @@ def main():
         refuse(f"output directory already exists: {out}")
     out.mkdir(parents=True)
     repo = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip()
-    head = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True, cwd=repo).stdout.strip()
+    before = source_state(repo, data.get("ref"))
+    if before["blocking_changes"]:
+        out.rmdir()
+        refuse("sources differ from HEAD: " + "; ".join(before["blocking_changes"][:5]))
 
-    observed, exits = {}, {}
+    observed, exits, reconciled = {}, {}, []
     for index, (key, names) in enumerate(sorted(targets.items()), 1):
         print(f"[{index}/{len(targets)}] {key[1]} {key[2]} ({len(names)} tests)", flush=True)
-        seen, code = run_target(index, key, names, target_dirs, out, repo, args.include_ignored, "/".join(key) in serial)
+        seen, credited, code = run_target(index, key, names, target_dirs, out, repo, args.include_ignored, "/".join(key) in serial)
+        reconciled += [f"{key[1]}/{key[2]}::{name}" for name in sorted(credited)]
         exits[key] = code
         for name, outcome in seen.items():
             observed[(key, name)] = outcome
 
+    after = source_state(repo, data.get("ref"))
+    stable = after == before
     report, bad = verdicts(rows, observed, exits)
+    bad = bad or not stable
     for entry in report:
         print(f"{entry['position']:>2} {entry['key']:<14} {entry['verdict']:<20} ok={len(entry['passed'])} "
               f"failed={len(entry['failed'])} ignored={len(entry['ignored'])} missing={len(entry['not_observed'])}")
     for key, code in sorted(exits.items()):
         if code != 0:
             print(f"cargo exit {code}: {'/'.join(key)}")
+    if not stable:
+        print("sources changed during the run: verdicts are not bound to the recorded commit")
     (out / "result.json").write_text(json.dumps(
-        {"schema_version": 2, "head": head, "manifest_ref": data.get("ref"), "include_ignored": args.include_ignored,
+        {"schema_version": 3, "head": before["head"], "sources": dict(before, stable=stable, after=None if stable else after),
+         "reconciled": reconciled, "manifest_ref": data.get("ref"), "include_ignored": args.include_ignored,
          "serial_targets": sorted(serial & {"/".join(k) for k in targets}),
          "cargo_exit": {"/".join(k): c for k, c in exits.items()}, "entries": report},
         ensure_ascii=False, indent=1) + "\n")
