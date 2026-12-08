@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "id": "submitted-worker-custody-fixture",
+  "inputs": [
+    "tests/rust_submitted_worker_custody_fixture.py",
+    "tests/rust_managed_manual_worker.py",
+    "tests/rust_managed_planning.py",
+    "tests/rust_managed_repository_bootstrap.py",
+    "tests/rust_agent_model_route.py",
+    "tests/fixture_area.py",
+    "rust/crates/swarm-cli/src/agent.rs",
+    "rust/crates/swarm-engine/src/root_store/managed_worker_custody.rs",
+    "rust/crates/swarm-engine/src/root_store/task_validation.rs",
+    "rust/crates/swarm-engine/src/managed_repository_result.rs",
+    "tools/verification/README.md"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "submitted-custody-fixture",
+      "command": [
+        "python3",
+        "-B",
+        "-c",
+        "import os,subprocess,sys\nsubprocess.run([sys.executable,'-B','tests/rust_submitted_worker_custody_fixture.py','--native-preview','--binary',os.environ['SWARM_STATUS_CONTRACT_BINARY'],'--profile',os.environ['SWARM_STATUS_CONTRACT_PROFILE'],'--output',os.environ['SWARM_SUBMITTED_CUSTODY_FIXTURE_OUTPUT']],check=True)\n"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS managed-manual-retained-handoff-submitted-awaits-validation",
+        "PASS submitted-custody-native-preview-stable-without-copy",
+        "PASS submitted-custody-fixture"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

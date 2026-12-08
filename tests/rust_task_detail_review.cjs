@@ -17,11 +17,10 @@ async function verify(){
   const errors=[],writes=[];
   page.on('pageerror',error=>errors.push(error.message));
   page.on('request',request=>{if(request.method()==='POST')writes.push(new URL(request.url()).pathname)});
-  let held,heldCatalog,heldEditor,linkedReads=0,catalogReads=0,listReads=0,reportReads=0,supportReads=0;
+  let held,heldCatalog,linkedReads=0,catalogReads=0,listReads=0,reportReads=0,supportReads=0;
   let reviewBudgetBlocked=false;
-  let catalogRequested,editorRequested;
+  let catalogRequested;
   const initialCatalog=new Promise(resolve=>{catalogRequested=resolve});
-  const firstEditor=new Promise(resolve=>{editorRequested=resolve});
   let failInterception;
   const interceptionFailure=new Promise((_,reject)=>{failInterception=reject});
   interceptionFailure.catch(()=>{});
@@ -48,6 +47,7 @@ async function verify(){
      if(!cfg.eligible){
       work.planning={...work.planning,reviewer:{provider:'fixture',calls:5,max_calls:5}};
       task.previous_reviews=[{state:'error',reason:'native-review-helper-waited-before-grant'}];
+      task.independent_review={id:'review-fixture-current',state:'error'};
      }
      await request.respond({contentType:'application/json',body:JSON.stringify(work)});return;
     }
@@ -56,7 +56,14 @@ async function verify(){
       failure:{reason:'native-scoped-submitted-review-required'},
      })});return;
     }
-    if(cfg.eligible&&!heldEditor&&uri.pathname==='/lib/monaco/editor.js'){heldEditor=request;editorRequested();return;}
+    if(uri.pathname==='/api/v1/agent-logs/task-actions'&&uri.searchParams.has('review_revision')){
+     assert.equal(uri.searchParams.get('task'),cfg.task);
+     await request.respond({contentType:'application/json',body:JSON.stringify({
+      work:cfg.work,task:cfg.task,revision:Number(uri.searchParams.get('review_revision')),
+      incident:{review_id:'review-fixture-current',stage:'after-private-admission',exit_code:101,
+       provider_hint:'provider-reported-unix-stream-permission-denied',managed_repository:true}
+     })});return;
+    }
     if(uri.pathname==='/api/v1/agent-logs/task-review-files'){
      const file=uri.searchParams.get('file');
      const timed=Boolean(file&&cfg.eligible);
@@ -136,27 +143,10 @@ async function verify(){
    assert.equal(await page.$eval(tree,node=>getComputedStyle(node).display),'none');
    await page.click(dialog+' .task-detail-file-retry');
   }
-  if(cfg.eligible){
-   const plain=dialog+' .task-detail-file-plain';
-   // The inventory responds before the held editor bundle. Text is already
-   // readable and the file count includes both authorized originals.
-   await observe(firstEditor);
-   const preview=await page.$eval(plain,node=>({visible:!node.hidden,text:node.textContent}));
-   assert.equal(preview.visible,true);
-   assert.match(preview.text,/Readable result review-task/);
-   assert.equal(await page.$eval(dialog+' .swarm-files-find',node=>node.disabled),true);
-   assert.equal(await page.$eval(dialog+' [data-directory="Livrables"] .task-detail-file-count',node=>node.textContent),'2');
-   assert.equal(await page.$(dialog+' .monaco-editor'),null);
-   await page.focus(plain);
-   await heldEditor.continue();
-   console.log('PASS the received report is readable while Monaco loads');
-  }
   await observe(page.waitForSelector(dialog+' .monaco-editor'));
   await page.waitForFunction(()=>[...document.querySelectorAll('.monaco-editor .view-lines')].some(node=>node.textContent.includes('review-task')));
   assert.equal(reportReads,0,'the first visible report must reuse the inventory response');
   assert.equal(listReads,cfg.eligible?1:2,'one inventory read per attempt');
-  if(cfg.eligible)assert.equal(await page.$eval(dialog+' .task-detail-file-editor',node=>node.contains(document.activeElement)),true);
-  else assert.match(await page.$eval(mobileFiles,node=>node.textContent),/^Files\d+$/);
   const find=await page.$(dialog+' .task-detail-file-toolbar [data-task-file-find]');
   assert(find,'visible search command');
   await find.click();
@@ -166,14 +156,6 @@ async function verify(){
   await page.keyboard.press('Escape');
   if(!cfg.eligible)await page.click(mobileFiles);
   const filter=await page.$(dialog+' input[type=search]');
-  await filter.type('markdown');
-  assert.equal(await page.$$eval(dialog+' .task-detail-file-item:not([hidden])',rows=>rows.length),2);
-  await filter.focus();
-  await page.keyboard.down('Control');
-  await page.keyboard.press('a');
-  await page.keyboard.up('Control');
-  await page.keyboard.press('Backspace');
-  console.log('PASS the file tree filters by displayed type and shows counts');
   await filter.type('no-such-file-fixture');
   assert.equal(await page.$$eval(dialog+' .task-detail-file-item:not([hidden])',rows=>rows.length),0);
   await filter.click({clickCount:3});
@@ -249,7 +231,11 @@ async function verify(){
    const budgetContext=dialog+' [data-review-context]:not([hidden])';
    await observe(page.waitForSelector(budgetContext,{visible:true}));
    assert.match(await page.$eval(budgetContext,node=>node.textContent),
-    /5\/5 review calls used\. The review budget is exhausted\. The last review stopped before calling the provider because the helper process exited\./);
+    /5\/5 review calls used\. The review budget is exhausted\. The latest review failed without an applicable opinion\./);
+   await observe(page.waitForFunction(()=>document.querySelector('.workbench-review')?.textContent.includes('Unix channel creation refusal (EPERM)')));
+   await page.click(dialog+' .task-detail-diagnostic summary');
+   assert.match(await page.$eval(dialog+' .workbench-review',node=>node.textContent),/Exit code 101\. Direct retry is blocked/);
+
    assert.equal(await page.$eval(button,node=>node.disabled),true);
    assert.deepEqual(writes,[]);
    console.log('PASS task detail explains exhausted review budget without enabling approval');

@@ -227,28 +227,33 @@ fn retain_result_using(
 /// artifact hash must agree. Missing/corrupt/replaced data refuses; no repair or
 /// acceptance is inferred. Owned descriptors and all close causes are retained.
 pub(crate) fn verify_result(root: &Path, work: &Work, agent: &Agent, settings: &EngineSettingsDocument) -> Result<RetainedResult, E> {
-    with_storage(root, work, false, |dir| {
-        repository(dir, work, settings)?;
-        let p = proof(dir, &format!("native-worker-{}.json", agent.id))?;
-        inside(dir.child("results", false).map_err(|e| E::caused("managed-result-parent", e))?, |results| {
-            inside(results.child(&agent.id, false).map_err(|e| E::caused("managed-result-directory", e))?, |result| {
-                let raw = result.read("result.json").map_err(|e| E::caused("managed-result-read", e))?;
-                let value: RetainedResult = serde_json::from_slice(&raw).map_err(|e| E::caused("managed-result-invalid", e))?;
-                if crate::encode_model(&value).map_err(|e| E::caused("managed-result-encode", e))? != raw
-                    || value.schema_version != 1 || value.work != work.id || value.task != agent.task_id || value.agent != agent.id || value.attempt != agent.attempt_id || value.base != p.base
-                    || value.attribution_sha256 != hash(&crate::encode_model(&p).map_err(|e| E::caused("managed-result-attribution", e))?)
-                    || value.report_path != format!(".swarm/managed/{}/results/{}/report.md", work.id, agent.id) {
-                    return Err(E::Refused("managed-result-binding-mismatch"));
-                }
-                inside(dir.child("repository.git", false).map_err(|e| E::caused("managed-result-repository", e))?, |bare| {
-                    let name = format!("refs/swarm/attempts/{}", agent.id);
-                    if reference(&bare.process_path(), &name, settings)?.as_ref() != Some(&value.commit) { return Err(E::Refused("managed-result-ref-mismatch")); }
-                    let repo = work.planning.as_deref().and_then(|v| v.repository.as_deref()).ok_or(E::Refused("managed-repository-required"))?;
-                    let path = if repo.project_subdir.is_empty() { format!("docs/{}.md", agent.task_id) } else { format!("{}/docs/{}.md", repo.project_subdir, agent.task_id) };
-                    let bytes = report_bytes(&bare.process_path(), &value.commit, &p.base, &path, settings)?;
-                    if hash(&bytes) != value.report_sha256 || result.read("report.md").map_err(|e| E::caused("managed-result-report-read", e))? != bytes { return Err(E::Refused("managed-result-report-mismatch")); }
-                    Ok(value)
-                })
+    with_storage(root, work, false, |dir| verify_bound_result(dir, work, agent, settings))
+}
+
+/// Verify the same retained result while the caller owns the managed lane.
+/// The supplied directory is the already bound Work storage. Missing or
+/// changed original bytes refuse. The operation does not mutate storage.
+pub(super) fn verify_bound_result(dir: &LocalDirectory, work: &Work, agent: &Agent, settings: &EngineSettingsDocument) -> Result<RetainedResult, E> {
+    repository(dir, work, settings)?;
+    let p = proof(dir, &format!("native-worker-{}.json", agent.id))?;
+    inside(dir.child("results", false).map_err(|e| E::caused("managed-result-parent", e))?, |results| {
+        inside(results.child(&agent.id, false).map_err(|e| E::caused("managed-result-directory", e))?, |result| {
+            let raw = result.read("result.json").map_err(|e| E::caused("managed-result-read", e))?;
+            let value: RetainedResult = serde_json::from_slice(&raw).map_err(|e| E::caused("managed-result-invalid", e))?;
+            if crate::encode_model(&value).map_err(|e| E::caused("managed-result-encode", e))? != raw
+                || value.schema_version != 1 || value.work != work.id || value.task != agent.task_id || value.agent != agent.id || value.attempt != agent.attempt_id || value.base != p.base
+                || value.attribution_sha256 != hash(&crate::encode_model(&p).map_err(|e| E::caused("managed-result-attribution", e))?)
+                || value.report_path != format!(".swarm/managed/{}/results/{}/report.md", work.id, agent.id) {
+                return Err(E::Refused("managed-result-binding-mismatch"));
+            }
+            inside(dir.child("repository.git", false).map_err(|e| E::caused("managed-result-repository", e))?, |bare| {
+                let name = format!("refs/swarm/attempts/{}", agent.id);
+                if reference(&bare.process_path(), &name, settings)?.as_ref() != Some(&value.commit) { return Err(E::Refused("managed-result-ref-mismatch")); }
+                let repo = work.planning.as_deref().and_then(|v| v.repository.as_deref()).ok_or(E::Refused("managed-repository-required"))?;
+                let path = if repo.project_subdir.is_empty() { format!("docs/{}.md", agent.task_id) } else { format!("{}/docs/{}.md", repo.project_subdir, agent.task_id) };
+                let bytes = report_bytes(&bare.process_path(), &value.commit, &p.base, &path, settings)?;
+                if hash(&bytes) != value.report_sha256 || result.read("report.md").map_err(|e| E::caused("managed-result-report-read", e))? != bytes { return Err(E::Refused("managed-result-report-mismatch")); }
+                Ok(value)
             })
         })
     })

@@ -83,7 +83,7 @@ Implémentation Linux vérifiée sur fixtures natives isolées dans le lot169. L
 
 L’observateur en lecture seule partage la projection terminale Agent/réservation de recovery ; il n’appelle aucune récupération, n’écrit aucun état et ne rembourse aucune tentative. Il vérifie identité du Root original, ligne terminale complète, ownership normalisé, snapshot/contexte natifs, collecte kernel enregistrée, libération de workspace et disposition gate/sortie explicite. Attente/libération inconnue ou exécution en quarantaine/drainage refuse. Une sortie logique invalide connue peut être décrite pour correction, jamais comme acceptation de qualité. Un refus connu du helper est distingué d’un possible démarrage provider ; aucune exécution n’est devinée.
 
-`attempt_ended` est relié exactement à l’originale courante/antérieure, au résultat de l’agent et à son périmètre. Le contexte sélectionné `worker_completions` contient IDs événement/tâche/tentative/agent, résultat et observations sortie/démarrage. Une fin native inclut le SHA original. Une annulation manuelle avant démarrage prouvée porte `cancelled_before_start: true`. Aucun prompt/capture brut ou host/stamp PID. Ces octets entrent dans le hash de contexte et le fence de fraîcheur de remise existants. Les anciens événements gardent leur contrat d’acquittement historique seul.
+`attempt_ended` est relié exactement à l’originale courante/antérieure, au résultat de l’agent et à son périmètre. Le contexte sélectionné `worker_completions` contient IDs événement/tâche/tentative/agent, résultat, SHA original et observations sortie/démarrage ; aucun prompt/capture brut ou host/stamp PID. Ces octets entrent dans le hash de contexte et le fence de fraîcheur de remise existants. Les anciens événements gardent leur contrat d’acquittement historique seul.
 
 Seule une décision explicite de reprise avec correction nouvelle et capacité sauvegardée d’essais peut poser le signal persistant. Originale et décision/input/acquittement canoniques sont relus avant admission et avant exécution native après création de la nouvelle tentative. La reprise de revue reste distincte ; une ancienne revue non liée n’autorise jamais la reprise après un worker plus récent en échec. Pas de nouvelle tâche ou reset des compteurs pour contourner les limites. Les preuves du lot169 distinguent fin0 témoin, fin17 réelle, décision native, deuxième worker0 et rapport soumis. Cinq altérations avant modèle (attente, gate, projection, JSON invalide et originale absente), puis attente inconnue au préflight refusent sans mutation/appel/réserve/exécution ; restauration exacte et même agent queued exécuté. Les historiques et originaux restent conservés, le rapport nouveau est soumis et non accepté. Une interruption, un refus pré-exec ou une sortie logique invalide sont reconnus par le contrat, sans parcours natif positif revendiqué ici. Aucun conducteur autonome ni installation annoncé.
 
@@ -412,16 +412,48 @@ flowchart TD
   G -.-> J[Intégration et acceptation encore non portées]
 ```
 
-La branche est limitée à une première tentative manuelle. Preview managed,
-départ automatique/FIFO, retry, résultat Git immuable et publication restent
-refusés ou non raccordés ; le statut historique managed reste limité aux tâches
-initiales sans Agent. Les copies historiques Go restent à qualifier.
+Pour les demandes gérées prises en charge par l’admission native,
+`agent preview` vérifie le dépôt et l’intention exacte sous un verrou partagé.
+Une copie publiée pour cette intention est vérifiée contre le candidat courant.
+Une copie à créer ou à publier renvoie `managed-worker-copy-preparation-required`.
+Un emplacement occupé sans preuve de cette intention renvoie
+`managed-worker-unattributed-copy`. Un changement de base renvoie
+`managed-worker-base-changed`. L’aperçu ne prépare ni ne réattribue de copie.
+Après vérification d’une copie existante, le prévol hôte peut créer et retirer
+une sonde d’écriture temporaire. La transaction d’admission est annulée
+et le parcours de lancement revérifie les préconditions. Les copies historiques
+Go restent à qualifier.
 Recette permanente : `managed-manual-worker.json` (cas normal puis sous-projet,
 refus d’attribution/copie avant départ, reprise, perte de Git après départ et
 annulation avec workspace manquant). Vérification locale sans installation,
 revue indépendante ou acceptation globale :
 [preuves1390](../plans/migration-rust/evidence/20261024-managed-manual1390/PLAN.md).
 
+
+Pour examiner une première copie historique, appeler
+`swarm-rust agent custody-preview WORK TASK EVENT --root ROOT --json`
+avec l’identifiant de l’événement d’origine. L’observation en lecture seule lie
+son manifeste canonique, le HEAD Git et les identités des répertoires à la tâche
+et à la révision enregistrées. Un Agent, un événement, une réservation, une
+tentative conservée sur un chemin chevauchant, une intégration active ou un
+tour FIFO en attente ou acquis peut provoquer un refus. Un résultat positif
+fournit l’attribution historique et le candidat courant. La commande préserve
+le stockage et la file et n’autorise ni admission, ni exécution, ni déplacement.
+
+Le parcours de développement `agent custody-plan WORK TASK EVENT` prépare une
+intention de conservation pour une première copie historique. Il peut retenir
+un seul tour FIFO en attente, sans Agent, sur l’espace exact de la même tâche.
+`agent custody-retire WORK TASK EVENT --input FILE` exige le plan exact et
+une nouvelle vérification native sous transaction et verrou géré exclusif.
+Il journalise l’intention avant le déplacement sans remplacement, préserve le
+manifeste et les octets de la copie, puis scelle le reçu. Une erreur après
+déplacement laisse une reprise explicite avec le même plan. Après un
+déplacement visible, une nouvelle révision étrangère à la copie n'empêche pas
+de sceller le reçu si l'intention, l'archive et le tour FIFO concordent encore.
+Un déplacement initial exige toujours un plan actuel. Une préparation
+concurrente refuse pendant la conservation incomplète et l’intention historique
+ne peut préparer une autre copie. Le tour FIFO et la base SQL ne sont pas écrits.
+La conservation ne réserve ni ne lance une nouvelle tentative.
 
 ## Alias historiques du stockage géré
 
@@ -521,15 +553,6 @@ nombre consommé, dans la limite de la politique moteur. Le moteur exige le reç
 natif original, un signal de fin en attente et un périmètre ouvert sans bail.
 Cette opération conserve les tentatives, les budgets et une éventuelle borne
 positive déjà enregistrée.
-
-Lors de `planning claim`, le moteur peut remettre l’événement de fin d’une
-annulation manuelle avant démarrage lorsque l’agent, la tentative, le journal
-de cycle de vie et l’état de la réservation concordent. La remise porte
-`cancelled_before_start: true` sans empreinte de reçu natif ni résultat complet.
-Elle conserve l’événement et la tentative. Une absence de reçu natif reste
-bloquante pour un worker démarré et les opérations de reprise et d’exécution
-continuent d’exiger le reçu natif original. Un reçu illisible ou invalide fait
-échouer la remise.
 
 Le détenteur du bail courant lie ensuite `planning decide` et son opération
 `retry` au signal de fin. `agent prepare` revalide cette décision et prépare

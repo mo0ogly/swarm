@@ -46,6 +46,18 @@ and CSRF. It is never authorized by a client level claim. `show`, `export` and
 `anchor` are operator audit views; `read-object`/`read-original` are business
 reads gated by the strict Biba monitor, including no-read-down.
 
+Full HTTP export requires a current I3 identity with the `admin` role. The
+engine checks this authority before producing the export. The Actions and Audit
+views use the Admin field for **Export evidence** and show a local refusal
+before any request when it is empty. Local CLI export uses the authority to access
+the opened Root. The proof format remains verifiable.
+
+A `commit` with an active mandate and missing approval records the attributed
+reason in the audit. Its public body reports `denied` and
+`business_mutated: false` with a generic reason. Authenticated replay of this
+same refusal returns the same public reply, including for the exact historical
+shape. Stored bytes, internal proof and business state are preserved.
+
 After initial setup of an unconfigured root, HTTP `config-preview` and
 `config-apply`, including replays, require a current I3 identity with the `admin`
 role, checked under the Trust lock (shared for preview, exclusive for apply). Cookie alone, I1/I2 or a suspended

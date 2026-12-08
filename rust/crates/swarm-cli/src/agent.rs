@@ -23,6 +23,14 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
         return prepare(a, out);
     }
     #[cfg(target_os = "linux")]
+    if a.pos.get(1).is_some_and(|v| matches!(v.as_str(), "custody-preview" | "custody-plan" | "custody-retire")) {
+        return custody_preview(a, out);
+    }
+    #[cfg(target_os = "linux")]
+    if a.pos.get(1).is_some_and(|v| matches!(v.as_str(), "custody-submitted-preview" | "custody-submitted-plan" | "custody-submitted-retire")) {
+        return submitted_custody(a, out);
+    }
+    #[cfg(target_os = "linux")]
     if a.pos.get(1).is_some_and(|v| v == "history") {
         return super::agent_history::execute(a, out);
     }
@@ -392,4 +400,100 @@ fn list_snapshot(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
 #[cfg(not(target_os = "linux"))]
 fn list_snapshot(_a: &Arguments, _out: &mut dyn Write) -> Result<u8, CliError> {
     Err(CliError::Unsupported)
+}
+
+/// Observe or plan with a read-only Root. Retirement requires its exact plan
+/// and an existing writable Root. Close/output failures remain errors: an
+/// interrupted retirement must be reconciled with the same plan. It grants
+/// neither an Agent reservation nor authority to execute the task.
+#[cfg(target_os = "linux")]
+fn custody_preview(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
+    let retire = a.pos[1] == "custody-retire";
+    if a.pos.len() != 5 || retire == a.input.is_empty() || !a.output.is_empty()
+        || a.server || !a.task.is_empty() || a.phase != "delivery"
+    {
+        return Err(CliError::Usage);
+    }
+    let plan = if retire {
+        let bytes = if a.input == "-" {
+            swarm_engine::read_command_document(&mut std::io::stdin().lock())
+        } else {
+            swarm_engine::read_command_file(Path::new(&a.input))
+        }.map_err(CliError::CommandInput)?;
+        let plan: swarm_engine::ManagedWorkerCustodyObservation =
+            serde_json::from_slice(&bytes).map_err(|_| CliError::Usage)?;
+        if plan.work != a.pos[2] || plan.task != a.pos[3] || plan.original_event != a.pos[4] {
+            return Err(CliError::Usage);
+        }
+        Some(plan)
+    } else {
+        None
+    };
+    let root_error = |e| CliError::Root(Box::new(e));
+    let store = swarm_engine::RootStore::open(Path::new(&a.root), retire).map_err(root_error)?;
+    let observation = match plan {
+        Some(plan) => store.retire_managed_worker_copy(&plan),
+        None if a.pos[1] == "custody-plan" =>
+            store.plan_managed_worker_custody(&a.pos[2], &a.pos[3], &a.pos[4]),
+        None => store.observe_managed_worker_custody(&a.pos[2], &a.pos[3], &a.pos[4]),
+    };
+    let result = observation.map_err(root_error)
+        .and_then(|value| json_bytes(&value).map_err(CliError::Output));
+    match (result, store.close()) {
+        (Ok(bytes), Ok(())) => write_output(out, &bytes).map(|()| 0),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(_), Err(error)) => Err(root_error(error)),
+        (Err(primary), Err(cleanup)) => Err(CliError::RootCleanup {
+            primary: Box::new(primary),
+            cleanup: Box::new(cleanup),
+        }),
+    }
+}
+
+/// Observe, plan or replay a submitted copy's custody without changing Work.
+/// The writer requires the exact plan and emits only after the owned Root closes.
+#[cfg(target_os = "linux")]
+fn submitted_custody(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
+    let retire = a.pos[1] == "custody-submitted-retire";
+    if a.pos.len() != 5 || retire == a.input.is_empty() || !a.output.is_empty()
+        || a.server || !a.task.is_empty() || a.phase != "delivery"
+    {
+        return Err(CliError::Usage);
+    }
+    let (work, task, agent) = (&a.pos[2], &a.pos[3], &a.pos[4]);
+    let plan = if retire {
+        let bytes = if a.input == "-" {
+            swarm_engine::read_command_document(&mut std::io::stdin().lock())
+        } else {
+            swarm_engine::read_command_file(Path::new(&a.input))
+        }.map_err(CliError::CommandInput)?;
+        let expected: swarm_engine::SubmittedWorkerRetirementPlan =
+            serde_json::from_slice(&bytes).map_err(|_| CliError::Usage)?;
+        let subject = &expected.observation;
+        if (&subject.work, &subject.task, &subject.agent) != (work, task, agent) {
+            return Err(CliError::Usage);
+        }
+        Some(expected)
+    } else {
+        None
+    };
+    let root_error = |error| CliError::Root(Box::new(error));
+    let root = swarm_engine::RootStore::open(Path::new(&a.root), retire).map_err(root_error)?;
+    let result = match plan {
+        Some(plan) => root.retire_submitted_worker_copy(&plan).map_err(root_error)
+            .and_then(|value| json_bytes(&value).map_err(CliError::Output)),
+        None if a.pos[1] == "custody-submitted-plan" => root.plan_submitted_worker_retirement(work, task, agent)
+            .map_err(root_error).and_then(|value| json_bytes(&value).map_err(CliError::Output)),
+        None => root.observe_submitted_worker_custody(work, task, agent)
+            .map_err(root_error).and_then(|value| json_bytes(&value).map_err(CliError::Output)),
+    };
+    match (result, root.close()) {
+        (Ok(bytes), Ok(())) => write_output(out, &bytes).map(|()| 0),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(_), Err(error)) => Err(root_error(error)),
+        (Err(primary), Err(cleanup)) => Err(CliError::RootCleanup {
+            primary: Box::new(primary),
+            cleanup: Box::new(cleanup),
+        }),
+    }
 }

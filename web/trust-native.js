@@ -100,7 +100,7 @@ function encode(value){function walk(v,key=''){if(numeric.has(key)){const text=S
 
 /** Validate transport/JSON and surface the exact denial. Never automatic retry;
  * API is same-origin behind the native operator session and CSRF gate. */
-async function api(op,body,enrolledPassword=null){const headers={};if(body!==undefined){headers['Content-Type']='application/json';headers['X-Swarm-CSRF']=csrf;}const admin=(op.startsWith('blp-')&&op!=='blp-check')||op==='config-preview'||op==='config-apply'||op==='audit-transaction'||op.startsWith('evidence-key-')||op==='public-anchor',token=$(admin?'trust-admin-token':'token').value;if(enrolledPassword!==null){let binary='';for(const byte of new TextEncoder().encode(enrolledPassword))binary+=String.fromCharCode(byte);headers.Authorization='Enrollment '+btoa(binary).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}else if(token)headers.Authorization='Bearer '+token;const r=await fetch('/api/v1/trust-actions'+(op==='show'?'':'?action='+encodeURIComponent(op)),{method:op==='show'?'GET':'POST',headers,body:body===undefined?undefined:body,cache:'no-store'});const raw=await r.text();let result;try{result=JSON.parse(raw);}catch{throw Error(t('Réponse illisible ; vérifier l’état avant reprise'));}if(!r.ok&&result.trust_state_may_be_recorded===true)throw Error(t('Effet possiblement enregistré — relire l’état avant toute reprise')+' · '+String(result.trust_publication||''));if(!r.ok)throw Error(result.failure?.code==='authorization_required'?t('Identité ou autorité insuffisante ; l’Admin exige un jeton I3 courant'):result.failure?.code||t('Opération refusée'));if(!result||typeof result!=='object')throw Error(t('Réponse invalide'));return {result,raw};}
+async function api(op,body,enrolledPassword=null){const headers={};if(body!==undefined){headers['Content-Type']='application/json';headers['X-Swarm-CSRF']=csrf;}const admin=(op.startsWith('blp-')&&op!=='blp-check')||op==='config-preview'||op==='config-apply'||op==='audit-transaction'||op==='export'||op.startsWith('evidence-key-')||op==='public-anchor',token=$(admin?'trust-admin-token':'token').value;if(enrolledPassword!==null){let binary='';for(const byte of new TextEncoder().encode(enrolledPassword))binary+=String.fromCharCode(byte);headers.Authorization='Enrollment '+btoa(binary).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}else if(token)headers.Authorization='Bearer '+token;const r=await fetch('/api/v1/trust-actions'+(op==='show'?'':'?action='+encodeURIComponent(op)),{method:op==='show'?'GET':'POST',headers,body:body===undefined?undefined:body,cache:'no-store'});const raw=await r.text();let result;try{result=JSON.parse(raw);}catch{throw Error(t('Réponse illisible ; vérifier l’état avant reprise'));}if(!r.ok&&result.trust_state_may_be_recorded===true)throw Error(t('Effet possiblement enregistré — relire l’état avant toute reprise')+' · '+String(result.trust_publication||''));if(!r.ok)throw Error(result.failure?.code==='authorization_required'?t('Identité ou autorité insuffisante ; l’Admin exige un jeton I3 courant'):result.failure?.code||t('Opération refusée'));if(!result||typeof result!=='object')throw Error(t('Réponse invalide'));return {result,raw};}
 function result(v){$('result').textContent=v.raw;}
 /** Read the operator projection. Initial hydration stays unready until the
  * response shape checks and full render succeed; a refused or partial read
@@ -115,7 +115,37 @@ function render(){auditChoices();const box=$('actions');box.replaceChildren();fo
 async function guarded(action){if(busy)return;busy=true;for(const b of document.querySelectorAll('button'))b.disabled=true;try{await action();}catch(e){($('settings').open||inline()?$('admin-message'):$('message')).textContent=e.message+' — '+t('Vérifier l’état avant reprise');}finally{busy=false;for(const b of document.querySelectorAll('button'))b.disabled=false;$('save').disabled=!proposal;syncGovernance();syncEnrolledAvailability();confidentiality?.sync();}}
 $('operation').addEventListener('change',()=>fields('fields',shapes[$('operation').value],'f-'));
 $('command').addEventListener('submit',event=>{event.preventDefault();guarded(async()=>{const op=$('operation').value,v={schema_version:1,event_id:'web-'+crypto.randomUUID()};for(const key of shapes[op])v[key]=$('f-'+key).value;if(op==='mandate-create')v.actions=['settle'];if(op==='commit')v.lose_response=$('lose').checked;const reply=await api(op,encode(v));result(reply);$('message').textContent=reply.result.state==='denied'?t('Opération refusée')+' · '+(globalThis.SwarmI18n?.engine(reply.result.reason)||reply.result.reason):t('Résultat reçu ; état relu');await load();});});
-$('refresh').addEventListener('click',()=>guarded(load));for(const op of ['export','anchor'])$(op).addEventListener('click',()=>guarded(async()=>result(await api(op,'{}'))));
+$('refresh').addEventListener('click',()=>guarded(load));
+$('anchor').addEventListener('click',()=>guarded(async()=>result(await api('anchor','{}'))));
+const adminLabel=$('trust-admin-token').closest('label');
+const adminInConfiguration=document.createComment('trust-admin-token');
+adminLabel.before(adminInConfiguration);
+const exportStatus=document.createElement('output');
+exportStatus.id='trust-export-status';
+exportStatus.setAttribute('role','status');
+/** Export using the current Admin field. An empty field stops before fetch.
+ * Render the outcome beside the button, including in the Audit layout. */
+$('export').addEventListener('click',()=>guarded(async()=>{
+ if(!$('trust-admin-token').value.trim()){
+  exportStatus.textContent=t('Jeton administrateur I3 requis pour exporter.');
+  return;
+ }
+ exportStatus.textContent='';
+ try {
+  result(await api('export','{}'));
+  $('result').closest('details').open=true;
+  exportStatus.textContent=t('Export des preuves reçu.');
+ } catch(e) {
+  exportStatus.textContent=e.message;
+ }
+}));
+/** Keep one Admin field. Audit moves it to its credentials strip. Actions
+ * shows it beside Export and returns it to the dialog while configuring. */
+document.addEventListener('DOMContentLoaded',()=>{
+ $('export').after(exportStatus);
+ const view=new URL(location.href).searchParams.get('view');
+ if(view!=='audit'&&view!=='security')$('export').before(adminLabel);
+});
 /** True when the Security workbench has placed the configuration form in the
  * page instead of the dialog. Reads the DOM only. */
 function inline(){return !$('settings').contains($('configuration'));}
@@ -137,7 +167,7 @@ document.addEventListener('swarm-trust-layout-ready',()=>{try{initializeInlineAd
  * explicit readback, never another automatic refill.
  * @returns {void} */
 function adminForm(){initialAdminPending=false;focus=$('admin');proposal=null;$('identities').value='';if(!inline())$('trust-admin-token').value='';fields('policy',['mandate_ttl_seconds','unknown_reconcile_seconds','evidence_retention_days'],'p-',state.policy);$('separation').checked=state.policy.require_separation;roleSettings();$('admin-message').textContent=t('Renseigner toutes les identités pour modifier la configuration');}
-$('admin').addEventListener('click',()=>guarded(async()=>{await load();adminForm();if(inline())return;$('settings').showModal();$('p-mandate_ttl_seconds').focus();}));
+$('admin').addEventListener('click',()=>guarded(async()=>{await load();adminForm();if(inline())return;adminInConfiguration.after(adminLabel);$('settings').showModal();$('p-mandate_ttl_seconds').focus();}));
 $('configuration').addEventListener('input',()=>{initialAdminPending=false;proposal=null;$('save').disabled=true;});
 $('trust-role-settings').addEventListener('input',()=>{roleTouched=true;});
 $('trust-signing-enabled').addEventListener('input',()=>{signingTouched=true;});
@@ -186,7 +216,7 @@ $('trust-enrolled-execute').addEventListener('click',async()=>{
  catch(error){$('trust-enrolled-message').textContent=error.message;}
  finally{password.value='';busy=false;syncEnrolledAvailability();}
 });
-$('close').addEventListener('click',()=>$('settings').close());$('settings').addEventListener('close',()=>{proposal=null;$('identities').value='';$('trust-admin-token').value='';$('trust-enrolled-password').value='';$('trust-enrolled-request').value='';confidentiality?.reset();if(focus?.isConnected)focus.focus();});
+$('close').addEventListener('click',()=>$('settings').close());$('settings').addEventListener('close',()=>{$('export').before(adminLabel);proposal=null;$('identities').value='';$('trust-admin-token').value='';$('trust-enrolled-password').value='';$('trust-enrolled-request').value='';confidentiality?.reset();if(focus?.isConnected)focus.focus();});
 $('language').textContent=globalThis.SwarmI18n?.language==='en'?'Français':'English';$('language').addEventListener('click',()=>{const url=new URL(location.href);url.searchParams.set('lang',globalThis.SwarmI18n?.language==='en'?'fr':'en');location.href=url;});
 $('theme').addEventListener('click',()=>{document.documentElement.dataset.theme=document.documentElement.dataset.theme==='etat'?'sombre':'etat';});
 const confidentiality=globalThis.SwarmTrustConfidentiality?.install({api,guarded,t});
