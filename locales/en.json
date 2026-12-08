@@ -7393,5 +7393,13 @@
   "P01 — durée de la fenêtre": "P01 — window duration",
   "Fenêtre de cumul en secondes strictement positives. Renseigner les trois réglages P01 ensemble. La saisie ne donne aucun droit d’émission.": "Budget window in strictly positive seconds. Set the three P01 settings together. Saving grants no permission to send.",
   "Renseignez les trois réglages P01 ensemble ou laissez-les tous non configurés.": "Set all three P01 settings together or leave them all unconfigured.",
-  "Saisissez une durée de fenêtre P01 strictement positive.": "Enter a strictly positive P01 window duration."
+  "Saisissez une durée de fenêtre P01 strictement positive.": "Enter a strictly positive P01 window duration.",
+  "Le fournisseur signale un refus de création de canal Unix (EPERM).": "The provider reports a refused Unix channel creation (EPERM).",
+  "La relance directe est bloquée. Le reçu d’origine est conservé.": "Direct retry is blocked. The original receipt is kept.",
+  "Code de sortie {code}.": "Exit code {code}.",
+  "Incident de revue": "Review incident",
+  "La dernière revue a échoué sans avis applicable.": "The latest review failed without an applicable opinion.",
+  "La lecture du reçu de la dernière revue est indisponible.": "The latest review receipt cannot be read.",
+  "Le canal privé a été ouvert. La revue s’est arrêtée sans avis applicable.": "The private channel was opened. The review stopped without an applicable opinion.",
+  "L’auxiliaire a refusé l’admission avant exécution.": "The helper refused admission before execution."
 }
