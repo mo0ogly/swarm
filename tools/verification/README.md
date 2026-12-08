@@ -5614,3 +5614,97 @@ Profile qualification locates the Cargo fingerprint by artifact name and unit
 hash in the classic layout or the explicit `CARGO_BUILD_BUILD_DIR` layout,
 as indicated by the actual artifact. An unknown layout, a mismatched directory
 hash or missing fingerprint fails qualification.
+
+## Recette BIBA par entrée / Per-entry BIBA acceptance run
+
+`biba-recette-61.json` rattache à chacune des 60 entrées du manifeste R233
+les tests Rust ajoutés ou modifiés par ses PR fusionnées et encore présents
+sur `main`, regroupés par cible Cargo, ainsi que les recettes permanentes à
+son nom. `biba_recette.py` exécute chaque cible une fois puis rend un verdict
+par entrée. Le rattachement suit le titre et la branche des PR : il indique
+un lien, pas la suffisance du critère de l'entrée. Les entrées BT02 et D11
+partagent leurs PR. Un verdict « réussie » porte sur les sources extraites
+et le profil de test. Il ne qualifie ni le binaire livré, ni un parcours
+d'exploitation, ni une acceptation native. Les tests ignorés sont rapportés
+comme ignorés.
+
+`biba-recette-61.json` links each of the 60 entries of the R233 manifest to
+the Rust tests added or changed by its merged PRs that still exist on `main`,
+grouped by Cargo target, and to the permanent recipes named after it.
+`biba_recette.py` runs each target once and reports one verdict per entry.
+The link follows PR titles and branch names: it shows a relation, not that
+the entry's criterion is sufficiently covered. BT02 and D11 entries share
+their PRs. A "passed" verdict covers the checked-out sources and the test
+profile. It qualifies neither the delivered binary, nor an operational
+journey, nor a native acceptance. Ignored tests are reported as ignored.
+
+```bash
+TMPDIR="$fixtures/tmp" python3 tools/verification/biba_recette.py \
+  --manifest tools/verification/biba-recette-61.json --out "$evidence/run-1" \
+  --target-dir rust/Cargo.toml="$rust_target" \
+  --target-dir tests/fixtures/d11-tonic/Cargo.toml="$pilot_target" \
+  --target-dir tools/wasm-validation/Cargo.toml="$pilot_target"
+```
+
+Le lanceur refuse un `TMPDIR` absent ou sous `/tmp`, une cible Cargo sans
+répertoire de sortie déclaré et un dossier de résultat existant. Il n'a pas
+de délai global : l'avancement se lit dans les journaux par cible. `--list`
+affiche le plan sans rien exécuter, `--only CLÉ` restreint aux entrées
+nommées.
+
+The runner refuses a missing `TMPDIR` or one under `/tmp`, a Cargo target
+without a declared output directory, and an existing result directory. It
+has no global timeout: progress is visible in the per-target logs. `--list`
+prints the plan without running anything; `--only KEY` restricts the run to
+the named entries.
+
+`--include-ignored` exécute aussi les tests ignorés. L'appelant fournit alors
+par l'environnement ce que chacun exige (fixture source conservée, binaire
+livré et son empreinte) ; une précondition absente fait échouer le test.
+
+Chaque test est désigné par son chemin libtest complet et sélectionné avec
+`--exact` : un test homonyme d'un autre module n'est ni exécuté ni crédité.
+Le manifeste (`schema_version` 2) déclare dans `serial_targets` les cibles
+dont les tests lisent la fixture source conservée ; elles s'exécutent
+toujours avec `--test-threads=1`, visible sur la ligne de commande en tête
+de leur journal. Le lanceur sort en 1 dès qu'un processus Cargo sort non nul,
+qu'un test échoue ou qu'un test attendu n'est pas observé. Une sortie Cargo
+non nulle qu'aucun test nommé en échec n'explique donne le verdict
+`target-error` aux entrées de cette cible. Garde de régression :
+`python3 -m unittest tools/verification/test_biba_recette.py`.
+
+Un verdict n'est attribué qu'à partir d'une ligne où le nom complet et le
+verdict sont adjacents, ou de la liste `failures:` de libtest ; aucune autre
+ligne ne produit un verdict. Si une sortie étrangère sépare un nom de son
+verdict, le test n'est crédité que par rapprochement : Cargo sorti à 0 et
+totaux `test result:` égaux à l'ensemble demandé. Ces tests figurent dans
+`reconciled` du reçu. Le lanceur refuse de démarrer si un fichier suivi est
+modifié ou si un fichier Rust ou Cargo non suivi existe. Un échec de lecture Git
+refuse l’exécution. Le statut délimité par NUL préserve les chemins échappés. Le lanceur inscrit `HEAD`,
+son arbre, la base du manifeste et son ascendance, relit cet état après le
+dernier processus Cargo et échoue s'il a changé (`sources.stable`). Les
+fichiers ignorés par Git sont hors de ce contrôle.
+
+`--include-ignored` also runs ignored tests. The caller then provides through
+the environment what each one requires (retained source fixture, delivered
+binary and its digest); a missing precondition makes the test fail.
+
+Each test is named by its full libtest path and selected with `--exact`: a
+test of the same name in another module is neither run nor credited. The
+manifest (`schema_version` 2) lists in `serial_targets` the targets whose
+tests read the retained source fixture; they always run with
+`--test-threads=1`, shown on the command line at the top of their log. The
+runner exits 1 as soon as a Cargo process exits non-zero, a test fails or an
+expected test is not observed. A non-zero Cargo exit that no named failed
+test explains gives the `target-error` verdict to the entries of that target.
+Regression guard: `python3 -m unittest tools/verification/test_biba_recette.py`.
+
+An outcome is attributed only from a line where the full name and the outcome
+are adjacent, or from the libtest `failures:` list; no other line produces an
+outcome. When foreign output separates a name from its outcome, the test is
+credited only by reconciliation: Cargo exited 0 and the `test result:` totals
+equal the requested set. Such tests are listed in `reconciled` in the receipt.
+The runner refuses to start when a tracked file is modified or an untracked
+Rust or Cargo file exists. It refuses failed Git observations and reads NUL-delimited status to preserve paths with escapes. It records `HEAD`, its tree, the manifest base and
+its ancestry, reads that state again after the last Cargo process and fails
+when it changed (`sources.stable`). Git-ignored files are outside this control.

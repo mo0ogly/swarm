@@ -98,6 +98,27 @@ mod tests {
         let raw=crate::encode_model(&serde_json::json!({"catalog_sha256":protocol.catalog_sha256,"candidate_commit":protocol.context.candidate_commit,"tasks":tasks})).unwrap();
         (Snapshot{protocol,limits,response_limit_bytes:values.review_response_limit().unwrap(),prompt_sha256:"b".repeat(64)},raw,crate::IndependentReview::default())
     }
+    /// Milestone 61 regression. A retained original wrapped in one complete
+    /// `json` fence is the form two published reviews were stored in; the
+    /// later preflight must find it equal to its recorded projection instead of
+    /// failing on JSON syntax. The projection is the same as for the bare
+    /// reply, a changed stored review is still reported as different, and a
+    /// reply with prose around the fence stays a protocol refusal.
+    #[test]
+    fn managed_fenced_original_still_matches_its_recorded_projection(){
+        let (snapshot,raw,mut bare)=fixture();snapshot.apply(&raw,&mut bare,"one").unwrap();
+        let fenced=[b"```json\n".as_slice(),raw.as_slice(),b"\n```\n".as_slice()].concat();
+        let mut review=crate::IndependentReview::default();snapshot.apply(&fenced,&mut review,"one").unwrap();
+        assert_eq!(review,bare);
+        assert!(snapshot.matches(&fenced,&review,"one").unwrap());
+        let bytes=crate::encode_model(&snapshot).unwrap();let restored:Snapshot=serde_json::from_slice(&bytes).unwrap();
+        assert!(restored.matches(&fenced,&review,"one").unwrap());
+        let mut changed=review.clone();changed.reason.push_str(" altered");
+        assert!(!snapshot.matches(&fenced,&changed,"one").unwrap());
+        let prose=[b"Reviewing the candidate.\n".as_slice(),fenced.as_slice()].concat();
+        let refused=snapshot.matches(&prose,&review,"one").unwrap_err();
+        assert_eq!(refused.code(),"review_fragment_protocol");
+    }
     #[test]
     fn managed_original_roundtrip_binds_cohort_context_and_go_rationale(){
         let (snapshot,raw,mut review)=fixture();snapshot.apply(&raw,&mut review,"one").unwrap();
