@@ -4,10 +4,9 @@
 //! request mismatch, stale and foreign-key assertions refuse. Fixture Root in
 //! the configured fixture area (never /tmp).
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use ed25519_dalek::SigningKey;
 use http::{header::{COOKIE, HOST, ORIGIN}, Request, StatusCode};
 use std::{fs, net::TcpListener, os::unix::fs::PermissionsExt, path::PathBuf};
-use swarm_authority::assertion::{body_digest, sign, Claims, HEADER};
+use swarm_authority::assertion::{body_digest, sign, Claims, SigningKey, HEADER};
 use swarm_engine::{EngineSettingsChange, RootStore, SystemEnvironment};
 use swarm_web::{HttpReply, NativeHttpService};
 
@@ -16,7 +15,7 @@ fn now() -> i64 {
 }
 
 fn claims(method: &str, path: &str, body: &[u8], at: i64, nonce: &str) -> Claims {
-    Claims { v: 2, subject: "ana".into(), roles: vec!["operator".into()], integrity: 2, method: method.into(), path: path.into(), body_sha256: body_digest(body), issued_at: at, nonce: nonce.into(), witness: swarm_authority::assertion::Witness { journal_seq: 1, journal_digest: "a".repeat(64), audit_seq: 1, audit_digest: "b".repeat(64) } }
+    Claims { v: 3, subject: "ana".into(), roles: vec!["operator".into()], integrity: 2, method: method.into(), path: path.into(), body_sha256: body_digest(body), issued_at: at, nonce: nonce.into(), witness: swarm_authority::assertion::Witness { journal_seq: 1, journal_digest: "a".repeat(64), audit_seq: 1, audit_digest: "b".repeat(64) } }
 }
 
 #[test]
@@ -26,7 +25,7 @@ fn authority_mode_requires_fresh_single_use_bound_assertion() {
     let root = base.join(swarm_engine::generate_identifier("authority-access-").unwrap());
     fs::create_dir(&root).unwrap();
     fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
-    let daemon = SigningKey::from_bytes(&[9; 32]);
+    let daemon = SigningKey::from_seeds(&[9; 32], &[109; 32]);
     let store = RootStore::initialize(&root, &mut SystemEnvironment).unwrap();
     let d = store.settings().unwrap();
     let mut values = d.values;
@@ -74,7 +73,7 @@ fn authority_mode_requires_fresh_single_use_bound_assertion() {
     assert_eq!(body.failure.as_ref().unwrap().code(), "assertion-request-mismatch");
     let stale = send("GET", "/api/v1/native-version", b"", Some(sign(&daemon, &claims("GET", "/api/v1/native-version", b"", t - 3600, "nonce-0000000000005")).unwrap()), false);
     assert_eq!(stale.failure.as_ref().unwrap().code(), "assertion-stale");
-    let forged = send("GET", "/api/v1/native-version", b"", Some(sign(&SigningKey::from_bytes(&[1; 32]), &claims("GET", "/api/v1/native-version", b"", t, "nonce-0000000000006")).unwrap()), false);
+    let forged = send("GET", "/api/v1/native-version", b"", Some(sign(&SigningKey::from_seeds(&[1; 32], &[101; 32]), &claims("GET", "/api/v1/native-version", b"", t, "nonce-0000000000006")).unwrap()), false);
     assert_eq!(forged.failure.as_ref().unwrap().code(), "assertion-signature");
     for r in [&owner, &replay, &other_path, &body, &stale, &forged] {
         assert_ne!(r.response.status(), StatusCode::OK);

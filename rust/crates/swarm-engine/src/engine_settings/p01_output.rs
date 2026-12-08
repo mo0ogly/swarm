@@ -66,7 +66,7 @@ mod tests {
         assert_eq!(old.p01_output_limits().unwrap(), None);
 
         let mut values = EngineSettingsValues::installation_defaults().unwrap();
-        assert_eq!(values.schema_version(), 53);
+        assert_eq!(values.schema_version(), 54);
         assert_eq!(values.p01_output_limits().unwrap(), None);
         values.p01_output_max_calls = Some(SettingCap(Some(SettingCount(0))));
         assert_eq!(

@@ -8,7 +8,7 @@ use crate::trust::{
     TrustError as E,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use ed25519_dalek::SigningKey;
+use swarm_hybrid_signature::SigningKey;
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -272,14 +272,18 @@ fn prepare(
     })? {
         return Err(R::Refused("trust-signing-dumpable"));
     }
-    let mut seed = Zeroizing::new([0u8; 32]);
-    getrandom::getrandom(seed.as_mut()).map_err(|e| {
-        R::Launch(Box::new(crate::AgentLaunchError::caused(
-            "trust-signing-entropy",
-            e,
-        )))
-    })?;
-    let key = SigningKey::from_bytes(&seed);
+    // Two independent seeds, one per half of the hybrid key. Both are drawn
+    // from the system source and zeroized; neither is persisted.
+    let mut seeds = Zeroizing::new([[0u8; 32]; 2]);
+    for seed in seeds.iter_mut() {
+        getrandom::getrandom(seed).map_err(|e| {
+            R::Launch(Box::new(crate::AgentLaunchError::caused(
+                "trust-signing-entropy",
+                e,
+            )))
+        })?;
+    }
+    let key = SigningKey::from_seeds(&seeds[0], &seeds[1]);
     let public = key.verifying_key().to_bytes();
     let id = trust::hash(&public);
     if registry.keys.contains_key(&id) {

@@ -1,24 +1,27 @@
 //! Signed per-request assertion relayed from the authority daemon to the
 //! engine (phase B, slice B5.1). Pure functions: no IO, no clock, no policy.
 //!
-//! Wire: header `X-Swarm-Assertion: v2.<b64url(json claims)>.<b64url(sig)>`,
-//! Ed25519 over `swarm-authority-assertion-v2\0` + the exact claims bytes.
-//! v2 adds the daemon's [`Witness`](crate::assertion::Witness) (heads of its account journal and audit)
-//! so the engine, under another UID, can detect a restored older copy
-//! (EP-06); v1 assertions are refused.
+//! Wire: header `X-Swarm-Assertion: v3.<b64url(json claims)>.<b64url(sig)>`,
+//! a hybrid Ed25519 and ML-DSA-65 signature (both mandatory, 3373 bytes) over
+//! `swarm-authority-assertion-v3\0` + the exact claims bytes. v3 replaces the
+//! Ed25519-only signature of v2; v1 and v2 assertions are refused, so a
+//! classical-only assertion never opens the engine. Claims still carry the
+//! daemon's [`Witness`](crate::assertion::Witness) (heads of its account
+//! journal and audit) so the engine, under another UID, can detect a restored
+//! older copy (EP-06).
 //! The claims bind the authenticated subject and its ABAC attributes to one
 //! request (method, path with query, SHA-256 of the body) at one instant with
 //! a random nonce. The verifier checks signature, binding, freshness window
 //! and nonce reuse; window and replay memory are supplied by the caller (an
 //! operator setting on the engine side, never a constant here).
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+pub use swarm_hybrid_signature::{SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// HTTP header carrying the assertion.
 pub const HEADER: &str = "x-swarm-assertion";
-const DOMAIN: &[u8] = b"swarm-authority-assertion-v2\0";
+const DOMAIN: &[u8] = b"swarm-authority-assertion-v3\0";
 
 /// Heads of the daemon's persistent state at signing time: account journal
 /// (`journal_seq`, `journal_digest`) and access audit (`audit_seq`,
@@ -54,14 +57,13 @@ pub fn body_digest(body: &[u8]) -> String {
     format!("{:x}", Sha256::digest(body))
 }
 
-/// Sign `claims` with the daemon key and return the header value.
-/// Errors: `assertion-encode` if claims cannot serialize.
+/// Sign `claims` with the daemon's hybrid key and return the header value.
+/// Errors: `assertion-encode` if claims cannot serialize, `assertion-sign` if
+/// the post-quantum signer fails; no header is produced in either case.
 pub fn sign(key: &SigningKey, claims: &Claims) -> Result<String, &'static str> {
     let raw = serde_json::to_vec(claims).map_err(|_| "assertion-encode")?;
-    let mut msg = DOMAIN.to_vec();
-    msg.extend_from_slice(&raw);
-    let sig = key.sign(&msg);
-    Ok(format!("v2.{}.{}", B64.encode(&raw), B64.encode(sig.to_bytes())))
+    let sig = key.sign(DOMAIN, &raw).map_err(|_| "assertion-sign")?;
+    Ok(format!("v3.{}.{}", B64.encode(&raw), B64.encode(sig.to_bytes())))
 }
 
 /// Replay memory supplied by the verifier owner: returns `true` when the
@@ -72,7 +74,8 @@ pub trait NonceMemory {
 
 /// Verify a header value against the request actually received.
 ///
-/// Refusal codes: `assertion-format`, `assertion-signature`,
+/// Refusal codes: `assertion-format` (including every older protocol version
+/// and a signature that is not a complete hybrid signature), `assertion-signature`,
 /// `assertion-request-mismatch` (method/path/body differ),
 /// `assertion-stale` (|now - issued_at| > `max_age_seconds`),
 /// `assertion-replayed`. `max_age_seconds` must be positive (else
@@ -91,16 +94,15 @@ pub fn verify(
         return Err("assertion-window-invalid");
     }
     let mut parts = header.split('.');
-    let (Some("v2"), Some(c), Some(s), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+    let (Some("v3"), Some(c), Some(s), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
         return Err("assertion-format");
     };
     let raw = B64.decode(c).map_err(|_| "assertion-format")?;
-    let sig: [u8; 64] = B64.decode(s).map_err(|_| "assertion-format")?.try_into().map_err(|_| "assertion-format")?;
-    let mut msg = DOMAIN.to_vec();
-    msg.extend_from_slice(&raw);
-    key.verify(&msg, &Signature::from_bytes(&sig)).map_err(|_| "assertion-signature")?;
+    let sig = B64.decode(s).map_err(|_| "assertion-format")?;
+    let sig = swarm_hybrid_signature::Signature::from_bytes(&sig).map_err(|_| "assertion-format")?;
+    key.verify(DOMAIN, &raw, &sig).map_err(|_| "assertion-signature")?;
     let claims: Claims = serde_json::from_slice(&raw).map_err(|_| "assertion-format")?;
-    if claims.v != 2 || claims.nonce.len() < 16 {
+    if claims.v != 3 || claims.nonce.len() < 16 {
         return Err("assertion-format");
     }
     if claims.method != method || claims.path != path || claims.body_sha256 != body_digest(body) {

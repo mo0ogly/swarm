@@ -61,7 +61,7 @@ mod tests {
         // location; a path never designates an initialized ledger nor proves
         // separation — the consumer enforces distinct roots at every call.
         // v50-v52 (ticket, temporary directory, access mode) are later groups.
-        assert_eq!(s.schema_version(), 53);
+        assert_eq!(s.schema_version(), 54);
         assert_eq!(
             s.paea_settlement_ledger_policy().unwrap(),
             "/var/lib/swarm/paea-settlement-ledger"
@@ -95,7 +95,7 @@ mod tests {
                 .insert("paea_settlement_ledger_root".into(), raw.into());
             let s: EngineSettingsValues = serde_json::from_value(v).unwrap();
             s.validate().unwrap();
-            assert_eq!(s.schema_version(), 53);
+            assert_eq!(s.schema_version(), 54);
             assert_eq!(s.paea_settlement_ledger_policy().unwrap(), raw);
         }
     }

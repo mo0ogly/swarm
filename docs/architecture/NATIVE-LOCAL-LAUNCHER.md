@@ -97,8 +97,22 @@ pin/clé publique refuse avant remplacement. Une lecture de réglages échouée
 ou invalide indique que le démon a été installé mais que la suite n’a pas été
 effectuée ; elle ne devient pas un succès vide.
 
-Démon et moteur doivent partager le format des assertions (v1 et v2 ne sont
-pas interchangeables). Après activation d’un moteur v2 face à un démon v1,
+**Assertions hybrides (v3).** Depuis le 8 décembre 2026, le démon signe chaque
+assertion avec deux algorithmes, Ed25519 et ML-DSA-65, et le moteur exige les
+deux ; les assertions v1 et v2, signées en Ed25519 seul, sont refusées. Le
+moteur n'épingle plus la clé `public_key` du démon mais sa clé hybride
+`assertion_public_key`, dérivée de la même graine épinglée et écrite par
+l'installateur dans `/etc/swarm-authority/assertion_public_key`. Mise à jour
+d'une installation existante : `./swarm.sh authority install` (étape sudo,
+réécrit le binaire et cette clé sans toucher aux comptes), puis
+`./swarm.sh authority enable`. Tant que ce n'est pas fait, le garde de paire
+refuse de démarrer le moteur hybride face au démon v2, et un Root resté sur
+une clé Ed25519 seule refuse d'ouvrir le cockpit en mode `authority`
+(`settings-web-access-key-classical`). L'installateur n'a été vérifié qu'en
+syntaxe : son exécution sous sudo n'a pas été essayée.
+
+Démon et moteur doivent partager le format des assertions (v1, v2 et v3 ne
+sont pas interchangeables). Après activation d’un moteur v2 face à un démon v1,
 `assertion-format` impose la mise à jour cohérente de la paire, sans désactiver
 l’autorité ni accepter les anciennes assertions. L’étape sudo nécessite le
 terminal de l’opérateur quand aucune autorisation non interactive n’existe.
@@ -109,7 +123,7 @@ soit, le lanceur refuse (exit 2, message « Paire d’assertion incompatible »)
 remplacement du moteur quand le mode d’accès sauvegardé du Root est `authority`
 et que le démon installé et le moteur candidat ne parlent pas le même protocole
 d’assertion. Le protocole se lit sur les octets du domaine embarqué
-(`swarm-authority-assertion-v2\0` puis `v1` ; `rust/crates/swarm-authority/src/assertion.rs`
+(`swarm-authority-assertion-v3\0`, puis `v2`, puis `v1` ; `rust/crates/swarm-authority/src/assertion.rs`
 signe et vérifie avec). Cas de passage : mode `owner-key`, Root jamais initialisé
 (pas de `.swarm/state.db`), démon installé absent (rien sur disque à
 désynchroniser), protocoles égaux. Cas de refus fail-closed : paire divergente,

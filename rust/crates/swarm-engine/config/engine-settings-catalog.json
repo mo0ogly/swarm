@@ -1469,7 +1469,7 @@
    "label": "Accès — clé publique du démon d’autorité",
    "unit": "text",
    "nullable": false,
-   "help": "Clé publique Ed25519 du démon d’autorité (base64url, 32 octets) utilisée pour vérifier les assertions. Vide seulement en mode owner-key. Elle ne donne aucun droit : sans la clé privée du démon, aucune assertion ne peut être signée.",
+   "help": "Clé publique hybride du démon d’autorité (base64url sans remplissage : Ed25519 de 32 octets puis ML-DSA-65 de 1952 octets), utilisée pour vérifier les assertions. C’est la valeur « assertion_public_key » du démon, pas sa clé « public_key ». Vide seulement en mode owner-key. Une clé Ed25519 seule, enregistrée avant la règle hybride, reste lisible mais le cockpit refuse de démarrer en mode authority tant qu’elle n’est pas remplacée. Elle ne donne aucun droit : sans les clés privées du démon, aucune assertion ne peut être signée.",
    "introduced_schema_version": 52
   },
   {
@@ -1506,6 +1506,14 @@
    "null_label": "Non configuré",
    "help": "Fenêtre de cumul en secondes strictement positives. Renseigner les trois réglages P01 ensemble. La saisie ne donne aucun droit d’émission.",
    "introduced_schema_version": 53
+  },
+  {
+   "name": "definition_publication_public_key",
+   "label": "Déploiement — clé publique de publication des définitions",
+   "unit": "text",
+   "nullable": false,
+   "help": "Clé publique hybride (base64url sans remplissage) dont ce Root accepte les paquets de définition signés : clé Ed25519 de 32 octets suivie de la clé ML-DSA-65 de 1952 octets. Une clé Ed25519 seule est refusée. Vide : aucune clé épinglée, tout import est refusé. Elle ne donne aucun droit : sans les deux clés privées correspondantes aucun paquet ne peut être signé, et un paquet importé reste un plan prêt, ni converti ni libéré.",
+   "introduced_schema_version": 54
   }
  ]
 }

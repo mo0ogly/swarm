@@ -214,7 +214,9 @@ table above preserves the initial T1 observation.
 
 ## Durable evidence and adversarial simulation
 
-A first local R16 slice implements public-key registry and Ed25519 anchors,
+A first local R16 slice implements public-key registry and signed anchors
+(hybrid Ed25519 and ML-DSA-65 since 8 December 2026, Ed25519 alone before; see
+[hybrid anchor signature](BIBA-GOVERNANCE-RUST.md)),
 second-I3 activation and immediate attributed revocation. Private keys remain
 ephemeral in protected memory; historical HMAC proofs are preserved.
 [T6](actions-confiance-T6.md) documents contracts and limits. An outside witness

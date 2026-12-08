@@ -111,7 +111,7 @@ fn engine_attributes_writes_and_refuses_a_restored_daemon_journal() {
     let shown = run(&["engine-settings", "show", "--json"]);
     let mut values = shown["values"].clone();
     values["web_access_mode"] = "authority".into();
-    values["web_authority_public_key"] = prepared["public_key"].clone();
+    values["web_authority_public_key"] = prepared["assertion_public_key"].clone();
     let mut change = serde_json::json!({"schema_version": shown["schema_version"], "event_id": "witness-e2e", "expected_revision": shown["revision"], "values": values, "reason": "Witness e2e fixture", "preview_token": ""});
     let input = e.join("change.json");
     fs::write(&input, serde_json::to_vec(&change).unwrap()).unwrap();

@@ -91,6 +91,8 @@ if [ -f "$ETC/initialized" ]; then
     # Existing accounts and their pinned identity are never re-provisioned.
     # Refuse incomplete public markers before replacing the binary or unit.
     [ -f "$ETC/pin" ] && [ -f "$ETC/public_key" ] || fail "installation initialisée incomplète : pin ou clé publique absent"
+    # $ETC/assertion_public_key may be absent on an installation made before
+    # hybrid assertions: it is derived again below from the pinned seed.
     upgrading=yes
 else
     [[ "$admin" =~ ^[A-Za-z0-9_-]{1,100}$ ]] || fail "--admin LOGIN requis (lettres, chiffres, - ou _)"
@@ -129,6 +131,19 @@ else
     public_key=$(printf '%s' "$out" | python3 -c 'import json,sys;print(json.load(sys.stdin)["public_key"])')
     write_root 0644 "$ETC/pin" "$pin"
     write_root 0644 "$ETC/public_key" "$public_key"
+fi
+# 4b. hybrid assertion key (Ed25519 + ML-DSA-65), derived by the new binary from
+# the pinned seed. This, not $ETC/public_key, is what the engine setting pins.
+# Read-only for the account state; rewritten at every install or upgrade.
+if [ "$dry" = yes ]; then
+    assertion_key=DRY-RUN-ASSERTION-KEY
+    echo "+ runuser -u $ACCOUNT -- $LIB_DIR/swarm-authority assertion-key --declaration $declaration --pin $pin --json"
+else
+    out=$(runuser -u "$ACCOUNT" -- "$LIB_DIR/swarm-authority" assertion-key --declaration "$declaration" --pin "$pin" --json) \
+        || fail "clé d'assertion hybride illisible : le démon installé n'a pas pu la dériver de la graine épinglée"
+    assertion_key=$(printf '%s' "$out" | python3 -c 'import json,sys;print(json.load(sys.stdin)["assertion_public_key"])')
+    [ -n "$assertion_key" ] || fail "clé d'assertion hybride vide"
+    write_root 0644 "$ETC/assertion_public_key" "$assertion_key"
 fi
 # 5. hardened unit (root-owned; carries the pin)
 unit_text="[Unit]
@@ -190,7 +205,8 @@ cat <<EOF
 
 Installé (service NON démarré). Suite, depuis votre compte (pas sudo) :
   ./swarm.sh authority enable
-  (règle le moteur en mode authority avec la clé $public_key,
+  (règle le moteur en mode authority avec la clé hybride de
+   $ETC/assertion_public_key,
    le déplace sur $engine, démarre le démon via sudo et ouvre
    http://$listen/login ; connexion avec « $admin »).
 Retour arrière : ./swarm.sh authority disable

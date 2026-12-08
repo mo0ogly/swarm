@@ -441,9 +441,12 @@ AUTHORITY_INSTALLED = Path(os.environ.get("SWARM_AUTHORITY_INSTALLED", "/usr/loc
 # Assertion protocols the launcher can recognize in a binary. Each protocol era
 # hardcodes exactly one domain byte string (`rust/crates/swarm-authority/src/
 # assertion.rs` signs and verifies with it), so byte presence is the observable
-# that tells which protocol a daemon or engine speaks. v2 first: verify()
-# refuses every other claim version, so a binary carrying both speaks v2.
+# that tells which protocol a daemon or engine speaks. Newest first: verify()
+# refuses every other claim version, so a binary carrying several markers
+# speaks the newest. v3 is the hybrid Ed25519 and ML-DSA-65 signature; v2 and
+# v1 were Ed25519 only and are refused by a v3 engine.
 ASSERTION_PROTOCOL_DOMAINS = (
+    ("v3", b"swarm-authority-assertion-v3\0"),
     ("v2", b"swarm-authority-assertion-v2\0"),
     ("v1", b"swarm-authority-assertion-v1\0"),
 )
@@ -451,7 +454,7 @@ ASSERTION_PROTOCOL_DOMAINS = (
 
 def assertion_protocol(path):
     """Return the assertion protocol a binary speaks, from its embedded domain
-    marker ("v2"/"v1"), or None when the file is missing/unreadable or carries
+    marker ("v3"/"v2"/"v1"), or None when the file is missing/unreadable or carries
     no known marker. The 2026-10-31 incident (engine v2 running against an
     installed v1 daemon) refused every relayed request with `assertion-format`;
     this byte-presence observable was verified on the installed daemon, the
@@ -978,9 +981,13 @@ def authority(argv):
         if sha(AUTHORITY_INSTALLED) != sha(built):
             raise RuntimeError("Le démon installé diffère du dernier build : ./swarm.sh authority install --admin LOGIN --display NOM")
         try:
-            key = (AUTHORITY_ETC / "public_key").read_text().strip()
+            # The engine pins the hybrid assertion key; `public_key` is the
+            # Ed25519 journal pin and is refused by the engine setting.
+            key = (AUTHORITY_ETC / "assertion_public_key").read_text().strip()
         except OSError:
-            raise RuntimeError(f"Clé publique du démon illisible ({AUTHORITY_ETC}/public_key).") from None
+            raise RuntimeError(
+                f"Clé d’assertion hybride du démon illisible ({AUTHORITY_ETC}/assertion_public_key). "
+                "Réinstallez le démon : ./swarm.sh authority install --admin LOGIN --display NOM") from None
         step("Arrêt du moteur")
         subprocess.run([*me, "stop"], check=True)
         step("Réglage : mode d’accès authority + clé du démon")

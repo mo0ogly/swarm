@@ -357,13 +357,13 @@ pub(crate) fn decode_key(raw: &str) -> Result<Vec<u8>, E> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
     /// Record an authorized simulated transaction in fresh in-memory state.
     /// Fixed time and credentials are fixture inputs. Unexpected producer
     /// errors panic before callers inject a fault.
-    fn fixture() -> State {
+    pub(crate) fn fixture() -> State {
         let now = time::OffsetDateTime::from_unix_timestamp(1792880000).unwrap();
         let mut st = State::initial();
         let cfg = json!({"schema_version":1,"event_id":"config","expected_revision":0,"reason":"Proof integrity fixture","policy":{"mandate_ttl_seconds":3600,"unknown_reconcile_seconds":0,"evidence_retention_days":365,"require_separation":true},"identities":[{"subject":"requester","token":"fixture-requester-token","integrity":1,"roles":["requester"]},{"subject":"approver","token":"fixture-approver-token","integrity":2,"roles":["approver"]},{"subject":"admin","token":"fixture-admin-token","integrity":3,"roles":["admin","effect"]}]});

@@ -1,10 +1,9 @@
 //! B5.1 assertion: valid witness first, then each refusal code.
-use ed25519_dalek::SigningKey;
-use swarm_authority::assertion::{body_digest, sign, verify, Claims, WindowNonces};
+use swarm_authority::assertion::{body_digest, sign, verify, Claims, SigningKey, WindowNonces};
 
 fn claims(now: i64, nonce: &str) -> Claims {
     Claims {
-        v: 2,
+        v: 3,
         subject: "ana".into(),
         roles: vec!["operator".into()],
         integrity: 2,
@@ -19,7 +18,7 @@ fn claims(now: i64, nonce: &str) -> Claims {
 
 #[test]
 fn assertion_binds_request_freshness_and_single_use() {
-    let key = SigningKey::from_bytes(&[3; 32]);
+    let key = SigningKey::from_seeds(&[3; 32], &[103; 32]);
     let pk = key.verifying_key();
     let mut nonces = WindowNonces::default();
     let h = sign(&key, &claims(1000, "nonce-aaaaaaaaaaaa")).unwrap();
@@ -34,15 +33,15 @@ fn assertion_binds_request_freshness_and_single_use() {
     assert_eq!(v(&h2, "POST", "/api/v1/action?x=1", b"{ }", 1005, &mut fresh), "assertion-request-mismatch");
     assert_eq!(v(&h2, "POST", "/api/v1/action?x=1", b"{}", 1031, &mut fresh), "assertion-stale");
     assert_eq!(v(&h2, "POST", "/api/v1/action?x=1", b"{}", 969, &mut fresh), "assertion-stale");
-    let other = SigningKey::from_bytes(&[4; 32]);
+    let other = SigningKey::from_seeds(&[4; 32], &[104; 32]);
     let forged = sign(&other, &claims(1000, "nonce-cccccccccccc")).unwrap();
     assert_eq!(v(&forged, "POST", "/api/v1/action?x=1", b"{}", 1000, &mut fresh), "assertion-signature");
     // Tampered claims with the original signature.
     let parts: Vec<&str> = h2.split('.').collect();
     let tampered = sign(&key, &Claims { roles: vec!["admin".into()], ..claims(1000, "nonce-bbbbbbbbbbbb") }).unwrap();
-    let swapped = format!("v2.{}.{}", tampered.split('.').nth(1).unwrap(), parts[2]);
+    let swapped = format!("v3.{}.{}", tampered.split('.').nth(1).unwrap(), parts[2]);
     assert_eq!(v(&swapped, "POST", "/api/v1/action?x=1", b"{}", 1000, &mut fresh), "assertion-signature");
-    for bad in ["", "v1.a.b", "v3.a.b", "v2.a", "v2.!!.??", "v2.e30.AAAA"] {
+    for bad in ["", "v1.a.b", "v2.a.b", "v4.a.b", "v3.a", "v3.!!.??", "v3.e30.AAAA"] {
         assert_eq!(v(bad, "POST", "/api/v1/action?x=1", b"{}", 1000, &mut fresh), "assertion-format", "{bad}");
     }
     assert_eq!(verify(&pk, &h2, "POST", "/api/v1/action?x=1", b"{}", 1000, 0, &mut fresh).unwrap_err(), "assertion-window-invalid");

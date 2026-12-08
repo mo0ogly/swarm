@@ -18,8 +18,12 @@
 //!   stdin line otherwise. SUBJECT must be the admin pinned by `prepare`
 //!   (`authority-admin-not-pinned`). Refuses once any account exists
 //!   (`authority-already-initialized`); rerunning after an interruption
-//!   between seed and account completes it. Prints the public key to save in
-//!   the engine setting `web_authority_public_key`.
+//!   between seed and account completes it. Prints `public_key` (the Ed25519
+//!   key pinned for the account journal) and `assertion_public_key` (the
+//!   hybrid Ed25519 and ML-DSA-65 key derived from the same seed), the latter
+//!   to save in the engine setting `web_authority_public_key`.
+//! - `assertion-key --json`: print `assertion_public_key` for an existing
+//!   installation, without changing anything.
 //! - `add-account SUBJECT --roles R[,R] --integrity N --display NAME --json`:
 //!   create a further account; password read like `init` (never argv).
 //!   Meant to run as `sudo -u swarm-authority …`, outside any agent channel.
@@ -44,7 +48,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use std::{collections::BTreeMap, io::Write, path::Path, process::ExitCode, sync::Arc};
 
 fn usage() -> ExitCode {
-    eprintln!("usage: swarm-authority prepare --dir DIR --controller-uid UID --admin SUBJECT --json | check|init|add-account SUBJECT [--attributes k=v,...]|set-password SUBJECT|policy-check --method M --path P --integrity N [--roles r,..] [--attributes k=v,..]|serve --declaration PATH --pin SHA256 [options] [--json]");
+    eprintln!("usage: swarm-authority prepare --dir DIR --controller-uid UID --admin SUBJECT --json | check|assertion-key|init|add-account SUBJECT [--attributes k=v,...]|set-password SUBJECT|policy-check --method M --path P --integrity N [--roles r,..] [--attributes k=v,..]|serve --declaration PATH --pin SHA256 [options] [--json]");
     ExitCode::from(64)
 }
 
@@ -140,6 +144,20 @@ mod linux {
         pub pinned_admin: String,
     }
 
+    /// Hybrid assertion key derived from the pinned seed. Because the seed is
+    /// bound to the root-owned pin by [`pinned_seed`], a replaced seed file
+    /// cannot produce this key. Deterministic: the same seed always gives the
+    /// same public key, which is what the engine setting pins.
+    pub fn assertion_key(seed: &ed25519_dalek::SigningKey) -> swarm_authority::assertion::SigningKey {
+        swarm_authority::assertion::SigningKey::from_master_seed(&seed.to_bytes())
+    }
+
+    /// Unpadded base64url of the hybrid assertion public key, to save in the
+    /// engine setting `web_authority_public_key`.
+    pub fn assertion_public_key(seed: &ed25519_dalek::SigningKey) -> String {
+        URL_SAFE_NO_PAD.encode(assertion_key(seed).verifying_key().to_bytes())
+    }
+
     /// Read the seed and require it to match the pinned public key, so a
     /// replaced seed file can never sign for this installation.
     pub fn pinned_seed(l: &Loaded) -> Result<ed25519_dalek::SigningKey, &'static str> {
@@ -206,7 +224,7 @@ mod linux {
         if written.is_err() { return fail("authority-declaration-io"); }
         use sha2::Digest as _;
         let pin = format!("{:x}", sha2::Sha256::digest(&raw));
-        print(serde_json::json!({"schema_version": 1, "declaration": declaration, "pin": pin, "public_key": public_key, "admin": admin}))
+        print(serde_json::json!({"schema_version": 1, "declaration": declaration, "pin": pin, "public_key": public_key, "assertion_public_key": assertion_public_key(&key), "admin": admin}))
     }
 
     pub fn load(declaration: &str, pin: &str) -> Result<Loaded, &'static str> {
@@ -252,7 +270,7 @@ mod linux {
                 let password = match read_password() { Ok(p) => p, Err(c) => return fail(c) };
                 let profile = Profile { display_name: display.clone(), roles: vec!["admin".into()], integrity: 3, attributes: BTreeMap::new() };
                 match a.create(&Context::new(), subject, &profile, password.as_bytes(), config.argon2) {
-                    Ok(_) => print(serde_json::json!({"schema_version": 1, "admin": subject, "public_key": URL_SAFE_NO_PAD.encode(key.verifying_key().to_bytes())})),
+                    Ok(_) => print(serde_json::json!({"schema_version": 1, "admin": subject, "public_key": URL_SAFE_NO_PAD.encode(key.verifying_key().to_bytes()), "assertion_public_key": assertion_public_key(&key)})),
                     Err(e) => fail(e.code()),
                 }
             }
@@ -292,6 +310,14 @@ mod linux {
                     Err(e) => fail(e.code()),
                 }
             }
+            // Read-only: prints the hybrid assertion public key of the pinned
+            // seed, for the installer and the engine setting. No account,
+            // session or socket is touched; a seed that does not match the pin
+            // refuses `authority-key-not-pinned`.
+            "assertion-key" => match pinned_seed(&loaded) {
+                Ok(key) => print(serde_json::json!({"schema_version": 1, "assertion_public_key": assertion_public_key(&key)})),
+                Err(c) => fail(c),
+            },
             "policy-check" => {
                 // Preview of one decision, no mutation: uses the saved policy
                 // and the given subject attributes (not an account lookup).
@@ -325,7 +351,7 @@ mod linux {
                     let listener = match tokio::net::TcpListener::bind(listen).await { Ok(l) => l, Err(_) => return fail("authority-listen") };
                     let own_host = match listener.local_addr() { Ok(a) => a.to_string(), Err(_) => return fail("authority-listen") };
                     eprintln!("{}", serde_json::json!({"schema_version": 1, "listening": own_host, "engine": engine}));
-                    let front = Arc::new(server::Front { accounts: a, sessions: Sessions::new(config.clone()), signer: key, config: std::sync::RwLock::new(config), dir: loaded.dir.clone(), own_host, engine, policy: std::sync::RwLock::new(policy), audit, diag: swarm_authority::diag::Diag::open(&loaded.dir, log_level, diagnostics), purge_slots: Default::default(), reset_requests: Default::default() });
+                    let front = Arc::new(server::Front { accounts: a, sessions: Sessions::new(config.clone()), signer: assertion_key(&key), config: std::sync::RwLock::new(config), dir: loaded.dir.clone(), own_host, engine, policy: std::sync::RwLock::new(policy), audit, diag: swarm_authority::diag::Diag::open(&loaded.dir, log_level, diagnostics), purge_slots: Default::default(), reset_requests: Default::default() });
                     server::spawn_maintenance(Arc::clone(&front));
                     tokio::select! {
                         r = server::serve(listener, front) => if r.is_err() { return fail("authority-serve") },
