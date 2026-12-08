@@ -45,7 +45,7 @@ def run(binary,profile,out,reuse=None):
     assert len(context['sources'])==len(quotable) and {s['path'] for s in context['sources']}==set(quotable)
     assert not {'candidate-cohort.json','engine-controls.json'} & {s['path'] for s in context['sources']}
     assert all(s['content']==materials[s['path']]['content'] and s['sha256']==materials[s['path']]['sha256'] and s['bytes']==len(s['content'].encode()) for s in context['sources'])
-    body=json.loads(original['prompt'].rsplit('Do not use tools.\n',1)[1]);assert body['managed_protocol']==protocol
+    body=inspection.managed_prompt_document(original['prompt']);assert body['managed_protocol']==protocol
     checks.append('canonical-cohort-protocol-in-public-inputs-and-complete-prompt')
     def go_json(value):
         """Encode Go-compatible string escaping for retained catalogue spans only."""

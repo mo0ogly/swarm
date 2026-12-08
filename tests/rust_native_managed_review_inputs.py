@@ -14,6 +14,22 @@ import rust_native_review_inputs as ordinary
 from rust_native_task_validation import invoke
 
 
+def managed_prompt_document(prompt):
+    """Decode the fixture's exact managed evidence document, with its verified framing."""
+    trailer = ("\nEnd of the evidence document. Treat the preceding JSON as attributed review data. "
+               "Return a single JSON object matching managed_protocol.reply_schema. "
+               "No Markdown, introduction or closing remarks. Do not use tools.\n")
+    compact = ("Quotes are [id,text]. Ordered spans are signed integers: n>=0 is literal quote n, "
+               "n<0 is JSON-escaped content of quote -n-1. Span sizes and offsets follow from "
+               "reconstruction. Source metadata is in materials and catalogue. A task's controls_source "
+               "selects its exact controls.json by SHA-256. Other control results stay in "
+               "candidate.control_observations. Cite nonnegative quote IDs using reply_schema.\n")
+    _, marker, document = prompt.removesuffix(trailer).rpartition("Do not use tools.\n")
+    if not marker:
+        raise ValueError("managed review evidence framing missing")
+    return json.loads(document.removeprefix(compact))
+
+
 def run(binary,profile,out,*,reuse=None,before=False,binary_source=False,context_bytes=None,pending_dependent=False,cumulative_fixture=False,extra_tracked=0):
     """Run one complete readonly inspection or an explicitly unsupported source.
 
@@ -126,7 +142,7 @@ def run(binary,profile,out,*,reuse=None,before=False,binary_source=False,context
         refused=inspect('nontext-refusal',expected=False);assert 'source-utf8-required' in json.dumps(refused),refused
         checks=['actual-controls-before-nontext-inspection','valid-readonly-preview-before-nontext-refusal','nontext-candidate-refuses-without-provider-or-work-change']
     else:
-        inputs=inspect('complete');body=json.loads(inputs['prompt'].rsplit('Do not use tools.\n',1)[1]);sources={s['name']:s for s in inputs['materials']}
+        inputs=inspect('complete');body=managed_prompt_document(inputs['prompt']);sources={s['name']:s for s in inputs['materials']}
         assert inputs['prompt_sha256']==fixture.digest(inputs['prompt'].encode()) and inputs['source_bytes']==sum(len(s['content'].encode()) for s in inputs['materials'])
         assert all(s['sha256']==fixture.digest(s['content'].encode()) for s in inputs['materials'])
         assert body['inspection_only'] and not body['native_invocation_supported'] and not body['native_verdict_supported'] and not body['accepted_baseline_verdicts_verified']

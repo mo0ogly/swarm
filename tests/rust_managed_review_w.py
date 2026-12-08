@@ -404,7 +404,8 @@ def main():
         parent.check(parent.equal(show('W-before-retry-review'),after_step),'managed-W-readonly-preview-mutated-Work')
         prompt=preview['prompt']
         parent.check(RECOVERY_FRAMING in prompt,'managed-W-retry-recovery-framing-present')
-        body=json.loads(prompt.rsplit('Do not use tools.\n',1)[1])
+        from rust_native_managed_review_inputs import managed_prompt_document
+        body=managed_prompt_document(prompt)
         directive=body['review_recovery']
         parent.check(directive['instruction']==RETRY_INSTRUCTION and directive['review']==args.prior_failed_review
                      and directive['decision']==decision_id and directive['task']==task_id

@@ -15,7 +15,7 @@ fallback) and the real-invocation observation marker is published 0600 O_EXCL in
 that I0 leaf. The historical root-level marker of older runs is recognized as an
 incompatible schema (historical evidence) — never silently consumed.
 """
-import argparse,json,os,subprocess,sys,traceback,uuid
+import argparse,inspect,json,os,subprocess,sys,traceback,uuid
 from pathlib import Path
 from urllib.parse import urlencode
 from rust_native_http_cli import Server, finish as finish_server
@@ -52,16 +52,20 @@ def provider_program(config):
  embedded=json.dumps(config)
  text='''#!/usr/bin/python3
 import hashlib,json,os,sys
+%s
 raw=sys.stdin.buffer.read()
-body=json.loads(raw.decode().rsplit('Do not use tools.\\n',1)[1]);protocol=body['managed_protocol'];context=protocol['context']
+body=managed_prompt_document(raw.decode());protocol=body['managed_protocol'];context=protocol['context']
 config=json.loads(%r)
 fd=os.open('managed-reviewer-invoked.json',os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
 with os.fdopen(fd,'x') as f:
  json.dump(dict(pid=os.getpid(),ppid=os.getppid(),stdin_sha256=hashlib.sha256(raw).hexdigest(),context_sha256=protocol['context_sha256'],catalog_sha256=protocol['catalog_sha256'],native_invocation_supported=body['native_invocation_supported']),f);f.flush();os.fsync(f.fileno())
 entries=[]
+quotes=[tuple(q) if isinstance(q,list) else (q['id'],q['text']) for q in protocol['catalog']['quotes']]
 for task in context['tasks']:
- refs={span['reference'] for original in protocol['catalog']['originals'] if original['name']==task['binding']['report'] and original['kind']=='source' for span in original['spans']}
- ref=next(q['id'] for q in protocol['catalog']['quotes'] if q['id'] in refs and len(q['text'].encode())>=8)
+ refs={span['reference'] if isinstance(span,dict) else (span if span>=0 else ~span)
+       for original in protocol['catalog']['originals'] if original['name']==task['binding']['report'] and original['kind']=='source'
+       for span in original['spans']}
+ ref=next(quote_id for quote_id,text in quotes if quote_id in refs and len(text.encode())>=8)
  entries.append(dict(task=task['task'],reason='Current candidate inspected through actual native fixture',criteria=[dict(index=i+1,verdict='pass',evidence_ref=ref) for i,_ in enumerate(task.get('criteria') or [])]))
 if config['case']=='startup':raise SystemExit(101)
 if config['case']=='partial':entries=[]
@@ -76,7 +80,7 @@ reply_text=json.dumps(reply)
 if config['case']=='protocol':reply_text='\\x60\\x60\\x60json\\n'+reply_text
 print(json.dumps(dict(type='item.completed',item=dict(type='agent_message',id='review',text=reply_text))),flush=True)
 print(json.dumps(dict(type='turn.completed',usage=dict(input_tokens=7,output_tokens=8))),flush=True)
-'''%(embedded,)
+'''%(inspect.getsource(inspection.managed_prompt_document),embedded)
  return text.encode()
 
 
@@ -589,7 +593,7 @@ def inspect_protocol_recovery(binary,profile,out,previous,before_binary):
  code,wire=call('stale-input-refusal',['task','review-inputs',work],dict(request,expected_revision=before['revision']-1))
  assert code!=0 and 'review-revision-conflict' in json.dumps(wire),wire
  code,inputs=call('current-inputs',['task','review-inputs',work],request);assert code==0,inputs
- body=json.loads(inputs['prompt'].rsplit('Do not use tools.\n',1)[1])
+ body=inspection.managed_prompt_document(inputs['prompt'])
  old=json.loads((previous/'valid-inputs.stdout').read_bytes())
  assert inputs['materials']==old['materials'] and inputs['managed_protocol']==old['managed_protocol']
  assert body['inspection_only'] and not body['native_invocation_supported'] and not body['native_verdict_supported']
@@ -643,7 +647,7 @@ def bind_protocol_supplement(binary,profile,out,previous,source_file):
  complete={source['name']:source for source in inputs['materials']}
  assert all(complete[source['name']]==source for source in prior['materials'])
  assert len(complete)==len(prior['materials'])+len(sources)
- body=json.loads(inputs['prompt'].rsplit('Do not use tools.\n',1)[1])
+ body=inspection.managed_prompt_document(inputs['prompt'])
  context=inputs['managed_protocol']['context']
  assert context['candidate_commit']==prior['managed_protocol']['context']['candidate_commit']
  assert body['inspection_only'] and not body['native_invocation_supported']
