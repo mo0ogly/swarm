@@ -131,7 +131,7 @@ pub enum CliError {
     /// Typed PAEA Git promote call outcome (authority/policy/Git branches and
     /// any known recorded/reconciled outcome) beside independent close/output
     /// failures. This wrapper grants nothing: a known outcome is historical,
-    /// not authority, and ReconciledNotCommitted is an explicit negative.
+    /// not authority. Reconciliation carries journal history and the current ref.
     #[cfg(target_os = "linux")]
     PaeaPromote(Box<swarm_engine::PaeaGitPromoteCallError>),
     /// Typed PAEA fictitious settlement call outcome (authority/policy/ledger
