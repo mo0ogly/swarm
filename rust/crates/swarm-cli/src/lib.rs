@@ -892,7 +892,7 @@ fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
         return execute_control(a, out);
     }
     #[cfg(target_os = "linux")]
-    if a.pos[0]=="task" && a.pos.get(1).is_some_and(|v|matches!(v.as_str(),"review"|"review-reconcile"|"review-retire-stale")) {return task_review::execute(a,out);}
+    if a.pos[0]=="task" && a.pos.get(1).is_some_and(|v|matches!(v.as_str(),"review"|"review-reconcile"|"review-retire-stale"|"review-retire-unstarted")) {return task_review::execute(a,out);}
     if a.pos[0] == "task" && a.pos.get(1).is_some_and(|v| v == "validation-diagnostics") {
         return task_validation::diagnostics(a, out);
     }
