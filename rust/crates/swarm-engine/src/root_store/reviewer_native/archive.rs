@@ -1,14 +1,53 @@
 //! Explicit archival of a verified failed managed review without another call.
-use super::{journal, publication, store, transaction};
+use super::{guard::ORIGINAL_PREFLIGHT_EXPIRED, journal, publication, store, transaction};
 use crate::{root_store::{RootStore, RootStoreError as E}, IndependentReview, Work};
 use rusqlite::{OptionalExtension, Transaction};
 
 const EVENT_KIND: &str = "review.archive-failure";
 
+/// Identify a reaped private helper that refused the original preflight
+/// before provider exec. The caller still verifies the managed failure,
+/// immutable receipt and ledger binding. Other gate failures remain ineligible.
+fn expired_preflight(receipt: &journal::Receipt) -> bool {
+    let parse = swarm_wire_json::go_rfc3339::parse;
+    let (Ok(finished_at), Ok(until)) = (parse(&receipt.finished_at), parse(&receipt.job.preflight_until)) else {
+        return false;
+    };
+    receipt.schema_version == 2
+        && receipt.job.phase == store::Phase::Permitted
+        && receipt.job.permission == 1
+        && receipt.job.child_pid.is_some()
+        && receipt.process_attempted
+        && receipt.grant_attempted
+        && receipt.channel_closed
+        && receipt.waited
+        && receipt.exit_code == Some(2)
+        && receipt.signal.is_none()
+        && receipt.unresolved_pid.is_none()
+        && receipt.ownership_lost_pid.is_none()
+        && receipt.original_reply.is_none()
+        && finished_at >= until
+        && receipt.raw_capture.as_ref().is_some_and(|capture| {
+            !capture.failed && capture.stdout.observed_bytes == 0 && !capture.stdout.truncated
+        })
+        && receipt.gate.as_ref().is_some_and(|gate| {
+            gate.schema_version == 1
+                && gate.kind == "pre_exec_failure"
+                && gate.code == ORIGINAL_PREFLIGHT_EXPIRED
+                && gate.io_errno.is_none()
+                && gate.sqlite_code.is_none()
+                && gate.causes_scope.as_deref() == Some("known-native-compound-v1")
+                && matches!(gate.causes.as_slice(), [cause] if cause.path == ["root"]
+                    && cause.labels == [ORIGINAL_PREFLIGHT_EXPIRED]
+                    && cause.io_errno.is_none() && cause.sqlite_code.is_none())
+        })
+}
+
 /// Return the exact terminal managed non-verdict and its receipt binding.
 /// An unambiguous failed process or a known protocol failure may be archived.
 /// Never discard a recorded opinion or a favorable reply recognized by the
-/// current parser. Revoked source, uncertain wait/capture and gate failures refuse.
+/// current parser. Revoked source, uncertain wait/capture and any gate failure
+/// outside the proven original-preflight expiry refuse.
 fn original(
     root: &RootStore, tx: &Transaction<'_>, job: &store::Job,
 ) -> Result<(IndependentReview, String), E> {
@@ -17,7 +56,7 @@ fn original(
     }
     let (receipt, hash) = journal::read(root, &job.id)?;
     if receipt.output_complete || receipt.managed_review.is_none() || !receipt.failed
-        || receipt.gate.is_some() || receipt.source_interrupted
+        || (receipt.gate.is_some() && !expired_preflight(&receipt)) || receipt.source_interrupted
         || receipt.duration_expired || receipt.drain_expired
         || receipt.raw_capture.as_ref().is_none_or(|capture| capture.failed)
     {
@@ -121,4 +160,76 @@ pub(super) fn record(root: &RootStore, id: &str) -> Result<publication::Outcome,
             Ok(if replayed { transaction::Change::Observe(output) } else { transaction::Change::Mutate(output) })
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Exercise the classification with synthetic receipt fields and a known
+    /// terminal witness before changing each discriminating condition.
+    #[test]
+    fn expiry_archive_requires_the_exact_reaped_pre_exec_failure() {
+        let (_, mut job) = store::tests::fixture();
+        job.phase = store::Phase::Permitted;
+        job.permission = 1;
+        job.child_pid = Some(11);
+        let policy = crate::EngineSettingsValues::installation_defaults()
+            .unwrap().agent_execution_policy().unwrap();
+        let empty_stream = json!({
+            "retained": [], "observed_bytes": 0, "logical_lines": 0,
+            "sha256": crate::provider_configuration::configuration_digest(b""),
+            "truncated": false
+        });
+        let exact = json!({
+            "schema_version": 2, "job": job, "finished_at": "2026-10-21T00:00:00Z",
+            "process_attempted": true, "grant_attempted": true, "channel_closed": true,
+            "waited": true, "exit_code": 2, "signal": null, "unresolved_pid": null,
+            "ownership_lost_pid": null, "failed": true, "output_complete": false,
+            "duration_expired": false, "drain_expired": false, "source_interrupted": false,
+            "original_reply": null, "provider_facts": {}, "causes": [],
+            "raw_capture": {
+                "policy": policy, "retained_bytes": 0, "observed_lines": 0,
+                "failed": false, "stdout": empty_stream, "stderr": empty_stream
+            },
+            "gate": {
+                "schema_version": 1, "kind": "pre_exec_failure",
+                "code": ORIGINAL_PREFLIGHT_EXPIRED, "io_errno": null, "sqlite_code": null,
+                "causes_scope": "known-native-compound-v1",
+                "causes": [{
+                    "path": ["root"], "labels": [ORIGINAL_PREFLIGHT_EXPIRED],
+                    "io_errno": null, "sqlite_code": null
+                }]
+            }
+        });
+        let classify = |value| expired_preflight(&serde_json::from_value(value).unwrap());
+        assert!(classify(exact.clone()));
+        for (path, value) in [
+            ("/schema_version", json!(1)),
+            ("/gate/kind", json!("unknown")),
+            ("/gate/code", json!("review-gate-channel-flags")),
+            ("/gate/causes", json!([])),
+            ("/gate/io_errno", json!(5)),
+            ("/gate/causes/0/path", json!(["root", "cleanup"])),
+            ("/finished_at", json!("2026-10-20T23:59:59Z")),
+            ("/job/preflight_until", json!("invalid")),
+            ("/job/permission", json!(0)),
+            ("/channel_closed", json!(false)),
+            ("/waited", json!(false)),
+            ("/exit_code", json!(0)),
+            ("/signal", json!(15)),
+            ("/unresolved_pid", json!(11)),
+            ("/ownership_lost_pid", json!(11)),
+            ("/original_reply", json!([123, 125])),
+            ("/raw_capture", json!(null)),
+            ("/raw_capture/failed", json!(true)),
+            ("/raw_capture/stdout/observed_bytes", json!(1)),
+            ("/raw_capture/stdout/truncated", json!(true)),
+        ] {
+            let mut changed = exact.clone();
+            *changed.pointer_mut(path).unwrap() = value;
+            assert!(!classify(changed), "{path}");
+        }
+    }
 }

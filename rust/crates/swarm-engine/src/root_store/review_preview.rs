@@ -141,7 +141,11 @@ impl RootStore {
                     let reports=plan.policies.iter().map(|policy|task_validation::submission(tx,&prepared.work,&policy.task_id)
                         .map_err(|e|E::Launch(Box::new(e)))).collect::<Result<Vec<_>,E>>()?;
                     let supplement = supplement::read(self, tx, &prepared, candidate)?;
-                    inputs::assemble_managed_using(&self.root,prepared,candidate,&reports,invocation,sizes,supplement.as_ref())
+                    inputs::assemble_managed_using(&self.root,prepared,candidate,&reports,invocation,sizes,supplement.as_ref(),
+                        |prepared, task| {
+                            super::managed_publication::verify_published_current(
+                                self, tx, &prepared.work, task, &prepared.settings)
+                        })
                 }
                 None => inputs::assemble(&self.root, prepared, &submitted, sizes),
             }

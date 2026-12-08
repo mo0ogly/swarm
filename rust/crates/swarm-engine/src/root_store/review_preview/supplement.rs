@@ -268,6 +268,10 @@ impl RootStore {
                     false,
                     &mut super::reviewer_candidate::diagnostics::Sizes::default(),
                     Some(&record),
+                    |prepared, task| {
+                            crate::root_store::managed_publication::verify_published_current(
+                                self, tx, &prepared.work, task, &prepared.settings)
+                    },
                 )?;
                 Ok((record, settings))
             },

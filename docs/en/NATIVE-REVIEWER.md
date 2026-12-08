@@ -470,10 +470,13 @@ effective sources identical in05 (08), without fixture features or installation.
 `swarm task review-archive-failure REVIEW_ID --root ROOT --json` archives the
 current error of a submitted task when the original proves a waited process
 after grant. It accepts a nonzero exit without a reply or a known protocol
-failure at exit zero with a retained reply. An already recorded opinion, a
-retained reply currently decoded as favorable, a private admission refusal,
-unknown wait status or failed capture refuses. The
-archive event binds the original to the same Work and retains the receipt,
+failure at exit zero with a retained reply. The private gate can qualify only
+when its exact diagnostic and reaped helper receipt establish that the original
+preflight expired before provider execution, with successful capture and empty
+stdout. Other private admission refusals, an existing opinion, a retained reply
+currently decoded as favorable, uncertain wait status or failed capture refuse.
+Archival preserves the original freshness deadline and the configured policy.
+The archive event binds the original to the same Work and retains the receipt,
 producer attempt, controls, report and charged call. Replay verifies the event
 without mutation. A later call is a separate command subject to current quota,
 preflight and evidence. Archival grants no acceptance.
@@ -1047,6 +1050,27 @@ operator observation text is reconstructed from catalogue spans. The retained
 protocol and public inputs keep the exact originals. They can be inspected with `review-inputs` even
 when the saved reviewer counter exactly equals its cap. Execution still needs
 an available call and authorized native admission.
+
+In a cumulative review, an accepted task outside the review target keeps its
+operator supplement bound to the verified native publication's commit,
+attempt and original report digest. The submitted task stays bound to the
+current candidate. A mismatched historical binding refuses before a reviewer
+call. Current candidate controls and a whole-cohort opinion remain required.
+
+The focused inventory points to the complete submitted report when its
+canonical Git path, mode and digest agree. The inventory retains the verified
+path and digest. An unchanged control input may be identified as binary when
+a NUL byte is observed within the read allowance. Existing limits still refuse
+oversized text.
+
+The focused reviewer message reuses source text from the
+citation catalogue and keeps canonical identifiers and digests. Quotes use
+`[id, text]`. An ordered span uses reference `n` for literal text and
+`-n-1` for escaped JSON-string content. Offsets and sizes follow from the
+reconstructed bytes. A control alias identifies its complete original by
+digest. The prompt schema shares reply forms only when their constraints
+agree. Complete originals and the protocol consumed by the reply validator
+keep their canonical format.
 
 ## Check supplied cohort output
 

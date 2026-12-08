@@ -13,6 +13,8 @@ use rusqlite::Transaction;
 fn caused(code: &'static str, error: impl std::error::Error + Send + Sync + 'static) -> E {
     E::Launch(Box::new(A::caused(code, error)))
 }
+pub(super) const ORIGINAL_PREFLIGHT_EXPIRED: &str = "review-guard-original-preflight-expired";
+
 /// Reject expiry of the originally recorded host observation. Rebuilding host
 /// metadata may not renew its TTL. No extra timeout policy or timer is introduced.
 pub(super) fn original_fresh(until: &str) -> Result<(), E> {
@@ -22,7 +24,7 @@ pub(super) fn original_fresh(until: &str) -> Result<(), E> {
             .map_err(|error| caused("review-guard-clock", error))
     };
     if parse(&now)? >= parse(until)? {
-        return Err(E::Refused("review-guard-original-preflight-expired"));
+        return Err(E::Refused(ORIGINAL_PREFLIGHT_EXPIRED));
     }
     Ok(())
 }

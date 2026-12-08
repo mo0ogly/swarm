@@ -497,9 +497,15 @@ et sans installation.
 ## Archiver un échec du reviewer sur candidat géré
 
 `swarm task review-archive-failure REVIEW_ID --root ROOT --json` archive l’erreur
-courante d’une tâche soumise si le reçu prouve une fin de processus après octroi,
-un code de sortie non nul et l’absence de réponse complète. Un avis existant, un
-refus d’admission, un arrêt sans preuve de fin ou une capture en erreur refuse.
+courante d’une tâche soumise si le reçu prouve une fin de processus après octroi.
+Sont admissibles une sortie non nulle sans réponse ou un échec de protocole connu
+à la sortie zéro avec réponse conservée. Pour la garde privée, seul le
+diagnostic exact d’expiration du prévol original avant exécution du fournisseur
+est admissible, avec preuve de fin du processus, capture réussie et sortie
+standard vide. Les autres refus d’admission, un avis existant, une réponse
+conservée décodée favorablement, une fin incertaine ou une capture en erreur
+entraînent un refus. L’archivage préserve l’échéance originale et la politique
+configurée.
 L’événement d’archive lie l’original au même travail et conserve le reçu,
 l’exécution productrice, les contrôles, le rapport et le débit. Le rejeu vérifie
 l’événement sans muter. Le prochain appel reste une commande distincte, soumise
@@ -1098,6 +1104,29 @@ le texte porté par le protocole. Les observations opérateur se lisent dans les
 segments du catalogue du prompt. Le protocole conservé et les entrées publiques
 gardent les originaux exacts. `review-inputs` les restitue même lorsque le quota
 est exactement consommé. L’exécution reste soumise à son admission et à son quota.
+
+Dans une revue cumulative, le supplément d’une tâche déjà acceptée hors cible
+reste lié à sa publication native vérifiée, avec son commit, sa tentative et
+l’empreinte de son rapport d’origine. La tâche soumise reste liée au candidat
+courant. Une liaison historique incohérente refuse avant tout appel au réviseur.
+Les contrôles et l’avis de la cohorte restent requis sur le candidat courant.
+
+En mode ciblé, un rapport Git au chemin canonique et aux mode et empreinte
+attendus référence le rapport de soumission complet déjà présent dans le
+dossier. L’inventaire garde le chemin et l’empreinte vérifiés. Une pièce
+de contrôle inchangée peut être identifiée comme binaire si un octet NUL
+est observé dans la borne de lecture. Les limites et le refus des textes
+trop longs restent appliqués.
+
+Le message ciblé au réviseur réutilise le texte fourni dans
+le catalogue de citations et conserve les identifiants et digests canoniques.
+Les citations utilisent les tuples `[id, texte]`. Les segments ordonnés
+portent la référence `n` pour du texte littéral et `-n-1` pour le contenu
+échappé d’une chaîne JSON. Les décalages et tailles se déduisent des octets
+reconstruits. Un renvoi de contrôle donne l’empreinte de son original complet.
+Le schéma du message partage les formes de réponse quand leurs contraintes
+coïncident. Les originaux complets et le protocole du validateur gardent
+leur format canonique.
 
 Après un échec de protocole géré attesté à exit zéro, `review-archive-failure`
 peut conserver la réponse en historique sans la transformer en avis. Un avis
