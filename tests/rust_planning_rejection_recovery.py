@@ -19,13 +19,13 @@ PROGRAM=native.PROGRAM.replace("open('model-received.json','x'","open('model-rec
 def program_with_proposal(value):
     """Freeze explicit inert proposal data into executable bytes before a claim.
 
-    Preserve the ordinary wire/program contract; replace exactly the legacy
-    Root-relative proposal read with JSON literal data, as reviewer preparer06
-    already does. Invalid JSON or template drift refuses before publication.
+    Use the current fixture producer's proposal-read statement as the boundary.
+    Replace it exactly once with JSON literal data, without reading a proposal
+    file. Invalid JSON or template drift refuses before publication.
     No import, execution, Work mutation, identity or provider grant is performed.
     Existing legacy PROGRAM consumers are unchanged until they adopt this call.
     """
-    needle = "proposal=json.load(open('planning-proposal.json'))"
+    needle = native.PROPOSAL_LINE
     if PROGRAM.count(needle) != 1:
         raise ValueError('inert-planner-template-boundary-changed')
     frozen = json.dumps(value, ensure_ascii=False, sort_keys=True, allow_nan=False)
