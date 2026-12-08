@@ -1529,3 +1529,19 @@ Recette maintenue : `tools/verification/recipes/gieth-review-refresh.json` ; sui
 preuves et limites : [cadrage et résultats Gi.eth](../plans/actions-confiance/GIETH-REVUE-V1-V2-CADRAGE.md).
 
 La commande `task review-refresh` figure dans l’aide CLI française et anglaise. Ce renvoi décrit le renouvellement explicite des preuves ; l’aide n’accorde aucun droit de revue, publication ou acceptation.
+
+### Diagnostic d’une revue en erreur
+
+Le détail de la tâche affiche le contexte du budget et le reçu de la dernière
+revue en erreur pour la même révision. Si la tâche ou la révision change pendant
+la lecture, la réponse ne remplace pas le détail courant. Le diagnostic peut
+montrer le code de sortie et un refus signalé par le fournisseur. Il conserve
+l’identifiant du reçu et l’état du bouton de validation. Le contrôle navigateur
+vérifie ce refus en anglais et conserve les contrôles de lecture, de comptage
+et de filtrage des fichiers du détail de tâche.
+
+Le contrôle ciblé sur dépôt géré utilise la version 2 de la requête pour
+la prévisualisation, l’exécution et la réconciliation. La revue, le retrait
+des réservations et les autres consommateurs de cette enveloppe gardent la
+version 1. Les deux formats refusent les champs d’acteur, d’origine, de
+commande et de producteur fournis par l’appelant.
