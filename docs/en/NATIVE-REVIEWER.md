@@ -1435,3 +1435,8 @@ the current detail. The diagnostic can show the exit code and a refusal
 reported by the provider. It retains the receipt ID and the approval button
 state. The browser check covers this refusal in English and retains the
 task detail's file preview, count and filter checks.
+
+The focused managed control uses request version 2 for control preview,
+execution and reconciliation. Review, claim retirement and other shared
+request consumers keep version 1. Both formats reject caller-supplied actor,
+origin, command and producer fields.

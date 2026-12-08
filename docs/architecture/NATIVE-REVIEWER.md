@@ -1513,3 +1513,9 @@ montrer le code de sortie et un refus signalé par le fournisseur. Il conserve
 l’identifiant du reçu et l’état du bouton de validation. Le contrôle navigateur
 vérifie ce refus en anglais et conserve les contrôles de lecture, de comptage
 et de filtrage des fichiers du détail de tâche.
+
+Le contrôle ciblé sur dépôt géré utilise la version 2 de la requête pour
+la prévisualisation, l’exécution et la réconciliation. La revue, le retrait
+des réservations et les autres consommateurs de cette enveloppe gardent la
+version 1. Les deux formats refusent les champs d’acteur, d’origine, de
+commande et de producteur fournis par l’appelant.
