@@ -2426,6 +2426,1283 @@ produit avant `cfg(test)` restent identiques (SHA256
 Ces preuves locales ne remplacent pas les contrôles requis sur la tête publiée ;
 leur résultat courant et la décision de fusion sont consultables dans PR #20.
 
+## BF-L0-A — premier lot borné proposé après réalignement (8 novembre 2026)
+
+**État courant : A-1/A-2/A-3 établis ; A-4 et BF-L0-A clôturés dans la portée déclarative/miniature. BF-L0 global reste ouvert.** Voir la mise à jour d’application en fin de section. Le cadrage initial ci-dessous est conservé comme historique.
+
+**Préparation documentaire uniquement, non appliquée et non qualifiée.** Reprise sur
+main `b4e07cb26066cffdb20b36ac2fc9c60f758cb23e` dans le checkout principal réaligné.
+PR #20 et réalignement Git n'ont corrigé aucun des écarts R01–R13. Les modifications
+concurrentes des plans sont conservées ; aucune recette, source, configuration,
+fixture, preuve historique ou version livrée n'est modifiée par cette préparation.
+Codex reste propriétaire ; toute réalisation et tout contrôle exécutable nécessitent
+une autorisation ultérieure. Aucun développement, test, build, fournisseur, paiement,
+navigateur ou service lancé ; aucun commit/push demandé pour ce lot.
+
+### Choix et limite du pilote
+
+Trois options comparées : corriger les 21 manifestes d'emblée élargirait le lot à des
+lecteurs/profils différents ; commencer par les quatre recettes natives du premier
+rapprochement impose le choix de fixtures et les contrats R01/02/07 encore ouverts.
+**Choix proposé : deux recettes de protocole**, sans résultat externe S/C dans leurs
+étapes suivies. Ce choix ne les rend pas exécutables aujourd'hui : les cas créent
+leurs propres dépôts Git et/ou Roots temporaires si on les lance, et le graphe de
+compilation reste à qualifier. Il évite seulement de réutiliser une ancienne fixture
+native pour corriger une omission commune certaine.
+
+Lecture actuelle : les six manifestes initiaux conservent les empreintes du relevé
+BF-L0 ; leurs trois omissions communes ci-dessous sont toujours présentes. Cela ne
+réactualise pas le rapprochement des quinze autres manifestes ni leurs preuves.
+`git_reference_transaction.rs::Fixture::new` construit un dépôt synthétique ;
+`paea_git_intent.rs::root` initialise un Root temporaire. Aucun résultat SOURCE/
+WRITER/CURRENT historique n'est lu dans les cas suivis. Le premier target retient
+son Git sélectionné et ses octets ; cela ne qualifie pas tout l'outillage Cargo.
+
+### Diff futur autorisable : six ajouts, pas une refonte
+
+Seuls les deux manifestes suivants sont candidats à correction dans BF-L0-A :
+
+| Fichier sous `tools/verification/recipes/` | Ajouts exacts à `inputs`, une fois chacun | Portée R01–R13 |
+| --- | --- | --- |
+| `paea-native-git-reference-transaction.json` | `tests/fixture_area.py` ; `tools/verification/cargo_space_guard.py` ; `.cargo/storage-policy.json` | Volet déclaratif de R03 et R04 pour cette recette. |
+| `paea-native-git-intent.json` | Les mêmes trois chemins. | Même portée, distincte de la première recette. |
+
+Les deux déclarent déjà `.cargo/config.toml` et
+`web/paea-examples/v1/payment-document.json` : ne pas les dupliquer, ni inventer une
+omission R05 dans ces deux fichiers. Ne changer ni steps, noms de tests, compteurs,
+assertions, environment, cible Cargo, features, politiques ou répertoires de sortie.
+Ne pas supprimer une entrée supplémentaire au motif qu'elle n'est pas consommée
+par un cas suivi. Les mises à jour documentaires du futur incrément restent dans
+ce plan et son miroir EN ; le contrat public du runner est inchangé. Aucun autre
+manifeste, runner, wrapper, réglage ou code de test n'est prévu dans ce premier diff.
+
+**Pourquoi ces ajouts :** `recipe.py::run_recipe` importe le helper avant les étapes ;
+le helper résout le réglage sauvegardé ou le défaut livré. `.cargo/config.toml`
+sélectionne le wrapper, qui charge sa politique persistée. Retenir ces octets rend
+leur omission/changement observable dans l'inventaire déclaré ; le nom d'une clé
+`inputs` ne prouve ni leur utilisation effective ni leur validation sémantique.
+
+### Prérequis, séquence et critères d'acceptation futurs
+
+| Étape bornée | Action à préparer, non exécutée ici | Critère observable / arrêt |
+| --- | --- | --- |
+| A-0 — protéger la base | Relire HEAD, diff concurrent, deux manifestes et chaîne runner→helper/config→wrapper→politique ; retenir leurs octets avant édition. | Sources différentes de ce relevé : rapprocher de nouveau, sans écraser les travaux ni reconduire leurs anciennes empreintes. Aucun ancien résultat réécrit. |
+| A-1 — appliquer le diff minimal | Après autorisation de correction seulement, ajouter les six entrées et mettre à jour ce suivi FR/EN. | Diff sémantique limité à ces ajouts ; étapes/environment/assertions identiques, aucun élargissement de glob, aucune entrée `.swarm`/node_modules/target. Les deux recettes sont vérifiées séparément. |
+| A-2 — constater l'inventaire | Après autorisation de contrôle, relever pour chaque recette les chemins sélectionnés et leurs empreintes par les fonctions existantes de snapshot/archive ; relire l'archive. Ne pas lancer les commandes Cargo du manifeste pour ce contrôle. | Les trois nouveaux chemins sont sélectionnés et archivés avec les mêmes octets dans chacune des deux recettes. Les autres entrées restent distinguées des dépendances effectivement compilées. Un simple JSON valide ou un motif non vide ne suffit pas. |
+| A-3 — témoin/refus/reprise isolés | Sous autorisation de test distincte, réutiliser les contrats de `test_recipe.py` et une miniature isolée portant les trois fichiers copiés et leurs déclarations. Commandes témoins inertes, jamais le wrapper ni Cargo ; dérivation et portée retenues. Témoin complet avant chaque injection. | Fichier déclaré absent avant snapshot : refus `recipe-input-pattern-empty`, aucune étape lancée. Fichier déclaré modifié après snapshot : échec `recipe-declared-inputs-changed`, étape suivante non lancée. Original restauré dans une nouvelle sortie : témoin à nouveau valide. Les originaux/causes restent disponibles ; aucun fichier du checkout réel modifié pour injecter. |
+| A-4 — fermer seulement ce sous-lot | Relier recette, avant/après, archive, cause, reprise et revue des octets à la même révision ; vérifier l'intégrité des preuves complètes de run via `verify` lorsque le format le permet. | Pas de `verify` présenté comme preuve sur un simple paquet snapshot incomplet ; un FAIL intact reste FAIL. Déclarer « six entrées corrigées et rétention contrôlée » seulement si A-1 à A-3 sont établies. Sinon distinguer préparé, appliqué et non vérifié. |
+
+Les tests existants `RecipeTests.test_pass_verify_and_exclusive_history`,
+`test_zero_tests_and_source_mutation_cannot_pass` et
+`test_exit_failure_retains_cause_and_stops_then_recovers` sont des points de reprise
+lus, **pas exécutés**. Ils couvrent des propriétés génériques du runner, pas
+l'ajout effectif des six entrées : A-2 demeure nécessaire. Le support exact des
+variantes par fichier A-3 reste à préparer sans modifier le runner ; si un nouveau
+support permanent s'avère nécessaire, replan de la liste de fichiers **avant** toute
+extension. Une miniature n'établit pas la réussite des deux recettes de protocole.
+
+Précondition du témoin A-3 : reprendre le montage lu dans `RecipeTests.setUp`
+(helper réel copié dans `tests/fixture_area.py`, réglage explicite valide dans le
+seul faux dépôt), puis ajouter les copies du wrapper et de sa politique. Le réglage
+de test doit désigner l'aire privée possédée ; constater TMPDIR et tout fallback
+réel avant les variantes. Une miniature sans réglage/défaut valide pourrait refuser
+avant l'étape visée et masquer les cas : elle ne constitue pas un témoin. Ni ce
+réglage synthétique ni son succès ne qualifient le réglage sauvegardé du projet.
+
+A-3 vise absence/dérive d'octets déclarés. Un JSON invalide mais hashable n'est pas
+rejeté par le snapshot pour sa seule sémantique : validation de la politique par le
+wrapper et résolution du réglage restent des contrôles distincts, non couverts ici.
+Aucun nouveau timeout, retry, seuil de stockage ou droit n'est proposé. Une erreur
+arrête le travail dépendant ; reprise seulement après précondition corrigée et
+nouvelle preuve, jamais par changement de pin ou réemploi d'une sortie ancienne.
+
+### Reste des treize corrections et condition du lot suivant
+
+| Groupe | Sortie de BF-L0-A / suite conservée | Propriétaire et prérequis de reprise |
+| --- | --- | --- |
+| R01 + R02 | Non traités par ce pilote. Préparer ensuite un lot cohérent liens de résultats et preuves réellement lues pour les consommateurs natifs concernés, y compris les occurrences complémentaires. | Codex ; choisir fixtures admissibles, distinguer ancienne preuve d'analyse et naissance BF-L1 neuve. Ne jamais lancer une recette encore affectée par BF-P2-R1. |
+| R03 + R04 | Deux recettes sur 21 seulement pour les volets déclaratifs. Projection sûre du réglage résolu, provenance, fallback réellement retenu, configs Cargo effectives et validation de politique restent ouverts. | Codex ; résultat A-4 puis revue de chaque consommateur avant extension aux 19 autres. Ne pas réinitialiser les réglages ni modifier le seuil. |
+| R05 | Include certain manquant dans effect-reconcile et targets CLI concernés : candidat à un prochain diff statique ciblé ; graphe effectif encore inconnu. | Codex ; relire chaque include/target et son profil, puis collecter les entrées compilées sous autorisation appropriée. |
+| R06 | Choix runner déclaratif / collecteur non résolu par le pilote. Pas de collecteur lancé ou déclaré applicable par proximité de nom. | Codex ; contrat exact des targets : le collecteur actuel couvre engine lib/repository, pas ces deux targets protocole comme preuve complète. |
+| R07 | Séparation preuves de naissance immuables / état Root mutable toujours requise pour le futur banc natif. | Codex ; identité, état initial, mutations admises et rétention sous barrières avant réutilisation d'un Root historique ; aucun snapshot live ici. |
+| R08 | Outils, environnement pertinent, profils/features unifiées, exécutables et réutilisation de preuve restent à lier. | Codex ; qualification bornée des entrées effectives, sans environnement complet/secrets ni profil « normal » supposé. |
+| R09 | Candidat statique indépendant : script i18n et ressources effectivement lues dans les quatre recettes concernées. Aucun rebuild nécessaire pour préparer ce diff. | Codex ; relire les quatre manifestes et le mode --check, dont les outputs existants sont des inputs de lecture. Pas d'élargissement implicite de BF-L0-A. |
+| R10 | Sélection/pin/profil des images externes hors pilote ; écart historique de bin/swarm conservé, pas réaffirmé comme mesure actuelle. | Codex ; retrouver image historique qualifiée ou qualifier une image actuelle avant d'adapter la recette. Jamais accepter les octets présents en changeant seulement le pin. |
+| R11 + R12 + R13 | Outputs produits distincts des inputs, remplacement du touch et identité navigateur/ressources servies hors pilote. | Codex ; résolution/binding réel des artefacts et revue des parcours navigateur avant lot dédié, sans toucher des sources pour forcer la fraîcheur. |
+
+Fabrice conserve l'autorité de réalisation/exécution de chacun de ces lots. La
+séquence recommandée est : **pilote déclaratif BF-L0-A**, puis définition du lot
+natif R01/02/07 et des compléments statiques R05/R09 ; la qualification R06/R08 et
+les images/parcours R10–R13 ont leurs propres prérequis. Aucun passage automatique
+à BF-L1, BF-L5 ou BF-P3 ; même un pilote réussi ne clôt ni R03/R04 complets ni BF-L0.
+Les scénarios 03-F/03-B gardent leurs contrats d'attribution, absence, réception et
+fencing : aucun effet produit ni capacité financière déduit de cette préparation.
+
+Revue de l'incrément présent : seuls les appendices de plan FR/EN et le registre
+local sont écrits ; aucun choix opérateur, fonction/docstring ou chemin d'erreur
+produit créé/modifié. Les refus décrits sont lus dans le runner actuel et restent
+à observer dans les variantes prévues. Les empreintes ci-dessous lient la décision
+aux passages relus ; elles ne constituent pas un résultat de test.
+
+| Source relue / Read source | SHA-256 |
+| --- | --- |
+| `tools/verification/recipes/paea-native-git-reference-transaction.json` | `09a4a07914cc9c97eb77c766823c09778a4628a9b7d9e096d58512ddb1bbe43c` |
+| `tools/verification/recipes/paea-native-git-intent.json` | `e2d478da120bce223bead78109f427794ef957a05a58cb046c3bb30092e30fdf` |
+| `tools/verification/recipe.py` | `348c9154cf1db9c2c2d6e187d5cb90d86b5125c8290159a6453193b037dbf74b` |
+| `tools/verification/test_recipe.py` | `01b7a228be5422f3f30c7d21ebe81d61b2fb9abf1b090d118b5414e26ee1c118` |
+| `tests/fixture_area.py` | `4ece994bd492dc4e44adf24388ed50073ceeff7e74527cd106b31824c8ce566c` |
+| `.cargo/config.toml` | `31bee734fefe516086f75b642c1ca537e54997d684e4cc5c983951e01157ca72` |
+| `tools/verification/cargo_space_guard.py` | `09b7d45c78c64282dee6265be2d26cea6066505963465e2a50a856f1fe8d5916` |
+| `.cargo/storage-policy.json` | `5e392baf7d475a34bd1c4614636682cd4e01bd21b007a3d4845b1e822c7f26dd` |
+| `rust/crates/swarm-engine/tests/git_reference_transaction.rs` | `fa3ed15210465b128ca2ea0be6aed984034b26367c5932a413f9fe71b211ed3e` |
+| `rust/crates/swarm-engine/tests/paea_git_intent.rs` | `2efc8a7d028a5f0fe815b299997cc642499936cd3fc2e9cc184ffe2741892d2b` |
+
+
+### BF-L0-A — application déclarative autorisée (8 novembre 2026)
+
+Fabrice autorise maintenant les six ajouts aux deux manifestes et la mise à jour
+du plan FR/EN, sans test, compilation, fournisseur ni service. Le cadrage et les
+empreintes antérieures restent historiques ; cet état les complète.
+
+**A-0 réalisé et A-1 appliqué dans leur portée statique.** Trois entrées ajoutées
+une fois par recette : `tests/fixture_area.py`,
+`tools/verification/cargo_space_guard.py`, `.cargo/storage-policy.json`.
+`.cargo/config.toml` et payment-document.json déjà déclarés restent inchangés.
+Relecture du diff et des objets JSON : seules les six entrées inputs sont ajoutées ;
+ordre relatif des anciens inputs, steps, environment, assertions et autres champs
+conservés. Cela constate une modification déclarative, pas sa prise en compte
+pendant une exécution. Aucun appel aux fonctions `snapshot`, `archive_inputs`,
+`run_recipe`, au collecteur ou à `verify`.
+
+| Étape | État réel après cette demande | Condition restante |
+| --- | --- | --- |
+| A-0 | Base b4e07cb26, sources relues, originaux et empreintes conservés avant écriture. | Toute modification ultérieure invalide la réutilisation sans rapprochement. |
+| A-1 | Six entrées appliquées ; revue statique du diff et syntaxe JSON seulement. | Aucun résultat runtime déduit ; pas de commit/push effectué. |
+| A-2 | Non exécutée. | Autorisation de contrôle de sélection/rétention puis archives effectivement lues et empreintes liées. |
+| A-3 | Non exécutée ; témoins/refus/reprise non vérifiés. | Autorisation de tests, montage valide décrit plus haut et support borné des variantes. |
+| A-4 | Non clôturée. | A-2/A-3 établis sur les mêmes entrées ; preuve complète et portée revue. |
+
+R03/R04 sont donc **partiellement appliqués, non qualifiés**, pour ces deux
+manifestes uniquement. Projection des réglages, configuration effective et graphe
+compilateur restent ouverts ; aucune extension aux dix-neuf autres recettes.
+R01/02 et R05–R13 gardent leurs états/prérequis précédents ; BF-L0, BF-L1 et BF-P3
+ne sont pas levés. La prochaine étape prévue est A-2, sous autorisation appropriée,
+puis A-3 ; aucun de ces contrôles n'est implicitement autorisé ici.
+
+Revue liée aux octets : aucun choix opérateur modifié, ni seuil/délai/retry nouveau.
+La politique est désormais déclarée comme input, ses octets et sa validation ne
+changent pas. Aucune fonction/docstring ou branche d'erreur créée/modifiée ; les
+refus du runner actuel sont des contrats lus, pas des résultats rejoués. Le runner,
+helper, wrapper, politiques et sources de test restent intacts. Édition atomique
+après sauvegarde et revalidation des originaux ; changements concurrents conservés.
+Documentation de cet incrément dans ce plan et son miroir EN ; aucune livraison
+produit, version_history ou contexte embarqué à reconstruire pour ces déclarations.
+Les empreintes ci-dessous distinguent l'entrée historique de la correction locale.
+
+| Manifeste / Manifest | SHA-256 avant / before | SHA-256 après / after |
+| --- | --- | --- |
+| `tools/verification/recipes/paea-native-git-reference-transaction.json` | `09a4a07914cc9c97eb77c766823c09778a4628a9b7d9e096d58512ddb1bbe43c` | `cda8d6c60e1624ab63b9ee40c1603c5a411d6695b408df5d3a99e0563abc6ee0` |
+| `tools/verification/recipes/paea-native-git-intent.json` | `e2d478da120bce223bead78109f427794ef957a05a58cb046c3bb30092e30fdf` | `455034b5bf48e98c4573e7673e89cfcaa1855cf37743b2ac146a56716fbb85b2` |
+
+
+### BF-L0-A — A-2 sélection et archivage vérifiés (8 novembre 2026)
+
+Autorisation Fabrice limitée à A-2 et au plan FR/EN, sans test, compilation,
+fournisseur ou service. **A-2 est établi pour les six occurrences : trois chemins
+dans chacune des deux recettes.** A-1 reste appliqué ; A-3 n'est pas exécuté et A-4
+n'est pas clôturé. Les états « A-2 non exécutée » des étapes précédentes sont
+conservés comme historique et remplacés par ce constat pour l'état courant.
+
+Méthode réellement exécutée : chargement du seul module `recipe.py` avec écriture
+de bytecode désactivée ; appels directs aux fonctions existantes `snapshot` puis
+`archive_inputs`, puis second `snapshot`. Aucun appel à `run_recipe`, `main`,
+`verify_evidence`, collecteur, helper de fixtures, wrapper Cargo ou commande d'une
+recette. Aucun import de test. Les manifestes ont les empreintes A-1 ; le runner
+relu et conservé a SHA-256
+`348c9154cf1db9c2c2d6e187d5cb90d86b5125c8290159a6453193b037dbf74b`.
+
+Résultats observés séparément : chaque chemin ajouté est déclaré une seule fois,
+sélectionné et présent dans l'archive ; ses octets archivés égalent les octets lus
+et leur empreinte sélectionnée. Pour les inventaires complets : mêmes ensembles
+et empreintes avant/après, membres d'archive uniques et exactement correspondants,
+tous les membres relus et comparés. Recettes et runner inchangés pendant le contrôle.
+
+| Recette / Recipe | SHA-256 manifeste / manifest | Fichiers sélectionnés et archivés / selected and archived files | SHA-256 declared-inputs.tar.gz |
+| --- | --- | --- | --- |
+| `paea-native-git-reference-transaction` | `cda8d6c60e1624ab63b9ee40c1603c5a411d6695b408df5d3a99e0563abc6ee0` | 866 | `39fc0540b9e9a74252c1b0c359e7264447cfed65b2678059c309483b26c568ac` |
+| `paea-native-git-intent` | `455034b5bf48e98c4573e7673e89cfcaa1855cf37743b2ac146a56716fbb85b2` | 868 | `2e4ce84e8a82b9100d865f8a19cc3dbf86f78f448a7ea7574db4927481966697` |
+
+| Entrée présente dans chacune des deux archives / Entry in both archives | Octets / bytes | SHA-256 sélection = archive / selection = archive |
+| --- | --- | --- |
+| `tests/fixture_area.py` | 3873 | `4ece994bd492dc4e44adf24388ed50073ceeff7e74527cd106b31824c8ce566c` |
+| `tools/verification/cargo_space_guard.py` | 6545 | `09b7d45c78c64282dee6265be2d26cea6066505963465e2a50a856f1fe8d5916` |
+| `.cargo/storage-policy.json` | 63 | `5e392baf7d475a34bd1c4614636682cd4e01bd21b007a3d4845b1e822c7f26dd` |
+
+Les deux premières lignes comptent les inventaires déclaratifs complets, pas six
+fichiers distincts : les six occurrences correspondent à trois fichiers communs.
+Les autres entrées sélectionnées ne deviennent pas des dépendances effectivement
+compilées ou utilisées par la seule présence dans cet inventaire.
+
+Staging Unix local neuf, nécessaire au parcours `publish` qui utilise `os.link` :
+`.cache/bf-l0-a-a2-20261108T202944Z/`. Les originaux de recette/runner, invocation,
+état Git sale, inventaires avant/après, archives et résultats de contrôle sont
+conservés. Ce n'est pas un dossier de run complet du runner : résultat nommé
+`a2-summary.json`, sans PASS de recette ni appel `verify` inapproprié.
+
+Lexar a été constatée montée rw sur `/dev/sda1` (vfat), avec espace disponible pour
+ces preuves. Archive enveloppe préservant les métadonnées du staging :
+`/media/fpizzi/Lexar/swarm-evidence/bf-l0-a-a2-20261108T202944Z/a2-evidence.tar.gz`.
+Chaque fichier du staging a été comparé à la copie après fsync ; les deux archives
+intérieures et les six occurrences ont ensuite été relues depuis cette copie USB.
+SHA-256 enveloppe : `97568e109864434ea6d859922897f10cd4cb2d18a262b5fbec6e5879de010225`.
+Index local des chemins, empreintes et commande de restauration :
+`.cache/bf-l0-a-a2-20261108-index.json`. Le staging reste conservé.
+
+Limites : preuve locale de sélection/rétention d'octets, sur cette révision et cet
+état sale, pas authentification d'auteur, profil livré, environnement effectif ou
+graphe compilateur. L'archive interne `archive_inputs` ne prouve pas les permissions
+exécutables originales ; conserver cette limite pour une restauration de build.
+Réglage sauvegardé, résolution/fallback TMPDIR et validation sémantique de politique
+ne sont pas exercés. Les variantes absence/dérive/reprise A-3 restent non vérifiées ;
+une modification ultérieure des entrées impose un rapprochement avant réutilisation.
+
+Suite : A-3 après autorisation de tests et préparation de son témoin isolé valide,
+puis A-4 sur preuves applicables. R03/R04 restent partiels ; aucun élargissement aux
+autres recettes ni passage BF-L0/BF-L1/BF-P3 déduit. Codex conserve le suivi, Fabrice
+l'autorité restante. Aucun source/recette/réglage modifié pour ce contrôle ; seuls
+plan FR/EN et registre local évoluent. Changements concurrents conservés. Aucun
+nouveau choix opérateur, fonction/docstring ou branche d'erreur produit ; aucun
+service, livraison/version_history, contexte embarqué, commit ou push.
+
+### BF-L0-A — A-3 périmètre de support et exécution autorisés (8 novembre 2026)
+
+Fabrice autorise maintenant A-3 en fixtures isolées, sans compilation, fournisseur
+ou service ; puis commit/push du seul travail BF-L0-A. Replan avant extension du
+support : ajout borné de `tools/verification/bf_l0_a_inputs.py` et de la recette
+permanente `tools/verification/recipes/bf-l0-a-inputs.json`, avec ce plan FR/EN.
+Le runner partagé et ses tests existants ne seront pas modifiés.
+
+Les deux recettes natives restent des sources de déclarations, jamais des argv
+à lancer : leurs trois entrées ajoutées sont extraites, copiées dans des faux
+dépôts privés et exercées par deux sentinelles Python. Matrice prévue : deux
+recettes × trois entrées × deux défauts ; chaque groupe a témoin valide, défaut et
+reprise sur octets restaurés, soit 36 passages. Six absences doivent refuser avant
+étape ; six dérives après snapshot doivent arrêter avant la seconde sentinelle.
+Les 24 témoins/reprises doivent aboutir. Ces nombres dérivent de la matrice, pas
+d'un budget/timeout. Réglage synthétique valide, TMPDIR effectif observé ; aucun
+Root existant, wrapper, Git, Cargo, navigateur ou modèle invoqué.
+
+Décision de publication : branche dédiée sans ouverture de PR, puisque main
+protégée imposerait des CI avec compilation, exclues ici. Le commit exclura les
+modifications concurrentes des plans et du checkout, y compris les lots X voisins.
+A-4 reste distinct ; résultats A-3 à établir ci-dessous.
+
+### BF-L0-A — A-3 replan du témoin initial (8 novembre 2026)
+
+Premier essai conservé : `bf-l0-a-a3-run-20261108T204503Z`, échec du pilote sur
+`a3-unexpected-tmpdir`, avant toute injection. Les deux sentinelles du témoin
+avaient abouti ; son aire intermédiaire créée par mkdir(parents=True) était 0775,
+le runner a donc correctement retenu le fallback privé. Défaut de montage du banc,
+pas preuve de défaut produit. Cause/mode/environnement originaux conservés.
+Correction bornée : créer explicitement le seul `fixture-area` possédé en 0700
+avant le runner ; aucun chmod partagé, réglage produit ou fallback changé.
+Assertion TMPDIR conservée. Codex propriétaire ; nouvel essai dans une sortie
+neuve seulement après ce changement de précondition ; premier FAIL non effacé.
+
+### BF-L0-A — A-3 résultats établis et publication bornée (8 novembre 2026)
+
+**A-3 réalisé sur miniatures isolées, pas sur les argv natifs.** Recette permanente
+`tools/verification/recipes/bf-l0-a-inputs.json`, pilote versionné
+`tools/verification/bf_l0_a_inputs.py`. Le runner partagé est utilisé en copie
+octet-identique ; les deux manifestes A-1 fournissent uniquement les trois chemins
+déclarés. Les commandes Cargo d'origine ne sont jamais transmises au lanceur.
+Deux sentinelles Python et un contrôle d'injection déclaré sont les seules étapes.
+Aire de fixture privée explicite, réglage synthétique et TMPDIR effectivement
+observés ; aucune base/mission ni Root produit initialisé.
+
+| Matrice effectivement exercée | Groupes | Témoins valides | Défauts observés | Reprises réussies |
+| --- | --- | --- | --- | --- |
+| reference-transaction : trois entrées × absence/modification | 6 | 6 | 3 REFUSED + 3 FAIL attendus | 6 |
+| intent : trois entrées × absence/modification | 6 | 6 | 3 REFUSED + 3 FAIL attendus | 6 |
+| Total | 12 | 12 | 6 REFUSED + 6 FAIL | 12 |
+
+36 passages nommés, 24 PASS de miniature, six refus CLI code 2 avant sortie/étape
+avec cause `recipe-input-pattern-empty`, et six FAIL CLI code 1 avec cause
+`recipe-declared-inputs-changed`. Pour chaque dérive : une seule entrée diffère
+dans les inventaires avant/après ; première sentinelle observée, seconde absente.
+Pour chaque absence : delta de sentinelles nul. Les originaux sont rétablis puis
+la même recette miniature reprend dans une sortie neuve. Recette immuable par
+groupe, historique des sentinelles et preuve de défaut préservés. Le drapeau
+d'injection est lui-même déclaré/capturé ; aucune entrée réelle du checkout n'est
+retirée ni modifiée pour injecter. Aucune validation métier de la politique copiée.
+
+Les 30 dossiers internes complets ont été contrôlés par le vrai CLI `verify` :
+24 PASS et six FAIL intègres ; un FAIL ne devient pas PASS. Les six refus initiaux
+n'ont pas de dossier de run fabriqué ni de faux `verify`. L'enveloppe permanente
+aboutit à PASS et son `verify` à code 0. Le premier essai de montage reste FAIL
+intègre, confirmé par `verify` code 1 ; sa précondition corrigée 0775→0700 est
+décrite dans le replan précédent. Aucune relance inchangée ni résultat historique
+écrasé. Compteurs/causes/sorties/argv et octets des sources sont conservés.
+
+Preuve complète sur Lexar montée, 1022 fichiers relus après fsync dans une archive
+préservant les métadonnées Unix (y compris les deux essais et leurs fixtures) :
+`/media/fpizzi/Lexar/swarm-evidence/bf-l0-a-a3-20261108T204601Z/a3-evidence.tar.gz`.
+SHA-256 : `bb9aeb2f296c84a42e92a7f9caf7b5e13d9a91911137dda8b1bcb3ed66305ad2`.
+Index local, sources exactes et restauration : `.cache/bf-l0-a-a3-20261108-index.json`.
+Les deux essais et toutes les fixtures restent aussi locaux, à leurs emplacements
+indexés. Le relevé A-2 reste une preuve historique bornée ; les archives natives
+complètes ne sont pas prétendues requalifiées par ces miniatures.
+
+Revue de l'incrément : la matrice 2×3×2 et ses nombres sont des données de test ;
+0700 et la vérification des ancêtres sont les préconditions privées du témoin,
+pas une nouvelle politique opérateur. Aucun délai/retry/budget ajouté. Docstrings
+du pilote couvrent entrées, sorties, erreurs et effets possédés. Exceptions, sorties
+CLI, causes et intégrité sont vérifiées ; échecs conservés, arrêt des dépendances
+observé. Le défaut initial de montage est corrigé dans le seul support de fixture,
+sans modifier le runner ni assouplir le fallback. Apprentissage : créer les parents
+privés du témoin explicitement ; le mode demandé à la feuille de mkdir(parents=True)
+ne suffit pas à établir le mode des intermédiaires. Le code et le plan transmettent
+ce point aux reprises ; aucun contexte d'agent embarqué ou processus actif rechargé.
+
+A-1/A-2/A-3 établis dans leurs portées déclaratives/miniatures. **A-4 reste ouvert**
+pour revue de clôture du sous-lot sur preuves applicables ; BF-L0, R03/R04 complets
+et les scénarios 03-F/03-B ne sont pas acceptés. Aucun effet financier déduit.
+Aucune compilation, fournisseur, navigateur, service ni livraison produit/version
+lancée. Le commit/push demandé portera uniquement ce travail sur branche dédiée ;
+ni PR/CI compilante ni intégration main supplémentaires autorisées ici. Le checkout
+principal et son index seront préservés ; le commit sera construit avec index
+séparé, en excluant les changements concurrents et les lots X 15/16 voisins.
+
+
+### BF-L0-A — A-4 revue et clôture du sous-lot (8 novembre 2026)
+
+**A-4 établi ; BF-L0-A clôturé dans sa portée bornée : six déclarations corrigées,
+sélection/archivage contrôlés et refus/reprises vérifiés en miniatures.** Autorisation
+Fabrice : revue A-1/A-2/A-3 et clôture si critères établis, puis commit/push. La revue
+porte sur le candidat `de5a762fbeb6757ee9352b2f41c8da5cefcac1fe`, ses mêmes octets
+pertinents dans le checkout principal et leurs originaux archivés. C'est une revue
+locale de cette conversation, pas une revue indépendante ou une acceptation moteur.
+Les anciens états « A-4 ouvert » sont conservés comme historique.
+
+| Critère de clôture | Preuve relue et résultat établi | Limite conservée |
+| --- | --- | --- |
+| A-1 : six ajouts exacts et comportement de recette préservé | Archives avant/après relues et empreintes vérifiées ; trois inputs supplémentaires une fois par manifeste, anciens inputs dans le même ordre, tous les autres champs identiques. Les deux manifestes après édition égalent le commit de5a762fb et les octets courants relus. | Aucune commande native exécutée pour cette revue. |
+| A-2 : sélection et rétention des six occurrences | Deux enveloppes/inventaires et tous leurs membres relus : 866 et 868 fichiers, ensembles/empreintes avant/après identiques, trois nouveaux chemins présents dans chaque archive et mêmes octets qu'A-1/A-3. | Archives déclaratives historiques, pas preuve du graphe compilateur ou de tout l'état sale actuel. |
+| A-3 : témoins, causes, arrêt et reprise | Matrice exhaustive 2 recettes × 3 entrées × 2 défauts relue dans les preuves brutes : 24 PASS, 6 REFUSED, 6 FAIL. Causes exactes, aucune sentinelle lors des absences, seule première sentinelle lors des dérives, seule cible modifiée, reprise sur originaux avec recette inchangée. | Deux commandes Python inertes dérivées ; pas succès des recettes Git/intention natives. |
+| Intégrité complète sans rejeu | Fonction actuelle `verify_evidence` appelée seulement en lecture sur 33 dossiers complets extraits de la copie USB vérifiée : 30 du passage réussi, ses deux enveloppes historiques PASS/FAIL et le témoin du premier montage. Les FAIL restent FAIL ; six refus avant run n'ont pas de faux dossier vérifié. | Aucun scénario rejoué, pas de `verify` sur le simple paquet A-2. |
+| Même chaîne d'octets pertinente | Manifeste après A-1 = original A-2 = source A-3 = commit/checkout pour les deux recettes ; helper/wrapper/politique et runner communs liés par leurs SHA-256, sources du pilote liées au candidat. | Pas d'identité revendiquée de l'ensemble des sources natives concurrentes avec le commit publié. |
+| Échec initial conservé et reprise justifiée | Mode 0775 du parent et fallback initial relus dans l'archive ; unique diff du pilote : création explicite du parent possédé en 0700. Les douze groupes corrigés ont ce parent 0700. Runner/helper/wrapper/politique identiques entre essais. | Défaut de montage du banc corrigé, aucune garantie générale d'absence d'effet ou de confinement OS. |
+
+Les 33 vérifications sont une relecture de preuves, **pas 33 nouveaux tests**. Les
+36 passages A-3 restent ceux du lot précédent. Aucun nouvel appel `run_recipe`,
+compilation, fournisseur, navigateur ou service. Les empreintes des trois jeux
+d'archives USB, chaque membre des inventaires A-2 et les 1022 fichiers A-3 ont été
+rapprochés ; les sorties/causes/événements reçus ont été examinés au-delà du statut.
+
+Dossier A-4 de revue et rattachement aux preuves originales :
+`/media/fpizzi/Lexar/swarm-evidence/bf-l0-a-a4-20261108T205712Z/a4-review.tar.gz`.
+SHA-256 : `030368c42322001ba6fef6c7fa7c4d6afbaa855ed1378ff689e119b8476ee428`.
+Copie relue après fsync ; index local, portée et restauration :
+`.cache/bf-l0-a-a4-20261108-index.json`. Les originaux A-1/A-2/A-3, dont le premier
+FAIL, restent inchangés ; aucune perte ou substitution d'historique.
+
+**Ce qui reste ouvert :** BF-L0 global et R03/R04 complets (projection du réglage
+résolu, fallback effectif de l'invocation native, configs/profil/outils réellement
+consommés), les dix-neuf autres recettes et les obligations R01/02/R05–R13. La
+clôture ne qualifie ni les recettes natives complètes, ni BF-L1/BF-L5/BF-P3, ni les
+scénarios 03-F/03-B, ni une capacité financière. La preuve A-2 ne devient pas une
+qualification du checkout sale actuel ; tout changement d'entrée pertinente impose
+un rapprochement et, si nécessaire, une nouvelle preuve autorisée.
+
+Suite conservée au plan : définir le lot natif cohérent R01/02/07 et les compléments
+statiques R05/R09, puis leurs qualifications/outils/images selon les prérequis déjà
+tracés. Aucune réalisation supplémentaire décidée ici. Codex propriétaire du suivi ;
+Fabrice conserve l'autorité restante. L'apprentissage sur le parent privé reste
+dans le pilote et la chronologie, sans changement de politique partagée.
+
+Revue de cet incrément documentaire : aucun choix opérateur, fonction/docstring
+ou chemin d'erreur modifié ; seule la conclusion de portée change avec ses preuves.
+Plans FR/EN mis à jour ensemble et changements concurrents conservés. Pas de
+livraison produit/version_history ou contexte embarqué à reconstruire. Le commit
+documentaire de clôture utilisera un index séparé et la branche BF-L0-A existante ;
+main/index principal restent en place, sans PR ni CI compilante.
+
+## BF-L0-B — B-0/B-1 et rédaction B-3 autorisés (9 novembre 2026)
+
+**État courant : B-0/B-1/B-2 établis dans leur portée, B-3 documenté, B-4 établi ; BF-L0-B clôturé dans sa portée déclarative/rétention/spécification R07.
+BF-L0 global reste ouvert.**
+Autorisation explicite de Fabrice transmise depuis le chat A3 : B-0/B-1 et rédaction
+B-3, sans test, build, fournisseur, service, commit/push ni publication. La
+proposition locale `actions-confiance/reprises-veille-x-20261108/03-resultats-inconnus/LOT-BF-L0-B.md`
+et son inventaire daté restent historiques. BF-L0-A conserve sa clôture bornée.
+
+### B-0 — base, chaîne lue et limites
+
+Travail poursuivi dans le checkout canonique utilisé par les incréments A,
+`/home/fpizzi/Documents/ChatGPT/swarm` (également résolu via
+`/home/fpizzi/workspace/swarm`). Le worktree d'accueil
+`/home/fpizzi/.codex/worktrees/pr20-ci-rotation/swarm` est conservé propre et détaché,
+sans réalignement. HEAD de préparation `79b8d854a8e1aab4cc5d6f896b6cdb116918a34a`,
+HEAD du relevé B-0 `fe49bd4e49c4124f6c1c80e1919bb4b41ab2f083` ; main concurrent a avancé pendant la lecture.
+Les 16 empreintes du relevé de préparation concordent au relevé B-0, y compris
+recette, plans et données historiques. Cela n'est pas une photographie atomique
+du checkout ni une qualification du graphe compilateur. Avant édition, comparaison
+des octets pertinents ; ajouts documentaires à la suite des contenus existants,
+index/branche et changements concurrents préservés. Aucune exclusion technique
+entre chats n'est prétendue ; si les octets changent, suspendre l'écriture
+concernée et refaire le rapprochement, sans supprimer de verrou.
+
+S, O et C gardent les chemins définis au diagnostic BF-L0. Lecture statique :
+
+| Liaison / fait effectivement lu | Source et portée |
+| --- | --- |
+| `SWARM_PAEA_SOURCE_FIXTURE=S` → S/result → `result.root` et `work` → `born(S, root)` → `RootStore::open(root, true)` → publication courante | `rust/crates/swarm-engine/tests/paea_git_promote_call.rs:54–107`. Le harnais exige PASS/task_accepted/paid_provider=false ; ces champs ne certifient pas l'état courant. Seul SOURCE est lu par cette chaîne ; WRITER et CURRENT restent configurés sans consommation directe dans ce target. |
+| Résultat historique | S/result SHA-256 `bc58ae6b3492da38697f45d438f116f79c545ad8f0236ad4c5de9ddbea779218` ; annonce work `w-fa7924d3b377d750cc855fc0`, Root `.swarm-fixtures/swarm-model83-u5rvobb_` dans le canonique. Annonce PASS, pas une nouvelle observation native. |
+| Recherche de naissance | Parcours manuel en lecture des répertoires réels de S, sans suivre les symlinks : huit dossiers, zéro symlink, un candidat `native/inspection/workers/planning/setup/owned-root-a418069ad56f41e99ee2c5c8e9e74e9bf0f80545d48a0f714ee60e2baebfe3ff.json`, SHA-256 `4b9e81d0231d6d940b2a78caf03377c246f81f951dbcb0318270ca9bdedbe1a3`. Son champ root égale celui du résultat ; `actor_authenticated=false`, `runtime_permission=false`. `born` ne valide que la correspondance root après lecture JSON, pas l'authenticité de ces autres champs. |
+| Producteurs lus | `tests/rust_agent_model_route.py:68–91` publie le marqueur avant init CLI ; `tests/rust_native_first_publication.py:159` publie le résultat après ses assertions. Sources actuelles seulement : filiation exacte du run historique non nouvellement authentifiée. Le marqueur ne contient pas work ; liaison via résultat et racine, pas un lien work inventé dans la naissance. |
+| Entrée du Root mutable | `owned_with` applique Trust puis lit révision et scope (`paea_git_promote_call.rs:347–365`). `src/root_store/managed_git_current.rs:48–145` relit settings, Work, chaîne, originaux/cohorte et contrôles. Aucun Root/base ouvert ici, aucun état courant ou droit d'écriture validé. |
+
+Inventaire de recherche sous S : `.`, `native`, `native/inspection`,
+`native/inspection/workers`, `native/inspection/workers/report-continuation`,
+`native/inspection/workers/report-continuation/normal`,
+`native/inspection/workers/planning`, `native/inspection/workers/planning/setup`.
+Ne pas confondre cet inventaire documentaire avec la sélection du runner.
+Le parcours Rust peut s'arrêter au premier candidat correspondant, dans un ordre
+non garanti : la déclaration retient donc le périmètre des candidats, pas seulement
+le nom du candidat aujourd'hui observé.
+
+### B-1 — diff effectivement appliqué, rétention non vérifiée
+
+Seul `tools/verification/recipes/paea-owned-git-promote.json` est modifié hors
+plans. Dans `inputs`, remplacer O/result.json par S/result.json, puis ajouter
+`S/**/owned-root-*.json` (chemin S développé dans le manifeste). Conserver C/result
+et toutes les autres entrées dans leur ordre. Aucun changement de steps,
+environment, assertions, features ou compteurs. Le chemin daté reste une donnée
+historique de cette recette, jamais une politique ou un nom imposé à BF-L1 neuf.
+
+Comparaison JSON avant/après : seulement ces deux changements déclaratifs.
+Le résultat et l'unique candidat actuellement recensé sont couverts par l'intention
+du motif ; **aucun appel à snapshot/archive_inputs/run_recipe/verify, aucun
+runner/collecteur importé ou exécuté**. Sélection et rétention B-2 restent non
+vérifiées. Le glob et `born` ne constituent pas le même contrat de parcours :
+`born` ignore les symlinks ; le runner contrôle le confinement des fichiers
+résolus mais ne retient pas l'inventaire des dossiers et liens. B-2 devra comparer
+le catalogue archivé à une énumération fraîche du périmètre et conserver les
+liens/ajouts/retraits, sans croire que les seuls fichiers positifs prouvent
+l'exhaustivité historique. Aucun helper supplémentaire introduit.
+
+### B-3 — contrat R07 spécifié, aucune collecte dynamique réalisée
+
+Contrat pour une **future fixture neuve possédée**, pas une permission d'ouvrir
+l'ancien Root. Séparer I (octets immuables), M0 (état initial), Δ (mutations
+admises et événements réellement observés) et M1 (état final et incertitudes).
+Les points M0/M1 ci-dessous sont des exigences proposées ; leurs moyens de
+collecte et barrières communes ne sont pas qualifiés par cette rédaction.
+
+| Preuve / producteur futur → lecteur | Contenu et barrière exigés / moyen actuel / manque restant |
+| --- | --- |
+| I — producteur résultat et naissance → `project`/`born`, puis lecteur d'acceptation | Conserver résultat, tous candidats, inventaire de recherche, empreintes, liens root/work et provenance du binaire producteur. B-2 peut utiliser les fonctions existantes de `recipe.py:136–173` pour les octets déclarés, pas pour authentifier la naissance ni retenir automatiquement l'inventaire négatif. Copie du Root ou hash du chemin ne recrée pas son identité. |
+| M0-identité — propriétaire de fixture → appel protégé/observateur | Lier résultat et naissance à l'instance projet effectivement connectée et au service frais ; témoins maintenus ouverts pour dossier .swarm et fichier DB connecté, identité dépôt/service et work exact. `RootBinding` (`src/root_store.rs:668–688,757…`) conserve les descripteurs ; `binding_matches` compare les Roots réels avant consommation. Un tuple sérialisé device/inode seul ne retient pas ces témoins. Aucun export sûr de ce lot n'est réalisé ; acquisition/restitution des témoins et reçu de l'observateur restent à qualifier. |
+| M0-état — lecteurs settings/Work/Trust/publication → observateur et décideur | Retenir révisions settings et Work, scope/génération/digest du plan, révision/politique Trust, candidat/événement et chaîne/cohorte/objets réellement lus ; pour le service, association dépôt, OLD et objets importés, intention/journal initiaux. `current_managed_git_publication` offre une observation locale sous snapshot SQL et gardes settings/matériaux, pas une barrière globale durable. `scope` et `current_trust_revision` du harnais sont des lectures séparées. Manque : collecteur qualifié pour le target exact, capture cohérente et sûre de ces données entre projet/service/autorité/Git. |
+| Δ — harnais/projet/service/autorité/Git → observateur indépendant A/B | Déclarer avant chaque phase l'application initiale Trust, préparation du service et import pack sans ref, puis les seules opérations du cas nommé : commit autorisé, rejeu/réconciliation sans nouvelle publication, révocation/réadmission dans le cas dédié ; isoler les Roots entre témoins/variantes. Garder révisions avant/après, action/intention/tentative, OLD→N, accord courant et reçu, événements/refus/fermetures. Le code `call_paea_git_promote` tient writer projet IMMEDIATE + réservation Trust et vérifie les bindings ; Git prepare et OLD protègent la transition visée. Ce ne sont ni un fencing de tous acteurs A/B ni une transaction atomique Git+journal. Instrumentation et observation indépendante requises, non fournies ici. |
+| M1 — observateurs projet/service/Git et fermeture → décideur | Relire sous barrières identifiées révisions/scope/publication, ref/objets, intention et journal/reçu ; comparer aux seuls deltas autorisés, conserver original timeout/erreurs primaires et cleanup/close, libération des témoins et état connu/inconnu. Le harnais a assertions nommées et close explicites ; `effect::commit` observe ref après protocole puis enregistre (`src/root_store/paea_git_promote_call.rs:1030–1072`). Pas de collecteur M0/Δ/M1 transversal qualifié, ni de preuve d'attribution ou de non-effet acquise. |
+
+Ordre futur exigé : I et identité fraîche → M0 avant toute mutation du cas → Δ
+avec contrôles d'autorité au dernier usage → M1 sous barrières adaptées, puis
+fermetures vérifiées. Pour une capture après setup, nommer ce point explicitement
+et conserver aussi le delta de setup ; ne pas déplacer silencieusement M0 après
+un effet. M0/M1 doivent préciser portée et instant de chaque barrière ; aucun
+snapshot live de SQLite ni hash de DB mutable utilisé comme oracle d'absence
+d'effet. Aucun contenu sensible, token ou matériau d'autorité sérialisé dans
+les projections ; garder les causes utiles sans secrets. Si une capture sûre
+manque, refuser la qualification, conserver l'inconnu et proposer un lot séparé
+avant tout nouveau collecteur ou harnais.
+
+Règle d'acceptation future : attribution exige un événement reliant acteur,
+tentative/intention et transition observée ; ref=N seule n'attribue pas A plutôt
+que B. Absence d'effet exige observer toute la fenêtre pertinente et établir que
+l'ancienne tentative ne peut plus agir. Une réponse perdue, un Err, un journal
+vide ou `ReconciledNotCommitted` ne suffisent pas. Les commentaires de récupération
+`already` ne prouvent ni atteinte du callback ni attribution. Réconciliation en
+lecture et réexécution restent des décisions distinctes ; aucun retry implicite,
+aucune capacité financière déduite des booléens de fixture.
+
+### Revue des octets, suite et transmission
+
+Revue politiques : deux chemins d'inputs historiques, pas de nouveau choix
+opérateur, délai, retry, fallback ou borne. Documentation des fonctions : aucune
+fonction créée/modifiée, aucun moteur/harnais changé ; pas de compilation de doc.
+Erreurs : aucun chemin produit modifié. Le runner existant refuse motif vide,
+évasion et dérive des inputs ; ces propriétés sont lues dans le code, pas
+revérifiées dans B. Les exceptions JSON/IO et arrêt anticipé de `born` restent
+à prendre en compte par l'inventaire ; aucun échec converti en succès.
+
+Empreintes et préimages locales : `.cache/bf-l0-b-20261109T061711Z/baseline.json` et `before-0…2` ; ce relevé
+ne remplace pas B-2. Source recette avant `7ee5855ce0ef3b1c74836a0968e2da3031db882d8954e7dfe2e1b79a3db3e656`, après `61fd3db892141e38c49e6ac843990ed9fda3831d4b15a095f0a168893afd3c99`.
+Revue finale : comparaison des seuls ajouts et du diff déclaratif, concordance
+FR/EN et `git diff --check` ; aucun test. Relevé non atomique des autres travaux,
+conservés sans stage, stash, reset, changement de branche ou écrasement d'index.
+Les diagnostics de lecture `.git` comme fichier (c'est un dossier ici) et d'un
+chemin RootBinding supposé absent ont été résolus par recherche des définitions
+réelles dans `src/root_store.rs`, sans action produit ni répétition inchangée.
+
+Propriétaire : chantier historique Mikhail/Codex ; Fabrice décide l'autorisation
+B-2. Condition de reprise : nouvelle lecture des sources/entrées, énumération de
+naissance fraîche, puis sélection/archive seule dans une sortie neuve avec les
+fonctions existantes, sans steps Cargo ; relire tous membres/empreintes et
+conserver séparément inventaire et paquet d'inputs. Tout nouveau helper demande
+un périmètre distinct. B-4 exige B-2 et sa revue : aucune clôture B ici. R01/R02
+restent ouverts sur les autres recettes ; R07 seulement spécifié, R03/R04/R06/R08
+et BF-L1…L5/BF-P3/03-B/03-F demeurent ouverts. Aucun changement produit livré,
+version_history, installation, contexte embarqué ou publication à annoncer.
+
+
+### BF-L0-B — B-2 sélection et rétention établies (9 novembre 2026)
+
+Autorisation explicite de Fabrice transmise depuis A3 : sélection/archive et
+relecture, sans test, build, fournisseur ou service. Elle remplace le report de
+B-2 pour cette étape seulement ; les mentions de report ci-dessus sont historiques.
+**B-2 établi dans la portée du paquet d'inputs ; B-4 non réalisé et BF-L0-B ouvert.**
+
+Replan : checkout canonique inchangé, HEAD `fe49bd4e49c4124f6c1c80e1919bb4b41ab2f083`, main sale avec travaux
+concurrents. Worktree d'accueil conservé propre/détaché. Recette promotion
+SHA-256 `61fd3db892141e38c49e6ac843990ed9fda3831d4b15a095f0a168893afd3c99`,
+identique à B-1 ; runner lu et conservé, SHA-256
+`348c9154cf1db9c2c2d6e187d5cb90d86b5125c8290159a6453193b037dbf74b`.
+Le relevé HEAD/diff et les octets de travail ne qualifient aucun binaire natif.
+
+| Contrôle effectivement réalisé | Résultat et portée |
+| --- | --- |
+| Énumération SOURCE avant/après, dossiers réels et candidats, sans suivre les liens | Huit dossiers, un candidat owned-root, zéro symlink ; mêmes listes et mêmes empreintes avant/après. Même résultat, naissance et lien root qu'en B-0. Les inventaires séparés `birth-search.before.json`/`birth-search.after.json` retiennent les dossiers et liens, dont l'absence à ces deux observations ; pas d'exhaustivité historique de toute la fenêtre. |
+| Rapprochement born/glob | Le catalogue de fichiers du motif `S/**/owned-root-*.json` correspond exactement à l'unique candidat du parcours sans symlink à ces observations. Lecture JSON root correspondante. Aucun appel au Rust born : son ordre/arrêt anticipé et la différence de traitement des symlinks restent ceux du code lu ; pas de preuve d'équivalence générale. |
+| Fonctions existantes, import Python sans invocation CLI | `load_recipe`, puis `snapshot` avant, `archive_inputs`, `snapshot` après et final. Trois inventaires égaux : **739 fichiers**, recette comprise. Le résultat SOURCE et le candidat de naissance sont chacun présents avec les empreintes B-0. Aucun run_recipe/verify/step/collecteur ni import du helper de fixtures. |
+| Archive relue sans extraction | **739 membres réguliers uniques**, catalogue égal à la sélection ; chaque contenu et SHA-256 concorde avec l'inventaire et les octets source relus. Archive `declared-inputs.tar.gz`, 2 385 198 octets ; SHA-256 `43300907ad5414bc1da3534c6341dffd71e9e2f68701a5f0d951eeaf5e7257e1`. Recette et runner inchangés pendant l'opération. |
+
+Preuves locales : `.cache/bf-l0-b-b2-20261109T064002Z/`, notamment `summary.json`, les trois inventaires
+`inputs.before/after/final.json`, `archive-members.json`, méthode et sources de
+méthode conservées, recette/diff et préimages documentaires. Copie conservée et
+relue sur `/media/fpizzi/Lexar/swarm-evidence/bf-l0-b-b2-20261109T064002Z/` ; montage réel Lexar `/dev/sda1`, vfat rw, place disponible
+contrôlée avant copie. `location-index.json` local et sur clé donne les fichiers,
+empreintes, portée et restauration dans un dossier neuf ; ne pas restaurer sur
+les sources actives. Pas de suppression des originaux. Le staging Unix local est
+utilisé car la publication du runner utilise des hardlinks, non disponibles sur
+vfat. La copie USB est relue fichier par fichier, archive entière comprise.
+
+Le paquet n'est **pas un run complet** : aucun result.json de run fabriqué,
+aucun appel verify sur ce paquet, aucune assertion de recette exécutée, aucun
+nouveau témoin/injection ou test. Aucun refus ni dérive observé dans cette
+opération ; cela ne prouve pas les chemins de refus. Aucun Root historique ouvert,
+aucune capture M0/Δ/M1. Rétention déclarée seulement : dépendances transitives,
+features, environnement effectif, outils et binaire livré restent hors preuve.
+
+Revue de l'incrément : seuls les plans FR/EN changent, avec état courant et
+résultat B-2 ; comparaison des octets avant écriture et conservation des ajouts
+concurrents. Recette, runner, moteur, harnais et fichiers A3 inchangés par B-2.
+Aucune politique/délai/borne/retry/fallback, fonction/docstring ou issue d'erreur
+produit modifiée ; la méthode existante est réutilisée. Diff final et espaces
+contrôlés, sans compilation/documentation compilée ni release note produit.
+
+Suite réservée à une autorisation distincte de Fabrice : **B-4**, rapprocher les
+sources finales, le diff B-1, ce paquet et les preuves de recherche, puis revue
+FR/EN et politiques/fonctions/erreurs ; décider la clôture bornée seulement si
+les critères sont établis. B-2 ne réalise pas B-4 et ne clôt ni BF-L0-B ni BF-L0.
+R07 reste spécifié sans collecte dynamique ; aucune qualification native,
+BF-L1/BF-P3, attribution 03-B/03-F, installation, commit/push ou publication.
+
+
+### BF-L0-B — B-4 établi et clôture bornée (9 novembre 2026)
+
+**B-4 établi ; BF-L0-B clôturé dans sa portée : déclaration des preuves immuables
+corrigée pour la seule promotion, sélection/rétention vérifiée, contrat R07
+I/M0/Δ/M1 documenté. BF-L0 global reste ouvert.** Les mentions antérieures de
+B-2 différé ou B-4 non réalisé conservent l'état historique de leurs incréments.
+
+Autorisation Fabrice : vérifier B-0 à B-3 et décider cette clôture si les critères
+sont établis, sans test, compilation, fournisseur ou service. Replan : même
+checkout canonique, main sale, HEAD du relevé `477c26060e9c86fa8907136b5b5a72cf0a372720` ; aucune normalisation du
+worktree d'accueil ni opération Git de mutation. La progression concurrente du
+HEAD ne vaut ni dérive des consommateurs ni qualification d'un binaire.
+
+| Critère relu | Preuve effectivement rapprochée / décision bornée |
+| --- | --- |
+| B-0 — base/consommation | Préimages et inventaire du relevé 061711Z, recette courante, `project/born` et `owned_with` relus : SOURCE→résultat→naissance→Root/work. Aucun consommateur recensé B-0 n'a changé d'empreinte. Recherche manuelle actuelle : huit dossiers, un candidat, zéro symlink, mêmes octets et mêmes liens documentaires que B-2. Établi statiquement ; aucun Root ouvert. |
+| B-1 — seul diff inputs | Avant `7ee5855ce0ef3b1c74836a0968e2da3031db882d8954e7dfe2e1b79a3db3e656`, après/courant `61fd3db892141e38c49e6ac843990ed9fda3831d4b15a095f0a168893afd3c99`. Comparaison JSON : seulement O/result→S/result et ajout S/**/owned-root-*.json, anciens extras et ordre conservés, tous champs hors inputs égaux. Recette courante égale aux octets B-1 et B-2. Établi pour cette seule recette. |
+| B-2 — rétention | Les 20 fichiers indexés B-2 concordent entre USB, local et empreintes ; les neuf fichiers indexés B-0/B-1/B-3 aussi. Trois inventaires B-2 égaux ; archive SHA-256 `43300907ad5414bc1da3534c6341dffd71e9e2f68701a5f0d951eeaf5e7257e1` relue : 739 membres réguliers uniques, noms sûrs, catalogue/tailles/octets/empreintes concordants. Tous les fichiers courants correspondent aux 739 empreintes ; expansion manuelle des motifs actuelle : ni ajout ni retrait. Résultat et naissance explicitement inclus. Établi comme paquet d'octets déclarés, sans refaire B-2. |
+| B-3 — contrat R07 | Tables FR/EN I, M0-identité, M0-état, Δ et M1 relues avec `RootBinding::matches/close`, lecteur de publication, writer/réservation Trust, observation ref puis record. Producteurs, lecteurs, barrières, fermetures, contenu sûr et manques de collecte sont distingués. Établi comme spécification ; aucune collecte M0/Δ/M1 ni garantie causale acquise. |
+| B-4 — documentation/revue | Chaîne préimage B-0 + ajout B-1/B-3 = préimage B-2 vérifiée pour FR et EN ; documents au début de B-4 égaux aux empreintes finales B-2. Résultats et limites cohérents entre langues. Revue ci-dessous liée aux sources et préimages retenues ; clôture documentaire locale, sans acceptation moteur ni nouvelle revue indépendante. |
+
+Revue des trois axes : **politiques**, seuls deux chemins historiques changent
+au manifeste B-1, données de fixture sans choix opérateur, délai, retry, fallback,
+borne ou feature nouveau ; aucune politique modifiée en B-2/B-4. **Fonctions et
+documentation**, aucune fonction/docstring créée ou modifiée ; le contrat des
+lecteurs relus correspond à la portée documentée, sans compilation de doc.
+**Erreurs**, aucun chemin produit modifié ; motif vide/évasion/dérive et erreurs
+JSON/IO/close restent ceux des sources lues. Aucun refus ni reprise fautive
+nouvellement exercé : les preuves ne sont pas reclassées en tests de refus.
+
+Cette revue lit seulement les preuves existantes et des fichiers courants :
+aucun import/appel runner, snapshot, archive_inputs, run_recipe ou verify en B-4,
+aucun code archivé exécuté. Le paquet B-2 n'est pas présenté comme un run ; les
+revues A3 existantes sont des corroborations, pas des preuves de runtime ni une
+acceptation moteur. Comparaisons non atomiques, bornées aux octets et inventaires
+nommés ; pas de garantie sur tout processus externe ou toute l'histoire des liens.
+
+Index d'audit, préimages, empreintes des sources et catalogue relu : `.cache/bf-l0-b-b4-20261109T084046Z/`.
+Copie sur Lexar vérifiée après contrôle du montage réel et de la capacité :
+`/media/fpizzi/Lexar/swarm-evidence/bf-l0-b-b4-20261109T084046Z/`. `location-index.json` local/USB conserve portée, empreintes et restauration
+dans un dossier neuf, sans écraser les sources. Originaux B-0/B-2 conservés.
+Seuls les plans FR/EN changent en B-4, par statut courant et ajout de cette revue ;
+comparaison avant remplacement, diff final/espaces vérifiés. Travaux concurrents
+préservés, sans stage/reset/stash, changement de branche, commit ou push. Aucune
+livraison produit, version_history, installation ou contexte embarqué modifié.
+
+Restent ouverts : BF-L0 global ; R01/R02 dans les autres recettes ; R03/R04
+complets, R06/R08 et autres obligations applicables ; réalisation/qualification
+de la capture dynamique R07 ; BF-L1…L5/BF-P3 et 03-B/03-F. Ni absence d'effet,
+ni attribution A/B, ni fencing d'une ancienne tentative ne sont acquis par cette
+clôture. Aucune capacité financière déduite des marqueurs historiques.
+
+Suite recommandée au propriétaire historique Codex, sous périmètre futur décidé
+par Fabrice : cadrer les réglages effectifs R03/R04 et le profil/graphe/outils
+R06/R08 du target exact avant tout banc natif ; définir ensuite le lot du
+collecteur R07 manquant et ses barrières, puis fixture neuve possédée et témoins
+valides. Aucun développement ou contrôle supplémentaire lancé ici.
+Leçon réutilisable conservée : relier preuve de consommation, déclaration,
+rétention d'octets et identité mutable par des critères distincts ; ne pas
+transformer une clôture déclarative en preuve d'effet. Transmission persistante
+dans les plans FR/EN, sans présumer sa réception par les contextes déjà démarrés.
+
+
+### BF-L0-B — publication Git bornée (9 novembre 2026)
+
+Autorisation Fabrice : commit/push sans test, compilation, fournisseur ou service.
+Le commit est préparé depuis `fa6a530df03126edd235e44cd4c46525e726fe9d`
+(branche BF-L0-A déjà publiée), avec seulement le manifeste promotion et les
+sections BF-L0-B FR/EN. Les commits locaux de main et les autres modifications
+des plans ne sont pas embarqués ; checkout et index principal restent en place.
+La proposition et les revues A3 citées restent des références locales, hors commit.
+Les sources du paquet B-2 restent liées à son inventaire et au relevé historique
+`fe49bd4e49c4124f6c1c80e1919bb4b41ab2f083` : cette branche n'est pas un profil
+natif qualifié. Push de branche seulement, sans PR ni intégration main ; aucun
+contrôle CI compilant déclenché par le workflow push configuré sur main.
+La revue du candidat compare son arbre au parent explicite BF-L0-A, pas au HEAD
+concurrent de main ; les différences avec main ne sont pas des suppressions livrées.
+
+## BF-L0-C — prochain lot borné R03/R04 et prérequis R06/R08 (9 novembre 2026)
+
+**État courant : C-1/C-2 historiques ; D1…D5 adoptés ; premier C3-P Python→runner implémenté et vérifié localement (23 contrôles), P-4 remis. Pas de correction C-D01 ni de C-3 complet, C-4/R06/R08, C-5, BF-L0-C ou BF-L0 global clos.**
+Périmètre recommandé : poursuivre sur la seule recette
+`tools/verification/recipes/paea-owned-git-promote.json`, puis séparer déclaration,
+preuve des valeurs effectives et qualification native. BF-L0-A/B restent clos
+dans leurs portées historiques ; BF-L0 global et R03/R04 complets restent ouverts.
+Autorisation présente : rédaction FR/EN, sans test, compilation, fournisseur ou
+service ; aucun commit/push ou nouveau droit d'exécution déduit de cette demande.
+
+### C-0 — base et choix de périmètre
+
+Même checkout canonique `/home/fpizzi/Documents/ChatGPT/swarm`, également accessible
+par `/home/fpizzi/workspace/swarm`, main sale, HEAD `5d34d499fe38683c45a26a4b97a204aa631688df`. Worktree d'accueil
+pr20-ci-rotation conservé propre/détaché. Publication B vérifiée précédemment :
+`23d53781f97c54c9ce03d25b8c1642715be2214d`, branche codex/bf-l0-b-20261109 ; aucun
+réalignement ou intégration main réalisé par ce cadrage. Sources et préimages
+liées dans `.cache/bf-l0-c-plan-20261109T085045Z/sources.json` ; relevé non atomique, pas un graphe compilateur.
+
+Options : étendre immédiatement les trois ajouts aux dix-neuf recettes hors pilote A
+multiplierait les consommateurs sans traiter la provenance ; commencer par une
+qualification native exigerait déjà les moyens R06/R08 absents. Recommandation :
+un pilote promotion, trois ajouts déclaratifs futurs, contrats de preuve précis,
+puis décisions séparées pour instrumentation et compilation. La rédaction actuelle
+ne vaut ni adoption des futurs développements ni autorisation de C-1/C-2.
+
+| Fait lu / frontière | Source actuelle et conséquence pour C |
+| --- | --- |
+| Helper Python absent des inputs promotion ; lecture du réglage sauvegardé ou du défaut livré | `tests/fixture_area.py:29–54`, `recipe.py:215–250`. Le runner importe le helper après l'archivage ; l'import évalue `_AREA`, puis le runner appelle encore configured_area. Le réglage n'est pas figé par l'archive des seules sources. |
+| TMPDIR exporté peut différer du chemin configuré | `recipe.py:219–250` : runner-tmp puis examen des modes d'ancêtres et repli privé, sinon refus. environment.json conserve les overrides dont TMPDIR, pas une projection structurée du choix source/révision/motif de repli. Les preuves A-3 de mode 0775/0700 sont historiques, pas à rejouer automatiquement. |
+| Le chemin Rust direct est distinct | `src/fixture_area.rs:50–104` sous swarm-engine : résolution depuis le repo compilé, cache OnceLock au premier appel ; fixture_area crée sous ce chemin, fallback_area est un autre appel. TMPDIR du runner ne prouve pas la destination du service créé via `tempdir_in(swarm_engine::fixture_area())` dans le harnais promotion. |
+| Wrapper et politique absents des inputs promotion | `.cargo/config.toml` choisit cargo_space_guard.py ; celui-ci lit `.cargo/storage-policy.json`, contrôle les volumes checkout/sortie pour rustc avec --out-dir, puis exec. Profil dev/test debug=0 et incremental=false sont déclarés ; cela ne prouve pas le profil effectif. |
+| Limite des moyens de collecte existants | `verify_native_profile.py:61–103` retient configs/support locaux, pas tous ancêtres/CARGO_HOME ni les flags C effectifs ; `run:197…` construit swarm-cli/swarm-rust. `paea_source_acquisition_inventory.py:65–114` compile engine lib et paea_git_repository, puis appelle le runner ; rustdoc reste lié aux sources déclarées seulement. Aucun ne qualifie par son nom le target promotion. |
+
+### C-1/C-2 — seul diff déclaratif proposé et sa rétention future
+
+Ajouter une fois chacun, après `.cargo/config.toml`, dans inputs de promotion :
+`tests/fixture_area.py`, `tools/verification/cargo_space_guard.py`,
+`.cargo/storage-policy.json`. Conserver les résultats/naissances B, C/result et
+les autres entrées ; ne changer ni steps, environment, assertions, features ni
+compteurs. Le défaut livré est déjà sous swarm-engine/**/* ; pas d'ajout de tout
+.swarm, de Root mutable, de politique ni de seuil. Les deux recettes A ne sont
+pas à corriger ou à rejouer pour cet ajout.
+
+Sous autorisation future C-2 : dossier neuf, fonctions existantes snapshot et
+archive_inputs seulement, pas run_recipe ni verify comme si le paquet était un
+run. Relire tous membres/empreintes et ces trois entrées en particulier, catalogues
+avant/après et recherche de naissance B actualisée. Toute dérive/refus conserve
+l'original et arrête les dépendants ; nouvelle sortie après diagnostic/précondition
+corrigée. Une réussite ne clôt que le volet déclaratif de promotion, pas R03/R04
+complets ni le graphe natif. Aucun nouveau helper nécessaire à ce seul volet.
+
+### C-3 — contrat proposé des preuves effectives R03/R04
+
+La projection suivante est un besoin de collecte **non implémenté**, pas un DTO
+ou une commande existante. Elle doit être émise au point consommateur effectif,
+liée à l'invocation et à ses sources ; un recalcul indépendant a posteriori ne
+prouve pas le choix effectué. Instrumentation éventuelle = lot de développement
+séparé, avec fonctions/erreurs/docstrings et contrôles autorisés avant réalisation.
+
+| Preuve future / producteur → lecteur | Champs sûrs, critères observables et limites |
+| --- | --- |
+| R03-Python, résolution et repli → lecteur de recette | Identifier repo de résolution, phase/processus, version du helper/runner, source sauvegardée/défaut/absence/erreur, présence et type du champ, valeur pertinente, chemin absolu résolu, schema_version/révision quand présents. Distinguer métadonnées lues de validation complète du document : helper ne décode pas EngineSettingsDocument. Retenir modes/ancêtres pertinents, candidat runner-tmp, branche de repli et cause, TMPDIR finalement transmis. Au défaut, ne pas inventer de révision sauvegardée. Exclure contenu complet/history/secrets de .swarm ; empreinte de la projection pertinente, provenance et stabilité avant/après. |
+| R03-Rust, premier usage et appels directs → lecteur du banc | Identifier binaire/profil, repo incorporé via CARGO_MANIFEST_DIR, processus et premier appel OnceLock, source/issue de lecture, chemin effectivement employé et toute destination fallback distincte. Comparer au TMPDIR transmis sans supposer égalité. Changement sauvegardé après premier usage = valeur relue ou valeur mise en cache explicitement distinguées, jamais preuve de prise en compte rétroactive. |
+| Chaîne réglage produit → lecteur de preuve | EngineSettingsDocument contient schema_version/revision/values/history (`engine_settings.rs:2446…`) ; validateur runtime_temporary_directory et runtime_temporary_path, puis RootStore read/apply_runtime_temporary_directory (1855–1903). API Admin générique settings.rs et CLI engine-settings (lib.rs:1634…) relues ; parcours rendu/enregistrement/réouverture et application dans chaque consommateur restent à qualifier sur fixture possédée. Le réglage du repo du runner n'est pas implicitement celui du Root historique SOURCE. Aucune modification de réglage réel ici. |
+| R04, configuration et garde réellement invoquées → lecteur de qualification | Lier cwd, commandes exactes, configs effectives et priorité effectivement résolue, argv0/chemin de lancement/cible/empreinte de Cargo et des wrappers, politique consommée/empreinte/schema/seuil, sorties/volumes et mesure d'espace à l'admission. Distinguer seuil existant et consommation ; ne jamais baisser le seuil pour faire passer. Une garde préflight n'est ni réservation, ni quota, ni couverture de rustdoc/build scripts ou rustc direct sans --out-dir. collecter refus/cause/étape non lancée et reprise seulement après précondition corrigée. |
+
+**Découverte C-D01, statique, à qualifier avant toute annonce de parité :** Rust
+transforme toute erreur de lecture du fichier sauvegardé en absence (`Err(_)`),
+et un champ non textuel en absence via as_str ; Python utilise is_file puis
+read_text et conserve un champ non nul non textuel jusqu'au refus. Selon la
+branche filesystem/type, issues différentes possibles ; l'effet réel n'est pas
+reproduit. Les validations de chemin ne sont pas à supposer identiques non plus
+(examiner notamment séparateurs/fin de chemin). Valeur : éviter de certifier un
+choix sauvegardé alors qu'un défaut a été pris. Propriétaire Codex ; reprise :
+contrat décidé puis témoins/refus/reprise isolés autorisés par consommateur, et
+lot correctif distinct si nécessaire. Ne pas aligner silencieusement ces chemins
+ni réécrire les clôtures A/B ; R03 complet reste ouvert tant que l'écart requis
+n'est pas arbitré et vérifié.
+
+### C-4 — prérequis R06/R08 avant toute qualification native
+
+| Porte / état présent | Preuve exigée et condition de reprise |
+| --- | --- |
+| R06-déclaratif — disponible, limité | Choisir explicitement le runner pour la rétention seule C-2 ; un fichier dans inputs n'est pas son invocation. Les preuves B ne sont pas un build. |
+| R06-target — moyen promotion non qualifié | Pour --test paea_git_promote_call : prébind des sources transversales, module fixture d'autorité importé par path, ressources et producteurs ; compilation future du target exact seulement après autorisation, événements Cargo/depfiles bruts/exécutable effectivement produit et utilisé. Ne pas lancer le collecteur acquisition existant pour combler ce manque : il enchaînerait d'autres compilations/tests. Définir d'abord le contrat du collecteur dédié/adapté, fichiers et autorité ; pas de nouvel outil maintenant. |
+| R06-rustdoc — preuve séparée | La seconde étape de promotion est cargo doc swarm-engine --no-deps. Décider son inventaire effectif et sa preuve propres ; un depfile du test ou un commentaire « bound » ne la qualifie pas. Laisser ouvert si méthode absente. |
+| R08-config/env — non collecté ici | Retenir seulement les données pertinentes sûres : cwd, manifest/lock, source arbre+diff, toolchain effectivement sélectionnée, config locale/ancêtres/CARGO_HOME, flags/env Cargo/Rust/C/link pertinents, wrappers, target-dir, debug/incremental, --offline/--locked et options de features. Distinguer absence, valeur effective et inconnue ; ne pas journaliser environnement complet/credentials ni considérer une omission comme absence. Inventaire de config non résolu = porte ouverte. |
+| R08-graphe/binaire — non établi | Événements Cargo, features unifiées transitivement (pas seulement absence de --features dans la recette), profil réel de chaque artefact, depfiles et empreintes des sources préliées, générateurs et ressources hors depfiles ; Git réellement utilisé et ses sous-processus doivent être liés, pas seulement le lanceur Cargo enregistré par recipe.py. Isoler target/exécutables de fixture et de production ; ne pas importer test-fixtures/test-util pour fabriquer une qualification du profil livré. Présence du code de test != tests exécutés, compile-only != preuve d'effet. |
+| R07/fixtures et ressources — prérequis indépendants | Avant exécution native : collecte M0/Δ/M1 sous barrières, naissance neuve/propriété et témoins A/B/fencing selon lots existants ; pas de Root historique writable. Espace suffisant mesuré au futur départ sous politique inchangée, verrou réel de build disponible sans suppression/contournement, entrées stables, sorties neuves. Pas de watchdog global arbitraire ni limite de tentatives inventée. Aucun de ces droits n'est accordé par C. |
+
+### Séquence proposée, acceptation et reprise
+
+| Étape | Livrable / critère / autorité restante |
+| --- | --- |
+| C-0, présente préparation | Sources lues/empreintes, périmètre et risques conservés FR/EN ; aucun C réalisé implicitement par ce plan. |
+| C-1, future déclaration | Seulement trois ajouts inputs dans promotion, JSON hors inputs identique, préimages et concurrents préservés ; demande d'application explicite nécessaire. |
+| C-2, future rétention | Catalogues/membres/octets concordants, témoins d'entrées présents et sources stables ; autorisation de sélection/archive seule nécessaire, sans steps. |
+| C-3, projection | Contrat ci-dessus à finaliser puis instrumentation/contrôles séparément autorisés ; témoin sauvegardé valide et défaut valide avant variantes champ absent/null/non textuel, JSON invalide, lecture refusée, chemin interdit, modes/repli et changement entre lectures/premier usage. Reprise par correction de la seule fixture et nouvelle preuve, sans muter les réglages réels. Politique : témoin existant valide, refus sur politique absente/invalide/espace insuffisant simulé, restauration/reprise ; aucune injection actuelle. |
+| C-4, qualification R06/R08 | Valider matrice target/profil/config/env/rustdoc avant lancement ; contrôle purement documentaire actuel, graphe/binaire restent non établis. Toute compilation/test futur demande sa propre autorisation. |
+| C-5, future revue de clôture | Rapprocher octets C-1/C-2 et contrat/projections réellement disponibles ; séparer déclaratif établi, spécification documentée et collecte dynamique vérifiée/non vérifiée. Aucun critère ouvert n'est promu en conformité ; clôture éventuelle du seul volet prêt, jamais BF-L0/03-F/03-B automatiques. |
+
+Recommandation immédiate : autoriser séparément C-1, puis C-2 sans steps si désiré ;
+réserver développement de projection/collecteur et contrôles comportementaux à
+un périmètre explicite après arbitrage C-D01. Codex garde le chantier ; Fabrice
+arbitre droits et séquencement des fichiers partagés. Autres recettes/R01/R02,
+R05/R09 et reste de BF-L0 conservent leur état, sans déploiement de masse.
+
+Revue de cette préparation : seuls les deux plans sont modifiés, par ajout ;
+aucune politique/constante/fallback, fonction/docstring ou issue d'erreur produit
+modifiée. Les erreurs observées pendant les lectures de chemins supposés
+(toolchain/settings) ont été corrigées par recherche des chemins réels, sans
+commande de toolchain ni inférence de version. Documentation FR/EN cohérente,
+diff/espaces relus, préimages et autres travaux préservés. Aucun runner/helper
+importé, sélection/archive C, test, compilation, fournisseur, service, commit/push,
+installation, version_history ou contexte embarqué modifié. Index de lecture et
+restauration : `.cache/bf-l0-c-plan-20261109T085045Z/location-index.json`, copie Lexar après contrôle du montage.
+
+
+### BF-L0-C — C-1 appliqué, déclaration seulement (9 novembre 2026)
+
+Autorisation Fabrice : trois entrées prévues du manifeste de promotion, plan
+FR/EN et préservation des travaux concurrents ; sans test, compilation,
+fournisseur ou service. **C-1 appliqué et diff statique vérifié ; C-2 non réalisé,
+BF-L0-C et BF-L0 global ouverts.** Le cadrage initial ci-dessus reste historique ;
+la demande actuelle autorise seulement son étape déclarative.
+
+Replan : même checkout canonique, main sale, HEAD `5d34d499fe38683c45a26a4b97a204aa631688df` ; le HEAD a évolué
+depuis le cadrage, sans réalignement effectué ici. Manifeste avant édition égal
+aux octets B-1/B-2/B-4, SHA-256
+`61fd3db892141e38c49e6ac843990ed9fda3831d4b15a095f0a168893afd3c99`.
+
+Dans `tools/verification/recipes/paea-owned-git-promote.json`, ajout après
+`.cargo/config.toml`, une fois chacun et dans cet ordre :
+
+- `tests/fixture_area.py` ;
+- `tools/verification/cargo_space_guard.py` ;
+- `.cargo/storage-policy.json`.
+
+Comparaison JSON avant/après : ces trois ajouts seulement dans inputs ; ancien
+ordre et autres entrées conservés, y compris résultats/naissances B et C/result.
+Tous champs hors inputs identiques : steps, environment, assertions et compteurs
+inchangés, aucune option de feature ajoutée. Comparaison textuelle : trois lignes
+ajoutées, aucune ligne du manifeste supprimée. SHA-256 après : `e7e12af94528ae00b68949912603f9b024af2781f99d29c557582e5e8360d6a7`.
+Les trois fichiers existent et leurs empreintes de lecture sont retenues dans
+baseline.json ; **leur sélection/archive C-2 n'a pas été exécutée**.
+
+Revue des octets : politiques — chemins de support existants seulement, pas de
+nouveau choix opérateur, seuil, délai, retry, fallback ou borne ; politique locale
+Cargo et réglages runtime inchangés. Fonctions/documentation — aucune fonction
+ou docstring créée/modifiée ; plan FR/EN mis à jour, aucune compilation de doc.
+Erreurs — aucun chemin produit modifié, aucun refus/reprise nouveau exercé ;
+les limites du runner et C-D01 restent documentées, sans prétendre les corriger.
+
+Préimages, empreintes, diff propre C-1 et revue locale : `.cache/bf-l0-c-c1-20261109T085237Z/` ; index de copie
+et restauration local/USB dans location-index.json après vérification du montage
+Lexar et de la place, copie relue. Remplacement après comparaison des octets
+courants, sans écraser les autres ajouts du plan ; aucun changement d'index,
+branche, stage/reset/stash, commit/push ou fichiers A3. Seuls manifeste et plans
+FR/EN changent. Contrôle `git diff --check` et revue du diff, sans test.
+
+Suite distincte : demander/recevoir l'autorisation C-2 de sélection/rétention seule
+sur entrées fraîches et sortie neuve, sans steps Cargo. Les preuves B-2 antérieures
+restent historiques et n'archivent pas ces nouveaux inputs. C-3, C-D01 et les
+prérequis C-4/R06/R08 restent ouverts selon le plan ; aucune projection effective,
+parité Python/Rust, qualification native ou capture R07 acquise. A/B restent clos
+dans leur portée historique. Ni installation, version_history ni contexte embarqué
+à modifier pour cet incrément déclaratif non livré.
+
+
+### BF-L0-C — C-2 sélection et archivage vérifiés (9 novembre 2026)
+
+Autorisation Fabrice : sélection/archive des trois entrées C-1 et relecture des
+membres/empreintes, avec mise à jour FR/EN et préservation des travaux concurrents,
+sans test, compilation, fournisseur ou service. **C-2 établi pour la rétention
+des octets déclarés ; C-3/C-D01 et C-4/R06/R08 restent ouverts, C-5 non réalisé,
+BF-L0-C et BF-L0 global non clos.** Les mentions de C-2 non réalisé plus haut
+conservent l'état historique C-1 ; la présente autorisation les dépasse pour C-2.
+
+Replan : même checkout canonique, main sale, HEAD `5d34d499fe38683c45a26a4b97a204aa631688df`. Manifeste courant
+identique à C-1, SHA-256
+`e7e12af94528ae00b68949912603f9b024af2781f99d29c557582e5e8360d6a7` ; runner
+conservé et inchangé, SHA-256
+`348c9154cf1db9c2c2d6e187d5cb90d86b5125c8290159a6453193b037dbf74b`.
+Les trois sources ciblées concordent avec les empreintes de lecture C-1.
+
+| Entrée ciblée, membre présent une fois | Octets archivés/relus | SHA-256 recalculé, égal source et inventaire |
+| --- | --- | --- |
+| tests/fixture_area.py | 3 873 | `4ece994bd492dc4e44adf24388ed50073ceeff7e74527cd106b31824c8ce566c` |
+| tools/verification/cargo_space_guard.py | 6 545 | `09b7d45c78c64282dee6265be2d26cea6066505963465e2a50a856f1fe8d5916` |
+| .cargo/storage-policy.json | 63 | `5e392baf7d475a34bd1c4614636682cd4e01bd21b007a3d4845b1e822c7f26dd` |
+
+Méthode réellement utilisée : import du seul module recipe.py, load_recipe,
+snapshot avant → archive_inputs → snapshot après → relecture tar sans extraction
+→ snapshot final. Aucun run_recipe, verify, étape Cargo, import fixture_area,
+appel du wrapper ni collecteur. **742 chemins dans chaque inventaire, 742 membres
+réguliers uniques**, catalogue exact, noms sûrs, tailles/contenus/SHA-256 comparés
+pour chaque membre à l'inventaire et aux sources relues. Trois inventaires égaux,
+recette/runner stables pendant l'opération. Les trois lignes ci-dessus ne
+constituent pas à elles seules le catalogue complet, retenu dans archive-members.json.
+
+Archive `declared-inputs.tar.gz` : **2 388 551 octets**, SHA-256
+`96c5172f1aa1b79340855c59167e14d37eea0cf8c6f33ba853f3e295becc7417`.
+Recherche SOURCE/naissance manuelle sans suivre les symlinks, avant/après : huit
+dossiers, un candidat owned-root lié au même result.root, zéro symlink ; mêmes
+inventaires et empreintes. Résultat SOURCE et naissance B restent sélectionnés.
+Le catalogue du motif de naissance concorde à ces deux observations ; pas de
+preuve d'équivalence générale born/glob ou d'exhaustivité de toute la fenêtre.
+
+Preuves neuves : `.cache/bf-l0-c-c2-20261109T093535Z/` : recette/méthode conservées, baseline/préimages des
+plans, inputs.before/after/final.json, archive-members.json,
+three-target-inputs.json, birth-search.before/after.json, archive et summary.json.
+Copie sur `/media/fpizzi/Lexar/swarm-evidence/bf-l0-c-c2-20261109T093535Z/`, après contrôle du montage réel Lexar /dev/sda1 vfat rw,
+écriture/place disponible, puis relecture de chaque fichier et de l'archive entière.
+Index local/USB location-index.json : portée, empreintes et restauration dans
+un dossier neuf, sans écraser les sources actives. Staging Unix local pour la
+publication par hardlinks du runner ; pas d'exécution sur FAT, aucun original
+supprimé. Ce paquet d'inputs n'est pas un run complet, aucun result.json de run
+ou PASS d'assertions fabriqué ; aucune preuve historique B/C-1 modifiée.
+
+Revue de cet incrément : seuls les plans FR/EN changent, par statut courant et
+ajout du résultat. Comparaison avant remplacement, autres ajouts conservés,
+diff/espaces relus. Manifeste, helper, wrapper, politique, moteur/harnais et
+fichiers A3 inchangés. Politiques : aucun seuil, défaut, fallback, délai, retry
+ou borne modifié ; fonctions/docstrings : aucune créée/modifiée ; erreurs :
+aucun chemin produit modifié, aucun refus observé/exercé ici. Aucun test ni
+compilation de documentation. Les comparaisons ne prouvent pas une exclusion
+globale des processus concurrents, ni les chemins de refus non exercés.
+
+Portée : rétention des seules entrées déclarées, pas réglage résolu/provenance,
+TMPDIR réellement consommé, invocation de la garde, parité Python/Rust,
+compilation/graphe/features/binaire, R07 dynamique, attribution ou non-effet.
+C-D01 reste statique non reproduit. Aucun changement de réglage ni ouverture
+writable du Root historique, aucun nouveau droit, commit/push, installation,
+version_history ou contexte embarqué modifié. Suite : cadrer puis autoriser
+séparément la projection C-3 et les moyens C-4/R06/R08 ; C-5 ne peut clore que
+la portée dont tous les critères applicables sont établis. A/B conservent leur
+clôture historique, aucune extension automatique aux autres recettes.
+
+
+### BF-L0-C — préparation C-3, projection et traitement C-D01 (9 novembre 2026)
+
+**C-3 précisé comme contrat proposé seulement : aucune projection produite,
+aucune instrumentation ni correction C-D01 réalisée.** C-1 et C-2 gardent leurs
+preuves déclaratives ; C-D01, C-4/R06/R08 et C-5 restent ouverts. La présente
+préparation complète le cadrage C-3 initial sans adopter un nouveau comportement
+produit ni modifier les preuves A/B/C antérieures.
+
+Replan : checkout canonique inchangé, main sale, HEAD `5d34d499fe38683c45a26a4b97a204aa631688df` ; sources lues et
+préimages dans `.cache/bf-l0-c-c3-plan-20261109T105530Z/sources.json`. Lecture actuelle de configured_area Python
+(29–54), configured_area/fixture_area/fallback_area Rust (src/fixture_area.rs),
+validateur engine_settings/runtime_temporary.rs, runner (recipe.py:195–250),
+document de réglages et wrapper Cargo. Aucun import de ces modules, aucune
+lecture du fichier de réglages live .swarm/engine-settings.json, aucun Root ouvert.
+Les valeurs effectivement choisies dans un futur run restent non observées ici.
+
+#### C3-P — schéma de preuve proposé, sans interface implémentée
+
+Les noms suivants sont un vocabulaire de plan **non une API existante**. Une
+enveloppe de projection appartient à une invocation et à un point de consommation
+précis ; elle ne remplace pas l'admission ni une preuve d'attribution d'effet.
+
+| Groupe proposé / types | Contenu exigé et producteur futur → lecteur |
+| --- | --- |
+| Enveloppe | Version du schéma de preuve, ID de dossier/invocation/lecture unique, consommateur et phase, processus lié à l'exécutable/empreinte, séquence d'observation, HEAD+diff et empreintes du producteur ; liens vers les originaux de preuve. Reader de recette puis lecteur de qualification ; un PID ou timestamp seul ne prouve ni identité ni ordre global. |
+| État de chaque observation | `observé`, `non_observé` ou `non_applicable` avec raison, et valeur typée seulement si obtenue. Absence de champ, null, type invalide, erreur et défaut choisi sont des faits distincts. Inconnu n'est ni false ni défaut ni absence. Aucun schema_version/révision inventé pour un défaut livré ou une source illisible. |
+| Source et lecture R03 | Rôle repo du runner / repo incorporé au binaire / Root de l'application ; base de résolution explicite et source candidate. Issue de l'accès (`lu`, `absent`, `non_fichier`, `erreur_io`, `non_observé`), présence/type du document, de values et du champ ciblé ; origine effectivement choisie (`sauvegardée`, `défaut_livré`, `aucune`, `inconnue`). Distinguer résultat is_file et lecture réelle, ne pas déduire ENOENT d'un simple false. Garder cause IO sûre et chaîne de causes, pas tout le document. |
+| Valeur et validation | Valeur pertinente si sûre et type exact, métadonnées schema_version/révision avec statut « lues seulement » ou validation réellement effectuée. Résultat du validateur exact/version, chemin brut pertinent et chemin consommé après résolution, base relative, présence/symlink/identité observées si disponibles. Ne pas présenter le parse JSON partiel des helpers comme EngineSettingsDocument::decode et sa validation de l'historique. |
+| Cache et cohérence | Instant logique première résolution, cache initialisé ou non observé, réutilisation et lien vers la preuve qui a alimenté le cache. Python `_AREA` d'import, appel explicite ultérieur configured_area et Rust OnceLock ont des enregistrements distincts. Une lecture actuelle n'est pas la source d'un cache ancien. Lier projection et valeur au **même accès/buffer consommé**, pas à une seconde lecture de reconstruction ; versions/stabilité avant-après sont des observations, pas une atomicité globale. Dérive ⇒ qualification suspendue, jamais rétro-remplacement de la preuve. |
+| Placement et effets locaux | Producteur runner : candidat configuré/runner-tmp, modes d'ancêtres effectivement examinés, branche et cause du repli, TMPDIR transmis à l'enfant. Producteur helper Rust : chemin réellement utilisé par fixture_area ou appel explicite fallback_area ; distinguer chemin renvoyé et dossier effectivement créé. Enregistrer créations/échecs déjà survenus et inconnus, même si une étape ultérieure refuse ; un refus après mkdir ne prouve pas zéro effet filesystem. HOME peut servir à résoudre le repli, sans journaliser l'environnement complet. |
+| Projection R04 au point de garde | Invocation/phase du wrapper, cwd et lanceur/cible/empreinte, --out-dir effectivement reçu, politique réellement lue (schema, empreinte, seuil), observations checkout/sortie et décision admission/refus/non contrôlé. Sans --out-dir, le code n'appelle pas load_policy/check_space : statut non applicable avec cause, pas « politique validée ». En `--status`, seule la lecture/mesure observée est attestée, pas une admission de compilation. Aucun de ces chemins n'est invoqué ici. |
+| Publication et réception de la preuve | Écrire dans une sortie neuve possédée ; conserver original, taille/empreinte, résultat de publication/sync et relecture, puis reçu du lecteur liant dossier/invocation/empreinte exacte. Si publication ou réception manque : preuve indisponible, effets précédents connus/inconnus conservés. Pas de nouvelle émission de l'action comme moyen de réparer une preuve manquante. Le moyen de production/réception reste à concevoir/qualifier avant développement. |
+
+Contrainte de contenu : ne conserver que réglage ciblé, métadonnées pertinentes,
+causes et références sûres ; ni history/values complets, tokens, credentials ou
+matériau d'autorité. L'empreinte d'une projection lie ses octets retenus, pas le
+contenu privé omis. Définir sérialisation exacte et comparaison avant réalisation ;
+aucun digest synthétique ne remplace une source ou une réception manquante.
+Valeurs invalides/diagnostics rendus avec échappement ; si une donnée nécessaire
+ne peut être projetée sans risque, la marquer indisponible et laisser le critère
+ouvert. Ne pas inventer un export, une commande ou un collecteur déjà disponible.
+
+#### C-D01 — faits lus, hypothèses et contrat cible recommandé
+
+| Famille / source actuelle | Issue déduite du code, non rejouée / exigence de preuve |
+| --- | --- |
+| Source sauvegardée absente | Python is_file peut éviter la lecture ; Rust regroupe les erreurs read dont NotFound. Tous deux peuvent ensuite lire le défaut. Enregistrer le chemin réellement pris, pas une absence certaine non observée. |
+| Erreur de lecture, source présente | Si Python atteint read_text, l'erreur se propage ; Rust Err(_) mène au défaut. Si is_file échoue/retourne false, distinguer cette autre branche Python. Divergence statique confirmée ; cause et état du filesystem effectifs non reproduits. |
+| JSON invalide / structure ou type inattendus | JSON invalide : Python peut lever l'erreur de parse, Rust expect panique ; pas de résultat effectif observé. Champ non textuel non nul : Python refuse, Rust as_str renvoie None et peut prendre le défaut. values/document non objet : Python .get peut échouer, Rust recherche optionnelle peut aboutir au défaut. Absence/null peuvent déclencher le défaut dans les helpers ; ce n'est pas l'adoption explicite d'un ancien document du produit. |
+| Chemin et cache | Validateurs lus : Python strip('/') tolère notamment une barre finale de chemin valide non /tmp ; Rust refuse raw.ends_with('/'). Python réévalue configured_area à l'appel mais fixture_area utilise _AREA d'import ; Rust configured_area réutilise OnceLock après premier usage. Pas de parité, de relecture après modification ou de destination commune déduite du mot « miroir ». |
+
+Deux voies comparées : **observer fidèlement les divergences sans changement**
+permet de qualifier la provenance de chaque consommation, mais ne clôt pas une
+exigence de parité ; **aligner un contrat de refus/absence puis corriger les
+consommateurs** traite la cause, avec décision et preuves de non-régression
+supplémentaires. Recommandation : figer d'abord ce diagnostic et le contrat cible,
+puis un lot correctif distinct avant toute annonce de parité. L'observateur ne
+doit pas « corriger » la valeur pendant sa mesure ni requalifier le défaut
+réellement choisi par le Rust actuel en refus qui n'a pas eu lieu.
+
+**Contrat cible à arbitrer, non adopté par cette préparation :** distinguer
+absence prouvée et erreur d'accès ; une erreur IO, un JSON invalide ou un type
+invalide ne doit pas devenir un succès par défaut implicite. Préserver la cause,
+refuser la qualification et ne pas lancer les étapes dépendantes sous une preuve
+fausse. Définir explicitement le droit au défaut lors d'une source absente ou
+d'un champ absent/null, en séparant helper de fixture et réglage produit ancien
+non adopté ; ne pas changer silencieusement la politique de migration. Choisir
+le validateur de chemin commun, sa base et ses règles de cache/relecture. Une
+projection qui observe un fallback existant avec cause inconnue le dit, mais
+n'autorise ni sa conformité ni un retry. R03 complet demeure ouvert avant décision,
+correction autorisée et vérification des consommateurs effectivement concernés.
+
+#### C3-A — témoins, variantes et reprise futurs, non exécutés
+
+| Groupe | Témoin valide préalable / variante / critère observable |
+| --- | --- |
+| Source sauvegardée/défaut | Même consommateur et préconditions, source sauvegardée valide distincte du défaut, puis défaut livré valide avec absence réellement établie. Source/valeur/base/révision et destination doivent être distinguées. Ne pas fabriquer un témoin avec deux valeurs égales. |
+| Erreurs/structure | Après témoin, permissions/refus de lecture sous identité de fixture connue, dossier à la place du fichier, lien selon contrat retenu, JSON invalide, document/values non objets, champ absent/null/bool/numérique/liste/objet. Exiger cause et branche consommée exactes, arrêt des dépendants selon contrat cible ; un privilège qui permet la lecture invalide le scénario EACCES. Aucune injection sur .swarm live. |
+| Chemins | Témoin relatif valide et absolu valide ; vide, /tmp et descendants, NUL, composants . et .., doubles séparateurs et barre finale. Préserver octets bruts sûrs, verdict et chemin consommé ; documenter les divergences avant correction, pas de normalisation qui masquerait le contre-exemple. |
+| Cache/course de lecture | Changement entre import Python et appel runner, puis entre première résolution et appel ultérieur Rust ; processus/cache frais pour le témoin et lien explicite pour le cas cache. Observer accès réellement consommé, dérive ou valeur en cache, sans sommeil arbitraire ni simple relecture après coup. Restauration ne signifie pas que le processus déjà initialisé a adopté la nouvelle valeur. |
+| Placement | Témoin d'ancêtres privés avant variante ancêtre writable, repli privé valide puis repli inadmissible/erreur de création. Observer chemins distincts runner/direct Rust, étapes mkdir déjà appliquées, TMPDIR transmis et destination réellement créée ; pas de fallback supposé commun à toutes les API. |
+| Garde Cargo/preuve | Politique valide et observation d'admission du chemin --out-dir en fixture ; absence/politique invalide/espace insuffisant simulé ; voie sans --out-dir étiquetée non contrôlée. Publication/réception de projection manquante ou divergente : ne pas qualifier ni réexécuter pour fabriquer une preuve. Restaurer la seule fixture, nouveau dossier, cause originale conservée ; zéro compilation réelle dans une éventuelle miniature explicitement autorisée. |
+
+Acceptation future C-3 : projection émise par chaque consommateur réellement
+exercé, lien aux octets/source/valeur consommés et réception vérifiable ; tous
+cas applicables décidés ont témoin, refus/différence attendue et reprise. Déclarer
+séparément **spécifié**, **implémenté**, **observé**, **reçu** et **accepté**. Une
+preuve d'un seul helper ne couvre ni l'autre helper ni le démarrage runtime.
+C-D01 ne ferme qu'après contrat décidé, cas reproduit avant correction, correction
+générale et non-régression autorisées, documentation FR/EN et parcours réellement
+exercés. Préserver refus/échecs originaux et les clôtures déclaratives A/B/C-1/C-2.
+
+Propriétaire Codex pour préparation/correction future, Fabrice pour choix de
+contrat et autorité ; aucune délégation. Prochain incrément recommandé : arbitrage
+C-D01 et périmètre d'instrumentation C3-P, fichiers candidats ci-dessous ;
+reproduction, développement et contrôles demandent une autorisation distincte.
+
+Fichiers candidats futurs, **inchangés ici** : tests/fixture_area.py,
+swarm-engine/src/fixture_area.rs, engine_settings/runtime_temporary.rs et contrat
+RootStore sous rust/crates/swarm-engine ; recipe.py pour lien résolution/placement/
+preuve, cargo_space_guard.py pour observation de sa décision. Réexaminer chaque
+appelant avant d'étendre à d'autres helpers/crates ou au runtime ; R06/R08
+collecteur/compilation et R07 dynamique restent des lots séparés, non acquis.
+
+Revue liée aux octets : seuls les plans FR/EN changent (statut et ajout), sources
+empreintes dans sources.json, préimages/diff/revue dans `.cache/bf-l0-c-c3-plan-20261109T105530Z/`. Aucun choix
+opérateur, seuil, timeout, retry, fallback produit, fonction/docstring ou chemin
+d'erreur modifié. Revue sémantique et git diff --check, sans import/helper, test,
+compilation, collecte live, fournisseur, service, commit/push, installation,
+version_history ou contexte embarqué modifié. Copie de provenance sur Lexar après
+contrôle montage/place et relecture, location-index.json local/USB ; pas de
+modification des comptes rendus A3 ni de suppression des preuves originales.
+
+
+### BF-L0-C — D1…D5 adoptés, P-0 de C3-P formalisé (9 novembre 2026)
+
+**D1…D5 adoptés par Fabrice comme contrat cible ; P-0 documentaire réalisé.
+P-1…P-4 non autorisés, aucune instrumentation/correction réalisée. C-D01,
+C-3 complet, C-4/R06/R08, C-5 et BF-L0 global restent ouverts.** La décision
+humaine, transmise à ce chat, dépasse les mentions historiques « à arbitrer »
+de la préparation précédente ; elle ne transforme pas le code actuel en code
+conforme. A/B et C-1/C-2 conservent exactement leurs portées historiques.
+
+Reprise : checkout canonique utilisé depuis A, main sale, HEAD `5d34d499fe38683c45a26a4b97a204aa631688df`, worktree
+d'accueil pr20-ci-rotation conservé sans réalignement. Les fichiers moteur/POC-06,
+README et autres travaux concurrents sont présents et exclus de nos écritures.
+Proposition locale A3 ARBITRAGE-CD01-C3P.md, son inventaire et ETAT-BF-L0-C.md
+relus ; leurs formulations détaillées font foi et leurs originaux ne sont pas
+modifiés. Les empreintes datées ne sont pas présumées actuelles : rapprochement
+dans `.cache/bf-l0-c-c3p-p0-20261109T132800Z/sources.json`, dont les différences éventuelles sont conservées.
+Les passages Python/runner ciblés sont lus actuellement ; aucune collecte live.
+
+#### Décisions cibles adoptées, séparées de l'état réalisé
+
+| ID | Décision adoptée / portée | État actuel borné |
+| --- | --- | --- |
+| D1 | Helper de fixture du checkout : défaut livré seulement après absence établie au véritable accès et validation réussie du défaut. is_file=false, lien non résolu ou origine inconnue ne suffisent pas. Contrat produit/adoption ancienne distinct. | Le Python actuel peut prendre le défaut après is_file=false ; le Rust après Err(_). Aucun accès réel qualifié ici. |
+| D2 | Source présente illisible, JSON/structure/type invalides : cause sûre conservée, pas de défaut implicite ni lancement dépendant sous résolution invalide. | Divergences statiques existantes conservées ; aucun correctif appliqué. L'observateur futur doit rapporter le défaut effectivement pris, pas un refus cible fictif. |
+| D3 | Document présent avec champ absent/null : non configuré ; ni migration, complétion ni adoption silencieuse. Produit ancien : procédure d'adoption propre ; fixture : configuration explicite par montage pris en charge. | Les helpers actuels peuvent encore choisir le défaut sur None ; non-conformité cible à reproduire/vérifier sous autorité distincte, pas à masquer dans P. |
+| D4 | Grammaire EngineSettingsValues::runtime_temporary_directory de référence, base relative explicitement nommée ; aucun trim/normalisation transformant une entrée refusée en entrée admise. Symlinks/permissions restent aux frontières de placement concernées. | Validations Python/Rust distinctes dans le code ; première observation P ne les aligne pas. |
+| D5 | Résolution retenue immuable pendant une invocation, accès/cache/génération exacts ; tout nouvel appel observable, pas d'adoption silencieuse par cache de processus. Nouveau contexte/processus pour revendiquer une adoption nouvelle. | _AREA d'import, nouvel appel runner et OnceLock restent distincts ; P observe leur portée sans changer leur durée de vie. |
+
+D1 et D3 ne désignent pas la même absence. L'adoption est la décision requise
+pour un futur correctif, **pas** son autorisation de développement ou de test.
+Conserver effets locaux déjà produits, erreurs primaires et secondaires, et
+précondition corrigée pour une reprise en fixture neuve ; aucun retry automatique.
+
+#### P0-F — liste exacte proposée, pas de nouveau fichier de code
+
+| Fichier existant | Intervention future proposée / borne |
+| --- | --- |
+| tests/fixture_area.py | Observer les branches du même configured_area qui calcule le Path. Conserver configurateur et grammaire actuels pendant P, aucun D1…D5 appliqué prématurément. Docstring sur option d'observation, causes et limites d'import. |
+| tools/verification/recipe.py | Relier appel explicite/Path/placement à une invocation, publier preuve et reçu dans la sortie neuve via mécanismes existants ; causes de preuve distinctes des causes de résolution. Aucun changement steps/env déclarés, décision de repli, modes ou sélection de politique. |
+| tools/verification/test_recipe.py | Support futur P-1/P-3 dans la classe RecipeTests existante, dépôt isolé et enfant Python inerte ; lire et réexaminer setup/contrat final avant lancement. Pas de nouveaux tests écrits ici. |
+| tests/test_fixture_area.py | Contrôles ciblés futurs de compatibilité sans observateur et d'événements du même accès avec observateur ; garder les attentes du comportement courant avant correctif C-D01 séparé. |
+| tools/verification/test_snapshot.py | Son repo synthétique écrit aujourd'hui configured_area(root) à un argument (vers 35–36). Adapter explicitement ce double au contrat d'observation futur, en l'étiquetant synthétique ; ne pas changer snapshot.py pour masquer une interface manquante ni assimiler le double à une résolution réelle. |
+| tools/verification/README.md | Documentation du runner dans ses sections FR/EN existantes : nouveaux artefacts/portée, erreurs et reprise, absence de garantie Rust/R04. Ce fichier est actuellement modifié par autrui ; séquencement et comparaison requis avant édition future. |
+| docs/plans/AGENT-CONTROL-POCS.md et docs/en/plans/AGENT-CONTROL-POCS.md | Suivi et preuves FR/EN à chaque incrément futur ; seuls fichiers modifiés maintenant. |
+
+Pas de nouveau helper, manifeste, endpoint, flag, dépendance ou variable
+d'environnement à créer pour P-0. snapshot.py, bf_l0_a_inputs.py et
+rust_agent_model_route.py sont des lecteurs/copies à réexaminer, **pas** des
+fichiers à modifier par défaut. Rust, wrapper Cargo, politique, runtime et
+collecteur R07 restent hors premier P ; tout besoin d'étendre cette liste
+exige replan et périmètre autorisé avant édition.
+
+#### P0-I — interfaces proposées précises, non livrées
+
+Option retenue pour le plan : extension additive de la fonction existante
+`configured_area(repo=_REPO, *, observer=None) -> Path`. `observer` serait un
+callable recevant un événement sûr/versionné, activé seulement par le runner
+sur **son appel explicite** ; `None` doit conserver retour Path, type/cause
+d'erreur et nombre/ordre des accès existants. Pas de deuxième résolveur ni
+lecture après coup pour reconstituer une provenance. L'événement vient des
+variables/du buffer déjà consommés par is_file/read_text/json.loads/validation ;
+un état non obtenu reste non observé, sans syscall ajouté pour fabriquer ENOENT.
+
+Le runner garderait l'import via exec_module, puis passerait un collecteur local
+à configured_area(root, observer=…). Chaque événement porte ID invocation,
+phase, séquence et ID de résolution ; le Path retourné est celui consommé pour
+runner-tmp, associé à la même résolution. Import réussi ne prouve pas que _AREA
+a la même origine : au premier P, l'intérieur de l'import n'est **pas** instrumenté.
+Échec d'import : enregistrer la cause disponible au runner et l'état non observé
+pour les données internes ; ne pas relire le fichier pour reconstruire _AREA.
+Une valeur _AREA visible peut être notée comme cache observé, origine inconnue,
+jamais comme une résolution historiquement authentifiée.
+
+Événements proposés : accès candidat/branche, parse/type/valeur ciblée sûre,
+validation, résolution finale ou erreur ; puis placement séparé (mkdir et
+vérifications réellement faites, repli, destination/TMPDIR). Metadata de révision
+lue depuis le même document ne vaut pas validation de tout EngineSettingsDocument.
+Ne pas remplacer une exception de résolution par celle d'un observer. Le futur
+collecteur doit conserver cause primaire et panne d'observation/publication
+indépendante ; si seule la publication manque, garder résultat de résolution et
+effets locaux connus/inconnus sans laisser partir d'étape sous preuve qualifiée
+fictive. Ce contrat d'erreur reste à implémenter et vérifier, aucune signature
+nouvelle d'exception ni routine de reprise inventée comme déjà disponible.
+
+Artefacts proposés dans la sortie de recette neuve : `fixture-area-proof.json`
+(événements résolveur/placement et statuts observé/non_observé/non_applicable) et
+`fixture-area-proof.receipt.json` (lecteur runner, ID invocation, taille/empreinte
+exacte du premier artefact et résultat de relecture). Noms réservés au plan,
+**aucun de ces fichiers n'est produit par le runner actuel**. Utiliser publish/
+save et inventaire files existants après relecture de leur contrat ; pas de
+digest du fichier dans lui-même. Reçu interne et relecture ne sont ni réception
+indépendante ni acceptation moteur. Un enfant inerte P-3 pourra attester son
+TMPDIR reçu par stdout lié à l'invocation ; les étapes natives ou arbitraires
+n'acquièrent pas cette capacité par l'ajout du reçu du runner.
+
+#### P0-M — matrice accès → consommation → preuve / limites
+
+| Point actuel lu | Consommation à relier dans P / observation future | Limite et refus de qualification |
+| --- | --- | --- |
+| Import helper : `_AREA = configured_area()` (fixture_area.py:54) | Runner enregistre début/succès/échec exec_module et cause connue. | Origine interne/cache non observée si non exposée ; échec peut précéder tout appel explicite. Pas de seconde lecture ni instrumentation d'import incluse dans ce premier lot. |
+| Appel `area.configured_area(root)` (recipe.py:222) | Événements observer et Path retourné de ce même accès ; base repo explicite. | Si double/helper n'accepte pas l'interface ou si preuve manque : incompatibilité visible, pas de fallback silencieux vers une reconstruction. |
+| saved.is_file / saved.read_text / JSON / valeur | Enregistrer uniquement branches atteintes et données pertinentes du même buffer, règle actuelle et verdict cible séparés. | false ne devient pas absence établie ; aucune correction D1/D2/D3 dissimulée. Ne pas exporter values/history complets. |
+| fixture_area()/fixture_root() | Callers sans observer gardent _AREA et leurs effets actuels ; compatibilité vérifiée ultérieurement. | Pas d'invocation de ces fonctions par P-0, pas d'observation de leurs allocations revendiquée par le reçu runner. |
+| mkdir runner-tmp et _ancestor_modes_private | Événements autour des opérations existantes et modes réellement examinés ; effets avant refus conservés. | Une mesure d'ancêtre n'est ni verrou ni confinement ; ne pas modifier modes/ownership pour obtenir un témoin. |
+| Repli et environment.update / lancement enfant | TMPDIR final associé à l'appel explicite et à la branche retenue ; P-3 enfant inerte lit la valeur transmise. | TMPDIR ne prouve pas placement direct Rust ; aucune commande réelle lancée par cette préparation. |
+| save/publish puis lecteur | Réception runner liée aux octets relus ; erreurs de publication/sync distinguées. | publish peut laisser un lot incomplet si panne ; save final n'est pas un canal d'erreur infaillible. Définir comment préserver cause primaire/secondaire avant P-2 ; ne jamais fabriquer PASS si preuve inaccessible. |
+
+Inventaire de callers lu : runner explicite, tests/test_fixture_area.py,
+RecipeTests, double SnapshotTests ; rust_agent_model_route importe fixture_root,
+bf_l0_a_inputs copie les sources, snapshot.py retient helper et runner dans le
+snapshot. Recherche RG conservée comme inventaire de candidats ; elle ne prouve
+pas l'absence d'appels dynamiques ailleurs. Signature Path sans observer à garder
+pour les autres callers ; toute nouvelle dépendance doit être retenue avant
+qualification, sans élargissement automatique du lot.
+
+#### P0-A — critères, droits restants et transmission
+
+P-0 est établi si décision D1…D5, fichier/interface/artefact proposés, matrice,
+limites et droits restants sont persistés dans les deux langues avec sources
+actuelles liées aux octets. Ce critère documentaire ne valide pas l'API proposée
+par exécution ni l'observation effective du moindre réglage.
+
+P-1 requiert une autorisation distincte de contrôles/reproducteurs isolés :
+témoins sauvegardé et défaut distincts avant variantes IO/JSON/type/cache/repli,
+avec identité réellement privée des droits visés (pas faux EACCES sous privilège),
+originaux conservés. Les résultats attendus du premier P décrivent le comportement
+actuel, y compris défaut divergent de D1…D5, sans fabriquer de refus cible.
+P-2 requiert autorisation de développement sur la liste ci-dessus, attribution
+et séquencement des fichiers partagés, docstrings et contrat de causes/publication.
+P-3 requiert tests ciblés séparément autorisés, mêmes témoins, changement entre
+lectures contrôlé, enfant inerte, publication/réception manquante et reprise
+sans double effet ; aucun Cargo/Rust/fournisseur. P-4 exige sources figées,
+preuves reçues, revue politiques/fonctions/erreurs et rétention du candidat
+nouveau : C-2 reste historique après modification helper/runner. Aucun nombre
+de tests ou délai arbitraire fixé avant leur contrat final.
+
+Manques explicitement conservés : observation interne d'import/cache, mécanisme
+implémenté d'events/receipt, traitement vérifié des pannes de preuve ; correction
+C-D01 Python/Rust, projection Rust/R04, qualification R06/R08 et R07 dynamique.
+Propriétaire Codex pour lot historique, Fabrice pour droits et arbitrages ;
+coordinateur pour chevauchements. Aucun autre chat/agent ni message sortant.
+D1…D5 sont adoptés, P-0 préparé ; seul un futur correctif vérifié peut rendre les
+consommateurs conformes et clore C-D01. BF-L0-C et BF-L0 global restent ouverts.
+
+Revue de l'incrément : deux plans seulement, par statut et ajout ; sources et
+préimages dans `.cache/bf-l0-c-c3p-p0-20261109T132800Z/`, comparaison avant remplacement, autres travaux
+préservés. Aucun changement de politique/constante/défaut/fallback, fonction/
+docstring ou chemin d'erreur produit ; interfaces et erreurs sont spécifiées
+seulement. Revue sémantique FR/EN et git diff --check sans test ; aucune collecte
+live/import/helper, exécution runner, développement, build, fournisseur, service,
+commit/push, installation, version_history ou contexte embarqué modifié. Copie
+Lexar après contrôle réel montage/place/écriture et relecture ; location-index.json
+local/USB. Les documents A3 restent aux octets lus sauf changements de leur
+propriétaire, sans écriture de ce chantier.
+
+
+### BF-L0-C / C3-P — P-1 à P-4, remise locale Python→runner (9 novembre 2026)
+
+**Premier lot C3-P Python→runner implémenté, vérifié et remis localement.
+P-1/P-2/P-3 établis dans cette portée, P-4 documentaire remis ; pas d'acceptation
+indépendante ou moteur. C-D01 et C-3 complet restent ouverts, ainsi que
+C-4/R06/R08, R07 dynamique, C-5, BF-L0-C et BF-L0 global.**
+Fabrice a répondu « OK FAIS » après P-0 ; la reprise a été annoncée et bornée à
+P-1…P-4 avec contrôles Python isolés. Aucune correction D1…D5, compilation Rust,
+installation/service, fournisseur ou publication/commit/push n'est réalisée.
+Les mentions historiques de P non autorisé décrivent l'état avant cette demande.
+
+Méthode APEX/replan, vérification du parcours CLI réel et revue de code dans le
+même contexte (non indépendante). HEAD repris `efafb54cdaf8d013431a330be97007ddc9ceeaf6`, main sale, checkout
+canonique conservé ; aucune opération Git de mutation. Préimages des neuf fichiers
+concernés et inventaire initial dans `.cache/bf-l0-c-c3p-20261109T133439Z/baseline.json` et before/.
+
+| Étape / critère | Résultat observé / preuve et limites |
+| --- | --- |
+| P-1 — témoin historique | 13 contrôles existants réussis avant instrumentation : 8 runner, 4 snapshot, 1 helper. Bootstrap/helper préchargé depuis une copie privée, sources et réglages synthétiques ; aucun réglage .swarm live lu. p1-baseline/, p1.stdout/stderr et commande conservés. |
+| P-1 — observation manquante | Six critères nouveaux refusés avant instrumentation (19 contrôles : 1 échec, 5 erreurs), option observer et fichiers/reçu absents. Logs p1-new.* conservés comme diagnostic ; les sources exactes de ce test intermédiaire ne sont pas toutes gelées à ce stade. Ce rouge n'est pas une preuve d'acceptation ni un reproducer de correction C-D01 ; le candidat final dispose de son propre inventaire complet. |
+| P-2 — même accès | configured_area(repo, *, observer=None) conserve le Path, les accès et décisions historiques. Observer optionnel reçoit source/branches/types, présence du champ (absent distinct de null), métadonnées entières lues mais non validées, chemin validé et erreurs sûres à partir du buffer consommé ; aucun second accès de reconstruction. Erreur primaire inchangée ; erreurs d'observer attachées séparément dans fixture_observation_errors. |
+| P-2 — runner/réception interne | IDs invocation/résolution et séquence ; import connu mais provenance interne non observée ; placement/modes examinés/mkdir/repli et TMPDIR **préparé**, pas réception d'enfant inventée. fixture-area-proof.json et fixture-area-proof.receipt.json publiés/reliés/relus ; hash runner retenu et hash helper déclaré, sinon helper explicitement non déclaré. Publication échouée : zéro étape suivante, pas de retry, cause primaire et evidence_failures distinctes, mkdir antérieurs conservés. |
+| P-3 — candidat final | Recette permanente CLI sur sources copiées et figées : **14 runner + 5 helper + 4 snapshot = 23 contrôles nommés, tous réussis, aucun ignoré**. p3-final/ a trois étapes PASS, source_stable=true et verify_evidence retourne VERIFIED/PASS. Les sept fichiers de production/support/tests/documentation utilisés concordent octet pour octet avec la copie qualifiée ; les plans restent suivis séparément. Aucun graphe Cargo qualifié. |
+| P-3 — assertions discriminantes | Valeur sauvegardée/défaut et champ absent/null, types/structure/JSON invalides, changement après lecture et entre import/appel, cache non réattribué, enfant inerte recevant TMPDIR, repli valide et repli refusé après mkdir, reçu faux/missing malgré rehash, panne proof puis panne receipt, erreur primaire + panne de preuve, restauration et nouvelle sortie. Permission réellement refusée sous UID 1001 après témoin lisible ; injection IO séparée pour cause secondaire observer. Pas de chmod/écriture sur un réglage réel. |
+| P-4 — transmission/rétention | Docstrings des fonctions modifiées, README FR/EN, recette permanente et présents plans à jour ; revue trois axes ci-dessous. Archive complète des inputs du candidat final, sources avant et diagnostics originaux retenus. Les contrôles nouveaux ciblés ont aussi une copie de 17 résultats de scénarios avant nettoyage des fixtures par leur teardown ; ces copies précèdent les derniers champs additifs de métadonnées, ne remplacent pas p3-final. |
+
+Fichiers modifiés : tests/fixture_area.py, tests/test_fixture_area.py,
+tools/verification/recipe.py, test_recipe.py, test_snapshot.py, recipes/runner.json
+et README.md sous tools/verification, plus les deux plans FR/EN. Aucun nouveau
+fichier source maintenu. Le double SnapshotTests à un argument a été adapté
+explicitement (source marquée synthetic), pas assimilé à un vrai accès de réglage.
+
+Replan de portée P-4 : runner.json attendait huit tests et ne déclarait pas les
+sources du helper et de ses contrôles. Maintenir cette recette est nécessaire à
+la livraison vérifiable du changement ; elle retient maintenant helper/test et
+défaut livré, et exécute les trois suites ciblées Python (14/5/4). Les compteurs
+sont des assertions de recette, pas une politique opérateur. Aucun manifeste
+promotion ni aucune autre recette n'a été modifié par P. Le paquet C-2 aux anciens
+hashes reste historique et ne qualifie pas ce nouveau helper/runner.
+
+Replan de méthode : une substitution d'édition a refusé deux blocs d'indentation
+semblables ; arrêt à cette précondition, lectures puis ancrages exacts avant la
+suite. La revue a aussi remis les assertions d'exclusivité/erreurs dans leurs
+méthodes de test d'origine après ajout de méthodes ; l'état final est couvert par
+les contrôles nommés. Résultats initiaux, rouge diagnostique, premier candidat
+19 PASS et reprises ciblées/finales restent conservés, jamais réécrits.
+
+Revue liée aux octets : **politiques**, aucune nouvelle limite, timeout, retry,
+seuil, valeur de réglage ou décision de fallback ; versions de schéma et labels
+d'événements sont des invariants de preuve, refus de preuve incomplet une condition
+de qualification, pas un choix de budget. **Fonctions/docs**, configured_area,
+_ancestor_modes_private, run_recipe et consommateur verify_evidence relus avec
+leurs callers, docstrings et README ; inventaire des fonctions conservé. Pas de
+nouveau commentaire prétendant corriger C-D01 ou couvrir Rust. **Erreurs**, lecture/
+parse/validation et observation/pub/sync conservées sans transformer échec en PASS ;
+preuves/réceptions manquantes bloquent les étapes. Les écritures finales peuvent
+encore échouer et laisser un dossier incomplet : ne pas le promouvoir en preuve
+valide. Un FAIL d'import peut manquer environment.json, donc ne constitue pas un
+run complet vérifiable sous le contrat historique ; ses causes/preuves partielles
+sont retenues et non reclassées. Seul le run final complet est annoncé VERIFIED.
+
+Limites de vérification : stdout/assertions et archives de cette recette ne
+prouvent ni auteur authentifié, ni réception indépendante, ni identité physique
+d'un Root restauré. Import _AREA, Rust OnceLock, R04, profils/graphes/binaires,
+R07 et scénarios d'attribution/non-effet restent hors premier lot. Le parser des
+preuves préserve l'ancien format ; son intégrité n'en fait pas une preuve actuelle.
+Les tests conservent le comportement divergent : document présent incomplet peut
+encore tomber sur le défaut et la grammaire Python n'est pas alignée. D1…D5 sont
+cibles adoptées, **pas conformité acquise**. Aucun service/réglage live ni contexte
+embarqué modifié ; pas de binaire produit livré, pas de version_history à modifier
+pour ces outils Python qualifiés via leur parcours source isolé.
+
+Preuves et index : `.cache/bf-l0-c-c3p-20261109T133439Z/`, commande exacte, copies figées, archives internes,
+stdout/stderr et revue des empreintes. Copie d'enveloppe sur Lexar après contrôle
+du montage/capacité, sync/relecture et inventaire des membres ; location-index.json
+local fournit archive/empreintes et restauration dans un dossier neuf. Originaux
+conservés. Écritures concurrentes du README et des plans préservées par ajout et
+comparaison ; les autres fichiers/commits/index ne sont pas modifiés par ce lot.
+
+Suite recommandée : décider le lot correctif C-D01 Python/Rust sous D1…D5 avec
+reproducteurs et non-régression propres (droits de compilation Rust distincts),
+puis projection Rust/R04 et prérequis C-4. Une observation honnête du fallback
+historique ne clôt pas C-D01. C-5 devra décider seulement de la portée prouvée ;
+aucune clôture BF-L0 ni reprise native implicite. Aucun nouveau travail déclenché.
+
+
+### BF-L0-C/C3-P — publication Git bornée (10 novembre 2026)
+
+Fabrice autorise commit/push du lot sans relancer les tests, sans compilation
+Rust, fournisseur ou service. Branche dédiée préparée depuis le commit BF-L0-B
+`23d53781f97c54c9ce03d25b8c1642715be2214d`, déjà poussé ; seuls C-1/C3-P et nos
+sections documentaires sont inclus. Commits locaux de main, ajouts concurrents
+aux plans/README et comptes rendus A3 exclus, conservés dans le checkout principal.
+Six fichiers code/tests/recette sont identiques aux octets vérifiés par les
+23 contrôles du 9 novembre ; les documents de branche sont assemblés séparément.
+Les preuves restent liées à leurs inventaires originaux, pas à un graphe natif
+ou à toute cette nouvelle branche. Aucun test relancé, PR, intégration main ou
+installation. Le workflow push actuel cible main, pas cette branche dédiée.
+Revue du candidat contre son parent explicite via index séparé ; index et HEAD
+principaux préservés. Identité Git configurée utilisée, sans attribution ajoutée.
+Lexar constatée montée mais pleine : preuves de publication conservées localement
+dans `.cache/bf-l0-c-c3p-commit-20261110T014213Z/`, sans nettoyage ni déplacement des originaux USB.
+Les autorisations P-1 retransmises pendant cette publication sont historiques et
+ne déclenchent aucun rejeu ; la consigne humaine actuelle interdit les relances.
+BF-L0-C/C-D01 et BF-L0 global restent ouverts.
 
 ### C-D01 — composition privée sur checkpoint CI (16 novembre 2026)
 
@@ -2528,3 +3805,24 @@ secondaires ne sont pas repris dans result.json. Les dossiers d'échec précoces
 peuvent manquer environment.json : aucune nouvelle intégrité verify de ces
 dossiers incomplets n'est revendiquée. Des preuves écrites ne sont pas une
 réception indépendante ; Rust/R04, intégration et BF-L0 global restent ouverts.
+
+### C-D01 / R1 — candidat Rust privé, décision D5 du coordinateur (16 novembre 2026)
+
+**Implémentation proposée en paquet privé uniquement, non compilée, non testée, non appliquée et sans acceptation indépendante.** Base immuable `230d4b25441a4fa83dc2d993e20bcbc60f193ab8`, `fixture_area.rs` identique au R0 capturé ; aucun état global de main/PR40/Gi déduit. Preuves Python/C3-P/snapshot historiques conservées, aucun rejeu.
+
+Décision D5 reçue : le contexte du wrapper global est le processus ; il conserve le premier résultat complet, succès **ou refus**, avec provenance. Une adoption nouvelle demande un nouveau contexte/processus ; pas de reset ni de retry implicite après refus, et pas de double accès lors des initialisations concurrentes. Les tests proposés utilisent des contextes possédés neufs, pas la configuration live ni le global.
+
+Le candidat conserve les signatures publiques `PathBuf`, `fallback_area`, le validateur produit et les appelants. Il extrait une résolution fallible interne ; les types d'absence, erreurs IO/JSON/structure/type, non-configuré et grammaire restent distincts. Seule l'absence observée relative à un parent détenu ouvre le défaut lu/validé. L'identité des descripteurs et le hash des octets consommés n'établissent ni auteur, ni snapshot atomique, ni confinement. Les symlinks existants restent possibles.
+
+`FixtureAreaError`, export additif proposé pour le vrai consommateur de `catch_unwind`, retient causes originales sous Arc, fermetures et observations secondaires. Le wrapper panique avec ce payload typé, pas son Display ; le hook panic par défaut peut afficher un payload opaque. Les callbacks de fixture doivent retourner des erreurs, sans panic/réentrée ; panic inattendue/abort reste une exécution incomplète, pas un résultat qualifié. Un échec noyau de close conserve phase, ancien fd et incertitude sans retry/Drop de ce fd. Les injections proposées après libération réelle sont explicitement synthétiques.
+
+Dix fonctions de test nouvelles sont écrites comme propositions non exécutées : témoins valides, absence réelle, champ absent/null, JSON/structures/types, grammaire exacte, dossier/FIFO/lien cassé/lien régulier, parent remplacé, causes lecture/close/observateur reçues par wrapper, erreurs secondaires seules, succès/refus concurrents, permissions effectives et reprise. Un compte de dix sources de tests ne signifie pas dix PASS. Les reproducteurs avant correction et les entrées stables sont spécifiés séparément, sans preuve de rouge/vert aujourd'hui.
+
+Préconditions : revue source indépendante09 du paquet figé, admission des contre-exemples sur la base ancienne avec mêmes témoins/identité, choix du profil/graphes/outils et stockage effectifs, puis allocation explicite root des contrôles ciblés. L'application/Git/compilation/tests sont séquencés par root après réception, pas autorisés par ce document. Ni C-D01, C-3 complet, R04/R06/R08/R07/C5, BF-L0-C ou BF-L0 global ne sont clos. Aucun binaire/service livré, aucune note de version runtime ajoutée pour ce candidat privé.
+
+
+### C-D01 / R1a — commentaire emit aligné, paquet privé (16 novembre 2026)
+
+Revue09 de R1 : APPROVE_BOUNDED_SOURCE_WITH_OPEN_P3_COMMENT, rapport SHA256 b29b56abebfb58e865f18d927d62c0c970406ef52cffd97323a4b29d679efd18. R1 figé et conservé. R1a corrige seulement la docstring d'emit : événement construit, observer invoqué et erreur retournée retenue, puis ajout de l'événement à la trace. Une panique du callback ne prouve pas cet ajout ; panic/réentrée restent hors contrat. Aucun corps d'instruction modifié, aucune nouvelle preuve runtime/typecheck/tests.
+
+Les dix sources de tests Context et l'adaptateur historique restent inchangés et non exécutés. Ils ne constituent pas un RED de l'API ancienne absente. Avant toute allocation de contrôles, root doit admettre un harness apparié sur mêmes fixtures/identité/contrôles et l'adaptation minimale de liaison root/cache de l'ancien corps, distinct des tests du Context et du convertisseur de payload. Le wrapper global par processus et la réception catch_unwind restent des parcours séparés à attribuer. Contrôles différés dans la séquence root/CI, jamais déclarés abandonnés ou PASS. Aucun autre appel, fichier partagé, Git, compilation ou service.
