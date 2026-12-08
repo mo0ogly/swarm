@@ -1,5 +1,17 @@
 # Public nominal qualification for candidate 510
 
+## Managed extension checked on 7–8 December 2026
+
+`runtime510_managed_nominal.py` and the `runtime510-managed-nominal.json` / `runtime510-managed-readback.json` recipe instances exercise a **separate** managed case: two completed workers, one real candidate control, native reviewer, retained SR1 original, reconciliation and replay. The reviewed candidate cohort contains `task`; `task-2` remains submitted and is not declared reviewed. This does not replace ordinary qualification or S01 A/B independence.
+
+The fixture factory uses actual public operations to configure synthetic Local identities and BLP before planning. No Fabrice account or Native mapping is invented. Quarantine stays enabled; a valid authorized diagnostic precedes low-clearance and anonymous refusals. The policy journal remains unchanged through workers, control and review. Required policy values3600/0/365 and separation are inherited Trust fixture inputs, not new product defaults. Synthetic tokens are limited to explicit Trust calls; no real inherited token is forwarded.
+
+The reviewer uses the exact public workflow plus the framing from 510's retained source, followed by strict complete-suffix JSON and actual protocol equality. No Root response file is read. Supplemental replay retains raw ledger observations before/after, unchanged Work and the I0 witness, with no additional provider execution or debit.
+
+Authenticated `trust security-show` takes `{"schema_version":1}`. It declares configuration/compiled-inventory scope only: global BLP enforcement is false and qualification remains `not_qualified`; BF-09–BF-14/BF-24 are OPEN. This observation is not a reader/publication permit. A functional managed PASS does not close global BLP, SA-06/SQ-08 or S01.
+
+Recipe paths identify consumed experiment instances. Use fresh outputs and explicit appropriate state for authorized resumption, never reset this Work. Full-run sources and supplemental sources are retained separately; the full flow was not rerun after adding financial observations, only the affected reads/replays were exercised. [V16 results](../../docs/recherche/RUNTIME510-NOMINAL-MANAGED-20261208.md).
+
 Experimental study, 7 December 2026, before S01. These scripts change no engine code and accept no task. Their results are not a Swarm delivery or global identity/Biba/BLP acceptance.
 
 The normal image is bound to its full SHA and retained profile. Inputs name an already-owned synthetic Root, its birth marker and a fresh output directory. The marker prevents accidental mixups, never authenticates an actor. The permanent recipe runner admits the external device and effective temporary area; no local fallback is allowed.
