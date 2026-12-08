@@ -27,7 +27,11 @@ fn check(parent: &Path, name: &str) -> Output {
 /// Parse a complete observation and verify it never claims an effect.
 fn observation(parent: &Path) -> Value {
     let output = check(parent, "document.txt");
-    assert!(output.status.success(), "{:?}", output.stderr);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert!(output.stderr.is_empty());
     let report: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(report["scope"], "recipient-target-observation-only");
@@ -37,7 +41,10 @@ fn observation(parent: &Path) -> Value {
 
 #[test]
 fn recipient_observation_binds_generation_without_mutating_the_file() {
-    let root = tempfile::tempdir_in(swarm_engine::fixture_area()).unwrap();
+    let root = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(swarm_engine::fixture_area())
+        .unwrap();
     let target = root.path().join("document.txt");
     let bytes = b"private synthetic document\n";
     fs::write(&target, bytes).unwrap();
@@ -228,13 +235,20 @@ fn check_attributed_packet(parent: &Path, expected_uid: u32) -> Output {
 /// and digest. The file is a controlled fixture and no write is requested.
 #[test]
 fn recipient_packet_observation_checks_identity_and_recovers() {
-    let root = tempfile::tempdir_in(swarm_engine::fixture_area()).unwrap();
+    let root = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(swarm_engine::fixture_area())
+        .unwrap();
     let expected = observation_for_packet_fixture(root.path());
     let uid = rustix::process::getuid().as_raw();
     for configured_uid in [uid, uid ^ 1, uid] {
         let output = check_attributed_packet(root.path(), configured_uid);
         if configured_uid == uid {
-            assert!(output.status.success(), "{:?}", output.stderr);
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
             assert!(output.stderr.is_empty());
             let actual: Value = serde_json::from_slice(&output.stdout).unwrap();
             assert_eq!(actual, expected);
