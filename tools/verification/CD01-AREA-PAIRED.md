@@ -154,3 +154,11 @@ Les deux probes exigent un contexte de fixture admis ; elles sont marquées `#[i
 Image `91ac8c1913e38b38aba0c287c58344ec7c37dc3bb0ec535f6d6d8ef9ca3626b1`, Cargo0,949candidats archivés relus et117artefacts. Les candidats diffèrent de R1 seulement par paired_harness.rs et l’enregistrement de la nouvelle cible. Le listing sain contient les deux probes ; le listing `--ignored` les contient désormais toutes deux. Aucun corps exécuté. Code/source du contrôleur et garde modifiés : un healthy inerte ciblé1PASS ; pas de rejeu des cinq fautes historiques. Ce critère de sélection est vérifié ; les quinze probes comportementales, la fermeture effective complète et l’admission du record restent ouverts. Les résultats originaux et toutes les erreurs sont conservés.
 
 Apprentissage : une compilation de libtest ne prouve pas l’isolation d’une probe manuelle. Rapprocher les attributs de sélection de l’image et les options effectives du consommateur exact avant d’allouer les corps ; un zéro-test ne devient jamais PASS. Le contrôleur exige toujours nom/compteur/rapport réels et refuse l’ancienne image sous `--ignored`. Cette consigne documentée n’est pas une garantie sur un passage futur.
+
+### Contrôles inertes sur les sources intégrées
+
+Les deux recettes inertes lient l’empreinte du contrôleur versionné et exigent
+`SWARM_CD01_PAIR_EVIDENCE_PARENT` pour les fichiers de preuve. Le producteur
+doit passer un répertoire externe déjà admis. Une variable absente refuse avant
+l’exécution du test. Chaque recette vérifie cinq cas sur des fichiers de
+fixture, sans enfant réel, compilation ni qualification des octets consommés.

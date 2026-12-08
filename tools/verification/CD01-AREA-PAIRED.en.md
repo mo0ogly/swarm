@@ -123,3 +123,11 @@ Both probes require a root-admitted fixture context and are marked `#[ignore]` s
 Image `91ac8c1913e38b38aba0c287c58344ec7c37dc3bb0ec535f6d6d8ef9ca3626b1`, Cargo0,949archived candidates reread,117artifacts. Candidate differences from R1 are only paired_harness.rs and the new target registration. Healthy listing contains both probes; ignored-only listing now contains both. Zero test bodies. One changed-argv healthy inert guard passes; old five fault campaigns not replayed. This selection criterion is verified; fifteen behavioral probes, complete effective closure and record admission remain open. Original failures and results retained.
 
 Lesson: libtest compilation does not prove isolation of manual probes. Join actual image selection attributes to the exact controller options before allocating bodies; zero selected tests never means PASS. The controller still requires actual name/count/report and refuses the old image under `--ignored`. Documentation is not a guarantee of future behavior.
+
+### Inert checks on the integrated sources
+
+The two inert recipes pin the versioned controller and require the
+`SWARM_CD01_PAIR_EVIDENCE_PARENT` environment variable for evidence files.
+The caller supplies an admitted external directory. A missing variable refuses
+before test execution. Each recipe checks five cases on fixture files, without
+real children, compilation or qualification of consumed bytes.

@@ -16,19 +16,19 @@
     {
       "id": "five-inert-terminal-verifier-methods",
       "command": [
-        "python3",
-        "-B",
+        "bash",
+        "-c",
+        "exec python3 -B \"$@\" --evidence-parent \"${SWARM_CD01_PAIR_EVIDENCE_PARENT:?admitted evidence directory required}\"",
+        "cd01-inert",
         "{root}/tools/verification/test_cd01_terminal_receipt.py",
         "--candidate",
         "{root}/tools/verification/cd01_pair.py",
         "--candidate-sha256",
-        "ce3f8fc988b0e5ad1a42a7551f800d9752ccd65de7fe2833d983bca57818f6f0",
+        "ed425f13e15e0e4865caad8a83169f4b7a2e9e5ea20b775150a14147621d46dd",
         "--outcome-source",
         "{root}/tools/verification/native_build_outcome.py",
         "--outcome-sha256",
-        "27b2bf5ebc57647876c00a338685cde71eaacea89d4bf1b55894fa33da5722ba",
-        "--evidence-parent",
-        "{root}"
+        "27b2bf5ebc57647876c00a338685cde71eaacea89d4bf1b55894fa33da5722ba"
       ],
       "expected_exit": 0,
       "required_stdout": [
