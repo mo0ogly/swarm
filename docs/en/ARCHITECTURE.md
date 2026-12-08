@@ -301,6 +301,7 @@ availability nor the route actually executed. The native mission launch path
 refuses selected API connections. Text preparation has an HTTP path using JSON
 or SSE. When the CLI renders a typed API error in text mode, stderr includes the technical code alongside the localized message. It omits the response body and raw cause. Structured JSON diagnostics and the recorded preparation turn retain their existing formats.
 The manual connection probe uses a separate JSON HTTP path.
+See [which provider path to use](PROVIDER-PATHS.md).
 For SSE, the Rust client distinguishes a non-object JSON event
 (`api-sse-event-object-required`) from a provider-declared error
 (`api-provider-declared-error`). Either code rejects the completion without
