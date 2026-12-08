@@ -2006,6 +2006,14 @@ fn report(error: CliError, json_mode: bool, english: bool, err: &mut dyn Write) 
     } else {
         error.message()
     };
+    // Normalize PAEA observations at the renderer, after traversing primary
+    // and cleanup branches. A generic outer close message cannot erase either
+    // the effect state or safe original cause codes; private Display is unused.
+    #[cfg(target_os = "linux")]
+    let message = match paea_promote::error_effect_status(&error) {
+        Some(state) => format!("{message}; effect_state={state}; causes={}", safe_causes(&error).join(",")),
+        None => message,
+    };
     let bytes = if as_json {
         let mut document = serde_json::json!({"schema_version":1,"error":message,"failure":Failure{code:error.code(),message:&message,retryable:false,causes:safe_causes(&error)}});
         #[cfg(target_os = "linux")]
