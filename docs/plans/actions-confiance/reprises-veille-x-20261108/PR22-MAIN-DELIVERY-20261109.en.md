@@ -1,5 +1,7 @@
 # PR22 — merged main local delivery — 9 November 2026
 
+The [historical night queue snapshot](NUIT-QUEUE-20261109-ARCHIVE.json) preserves the delivery record bytes. The operational queue keeps its current state.
+
 Observed 2026-11-09T13:39:23.042946+00:00. Authorized normal PR22 merge: tested head `5d34d499fe38683c45a26a4b97a204aa631688df`, required checks/install SUCCESS, main merge `efafb54cdaf8d013431a330be97007ddc9ceeaf6`. No bypass, force push or protection change. Canonical main fast-forward preserved foreign working changes.
 
 **v0.1.1-dev.368 is active**, PID753774, SHA256 `dc14744a7b07a2bfd8a017ba0d2b888910326079a2fa89b23b41be1779d64968`. Production default profile and native candidate verified, modified=false; all782 effective input hashes equal the merge commit blobs. A detached sparse managed build workspace at `/home/fpizzi/.codex/worktrees/pr22-main-delivery/swarm` isolates the exact main sources from concurrent dirty work. Normal supported build/prepared restart retains the same existing Root and authority frontdoor. The workspace must remain while its executable/proofs are active; do not archive it. Future canonical hot-source builds would include its pending foreign changes and are distinct from this exact candidate.

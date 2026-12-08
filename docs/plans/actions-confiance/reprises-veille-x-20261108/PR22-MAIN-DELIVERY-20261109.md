@@ -1,5 +1,7 @@
 # PR22 — fusion et livraison locale de main — 9 novembre 2026
 
+La [copie historique de la file de nuit](NUIT-QUEUE-20261109-ARCHIVE.json) conserve les octets du relevé de livraison. La file opérationnelle garde son état courant.
+
 Mesure 2026-11-09T13:39:23.042946+00:00. Demande explicite de Fabrice : fusionner PR22 avec le coordinateur, vérifier/installer main, préserver travaux/preuves et actualiser RETEX. Exécution unique remise à ce chat par le coordinateur ; aucun worker concurrent attribué par ce lot.
 
 PR22 fusionnée normalement sur la tête testée `5d34d499fe38683c45a26a4b97a204aa631688df` (checks/install SUCCESS). Commit main `efafb54cdaf8d013431a330be97007ddc9ceeaf6`. Main local avancé uniquement fast-forward, arbre commité inchangé depuis la tête PR. Aucune protection abaissée, aucun force push ni nouvelle branche de livraison.
