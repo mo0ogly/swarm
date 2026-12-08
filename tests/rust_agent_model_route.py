@@ -188,13 +188,15 @@ class Fixture:
         if team_provider is not None:
             self.team_provider = team_provider
             self.save_provider()
+        # The Root event ledger is shared by the initial and sibling Works.
+        event_suffix = '' if work == self.work else '-' + work
         current = self.ok(['work', 'show', work])['work']
         authorized = self.ok(['task', 'update', work], dict(
-            schema_version=1, event_id='authorize-fixture-task', expected_revision=current['revision'],
+            schema_version=1, event_id='authorize-fixture-task' + event_suffix, expected_revision=current['revision'],
             id=task, validation_policy={'mode': 'human'},
         ))['work']
         attached = self.ok(['planning', 'attach', work], dict(
-            schema_version=1, event_id='attach-fixture-team', expected_revision=authorized['revision'],
+            schema_version=1, event_id='attach-fixture-team' + event_suffix, expected_revision=authorized['revision'],
             provider='team-fixture' if self.team_provider else 'fixture',
             level='standard', max_activations=1, max_review_calls=1,
             max_tasks=1, max_decisions=1, task_scopes={task: 'worker-scope'},
