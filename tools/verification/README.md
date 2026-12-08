@@ -5590,6 +5590,17 @@ non nulle qu'aucun test nommé en échec n'explique donne le verdict
 `target-error` aux entrées de cette cible. Garde de régression :
 `python3 -m unittest tools/verification/test_biba_recette.py`.
 
+Un verdict n'est attribué qu'à partir d'une ligne où le nom complet et le
+verdict sont adjacents, ou de la liste `failures:` de libtest ; aucune autre
+ligne ne produit un verdict. Si une sortie étrangère sépare un nom de son
+verdict, le test n'est crédité que par rapprochement : Cargo sorti à 0 et
+totaux `test result:` égaux à l'ensemble demandé. Ces tests figurent dans
+`reconciled` du reçu. Le lanceur refuse de démarrer si un fichier suivi est
+modifié ou si un fichier Rust ou Cargo non suivi existe ; il inscrit `HEAD`,
+son arbre, la base du manifeste et son ascendance, relit cet état après le
+dernier processus Cargo et échoue s'il a changé (`sources.stable`). Les
+fichiers ignorés par Git sont hors de ce contrôle.
+
 `--include-ignored` also runs ignored tests. The caller then provides through
 the environment what each one requires (retained source fixture, delivered
 binary and its digest); a missing precondition makes the test fail.
@@ -5603,3 +5614,13 @@ runner exits 1 as soon as a Cargo process exits non-zero, a test fails or an
 expected test is not observed. A non-zero Cargo exit that no named failed
 test explains gives the `target-error` verdict to the entries of that target.
 Regression guard: `python3 -m unittest tools/verification/test_biba_recette.py`.
+
+An outcome is attributed only from a line where the full name and the outcome
+are adjacent, or from the libtest `failures:` list; no other line produces an
+outcome. When foreign output separates a name from its outcome, the test is
+credited only by reconciliation: Cargo exited 0 and the `test result:` totals
+equal the requested set. Such tests are listed in `reconciled` in the receipt.
+The runner refuses to start when a tracked file is modified or an untracked
+Rust or Cargo file exists; it records `HEAD`, its tree, the manifest base and
+its ancestry, reads that state again after the last Cargo process and fails
+when it changed (`sources.stable`). Git-ignored files are outside this control.
