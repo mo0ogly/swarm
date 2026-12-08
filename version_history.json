@@ -7,6 +7,10 @@
     },
     "items": [
    {
+    "fr": "Les nouvelles ancres de preuve de confiance portent une signature hybride Ed25519 et ML-DSA-65. Les ancres antérieures restent vérifiables et leur verdict indique « ed25519 » et « post_quantum » faux ; une ancre classique est refusée après un point de contrôle hybride.",
+    "en": "New trust evidence anchors carry a hybrid Ed25519 and ML-DSA-65 signature. Earlier anchors stay verifiable and their verdict states \"ed25519\" with \"post_quantum\" false; a classical anchor is refused after a hybrid checkpoint."
+   },
+   {
     "fr": "Les assertions du démon d’autorité portent une signature hybride Ed25519 et ML-DSA-65 (protocole v3). Le moteur refuse les assertions v2 et une clé d’autorité Ed25519 seule : après mise à jour, réinstaller le démon puis relancer « ./swarm.sh authority enable » pour épingler la clé hybride.",
     "en": "Authority daemon assertions carry a hybrid Ed25519 and ML-DSA-65 signature (protocol v3). The engine refuses v2 assertions and an Ed25519-only authority key: after updating, reinstall the daemon and run \"./swarm.sh authority enable\" again to pin the hybrid key."
    },

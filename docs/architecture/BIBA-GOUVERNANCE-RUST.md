@@ -197,6 +197,36 @@ profondeur ; aucune normalisation historique Go ne remplace ces refus.
 
 Références : [Ed25519 / RFC8032](https://www.rfc-editor.org/rfc/rfc8032) et
 [vérification stricte dalek 2.2.0](https://docs.rs/ed25519-dalek/2.2.0/ed25519_dalek/struct.VerifyingKey.html#method.verify_strict).
+
+### Signature hybride des ancres — depuis le 8 décembre 2026
+
+Les nouvelles ancres ne sont plus signées en Ed25519 seul. Une ancre courante
+porte `schema_version` 2, le domaine `swarm-rust-public-evidence-v2` et une
+signature hybride de 3373 octets : Ed25519 puis ML-DSA-65 (FIPS 204), toutes
+deux exigées. La clé publique d'un enregistrement neuf fait 1984 octets. Les
+deux graines de la clé privée sont tirées séparément et restent en mémoire
+protégée, comme auparavant.
+
+**Pont avec l'historique.** Les ancres antérieures (`schema_version` 1, domaine
+`…-v1`, clé de 32 octets) restent lisibles et vérifiables comme historique. Le
+verdict nomme toujours l'algorithme : `signature_algorithm` vaut
+`ed25519+ml-dsa-65` ou `ed25519`, et `post_quantum` vaut `false` pour une ancre
+antérieure à la règle. Un enregistrement de clé classique ne signe plus jamais
+(`sign` refuse l'autorisation). Schéma et forme de clé ne se mélangent pas : une
+signature classique présentée sous le schéma 2, ou une clé hybride sous le
+schéma 1, est refusée (`trust-public-anchor-binding`).
+
+Une ancre hybride émise sur la chaîne courante fait le raccord : elle est
+vérifiée contre l'ancien point de contrôle classique, et la rétention remplace
+ce point de contrôle par l'ancre hybride, même à séquence égale. Dès qu'un point
+de contrôle hybride fait foi, une ancre classique est refusée
+(`trust-public-anchor-classical-after-hybrid`).
+
+Limites : la bibliothèque `ml-dsa` indique n'avoir jamais été auditée de façon
+indépendante ; l'exigence simultanée d'Ed25519 borne ce risque. Une ancre
+historique reste protégée par Ed25519 seul : son verdict l'indique, il ne la
+rend pas résistante à un attaquant quantique. Aucun essai sur le Root d'une
+mission en cours.
 Ces primitives ne prouvent ni certification cryptographique, ni heure tierce,
 ni stockage physiquement immuable, ni complétude des événements collectés.
 

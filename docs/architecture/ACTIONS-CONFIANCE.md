@@ -245,7 +245,9 @@ version/digest/graine/politiques/résultats et son lien de rejeu. Les14 contrôl
 OS du helper fixe précèdent les scénarios ; cela ne confine pas les providers
 arbitraires. Aucun chemin ou connecteur de production n’est accepté.
 
-Première tranche locale R16 : le registre public et les ancres Ed25519 sont
+Première tranche locale R16 : le registre public et les ancres signées (hybrides
+Ed25519 et ML-DSA-65 depuis le 8 décembre 2026, Ed25519 seul auparavant ; voir
+[signature hybride des ancres](BIBA-GOUVERNANCE-RUST.md)) sont
 implémentés, avec activation par un second I3 et révocation attribuée immédiate.
 Les clés privées restent éphémères en mémoire protégée ; les preuves historiques
 HMAC sont conservées. Voir [T6](../actions-confiance-T6.md) pour les contrats et

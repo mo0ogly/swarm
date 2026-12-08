@@ -126,6 +126,34 @@ Pins must be coherent, non-weak, activated and valid at signed time. Retired pin
 verify in their historical interval; revoked pins refuse. An old offline pin
 cannot learn later revocation. See [RFC8032](https://www.rfc-editor.org/rfc/rfc8032)
 and [dalek 2.2.0 strict verification](https://docs.rs/ed25519-dalek/2.2.0/ed25519_dalek/struct.VerifyingKey.html#method.verify_strict).
+
+### Hybrid anchor signature — since 8 December 2026
+
+New anchors are no longer signed with Ed25519 alone. A current anchor carries
+`schema_version` 2, the `swarm-rust-public-evidence-v2` domain and a 3373-byte
+hybrid signature: Ed25519 then ML-DSA-65 (FIPS 204), both required. The public
+key of a new record is 1984 bytes. Both private seeds are drawn separately and
+stay in protected memory, as before.
+
+**Bridge with history.** Earlier anchors (`schema_version` 1, the `…-v1`
+domain, a 32-byte key) stay readable and verifiable as history. The verdict
+always names the algorithm: `signature_algorithm` is `ed25519+ml-dsa-65` or
+`ed25519`, and `post_quantum` is `false` for an anchor older than the rule. A
+classical key record never signs again (`sign` refuses authorization). Schema
+and key shape cannot be mixed: a classical signature presented under schema 2,
+or a hybrid key under schema 1, is refused (`trust-public-anchor-binding`).
+
+A hybrid anchor issued on the current chain is the bridge: it is verified
+against the older classical checkpoint, and retention replaces that checkpoint
+with the hybrid anchor, even at the same sequence. Once a hybrid checkpoint is
+trusted, a classical anchor is refused
+(`trust-public-anchor-classical-after-hybrid`).
+
+Limits: the `ml-dsa` library states it has never been independently audited;
+requiring Ed25519 at the same time bounds that risk. A historical anchor is
+still protected by Ed25519 alone: its verdict says so, it does not make it
+resistant to a quantum attacker. Nothing was tried on the Root of a running
+mission.
 These primitives prove neither cryptographic certification, third-party time,
 physical immutability nor completeness of business collection.
 
