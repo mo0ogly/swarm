@@ -1,13 +1,15 @@
 """Regression controls for the per-entry BIBA acceptance runner.
 
-Pure functions only: no Cargo process is started and no file is written. The
+Pure functions and mocked Git observations: no subprocess or file writes. The
 cases keep the two defects found by the review of the first runner: a Cargo
 failure hidden behind green named tests, and a homonym credited to the
 expected test.
 """
 import importlib.util
 from pathlib import Path
+import subprocess
 import unittest
+from unittest.mock import patch
 
 SOURCE = Path(__file__).with_name('biba_recette.py')
 spec = importlib.util.spec_from_file_location('biba_recette', SOURCE)
@@ -78,17 +80,37 @@ class SourceTests(unittest.TestCase):
     """Which working-tree states forbid binding a verdict to HEAD."""
 
     def test_witness_clean_tree_with_foreign_notes_does_not_block(self):
-        """Untracked non-source files are recorded, not blocking."""
-        self.assertEqual(recette.blocking_changes('?? handoff.md\n?? deploy/build.json\n'), [])
+        """Untracked non-source files remain visible without blocking."""
+        status = bytes(1).join((b"?? handoff.md", b"?? deploy/build.json", b""))
+        self.assertEqual(recette.source_changes(status), ([], ["deploy/build.json", "handoff.md"]))
 
     def test_modified_tracked_file_blocks(self):
-        """Compiled sources would differ from the recorded commit."""
-        self.assertEqual(recette.blocking_changes(' M rust/crates/x/src/lib.rs\n?? notes.md\n'), [' M rust/crates/x/src/lib.rs'])
+        """A tracked rename consumes both raw paths and remains blocking."""
+        status = bytes(1).join((b"R  new.rs", b"old.rs", b"?? notes.md", b""))
+        self.assertEqual(recette.source_changes(status), (["R  new.rs <- old.rs"], ["notes.md"]))
 
     def test_untracked_rust_or_cargo_file_blocks(self):
-        """An untracked module or manifest can enter the build."""
-        self.assertEqual(recette.blocking_changes('?? rust/crates/x/src/new.rs\n?? rust/Cargo.lock\n'),
-                         ['?? rust/crates/x/src/new.rs', '?? rust/Cargo.lock'])
+        """Raw tab or newline in a path never hides its source suffix."""
+        status = bytes(1).join((b"?? rust/with"+bytes([9])+b"tab.rs", b"?? rust/Cargo.lock", b""))
+        blocking, other = recette.source_changes(status)
+        self.assertEqual(blocking, ["?? rust/with"+chr(9)+"tab.rs", "?? rust/Cargo.lock"])
+        self.assertEqual(other, [])
+
+    def test_git_failure_refuses_source_state(self):
+        """A failed status cannot be mistaken for an empty working tree."""
+        with patch.object(recette.subprocess, "run", return_value=subprocess.CompletedProcess([], 128, stdout=b"", stderr=b"denied")):
+            with self.assertRaises(SystemExit) as stopped:
+                recette.source_state(".", "base")
+        self.assertEqual(stopped.exception.code, 2)
+
+    def test_only_ancestry_exit_one_is_a_valid_negative(self):
+        """A valid non-ancestor verdict remains distinct from Git failure."""
+        good = [subprocess.CompletedProcess([], 0, stdout=data) for data in (b"", b"head", b"tree")]
+        with patch.object(recette.subprocess, "run", side_effect=[*good, subprocess.CompletedProcess([], 1)]):
+            self.assertFalse(recette.source_state(".", "base")["base_is_ancestor"])
+        with patch.object(recette.subprocess, "run", side_effect=[*good, subprocess.CompletedProcess([], 128)]):
+            with self.assertRaises(SystemExit):
+                recette.source_state(".", "base")
 
 
 class VerdictTests(unittest.TestCase):

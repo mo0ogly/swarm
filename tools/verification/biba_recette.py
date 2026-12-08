@@ -48,7 +48,8 @@ the requested names. Such tests are listed in `reconciled` in the receipt;
 without that reconciliation they are reported as not observed.
 
 Source identity: the runner refuses to start when a tracked file is modified
-or an untracked Rust or Cargo file exists, and records HEAD, its tree, the
+or an untracked Rust or Cargo file exists. Failed Git observations refuse.
+The runner records HEAD, its tree, the
 manifest base and whether that base is an ancestor of HEAD. The same state is
 read again after the last Cargo process; a difference fails the run
 (`sources.stable` false) because the verdicts can no longer be bound to the
@@ -148,29 +149,53 @@ def run_target(index, key, names, target_dirs, out, repo, include_ignored=False,
     return seen, reconciled, code
 
 
-def blocking_changes(porcelain):
-    """Paths of `git status --porcelain` that can change what Cargo compiles.
+def source_changes(porcelain):
+    """Read NUL-delimited Git status without guessing the quoted path format.
 
-    Every modified, added, deleted or renamed tracked path blocks; an
-    untracked path blocks when it is a Rust or Cargo file.
+    Tracked changes and untracked Rust/Cargo files block attribution. Rename
+    records carry a second path. A malformed status refuses the observation.
     """
-    blocking = []
-    for line in porcelain.splitlines():
-        state, path = line[:2], line[3:]
-        if state != "??" or path.endswith(SOURCE_SUFFIXES):
-            blocking.append(line)
-    return blocking
+    if porcelain and not porcelain.endswith(bytes(1)):
+        refuse("unterminated Git source status")
+    entries = iter(porcelain.split(bytes(1))[:-1])
+    blocking, other = [], []
+    for record in entries:
+        if len(record) < 4 or record[2:3] != b" ":
+            refuse("malformed Git source status")
+        state = record[:2]
+        path = record[3:].decode("utf-8", errors="backslashreplace")
+        if state == b"??" and not path.endswith(SOURCE_SUFFIXES):
+            other.append(path)
+            continue
+        description = f"{state.decode('ascii')} {path}"
+        if b"R" in state or b"C" in state:
+            previous = next(entries, None)
+            if not previous:
+                refuse("Git source status misses a rename origin")
+            description += " <- " + previous.decode("utf-8", errors="backslashreplace")
+        blocking.append(description)
+    return blocking, sorted(other)
 
 
 def source_state(repo, base):
-    """Identity of the sources Cargo will read: commit, tree, base and status."""
-    def git(*args):
-        return subprocess.run(["git", *args], capture_output=True, text=True, cwd=repo)
-    status = git("status", "--porcelain=v1", "--untracked-files=all").stdout
-    return {"head": git("rev-parse", "HEAD").stdout.strip(), "tree": git("rev-parse", "HEAD^{tree}").stdout.strip(),
-            "base": base, "base_is_ancestor": bool(base) and git("merge-base", "--is-ancestor", base, "HEAD").returncode == 0,
-            "blocking_changes": blocking_changes(status),
-            "untracked_other": sorted(line[3:] for line in status.splitlines() if line[:2] == "??" and not line.endswith(SOURCE_SUFFIXES))}
+    """Read the commit, tree, base relation and dirty paths or refuse the run.
+
+    Git failures are never interpreted as an empty status. Exit 1 from the
+    ancestry query alone means a verified non-ancestor rather than an error.
+    """
+    def git(*args, expected=(0,)):
+        result = subprocess.run(["git", *args], capture_output=True, cwd=repo)
+        if result.returncode not in expected:
+            refuse(f"cannot read Git source state ({args[0]}, exit {result.returncode})")
+        return result
+
+    status = git("status", "--porcelain=v1", "-z", "--untracked-files=all").stdout
+    blocking, other = source_changes(status)
+    head = git("rev-parse", "--verify", "HEAD").stdout.decode("ascii").strip()
+    tree = git("rev-parse", "--verify", "HEAD^{tree}").stdout.decode("ascii").strip()
+    ancestor = bool(base) and git("merge-base", "--is-ancestor", base, head, expected=(0, 1)).returncode == 0
+    return {"head": head, "tree": tree, "base": base, "base_is_ancestor": ancestor,
+            "blocking_changes": blocking, "untracked_other": other}
 
 
 def verdicts(rows, observed, exits):
@@ -248,12 +273,11 @@ def main():
     out = Path(args.out)
     if out.exists():
         refuse(f"output directory already exists: {out}")
-    out.mkdir(parents=True)
     repo = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip()
     before = source_state(repo, data.get("ref"))
     if before["blocking_changes"]:
-        out.rmdir()
         refuse("sources differ from HEAD: " + "; ".join(before["blocking_changes"][:5]))
+    out.mkdir(parents=True)
 
     observed, exits, reconciled = {}, {}, []
     for index, (key, names) in enumerate(sorted(targets.items()), 1):

@@ -5596,7 +5596,8 @@ ligne ne produit un verdict. Si une sortie étrangère sépare un nom de son
 verdict, le test n'est crédité que par rapprochement : Cargo sorti à 0 et
 totaux `test result:` égaux à l'ensemble demandé. Ces tests figurent dans
 `reconciled` du reçu. Le lanceur refuse de démarrer si un fichier suivi est
-modifié ou si un fichier Rust ou Cargo non suivi existe ; il inscrit `HEAD`,
+modifié ou si un fichier Rust ou Cargo non suivi existe. Un échec de lecture Git
+refuse l’exécution. Le statut délimité par NUL préserve les chemins échappés. Le lanceur inscrit `HEAD`,
 son arbre, la base du manifeste et son ascendance, relit cet état après le
 dernier processus Cargo et échoue s'il a changé (`sources.stable`). Les
 fichiers ignorés par Git sont hors de ce contrôle.
@@ -5621,6 +5622,6 @@ outcome. When foreign output separates a name from its outcome, the test is
 credited only by reconciliation: Cargo exited 0 and the `test result:` totals
 equal the requested set. Such tests are listed in `reconciled` in the receipt.
 The runner refuses to start when a tracked file is modified or an untracked
-Rust or Cargo file exists; it records `HEAD`, its tree, the manifest base and
+Rust or Cargo file exists. It refuses failed Git observations and reads NUL-delimited status to preserve paths with escapes. It records `HEAD`, its tree, the manifest base and
 its ancestry, reads that state again after the last Cargo process and fails
 when it changed (`sources.stable`). Git-ignored files are outside this control.
