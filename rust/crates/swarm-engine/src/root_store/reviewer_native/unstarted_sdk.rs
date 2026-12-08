@@ -847,7 +847,10 @@ fn run_unstarted_claim_producer() -> Result<(),Box<dyn std::error::Error>> {
         // Healthy source/host observation precedes claim. No provider permit
         // or child is created by material preparation. Host probe IO is real.
         let tx=root.db.unchecked_transaction().map_err(E::Sql)?;
-        let prepared=super::material::prepare_for_job_using(&root,&tx,settings.clone(),work_id,&request,None,source);
+        // Exercise the common gate with the same observation collector as production.
+        // This fixture does not flush supervisor journal events from either snapshot.
+        let mut preflight=super::diagnostics::Preflight::default();
+        let prepared=super::material::prepare_for_job_using(&root,&tx,settings.clone(),work_id,&request,None,source,&mut preflight);
         let observed=prepared.and_then(|m|guard::original_fresh(&m.host.preflight.valid_until));
         let rollback=tx.rollback().map_err(E::Sql);
         match (observed,rollback) {
@@ -857,7 +860,7 @@ fn run_unstarted_claim_producer() -> Result<(),Box<dyn std::error::Error>> {
             (Err(primary),Err(cleanup))=>return Err(E::Cleanup{primary:Some(Box::new(primary)),cleanup:Box::new(cleanup)}),
         }
         claim_attempted=true;
-        let staged=match super::claim::record_using_candidate(&root,work_id,&request,None,source)? {
+        let staged=match super::claim::record_using_candidate(&root,work_id,&request,None,source,&mut preflight)? {
             super::claim::Recorded::New(value)=>*value,
             super::claim::Recorded::Replay(job)=>{
                 replay_observed=true;
