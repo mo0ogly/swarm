@@ -1,5 +1,17 @@
 # Qualification du nominal public 510
 
+## Extension managed vérifiée les 7–8 décembre 2026
+
+`runtime510_managed_nominal.py` et ses instances de recettes `runtime510-managed-nominal.json` / `runtime510-managed-readback.json` qualifient un cas **séparé** : deux workers terminés, contrôle réel d'un candidat/cohorte contenant `task`, reviewer réel, original SR1, réconciliation et rejeu. Le second worker `task-2` reste submitted ; il n'est pas déclaré revu par cette cohorte. Ce cas ne remplace ni ordinary ni l'indépendance A/B de S01.
+
+La factory de fixture configure par opérations publiques des identités Local synthétiques et BLP avant le planning. Aucun compte de Fabrice ou mapping Native n'est fabriqué. Quarantaine activée, diagnostic positif sous lecteur habilité, refus diagnostic de l'habilitation basse et refus anonyme ; journal inchangé après les workers/contrôle/reviewer. Les nombres de politique nécessaires à cette fixture viennent des scénarios Trust existants (3600/0/365 et séparation), pas d'une nouvelle politique produit. Le jeton de test n'est attaché qu'aux appels Trust explicites ; aucun vrai jeton hérité n'est transmis.
+
+Le reviewer utilise un préfixe exact tiré du workflow public et du framing de la source archivée de 510, puis le suffixe JSON complet avec refus des clés dupliquées et constantes non finies. Il vérifie le protocole/cataloque réel attendu, sans lecture de fichier de réponse à la racine. Le rejeu supplémentaire conserve les observations brutes du ledger avant/après, le Work et le marqueur I0 ; aucune nouvelle exécution ou dépense n'est constatée.
+
+`trust security-show` est lu avec `{"schema_version":1}` et une identité I3/admin de test. L'observation porte sur la configuration et l'inventaire déclaré compilé : 510 affiche BLP `runtime_enforced=false` et `not_qualified` globalement, avec BF-09 à BF-14/BF-24 encore OPEN. Ce diagnostic ne peut pas servir de permission de lecture/publication. Un nominal technique managed PASS ne ferme pas la qualification globale BLP, SA-06/SQ-08 ou S01.
+
+Les chemins des trois recettes sont des instances déjà consommées ; employer des sorties neuves et un état explicitement approprié pour une reprise, sans réinitialiser ce Work. Les sources de la recette complète et celles des suppléments sont archivées séparément : le corps du parcours complet n'a pas été rejoué après ajout des observations financières, seules les lectures/rejeux concernés l'ont été. [Résultats V16](../../docs/recherche/RUNTIME510-NOMINAL-MANAGED-20261208.md).
+
 Étude expérimentale du 7 décembre 2026, avant S01. Les scripts ne modifient pas le moteur et n'acceptent aucune tâche. Leur résultat n'est pas une livraison de Swarm ou une preuve globale d'identité/Biba/BLP.
 
 ## Entrées et parcours réellement exercés
