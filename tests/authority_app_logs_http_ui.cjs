@@ -15,6 +15,7 @@ const scratch=path.resolve(process.env.SWARM_LOGS_FIXTURE_TMP);
 if (!fs.statSync(scratch).isDirectory()) throw Error('An existing private fixture area is required');
 const dir=fs.mkdtempSync(path.join(scratch,'authority-'));
 const env={...process.env,TMPDIR:scratch},checks=[],errors=[],children=[];
+const workAdmissionRefusals=[];
 const check=(name,ok,detail)=>{checks.push({name,ok:!!ok,detail});if(!ok)throw Error('check failed: '+name+(detail?' '+JSON.stringify(detail):''))};
 function run(bin,args,input,actorToken){const r=spawnSync(bin,args,{env:actorToken?{...env,SWARM_TRUST_TOKEN:actorToken}:env,input,encoding:'utf8'});if(r.status!==0)throw Error(args.join(' ')+': '+r.stderr);return r.stdout?JSON.parse(r.stdout):null}
 const free=()=>new Promise(res=>{const s=net.createServer();s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>res(p))})});
@@ -92,7 +93,6 @@ async function engineReady(address,root,child){
  const page=await browser.newPage();page.setDefaultTimeout(0);page.setDefaultNavigationTimeout(0);
  const expectedRefusals=new Map();
  const responseDiagnostics=[];
- const workAdmissionRefusals=[];
  page.on('pageerror',e=>errors.push('pageerror: '+e.message));
  page.on('console',m=>{
   if(m.type()!=='error')return;
