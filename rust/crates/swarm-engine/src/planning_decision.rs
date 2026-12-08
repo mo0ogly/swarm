@@ -297,6 +297,12 @@ fn retry_task(root: &Path, w: &mut Work, op: &PlanningOperation, r: &PlanningReq
 /// capacity. The old acknowledgement remains intact. Only next/new canonical
 /// acknowledgement change: no worker/attempt,
 /// new review, reservation, receipt or acceptance is created by this decision.
+/// Managed Work (repository Some) reaches this leaf only through the decide
+/// dispatcher: supported managed scope is instruction plus canonical
+/// acknowledgement after the verified original typed failure — not a production
+/// retry and not a source freshness lease; while source custody is not held, no
+/// read here proves reviewer execution or source custody, which later Root
+/// claim/process/publication gates re-observe.
 fn retry_review(root: &Path, w: &mut Work, op: &PlanningOperation, r: &PlanningRequest, settings: &crate::EngineSettingsDocument, policy: &P) -> Result<(), E> {
     if !swarm_identity_contract::name(op.id.as_bytes()) || !crate::text::nonempty(&op.next)
         || !op.title.is_empty() || !op.deliverable.is_empty() || op.requirements.as_ref().is_some_and(|v| !v.is_empty())

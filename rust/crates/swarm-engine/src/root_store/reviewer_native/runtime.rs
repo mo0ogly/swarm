@@ -84,6 +84,12 @@ fn recover(root: &RootStore, id: &str, action: Recovery) -> Result<TaskReviewOut
     let job = store::job(&root.db, id)
         .map_err(|e| E::Launch(Box::new(e)))?
         .ok_or(E::Refused("review-recovery-job-required"))?;
+    #[cfg(target_os = "linux")]
+    if job.phase == store::Phase::Refused && job.permission == 0 && job.child_pid.is_none() {
+        if let Some(retirement) = super::unstarted::replay_if_retired(root, &job)? {
+            return Ok(retirement);
+        }
+    }
     if matches!(job.phase, store::Phase::Recorded | store::Phase::Refused) {
         return publication::record(root, id).map(Into::into);
     }
@@ -462,19 +468,6 @@ impl RootStore {
         recover(self, id, Recovery::RetireStale)
     }
 
-    /// Close and archive a confirmed departed reservation whose helper was
-    /// never authorized. Exact terminal replay returns the recorded result.
-    /// No provider call, quota adjustment or task acceptance occurs.
-    pub fn retire_unstarted_task_review(&self, id: &str) -> Result<TaskReviewOutcome, E> {
-        if !swarm_identity_contract::name(id.as_bytes()) {
-            return Err(E::Refused("review-recovery-id-invalid"));
-        }
-        publication::record_mode(
-            self, id, publication::Mode::Unstarted, publication::OwnerBoundary::ConfirmedDeparted,
-            crate::root_store::native_review_context::CertificateFormat::ContentV2,
-        ).map(Into::into)
-    }
-
     /// Archive a recorded terminal managed process failure without clearing its
     /// financial reservation, replacing its candidate or creating a verdict.
     pub fn archive_failed_task_review(&self, id: &str) -> Result<TaskReviewOutcome, E> {
@@ -492,6 +485,14 @@ impl RootStore {
     /// Recognize the verified archived no-grant review in a current snapshot.
     /// It carries no provider failure and grants no retry by itself.
     pub(in crate::root_store) fn archived_unstarted_review(&self, tx: &rusqlite::Transaction<'_>, work: &str, task: &str, id: &str) -> Result<bool, E> {
+        #[cfg(target_os = "linux")]
+        if let Some(job) = store::job(tx, id).map_err(|e| E::Launch(Box::new(e)))? {
+            if job.work_id == work && job.task_id == task
+                && super::unstarted::verified_retirement(self, tx, &job)?.is_some()
+            {
+                return Ok(true);
+            }
+        }
         publication::verified_unstarted(self, tx, work, task, id)
     }
 }
