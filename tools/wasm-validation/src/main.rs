@@ -8,8 +8,6 @@ mod endorsement;
 
 use std::fs::File;
 use std::io::{self, Read, Write};
-#[cfg(unix)]
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::ExitCode;
 use wasmparser::{Encoding, Parser, Payload};

@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from rust_agent_model_route import digest, publish
@@ -21,7 +22,7 @@ MODULE = bytes.fromhex(
 
 
 def input_file_scenario(program, directory):
-    """Check exact CLI outcomes with a regular module, Unix FIFO and restored module.
+    """Check exact CLI outcomes with a regular module and the Linux FIFO contract.
 
     Use an owned fixture directory and no FIFO peer. Persist the observed exit
     codes and streams in the caller's result. An unexpected outcome fails the
@@ -44,12 +45,13 @@ def input_file_scenario(program, directory):
     refused = (1, b'', b'wasm-control-refused\n')
     observe('regular', '7', passed)
     observe('business_refusal', '8', refused)
-    module.unlink()
-    os.mkfifo(module, 0o600)
-    observe('fifo_without_writer', '7', (2, b'', b'wasm-control-input-file\n'))
-    module.unlink()
-    module.write_bytes(MODULE)
-    observe('restored', '7', passed)
+    if sys.platform == 'linux':
+        module.unlink()
+        os.mkfifo(module, 0o600)
+        observe('fifo_without_writer', '7', (2, b'', b'wasm-control-input-file\n'))
+        module.unlink()
+        module.write_bytes(MODULE)
+        observe('restored', '7', passed)
     return results
 
 
