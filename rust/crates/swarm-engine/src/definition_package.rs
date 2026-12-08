@@ -1,6 +1,13 @@
 //! Signed definition package v1: one validated mission plan carried from a
 //! definition Root to an execution Root.
 //!
+//! Hybrid signature only. Every package carries two signatures of the same
+//! bytes, Ed25519 and ML-DSA-65 (FIPS 204), and both must verify. There is no
+//! way to seal or open a package with a single algorithm: a classical-only or
+//! post-quantum-only package is refused. The `ml-dsa` implementation has not
+//! been independently audited according to its own documentation; requiring
+//! the Ed25519 signature as well is what bounds that risk today.
+//!
 //! Pure data and signature checks. A package that opens successfully proves
 //! only that these exact bytes were signed by the pinned publication key and
 //! that the envelope is one this engine understands. It carries no right: it
@@ -10,6 +17,7 @@
 //! import step, which is not implemented here.
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use ml_dsa::{KeyInit, Keypair, MlDsa65};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{error::Error, fmt};
@@ -17,6 +25,73 @@ use std::{error::Error, fmt};
 /// Only package format this engine reads or writes. A protocol constant, not
 /// an operator setting: another value refuses instead of being interpreted.
 pub const DEFINITION_PACKAGE_FORMAT: i64 = 1;
+
+/// Only signature scheme this engine reads or writes: both signatures are
+/// mandatory. A protocol constant, never an operator choice or a fallback list.
+pub const DEFINITION_PACKAGE_ALGORITHM: &str = "ed25519+ml-dsa-65";
+
+/// Byte length of an Ed25519 public key inside a hybrid publication key.
+const ED25519_PUBLIC_BYTES: usize = 32;
+
+/// Hybrid publication key pair. Holding it is what allows publishing; the
+/// engine never stores it. Both seeds are secrets and are not retained beyond
+/// the keys derived from them. `Debug` is deliberately not implemented.
+pub struct DefinitionSigningKey {
+    ed25519: SigningKey,
+    ml_dsa: ml_dsa::SigningKey<MlDsa65>,
+}
+impl DefinitionSigningKey {
+    /// Derive both key pairs deterministically from two independent 32-byte
+    /// seeds supplied by the caller. No randomness is drawn here; using the
+    /// same seed for both halves is the caller's mistake to avoid.
+    pub fn from_seeds(ed25519: &[u8; 32], ml_dsa: &[u8; 32]) -> Self {
+        Self {
+            ed25519: SigningKey::from_bytes(ed25519),
+            ml_dsa: ml_dsa::SigningKey::<MlDsa65>::from_seed(&ml_dsa::Seed::from(*ml_dsa)),
+        }
+    }
+    /// Public half, to pin in an execution Root's settings.
+    pub fn verifying_key(&self) -> DefinitionVerifyingKey {
+        DefinitionVerifyingKey {
+            ed25519: self.ed25519.verifying_key(),
+            ml_dsa: self.ml_dsa.verifying_key(),
+        }
+    }
+}
+
+/// Hybrid publication public key: the Ed25519 key followed by the ML-DSA-65
+/// key. It verifies packages and grants nothing else.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DefinitionVerifyingKey {
+    ed25519: VerifyingKey,
+    ml_dsa: ml_dsa::VerifyingKey<MlDsa65>,
+}
+impl DefinitionVerifyingKey {
+    /// Decode the exact concatenation produced by [`Self::to_bytes`]. Any
+    /// other length, an invalid or weak Ed25519 key, or an ML-DSA key of the
+    /// wrong size refuses `definition-package-key-invalid`. An Ed25519 key
+    /// alone is therefore never accepted as a publication key.
+    pub fn from_bytes(raw: &[u8]) -> Result<Self, DefinitionPackageError> {
+        let invalid = || DefinitionPackageError::refuse("definition-package-key-invalid");
+        if raw.len() <= ED25519_PUBLIC_BYTES {
+            return Err(invalid());
+        }
+        let (classical, post_quantum) = raw.split_at(ED25519_PUBLIC_BYTES);
+        let classical: [u8; ED25519_PUBLIC_BYTES] = classical.try_into().map_err(|_| invalid())?;
+        let ed25519 = VerifyingKey::from_bytes(&classical).map_err(|_| invalid())?;
+        if ed25519.is_weak() {
+            return Err(invalid());
+        }
+        let ml_dsa = ml_dsa::VerifyingKey::<MlDsa65>::new_from_slice(post_quantum).map_err(|_| invalid())?;
+        Ok(Self { ed25519, ml_dsa })
+    }
+    /// Ed25519 public key bytes followed by the encoded ML-DSA-65 public key.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = self.ed25519.to_bytes().to_vec();
+        bytes.extend_from_slice(&self.ml_dsa.encode());
+        bytes
+    }
+}
 
 /// Domain separation for the signed preimage, so a signature over a package
 /// body can never be replayed as another Swarm signed document.
@@ -73,11 +148,15 @@ pub struct DefinitionPackageBody {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Envelope {
+    /// Must equal [`DEFINITION_PACKAGE_ALGORITHM`].
+    algorithm: String,
     body: DefinitionPackageBody,
-    /// Unpadded URL-safe base64 SHA-256 of the 32-byte public key.
+    /// Unpadded URL-safe base64 SHA-256 of the hybrid public key bytes.
     key_id: String,
     /// Unpadded URL-safe base64 Ed25519 signature of the domain-separated body.
-    signature: String,
+    signature_ed25519: String,
+    /// Unpadded URL-safe base64 ML-DSA-65 signature of the same bytes.
+    signature_ml_dsa: String,
 }
 
 /// Typed refusal with a stable content-free code and the original cause when
@@ -112,8 +191,8 @@ impl Error for DefinitionPackageError {
 
 /// Identifier of a publication key: what an execution Root pins and what a
 /// package declares. A digest of public bytes, never a secret or a credential.
-pub fn definition_key_id(public_key: &[u8; 32]) -> String {
-    URL_SAFE_NO_PAD.encode(Sha256::digest(public_key))
+pub fn definition_key_id(public_key: &DefinitionVerifyingKey) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(public_key.to_bytes()))
 }
 
 /// Lowercase hex SHA-256 of plan text, identical to the engine's plan hash.
@@ -173,7 +252,10 @@ pub fn definition_body_from_preparation(
     Ok(body)
 }
 
-/// Sign `body` with the publication key and return the package bytes.
+/// Sign `body` with both halves of the publication key and return the
+/// package bytes. The ML-DSA signature is the deterministic variant with an
+/// empty context; a signing failure refuses `definition-package-signing-failed`
+/// and returns no bytes.
 ///
 /// Preconditions checked here: supported format, positive schema and revision,
 /// nonempty method, method digest, brief, plan, title and origin fields, and
@@ -183,14 +265,19 @@ pub fn definition_body_from_preparation(
 /// clock or policy and writes nothing. Errors keep their stable code.
 pub fn seal_definition_package(
     body: &DefinitionPackageBody,
-    key: &SigningKey,
+    key: &DefinitionSigningKey,
 ) -> Result<Vec<u8>, DefinitionPackageError> {
     check_body(body)?;
-    let signature = key.sign(&preimage(body)?);
+    let message = preimage(body)?;
+    let classical = key.ed25519.sign(&message);
+    let post_quantum = ml_dsa::signature::Signer::try_sign(&key.ml_dsa, &message)
+        .map_err(|_| DefinitionPackageError::refuse("definition-package-signing-failed"))?;
     let envelope = Envelope {
+        algorithm: DEFINITION_PACKAGE_ALGORITHM.into(),
         body: body.clone(),
-        key_id: definition_key_id(&key.verifying_key().to_bytes()),
-        signature: URL_SAFE_NO_PAD.encode(signature.to_bytes()),
+        key_id: definition_key_id(&key.verifying_key()),
+        signature_ed25519: URL_SAFE_NO_PAD.encode(classical.to_bytes()),
+        signature_ml_dsa: URL_SAFE_NO_PAD.encode(post_quantum.encode()),
     };
     encode(&envelope)
 }
@@ -235,13 +322,14 @@ fn check_body(body: &DefinitionPackageBody) -> Result<(), DefinitionPackageError
 /// `max_bytes` is the caller's transport bound and `engine_settings_schema`
 /// the running engine's highest settings schema; neither has a default here.
 /// Checks run in a fixed order and stop at the first failure, with no partial
-/// result: size, strict decoding, format, key pin, signature, field shape,
-/// plan digest, engine schema. Success grants nothing beyond the statement in
+/// result: size, strict decoding, algorithm, format, key pin, Ed25519
+/// signature, ML-DSA signature, field shape, digests, engine schema. Both
+/// signatures are always checked; neither one alone opens a package. Success grants nothing beyond the statement in
 /// the module documentation; the caller must still validate the plan under its
 /// own policy and refuse a replayed or withdrawn package.
 pub fn open_definition_package(
     raw: &[u8],
-    pinned_public_key: &[u8; 32],
+    pinned_public_key: &DefinitionVerifyingKey,
     engine_settings_schema: i64,
     max_bytes: usize,
 ) -> Result<DefinitionPackageBody, DefinitionPackageError> {
@@ -255,6 +343,9 @@ pub fn open_definition_package(
     if encode(&envelope)? != raw {
         return Err(DefinitionPackageError::refuse("definition-package-encoding"));
     }
+    if envelope.algorithm != DEFINITION_PACKAGE_ALGORITHM {
+        return Err(DefinitionPackageError::refuse("definition-package-algorithm-unsupported"));
+    }
     let body = envelope.body;
     if body.format_version != DEFINITION_PACKAGE_FORMAT {
         return Err(DefinitionPackageError::refuse("definition-package-format-unsupported"));
@@ -263,13 +354,13 @@ pub fn open_definition_package(
         return Err(DefinitionPackageError::refuse("definition-package-key-not-pinned"));
     }
     let invalid = || DefinitionPackageError::refuse("definition-package-signature-invalid");
-    let key = VerifyingKey::from_bytes(pinned_public_key).map_err(|_| invalid())?;
-    if key.is_weak() {
-        return Err(invalid());
-    }
-    let signature = URL_SAFE_NO_PAD.decode(&envelope.signature).map_err(|_| invalid())?;
-    let signature = Signature::from_slice(&signature).map_err(|_| invalid())?;
-    key.verify_strict(&preimage(&body)?, &signature).map_err(|_| invalid())?;
+    let message = preimage(&body)?;
+    let classical = URL_SAFE_NO_PAD.decode(&envelope.signature_ed25519).map_err(|_| invalid())?;
+    let classical = Signature::from_slice(&classical).map_err(|_| invalid())?;
+    pinned_public_key.ed25519.verify_strict(&message, &classical).map_err(|_| invalid())?;
+    let post_quantum = URL_SAFE_NO_PAD.decode(&envelope.signature_ml_dsa).map_err(|_| invalid())?;
+    let post_quantum = ml_dsa::Signature::<MlDsa65>::try_from(post_quantum.as_slice()).map_err(|_| invalid())?;
+    ml_dsa::signature::Verifier::verify(&pinned_public_key.ml_dsa, &message, &post_quantum).map_err(|_| invalid())?;
     check_body(&body)?;
     if engine_settings_schema < body.min_settings_schema {
         return Err(DefinitionPackageError::refuse("definition-package-engine-too-old"));
@@ -284,8 +375,8 @@ mod tests {
     const SCHEMA: i64 = 53;
     const MAX: usize = 1 << 20;
 
-    fn key(seed: u8) -> SigningKey {
-        SigningKey::from_bytes(&[seed; 32])
+    fn key(seed: u8) -> DefinitionSigningKey {
+        DefinitionSigningKey::from_seeds(&[seed; 32], &[seed.wrapping_add(100); 32])
     }
     fn body() -> DefinitionPackageBody {
         let plan = r#"{"version":1,"objective":"o","assumptions":[],"questions":[],"tasks":[]}"#;
@@ -308,8 +399,8 @@ mod tests {
             title: "Titre".into(),
         }
     }
-    fn open(raw: &[u8], k: &SigningKey) -> Result<DefinitionPackageBody, &'static str> {
-        open_definition_package(raw, &k.verifying_key().to_bytes(), SCHEMA, MAX).map_err(|e| e.code())
+    fn open(raw: &[u8], k: &DefinitionSigningKey) -> Result<DefinitionPackageBody, &'static str> {
+        open_definition_package(raw, &k.verifying_key(), SCHEMA, MAX).map_err(|e| e.code())
     }
     /// Rewrite one envelope through a JSON value, keeping every other byte's meaning.
     fn tamper(raw: &[u8], edit: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
@@ -323,6 +414,10 @@ mod tests {
         let k = key(7);
         let raw = seal_definition_package(&body(), &k).unwrap();
         assert_eq!(raw, seal_definition_package(&body(), &k).unwrap());
+        let envelope: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        let length = |field: &str| URL_SAFE_NO_PAD.decode(envelope[field].as_str().unwrap()).unwrap().len();
+        // Ed25519 (64 bytes) and ML-DSA-65 (3309 bytes, FIPS 204).
+        assert_eq!((length("signature_ed25519"), length("signature_ml_dsa")), (64, 3309));
         assert_eq!(open(&raw, &k).unwrap(), body());
     }
 
@@ -345,7 +440,7 @@ mod tests {
     fn declared_pinned_key_with_foreign_signature_is_invalid() {
         let pinned = key(7);
         let forged = seal_definition_package(&body(), &key(8)).unwrap();
-        let id = definition_key_id(&pinned.verifying_key().to_bytes());
+        let id = definition_key_id(&pinned.verifying_key());
         let raw = tamper(&forged, |v| v["key_id"] = id.into());
         assert_eq!(open(&raw, &pinned), Err("definition-package-signature-invalid"));
     }
@@ -373,9 +468,11 @@ mod tests {
     fn malformed_signature_text_is_invalid() {
         let k = key(7);
         let raw = seal_definition_package(&body(), &k).unwrap();
-        for bad in ["", "not base64 !", "AAAA"] {
-            let altered = tamper(&raw, |v| v["signature"] = bad.into());
-            assert_eq!(open(&altered, &k), Err("definition-package-signature-invalid"));
+        for field in ["signature_ed25519", "signature_ml_dsa"] {
+            for bad in ["", "not base64 !", "AAAA"] {
+                let altered = tamper(&raw, |v| v[field] = bad.into());
+                assert_eq!(open(&altered, &k), Err("definition-package-signature-invalid"), "{field} {bad:?}");
+            }
         }
     }
 
@@ -394,7 +491,7 @@ mod tests {
     fn engine_older_than_the_package_refuses_and_equal_or_newer_opens() {
         let k = key(7);
         let raw = seal_definition_package(&body(), &k).unwrap();
-        let pinned = k.verifying_key().to_bytes();
+        let pinned = k.verifying_key();
         let at = |schema| open_definition_package(&raw, &pinned, schema, MAX).map(|_| ()).map_err(|e| e.code());
         assert_eq!(at(SCHEMA - 1), Err("definition-package-engine-too-old"));
         assert_eq!(at(SCHEMA), Ok(()));
@@ -436,7 +533,7 @@ mod tests {
     fn oversized_input_refuses_before_decoding() {
         let k = key(7);
         let raw = seal_definition_package(&body(), &k).unwrap();
-        let pinned = k.verifying_key().to_bytes();
+        let pinned = k.verifying_key();
         let got = open_definition_package(&raw, &pinned, SCHEMA, raw.len() - 1).unwrap_err();
         assert_eq!(got.code(), "definition-package-size");
         assert!(open_definition_package(&raw, &pinned, SCHEMA, raw.len()).is_ok());
@@ -450,13 +547,17 @@ mod tests {
         let unknown = tamper(&raw, |v| v["extra"] = 1.into());
         let nested = tamper(&raw, |v| v["body"]["extra"] = 1.into());
         let missing = tamper(&raw, |v| { v.as_object_mut().unwrap().remove("key_id"); });
-        let duplicate = text.replacen("{\"body\":", "{\"key_id\":\"x\",\"body\":", 1).into_bytes();
+        // A package without one of the two signatures is not a package.
+        let classical_only = tamper(&raw, |v| { v.as_object_mut().unwrap().remove("signature_ml_dsa"); });
+        let post_quantum_only = tamper(&raw, |v| { v.as_object_mut().unwrap().remove("signature_ed25519"); });
+        let duplicate = text.replacen("{\"algorithm\":", "{\"key_id\":\"x\",\"algorithm\":", 1).into_bytes();
+        assert_ne!(duplicate, raw, "the duplicate fixture must differ from the witness");
         let trailing = format!("{text} x").into_bytes();
-        for bad in [unknown, nested, missing, duplicate, trailing, b"".to_vec(), b"[]".to_vec()] {
-            let e = open_definition_package(&bad, &k.verifying_key().to_bytes(), SCHEMA, MAX).unwrap_err();
+        for bad in [unknown, nested, missing, classical_only, post_quantum_only, duplicate, trailing, b"".to_vec(), b"[]".to_vec()] {
+            let e = open_definition_package(&bad, &k.verifying_key(), SCHEMA, MAX).unwrap_err();
             assert_eq!(e.code(), "definition-package-encoding");
         }
-        let e = open_definition_package(b"{", &k.verifying_key().to_bytes(), SCHEMA, MAX).unwrap_err();
+        let e = open_definition_package(b"{", &k.verifying_key(), SCHEMA, MAX).unwrap_err();
         assert!(e.source().is_some(), "decoder cause must be retained");
     }
 
@@ -469,7 +570,7 @@ mod tests {
         // Same value, other bytes: leading space, pretty form, positional array.
         let spaced = format!(" {text}").into_bytes();
         let pretty = serde_json::to_vec_pretty(&v).unwrap();
-        let array = serde_json::to_vec(&serde_json::json!([v["body"], v["key_id"], v["signature"]])).unwrap();
+        let array = serde_json::to_vec(&serde_json::json!([v["algorithm"], v["body"], v["key_id"], v["signature_ed25519"], v["signature_ml_dsa"]])).unwrap();
         for other in [spaced, pretty, array] {
             assert_ne!(other, raw);
             assert_eq!(open(&other, &k), Err("definition-package-encoding"));
@@ -477,8 +578,57 @@ mod tests {
     }
 
     #[test]
+    fn each_signature_alone_is_insufficient() {
+        // Same body, two publishers sharing exactly one half of their key.
+        let pinned = DefinitionSigningKey::from_seeds(&[7; 32], &[107; 32]);
+        let same_classical = DefinitionSigningKey::from_seeds(&[7; 32], &[108; 32]);
+        let same_post_quantum = DefinitionSigningKey::from_seeds(&[8; 32], &[107; 32]);
+        let good = seal_definition_package(&body(), &pinned).unwrap();
+        assert_eq!(open(&good, &pinned).unwrap(), body());
+        let id = definition_key_id(&pinned.verifying_key());
+        for forger in [same_classical, same_post_quantum] {
+            let forged = seal_definition_package(&body(), &forger).unwrap();
+            // One of its two signatures verifies under the pinned key.
+            let raw = tamper(&forged, |v| v["key_id"] = id.clone().into());
+            assert_eq!(open(&raw, &pinned), Err("definition-package-signature-invalid"));
+        }
+        // Swapping in a valid signature from another package fails as well.
+        let mut other = body();
+        other.title = "Autre".into();
+        let other = seal_definition_package(&other, &pinned).unwrap();
+        let other: serde_json::Value = serde_json::from_slice(&other).unwrap();
+        for field in ["signature_ed25519", "signature_ml_dsa"] {
+            let raw = tamper(&good, |v| v[field] = other[field].clone());
+            assert_eq!(open(&raw, &pinned), Err("definition-package-signature-invalid"), "{field}");
+        }
+    }
+
+    #[test]
+    fn no_other_algorithm_label_is_read() {
+        let k = key(7);
+        let raw = seal_definition_package(&body(), &k).unwrap();
+        for label in ["ed25519", "ml-dsa-65", "ml-dsa-65+ed25519", "rsa", ""] {
+            let altered = tamper(&raw, |v| v["algorithm"] = label.into());
+            assert_eq!(open(&altered, &k), Err("definition-package-algorithm-unsupported"), "{label:?}");
+        }
+    }
+
+    #[test]
+    fn publication_key_bytes_round_trip_and_a_classical_key_alone_is_refused() {
+        let public = key(7).verifying_key();
+        let bytes = public.to_bytes();
+        // Ed25519 (32 bytes) followed by ML-DSA-65 (1952 bytes, FIPS 204).
+        assert_eq!(bytes.len(), 32 + 1952);
+        assert_eq!(DefinitionVerifyingKey::from_bytes(&bytes).unwrap(), public);
+        let weak = [vec![0u8; 32], bytes[32..].to_vec()].concat();
+        for bad in [&bytes[..32], &bytes[..bytes.len() - 1], &[bytes.as_slice(), &[0]].concat()[..], &bytes[32..], &weak[..], &[][..]] {
+            assert_eq!(DefinitionVerifyingKey::from_bytes(bad).unwrap_err().code(), "definition-package-key-invalid");
+        }
+    }
+
+    #[test]
     fn error_text_is_only_the_stable_code() {
-        let e = open_definition_package(b"{", &[0; 32], SCHEMA, MAX).unwrap_err();
+        let e = open_definition_package(b"{", &key(7).verifying_key(), SCHEMA, MAX).unwrap_err();
         assert_eq!(e.to_string(), e.code());
     }
 }

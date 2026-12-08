@@ -12,10 +12,13 @@ shipped in `swarm-engine` (`definition_package.rs`).
 refusals; building the body from a preparation whose plan is ready; import
 into another Root.
 the Admin setting for the pinned public key and the import that reads it.
-**Not shipped:** private key custody, hybrid post-quantum signature (decided,
-see below), CLI command, HTTP routes, upload screen, refusal of a withdrawn
+**Not shipped:** private key custody, CLI command, HTTP routes, upload screen, refusal of a withdrawn
 package, automatic conversion and release. No
 public journey calls these functions yet: they are usable from Rust code only.
+
+**Hybrid signature is mandatory.** Every package carries two signatures of the
+same bytes, Ed25519 and ML-DSA-65 (FIPS 204), and both must verify. There is no
+way to seal or open a package with a single algorithm.
 
 A package that opens successfully establishes only that these exact bytes were
 signed by the pinned publication key and that this engine understands the
@@ -57,8 +60,10 @@ flowchart LR
 | `body.plan` | Exact validated plan text, never normalized |
 | `body.plan_sha256` | Hex SHA-256 of the plan; same digest as recorded at conversion and checked at release |
 | `body.title` | Preparation title |
-| `key_id` | SHA-256 of the public key, unpadded URL-safe base64 |
-| `signature` | Ed25519 signature of the body, prefixed by a domain separator |
+| `algorithm` | `ed25519+ml-dsa-65`; any other value refuses |
+| `key_id` | SHA-256 of the hybrid public key, unpadded URL-safe base64 |
+| `signature_ed25519` | Ed25519 signature (64 bytes) of the body prefixed by a domain separator |
+| `signature_ml_dsa` | ML-DSA-65 signature (3309 bytes) of the same bytes, deterministic variant, empty context |
 
 The exchange form is compact JSON with sorted keys. Any other representation
 of the same values refuses.
@@ -70,10 +75,11 @@ In this order, stopping at the first failure with no partial result:
 | Check | Refusal code |
 | --- | --- |
 | Size above the caller-supplied bound | `definition-package-size` |
-| Invalid JSON, unknown, duplicate or missing field, trailing content, non-canonical form | `definition-package-encoding` |
+| Invalid JSON, unknown, duplicate or missing field (including an absent signature), trailing content, non-canonical form | `definition-package-encoding` |
+| Algorithm other than `ed25519+ml-dsa-65` | `definition-package-algorithm-unsupported` |
 | Format other than 1 | `definition-package-format-unsupported` |
 | Declared key differs from the pinned key | `definition-package-key-not-pinned` |
-| Missing, malformed or wrong signature; weak key | `definition-package-signature-invalid` |
+| Either signature malformed or wrong | `definition-package-signature-invalid` |
 | Empty field, non-positive revision or schema | `definition-package-field-invalid` |
 | Digest differs from the plan or the brief | `definition-package-plan-hash-mismatch` |
 | Engine schema below the package minimum | `definition-package-engine-too-old` |
@@ -122,7 +128,9 @@ remain the existing explicit commands.
 ## Key pinned in settings
 
 The `definition_publication_public_key` setting (settings schema 54) names the
-only Ed25519 key whose packages this Root accepts. It is saved through the
+only hybrid public key whose packages this Root accepts: the 32-byte Ed25519
+key followed by the 1952-byte ML-DSA-65 key, in unpadded base64url. An Ed25519
+key alone is refused. It is saved through the
 settings journal and appears in Admin through the catalogue. Its installation
 value is empty: no key is pinned and every import is refused.
 
@@ -133,17 +141,25 @@ the package is decoded. Invalid saved value:
 key argument. Removing the key refuses every package again, including those
 already imported.
 
-A pinned key grants no right: without the matching private key no package can
-be signed.
+A pinned key grants no right: without both matching private keys no package
+can be signed.
 
-## Hybrid post-quantum signature: decided, not implemented
+## Hybrid post-quantum signature
 
-Decision of 8 December 2026: the package will carry two signatures of the same
-content, Ed25519 and ML-DSA (FIPS 204), both required at opening. The current
-code signs and verifies with Ed25519 only. The library choice, key and
-signature sizes and the shape of the Admin setting are not settled. Format 1
-is not published yet and will change to carry the algorithm and both
-signatures.
+Decision of 8 December 2026: Swarm does not sign its packages with a classical
+algorithm alone. The publication key (`DefinitionSigningKey`) is a hybrid pair
+derived from two independent 32-byte seeds; its public half
+(`DefinitionVerifyingKey`) is 1984 bytes.
+
+The ML-DSA half uses the RustCrypto `ml-dsa` 0.1.2 library, in pure Rust. **Its
+documentation states that it has never been independently audited.** Requiring
+the Ed25519 signature at the same time bounds that risk: a defect in the
+post-quantum library alone does not allow forging a package. Conversely, a
+break of Ed25519 alone does not either.
+
+Limits: this hybrid rule covers definition packages only. The engine's other
+signatures (authority assertions, enrollment journal, public trust evidence)
+and TLS connections still use classical algorithms at this date.
 
 ## Compatibility with engine evolution
 
@@ -154,7 +170,7 @@ execution before definition.
 ## Limits
 
 Private key custody is not implemented: the caller of the signing function
-supplies the key. Nothing refuses a package withdrawn after publication. The
+supplies both seeds. Nothing refuses a package withdrawn after publication. The
 declared origin is not verified beyond the signature. Tests use two fixture
 Roots on one host; nothing was tried across two machines, under load, or with
 classified documents.

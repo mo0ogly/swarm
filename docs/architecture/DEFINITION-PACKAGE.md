@@ -12,11 +12,14 @@ de signature livré dans `swarm-engine` (`definition_package.rs`).
 ses refus ; la construction du corps depuis une préparation dont le plan est
 prêt ; l'import dans un autre Root.
 le réglage Admin de la clé publique épinglée et l'import qui le lit.
-**Non livré :** garde de la clé privée, signature hybride post-quantique
-(décidée, voir plus bas), commande CLI, routes HTTP, écran de dépôt, refus
+**Non livré :** garde de la clé privée, commande CLI, routes HTTP, écran de dépôt, refus
 d'un paquet retiré, conversion et libération automatiques.
 Aucun parcours public n'appelle encore ces fonctions : elles ne sont
 utilisables que depuis du code Rust.
+
+**Signature hybride obligatoire.** Tout paquet porte deux signatures des mêmes
+octets, Ed25519 et ML-DSA-65 (FIPS 204), et les deux doivent être valides. Il
+n'existe aucun moyen de signer ou d'ouvrir un paquet avec un seul algorithme.
 
 Un paquet ouvert avec succès établit seulement que ces octets exacts ont été
 signés par la clé de publication épinglée et que l'enveloppe est comprise par
@@ -59,8 +62,10 @@ flowchart LR
 | `body.plan` | Texte exact du plan validé, jamais normalisé |
 | `body.plan_sha256` | SHA-256 hexadécimal du plan ; même empreinte que celle enregistrée à la conversion et vérifiée à la libération |
 | `body.title` | Titre de la préparation |
-| `key_id` | SHA-256 de la clé publique, base64 URL sans remplissage |
-| `signature` | Signature Ed25519 du corps, précédé d'un séparateur de domaine |
+| `algorithm` | `ed25519+ml-dsa-65` ; toute autre valeur refuse |
+| `key_id` | SHA-256 de la clé publique hybride, base64 URL sans remplissage |
+| `signature_ed25519` | Signature Ed25519 (64 octets) du corps précédé d'un séparateur de domaine |
+| `signature_ml_dsa` | Signature ML-DSA-65 (3309 octets) des mêmes octets, variante déterministe, contexte vide |
 
 La forme d'échange est l'encodage JSON compact à clés triées. Toute autre
 représentation des mêmes valeurs est refusée.
@@ -72,10 +77,11 @@ Dans cet ordre, avec arrêt au premier échec et sans résultat partiel :
 | Contrôle | Code de refus |
 | --- | --- |
 | Taille au-delà de la borne fournie par l'appelant | `definition-package-size` |
-| JSON invalide, champ inconnu, doublon, manquant, contenu en trop, forme non canonique | `definition-package-encoding` |
+| JSON invalide, champ inconnu, doublon, manquant (dont une signature absente), contenu en trop, forme non canonique | `definition-package-encoding` |
+| Algorithme autre que `ed25519+ml-dsa-65` | `definition-package-algorithm-unsupported` |
 | Format différent de 1 | `definition-package-format-unsupported` |
 | Clé déclarée différente de la clé épinglée | `definition-package-key-not-pinned` |
-| Signature absente, mal formée ou fausse ; clé faible | `definition-package-signature-invalid` |
+| L'une des deux signatures mal formée ou fausse | `definition-package-signature-invalid` |
 | Champ vide, révision ou schéma non positif | `definition-package-field-invalid` |
 | Empreinte différente du plan ou du brief | `definition-package-plan-hash-mismatch` |
 | Schéma du moteur inférieur au minimum du paquet | `definition-package-engine-too-old` |
@@ -126,7 +132,9 @@ conversion et la libération restent les commandes explicites existantes.
 
 Le réglage `definition_publication_public_key` (schéma de réglages 54, libellé
 « Déploiement — clé publique de publication des définitions ») nomme la seule
-clé Ed25519 dont ce Root accepte les paquets. Il s'enregistre par le journal des
+clé publique hybride dont ce Root accepte les paquets : la clé Ed25519 de
+32 octets suivie de la clé ML-DSA-65 de 1952 octets, en base64url sans
+remplissage. Une clé Ed25519 seule est refusée. Il s'enregistre par le journal des
 réglages et apparaît dans l'Admin par le catalogue. Sa valeur d'installation est
 vide : aucune clé n'est épinglée et tout import est refusé.
 
@@ -137,17 +145,26 @@ décodage du paquet. Valeur enregistrée invalide :
 clé en argument. Retirer la clé refuse à nouveau tous les paquets, y compris
 ceux déjà importés.
 
-Une clé épinglée ne donne aucun droit : sans la clé privée correspondante aucun
-paquet ne peut être signé.
+Une clé épinglée ne donne aucun droit : sans les deux clés privées
+correspondantes aucun paquet ne peut être signé.
 
-## Signature hybride post-quantique : décidée, non réalisée
+## Signature hybride post-quantique
 
-Décision du 8 décembre 2026 : le paquet portera deux signatures du même
-contenu, Ed25519 et ML-DSA (FIPS 204), toutes deux exigées à l'ouverture. Le
-code actuel ne signe et ne vérifie qu'en Ed25519. Le choix de bibliothèque, les
-tailles de clé et de signature et la forme du réglage Admin ne sont pas
-arrêtés. Le format 1 n'étant pas publié, il changera pour porter l'algorithme
-et les deux signatures.
+Décision du 8 décembre 2026 : Swarm ne signe pas ses paquets avec un algorithme
+classique seul. La clé de publication (`DefinitionSigningKey`) est une paire
+hybride dérivée de deux graines de 32 octets indépendantes ; sa partie publique
+(`DefinitionVerifyingKey`) fait 1984 octets.
+
+La partie ML-DSA utilise la bibliothèque `ml-dsa` 0.1.2 du projet RustCrypto,
+en Rust pur. **Sa documentation indique qu'elle n'a jamais été auditée de façon
+indépendante.** L'exigence simultanée de la signature Ed25519 borne ce risque :
+un défaut de la bibliothèque post-quantique seule ne permet pas de forger un
+paquet. Inversement, une rupture d'Ed25519 seule ne le permet pas non plus.
+
+Limites : cette règle hybride ne couvre que les paquets de définition. Les
+autres signatures du moteur (assertions de l'autorité, journal d'enrôlement,
+preuves publiques de confiance) et les connexions TLS restent sur des
+algorithmes classiques à cette date.
 
 ## Compatibilité avec l'évolution du moteur
 
@@ -157,8 +174,8 @@ mettre à jour l'exécution avant la définition.
 
 ## Limites
 
-La garde de la clé privée n'est pas réalisée : l'appelant de la signature
-fournit la clé. Rien ne refuse un paquet retiré après
+La garde des clés privées n'est pas réalisée : l'appelant de la signature
+fournit les deux graines. Rien ne refuse un paquet retiré après
 publication. L'origine déclarée n'est pas vérifiée au-delà de la signature.
 Les essais portent sur deux Roots de fixture d'un même poste ; aucun essai sur
 deux machines, sous charge, ou avec des documents classifiés.

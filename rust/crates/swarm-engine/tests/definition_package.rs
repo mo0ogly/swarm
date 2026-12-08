@@ -1,16 +1,16 @@
 //! Signed definition package between two owned fixture Roots: publish from a
 //! validated preparation in one, import into the other. No mission, provider,
 //! live datastore or real publication key is involved.
-use ed25519_dalek::SigningKey;
 use swarm_engine::{
     definition_body_from_preparation, engine_settings_schema_max, seal_definition_package,
-    DefinitionPackageBody, Preparation, RootStore, SystemEnvironment,
+    DefinitionPackageBody, DefinitionSigningKey, DefinitionVerifyingKey, Preparation, RootStore,
+    SystemEnvironment,
 };
 
 const MAX: usize = 1 << 20;
 
-fn key(seed: u8) -> SigningKey {
-    SigningKey::from_bytes(&[seed; 32])
+fn key(seed: u8) -> DefinitionSigningKey {
+    DefinitionSigningKey::from_seeds(&[seed; 32], &[seed.wrapping_add(100); 32])
 }
 fn command(root: &RootStore, value: serde_json::Value) -> Preparation {
     root.preparation_command(&serde_json::to_vec(&value).unwrap(), &mut SystemEnvironment, None).unwrap().value
@@ -41,7 +41,7 @@ fn package_published_from_one_root_imports_as_a_ready_plan_in_another() {
     let source = ready(&definition);
     assert!(source.plan_ready);
     let publisher = key(7);
-    let pinned = publisher.verifying_key().to_bytes();
+    let pinned = publisher.verifying_key();
     let raw = seal_definition_package(&body(&source), &publisher).unwrap();
     let definition_rows = (count(&definition_path, "preparation_documents"), count(&definition_path, "preparation_commands"));
 
@@ -87,14 +87,14 @@ fn refused_packages_leave_the_execution_root_empty() {
     let execution = RootStore::initialize(&execution_path, &mut SystemEnvironment).unwrap();
     let source = ready(&definition);
     let publisher = key(7);
-    let pinned = publisher.verifying_key().to_bytes();
+    let pinned = publisher.verifying_key();
     let good = seal_definition_package(&body(&source), &publisher).unwrap();
-    let import = |raw: &[u8], key: &[u8; 32], max: usize| {
+    let import = |raw: &[u8], key: &DefinitionVerifyingKey, max: usize| {
         execution.import_definition_package(raw, key, max, &mut SystemEnvironment, None).map(|p| p.id).map_err(|e| (e.code(), e.step()))
     };
 
     // Each defect is derived from the valid package above.
-    assert_eq!(import(&good, &key(8).verifying_key().to_bytes(), MAX), Err(("definition-package-key-not-pinned", None)));
+    assert_eq!(import(&good, &key(8).verifying_key(), MAX), Err(("definition-package-key-not-pinned", None)));
     assert_eq!(import(&good, &pinned, good.len() - 1), Err(("definition-package-size", None)));
     let mut altered: serde_json::Value = serde_json::from_slice(&good).unwrap();
     altered["body"]["title"] = "Autre".into();
@@ -134,7 +134,7 @@ fn a_plan_this_root_refuses_stops_at_validation_and_grants_nothing() {
     invalid.plan_sha256 = swarm_engine::definition_plan_sha256(&invalid.plan);
     let publisher = key(7);
     let raw = seal_definition_package(&invalid, &publisher).unwrap();
-    let error = execution.import_definition_package(&raw, &publisher.verifying_key().to_bytes(), MAX, &mut SystemEnvironment, None).unwrap_err();
+    let error = execution.import_definition_package(&raw, &publisher.verifying_key(), MAX, &mut SystemEnvironment, None).unwrap_err();
     assert_eq!(error.step(), Some("validate-plan"));
     assert_eq!(error.code(), "preparation-invalid-plan");
     let listed = execution.preparation_list(None).unwrap().value.preparations;

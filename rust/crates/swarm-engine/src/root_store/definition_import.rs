@@ -110,7 +110,7 @@ impl RootStore {
     pub fn import_definition_package<W: WorkEnvironment>(
         &self,
         raw: &[u8],
-        pinned_public_key: &[u8; 32],
+        pinned_public_key: &crate::DefinitionVerifyingKey,
         max_bytes: usize,
         environment: &mut W,
         reader_token: Option<&str>,

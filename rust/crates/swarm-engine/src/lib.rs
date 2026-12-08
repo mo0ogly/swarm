@@ -810,7 +810,7 @@ pub use root_store::MissionReportRelayOutcome;
 /// Signed definition package v1 (definition Root to execution Root); data and
 /// signature checks only, never adoption, conversion or release.
 mod definition_package;
-pub use definition_package::{definition_body_from_preparation, definition_key_id, definition_plan_sha256, open_definition_package, seal_definition_package, DefinitionOrigin, DefinitionPackageBody, DefinitionPackageError, DEFINITION_PACKAGE_FORMAT};
+pub use definition_package::{definition_body_from_preparation, definition_key_id, definition_plan_sha256, open_definition_package, seal_definition_package, DefinitionOrigin, DefinitionPackageBody, DefinitionPackageError, DefinitionSigningKey, DefinitionVerifyingKey, DEFINITION_PACKAGE_ALGORITHM, DEFINITION_PACKAGE_FORMAT};
 pub use engine_settings::engine_settings_schema_max;
 pub use root_store::DefinitionImportError;
 mod preparation_models;

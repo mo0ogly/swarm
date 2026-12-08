@@ -97,7 +97,7 @@
   "settings-web-policy-not-configured":"Adoptez explicitement les paramètres HTTP avant de démarrer ce serveur.",
   "settings-p01-output-incomplete":"Renseignez les trois réglages P01 ensemble ou laissez-les tous non configurés.",
   "settings-p01-output-window-required":"Saisissez une durée de fenêtre P01 strictement positive.",
-  "settings-definition-publication-key-invalid":"Saisissez une clé publique Ed25519 valide en base64url sans remplissage (32 octets), ou laissez le champ vide pour n’épingler aucune clé.",
+  "settings-definition-publication-key-invalid":"Saisissez une clé publique hybride complète en base64url sans remplissage (Ed25519 puis ML-DSA-65, 1984 octets), ou laissez le champ vide pour n’épingler aucune clé.",
   "settings-web-policy-incomplete":"Complétez le groupe de paramètres HTTP ; aucune valeur manquante n’est remplacée automatiquement.",
   "settings-web-requires-model-routing-policy":"Adoptez aussi les politiques précédentes avant le groupe HTTP.",
   "settings-web-address-invalid":"Saisissez une adresse locale valide : 127.0.0.1:PORT ou [::1]:PORT.",

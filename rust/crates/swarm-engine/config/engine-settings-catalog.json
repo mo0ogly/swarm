@@ -1512,7 +1512,7 @@
    "label": "Déploiement — clé publique de publication des définitions",
    "unit": "text",
    "nullable": false,
-   "help": "Clé publique Ed25519 (base64url, 32 octets) dont ce Root accepte les paquets de définition signés. Vide : aucune clé épinglée, tout import est refusé. Elle ne donne aucun droit : sans la clé privée correspondante aucun paquet ne peut être signé, et un paquet importé reste un plan prêt, ni converti ni libéré.",
+   "help": "Clé publique hybride (base64url sans remplissage) dont ce Root accepte les paquets de définition signés : clé Ed25519 de 32 octets suivie de la clé ML-DSA-65 de 1952 octets. Une clé Ed25519 seule est refusée. Vide : aucune clé épinglée, tout import est refusé. Elle ne donne aucun droit : sans les deux clés privées correspondantes aucun paquet ne peut être signé, et un paquet importé reste un plan prêt, ni converti ni libéré.",
    "introduced_schema_version": 54
   }
  ]
