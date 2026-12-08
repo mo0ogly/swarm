@@ -1,0 +1,24 @@
+{
+  "showcase": ["swarm-injection-indirecte", "swarm-bell-lapadula", "swarm-niveau-1"],
+  "themes": [
+    {
+      "id": "maturite",
+      "label": {"fr": "Maturité, niveau par niveau", "en": "Maturity, level by level"},
+      "slugs": ["swarm-niveau-2", "swarm-niveau-3", "swarm-niveau-4", "swarm-niveau-5", "swarm-maturite-gouvernance", "swarm-alignement-verifiable"]
+    },
+    {
+      "id": "autorite",
+      "label": {"fr": "Autorité, flux et intégrité", "en": "Authority, flows and integrity"},
+      "slugs": ["swarm-biba", "swarm-autorite-action", "swarm-delegation-assurance", "swarm-identite-memoire", "swarm-garde-fous", "swarm-erreurs-llm"]
+    },
+    {
+      "id": "moteur",
+      "label": {"fr": "Moteur et architecture", "en": "Engine and architecture"},
+      "slugs": ["swarm-moteur-deterministe", "swarm-processus-critiques", "swarm-armature", "swarm-architecte-processus", "swarm-gouvernance-echelle", "swarm-observabilite-souveraine"]
+    }
+  ],
+  "labels": {
+    "fr": {"latest": "Nouveau", "others": "Dans les autres secteurs", "badgePass": "✓ tests : verts", "badgeFail": "✕ fuite : ouverte"},
+    "en": {"latest": "New", "others": "Other sectors", "badgePass": "✓ tests: green", "badgeFail": "✕ leak: open"}
+  }
+}
