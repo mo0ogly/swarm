@@ -319,6 +319,7 @@ fin logique complète ou sans texte, arrivé à une frontière d’événement,
 remonte `api-sse-incomplete`. Les deux refus écartent la réponse partielle.
 Quand la CLI rend une erreur API typée sur stderr en mode texte, elle ajoute son code technique au message traduit. Le corps reçu et la cause brute restent privés. Le diagnostic JSON et l’erreur enregistrée du tour de préparation gardent leur format.
 La sonde manuelle de connexion utilise un parcours HTTP JSON distinct.
+Voir [quel parcours fournisseur choisir](PROVIDER-PATHS.md).
 Les erreurs de fournisseur et les attentes suivent les
 [politiques sauvegardées](NATIVE-PROVIDER-POLICIES.md) et le
 [contrat d’attente](NATIVE-PROVIDER-WAIT.md).
