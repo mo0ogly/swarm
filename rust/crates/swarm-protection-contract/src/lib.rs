@@ -1,4 +1,5 @@
-//! PAEA v1 data contracts for fictitious settlement and fixture Git promotion.
+//! PAEA v1 data contracts for fictitious settlement, fixture Git promotion and
+//! offline local file replacement terms.
 //!
 //! This crate performs pure structural checks and canonicalization. It authenticates
 //! no caller, admits no mandate, consults no policy, reads no clock, contacts no

@@ -445,3 +445,73 @@ fn paea_stale_head_refuses_and_current_head_recovers() {
     app.close().unwrap();
     f.close();
 }
+
+/// Authenticate a file-service fixture grant. Adjacent actions never reach the
+/// handler, and the original permission remains usable after those refusals.
+#[test]
+fn file_replacement_grant_binds_exact_service_operation_root_and_terms() {
+    let root = "ab".repeat(32);
+    let digest = "cd".repeat(32);
+    let request = PRequest::new(
+        &root,
+        Service::LocalFileReplacement,
+        POperation::Commit,
+        &digest,
+    )
+    .unwrap();
+    assert_eq!(
+        request.permission().resource,
+        format!("paea-action-v1/{root}/file.replace/commit/{digest}")
+    );
+    let parent = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let fixture = Fixture::build_for_trust_in(
+        request.permission(),
+        swarm_identity_contract::Scope {
+            work_id: "work".into(),
+            plan_version: 3,
+            plan_digest: "de".repeat(32),
+        },
+        2,
+        parent.path(),
+    );
+    let (app, head) = authenticated_startup::open(
+        &Context::new(),
+        fixture.path.to_str().unwrap(),
+        &fixture.pin,
+    )
+    .unwrap();
+    let exact = || {
+        let used = app.with_paea_action(
+            &ExecuteContext::new(), &head, b"STARTUP_FIXTURE_PASSWORD", &request,
+            |held| {
+                assert_eq!(held.request().service(), Service::LocalFileReplacement);
+                assert_eq!(held.request().action_digest(), digest);
+                assert_eq!(held.authority_head(), &head);
+                Ok::<_, ()>(())
+            },
+        ).unwrap();
+        assert!(used.authority.is_ok());
+        assert_eq!(used.action, Some(Ok(())));
+    };
+    exact();
+    let other_root = "ef".repeat(32);
+    let other_digest = "01".repeat(32);
+    for (r, service, op, d) in [
+        (&other_root, Service::LocalFileReplacement, POperation::Commit, &digest),
+        (&root, Service::LocalFileReplacement, POperation::Commit, &other_digest),
+        (&root, Service::LocalFileReplacement, POperation::Reconcile, &digest),
+        (&root, Service::GitPromotion, POperation::Commit, &digest),
+        (&root, Service::FictitiousPayment, POperation::Commit, &digest),
+    ] {
+        let neighbor = PRequest::new(r, service, op, d).unwrap();
+        let used = app.with_paea_action(
+            &ExecuteContext::new(), &head, b"STARTUP_FIXTURE_PASSWORD", &neighbor,
+            |_| -> Result<(), ()> { panic!("nonmatching file permission reached handler") },
+        ).unwrap();
+        assert!(matches!(used.authority, Err(control::Error::Permission)));
+        assert!(used.action.is_none());
+    }
+    exact();
+    app.close().unwrap();
+    fixture.close();
+}

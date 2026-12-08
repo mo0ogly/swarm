@@ -3,10 +3,8 @@
 //! and the exact identity-kernel requests (memory.read / memory.summarize /
 //! memory.transmit) this reconstruction pipeline would need. Construction
 //! performs no SQL, no identity evaluation, no reservation, no commitment and
-//! no transmission; the digest binds requests, never rights. Go parity: no
-//! public path consumes the binding yet — `evaluateMemorySummaryUsage`
-//! (`memory_usage_decision.go`) stays unported pending the identity kernel,
-//! and an isolated preparation remains the only supported use.
+//! no transmission; the digest binds requests, never rights. The pure Rust
+//! evaluator rebuilds this binding before deriving requests for both actors.
 use crate::AgentLaunchError as LaunchError;
 use crate::Launch;
 use crate::agent_launch_preflight;
@@ -14,6 +12,8 @@ use crate::memory_summary_selection::{memory_summary_attachment, summary_sources
 use crate::models::MemorySummaryReceipt;
 use serde::Serialize;
 use swarm_identity_contract::{self as identity, Principal, Scope};
+
+const CURRENT_TASK_SNAPSHOT_ID: &str = "current-task-snapshot";
 
 /// Go `agentIdentityActor` (engine-private kernel type, not identitycontract):
 /// an unauthenticated actor reference. `valid` is structural validation only.
@@ -219,7 +219,7 @@ pub fn memory_summary_usage_binding(
     let received_list = received_message_ids.as_deref().unwrap_or_default();
     let mut received = std::collections::HashSet::new();
     for id in received_list {
-        if received.contains(id) || id == "current-task-snapshot" {
+        if received.contains(id) || id == CURRENT_TASK_SNAPSHOT_ID {
             return Err(LaunchError::Refused("memory-usage-sources-invalid"));
         }
         received.insert(id.clone());
@@ -318,7 +318,10 @@ impl MemoryUsageBinding {
     ///
     /// `LaunchError::Refused("memory-usage-binding-invalid")` when the caller
     /// IDs are unsafe, the stored digest no longer matches the projection,
-    /// the protocol/scope changed or the source list is empty.
+    /// the protocol/scope is invalid, the source list is empty, a source ID
+    /// or resource occurs more than once, the current-task snapshot is marked
+    /// for transmission, or a generated request is invalid.
+    /// On error no request list is returned and the binding is left intact.
     pub fn requests(
         &self,
         event_id: &str,
@@ -340,8 +343,16 @@ impl MemoryUsageBinding {
         {
             return Err(LaunchError::Refused("memory-usage-binding-invalid"));
         }
+        let mut source_ids = std::collections::HashSet::new();
+        let mut resources = std::collections::HashSet::new();
         let mut requests = Vec::new();
         for source in &projection.sources {
+            if !source_ids.insert(source.id.as_str()) || !resources.insert(source.resource.as_str()) {
+                return Err(LaunchError::Refused("memory-usage-binding-invalid"));
+            }
+            if source.transmit && source.id == CURRENT_TASK_SNAPSHOT_ID {
+                return Err(LaunchError::Refused("memory-usage-binding-invalid"));
+            }
             let mut operations = vec!["memory.read", "memory.summarize"];
             if source.transmit {
                 operations.push("memory.transmit");
@@ -673,7 +684,9 @@ mod tests {
         assert_ne!(got.digest, old.digest, "project-root: changed contract retained old binding");
     }
 
-    /// Go `TestMemoryUsageBindingRejectsInvalidWithoutPartialResult`.
+    /// Go `TestMemoryUsageBindingRejectsInvalidWithoutPartialResult`, extended
+    /// to cover duplicate identities, duplicate resources and transmission of
+    /// the reserved snapshot, each with a matching digest.
     #[test]
     fn rejects_invalid_without_partial_result() {
         let f = fixture();
@@ -784,6 +797,64 @@ mod tests {
         }
         let empty = MemoryUsageBinding::default();
         assert!(empty.requests("event", "grant").is_err(), "zero binding became success");
+
+        let source = &b.projection.as_ref().unwrap().sources[0];
+        let mut repeated_id = source.clone();
+        repeated_id.resource = format!("memory:v2:{}", digest(b"additional-source"));
+        let mut repeated_resource = source.clone();
+        repeated_resource.id = "additional-source".into();
+        for (case, added) in [
+            ("same source", source.clone()),
+            ("same id", repeated_id),
+            ("same resource", repeated_resource),
+        ] {
+            let before = b.requests("event", "grant").expect("original proposal succeeds");
+            let mut edited = b.clone();
+            let projection = edited.projection.as_mut().unwrap();
+            projection.sources.push(added);
+            edited.digest = identity_digest(projection).unwrap();
+            assert_ne!(edited.digest, b.digest, "{case}: projection digest did not change");
+            assert!(
+                matches!(
+                    edited.requests("event", "grant"),
+                    Err(LaunchError::Refused("memory-usage-binding-invalid"))
+                ),
+                "{case}: expected a complete refusal"
+            );
+
+            let projection = edited.projection.as_mut().unwrap();
+            projection.sources.pop().unwrap();
+            edited.digest = identity_digest(projection).unwrap();
+            assert_eq!(edited, b, "{case}: original proposal was not restored");
+            assert_eq!(
+                edited.requests("event", "grant").unwrap(),
+                before,
+                "{case}: restored proposal produced different requests"
+            );
+        }
+
+        let before = b.requests("event", "grant").expect("original proposal succeeds");
+        let mut edited = b.clone();
+        let projection = edited.projection.as_mut().unwrap();
+        let snapshot = projection
+            .sources
+            .iter()
+            .position(|source| source.id == CURRENT_TASK_SNAPSHOT_ID)
+            .expect("producer includes the current-task snapshot");
+        assert!(!projection.sources[snapshot].transmit);
+        projection.sources[snapshot].transmit = true;
+        edited.digest = identity_digest(projection).unwrap();
+        assert_ne!(edited.digest, b.digest);
+        assert!(matches!(
+            edited.requests("event", "grant"),
+            Err(LaunchError::Refused("memory-usage-binding-invalid"))
+        ));
+
+        let projection = edited.projection.as_mut().unwrap();
+        projection.sources[snapshot].transmit = false;
+        edited.digest = identity_digest(projection).unwrap();
+        assert_eq!(edited, b);
+        assert_eq!(edited.requests("event", "grant").unwrap(), before);
     }
 
     /// The scope/recipient contract changes also change the requests: an event

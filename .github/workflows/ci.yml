@@ -142,6 +142,8 @@ jobs:
           binary="$(cat .cache/ci-native-candidate/binary.path)"
           python3 tests/rust_wasm_validation_control.py --binary "$binary" --profile .cache/ci-native-candidate/profile.json \
             --control "$SWARM_RUNNER_TMPDIR/wasm-control-target/debug/swarm-wasm-validation" --output .cache/ci-wasm-native-graph
+      - name: Check PAEA file observations through the recipient CLI
+        run: TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --locked --manifest-path rust/Cargo.toml -p swarm-cli --test paea_file_target
       - name: Check the scoped native mandate on the built candidate
         shell: bash
         run: |

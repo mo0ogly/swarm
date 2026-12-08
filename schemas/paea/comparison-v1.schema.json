@@ -35,7 +35,7 @@
         "changed_paths": {
           "type": "array", "uniqueItems": true,
           "description": "Sorted fixed direct-field JSON Pointers; source arrays compare as a whole. Values never included. Empty paths imply no permission.",
-          "items": {"enum": ["/action/kind", "/action/invoice_id", "/action/invoice_version", "/action/amount_minor", "/action/currency", "/action/beneficiary_account_id", "/action/repository_id", "/action/target_ref", "/action/expected_old_oid", "/action/candidate_oid", "/context/project_id", "/context/principal_id", "/context/instance_id", "/context/mandate_id", "/context/mandate_revision", "/context/policy_revision", "/context/policy_digest", "/context/tool_manifest_digest", "/context/sources"]}
+          "items": {"enum": ["/action/kind", "/action/invoice_id", "/action/invoice_version", "/action/amount_minor", "/action/currency", "/action/beneficiary_account_id", "/action/repository_id", "/action/target_ref", "/action/expected_old_oid", "/action/candidate_oid", "/action/work_id", "/action/task_id", "/action/attempt_id", "/action/target_id", "/action/expected_version", "/action/expected_sha256", "/action/replacement_sha256", "/context/project_id", "/context/principal_id", "/context/instance_id", "/context/mandate_id", "/context/mandate_revision", "/context/policy_revision", "/context/policy_digest", "/context/tool_manifest_digest", "/context/sources"]}
         },
         "canonical_content_changed": {"type": "boolean"},
         "intent_changed": {"type": "boolean"},

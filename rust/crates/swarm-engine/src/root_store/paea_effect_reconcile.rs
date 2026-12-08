@@ -136,7 +136,10 @@ fn correlate(
         refusals.push("paea-effect-reconcile-canonical-profile");
         return (incompatible(intent_id, action_digest, refusals), None);
     }
-    let domain_ok = matches!(&stored.action, Action::Git { .. }) == git_domain;
+    let domain_ok = matches!(
+        (&stored.action, git_domain),
+        (Action::Git { .. }, true) | (Action::Payment { .. }, false)
+    );
     let canonical = match canonicalize(
         &Proposal {
             schema_version: stored.schema_version,

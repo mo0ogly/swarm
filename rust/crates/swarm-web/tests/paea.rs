@@ -816,7 +816,7 @@ fn paea_example_assets_are_private_exact_and_semantically_usable() {
     println!("PAEA_EIGHT_PRIVATE_EXAMPLES_USABLE");
 }
 
-/// Inspect both complete domains using the pure shared report, maximum integer
+/// Inspect all three data domains using the pure shared report, maximum integer
 /// text and empty provenance; exact bytes and all Root files remain unchanged.
 /// An existing receipt control precedes the new operation, without any effect.
 #[test]
@@ -824,8 +824,16 @@ fn paea_inspection_http_matches_shared_exact_content_without_root_mutation() {
     let fixture = Fixture::new();
     let baseline = snapshot(&fixture.root);
     assert_eq!(fixture.call(fixture.request("POST", "/api/v1/protection/receipt-report", serde_json::to_vec(&input(0)).unwrap())).response.status(), StatusCode::OK);
-    for index in [0, 8] {
+    for (index, file_replace) in [(0, false), (8, false), (0, true)] {
         let mut value: Value = serde_json::from_str(input(index)["document"].as_str().unwrap()).unwrap();
+        if file_replace {
+            value["proposal"]["action"] = json!({
+                "kind": "file.replace",
+                "work_id": "work-a", "task_id": "task-a", "attempt_id": "attempt-a",
+                "target_id": "file-a", "expected_version": "v1",
+                "expected_sha256": "a".repeat(64), "replacement_sha256": "b".repeat(64)
+            });
+        }
         value["context"]["mandate_revision"] = json!(i64::MAX);
         value["context"]["policy_revision"] = json!(i64::MAX);
         for empty in [false, true] {

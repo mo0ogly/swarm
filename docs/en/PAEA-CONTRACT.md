@@ -3,6 +3,53 @@
 [Français](../architecture/PAEA-CONTRACT.md) ·
 [Plan and execution state](plans/actions-confiance/PAEA-APEX.md)
 
+## Local file replacement terms — A1
+
+The `file.replace` domain adds `work_id`, `task_id`, `attempt_id`, `target_id`,
+`expected_version`, and the two SHA-256 digests `expected_sha256` and
+`replacement_sha256` to the v1 offline representation. The target identifier
+is logical. A path, malformed digest or missing attempt is rejected.
+`swarm protection inspect --input FILE --json` reports the exact terms and
+digests with `authority` and `effect` set to `not-established`.
+
+The action digest binds all terms and the declared context. The intent identity
+binds the project, target and expected version so concurrent requests and
+transport keys cannot split the business effect. The recipient must establish
+those facts at the point of effect. Payment and Git retain their representations
+and digest rules. The existing fixture receiver refuses this domain, and the
+payment and Git journals do not interpret it. Protected reads, the current
+mandate, replacement and the A1 journal require a separate integration.
+
+Authority can bind an `effect.execute` permission to `file.replace`, the exact
+operation, the storage witness and the action digest in `paea-action-v1`.
+Permission to commit does not grant permission to reconcile. The binding
+selects no path. The eventual recipient must still check the current plan,
+mandate and target state under the held reservation.
+
+On Linux the recipient can observe the two expected terms using
+`swarm paea file-target-check PARENT FILE --json` under the owning OS account.
+The parent must be absolute, canonical, private and owned by that account.
+The file must be regular, private and single-linked. The engine holds the
+descriptors, reads without updating atime and then rechecks the currently
+named file and generation. A different generation can have the same content
+digest. The command returns no file bytes and requires the recipient's
+existing OS access. The result is a point-in-time observation. Publication
+still has to check current state under the mandate and held reservation.
+
+In supervised mode, `swarm paea file-target-check-packet PARENT FILE UID GID --json`
+expects the exact packet `swarm-paea-file-target-observe-v1` on stdin and
+requires the launcher's inherited pidfd anchor on descriptor 3. Connection
+credentials alone are insufficient. The configured UID/GID and held process
+must match the Linux per-packet credentials before the target is opened. The
+request selects neither a path nor an output recipient. The request socket
+carries no reply. The launcher restricts stdout to the authorized observer.
+This mode performs a recipient observation. It neither gives the worker the
+file contents nor grants permission to apply or reconcile.
+
+The Linux CLI fixture checks a valid attributed packet, a refused mismatched UID
+with empty stdout, and a fresh valid observation of the same generation and
+digest. It uses a private socketpair and a synthetic file with no write effect.
+
 ## Current capability
 
 The [PAEA plan](plans/actions-confiance/PAEA-APEX.md) retains delivered versions,

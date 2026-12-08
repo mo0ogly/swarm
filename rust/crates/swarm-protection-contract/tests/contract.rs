@@ -391,3 +391,86 @@ fn direct_struct_construction_cannot_skip_validation() {
     }
     assert!(canonicalize(&p, &c).is_err());
 }
+
+fn file_replacement_document() -> Value {
+    json!({
+        "proposal": {
+            "schema_version": 1,
+            "request_id": "request-a",
+            "action": {
+                "kind": "file.replace",
+                "work_id": "work-a",
+                "task_id": "task-a",
+                "attempt_id": "attempt-a",
+                "target_id": "file-a",
+                "expected_version": "version-a",
+                "expected_sha256": "a".repeat(64),
+                "replacement_sha256": "b".repeat(64),
+            }
+        },
+        "context": vectors()[0]["context"]
+    })
+}
+
+#[test]
+fn file_terms_bind_exact_attempt_and_bytes_without_splitting_target_version_intent() {
+    fn inspect(v: &Value) -> swarm_protection_contract::InspectionReport {
+        swarm_protection_contract::inspect_document(&serde_json::to_vec(v).unwrap()).unwrap()
+    }
+    let original = file_replacement_document();
+    let initial = inspect(&original);
+    assert_eq!(initial.authority, "not-established");
+    assert_eq!(initial.effect, "not-established");
+
+    let mut renamed_request = original.clone();
+    renamed_request["proposal"]["request_id"] = json!("request-b");
+    assert_eq!(inspect(&renamed_request).document.action_digest, initial.document.action_digest);
+
+    for (field, value) in [
+        ("work_id", json!("work-b")),
+        ("task_id", json!("task-b")),
+        ("attempt_id", json!("attempt-b")),
+        ("expected_sha256", json!("c".repeat(64))),
+        ("replacement_sha256", json!("d".repeat(64))),
+    ] {
+        let mut changed = original.clone();
+        changed["proposal"]["action"][field] = value;
+        let actual = inspect(&changed).document;
+        assert_ne!(actual.action_digest, initial.document.action_digest, "{field}");
+        assert_eq!(actual.intent_id, initial.document.intent_id, "{field}");
+    }
+    for (field, value) in [
+        ("target_id", json!("file-b")),
+        ("expected_version", json!("version-b")),
+    ] {
+        let mut changed = original.clone();
+        changed["proposal"]["action"][field] = value;
+        let actual = inspect(&changed).document;
+        assert_ne!(actual.action_digest, initial.document.action_digest, "{field}");
+        assert_ne!(actual.intent_id, initial.document.intent_id, "{field}");
+    }
+}
+
+#[test]
+fn file_terms_refuse_paths_missing_attempt_and_noncanonical_digests() {
+    use swarm_protection_contract::inspect_document;
+    let original = file_replacement_document();
+    for (field, value, code) in [
+        ("target_id", json!("/var/lib/other"), "protection-file-identifier"),
+        ("attempt_id", json!(""), "protection-file-identifier"),
+        ("replacement_sha256", json!("B".repeat(64)), "protection-file-digest"),
+        ("expected_sha256", json!("12"), "protection-file-digest"),
+        ("path", json!("/tmp/untrusted"), "protection-document-invalid"),
+    ] {
+        let mut changed = original.clone();
+        changed["proposal"]["action"][field] = value;
+        let error = inspect_document(&serde_json::to_vec(&changed).unwrap()).unwrap_err();
+        assert_eq!(error.code(), code, "{field}");
+    }
+    let mut missing = original;
+    missing["proposal"]["action"].as_object_mut().unwrap().remove("attempt_id");
+    assert_eq!(
+        inspect_document(&serde_json::to_vec(&missing).unwrap()).unwrap_err().code(),
+        "protection-document-invalid",
+    );
+}
