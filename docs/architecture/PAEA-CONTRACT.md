@@ -20,6 +20,12 @@ et Git gardent leurs règles. Le récepteur de fixture existant refuse ce domain
 journaux de paiement et Git ne l’interprètent pas. La lecture protégée, le mandat
 courant, le remplacement et le journal A1 demandent un raccord distinct.
 
+L’autorité peut lier une permission `effect.execute` au service `file.replace`,
+à l’opération, au témoin du stockage et à l’empreinte d’action exacts dans
+`paea-action-v1`. Une permission d’application ne donne pas celle de réconcilier.
+Cette liaison ne choisit aucun chemin et le futur destinataire doit encore
+vérifier le plan, le mandat et l’état courants sous réservation.
+
 ## Capacité actuelle
 
 Le [plan PAEA](../plans/actions-confiance/PAEA-APEX.md) conserve les versions

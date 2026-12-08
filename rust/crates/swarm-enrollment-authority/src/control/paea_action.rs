@@ -8,11 +8,12 @@ use swarm_enrollment_state::{Context, Head};
 use swarm_identity_contract::{digest, Permission, Principal, Scope};
 use time::OffsetDateTime;
 
-/// Closed effect service vocabulary. Neither variant selects a path or endpoint.
+/// Closed effect service vocabulary. A service name selects no path or endpoint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Service {
     FictitiousPayment,
     GitPromotion,
+    LocalFileReplacement,
 }
 impl Service {
     /// Stable protocol spelling, not an operator-selectable execution policy.
@@ -20,6 +21,7 @@ impl Service {
         match self {
             Self::FictitiousPayment => "payment.settle",
             Self::GitPromotion => "repository.promote",
+            Self::LocalFileReplacement => "file.replace",
         }
     }
 }

@@ -20,6 +20,12 @@ and digest rules. The existing fixture receiver refuses this domain, and the
 payment and Git journals do not interpret it. Protected reads, the current
 mandate, replacement and the A1 journal require a separate integration.
 
+Authority can bind an `effect.execute` permission to `file.replace`, the exact
+operation, the storage witness and the action digest in `paea-action-v1`.
+Permission to commit does not grant permission to reconcile. The binding
+selects no path. The eventual recipient must still check the current plan,
+mandate and target state under the held reservation.
+
 ## Current capability
 
 The [PAEA plan](plans/actions-confiance/PAEA-APEX.md) retains delivered versions,
