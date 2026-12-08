@@ -48,10 +48,22 @@ pub(super) struct Request {
     pub(super) expected_revision: i64,
     pub(super) task_id: String,
 }
-/// Decode the shared request for ordinary (v1) or focused managed (v2) controls.
-/// Invalid versions, names, revisions and unknown fields refuse before any IO.
-/// Version selection supplies neither action authority nor a process permit.
+/// Decode the strict v1 envelope used by review, retirement and other consumers.
+/// A version for focused controls does not apply to these operations.
 pub(super) fn decode(raw: &[u8]) -> Result<Request, E> {
+    decode_versions(raw, &[1])
+}
+
+/// Decode ordinary (v1) and focused managed (v2) control requests. Only control
+/// preview, execution and reconciliation use this format. Decoding grants no
+/// authority or permit. The consumer verifies managed custody, or replay
+/// against the recorded request fingerprint, before applying any effect.
+fn decode_validation(raw: &[u8]) -> Result<Request, E> {
+    decode_versions(raw, &[1, 2])
+}
+
+/// Enforce the caller's protocol versions and strict request shape before IO.
+fn decode_versions(raw: &[u8], versions: &[i64]) -> Result<Request, E> {
     const FIELDS: Fields = &[
         ("schema_version", Kind::Int64),
         ("event_id", Kind::String),
@@ -60,7 +72,7 @@ pub(super) fn decode(raw: &[u8]) -> Result<Request, E> {
     ];
     let r: Request = crate::work::decode_mode(raw, FIELDS, true)
         .map_err(|e| E::caused("task-validation-request-invalid", e))?;
-    if !matches!(r.schema_version, 1 | 2)
+    if !versions.contains(&r.schema_version)
         || r.expected_revision < 1
         || [&r.event_id, &r.task_id]
             .iter()
@@ -574,7 +586,7 @@ impl RootStore {
         raw: &[u8],
     ) -> Result<TaskValidationPreview, RootStoreError> {
         let launch = |e| RootStoreError::Launch(Box::new(e));
-        let r = decode(raw).map_err(launch)?;
+        let r = decode_validation(raw).map_err(launch)?;
         let managed = managed_execution::acquire_fresh(self, work, &r, false)?;
         if let Some(session) = managed {
             let reservation = self.directory.reserve(false, false).map_err(RootStoreError::Storage);
@@ -629,7 +641,9 @@ mod tests {
                 "expected_revision": 4,
                 "task_id": "task",
             });
-            let request = decode(&serde_json::to_vec(&valid).unwrap()).unwrap();
+            let encoded = serde_json::to_vec(&valid).unwrap();
+            assert_eq!(decode(&encoded).is_ok(), schema_version == 1);
+            let request = decode_validation(&encoded).unwrap();
             assert_eq!(request.schema_version, schema_version);
             for patch in [
                 serde_json::json!({"actor":"operator"}),
@@ -643,7 +657,9 @@ mod tests {
             ] {
                 let mut invalid = valid.clone();
                 invalid.as_object_mut().unwrap().extend(patch.as_object().unwrap().clone());
-                assert!(decode(&serde_json::to_vec(&invalid).unwrap()).is_err());
+                let invalid = serde_json::to_vec(&invalid).unwrap();
+                assert!(decode_validation(&invalid).is_err());
+                assert!(decode(&invalid).is_err());
             }
         }
     }
