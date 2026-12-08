@@ -1,6 +1,12 @@
 {
- "ref": "1ff62b6e447f62a9ca8c60ce3feadaee3836e2b4",
- "tests_on_ref": 2716,
+ "schema_version": 2,
+ "ref": "e82b57bb721ca77ffadf251117a33a61ce02aef4",
+ "tests_on_ref": 2718,
+ "serial_targets": [
+  "rust/Cargo.toml/swarm-engine/paea_git_promote_call",
+  "rust/Cargo.toml/swarm-engine/paea_git_transfer_call"
+ ],
+ "serial_reason": "tests read the retained source fixture named by SWARM_PAEA_SOURCE_FIXTURE and mutate one shared project when ignored tests run",
  "rows": [
   {
    "position": 1,
@@ -111,8 +117,8 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "channels_reject_wrong_kinds",
-      "compose_and_cap_are_safe"
+      "task_report_journal::tests::channels_reject_wrong_kinds",
+      "task_report_journal::tests::compose_and_cap_are_safe"
      ]
     },
     {
@@ -179,7 +185,7 @@
      "package": "swarm-cli",
      "target": "lib",
      "tests": [
-      "blp_request_refusal_reason_reaches_native_console_and_log"
+      "native_web::ancillary_tests::blp_request_refusal_reason_reaches_native_console_and_log"
      ]
     }
    ],
@@ -203,7 +209,7 @@
      "package": "swarm-cli",
      "target": "lib",
      "tests": [
-      "cli_d05_adoption_refusal_explains_status_mismatch"
+      "recorded_work_tests::cli_d05_adoption_refusal_explains_status_mismatch"
      ]
     },
     {
@@ -270,7 +276,7 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "direct_delivery_refusal_attempts_both_operator_sinks"
+      "invoice_draft_pilot::projection_fixture::scoring::delivery::tests::direct_delivery_refusal_attempts_both_operator_sinks"
      ]
     }
    ],
@@ -342,7 +348,7 @@
      "package": "swarm-web",
      "target": "lib",
      "tests": [
-      "strict_checkpoint_safe_reason_matches_http_and_owner_record"
+      "service::tests::strict_checkpoint_safe_reason_matches_http_and_owner_record"
      ]
     }
    ],
@@ -363,7 +369,7 @@
      "package": "swarm-cli",
      "target": "lib",
      "tests": [
-      "memory_derivation_reason_reaches_native_console_and_log"
+      "native_web::ancillary_tests::memory_derivation_reason_reaches_native_console_and_log"
      ]
     },
     {
@@ -371,7 +377,7 @@
      "package": "swarm-web",
      "target": "lib",
      "tests": [
-      "memory_derivation_reports_only_allowed_reasons_to_http_and_observer"
+      "service::tests::memory_derivation_reports_only_allowed_reasons_to_http_and_observer"
      ]
     }
    ],
@@ -392,7 +398,7 @@
      "package": "swarm-cli",
      "target": "lib",
      "tests": [
-      "security_observation_schema_reason_reaches_native_console_and_log"
+      "native_web::ancillary_tests::security_observation_schema_reason_reaches_native_console_and_log"
      ]
     },
     {
@@ -400,7 +406,7 @@
      "package": "swarm-web",
      "target": "lib",
      "tests": [
-      "security_observation_schema_reason_is_scoped_and_preserves_authorization"
+      "service::tests::security_observation_schema_reason_is_scoped_and_preserves_authorization"
      ]
     }
    ],
@@ -424,10 +430,10 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "durable_recovery_refuses_live_or_foreign_supervisor",
-      "sealed_action_binds_request_attempt_attribution_and_current_policy",
-      "sealed_tool_write_checks_both_guards_and_the_exact_destination_before_effect",
-      "sealed_tool_write_reports_diagnostic_io_failures_independently"
+      "agent_completion_journal::tests::durable_recovery_refuses_live_or_foreign_supervisor",
+      "sealed_action::tests::sealed_action_binds_request_attempt_attribution_and_current_policy",
+      "sealed_action::tests::sealed_tool_write_checks_both_guards_and_the_exact_destination_before_effect",
+      "sealed_action::tests::sealed_tool_write_reports_diagnostic_io_failures_independently"
      ]
     }
    ],
@@ -471,10 +477,10 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "concurrent_dependent_output_uses_both_updated_labels",
-      "denied_read_preserves_labels_and_effects",
-      "dynamic_read_joins_compartments_and_lowers_integrity",
-      "retained_later_attempt_requires_exact_historical_copy"
+      "biba::t104_labels_after_read::concurrent_dependent_output_uses_both_updated_labels",
+      "biba::t104_labels_after_read::denied_read_preserves_labels_and_effects",
+      "biba::t104_labels_after_read::dynamic_read_joins_compartments_and_lowers_integrity",
+      "managed_repository::worker::tests::retained_later_attempt_requires_exact_historical_copy"
      ]
     }
    ],
@@ -497,7 +503,7 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "sealed_tool_write_reports_diagnostic_io_failures_independently"
+      "sealed_action::tests::sealed_tool_write_reports_diagnostic_io_failures_independently"
      ]
     }
    ],
@@ -519,10 +525,10 @@
      "package": "swarm-wasm-validation",
      "target": "bins",
      "tests": [
-      "concurrent_attempts_own_distinct_attributions_and_buffers",
-      "guest_and_host_bounds_decline_without_a_candidate",
-      "guest_profile_declines_capabilities_and_unexpected_resources",
-      "second_invocation_starts_from_declared_initial_memory"
+      "candidate::tests::concurrent_attempts_own_distinct_attributions_and_buffers",
+      "candidate::tests::guest_and_host_bounds_decline_without_a_candidate",
+      "candidate::tests::guest_profile_declines_capabilities_and_unexpected_resources",
+      "candidate::tests::second_invocation_starts_from_declared_initial_memory"
      ]
     },
     {
@@ -575,7 +581,7 @@
      "package": "swarm-wasm-validation",
      "target": "bins",
      "tests": [
-      "input_read_consumes_at_most_capacity_and_one_extra_byte"
+      "candidate::submit::tests::input_read_consumes_at_most_capacity_and_one_extra_byte"
      ]
     },
     {
@@ -607,8 +613,8 @@
      "package": "swarm-wasm-validation",
      "target": "bins",
      "tests": [
-      "grant_requires_the_authority_signature_labels_reference_and_attempt",
-      "host_observes_absence_refusal_candidate_and_trap"
+      "endorsement::tests::grant_requires_the_authority_signature_labels_reference_and_attempt",
+      "endorsement::tests::host_observes_absence_refusal_candidate_and_trap"
      ]
     },
     {
@@ -652,7 +658,7 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "debug_omits_invoice_values_without_changing_json"
+      "invoice_draft_pilot::tests::debug_omits_invoice_values_without_changing_json"
      ]
     }
    ],
@@ -673,14 +679,14 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "candidate_cannot_supply_a_label_and_stale_policy_refuses",
-      "debug_omits_invoice_values_without_changing_json",
-      "mandate_for_another_recipient_preserves_receiver_and_hides_recipients",
-      "nominal_records_exactly_one_draft",
-      "record_diagnostic_write_failures_preserve_draft_and_policy_refusal",
-      "record_diagnostics_preserve_drafts_and_hide_invoice_fields",
-      "same_candidate_in_incompatible_domain_preserves_receiver",
-      "same_shape_wrong_amount_preserves_receiver"
+      "invoice_draft_pilot::tests::candidate_cannot_supply_a_label_and_stale_policy_refuses",
+      "invoice_draft_pilot::tests::debug_omits_invoice_values_without_changing_json",
+      "invoice_draft_pilot::tests::mandate_for_another_recipient_preserves_receiver_and_hides_recipients",
+      "invoice_draft_pilot::tests::nominal_records_exactly_one_draft",
+      "invoice_draft_pilot::tests::record_diagnostic_write_failures_preserve_draft_and_policy_refusal",
+      "invoice_draft_pilot::tests::record_diagnostics_preserve_drafts_and_hide_invoice_fields",
+      "invoice_draft_pilot::tests::same_candidate_in_incompatible_domain_preserves_receiver",
+      "invoice_draft_pilot::tests::same_shape_wrong_amount_preserves_receiver"
      ]
     }
    ],
@@ -703,9 +709,9 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "projection_keeps_the_source_validation_marker_and_only_the_decision",
-      "projection_requires_the_issuing_instance_and_same_source_domain",
-      "projection_revalidates_exact_recipient_revision_and_current_policy"
+      "invoice_draft_pilot::projection_fixture::tests::projection_keeps_the_source_validation_marker_and_only_the_decision",
+      "invoice_draft_pilot::projection_fixture::tests::projection_requires_the_issuing_instance_and_same_source_domain",
+      "invoice_draft_pilot::projection_fixture::tests::projection_revalidates_exact_recipient_revision_and_current_policy"
      ]
     }
    ],
@@ -726,8 +732,8 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "scored_projection_has_the_three_documented_boundary_outcomes",
-      "scored_projection_refuses_invalid_configuration_and_foreign_grant"
+      "invoice_draft_pilot::projection_fixture::tests::scored_projection_has_the_three_documented_boundary_outcomes",
+      "invoice_draft_pilot::projection_fixture::tests::scored_projection_refuses_invalid_configuration_and_foreign_grant"
      ]
     }
    ],
@@ -750,9 +756,9 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "refusal_display_keeps_the_same_code_without_losing_the_typed_cause",
-      "typed_delivery_records_one_decision_only_at_the_approved_endpoint",
-      "typed_delivery_rejects_mismatched_instances_and_stale_policy_before_effect"
+      "invoice_draft_pilot::projection_fixture::scoring::delivery::tests::refusal_display_keeps_the_same_code_without_losing_the_typed_cause",
+      "invoice_draft_pilot::projection_fixture::tests::typed_delivery_records_one_decision_only_at_the_approved_endpoint",
+      "invoice_draft_pilot::projection_fixture::tests::typed_delivery_rejects_mismatched_instances_and_stale_policy_before_effect"
      ]
     }
    ],
@@ -775,15 +781,15 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "cadence_observes_one_latest_slot_without_duplicates_or_early_release",
-      "closing_session_discards_pending_output_and_retains_recorded_effect",
-      "history_rechecks_public_endpoint_and_operator_grant_before_readback",
-      "history_replays_the_same_receipt_without_a_second_effect",
-      "malformed_wire_observation_reports_fixed_code_when_journal_flush_fails",
-      "observed_public_receipt_distinguishes_completion_absence_and_missing_sample",
-      "public_receipt_decodes_only_the_two_one_byte_encodings",
-      "public_receipt_has_fixed_size_and_omits_distinct_refusal_causes",
-      "wire_observation_requires_a_valid_receipt"
+      "invoice_draft_pilot::projection_fixture::scoring::delivery::observation::tests::malformed_wire_observation_reports_fixed_code_when_journal_flush_fails",
+      "invoice_draft_pilot::projection_fixture::scoring::delivery::observation::tests::public_receipt_decodes_only_the_two_one_byte_encodings",
+      "invoice_draft_pilot::projection_fixture::scoring::delivery::observation::tests::wire_observation_requires_a_valid_receipt",
+      "invoice_draft_pilot::projection_fixture::tests::cadence_observes_one_latest_slot_without_duplicates_or_early_release",
+      "invoice_draft_pilot::projection_fixture::tests::closing_session_discards_pending_output_and_retains_recorded_effect",
+      "invoice_draft_pilot::projection_fixture::tests::history_rechecks_public_endpoint_and_operator_grant_before_readback",
+      "invoice_draft_pilot::projection_fixture::tests::history_replays_the_same_receipt_without_a_second_effect",
+      "invoice_draft_pilot::projection_fixture::tests::observed_public_receipt_distinguishes_completion_absence_and_missing_sample",
+      "invoice_draft_pilot::projection_fixture::tests::public_receipt_has_fixed_size_and_omits_distinct_refusal_causes"
      ]
     },
     {
@@ -791,7 +797,7 @@
      "package": "swarm-wasm-validation",
      "target": "bins",
      "tests": [
-      "metered_samples_increase_and_repeat_from_a_fresh_store"
+      "candidate::submit::tests::metered_samples_increase_and_repeat_from_a_fresh_store"
      ]
     },
     {
@@ -820,19 +826,19 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "cadence_observes_one_latest_slot_without_duplicates_or_early_release",
-      "closing_session_discards_pending_output_and_retains_recorded_effect",
-      "history_rechecks_public_endpoint_and_operator_grant_before_readback",
-      "history_replays_the_same_receipt_without_a_second_effect",
-      "observed_public_receipt_distinguishes_completion_absence_and_missing_sample",
-      "projection_keeps_the_source_validation_marker_and_only_the_decision",
-      "projection_requires_the_issuing_instance_and_same_source_domain",
-      "projection_revalidates_exact_recipient_revision_and_current_policy",
-      "public_receipt_has_fixed_size_and_omits_distinct_refusal_causes",
-      "scored_projection_has_the_three_documented_boundary_outcomes",
-      "scored_projection_refuses_invalid_configuration_and_foreign_grant",
-      "typed_delivery_records_one_decision_only_at_the_approved_endpoint",
-      "typed_delivery_rejects_mismatched_instances_and_stale_policy_before_effect"
+      "invoice_draft_pilot::projection_fixture::tests::cadence_observes_one_latest_slot_without_duplicates_or_early_release",
+      "invoice_draft_pilot::projection_fixture::tests::closing_session_discards_pending_output_and_retains_recorded_effect",
+      "invoice_draft_pilot::projection_fixture::tests::history_rechecks_public_endpoint_and_operator_grant_before_readback",
+      "invoice_draft_pilot::projection_fixture::tests::history_replays_the_same_receipt_without_a_second_effect",
+      "invoice_draft_pilot::projection_fixture::tests::observed_public_receipt_distinguishes_completion_absence_and_missing_sample",
+      "invoice_draft_pilot::projection_fixture::tests::projection_keeps_the_source_validation_marker_and_only_the_decision",
+      "invoice_draft_pilot::projection_fixture::tests::projection_requires_the_issuing_instance_and_same_source_domain",
+      "invoice_draft_pilot::projection_fixture::tests::projection_revalidates_exact_recipient_revision_and_current_policy",
+      "invoice_draft_pilot::projection_fixture::tests::public_receipt_has_fixed_size_and_omits_distinct_refusal_causes",
+      "invoice_draft_pilot::projection_fixture::tests::scored_projection_has_the_three_documented_boundary_outcomes",
+      "invoice_draft_pilot::projection_fixture::tests::scored_projection_refuses_invalid_configuration_and_foreign_grant",
+      "invoice_draft_pilot::projection_fixture::tests::typed_delivery_records_one_decision_only_at_the_approved_endpoint",
+      "invoice_draft_pilot::projection_fixture::tests::typed_delivery_rejects_mismatched_instances_and_stale_policy_before_effect"
      ]
     }
    ],
@@ -854,19 +860,19 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "cadence_observes_one_latest_slot_without_duplicates_or_early_release",
-      "closing_session_discards_pending_output_and_retains_recorded_effect",
-      "history_rechecks_public_endpoint_and_operator_grant_before_readback",
-      "history_replays_the_same_receipt_without_a_second_effect",
-      "observed_public_receipt_distinguishes_completion_absence_and_missing_sample",
-      "projection_keeps_the_source_validation_marker_and_only_the_decision",
-      "projection_requires_the_issuing_instance_and_same_source_domain",
-      "projection_revalidates_exact_recipient_revision_and_current_policy",
-      "public_receipt_has_fixed_size_and_omits_distinct_refusal_causes",
-      "scored_projection_has_the_three_documented_boundary_outcomes",
-      "scored_projection_refuses_invalid_configuration_and_foreign_grant",
-      "typed_delivery_records_one_decision_only_at_the_approved_endpoint",
-      "typed_delivery_rejects_mismatched_instances_and_stale_policy_before_effect"
+      "invoice_draft_pilot::projection_fixture::tests::cadence_observes_one_latest_slot_without_duplicates_or_early_release",
+      "invoice_draft_pilot::projection_fixture::tests::closing_session_discards_pending_output_and_retains_recorded_effect",
+      "invoice_draft_pilot::projection_fixture::tests::history_rechecks_public_endpoint_and_operator_grant_before_readback",
+      "invoice_draft_pilot::projection_fixture::tests::history_replays_the_same_receipt_without_a_second_effect",
+      "invoice_draft_pilot::projection_fixture::tests::observed_public_receipt_distinguishes_completion_absence_and_missing_sample",
+      "invoice_draft_pilot::projection_fixture::tests::projection_keeps_the_source_validation_marker_and_only_the_decision",
+      "invoice_draft_pilot::projection_fixture::tests::projection_requires_the_issuing_instance_and_same_source_domain",
+      "invoice_draft_pilot::projection_fixture::tests::projection_revalidates_exact_recipient_revision_and_current_policy",
+      "invoice_draft_pilot::projection_fixture::tests::public_receipt_has_fixed_size_and_omits_distinct_refusal_causes",
+      "invoice_draft_pilot::projection_fixture::tests::scored_projection_has_the_three_documented_boundary_outcomes",
+      "invoice_draft_pilot::projection_fixture::tests::scored_projection_refuses_invalid_configuration_and_foreign_grant",
+      "invoice_draft_pilot::projection_fixture::tests::typed_delivery_records_one_decision_only_at_the_approved_endpoint",
+      "invoice_draft_pilot::projection_fixture::tests::typed_delivery_rejects_mismatched_instances_and_stale_policy_before_effect"
      ]
     }
    ],
@@ -889,13 +895,13 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "cadence_observes_one_latest_slot_without_duplicates_or_early_release",
-      "cadence_refusal_formats_coarsely_and_operator_keeps_reason",
-      "closing_session_discards_pending_output_and_retains_recorded_effect",
-      "history_rechecks_public_endpoint_and_operator_grant_before_readback",
-      "history_replays_the_same_receipt_without_a_second_effect",
-      "observed_public_receipt_distinguishes_completion_absence_and_missing_sample",
-      "public_receipt_has_fixed_size_and_omits_distinct_refusal_causes"
+      "invoice_draft_pilot::projection_fixture::scoring::delivery::cadence::tests::cadence_refusal_formats_coarsely_and_operator_keeps_reason",
+      "invoice_draft_pilot::projection_fixture::tests::cadence_observes_one_latest_slot_without_duplicates_or_early_release",
+      "invoice_draft_pilot::projection_fixture::tests::closing_session_discards_pending_output_and_retains_recorded_effect",
+      "invoice_draft_pilot::projection_fixture::tests::history_rechecks_public_endpoint_and_operator_grant_before_readback",
+      "invoice_draft_pilot::projection_fixture::tests::history_replays_the_same_receipt_without_a_second_effect",
+      "invoice_draft_pilot::projection_fixture::tests::observed_public_receipt_distinguishes_completion_absence_and_missing_sample",
+      "invoice_draft_pilot::projection_fixture::tests::public_receipt_has_fixed_size_and_omits_distinct_refusal_causes"
      ]
     },
     {
@@ -903,7 +909,7 @@
      "package": "swarm-wasm-validation",
      "target": "bins",
      "tests": [
-      "metered_samples_increase_and_repeat_from_a_fresh_store"
+      "candidate::submit::tests::metered_samples_increase_and_repeat_from_a_fresh_store"
      ]
     },
     {
@@ -933,12 +939,12 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "cadence_observes_one_latest_slot_without_duplicates_or_early_release",
-      "closing_session_discards_pending_output_and_retains_recorded_effect",
-      "history_rechecks_public_endpoint_and_operator_grant_before_readback",
-      "history_replays_the_same_receipt_without_a_second_effect",
-      "observed_public_receipt_distinguishes_completion_absence_and_missing_sample",
-      "public_receipt_has_fixed_size_and_omits_distinct_refusal_causes"
+      "invoice_draft_pilot::projection_fixture::tests::cadence_observes_one_latest_slot_without_duplicates_or_early_release",
+      "invoice_draft_pilot::projection_fixture::tests::closing_session_discards_pending_output_and_retains_recorded_effect",
+      "invoice_draft_pilot::projection_fixture::tests::history_rechecks_public_endpoint_and_operator_grant_before_readback",
+      "invoice_draft_pilot::projection_fixture::tests::history_replays_the_same_receipt_without_a_second_effect",
+      "invoice_draft_pilot::projection_fixture::tests::observed_public_receipt_distinguishes_completion_absence_and_missing_sample",
+      "invoice_draft_pilot::projection_fixture::tests::public_receipt_has_fixed_size_and_omits_distinct_refusal_causes"
      ]
     },
     {
@@ -946,7 +952,7 @@
      "package": "swarm-wasm-validation",
      "target": "bins",
      "tests": [
-      "metered_samples_increase_and_repeat_from_a_fresh_store"
+      "candidate::submit::tests::metered_samples_increase_and_repeat_from_a_fresh_store"
      ]
     },
     {
@@ -1094,9 +1100,9 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "derivation_diagnostics_omit_sql_detail_but_keep_the_cause",
-      "derivation_ranking_refuses_stale_domain_before_provenance_and_scoring",
-      "derivation_ranking_refuses_withdrawn_ancestry_before_scoring"
+      "project_memory::tests::derivation_diagnostics_omit_sql_detail_but_keep_the_cause",
+      "project_memory::tests::derivation_ranking_refuses_stale_domain_before_provenance_and_scoring",
+      "project_memory::tests::derivation_ranking_refuses_withdrawn_ancestry_before_scoring"
      ]
     }
    ],
@@ -1120,9 +1126,9 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "derivation_cipher_diagnostics_keep_the_typed_provenance_cause",
-      "derivation_resealing_same_memory_preserves_key_withdrawal",
-      "derivation_sealed_memory_refuses_stale_source_and_isolates_key_withdrawal"
+      "project_memory::tests::derivation_cipher_diagnostics_keep_the_typed_provenance_cause",
+      "project_memory::tests::derivation_resealing_same_memory_preserves_key_withdrawal",
+      "project_memory::tests::derivation_sealed_memory_refuses_stale_source_and_isolates_key_withdrawal"
      ]
     }
    ],
@@ -1145,10 +1151,10 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "derivation_admission_rejects_cycles_duplicates_and_foreign_work",
-      "derivation_revocation_reaches_transitive_uses_and_recovers",
-      "lifecycle_recorded_reports_failure_without_attributing_it_to_cleanup",
-      "memory_debug_omits_request_and_preview_payloads"
+      "project_memory::tests::derivation_admission_rejects_cycles_duplicates_and_foreign_work",
+      "project_memory::tests::derivation_revocation_reaches_transitive_uses_and_recovers",
+      "project_memory::tests::memory_debug_omits_request_and_preview_payloads",
+      "root_store::migration_review_error_tests::lifecycle_recorded_reports_failure_without_attributing_it_to_cleanup"
      ]
     }
    ],
@@ -1173,8 +1179,8 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "ranking_diagnostics_preserve_codes_and_typed_causes",
-      "ranking_limited_prefix_matches_stable_full_sort"
+      "passage_rank::tests::ranking_diagnostics_preserve_codes_and_typed_causes",
+      "passage_rank::tests::ranking_limited_prefix_matches_stable_full_sort"
      ]
     }
    ],
@@ -1199,8 +1205,8 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "preserves_sealing_and_withdrawal_causes_independently",
-      "vault_preflight_checks_capacity_before_sequence_without_consuming_either"
+      "document_cipher::tests::preserves_sealing_and_withdrawal_causes_independently",
+      "ephemeral_keys::tests::vault_preflight_checks_capacity_before_sequence_without_consuming_either"
      ]
     }
    ],
@@ -1224,10 +1230,10 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "authenticates_document_generation_and_ciphertext",
-      "checks_attribution_and_current_policy_before_opening_a_document",
-      "preserves_sealing_and_withdrawal_causes_independently",
-      "rejects_foreign_and_revoked_keys_and_recovers_capacity"
+      "document_cipher::tests::authenticates_document_generation_and_ciphertext",
+      "document_cipher::tests::checks_attribution_and_current_policy_before_opening_a_document",
+      "document_cipher::tests::preserves_sealing_and_withdrawal_causes_independently",
+      "document_cipher::tests::rejects_foreign_and_revoked_keys_and_recovers_capacity"
      ]
     }
    ],
@@ -1251,11 +1257,11 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "allocation_refusal_preserves_cause_and_reports_to_operator_sinks",
-      "an_identical_sequence_in_another_vault_confers_no_access",
-      "diagnostics_hide_entropy_detail_and_keep_the_typed_cause",
-      "held_key_buffer_zeroize_overwrites_the_key_and_clears_length",
-      "revoke_refuses_later_reads_and_allows_a_fresh_key"
+      "ephemeral_keys::tests::allocation_refusal_preserves_cause_and_reports_to_operator_sinks",
+      "ephemeral_keys::tests::an_identical_sequence_in_another_vault_confers_no_access",
+      "ephemeral_keys::tests::diagnostics_hide_entropy_detail_and_keep_the_typed_cause",
+      "ephemeral_keys::tests::held_key_buffer_zeroize_overwrites_the_key_and_clears_length",
+      "ephemeral_keys::tests::revoke_refuses_later_reads_and_allows_a_fresh_key"
      ]
     }
    ],
@@ -1279,8 +1285,8 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "bounded_sequences_preserve_fixed_domain_and_refuse_elevation",
-      "stale_output_recovers_only_with_a_fresh_domain"
+      "biba::sequence_tests::bounded_sequences_preserve_fixed_domain_and_refuse_elevation",
+      "biba::sequence_tests::stale_output_recovers_only_with_a_fresh_domain"
      ]
     }
    ],
@@ -1304,8 +1310,8 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "pending_output_is_refused_after_withdrawal_and_restoration",
-      "revoked_authority_refuses_read_and_effect_until_readmission"
+      "biba::t104_labels_after_read::pending_output_is_refused_after_withdrawal_and_restoration",
+      "biba::t104_labels_after_read::revoked_authority_refuses_read_and_effect_until_readmission"
      ]
     }
    ],
@@ -1331,8 +1337,8 @@
      "package": "swarm-api-client",
      "target": "lib",
      "tests": [
-      "sse_distinguishes_invalid_shape_from_provider_error",
-      "sse_eof_distinguishes_truncated_event_from_incomplete_stream"
+      "tests::sse_distinguishes_invalid_shape_from_provider_error",
+      "tests::sse_eof_distinguishes_truncated_event_from_incomplete_stream"
      ]
     },
     {
@@ -1340,7 +1346,7 @@
      "package": "swarm-cli",
      "target": "lib",
      "tests": [
-      "preparation_api_cause_reaches_text_stderr"
+      "diagnostic_tests::preparation_api_cause_reaches_text_stderr"
      ]
     },
     {
@@ -1348,8 +1354,8 @@
      "package": "swarm-confidentiality",
      "target": "lib",
      "tests": [
-      "complete_level_compartment_operation_matrix",
-      "same_level_distinct_compartments_are_incomparable"
+      "tests::complete_level_compartment_operation_matrix",
+      "tests::same_level_distinct_compartments_are_incomparable"
      ]
     },
     {
@@ -1357,7 +1363,7 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "t406_last_use_refuses_expired_and_stale_mandates"
+      "trust::operations::tests::t406_last_use_refuses_expired_and_stale_mandates"
      ]
     }
    ],
@@ -1390,7 +1396,7 @@
      "package": "swarm-protection-contract",
      "target": "lib",
      "tests": [
-      "json_error_debug_hides_field_name_but_keeps_typed_source"
+      "tests::json_error_debug_hides_field_name_but_keeps_typed_source"
      ]
     }
    ],
@@ -1429,9 +1435,9 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "derivation_ranking_refuses_duplicate_memory_before_scoring",
-      "derivation_sealed_memory_refuses_stale_source_and_isolates_key_withdrawal",
-      "derivation_sealed_ranking_admits_only_current_readable_content"
+      "project_memory::tests::derivation_ranking_refuses_duplicate_memory_before_scoring",
+      "project_memory::tests::derivation_sealed_memory_refuses_stale_source_and_isolates_key_withdrawal",
+      "project_memory::tests::derivation_sealed_ranking_admits_only_current_readable_content"
      ]
     }
    ],
@@ -1456,12 +1462,12 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "invoke_blocks_scope_expiry_mutating_tools_and_integrity_before_dispatch",
-      "receiver_observation_distinguishes_uncertain_commit_and_repeated_intent",
-      "response_requires_exact_peer_correlation_bytes_and_read_integrity",
-      "write_diagnostics_distinguish_receipts_and_preserve_the_original_effect_error",
-      "write_diagnostics_flush_failures_preserve_applied_receipt",
-      "write_rechecks_approval_and_never_touches_receiver_on_refusal"
+      "mcp_biba::tests::invoke_blocks_scope_expiry_mutating_tools_and_integrity_before_dispatch",
+      "mcp_biba::tests::receiver_observation_distinguishes_uncertain_commit_and_repeated_intent",
+      "mcp_biba::tests::response_requires_exact_peer_correlation_bytes_and_read_integrity",
+      "mcp_biba::tests::write_diagnostics_distinguish_receipts_and_preserve_the_original_effect_error",
+      "mcp_biba::tests::write_diagnostics_flush_failures_preserve_applied_receipt",
+      "mcp_biba::tests::write_rechecks_approval_and_never_touches_receiver_on_refusal"
      ]
     }
    ],
@@ -1486,11 +1492,11 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "execution_requires_fresh_review_exact_approval_and_distinct_roles",
-      "handoff_diagnostic_output_failures_preserve_receiver_and_refusal",
-      "handoff_diagnostics_report_the_guard_without_interpreting_the_receiver",
-      "rejects_unknown_fields_and_missing_sources_before_review",
-      "review_binds_collector_raw_bytes_action_and_distinct_validator"
+      "q03_git_handoff::tests::execution_requires_fresh_review_exact_approval_and_distinct_roles",
+      "q03_git_handoff::tests::handoff_diagnostic_output_failures_preserve_receiver_and_refusal",
+      "q03_git_handoff::tests::handoff_diagnostics_report_the_guard_without_interpreting_the_receiver",
+      "q03_git_handoff::tests::rejects_unknown_fields_and_missing_sources_before_review",
+      "q03_git_handoff::tests::review_binds_collector_raw_bytes_action_and_distinct_validator"
      ]
     }
    ],
@@ -1516,13 +1522,13 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "candidate_cannot_supply_a_label_and_stale_policy_refuses",
-      "mandate_for_another_recipient_preserves_receiver_and_hides_recipients",
-      "nominal_records_exactly_one_draft",
-      "record_diagnostic_write_failures_preserve_draft_and_policy_refusal",
-      "record_diagnostics_preserve_drafts_and_hide_invoice_fields",
-      "same_candidate_in_incompatible_domain_preserves_receiver",
-      "same_shape_wrong_amount_preserves_receiver"
+      "invoice_draft_pilot::tests::candidate_cannot_supply_a_label_and_stale_policy_refuses",
+      "invoice_draft_pilot::tests::mandate_for_another_recipient_preserves_receiver_and_hides_recipients",
+      "invoice_draft_pilot::tests::nominal_records_exactly_one_draft",
+      "invoice_draft_pilot::tests::record_diagnostic_write_failures_preserve_draft_and_policy_refusal",
+      "invoice_draft_pilot::tests::record_diagnostics_preserve_drafts_and_hide_invoice_fields",
+      "invoice_draft_pilot::tests::same_candidate_in_incompatible_domain_preserves_receiver",
+      "invoice_draft_pilot::tests::same_shape_wrong_amount_preserves_receiver"
      ]
     }
    ],
@@ -1549,8 +1555,8 @@
      "package": "swarm-cli",
      "target": "lib",
      "tests": [
-      "terminal_diagnostics_omit_private_turn_fields",
-      "terminal_diagnostics_use_the_readonly_cli_and_propagate_flush_failure"
+      "preparation::terminal_diagnostics_tests::terminal_diagnostics_omit_private_turn_fields",
+      "preparation::terminal_diagnostics_tests::terminal_diagnostics_use_the_readonly_cli_and_propagate_flush_failure"
      ]
     },
     {
@@ -1621,11 +1627,11 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "ledger_debug_hides_sql_cause_and_keeps_commit_recovery",
-      "p01_concurrent_requests_charge_once_and_emit_only_after_reservation",
-      "p01_output_requires_an_explicit_complete_policy",
-      "p01_policy_reopens_from_the_settings_journal_with_exact_values",
-      "p01_witness_peer_is_released_when_a_presenter_fails"
+      "engine_settings::p01_output::tests::p01_output_requires_an_explicit_complete_policy",
+      "engine_settings::p01_output::tests::p01_policy_reopens_from_the_settings_journal_with_exact_values",
+      "p01_output_ledger::tests::ledger_debug_hides_sql_cause_and_keeps_commit_recovery",
+      "p01_output_ledger::tests::p01_concurrent_requests_charge_once_and_emit_only_after_reservation",
+      "p01_output_ledger::tests::p01_witness_peer_is_released_when_a_presenter_fails"
      ]
     }
    ],
@@ -1656,8 +1662,8 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "agent_invoice_debug_omits_scoped_token_and_preserves_json",
-      "delivery_debug_omits_io_detail_and_distinguishes_uncertain_effect"
+      "root_store::p02_invoice::tests::agent_invoice_debug_omits_scoped_token_and_preserves_json",
+      "root_store::p02_transport::tests::delivery_debug_omits_io_detail_and_distinguishes_uncertain_effect"
      ]
     },
     {
@@ -1692,8 +1698,8 @@
      "package": "swarm-cli",
      "target": "lib",
      "tests": [
-      "diagnostic_counts_use_execution_evidence_without_private_fields",
-      "validation_diagnostics_cli_reads_without_running_controls"
+      "task_validation::validation_diagnostics_tests::diagnostic_counts_use_execution_evidence_without_private_fields",
+      "task_validation::validation_diagnostics_tests::validation_diagnostics_cli_reads_without_running_controls"
      ]
     },
     {
@@ -1709,7 +1715,7 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "control_helper_refusal_is_not_a_command_environment_failure"
+      "root_store::task_validation::journal::interruption_cause_tests::control_helper_refusal_is_not_a_command_environment_failure"
      ]
     }
    ],
@@ -1745,9 +1751,9 @@
      "package": "swarm-cli",
      "target": "lib",
      "tests": [
-      "cli_changed_workspace_instance_explains_safe_recovery",
-      "cli_malformed_workspace_attribution_explains_safe_recovery",
-      "cli_missing_workspace_attribution_explains_safe_recovery"
+      "recorded_work_tests::cli_changed_workspace_instance_explains_safe_recovery",
+      "recorded_work_tests::cli_malformed_workspace_attribution_explains_safe_recovery",
+      "recorded_work_tests::cli_missing_workspace_attribution_explains_safe_recovery"
      ]
     },
     {
@@ -1771,11 +1777,11 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "missing_workspace_attribution_refuses_before_exec_and_has_safe_gate_record",
-      "preparation_cli_cleanup_respects_retained_workspace_identity",
-      "preparation_cli_parent_projects_workspace_helper_diagnostic",
-      "preparation_cli_workspace_witness_codec_refuses_invalid_format",
-      "preparation_cli_workspace_witness_keeps_channel_failure_distinct_from_absence"
+      "native_provider_exec::tests::missing_workspace_attribution_refuses_before_exec_and_has_safe_gate_record",
+      "root_store::preparation_call::cli::level_tests::preparation_cli_cleanup_respects_retained_workspace_identity",
+      "root_store::preparation_call::cli::level_tests::preparation_cli_parent_projects_workspace_helper_diagnostic",
+      "root_store::preparation_call::cli::level_tests::preparation_cli_workspace_witness_codec_refuses_invalid_format",
+      "root_store::preparation_call::cli::level_tests::preparation_cli_workspace_witness_keeps_channel_failure_distinct_from_absence"
      ]
     },
     {
@@ -1819,9 +1825,9 @@
      "package": "swarm-cli",
      "target": "lib",
      "tests": [
-      "cli_changed_workspace_instance_explains_safe_recovery",
-      "cli_malformed_workspace_attribution_explains_safe_recovery",
-      "cli_missing_workspace_attribution_explains_safe_recovery"
+      "recorded_work_tests::cli_changed_workspace_instance_explains_safe_recovery",
+      "recorded_work_tests::cli_malformed_workspace_attribution_explains_safe_recovery",
+      "recorded_work_tests::cli_missing_workspace_attribution_explains_safe_recovery"
      ]
     },
     {
@@ -1845,11 +1851,11 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "missing_workspace_attribution_refuses_before_exec_and_has_safe_gate_record",
-      "preparation_cli_cleanup_respects_retained_workspace_identity",
-      "preparation_cli_parent_projects_workspace_helper_diagnostic",
-      "preparation_cli_workspace_witness_codec_refuses_invalid_format",
-      "preparation_cli_workspace_witness_keeps_channel_failure_distinct_from_absence"
+      "native_provider_exec::tests::missing_workspace_attribution_refuses_before_exec_and_has_safe_gate_record",
+      "root_store::preparation_call::cli::level_tests::preparation_cli_cleanup_respects_retained_workspace_identity",
+      "root_store::preparation_call::cli::level_tests::preparation_cli_parent_projects_workspace_helper_diagnostic",
+      "root_store::preparation_call::cli::level_tests::preparation_cli_workspace_witness_codec_refuses_invalid_format",
+      "root_store::preparation_call::cli::level_tests::preparation_cli_workspace_witness_keeps_channel_failure_distinct_from_absence"
      ]
     },
     {
@@ -1893,9 +1899,9 @@
      "package": "swarm-cli",
      "target": "lib",
      "tests": [
-      "cli_changed_workspace_instance_explains_safe_recovery",
-      "cli_malformed_workspace_attribution_explains_safe_recovery",
-      "cli_missing_workspace_attribution_explains_safe_recovery"
+      "recorded_work_tests::cli_changed_workspace_instance_explains_safe_recovery",
+      "recorded_work_tests::cli_malformed_workspace_attribution_explains_safe_recovery",
+      "recorded_work_tests::cli_missing_workspace_attribution_explains_safe_recovery"
      ]
     },
     {
@@ -1919,11 +1925,11 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "missing_workspace_attribution_refuses_before_exec_and_has_safe_gate_record",
-      "preparation_cli_cleanup_respects_retained_workspace_identity",
-      "preparation_cli_parent_projects_workspace_helper_diagnostic",
-      "preparation_cli_workspace_witness_codec_refuses_invalid_format",
-      "preparation_cli_workspace_witness_keeps_channel_failure_distinct_from_absence"
+      "native_provider_exec::tests::missing_workspace_attribution_refuses_before_exec_and_has_safe_gate_record",
+      "root_store::preparation_call::cli::level_tests::preparation_cli_cleanup_respects_retained_workspace_identity",
+      "root_store::preparation_call::cli::level_tests::preparation_cli_parent_projects_workspace_helper_diagnostic",
+      "root_store::preparation_call::cli::level_tests::preparation_cli_workspace_witness_codec_refuses_invalid_format",
+      "root_store::preparation_call::cli::level_tests::preparation_cli_workspace_witness_keeps_channel_failure_distinct_from_absence"
      ]
     },
     {
@@ -1989,9 +1995,9 @@
      "package": "swarm-cli",
      "target": "lib",
      "tests": [
-      "cli_changed_workspace_instance_explains_safe_recovery",
-      "cli_malformed_workspace_attribution_explains_safe_recovery",
-      "cli_missing_workspace_attribution_explains_safe_recovery"
+      "recorded_work_tests::cli_changed_workspace_instance_explains_safe_recovery",
+      "recorded_work_tests::cli_malformed_workspace_attribution_explains_safe_recovery",
+      "recorded_work_tests::cli_missing_workspace_attribution_explains_safe_recovery"
      ]
     },
     {
@@ -2015,11 +2021,11 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "missing_workspace_attribution_refuses_before_exec_and_has_safe_gate_record",
-      "preparation_cli_cleanup_respects_retained_workspace_identity",
-      "preparation_cli_parent_projects_workspace_helper_diagnostic",
-      "preparation_cli_workspace_witness_codec_refuses_invalid_format",
-      "preparation_cli_workspace_witness_keeps_channel_failure_distinct_from_absence"
+      "native_provider_exec::tests::missing_workspace_attribution_refuses_before_exec_and_has_safe_gate_record",
+      "root_store::preparation_call::cli::level_tests::preparation_cli_cleanup_respects_retained_workspace_identity",
+      "root_store::preparation_call::cli::level_tests::preparation_cli_parent_projects_workspace_helper_diagnostic",
+      "root_store::preparation_call::cli::level_tests::preparation_cli_workspace_witness_codec_refuses_invalid_format",
+      "root_store::preparation_call::cli::level_tests::preparation_cli_workspace_witness_keeps_channel_failure_distinct_from_absence"
      ]
     },
     {
@@ -2038,14 +2044,36 @@
    "position": 59,
    "key": "BIBA-IMPL",
    "id": "biba-01a13ba7-a478-7c80-9458-55d0de6efbaf",
-   "prs": [],
+   "prs": [
+    239
+   ],
    "recipes": [
     "trust-biba-rust",
     "trust-governance-rust"
    ],
-   "cargo": [],
-   "test_count": 0,
-   "attribution": "none"
+   "cargo": [
+    {
+     "manifest": "rust/Cargo.toml",
+     "package": "swarm-engine",
+     "target": "paea_git_promote_call",
+     "tests": [
+      "promote_call_refuses_effect_subject_below_i2_then_i2_promotes_once",
+      "promote_call_refuses_mandate_expired_after_agreement_then_readmits_once"
+     ]
+    },
+    {
+     "manifest": "rust/Cargo.toml",
+     "package": "swarm-engine",
+     "target": "paea_git_transfer_call",
+     "tests": [
+      "transfer_call_current_authority_prepares_once_and_reports_receipt",
+      "transfer_call_refuses_effect_subject_below_i2_then_i2_imports_once",
+      "transfer_call_refuses_other_service_root_without_preparation"
+     ]
+    }
+   ],
+   "test_count": 5,
+   "attribution": "function"
   },
   {
    "position": 60,
