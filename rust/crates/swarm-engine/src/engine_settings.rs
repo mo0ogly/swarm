@@ -1208,7 +1208,12 @@ impl EngineSettingsValues {
         self.p01_output_limits()?;
         self.definition_publication_key()?;
         if self.has_web_access_policy() {
-            self.web_access_policy()?;
+            // A legacy Ed25519-only authority key keeps the document readable;
+            // every consumer of the policy still refuses it.
+            match self.web_access_policy() {
+                Err(e) if e.reason() != "settings-web-access-key-classical" => return Err(e),
+                _ => {}
+            }
         }
         if self.runtime_temporary_directory.is_some() {
             self.runtime_temporary_directory()?;

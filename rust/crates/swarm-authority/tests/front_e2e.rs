@@ -108,8 +108,15 @@ fn daemon_front_signs_in_relays_and_engine_refuses_direct_access() {
     assert!(init.status.success(), "{}", String::from_utf8_lossy(&init.stderr));
     let initialized: serde_json::Value = serde_json::from_slice(&init.stdout).unwrap();
     assert_eq!(initialized["admin"], "ana");
-    let public_key = initialized["public_key"].as_str().unwrap().to_owned();
-    assert_eq!(public_key, prepared["public_key"].as_str().unwrap());
+    assert_eq!(initialized["public_key"], prepared["public_key"]);
+    // The engine pins the hybrid assertion key, never the Ed25519 journal key.
+    let public_key = initialized["assertion_public_key"].as_str().unwrap().to_owned();
+    assert_eq!(public_key, prepared["assertion_public_key"].as_str().unwrap());
+    assert_ne!(public_key, prepared["public_key"].as_str().unwrap());
+    // An existing installation reads the same key back without changing anything.
+    let shown = with_stdin(&["assertion-key"], b"");
+    assert!(shown.status.success(), "{}", String::from_utf8_lossy(&shown.stderr));
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&shown.stdout).unwrap()["assertion_public_key"], public_key.as_str());
     assert_eq!(code(&with_stdin(&["init", "--admin", "ana", "--display", "Ana"], b"other\n")), "authority-already-initialized");
     // A replaced seed cannot sign for this installation.
     let seed = p.join("configuration/authority-signing-seed");

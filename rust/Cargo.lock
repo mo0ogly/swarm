@@ -1571,6 +1571,7 @@ dependencies = [
  "swarm-enrollment-bootstrap",
  "swarm-enrollment-config",
  "swarm-enrollment-state",
+ "swarm-hybrid-signature",
  "swarm-identity-contract",
  "tempfile",
  "tokio",

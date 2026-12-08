@@ -7,6 +7,10 @@
     },
     "items": [
    {
+    "fr": "Les assertions du démon d’autorité portent une signature hybride Ed25519 et ML-DSA-65 (protocole v3). Le moteur refuse les assertions v2 et une clé d’autorité Ed25519 seule : après mise à jour, réinstaller le démon puis relancer « ./swarm.sh authority enable » pour épingler la clé hybride.",
+    "en": "Authority daemon assertions carry a hybrid Ed25519 and ML-DSA-65 signature (protocol v3). The engine refuses v2 assertions and an Ed25519-only authority key: after updating, reinstall the daemon and run \"./swarm.sh authority enable\" again to pin the hybrid key."
+   },
+   {
     "fr": "L’Admin peut épingler la clé publique hybride (Ed25519 et ML-DSA-65) de publication des définitions. Les paquets de définition portent toujours les deux signatures ; une clé ou une signature Ed25519 seule est refusée. Sans clé épinglée, aucun paquet n’est importable ; un paquet importé reste un plan prêt, ni converti ni libéré.",
     "en": "Admin can pin the hybrid (Ed25519 and ML-DSA-65) definition publication public key. Definition packages always carry both signatures; an Ed25519 key or signature alone is refused. Without a pinned key no package can be imported; an imported package remains a ready plan, neither converted nor released."
    },

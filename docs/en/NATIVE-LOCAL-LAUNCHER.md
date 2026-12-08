@@ -101,7 +101,20 @@ an initialized marker without pin/public key refuses before replacement. Failed
 or malformed settings readback reports that the daemon was installed but the
 remaining step did not run; it never becomes an empty success.
 
-Daemon and engine must share the assertion format (v1 and v2 are not
+**Hybrid assertions (v3).** Since 8 December 2026 the daemon signs every
+assertion with two algorithms, Ed25519 and ML-DSA-65, and the engine requires
+both; v1 and v2 assertions, signed with Ed25519 alone, are refused. The engine
+no longer pins the daemon's `public_key` but its hybrid
+`assertion_public_key`, derived from the same pinned seed and written by the
+installer to `/etc/swarm-authority/assertion_public_key`. Updating an existing
+installation: `./swarm.sh authority install` (sudo step, rewrites the binary
+and this key without touching accounts), then `./swarm.sh authority enable`.
+Until then the pair guard refuses to start the hybrid engine against a v2
+daemon, and a Root still holding an Ed25519-only key refuses to open the
+cockpit in `authority` mode (`settings-web-access-key-classical`). The
+installer was checked for syntax only: its run under sudo was not tried.
+
+Daemon and engine must share the assertion format (v1, v2 and v3 are not
 interchangeable). An engine v2 paired with a daemon v1 rejects assertion-format:
 refresh both components without disabling authority or accepting old assertions.
 The sudo stage needs the operator terminal when noninteractive permission is absent.
@@ -112,7 +125,7 @@ launcher refuses (exit 2, « Paire d’assertion incompatible » message) an eng
 replacement when the Root’s saved access mode is `authority` and the installed
 daemon and the candidate engine do not speak the same assertion protocol. The
 protocol is read from the embedded domain bytes
-(`swarm-authority-assertion-v2\0` then `v1`;
+(`swarm-authority-assertion-v3\0`, then `v2`, then `v1`;
 `rust/crates/swarm-authority/src/assertion.rs` signs and verifies with it).
 Pass cases: `owner-key` mode, a never-initialized Root (no `.swarm/state.db`),
 an absent installed daemon (nothing on disk to desynchronize), equal protocols.

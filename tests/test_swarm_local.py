@@ -21,10 +21,13 @@ SOURCE = Path(__file__).resolve().parent.parent
 # default binary path pointing there either. The candidate binary now lives in
 # the repository delivery area; override with SWARM_TEST_BINARY when needed.
 BINARY = os.environ.get("SWARM_TEST_BINARY", str(SOURCE / "bin" / "swarm"))
-# Assertion-domain marker compiled into every v2 daemon/engine binary
+# Assertion-domain marker compiled into every current (v3, hybrid) daemon/engine binary
 # (`rust/crates/swarm-authority/src/assertion.rs`); byte presence is the
 # launcher pair-guard observable.
-V2_MARKER = b"swarm-authority-assertion-v2\0"
+V2_MARKER = b"swarm-authority-assertion-v3\0"
+# Public half of a throwaway hybrid (Ed25519 + ML-DSA-65) assertion key, produced
+# once by the real daemon; the engine setting refuses anything shorter.
+HYBRID_KEY = (Path(__file__).resolve().parent / "fixtures" / "hybrid-assertion-public-key.txt").read_text().strip()
 
 
 class LocalWeb(unittest.TestCase):
@@ -110,7 +113,7 @@ class LocalWeb(unittest.TestCase):
                                                    capture_output=True, check=True).stdout)
         shown = run("engine-settings", "show", "--json")
         values = {**shown["values"], "web_access_mode": "authority",
-                  "web_authority_public_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"}
+                  "web_authority_public_key": HYBRID_KEY}
         change = {"schema_version": shown["schema_version"], "event_id": "launcher-authority-front",
                   "expected_revision": shown["revision"], "values": values,
                   "reason": "Launcher authority front test", "preview_token": ""}
@@ -339,8 +342,10 @@ class LocalWeb(unittest.TestCase):
         unit.write_text(f"[Service]\nExecStart=/x serve --pin P --listen {self.address} --engine {internal}\n")
         (fake / "etc").mkdir()
         (fake / "etc" / "public_key").write_text("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\n")
+        # The launcher pins this file, the hybrid assertion key, in the engine.
+        (fake / "etc" / "assertion_public_key").write_text(HYBRID_KEY + "\n")
         installed = fake / "installed"
-        # Fake daemons carry the v2 assertion-domain marker like the real one
+        # Fake daemons carry the current assertion-domain marker like the real one
         # (`rust/crates/swarm-authority/src/assertion.rs` is compiled in), so
         # the launcher pair guard recognizes them as the same protocol.
         installed.write_bytes(b"daemon v1 " + V2_MARKER)
@@ -359,7 +364,7 @@ class LocalWeb(unittest.TestCase):
             self.assertEqual((mode(), sudo_log.exists()), ("owner-key", False), "refusal had no effect")
             self.assertTrue(json.loads(run("status").stdout)["ready"])
             # Same protocol, differing bytes: the enable sha-comparison turns
-            # equal while the pair guard keeps recognizing the daemon as v2.
+            # equal while the pair guard keeps recognizing the daemon as current.
             built.write_bytes(b"daemon v1 " + V2_MARKER)
             run("authority", "enable", "--no-open")
             self.assertEqual(mode(), "authority")

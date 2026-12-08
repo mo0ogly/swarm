@@ -25,7 +25,7 @@
 //! same-origin` so the browser sends a real `Origin` with the form.
 //! Blocking work (SQLite journal, Argon2) runs on the blocking pool.
 use crate::{accounts::{AccountView, Accounts}, admin, assertion, audit, config::AuthorityConfig, policy, sessions::Sessions};
-use ed25519_dalek::SigningKey;
+use crate::assertion::SigningKey;
 use http::{header, HeaderValue, Method, Request, Response, StatusCode};
 use http_body_util::{combinators::BoxBody, BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
@@ -724,7 +724,7 @@ async fn relay(front: Arc<Front>, req: Request<Incoming>, english: bool) -> Resu
         }
     };
     let claims = assertion::Claims {
-        v: 2,
+        v: 3,
         subject: view.subject,
         roles: view.roles,
         integrity: view.integrity,

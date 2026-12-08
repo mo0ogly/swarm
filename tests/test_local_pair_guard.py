@@ -38,8 +38,12 @@ import swarm_local
 BINARY = os.environ.get("SWARM_TEST_BINARY", str(ROOT / "bin" / "swarm"))
 V2_MARKER = b"swarm-authority-assertion-v2\0"
 V1_MARKER = b"swarm-authority-assertion-v1\0"
+# Hybrid Ed25519 and ML-DSA-65 assertions: a v3 engine refuses v2 and v1.
+V3_MARKER = b"swarm-authority-assertion-v3\0"
 # Valid 32-byte base64 public key, as in test_swarm_local.py's mode switch.
-PUBLIC_KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+# Public half of a throwaway hybrid (Ed25519 + ML-DSA-65) assertion key; an
+# Ed25519-only key is no longer a usable authority key.
+PUBLIC_KEY = (Path(__file__).resolve().parent / "fixtures" / "hybrid-assertion-public-key.txt").read_text().strip()
 
 
 def protocol_bytes(*markers):
@@ -111,6 +115,27 @@ class PairGuardUnit(unittest.TestCase):
         self.assertIn("Paire d’assertion incompatible", message)
         self.assertIn("v1", message)
         self.assertIn("v2", message)
+
+    def test_classical_v2_daemon_with_hybrid_v3_engine_refused(self):
+        """Delivering a hybrid engine against an installed Ed25519-only daemon
+        must be refused before the engine stops, like the 2026-10-31 shape."""
+        self.daemon.write_bytes(protocol_bytes(V2_MARKER))
+        self.candidate.write_bytes(protocol_bytes(V3_MARKER))
+        message = self.refusal(self.settings_stub("stub-hybrid-engine", "authority"),
+                               daemon=self.daemon)
+        for fragment in ["Paire d’assertion incompatible", "v2", "v3"]:
+            self.assertIn(fragment, message)
+        self.assertEqual(self.daemon.read_bytes(), protocol_bytes(V2_MARKER))
+        self.assertEqual(self.candidate.read_bytes(), protocol_bytes(V3_MARKER))
+
+    def test_matching_hybrid_v3_pair_passes(self):
+        self.daemon.write_bytes(protocol_bytes(V3_MARKER))
+        self.candidate.write_bytes(protocol_bytes(V3_MARKER))
+        self.guard(self.settings_stub("stub-hybrid-match", "authority"), daemon=self.daemon)
+
+    def test_binary_with_old_and_new_markers_speaks_the_newest(self):
+        self.candidate.write_bytes(protocol_bytes(V2_MARKER, V3_MARKER))
+        self.assertEqual(swarm_local.assertion_protocol(self.candidate), "v3")
 
     def test_matching_v2_pair_passes(self):
         self.daemon.write_bytes(protocol_bytes(V2_MARKER))
@@ -246,7 +271,7 @@ class PairGuardPublicPath(unittest.TestCase):
         return result
 
     def test_restart_refusal_keeps_running_server_and_names_recovery(self):
-        """Incident shape on the public path: daemon v1 on disk, engine v2
+        """Incident shape on the public path: daemon v1 on disk, hybrid v3 engine
         candidate — restart refuses with exit 2 and the server keeps running."""
         self.start()
         self.switch_to_authority()
@@ -255,7 +280,7 @@ class PairGuardPublicPath(unittest.TestCase):
         self.daemon.write_bytes(protocol_bytes(V1_MARKER))
         result = self.restart(BINARY)
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-        for fragment in ["Paire d’assertion incompatible", "v1", "v2",
+        for fragment in ["Paire d’assertion incompatible", "v1", "v3",
                          "./swarm.sh authority install", "non arrêté"]:
             self.assertIn(fragment, result.stderr)
         self.assertNotIn("Paire d’assertion incompatible", result.stdout)
@@ -267,13 +292,13 @@ class PairGuardPublicPath(unittest.TestCase):
         self.assertTrue(self.server_alive(after))
 
     def test_restart_matching_pair_proceeds_and_replaces_the_server(self):
-        """Control: aligned v2/v2 pair passes; the restart completes and the
+        """Control: aligned v3/v3 pair passes; the restart completes and the
         running server is replaced (pid changes), proving the guard is not a
         blanket refusal."""
         self.start()
         self.switch_to_authority()
         before = self.state()
-        self.daemon.write_bytes(protocol_bytes(V2_MARKER))
+        self.daemon.write_bytes(protocol_bytes(V3_MARKER))
         result = self.restart(BINARY, code=0)
         self.assertNotIn("Paire d’assertion incompatible", result.stderr)
         after = self.state()
@@ -292,7 +317,7 @@ class PairGuardPublicPath(unittest.TestCase):
                               cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(init.returncode, 0, init.stderr)
         self.switch_to_authority()
-        self.daemon.write_bytes(protocol_bytes(V2_MARKER))
+        self.daemon.write_bytes(protocol_bytes(V3_MARKER))
         self.start()
 
 

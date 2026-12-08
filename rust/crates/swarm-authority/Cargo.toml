@@ -18,6 +18,7 @@ swarm-enrollment-state = { path = "../swarm-enrollment-state" }
 swarm-enrollment-authority = { path = "../swarm-enrollment-authority" }
 swarm-identity-contract = { path = "../swarm-identity-contract", features = ["serde"] }
 ed25519-dalek = { version = "=2.2.0", features = ["zeroize"] }
+swarm-hybrid-signature = { path = "../swarm-hybrid-signature" }
 getrandom = "=0.4.3"
 sha2 = "=0.10.9"
 base64 = "=0.22.1"

@@ -845,7 +845,7 @@ struct Attributed {
 enum AccessGate {
     OwnerKey,
     Authority {
-        key: ed25519_dalek::VerifyingKey,
+        key: swarm_authority::assertion::VerifyingKey,
         max_age_seconds: i64,
         nonces: std::sync::Mutex<swarm_authority::assertion::WindowNonces>,
         /// EP-06 witness and B8 attribution ledger (Root, operator UID).
@@ -1072,7 +1072,7 @@ impl NativeHttpService {
             Ok(policy) => match policy.mode {
                 swarm_engine::WebAccessMode::OwnerKey => Ok(AccessGate::OwnerKey),
                 swarm_engine::WebAccessMode::Authority { public_key } => Ok(AccessGate::Authority {
-                    key: ed25519_dalek::VerifyingKey::from_bytes(&public_key)
+                    key: swarm_authority::assertion::VerifyingKey::from_bytes(&public_key)
                         .map_err(|_| HttpServiceError::Refused("web-access-key-invalid"))?,
                     max_age_seconds: policy.assertion_max_age_seconds,
                     nonces: std::sync::Mutex::new(Default::default()),
@@ -1821,7 +1821,7 @@ mod tests {
     fn capabilities_document_discloses_access_mode_without_gate_secrets() {
         let owner_key = AccessGate::OwnerKey;
         let authority = AccessGate::Authority {
-            key: ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]).verifying_key(),
+            key: swarm_authority::assertion::SigningKey::from_seeds(&[7u8; 32], &[107u8; 32]).verifying_key(),
             max_age_seconds: 120,
             nonces: std::sync::Mutex::new(Default::default()),
             records: Default::default(),

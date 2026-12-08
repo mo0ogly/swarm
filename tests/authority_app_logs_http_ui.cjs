@@ -88,7 +88,7 @@ async function openAccessAudit(page, origin, expectedNetwork) {
  run(daemonBin,['init','--admin','ana','--display','Ana Admin',...base,'--json'],'ana pass\n');
  const root=path.join(scratch,'root');fs.mkdirSync(root,{mode:0o700});
  const cli=(args,input)=>run(engineBin,['--root',root,...args],input);
- cli(['init','--json']);const shown=cli(['engine-settings','show','--json']);const values={...shown.values,runtime_temporary_directory:scratch,web_access_mode:'authority',web_authority_public_key:prep.public_key};
+ cli(['init','--json']);const shown=cli(['engine-settings','show','--json']);const values={...shown.values,runtime_temporary_directory:scratch,web_access_mode:'authority',web_authority_public_key:prep.assertion_public_key};
  const change={schema_version:shown.schema_version,event_id:'authority-ui',expected_revision:shown.revision,values,reason:'Authority Admin UI fixture',preview_token:''};const input=path.join(root,'change.json');
  fs.writeFileSync(input,JSON.stringify(change));change.preview_token=cli(['engine-settings','preview','--input',input,'--json']).preview_token;fs.writeFileSync(input,JSON.stringify(change));cli(['engine-settings','apply','--input',input,'--json']);
  const adminToken='t301-fixture-admin-private-token';
