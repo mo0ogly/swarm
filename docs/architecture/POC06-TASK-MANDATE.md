@@ -300,3 +300,23 @@ Le fournisseur reste déterministe et les effets simulés. Les huit rendus374
 restent historiques : aucun navigateur disponible ne permet de qualifier le
 rendu380 ou une session humaine Authority. Voir le
 [suivi exact et les limites](../plans/actions-confiance/POC06-TASK-MANDATE.md#reprise-sans-glm--16-novembre-2026--image-installée380).
+
+
+### Sources déclarées pour les recettes native et HTTP
+
+Le manifeste natif déclare `tests/rust_native_http_cli.py` : le driver importe
+`rust_trust_biba`, qui importe ce helper au chargement du module, même si ce
+parcours ne démarre pas son serveur HTTP. Le manifeste HTTP déclarait déjà ce
+helper et importe aussi le driver natif. Les deux manifestes déclarent
+`rust/crates/swarm-engine/config/engine-settings.json`, lu par `fixture_area`
+si l’accès prouve les réglages sauvegardés absents. Déclarer ces sources ne
+modifie aucun réglage ni droit et ne justifie pas de copier une configuration
+privée active dans les preuves. La configuration effective de la fixture et
+les observations de résolution restent des entrées d’exécution distinctes.
+
+Cette déclaration couvre les imports locaux et le défaut statique identifiés,
+pas l’ensemble de CPython, du système ou du graphe de compilation. Les étapes,
+assertions et valeurs des deux recettes restent inchangées. Les résultats
+historiques64/13 gardent leurs entrées d’origine : les nouveaux inventaires
+ne complètent pas rétroactivement une empreinte manquante ni ne constituent
+une nouvelle exécution ou qualification de leurs parcours.

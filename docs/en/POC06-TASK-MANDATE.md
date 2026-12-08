@@ -280,3 +280,22 @@ Providers remain deterministic and effects simulated. The eight image374 renders
 remain historical: no available browser could qualify image380 rendering or a
 human Authority session. See the
 [exact evidence and limits](../plans/actions-confiance/POC06-TASK-MANDATE.md#reprise-sans-glm--16-novembre-2026--image-installée380).
+
+
+### Declared sources for the native and HTTP recipes
+
+The native manifest declares `tests/rust_native_http_cli.py`: the driver imports
+`rust_trust_biba`, which imports this helper at module load even when this journey
+does not start its HTTP server. The HTTP manifest already declared this helper
+and also imports the native driver. Both manifests declare
+`rust/crates/swarm-engine/config/engine-settings.json`, read by `fixture_area`
+when actual access proves saved settings absent. Declaring these sources changes
+no setting or authority and does not justify copying private live configuration
+into evidence. Effective fixture configuration and resolution observations remain
+separate execution inputs.
+
+This covers the identified local imports and static default, not the entire
+CPython, OS or compiler graph. Both recipes retain their steps, assertions and
+values. Historical64/13 results keep their original inputs: the new inventories
+do not retrospectively supply a missing hash and establish no new execution or
+qualification of either journey.

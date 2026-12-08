@@ -7392,5 +7392,6 @@
   "P01 — durée de la fenêtre": "P01 — window duration",
   "Fenêtre de cumul en secondes strictement positives. Renseigner les trois réglages P01 ensemble. La saisie ne donne aucun droit d’émission.": "Budget window in strictly positive seconds. Set the three P01 settings together. Saving grants no permission to send.",
   "Renseignez les trois réglages P01 ensemble ou laissez-les tous non configurés.": "Set all three P01 settings together or leave them all unconfigured.",
-  "Saisissez une durée de fenêtre P01 strictement positive.": "Enter a strictly positive P01 window duration."
+  "Saisissez une durée de fenêtre P01 strictement positive.": "Enter a strictly positive P01 window duration.",
+  "Agent natif — exécution et mandat courants requis": "Native agent — current execution and mandate required"
 }
