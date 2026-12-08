@@ -94,6 +94,8 @@ def parse_log(text, names):
         m = LINE.search(line)
         if m:
             name, outcome = m.group(1), m.group(2)
+            if not outcome and (o := OUTCOME.search(line[m.end():])):
+                outcome = o.group(1)  # foreign output sits between the name and the outcome
             pending = None if outcome else name
         elif pending and (o := OUTCOME.search(line)):
             name, outcome, pending = pending, o.group(1), None

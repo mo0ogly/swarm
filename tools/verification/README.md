@@ -5578,9 +5578,28 @@ the named entries.
 `--include-ignored` exécute aussi les tests ignorés. L'appelant fournit alors
 par l'environnement ce que chacun exige (fixture source conservée, binaire
 livré et son empreinte) ; une précondition absente fait échouer le test.
-Lancer ces tests un par un tant qu'ils partagent une même fixture conservée.
+
+Chaque test est désigné par son chemin libtest complet et sélectionné avec
+`--exact` : un test homonyme d'un autre module n'est ni exécuté ni crédité.
+Le manifeste (`schema_version` 2) déclare dans `serial_targets` les cibles
+dont les tests lisent la fixture source conservée ; elles s'exécutent
+toujours avec `--test-threads=1`, visible sur la ligne de commande en tête
+de leur journal. Le lanceur sort en 1 dès qu'un processus Cargo sort non nul,
+qu'un test échoue ou qu'un test attendu n'est pas observé. Une sortie Cargo
+non nulle qu'aucun test nommé en échec n'explique donne le verdict
+`target-error` aux entrées de cette cible. Garde de régression :
+`python3 -m unittest tools/verification/test_biba_recette.py`.
 
 `--include-ignored` also runs ignored tests. The caller then provides through
 the environment what each one requires (retained source fixture, delivered
-binary and its digest); a missing precondition makes the test fail. Run such
-tests one at a time while they share one retained fixture.
+binary and its digest); a missing precondition makes the test fail.
+
+Each test is named by its full libtest path and selected with `--exact`: a
+test of the same name in another module is neither run nor credited. The
+manifest (`schema_version` 2) lists in `serial_targets` the targets whose
+tests read the retained source fixture; they always run with
+`--test-threads=1`, shown on the command line at the top of their log. The
+runner exits 1 as soon as a Cargo process exits non-zero, a test fails or an
+expected test is not observed. A non-zero Cargo exit that no named failed
+test explains gives the `target-error` verdict to the entries of that target.
+Regression guard: `python3 -m unittest tools/verification/test_biba_recette.py`.

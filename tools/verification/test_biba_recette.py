@@ -42,6 +42,12 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(recette.parse_log(log, {'a::tests::guard'}), {'a::tests::guard': 'ok'})
 
 
+    def test_outcome_after_foreign_output_on_the_same_line_is_attached(self):
+        """Another thread may print between the name and the outcome (pass 4, T3.05)."""
+        log = 'test a::tests::guard ... q03-receiver-returned: verify the receiver outcomeok\n'
+        self.assertEqual(recette.parse_log(log, {'a::tests::guard'}), {'a::tests::guard': 'ok'})
+
+
 class VerdictTests(unittest.TestCase):
     """Entry verdicts and overall failure flag."""
 
