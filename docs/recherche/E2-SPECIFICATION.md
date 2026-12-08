@@ -44,9 +44,9 @@ E1 restent attachées à leurs empreintes et à leur exécution.
 Le RFC 9110 distingue sémantique idempotente et reprise après réponse perdue.
 Wu et al. rapportent un double paiement après restauration ; ACRFence motive
 la distinction entre identifiant régénéré et intention persistante. Le comparateur
-sémantique proposé par ACRFence reste à évaluer. [RFC 9110, §9.2.2](sources/ietf-2022-rfc9110/FICHE.md),
-[Wu et al., §V.C et §VI](sources/wu-et-al-2026-safe-to-resume/FICHE.md),
-[ACRFence, §3–6](sources/zheng-et-al-2026-acrfence/FICHE.md)
+sémantique proposé par ACRFence reste à évaluer. RFC 9110, §9.2.2 (référence de recherche non incluse ici, `sources/ietf-2022-rfc9110/FICHE.md`),
+Wu et al., §V.C et §VI (référence de recherche non incluse ici, `sources/wu-et-al-2026-safe-to-resume/FICHE.md`),
+ACRFence, §3–6 (référence de recherche non incluse ici, `sources/zheng-et-al-2026-acrfence/FICHE.md`)
 
 Le contrat de données PAEA distingue le calcul d’une clé métier et sa réservation.
 La primitive Git documente l’incertitude après envoi de COMMIT et la réconciliation

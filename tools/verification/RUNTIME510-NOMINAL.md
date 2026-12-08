@@ -6,11 +6,11 @@
 
 L'image normale est sélectionnée par son SHA complet et son profil retenu, pas par le nom 510 seul. Les scripts exigent un Root fictif déjà possédé, son marqueur de naissance et un dossier de sortie neuf. Le marqueur protège d'un mélange accidentel ; il n'authentifie personne. Le support et les temporaires passent par la garde existante de `recipe.py run`, sans repli local.
 
-- `recipes/runtime510-reference-public-nominal.json` : instance exacte du premier essai avec le helper existant ; échec conservé au planner, avant reviewer.
+- [`runtime510-reference-public-nominal.json`](../../docs/recherche/runtime510-recettes-historiques/runtime510-reference-public-nominal.json) : instance exacte du premier essai avec le helper existant ; échec conservé au planner, avant reviewer.
 - `runtime510_planner_transport.py` : extrait les instructions de la source archivée vérifiée, reçoit les workflows publics planner/subplanner du vrai binaire, puis fixe les deux préfixes avant exécution. Le programme inerte lit tout le suffixe JSON de stdin, refuse doublons/constantes non finies/framing inconnu et écrit son témoin dans le cwd I0. Deux nouvelles activations publiques du même Work créent délégation et tâche ; l'activation échouée et les plafonds sont conservés.
 - `runtime510_worker_control.py` : nouveau préflight du worker après fin des deux planners, programme inerte figé pour cet appel, workspace explicite et rapport réel. Le budget USD10/réserve1 vient du helper public préexistant et est sa première configuration de worker, jamais relèvement d'un budget existant. Le rapport reste dans I0 ; aucun fichier Root n'est créé pour rendre le contrôle vert. Refus du contrôle et relectures sont conservés avant verdict partiel.
 
-Les trois JSON sous `recipes/` sont des **instances de l'expérience**, avec chemins, Work et préconditions enregistrés. Ne pas les relancer inchangés : sorties déjà utilisées et états consommés refusent. Pour une nouvelle expérience autorisée, préparer des sorties neuves et un état possédé approprié, déclarer les arguments des scripts et les intrants, puis utiliser le lanceur permanent et sa commande `verify`. Cela ne permet ni clonage d'une mission pour éviter un plafond, ni remise à zéro du Work observé.
+Les trois JSON du [dossier historique](../../docs/recherche/runtime510-recettes-historiques/) sont des **instances de l'expérience**, avec chemins, Work et préconditions enregistrés. Ne pas les relancer inchangés : sorties déjà utilisées et états consommés refusent. Une entrée déclarée à l’époque, `tools/verification/build_entry.py`, est absente du dépôt courant. Pour une nouvelle expérience autorisée, préparer des sorties neuves et un état possédé approprié, déclarer les arguments des scripts et les intrants, puis utiliser le lanceur permanent et sa commande `verify`. Cela ne permet ni clonage d'une mission pour éviter un plafond, ni remise à zéro du Work observé.
 
 ## Verdicts
 
@@ -22,4 +22,4 @@ Les constantes req-1/child/task, budgets de délégation1/3 et usage7/8 sont les
 
 Les fonctions décrivent leurs entrées, sorties, erreurs et limites dans leurs docstrings. Les erreurs CLI traversent `invoke`, qui conserve argv et canaux bruts ; les wrappers conservent le traceback et relisent l'état après le refus attendu du contrôle. Une assertion échouée arrête le parcours. La revue de ces scripts est locale, pas indépendante ; ils ne sont pas intégrés comme moteur accepté.
 
-[Rapport et index de preuves](../../docs/recherche/RUNTIME510-EXECUTION-20261207.md). [English](RUNTIME510-NOMINAL.en.md).
+Rapport et index de preuves local : `docs/recherche/RUNTIME510-EXECUTION-20261207.md`. [English](RUNTIME510-NOMINAL.en.md).

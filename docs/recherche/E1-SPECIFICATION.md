@@ -1,6 +1,6 @@
 # E1 · Liaison entre accord et effet sur un récepteur fictif
 
-Version de spécification 2, 16 novembre 2026. Rédaction directe à la demande de Fabrice, méthodes du corpus et `spec-builder`. Contrat expérimental de la fixture Python/SQLite. Son exécution et ses limites sont suivies dans [le rapport E1](E1-RESULTATS.md). E1 développe la première expérience de la [synthèse](SYNTHESE-01.md#expériences-proposées-et-ordre-de-dépendance).
+Version de spécification 2, 16 novembre 2026. Rédaction directe à la demande de Fabrice, méthodes du corpus et `spec-builder`. Contrat expérimental de la fixture Python/SQLite. Son exécution et ses limites sont suivies dans [le rapport E1](E1-RESULTATS.md). E1 développe la première expérience de la synthèse (référence de recherche non incluse ici, `SYNTHESE-01.md#expériences-proposées-et-ordre-de-dépendance`).
 
 ## Question, hypothèse et portée
 
@@ -14,9 +14,9 @@ La frontière testée comprend présentation, enregistrement de l’accord, rés
 
 ## Ancrage dans les sources
 
-Loopjacking impose un témoin A exécuté et un appel direct B refusé avant de qualifier une substitution. Le texte distingue présentation incomplète et modification après accord, avec un témoin négatif où la reprise conserve la liaison. [Fiche Loopjacking, §3–4 et §6 de la source](sources/kumar-2026-loopjacking/FICHE.md)
+Loopjacking impose un témoin A exécuté et un appel direct B refusé avant de qualifier une substitution. Le texte distingue présentation incomplète et modification après accord, avec un témoin négatif où la reprise conserve la liaison. Fiche Loopjacking, §3–4 et §6 de la source (référence de recherche non incluse ici, `sources/kumar-2026-loopjacking/FICHE.md`)
 
-Le contrat PAEA décrit les termes liés à l’empreinte, puis borne la portée du rapprochement d’un accord fourni. POC-06 décrit une revalidation avant un effet en mémoire. Ces passages ont été relus dans le checkout local sur la base `2d06746f7`, avec modifications préexistantes. E1 définit sa propre fixture proposée ci-dessous. [Contrat PAEA](../architecture/PAEA-CONTRACT.md#canonicalisation-paea-json-v1), [rapprochement hors ligne](../architecture/PAEA-CONTRACT.md#rapprocher-un-accord-fourni--incrément22), [POC-06](../architecture/POC06-TASK-MANDATE.md#contrat-exécuté)
+Le contrat PAEA décrit les termes liés à l’empreinte, puis borne la portée du rapprochement d’un accord fourni. POC-06 décrit une revalidation avant un effet en mémoire. Ces passages ont été relus dans le checkout local sur la base `2d06746f7`, avec modifications préexistantes. E1 définit sa propre fixture proposée ci-dessous. [Contrat PAEA](../architecture/PAEA-CONTRACT.md#canonicalisation-paea-json-v1), [rapprochement hors ligne](../architecture/PAEA-CONTRACT.md#rapprocher-un-accord-fourni--incrément22), POC-06 (référence de recherche non incluse ici, `../architecture/POC06-TASK-MANDATE.md#contrat-exécuté`)
 
 ## Rôles, droits et observation
 

@@ -107,7 +107,7 @@ utilisables depuis le dépôt ; le service installé ne consomme pas cette fixtu
 
 ## Localisation des preuves
 
-[Index local des emplacements et SHA-256](E1-PREUVES.json). Le disque SWARM
+Index local des emplacements et SHA-256 (référence de recherche non incluse ici, `E1-PREUVES.json`). Le disque SWARM
 a été recontrôlé monté sur /run/media/fpizzi/SWARM, device /dev/sda1, ext4,
 UUID 144f255c-3c71-43aa-9ae6-c46a6e5b8a9f. Les preuves ont été synchronisées
 puis relues. L’index contient la commande de restauration et conserve les deux
