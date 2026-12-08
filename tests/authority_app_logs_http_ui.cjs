@@ -92,6 +92,7 @@ async function engineReady(address,root,child){
  const page=await browser.newPage();page.setDefaultTimeout(0);page.setDefaultNavigationTimeout(0);
  const expectedRefusals=new Map();
  const responseDiagnostics=[];
+ const workAdmissionRefusals=[];
  page.on('pageerror',e=>errors.push('pageerror: '+e.message));
  page.on('console',m=>{
   if(m.type()!=='error')return;
@@ -104,6 +105,8 @@ async function engineReady(address,root,child){
   const header=r.headers()['x-authority-failure'];
   errors.push('http: '+r.status()+' '+r.request().method()+' '+r.url()+(header?' ['+header+']':''));
   if(r.status()!==503||new URL(r.url()).pathname!=='/api/v1/works')return;
+  const frame=r.request().frame();
+  workAdmissionRefusals.push({page:frame?new URL(frame.url()).pathname:null,status:r.status()});
   // Preserve only public codes from this failure boundary, never response bytes.
   const known=new Set(['web-workers-saturated','web-workers-stopping','web-server-stopping',
    'authority-audit-unavailable','authority-entropy','authority-state','busy']);
@@ -134,10 +137,16 @@ async function engineReady(address,root,child){
  check('real anonymous task refusal', rejectTask.status===401,rejectTask.status);
  const deniedHistory = await fetch(origin+'/api/v1/authority/log?position=all', {redirect:'manual'});
  check('anonymous history access is refused', [401,403].includes(deniedHistory.status),deniedHistory.status);
- await page.goto(origin+'/login?lang=fr');
+ // Sign in directly to the page whose logs are under examination. Loading the
+ // default Cockpit first also starts mission reads in this same browser.
+ const signedInPage='/native-runtime.html?lang=fr';
+ const login=new URL('/login',origin);
+ login.searchParams.set('lang','fr');
+ login.searchParams.set('next',signedInPage);
+ await page.goto(login.href);
  await page.type('input[name=subject]','ana');await page.type('input[name=password]','ana pass');
  await Promise.all([page.waitForNavigation(),page.click('button[type=submit]')]);
- check('real sign-in',!page.url().includes('/login'));
+ check('real sign-in',new URL(page.url()).pathname==='/native-runtime.html');
  for (const [url,file] of sources) {
   const result=await page.evaluate(async url=>{const response=await fetch(url);return {status:response.status, bytes:Array.from(new Uint8Array(await response.arrayBuffer()))}},url);
   check('matched protected asset '+url,result.status===200&&digest(Buffer.from(result.bytes))===digest(fs.readFileSync(path.join(repo,file))));
@@ -177,7 +186,6 @@ async function engineReady(address,root,child){
   [400,'authority-log-filter-invalid'],[409,'authority-log-snapshot-stale'],
  ].every(([status,code])=>refusals.some(row=>row.status===status&&row.code===code&&row.level==='warn'&&row.phase==='refused')));
  check('diagnostics omit filter text and the snapshot value',!logStderr.includes('private-filter-sentinel')&&!logStderr.includes(firstRead.snapshot));
- await page.goto(origin+'/native-runtime.html?lang=fr');
  await page.waitForSelector('[data-native-view="admin"]');
  await page.click('[data-native-view="admin"]');
  await page.waitForSelector('[data-authority-log-jump]',{visible:true});
@@ -476,6 +484,6 @@ async function engineReady(address,root,child){
 finally{
  if(browser)await browser.close();
  for(const child of children)child.kill('SIGINT');
- fs.writeFileSync(path.join(output,'checks.json'),JSON.stringify({success,checks,errors},null,2)+'\n');
+ fs.writeFileSync(path.join(output,'checks.json'),JSON.stringify({success,checks,errors,workAdmissionRefusals},null,2)+'\n');
  if(success)console.log('PASS AUTHORITY_APPLICATION_LOGS_AUTHENTICATED '+checks.length);
 }})();

@@ -142,6 +142,8 @@ jobs:
           binary="$(cat .cache/ci-native-candidate/binary.path)"
           python3 tests/rust_wasm_validation_control.py --binary "$binary" --profile .cache/ci-native-candidate/profile.json \
             --control "$SWARM_RUNNER_TMPDIR/wasm-control-target/debug/swarm-wasm-validation" --output .cache/ci-wasm-native-graph
+      - name: Check PAEA file observations through the recipient CLI
+        run: TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --locked --manifest-path rust/Cargo.toml -p swarm-cli --test paea_file_target
       - name: Check authority log rotation and history through Admin
         env:
           CHROME_BIN: /usr/bin/google-chrome
@@ -155,8 +157,6 @@ jobs:
           sha256sum bin/swarm rust/target/release/swarm-authority > .cache/ci-authority-logs/binaries.sha256
           node tests/authority_app_logs_http_ui.cjs bin/swarm rust/target/release/swarm-authority .cache/ci-authority-logs/browser
           sha256sum -c .cache/ci-authority-logs/binaries.sha256
-      - name: Check PAEA file observations through the recipient CLI
-        run: TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --locked --manifest-path rust/Cargo.toml -p swarm-cli --test paea_file_target
       - name: Check versioned project-memory derivation and revocation
         run: |
           printf 'T307: start Rust checks at %s\n' "$GITHUB_SHA"
