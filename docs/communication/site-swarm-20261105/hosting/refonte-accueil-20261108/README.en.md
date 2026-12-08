@@ -5,7 +5,7 @@
 **Status: integrated and built locally, not published.** The public site has
 since moved to release `20261108-industrie-198687e6de8b` (published by another
 session at 21:14). The redesign was rebuilt on that base and chained with the
-SEO step (see [`../seo-20261108/`](../seo-20261108/README.en.md)); the new
+SEO step documented in the local `../seo-20261108/` folder. The new
 Industrie article is featured automatically. Figures below (396/397 files)
 describe the first build on the Renseignement base. No VPS file, Nginx
 configuration, DNS record or `current` link was changed.
@@ -23,9 +23,11 @@ the three theme headings and the “New” / “Other sectors” labels are adde
 
 ## Files and contract
 
+The `--report` option creates a new file outside both release trees. Existing files are preserved.
+
 - `build_home_redesign.py` (documented functions), `home-layout.json`,
-  `test_build_home_redesign.py` (8 tests: witness, idempotence, future article
-  insertion, refusals), `build-report.json` (inventories and delta).
+  `test_build_home_redesign.py` (9 tests: witness, idempotence, future article
+  insertion, refusals), and locally generated `build-report.json` (inventories and delta).
 - Input: `/media/fpizzi/Lexar/renseignement-site-20261108/stage`, whose 396
   hashes equal the verified live inventory (still unchanged after the build).
 - Output: `/media/fpizzi/Lexar/refonte-accueil-20261108/stage`, 397 files.
@@ -38,7 +40,7 @@ the three theme headings and the “New” / “Other sectors” labels are adde
 
 ## Verification and limits
 
-Tests 8 OK; local server: FR/EN, 31 internal links and 31 assets without error,
+Tests 9 OK; local server: FR/EN, 31 internal links and 31 assets without error,
 26 cards; geometry checked at 1024 px and 375 px, no horizontal overflow. Two
 defects found and fixed (white scope note on navy; top grid not stacking on
 mobile). Not done: full visual inspection (browser pane hidden after the first

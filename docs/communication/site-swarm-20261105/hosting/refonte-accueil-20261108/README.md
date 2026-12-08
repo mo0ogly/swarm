@@ -5,7 +5,7 @@
 **État : intégrée et construite localement, non publiée.** Le site public est
 passé entre-temps à la release `20261108-industrie-198687e6de8b` (publiée par
 une autre session à 21:14). La refonte a été reconstruite sur cette base et
-chaînée avec le SEO : voir [`../seo-20261108/`](../seo-20261108/README.md),
+chaînée avec le SEO, documenté dans le dossier local `../seo-20261108/`,
 sortie `/media/fpizzi/Lexar/site-refonte-seo-20261108/`. Le nouvel article
 Industrie apparaît automatiquement à la une, ce qui confirme sur des données
 réelles la compatibilité avec les ajouts d’articles. Les chiffres ci-dessous
@@ -32,12 +32,14 @@ choix éditorial de la refonte, pas une catégorie issue des articles.
 
 - `build_home_redesign.py` — transformation, fonctions documentées.
 - `home-layout.json` — vitrine, thèmes et libellés FR/EN.
-- `test_build_home_redesign.py` — 8 tests (témoin, idempotence, ajout futur
+- `test_build_home_redesign.py` — 9 tests (témoin, idempotence, ajout futur
   d’article, refus : slug absent, index ≠ fr, carte dupliquée, sortie existante,
   slug placé deux fois). Fixtures sous `.swarm-fixtures/`, rien sous `/tmp`.
-- `build-report.json` — inventaires et delta de la dernière construction.
+- `build-report.json` — rapport généré localement, avec les inventaires et le delta.
 
 ## Contrat
+
+L’option `--report` crée un fichier neuf en dehors des arborescences source et de sortie. Un fichier existant est préservé.
 
 - Entrée : un arbre public complet. Utilisé : `/media/fpizzi/Lexar/renseignement-site-20261108/stage`,
   dont les 396 empreintes égalent `../renseignement-20261108/public-inventory.json`
@@ -60,7 +62,7 @@ python3 build_home_redesign.py /media/fpizzi/Lexar/renseignement-site-20261108/s
 
 ## Vérifications effectuées
 
-- Tests : `python3 -m unittest test_build_home_redesign` → 8 OK.
+- Tests : `python3 -m unittest test_build_home_redesign` → 9 OK.
 - Serveur local `127.0.0.1:8961` sur la sortie : FR et EN, 31 liens internes
   et 31 ressources sans erreur, 26 cartes, pastilles et thèmes traduits.
 - Géométrie à 1024 px : à la une à gauche, quatre secteurs à droite, trois

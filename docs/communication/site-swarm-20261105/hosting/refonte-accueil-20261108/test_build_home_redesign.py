@@ -8,6 +8,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -131,6 +132,29 @@ class BuildHomeRedesignTest(unittest.TestCase):
         self.build(base)
         with self.assertRaisesRegex(home.LayoutError, 'already exists'):
             self.build(base)
+
+    def test_cli_report_requires_fresh_path_outside_release_trees(self):
+        base = make_tree(self.work / 'base')
+        output = self.work / 'out'
+        existing = self.work / 'existing.json'
+        existing.write_bytes(b'original')
+        expected = home.inventory(base)
+        argv = ['build_home_redesign.py', str(base), str(output), '--layout', str(self.layout)]
+        for report in (base / 'fr.html', output / 'report.json', existing):
+            with self.subTest(report=report):
+                with patch.object(sys, 'argv', [*argv, '--report', str(report)]):
+                    with self.assertRaisesRegex(home.LayoutError, 'Report'):
+                        home.main()
+                self.assertFalse(output.exists())
+                self.assertEqual(home.inventory(base), expected)
+                self.assertEqual(existing.read_bytes(), b'original')
+
+        fresh = self.work / 'fresh.json'
+        with patch.object(sys, 'argv', [*argv, '--report', str(fresh)]):
+            home.main()
+        report = json.loads(fresh.read_bytes())
+        self.assertEqual(set(report['delta']), home.MANAGED)
+        self.assertEqual(home.inventory(base), expected)
 
     def test_refuses_slug_placed_twice(self):
         bad = dict(LAYOUT, showcase=['swarm-d'])

@@ -297,16 +297,29 @@ def build(baseline, output, layout_path):
 
 
 def main():
-    """CLI: ``build_home_redesign.py BASELINE OUTPUT [--layout FILE] [--report FILE]``."""
+    """Build a release and optionally create a report on a fresh external path.
+
+    A report inside either tree or at an existing path is refused before the
+    build. A later report write error may leave the output tree on disk.
+    """
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('baseline', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--layout', type=Path, default=HERE / 'home-layout.json')
     parser.add_argument('--report', type=Path)
     args = parser.parse_args()
+    report_path = None
+    if args.report is not None:
+        report_path = args.report.resolve()
+        if any(report_path.is_relative_to(tree.resolve()) for tree in (args.baseline, args.output)):
+            raise LayoutError('Report must be outside the baseline and output trees')
+        if report_path.exists() or args.report.is_symlink():
+            raise LayoutError(f'Report already exists: {args.report}')
     report = build(args.baseline, args.output, args.layout)
-    if args.report:
-        args.report.write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
+    if report_path is not None:
+        with report_path.open('x', encoding='utf-8') as stream:
+            json.dump(report, stream, indent=2)
+            stream.write('\n')
     print(json.dumps({k: report[k] for k in ('outputFiles', 'homeCssVersion')} | {'deltaFiles': sorted(report['delta'])}), flush=True)
 
 
