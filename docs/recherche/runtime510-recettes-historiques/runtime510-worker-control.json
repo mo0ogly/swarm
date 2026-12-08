@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "id": "runtime510-worker-control-observation",
+  "inputs": [
+    "rust/crates/swarm-engine/config/engine-settings.json",
+    "tests/fixture_area.py",
+    "tests/rust_agent_model_route.py",
+    "tests/rust_manual_mission.py",
+    "tests/rust_mission_report_relay.py",
+    "tests/rust_mission_task_order.py",
+    "tests/rust_mission_watch_planning.py",
+    "tests/rust_mission_watch_public.py",
+    "tests/rust_mission_watch_worker.py",
+    "tests/rust_native_parent_death.py",
+    "tests/rust_native_review_inputs.py",
+    "tests/rust_native_review_preview.py",
+    "tests/rust_native_reviewer.py",
+    "tests/rust_native_task_validation.py",
+    "tests/rust_native_task_validation_failures.py",
+    "tests/rust_planning_activation.py",
+    "tests/rust_planning_bootstrap.py",
+    "tests/rust_planning_budget.py",
+    "tests/rust_planning_call_inputs.py",
+    "tests/rust_planning_call_preview.py",
+    "tests/rust_planning_decision.py",
+    "tests/rust_planning_failure_recovery.py",
+    "tests/rust_planning_native_run.py",
+    "tests/rust_planning_rejection_recovery.py",
+    "tests/rust_planning_worker_public_flow.py",
+    "tests/rust_review_departed_owner.py",
+    "tests/rust_reviewer_claim_candidate.py",
+    "tests/rust_workspace_fifo_completion.py",
+    "tools/verification/build_entry.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/delivery_storage.py",
+    "tools/verification/recipe.py",
+    "tools/verification/verify_native_profile.py",
+    "tools/verification/runtime510_planner_transport.py",
+    "tools/verification/runtime510_worker_control.py"
+  ],
+  "environment": {
+    "PYTHONDONTWRITEBYTECODE": "1"
+  },
+  "steps": [
+    {
+      "id": "real-worker-and-control-observation",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/runtime510_worker_control.py",
+        "--binary",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/restored/image/swarm-510",
+        "--birth",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/nominal-01/source/owned-root-aebcbb9ad6529267f105f695294b4b941c1810b202e33082d2451b7f9a76c632.json",
+        "--root",
+        "/run/media/fpizzi/SWARM2/tmp/swarm-model83-s5euu2ix",
+        "--work",
+        "w-658a27180b9733c588d06467",
+        "--expected-binary-sha256",
+        "fb1b4046420b41c69d6168fa73311c1624824b9e41d3c49e13536cfbf0a80911",
+        "--output",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/worker-control-01"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "OBSERVED worker completed; control outcome retained; nominal not qualified"
+      ],
+      "required_stderr": []
+    }
+  ]
+}
