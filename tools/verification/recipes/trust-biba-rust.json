@@ -24,6 +24,8 @@
     "docs/actions-confiance-rust.md",
     "docs/architecture/BIBA-RUST.md",
     "docs/en/BIBA-RUST.md",
+    "docs/architecture/BIBA-GOUVERNANCE-RUST.md",
+    "docs/en/BIBA-GOVERNANCE-RUST.md",
     "docs/en/actions-confiance-rust.md",
     "version_history.json",
     "tests/rust_trust_biba_unit.py",
@@ -40,7 +42,8 @@
       ],
       "expected_exit": 0,
       "required_stdout": [
-        "BIBA_UNIT_PASS 30 named tests",
+        "BIBA_UNIT_PASS 31 named tests",
+        "test trust::proof::tests::audit_requires_mandate_admission_before_request ... ok",
         "PASS BIBA_UNIT_proof",
         "PASS BIBA_UNIT_root"
       ],

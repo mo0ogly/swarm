@@ -360,9 +360,10 @@ pub(crate) fn decode_key(raw: &str) -> Result<Vec<u8>, E> {
 mod tests {
     use super::*;
     use serde_json::json;
-    /// Build a real authorized producer chain before injecting any proof fault.
-    /// Fixed time/credentials are fixtures, never runtime defaults or authority.
-    fn fixture() -> ProofExport {
+    /// Record an authorized simulated transaction in fresh in-memory state.
+    /// Fixed time and credentials are fixture inputs. Unexpected producer
+    /// errors panic before callers inject a fault.
+    fn fixture() -> State {
         let now = time::OffsetDateTime::from_unix_timestamp(1792880000).unwrap();
         let mut st = State::initial();
         let cfg = json!({"schema_version":1,"event_id":"config","expected_revision":0,"reason":"Proof integrity fixture","policy":{"mandate_ttl_seconds":3600,"unknown_reconcile_seconds":0,"evidence_retention_days":365,"require_separation":true},"identities":[{"subject":"requester","token":"fixture-requester-token","integrity":1,"roles":["requester"]},{"subject":"approver","token":"fixture-approver-token","integrity":2,"roles":["approver"]},{"subject":"admin","token":"fixture-admin-token","integrity":3,"roles":["admin","effect"]}]});
@@ -424,13 +425,13 @@ mod tests {
             json!({"action_id":a["id"]}),
             now,
         );
-        export(&st).unwrap()
+        st
     }
     /// Intact producer witness then cryptographic and semantic faults, including a
     /// freshly rehashed forged event. Merely verifying its hash would miss this.
     #[test]
     fn proof_rejects_alteration_truncation_reorder_and_resigned_semantic_forgery() {
-        let original = fixture();
+        let original = export(&fixture()).unwrap();
         verify_chain(&original).unwrap();
         let key = [7u8; 32];
         let pin = anchor(&original, &key).unwrap();
@@ -458,5 +459,78 @@ mod tests {
             format!("receipt-{}", digest(intent).unwrap());
         e.hash = evidence_hash(e).unwrap();
         assert!(verify_chain(&changed).is_err());
+    }
+
+    /// Admit and commit a transaction before reversing only the two admissions
+    /// in the isolated journal. Rehash the prefix and update receipt references
+    /// so the audit verdict isolates the order from all other evidence links.
+    #[test]
+    fn audit_requires_mandate_admission_before_request() {
+        let mut st = fixture();
+        let action_id = st.ledger[0].action_id.clone();
+        let query = serde_json::to_vec(&json!({"action_id": action_id})).unwrap();
+        let audit = |state: &State| -> serde_json::Value {
+            serde_json::from_slice(&super::super::audit::transaction(state, &query).unwrap())
+                .unwrap()
+        };
+        let witness = audit(&st);
+        assert_eq!(witness["chain_verified"], true);
+        assert_eq!(witness["transaction_verified"], true);
+        assert_eq!(witness["complete"], true);
+        assert_eq!(witness["missing_evidence"], json!([]));
+
+        st.evidence.swap(0, 1);
+        let [request, mandate, approval, commit] = st.evidence.as_mut_slice() else {
+            panic!("expected exactly four transaction events");
+        };
+        assert_eq!(
+            (mandate.kind.as_str(), mandate.result.as_str()),
+            ("mandate-create", "admitted")
+        );
+        assert_eq!(
+            (request.kind.as_str(), request.result.as_str()),
+            ("request", "admitted")
+        );
+        assert_eq!(
+            (approval.kind.as_str(), commit.kind.as_str()),
+            ("approve", "commit")
+        );
+        request.sequence = 1;
+        request.previous_hash.clear();
+        request.hash = evidence_hash(request).unwrap();
+        mandate.sequence = 2;
+        mandate.previous_hash.clone_from(&request.hash);
+        mandate.hash = evidence_hash(mandate).unwrap();
+        approval.previous_hash.clone_from(&mandate.hash);
+        approval.hash = evidence_hash(approval).unwrap();
+        commit.previous_hash.clone_from(&approval.hash);
+        let effect = commit.effect_receipt.as_mut().unwrap();
+        let intent = effect.intent.as_mut().unwrap();
+        intent.approval_digests = vec![approval.hash.clone()];
+        let result = effect.result.as_mut().unwrap();
+        result.connector_receipt = format!("receipt-{}", digest(intent).unwrap());
+        let stored = st
+            .connector_receipts
+            .get_mut(&intent.idempotency_key)
+            .unwrap();
+        stored.intent = Some(intent.clone());
+        stored.result = Some(result.clone());
+        commit.hash = evidence_hash(commit).unwrap();
+        verify_chain(&export(&st).unwrap()).unwrap();
+
+        let reordered = audit(&st);
+        assert_eq!(reordered["chain_verified"], true);
+        assert_eq!(reordered["transaction_verified"], false);
+        assert_eq!(reordered["complete"], false);
+        assert_eq!(reordered["state"], witness["state"]);
+        assert_eq!(
+            reordered["missing_evidence"],
+            json!(["mandate-admission-order"])
+        );
+        for (after, before) in [(0, 1), (1, 0), (2, 2), (3, 3)] {
+            for key in ["kind", "result", "object_id", "content_digest", "original_digest"] {
+                assert_eq!(reordered["events"][after][key], witness["events"][before][key]);
+            }
+        }
     }
 }

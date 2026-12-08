@@ -49,6 +49,8 @@
       "expected_exit": 0,
       "required_stdout": [
         "GOVERNANCE_UNIT_PASS 11 named tests",
+        "test governance_audit_links_pending_and_completed_transaction ... ok",
+        "test governance_review_revocation_preserves_historical_audit ... ok",
         "test governance_reconcile_survives_later_group_conflict ... ok"
       ],
       "required_stderr": []
