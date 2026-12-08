@@ -2055,6 +2055,1201 @@ before `cfg(test)` remain identical (SHA256
 Local proof does not replace required checks on the published head; PR #20
 retains their current outcome and the merge decision.
 
+## BF-L0-A — proposed first bounded batch after realignment (8 November 2026)
+
+**Current state: A-1/A-2/A-3 established; A-4 and BF-L0-A closed within declarative/miniature scope. Global BF-L0 remains open.** See the application update at the end of this section. Initial framing below is retained as history.
+
+**Documentary preparation only; neither applied nor qualified.** Resumed on main
+`b4e07cb26066cffdb20b36ac2fc9c60f758cb23e` in the realigned primary checkout.
+PR #20 and Git realignment fixed none of R01–R13. Concurrent plan edits are retained;
+no recipe, source, configuration, fixture, historical proof or delivered version is
+changed by this preparation. Codex owns the work; implementation and executable
+checks require later authority. No development, test, build, provider, payment,
+browser or service started; no commit/push requested for this batch.
+
+### Pilot choice and limit
+
+Three options compared: changing all 21 manifests would cross different consumers
+and profiles; starting with the four native recipes from the initial mapping
+requires fixture choices and the still-open R01/02/07 contracts. **Proposed choice:
+two protocol recipes**, without external S/C results in their traced steps. This
+does not authorize running them: their cases create disposable Git repositories
+and/or Roots, and their compiler graph still needs qualification. It avoids reusing
+an old native fixture to fix a certain shared omission.
+
+Current reading: the initial six manifests retain their BF-L0 recorded hashes and
+still omit the three shared inputs below. This does not refresh the other fifteen
+mappings or their proof. `git_reference_transaction.rs::Fixture::new` constructs a
+synthetic repository; `paea_git_intent.rs::root` initializes a temporary Root. No
+historical SOURCE/WRITER/CURRENT result is read in the traced cases. The first
+target retains its selected Git and bytes; this does not qualify all Cargo tools.
+
+### Future bounded diff: six additions, no redesign
+
+Only these two manifests are correction candidates in BF-L0-A:
+
+| File under `tools/verification/recipes/` | Exact additions to `inputs`, once each | R01–R13 scope |
+| --- | --- | --- |
+| `paea-native-git-reference-transaction.json` | `tests/fixture_area.py`; `tools/verification/cargo_space_guard.py`; `.cargo/storage-policy.json` | Declarative portions of R03 and R04 for this recipe. |
+| `paea-native-git-intent.json` | The same three paths. | Same scope, separately established for this recipe. |
+
+Both already declare `.cargo/config.toml` and
+`web/paea-examples/v1/payment-document.json`: do not duplicate them or invent an
+R05 omission there. Preserve steps, test names/counts/assertions, environment,
+Cargo targets, features, policies and output directories. Do not remove an extra
+input merely because a traced case does not consume it. Future documentation stays
+in this plan and its FR counterpart; the public runner contract is unchanged. No
+other manifest, runner, wrapper, setting or test code belongs to this initial diff.
+
+**Why these inputs:** `recipe.py::run_recipe` imports the helper before steps; the
+helper resolves saved settings or the shipped default. `.cargo/config.toml`
+selects the wrapper, which loads its persisted policy. Retaining these bytes makes
+absence/change visible in the declared inventory; the name `inputs` establishes
+neither actual consumption nor semantic validation.
+
+### Future prerequisites, sequence and acceptance
+
+| Bounded stage | Prepared action, not executed now | Observable criterion / stop condition |
+| --- | --- | --- |
+| A-0 — protect baseline | Read HEAD, concurrent diff, both manifests and runner→helper/config→wrapper→policy; retain pre-edit bytes. | Changed sources require a fresh mapping, preserving work and historical hashes rather than silently reusing them. |
+| A-1 — minimal edit | Only after correction authority, add six entries and update FR/EN tracking. | Semantic diff limited to these additions; steps/environment/assertions identical; no wider globs or `.swarm`/node_modules/target entries. Review both recipes separately. |
+| A-2 — observe inventory | After check authority, use existing snapshot/archive functions to retain selected paths/hashes for each recipe and read back the archive. Do not execute manifest Cargo commands for this check. | All three new paths are selected/archived with matching bytes in each recipe. Other inputs remain distinct from effective compiler dependencies; valid JSON or nonempty patterns alone do not suffice. |
+| A-3 — isolated control/refusal/recovery | Under separate test authority, reuse `test_recipe.py` contracts and an isolated miniature containing copies of the three files and their declarations. Inert control commands, never wrapper/Cargo; retain derivation and scope. Valid control before every injection. | Declared file missing before snapshot: `recipe-input-pattern-empty`, no step starts. Declared bytes changed after snapshot: `recipe-declared-inputs-changed`, next step never starts. Restore original in a fresh output: valid control again. Retain originals/causes; never mutate actual checkout files for injection. |
+| A-4 — close only this sub-batch | Bind recipe, before/after bytes, archive, cause, recovery and byte review to one revision; use `verify` for complete run evidence when the format permits. | Never call an incomplete snapshot package verified run evidence; intact FAIL stays FAIL. Claim six entries corrected and retention checked only after A-1 through A-3 are established; otherwise separate prepared, applied and unverified. |
+
+Read existing tests `RecipeTests.test_pass_verify_and_exclusive_history`,
+`test_zero_tests_and_source_mutation_cannot_pass` and
+`test_exit_failure_retains_cause_and_stops_then_recovers` are resumption points,
+**not executed**. Their generic runner coverage does not prove the six entries were
+added: A-2 remains necessary. Exact support for per-file A-3 variants is still to
+be prepared without changing the runner; if new permanent support is needed,
+replan the file allowlist **before** extending it. A miniature does not establish
+success of the two original protocol recipes.
+
+A-3 control prerequisite: reuse the setup read in `RecipeTests.setUp` (actual helper
+copied into `tests/fixture_area.py`, explicit valid setting in the fake repository
+only), then add wrapper/policy copies. The test setting must select the owned
+private area; observe TMPDIR and any actual fallback before variants. Without a
+valid setting/default, the miniature could refuse before the intended boundary and
+mask the cases: it is not a valid control. A synthetic setting or its success does
+not qualify the project's saved setting.
+
+A-3 concerns missing/drifting declared bytes. Hashable invalid JSON is not refused
+by snapshot merely for its semantics: wrapper policy validation and setting
+resolution remain distinct, uncovered checks. No new timeout, retry, storage
+threshold or right is proposed. Failure stops dependent work; resume only after a
+corrected prerequisite and fresh proof, never by changing a pin or reusing old output.
+
+### Remaining thirteen corrections and next-batch prerequisites
+
+| Group | BF-L0-A outcome / retained next work | Owner and resumption prerequisite |
+| --- | --- | --- |
+| R01 + R02 | Outside pilot. Prepare coherent result links and actually read proofs for affected native consumers, including additional occurrences. | Codex; select admissible fixtures, distinguish old analytical proof from fresh BF-L1 birth. Never run a recipe still affected by BF-P2-R1. |
+| R03 + R04 | Declarative portions for only two of 21 recipes. Safe projection/provenance of resolved setting and actual fallback, effective Cargo configs and policy validation remain open. | Codex; A-4 outcome then consumer-specific review before expanding to the other 19. No settings reset or threshold change. |
+| R05 | Missing definite include in effect-reconcile/affected CLI targets is a later static-diff candidate; effective graph remains unknown. | Codex; reread each include/target/profile, then retain compiler inputs under appropriate authority. |
+| R06 | Declarative runner versus collector choice remains unresolved. No collector invoked or assumed applicable by its name. | Codex; exact target coverage: current collector covers engine lib/repository, not complete qualification of these two protocol targets. |
+| R07 | Immutable birth proof versus mutable Root state separation remains necessary for the native bench. | Codex; identity, initial state, admitted mutations and barrier-bound retention before historical Root reuse; no live snapshot here. |
+| R08 | Relevant tools/environment, unified features/profiles, executables and proof reuse remain to bind. | Codex; bounded effective-input qualification, without whole environment/secrets or assumed normal profile. |
+| R09 | Independent later static candidate: i18n script/resources actually read by four recipes. No rebuild needed to prepare this diff. | Codex; reread four manifests and --check mode, whose existing outputs are read inputs. No implicit BF-L0-A expansion. |
+| R10 | External image selection/pin/profile outside pilot; retain historical bin/swarm mismatch without presenting it as a current measurement. | Codex; recover qualified historical image or qualify current image before adapting recipe. Never bless present bytes by changing only the pin. |
+| R11 + R12 + R13 | Produced outputs versus inputs, touch replacement, browser identity and served resources outside pilot. | Codex; actual artifact resolution/binding and browser-flow review before a dedicated batch, without touching sources to manufacture freshness. |
+
+Fabrice retains implementation/execution authority for each batch. Recommended
+sequence: **declarative BF-L0-A pilot**, then define the native R01/02/07 batch and
+static R05/R09 additions; R06/R08 qualification and R10–R13 images/journeys have
+their own prerequisites. No automatic BF-L1/BF-L5/BF-P3 transition; even a successful
+pilot closes neither full R03/R04 nor BF-L0. Scenarios 03-F/03-B retain attribution,
+absence, receipt and fencing contracts; no product effect or financial capability
+is inferred from this preparation.
+
+Current increment review: only FR/EN plan appendices and the local register are
+written; no operator policy, function/docstring or product error path changes.
+Described refusals are read in the current runner, still to be observed in planned
+variants. Hashes below bind the decision to read passages, not test outcomes.
+
+| Source relue / Read source | SHA-256 |
+| --- | --- |
+| `tools/verification/recipes/paea-native-git-reference-transaction.json` | `09a4a07914cc9c97eb77c766823c09778a4628a9b7d9e096d58512ddb1bbe43c` |
+| `tools/verification/recipes/paea-native-git-intent.json` | `e2d478da120bce223bead78109f427794ef957a05a58cb046c3bb30092e30fdf` |
+| `tools/verification/recipe.py` | `348c9154cf1db9c2c2d6e187d5cb90d86b5125c8290159a6453193b037dbf74b` |
+| `tools/verification/test_recipe.py` | `01b7a228be5422f3f30c7d21ebe81d61b2fb9abf1b090d118b5414e26ee1c118` |
+| `tests/fixture_area.py` | `4ece994bd492dc4e44adf24388ed50073ceeff7e74527cd106b31824c8ce566c` |
+| `.cargo/config.toml` | `31bee734fefe516086f75b642c1ca537e54997d684e4cc5c983951e01157ca72` |
+| `tools/verification/cargo_space_guard.py` | `09b7d45c78c64282dee6265be2d26cea6066505963465e2a50a856f1fe8d5916` |
+| `.cargo/storage-policy.json` | `5e392baf7d475a34bd1c4614636682cd4e01bd21b007a3d4845b1e822c7f26dd` |
+| `rust/crates/swarm-engine/tests/git_reference_transaction.rs` | `fa3ed15210465b128ca2ea0be6aed984034b26367c5932a413f9fe71b211ed3e` |
+| `rust/crates/swarm-engine/tests/paea_git_intent.rs` | `2efc8a7d028a5f0fe815b299997cc642499936cd3fc2e9cc184ffe2741892d2b` |
+
+
+### BF-L0-A — authorized declarative application (8 November 2026)
+
+Fabrice now authorizes the six additions in both manifests and FR/EN plan updates,
+without tests, compilation, provider calls or service starts. Earlier framing and
+hashes remain historical; this record supplements their status.
+
+**A-0 completed and A-1 applied within their static scope.** Three entries added
+once per recipe: `tests/fixture_area.py`,
+`tools/verification/cargo_space_guard.py`, `.cargo/storage-policy.json`.
+Already declared .cargo/config.toml and payment-document.json remain unchanged.
+Diff/JSON-object review establishes only six added inputs; old input order, steps,
+environment, assertions and other fields are preserved. This establishes a
+declarative edit, not consumption during execution. No call to `snapshot`,
+`archive_inputs`, `run_recipe`, the collector or `verify`.
+
+| Stage | Actual state after this request | Remaining prerequisite |
+| --- | --- | --- |
+| A-0 | Baseline b4e07cb26, sources read, originals/hashes retained before writing. | Later changes require remapping before reuse. |
+| A-1 | Six entries applied; static diff and JSON syntax review only. | No runtime result inferred; no commit/push performed. |
+| A-2 | Not executed. | Authority for selection/retention checks, then actual archive readback and bound hashes. |
+| A-3 | Not executed; controls/refusals/recovery unverified. | Test authority, valid setup described above and bounded variant support. |
+| A-4 | Not closed. | A-2/A-3 established on matching inputs, complete proof and reviewed scope. |
+
+R03/R04 are **partially applied, not qualified**, for these two manifests only.
+Setting projections, effective configuration and compiler graph remain open; no
+rollout to the other nineteen recipes. R01/02 and R05–R13 retain prior status and
+prerequisites; BF-L0/BF-L1/BF-P3 are not cleared. Next proposed step is A-2 under
+appropriate authority, then A-3; neither is implicitly authorized here.
+
+Byte-bound review: no operator choice, threshold, deadline or retry changes. The
+policy is now declared as an input, without changing its bytes or validation. No
+function/docstring or error branch changes; existing runner refusals are read
+contracts, not replayed results. Runner, helper, wrapper, policies and test sources
+remain intact. Atomic edits follow backup and original-byte revalidation; concurrent
+changes are preserved. This plan and its FR counterpart document the increment;
+no product delivery, version_history or embedded-context rebuild applies to these
+declarations. Hashes below separate historical input from the local correction.
+
+| Manifeste / Manifest | SHA-256 avant / before | SHA-256 après / after |
+| --- | --- | --- |
+| `tools/verification/recipes/paea-native-git-reference-transaction.json` | `09a4a07914cc9c97eb77c766823c09778a4628a9b7d9e096d58512ddb1bbe43c` | `cda8d6c60e1624ab63b9ee40c1603c5a411d6695b408df5d3a99e0563abc6ee0` |
+| `tools/verification/recipes/paea-native-git-intent.json` | `e2d478da120bce223bead78109f427794ef957a05a58cb046c3bb30092e30fdf` | `455034b5bf48e98c4573e7673e89cfcaa1855cf37743b2ac146a56716fbb85b2` |
+
+
+### BF-L0-A — A-2 selection and archiving verified (8 November 2026)
+
+Fabrice authorizes A-2 and FR/EN tracking only, without tests, compilation, provider
+calls or service starts. **A-2 is established for all six occurrences: three paths
+in each recipe.** A-1 remains applied; A-3 is unexecuted and A-4 is open. Prior
+“A-2 not executed” records remain historical, superseded for current status here.
+
+Actual method: load only `recipe.py` with bytecode writes disabled; directly call
+existing `snapshot`, then `archive_inputs`, then `snapshot` again. No `run_recipe`,
+`main`, `verify_evidence`, collector, fixture helper, Cargo wrapper or recipe
+command invoked; no test module imported. Manifests match A-1 hashes; retained
+runner SHA-256 is
+`348c9154cf1db9c2c2d6e187d5cb90d86b5125c8290159a6453193b037dbf74b`.
+
+Separately observed for each recipe: every added path is declared once, selected
+and archived; archived bytes match read bytes and the selected hash. Full declared
+inventories match before/after; archive members are unique and exactly match the
+inventory, with all members read back and compared. Manifests and runner remain
+unchanged during the check.
+
+| Recette / Recipe | SHA-256 manifeste / manifest | Fichiers sélectionnés et archivés / selected and archived files | SHA-256 declared-inputs.tar.gz |
+| --- | --- | --- | --- |
+| `paea-native-git-reference-transaction` | `cda8d6c60e1624ab63b9ee40c1603c5a411d6695b408df5d3a99e0563abc6ee0` | 866 | `39fc0540b9e9a74252c1b0c359e7264447cfed65b2678059c309483b26c568ac` |
+| `paea-native-git-intent` | `455034b5bf48e98c4573e7673e89cfcaa1855cf37743b2ac146a56716fbb85b2` | 868 | `2e4ce84e8a82b9100d865f8a19cc3dbf86f78f448a7ea7574db4927481966697` |
+
+| Entrée présente dans chacune des deux archives / Entry in both archives | Octets / bytes | SHA-256 sélection = archive / selection = archive |
+| --- | --- | --- |
+| `tests/fixture_area.py` | 3873 | `4ece994bd492dc4e44adf24388ed50073ceeff7e74527cd106b31824c8ce566c` |
+| `tools/verification/cargo_space_guard.py` | 6545 | `09b7d45c78c64282dee6265be2d26cea6066505963465e2a50a856f1fe8d5916` |
+| `.cargo/storage-policy.json` | 63 | `5e392baf7d475a34bd1c4614636682cd4e01bd21b007a3d4845b1e822c7f26dd` |
+
+The first two rows count complete declared inventories, not six distinct files:
+the six occurrences correspond to three shared files. Selection alone does not
+establish that other declared inputs were effectively compiled or consumed.
+
+Fresh local Unix staging for `publish`, which uses `os.link`:
+`.cache/bf-l0-a-a2-20261108T202944Z/`. Original manifests/runner, invocation, dirty Git
+state, before/after inventories, archives and inventory-check outcomes are retained.
+This is not complete runner execution evidence: the outcome is `a2-summary.json`,
+without a recipe PASS or inappropriate `verify` call.
+
+Lexar was observed mounted rw on `/dev/sda1` (vfat), with available space for this
+evidence. Outer archive retaining staging metadata:
+`/media/fpizzi/Lexar/swarm-evidence/bf-l0-a-a2-20261108T202944Z/a2-evidence.tar.gz`.
+Every staged file was compared with the copy after fsync; both inner archives and
+all six occurrences were then read back from that USB copy. Outer SHA-256:
+`97568e109864434ea6d859922897f10cd4cb2d18a262b5fbec6e5879de010225`.
+Local path/hash/restore-command index: `.cache/bf-l0-a-a2-20261108-index.json`.
+Local staging remains retained.
+
+Limits: local declared-byte selection/retention evidence for this revision and
+dirty state, not author authentication, delivered profile, effective environment
+or compiler graph. The inner `archive_inputs` archive does not establish original
+executable permissions; retain this limit for build restoration. Saved settings,
+TMPDIR resolution/fallback and semantic policy validation were not exercised. A-3
+missing/drifting-input and recovery variants remain unverified; later input changes
+require remapping before reuse.
+
+Next: A-3 after test authority and valid isolated-control preparation, then A-4
+with applicable evidence. R03/R04 remain partial; no rollout or BF-L0/BF-L1/BF-P3
+clearance inferred. Codex owns tracking; Fabrice retains remaining authority. No
+source/recipe/setting changed for this check; only FR/EN plans and the local register
+change. Concurrent work is preserved. No new operator policy, function/docstring
+or product error path; no service, product delivery/version_history, embedded
+context, commit or push.
+
+### BF-L0-A — A-3 authorized support scope and execution (8 November 2026)
+
+Fabrice now authorizes isolated A-3 fixtures, without compilation, providers or
+services, then commit/push of BF-L0-A work only. Replan before support extension:
+add only `tools/verification/bf_l0_a_inputs.py` and permanent recipe
+`tools/verification/recipes/bf-l0-a-inputs.json`, with FR/EN tracking. Shared runner
+and existing tests stay unchanged.
+
+Original native recipes supply declarations, never executable argv: extract their
+three added inputs, copy into private fake repositories and exercise two Python
+sentinels. Planned matrix: two recipes × three inputs × two faults, each with valid
+control, fault and recovery on restored bytes: 36 passages. Six missing files must
+refuse before any step; six post-snapshot drifts must stop before sentinel two.
+The 24 controls/recoveries must succeed. Counts derive from the matrix, not a
+budget/timeout. Valid synthetic setting, observed effective TMPDIR; no existing
+Root, wrapper, Git, Cargo, browser or model invoked by fixture steps.
+
+Publication decision: dedicated branch without a PR, because protected main would
+require compilation CI excluded here. Commit excludes concurrent plan/checkout
+changes, including adjacent X batches. A-4 remains separate; A-3 outcomes below
+remain to establish.
+
+### BF-L0-A — A-3 initial-control replan (8 November 2026)
+
+Retained first attempt: `bf-l0-a-a3-run-20261108T204503Z`, driver failure
+`a3-unexpected-tmpdir` before any fault injection. Both control sentinels had
+succeeded; mkdir(parents=True) created the intermediate area as 0775, so the runner
+correctly selected its private fallback. Bench setup defect, not product-defect
+evidence. Original cause/mode/environment retained. Bounded correction: explicitly
+create only the owned fixture-area with mode 0700 before the runner; no shared
+chmod, product setting or fallback change. Keep TMPDIR assertion. Codex owns the
+resumption; fresh output only after changed prerequisite, original FAIL retained.
+
+### BF-L0-A — A-3 established results and bounded publication (8 November 2026)
+
+**A-3 completed on isolated miniatures, not native argv.** Permanent recipe
+`tools/verification/recipes/bf-l0-a-inputs.json` and versioned driver
+`tools/verification/bf_l0_a_inputs.py`. Use a byte-identical shared-runner copy;
+A-1 manifests supply only the three declared paths. Original Cargo commands are
+never passed to execution. Only two Python sentinels and a declared injection
+control are used. Explicit private fixture area, synthetic setting and effective
+TMPDIR observed; no product Root, mission or database initialized.
+
+| Exercised matrix | Groups | Valid controls | Observed faults | Successful recoveries |
+| --- | --- | --- | --- | --- |
+| reference-transaction: three inputs × missing/modified | 6 | 6 | 3 expected REFUSED + 3 FAIL | 6 |
+| intent: three inputs × missing/modified | 6 | 6 | 3 expected REFUSED + 3 FAIL | 6 |
+| Total | 12 | 12 | 6 REFUSED + 6 FAIL | 12 |
+
+36 named passages, 24 miniature PASS, six CLI exit-2 refusals before output/steps
+with `recipe-input-pattern-empty`, six CLI exit-1 FAIL with
+`recipe-declared-inputs-changed`. Each drift changes only its target in before/after
+inventories: sentinel one observed, sentinel two absent. Each missing-input refusal
+has zero sentinel delta. Restore original bytes, then recover with the same
+miniature recipe in fresh output. Recipe immutable per group; event history and
+fault evidence preserved. Injection flag is itself declared/captured; no actual
+checkout input removed/changed for injection. No business policy validation inferred.
+
+Actual CLI `verify` checked all 30 complete inner runs: 24 PASS and six intact FAIL;
+FAIL never becomes PASS. Six preflight refusals have no fabricated run or false
+verify. Permanent outer recipe PASS and verify exit 0. First setup attempt remains
+an intact FAIL, verified with exit 1; changed prerequisite 0775→0700 is documented
+in the preceding replan. No unchanged retry or overwritten historical result.
+Counts, causes, streams, argv and source bytes retained.
+
+Full proof on mounted Lexar: 1022 files read back after fsync in a Unix-metadata
+archive, including both attempts and their fixtures:
+`/media/fpizzi/Lexar/swarm-evidence/bf-l0-a-a3-20261108T204601Z/a3-evidence.tar.gz`.
+SHA-256: `bb9aeb2f296c84a42e92a7f9caf7b5e13d9a91911137dda8b1bcb3ed66305ad2`.
+Local location/source/restore index: `.cache/bf-l0-a-a3-20261108-index.json`.
+Both attempts and all fixtures also remain local at indexed paths. A-2 remains
+scoped historical proof; miniature results do not requalify full native inventories.
+
+Increment review: 2×3×2 matrix/counts are test data; 0700 and ancestor checks are
+private-control prerequisites, not new operator policy. No deadline/retry/budget.
+Driver docstrings describe inputs, outputs, errors and owned effects. Exceptions,
+CLI exits, causes and integrity are checked; faults retained and dependent-step
+stop observed. Initial setup defect is corrected only in fixture support; runner
+and fallback unchanged. Lesson: explicitly create private control parents; leaf
+mode in mkdir(parents=True) does not establish intermediate modes. Code/plan carry
+this into later contexts; no embedded agent context or active process reloaded.
+
+A-1/A-2/A-3 established within declarative/miniature scopes. **A-4 remains open** for
+sub-batch closure review on applicable evidence; BF-L0, complete R03/R04 and 03-F/03-B
+are not accepted. No financial effect inferred. No compilation, provider, browser,
+service or product/version delivery started. Requested commit/push includes only
+this work on a dedicated branch; no PR/compilation CI or further main integration
+authorized here. Preserve primary checkout/index; construct commit through a
+separate index, excluding concurrent changes and neighboring X batches 15/16.
+
+
+### BF-L0-A — A-4 review and bounded sub-batch closure (8 November 2026)
+
+**A-4 established; BF-L0-A closed within its bounded scope: six corrected input
+declarations, checked selection/archive retention and miniature refusal/recovery.**
+Fabrice authorizes A-1/A-2/A-3 review and closure if established, then commit/push.
+Review binds candidate `de5a762fbeb6757ee9352b2f41c8da5cefcac1fe`, matching relevant
+primary-checkout bytes and archived originals. This is local same-conversation
+review, not independent review or engine acceptance. Prior A-4-open states remain
+historical.
+
+| Closure criterion | Read proof and established outcome | Retained limit |
+| --- | --- | --- |
+| A-1: exact six additions, recipe behavior preserved | Before/after archives and hashes checked; three additional inputs once per manifest, old input order and all other fields identical. After manifests match candidate de5a762fb and read current bytes. | No native command executed for this review. |
+| A-2: six selected/retained occurrences | Both inventories/archives and every member read: 866/868 files, identical before/after sets and hashes, three new entries per archive matching A-1/A-3 bytes. | Historical declared inventories, not compiler graph or complete current dirty-state proof. |
+| A-3: valid controls, causes, stop and recovery | Raw exhaustive 2 recipes × 3 inputs × 2 faults: 24 PASS, 6 REFUSED, 6 FAIL. Exact causes, zero sentinel delta for missing inputs, only first sentinel for drift, only target changes, recovery on original bytes and unchanged recipe. | Two inert derived Python commands, not native Git/intent recipe success. |
+| Complete integrity without replay | Current verify_evidence reads 33 complete copied USB evidence directories: 30 from successful matrix, both historical PASS/FAIL envelopes and initial-setup control. FAIL remains FAIL; six preflight refusals have no fabricated verified run. | No scenarios replayed; no verify applied to an A-2-only package. |
+| Matching relevant byte chain | A-1 after manifest = A-2 original = A-3 source = commit/checkout for both recipes; shared helper/wrapper/policy/runner bound by SHA-256, driver sources tied to candidate. | No claim that all concurrent native source bytes match published commit. |
+| Original failure retained, justified recovery | Archived parent mode 0775 and initial fallback read; only driver diff explicitly creates owned parent 0700. All twelve corrected groups retain parent mode 0700. Shared runner/helper/wrapper/policy match across attempts. | Bench setup corrected; no general absence-of-effect or OS confinement guarantee. |
+
+33 verifications are proof readback, **not 33 new tests**. The 36 A-3 passages remain
+those of the preceding batch. No new run_recipe, compilation, provider, browser
+or service. USB archive hashes, all A-2 inventory members and 1022 A-3 files were
+reconciled; received streams/causes/events examined beyond result labels.
+
+A-4 review and links to original proof:
+`/media/fpizzi/Lexar/swarm-evidence/bf-l0-a-a4-20261108T205712Z/a4-review.tar.gz`.
+SHA-256: `030368c42322001ba6fef6c7fa7c4d6afbaa855ed1378ff689e119b8476ee428`.
+Copy read back after fsync; local scope/location/restore index:
+`.cache/bf-l0-a-a4-20261108-index.json`. A-1/A-2/A-3 originals, including first FAIL,
+remain unchanged; no substituted or lost history.
+
+**Still open:** global BF-L0 and full R03/R04 (resolved-setting projection, native
+invocation fallback, effective configuration/profile/tools), the other nineteen
+recipes and R01/02/R05–R13 obligations. Closure qualifies no complete native recipe,
+BF-L1/BF-L5/BF-P3, 03-F/03-B scenario or financial capability. A-2 does not become
+qualification of the current dirty checkout; changed relevant inputs require
+remapping and, when necessary, fresh authorized proof.
+
+Retained next work: define coherent native R01/02/07 batch and static R05/R09
+additions, then their qualifications/tools/images under recorded prerequisites.
+No further implementation decided here. Codex owns tracking; Fabrice retains
+remaining authority. Private-parent lesson stays in driver/history without shared
+policy changes.
+
+Documentary increment review: no operator choice, function/docstring or error path
+changes; only evidence-backed scope conclusion changes. FR/EN plans updated
+together, concurrent work preserved. No product delivery/version_history or
+embedded-context rebuild. Closure docs commit uses a separate index and existing
+BF-L0-A branch; primary main/index remain in place, with no PR or compilation CI.
+
+## BF-L0-B — authorized B-0/B-1 and B-3 drafting (9 November 2026)
+
+**Current status: B-0/B-1/B-2 established within scope, B-3 documented, B-4 established; BF-L0-B closed within its declaration/retention/R07 specification scope.
+Overall BF-L0 remains open.**
+Fabrice's explicit authorization relayed from A3 covers B-0/B-1 and B-3 drafting,
+without tests, builds, providers, services, commit/push or publication. The
+local proposal `docs/plans/actions-confiance/reprises-veille-x-20261108/03-resultats-inconnus/LOT-BF-L0-B.md`
+and dated inventory remain historical. BF-L0-A retains its bounded closure.
+
+### B-0 — baseline, inspected chain and limits
+
+Work continues in the canonical checkout used for increments A,
+`/home/fpizzi/Documents/ChatGPT/swarm`, also resolved through
+`/home/fpizzi/workspace/swarm`. The welcoming worktree
+`/home/fpizzi/.codex/worktrees/pr20-ci-rotation/swarm` remains clean and detached,
+without realignment. Preparation HEAD `79b8d854a8e1aab4cc5d6f896b6cdb116918a34a`;
+B-0 reading HEAD `fe49bd4e49c4124f6c1c80e1919bb4b41ab2f083`; concurrent main advanced during inspection.
+All 16 preparation hashes match at B-0, including recipe, plans and historical
+data. This is neither an atomic checkout snapshot nor compiler-graph
+qualification. Relevant bytes are compared before editing; documentation is
+appended to existing content, preserving index/branch and concurrent changes.
+No technical exclusion between chats is claimed: changed bytes require stopping
+the affected write and refreshing inspection, never deleting a lock.
+
+S, O and C retain the paths defined in the BF-L0 diagnosis. Static inspection:
+
+| Link / fact actually read | Source and scope |
+| --- | --- |
+| `SWARM_PAEA_SOURCE_FIXTURE=S` → S/result → result.root and work → born(S, root) → RootStore::open(root, true) → current publication | `rust/crates/swarm-engine/tests/paea_git_promote_call.rs:54–107`. Harness requires PASS/task_accepted/paid_provider=false; these fields do not certify current state. Only SOURCE is read by this chain; WRITER and CURRENT remain configured without direct consumption in this target. |
+| Historical result | S/result SHA-256 `bc58ae6b3492da38697f45d438f116f79c545ad8f0236ad4c5de9ddbea779218`; reports work `w-fa7924d3b377d750cc855fc0`, canonical Root `.swarm-fixtures/swarm-model83-u5rvobb_`. Reports PASS, no new native observation. |
+| Birth search | Manual read-only traversal of S real directories, no symlink following: eight directories, zero symlinks, one candidate `native/inspection/workers/planning/setup/owned-root-a418069ad56f41e99ee2c5c8e9e74e9bf0f80545d48a0f714ee60e2baebfe3ff.json`, SHA-256 `4b9e81d0231d6d940b2a78caf03377c246f81f951dbcb0318270ca9bdedbe1a3`. Its root matches result.root; actor_authenticated=false, runtime_permission=false. born checks the root match after JSON parsing, not authenticity of these other fields. |
+| Inspected producers | `tests/rust_agent_model_route.py:68–91` publishes birth before CLI init; `tests/rust_native_first_publication.py:159` publishes result after assertions. Current source only: exact historical run lineage not newly authenticated. Birth has no work field: linkage uses result and root, no invented work link in birth. |
+| Mutable Root entry | owned_with applies Trust then reads revision and scope (`paea_git_promote_call.rs:347–365`). `src/root_store/managed_git_current.rs:48–145` reads settings, Work, chain, originals/cohort and controls. No Root/database opened here; no current state or write permission validated. |
+
+Search inventory beneath S: `.`, `native`, `native/inspection`,
+`native/inspection/workers`, `native/inspection/workers/report-continuation`,
+`native/inspection/workers/report-continuation/normal`,
+`native/inspection/workers/planning`, `native/inspection/workers/planning/setup`.
+This documentary inventory is not runner selection. Rust traversal can stop at
+the first matching candidate in unspecified order: declaration therefore covers
+the candidate scope rather than only today's observed filename.
+
+### B-1 — applied diff, retention unverified
+
+Only `tools/verification/recipes/paea-owned-git-promote.json` changes outside the
+plans. In inputs, replace O/result.json with S/result.json, then add
+`S/**/owned-root-*.json` (S expanded in the manifest). Keep C/result and all other
+entries in order. No steps, environment, assertions, features or counters change.
+The dated path is historical recipe data, never a policy or required fresh BF-L1
+name.
+
+Before/after JSON comparison establishes only these two declarative changes.
+The result and sole currently inventoried candidate fall within the intended
+pattern; **no snapshot/archive_inputs/run_recipe/verify calls and no runner or
+collector imports/execution**. B-2 selection and retention remain unverified.
+The glob and born have different traversal contracts: born ignores symlinks;
+the runner checks resolved-file containment but does not retain directory/link
+inventory. B-2 must compare archived catalog against fresh scope enumeration,
+retaining links/additions/removals; positive files alone cannot prove historical
+completeness. No additional helper introduced.
+
+### B-3 — specified R07 contract, no dynamic collection performed
+
+Contract for a **future freshly owned fixture**, not permission to open the old
+Root. Separate I (immutable bytes), M0 (initial state), Δ (admitted mutations and
+observed events) and M1 (final state and uncertainty). The M0/M1 points below are
+proposed requirements; collection and shared barriers are not qualified by this
+document.
+
+| Evidence / future producer → reader | Required content and barrier / current mechanism / remaining gap |
+| --- | --- |
+| I — result/birth producer → project/born, then acceptance reader | Retain result, all candidates, search inventory, hashes, root/work links and producer binary provenance. B-2 may use existing recipe.py:136–173 functions for declared bytes, not birth authentication or automatic negative inventory. Copying a Root or hashing its path does not recreate physical identity. |
+| M0-identity — fixture owner → protected call/observer | Bind result/birth to the actual connected project instance and fresh service; retain open witnesses for .swarm directory and connected DB, repository/service identity and exact work. RootBinding (`src/root_store.rs:668–688,757…`) retains descriptors; binding_matches compares real Roots before consumption. A serialized device/inode tuple alone retains no witnesses. No safe export performed here; witness acquisition/release and observer receipt remain to qualify. |
+| M0-state — settings/Work/Trust/publication readers → observer/decision maker | Retain settings and Work revisions, plan scope/generation/digest, Trust revision/policy, actual candidate/event, chain/cohort/objects read; service repository association, OLD, imported objects and initial intent/journal. current_managed_git_publication provides a traversal-local SQL snapshot with settings/material guards, not a durable global barrier. Harness scope and current_trust_revision are separate reads. Missing: target-specific qualified collector and coherent safe capture across project/service/authority/Git. |
+| Δ — harness/project/service/authority/Git → independent A/B observer | Predetermine initial Trust application, service setup and pack import without ref, then only named-case operations: authorized commit, replay/reconcile without new publication, revocation/readmission for its dedicated case; isolate Roots between controls/variants. Retain before/after revisions, action/intent/attempt, OLD→N, current agreement/receipt, events/refusals/closes. call_paea_git_promote holds project IMMEDIATE writer + Trust reservation and checks bindings; Git prepare and OLD guard the intended transition. These are neither fencing of every A/B actor nor an atomic Git+journal transaction. Instrumentation and independent observation are required, not supplied here. |
+| M1 — project/service/Git observers and close → decision maker | Under identified barriers reread revisions/scope/publication, ref/objects, intent/journal/receipt; compare only admitted deltas, preserve original timeout/primary errors and cleanup/close, witness release and known/unknown state. Harness has named assertions and explicit closes; effect::commit observes ref after protocol then records (`src/root_store/paea_git_promote_call.rs:1030–1072`). No qualified cross-store M0/Δ/M1 collector, attribution or absence-of-effect evidence acquired. |
+
+Required future order: I and fresh identity → M0 before any case mutation → Δ
+with last-use authority checks → M1 under appropriate barriers, then checked
+closes. A post-setup capture must be explicitly named and retain setup delta;
+never silently move M0 after an effect. M0/M1 name each barrier's scope/time;
+no live SQLite snapshot or mutable DB hash used as an absence-of-effect oracle.
+Projections contain no secrets, tokens or serialized authority material; preserve
+useful causes without secrets. Missing safe capture blocks qualification: retain
+unknown state and propose a separate lot before adding a collector or harness.
+
+Future acceptance: attribution requires an event linking actor, attempt/intent
+and observed transition; ref=N alone does not attribute A rather than B. Absence
+of effect requires observing the relevant whole window and proving the previous
+attempt can no longer act. Lost response, Err, empty journal or
+ReconciledNotCommitted are insufficient. Recovery comments around already prove
+neither callback reachability nor attribution. Read-only reconciliation and
+reexecution remain distinct decisions; no implicit retry or financial capability
+inferred from fixture booleans.
+
+### Byte review, follow-up and transmission
+
+Policy review: two historical input paths, no new operator choice, timeout,
+retry, fallback or bound. Function documentation: no function created/modified,
+no engine/harness change; no documentation compilation. Errors: no product error
+path changed. Existing runner rejects empty patterns, escapes and input drift;
+these properties were read in source, not reverified in B. born JSON/IO exceptions
+and early stop remain inventory concerns; no failure converted to success.
+
+Local hashes/preimages: `.cache/bf-l0-b-20261109T061711Z/baseline.json` and before-0…2; this reading does not
+replace B-2. Recipe before `7ee5855ce0ef3b1c74836a0968e2da3031db882d8954e7dfe2e1b79a3db3e656`, after `61fd3db892141e38c49e6ac843990ed9fda3831d4b15a095f0a168893afd3c99`.
+Final review: only added documentation/declarative diff, FR/EN consistency and
+git diff --check; no tests. Non-atomic reading of other work, preserved without
+stage/stash/reset/branch change/index overwrite. Reading .git as a file (a
+directory here) and a guessed missing RootBinding path were resolved by finding
+actual definitions in src/root_store.rs; no product action or unchanged retry.
+
+Owner: historical Mikhail/Codex work; Fabrice authorizes B-2. Resumption requires
+fresh source/input reading and birth enumeration, then selection/archive only
+into a new output with existing functions and no Cargo steps; reread every
+member/hash and retain inventory separately from the input package. Any new
+helper needs separate scope. B-4 requires B-2 and its review: no B closure here.
+R01/R02 remain open for other recipes; R07 specified only; R03/R04/R06/R08 and
+BF-L1…L5/BF-P3/03-B/03-F remain open. No delivered product change,
+version_history, installation, embedded context or publication to announce.
+
+
+### BF-L0-B — B-2 selection and retention established (9 November 2026)
+
+Fabrice's explicit authorization relayed from A3 covers selection/archive and
+reinspection without tests, builds, providers or services. It supersedes B-2
+deferral for this step only; earlier deferral statements are historical.
+**B-2 established within the input-package scope; B-4 not performed, BF-L0-B open.**
+
+Replan: same canonical checkout, HEAD `fe49bd4e49c4124f6c1c80e1919bb4b41ab2f083`, dirty main with concurrent work.
+Welcoming worktree remains clean/detached. Promotion recipe SHA-256
+`61fd3db892141e38c49e6ac843990ed9fda3831d4b15a095f0a168893afd3c99`, unchanged
+from B-1; runner inspected and retained, SHA-256
+`348c9154cf1db9c2c2d6e187d5cb90d86b5125c8290159a6453193b037dbf74b`.
+HEAD/diff and working bytes qualify no native binary.
+
+| Check actually performed | Result and scope |
+| --- | --- |
+| SOURCE enumeration before/after: real directories and candidates, no symlink following | Eight directories, one owned-root candidate, zero symlinks; identical lists/hashes before/after. Same result, birth and root link as B-0. Separate birth-search.before.json/birth-search.after.json retain directories/links, including their absence at those observations; no historical completeness across the whole window. |
+| born/glob reconciliation | File catalog of S/**/owned-root-*.json exactly matches the sole candidate from non-symlink traversal at these observations. Parsed JSON root matches. No Rust born invocation: traversal order/early stop and symlink differences remain as read in source; no general equivalence established. |
+| Existing functions, Python import without CLI invocation | load_recipe, then snapshot before, archive_inputs, snapshot after and final. Three equal inventories: **739 files**, including recipe. SOURCE result and birth candidate each included with B-0 hashes. No run_recipe/verify/step/collector or fixture-helper import. |
+| Archive reread without extraction | **739 unique regular members**, catalog equal to selection; every content/hash matches inventory and reread source bytes. declared-inputs.tar.gz, 2,385,198 bytes; SHA-256 `43300907ad5414bc1da3534c6341dffd71e9e2f68701a5f0d951eeaf5e7257e1`. Recipe and runner unchanged during the operation. |
+
+Local evidence: `.cache/bf-l0-b-b2-20261109T064002Z/`, including summary.json, three inventories
+inputs.before/after/final.json, archive-members.json, retained method and method
+source, recipe/diff and documentary preimages. Preserved/reread copy at
+`/media/fpizzi/Lexar/swarm-evidence/bf-l0-b-b2-20261109T064002Z/`; actual Lexar mount /dev/sda1, vfat rw, available capacity checked before
+copy. Local and USB location-index.json record files, hashes, scope and restoration
+into a fresh directory, never over active sources. Originals retained. Local
+Unix staging is used because runner publication relies on hardlinks unavailable
+on vfat. USB copy reread file by file, including the complete archive.
+
+The package is **not a complete run**: no fabricated run result.json, no verify
+call against this package, no recipe assertions executed, no new control/injection
+or test. No refusal/drift observed in this operation; refusal paths remain
+unproven here. No historical Root opened, no M0/Δ/M1 capture. Declared retention
+only: transitive dependencies, effective features/environment, tools and delivered
+binary remain outside this evidence.
+
+Increment review: only FR/EN plans change, with current status and B-2 outcome;
+compare bytes before writing and preserve concurrent additions. Recipe, runner,
+engine, harness and A3 files unchanged by B-2. No product policy/deadline/bound,
+retry/fallback, function/docstring or error path change; existing method reused.
+Final diff/whitespace inspected, no compilation/compiled documentation or product
+release note.
+
+Next step requires separate Fabrice authorization: **B-4**, reconcile final
+sources, B-1 diff, this package and search evidence, then review FR/EN and
+policies/functions/errors; decide bounded closure only if criteria are established.
+B-2 does not perform B-4 or close BF-L0-B/overall BF-L0. R07 remains specified
+without dynamic collection; no native qualification, BF-L1/BF-P3, 03-B/03-F
+attribution, installation, commit/push or publication.
+
+
+### BF-L0-B — B-4 established and bounded closure (9 November 2026)
+
+**B-4 established; BF-L0-B closed within scope: immutable-proof declarations
+corrected for promotion only, selection/retention verified, R07 I/M0/Δ/M1
+contract documented. Overall BF-L0 remains open.** Earlier B-2 deferral and
+B-4-not-performed statements retain each increment's historical state.
+
+Fabrice authorizes B-0 through B-3 verification and closure if criteria are
+established, without tests, compilation, providers or services. Replan: same
+canonical checkout, dirty main, reading HEAD `477c26060e9c86fa8907136b5b5a72cf0a372720`; no welcoming-worktree
+normalization or mutating Git operations. Concurrent HEAD advancement proves
+neither consumer drift nor binary qualification.
+
+| Reviewed criterion | Actually reconciled evidence / bounded decision |
+| --- | --- |
+| B-0 — baseline/consumption | 061711Z preimages/inventory, current recipe, reread project/born and owned_with: SOURCE→result→birth→Root/work. No inventoried B-0 consumer hash changed. Current manual search: eight directories, one candidate, zero symlinks, same bytes/documentary links as B-2. Statically established; no Root opened. |
+| B-1 — inputs-only diff | Before `7ee5855ce0ef3b1c74836a0968e2da3031db882d8954e7dfe2e1b79a3db3e656`, after/current `61fd3db892141e38c49e6ac843990ed9fda3831d4b15a095f0a168893afd3c99`. JSON comparison: only O/result→S/result and S/**/owned-root-*.json addition; previous extras/order preserved, all non-input fields equal. Current recipe equals B-1/B-2 bytes. Established for this recipe only. |
+| B-2 — retention | All 20 indexed B-2 files match USB/local copies/hashes, as do nine B-0/B-1/B-3 files. Three equal B-2 inventories; archive SHA-256 `43300907ad5414bc1da3534c6341dffd71e9e2f68701a5f0d951eeaf5e7257e1` reread: 739 unique regular members, safe names, matching catalog/sizes/bytes/hashes. Current files match all 739 hashes; manual current pattern expansion has no added/removed paths. Result/birth explicitly included. Established as declared-byte package, without repeating B-2. |
+| B-3 — R07 contract | FR/EN I, M0-identity, M0-state, Δ and M1 tables reread alongside RootBinding::matches/close, publication reader, writer/Trust reservation, ref observation then record. Producers/readers/barriers/closes/safe content and collection gaps distinguished. Established as specification; no M0/Δ/M1 collection or causal guarantee acquired. |
+| B-4 — documentation/review | B-0 preimage + B-1/B-3 addition = B-2 preimage verified in both languages; documents at B-4 start match final B-2 hashes. Outcomes/limits consistent across languages. Review below bound to retained sources/preimages; local documentary closure, no engine acceptance or new independent review. |
+
+Three-axis review: **policies**, only two historical paths change in B-1,
+fixture data without new operator choice, deadline, retry, fallback, bound or
+feature; no policy change in B-2/B-4. **Functions/documentation**, no function or
+docstring created/modified; reread reader contracts match documented scope,
+without documentation compilation. **Errors**, no product error path modified;
+empty-pattern/escape/drift and JSON/IO/close errors remain as read in sources.
+No new refusal/fault-recovery execution: evidence is not recast as refusal tests.
+
+This review only reads existing evidence/current files: no runner import/call,
+snapshot, archive_inputs, run_recipe or verify in B-4; no archived code executed.
+B-2 package is not a run; existing A3 reviews corroborate evidence, not runtime or
+engine acceptance. Comparisons are non-atomic and limited to named bytes and
+inventories; no guarantee over every external process or historical link state.
+
+Audit index, preimages, source hashes and reread catalog: `.cache/bf-l0-b-b4-20261109T084046Z/`.
+Lexar copy verified after actual-mount/capacity checks: `/media/fpizzi/Lexar/swarm-evidence/bf-l0-b-b4-20261109T084046Z/`.
+Local/USB location-index.json retains scope, hashes and restoration into a fresh
+directory, never over active sources. B-0/B-2 originals retained. B-4 changes
+only current status and this review in FR/EN plans; compare before replacement,
+inspect final diff/whitespace. Concurrent work preserved without staging,
+reset/stash, branch change, commit or push. No product delivery, version_history,
+installation or embedded context change.
+
+Still open: overall BF-L0; R01/R02 in other recipes; full R03/R04, R06/R08 and
+other applicable obligations; dynamic R07 capture implementation/qualification;
+BF-L1…L5/BF-P3 and 03-B/03-F. This closure proves neither absence of effect,
+A/B attribution nor fencing of a previous attempt. No financial capability
+inferred from historical markers.
+
+Recommended next work for historical Codex owner, within future scope decided by
+Fabrice: frame effective R03/R04 settings and exact target R06/R08
+profile/graph/tools before a native bench; then define missing R07 collector and
+barriers, followed by freshly owned fixture and valid controls. No further
+implementation or checks launched here. Retained reusable lesson: give
+consumption, declaration, byte retention and mutable identity separate criteria;
+never turn declarative closure into effect evidence. Persistent transmission in
+FR/EN plans does not establish reception by already running contexts.
+
+
+### BF-L0-B — bounded Git publication (9 November 2026)
+
+Fabrice authorizes commit/push without tests, compilation, providers or services.
+Commit is prepared from `fa6a530df03126edd235e44cd4c46525e726fe9d`
+(already published BF-L0-A branch), with only the promotion manifest and FR/EN
+BF-L0-B sections. Local main commits and other plan changes are excluded;
+checkout and primary index remain in place. Referenced A3 proposal/reviews remain
+local references, outside the commit. B-2 package sources remain bound to its
+inventory and historical `fe49bd4e49c4124f6c1c80e1919bb4b41ab2f083` reading;
+this branch is not a qualified native profile. Branch push only, no PR or main
+integration; configured main-only push workflow triggers no compiling CI.
+Candidate review compares its tree to the explicit BF-L0-A parent, not concurrent
+main HEAD; differences from main are not delivered deletions.
+
+## BF-L0-C — next bounded R03/R04 batch and R06/R08 prerequisites (9 November 2026)
+
+**Current status: historical C-1/C-2; D1…D5 adopted; initial Python→runner C3-P implemented and locally verified (23 checks), P-4 handed off. No C-D01 correction or full C-3/C-4/R06/R08/C-5/BF-L0-C/overall BF-L0 closure.** Recommended
+scope: continue with `tools/verification/recipes/paea-owned-git-promote.json`
+only, separating declarations, effective-value evidence and native qualification.
+BF-L0-A/B remain closed within historical scope; overall BF-L0 and full R03/R04
+remain open. Current authority: FR/EN drafting without tests, compilation,
+providers or services; no commit/push or new execution authority inferred.
+
+### C-0 — baseline and scope choice
+
+Same canonical checkout `/home/fpizzi/Documents/ChatGPT/swarm`, also accessible
+through `/home/fpizzi/workspace/swarm`, dirty main, HEAD `5d34d499fe38683c45a26a4b97a204aa631688df`. Welcoming
+pr20-ci-rotation worktree retained clean/detached. Previously verified B push:
+`23d53781f97c54c9ce03d25b8c1642715be2214d`, branch codex/bf-l0-b-20261109; no
+realignment or main integration performed here. Reading hashes/preimages:
+`.cache/bf-l0-c-plan-20261109T085045Z/sources.json`; non-atomic reading, not a compiler graph.
+
+Options: adding three paths to all nineteen recipes outside pilot A would multiply
+consumers without resolving provenance; immediate native qualification already
+requires missing R06/R08 mechanisms. Recommend one promotion pilot, three future
+input additions and precise evidence contracts, followed by separate decisions
+for instrumentation/compilation. This draft neither adopts future development
+nor authorizes C-1/C-2 execution.
+
+| Inspected fact / boundary | Current source and consequence for C |
+| --- | --- |
+| Python helper missing from promotion inputs; saved setting or shipped default read | tests/fixture_area.py:29–54, recipe.py:215–250. Runner imports helper after archive; import evaluates _AREA, then runner calls configured_area again. Source-only archive does not freeze resolved setting. |
+| Exported TMPDIR may differ from configured path | recipe.py:219–250: runner-tmp, ancestor-mode inspection, private fallback or refusal. environment.json records overrides including TMPDIR, not structured source/revision/fallback provenance. Historical A-3 0775/0700 proofs are not automatically rerun. |
+| Direct Rust path is distinct | swarm-engine/src/fixture_area.rs:50–104 resolves from compiled repo, cached by OnceLock at first use; fixture_area creates there, fallback_area is separate. Runner TMPDIR does not prove service destination from tempdir_in(swarm_engine::fixture_area()) in promotion harness. |
+| Wrapper/policy absent from promotion inputs | .cargo/config.toml selects cargo_space_guard.py, reading .cargo/storage-policy.json and checking checkout/output volumes for rustc with --out-dir before exec. dev/test debug=0 and incremental=false are declared, not proof of effective profile. |
+| Existing collection limits | verify_native_profile.py:61–103 retains local configs/support, not all ancestor/CARGO_HOME configs or effective C flags; run:197… builds swarm-cli/swarm-rust. paea_source_acquisition_inventory.py:65–114 compiles engine lib and paea_git_repository, then runs recipe; rustdoc remains declared-source-bound only. Neither qualifies promotion target by name. |
+
+### C-1/C-2 — proposed declarative diff and future retention
+
+Add once each after .cargo/config.toml in promotion inputs:
+`tests/fixture_area.py`, `tools/verification/cargo_space_guard.py`,
+`.cargo/storage-policy.json`. Preserve B results/births, C/result and other inputs;
+no steps/environment/assertions/features/counter changes. Shipped default is
+already covered by swarm-engine/**/*; no whole .swarm, mutable Root, policy or
+threshold changes. The two A recipes need neither correction nor rerun for this.
+
+Under future C-2 authority: fresh directory, existing snapshot/archive_inputs
+functions only, no run_recipe or verify as if package were a run. Reread every
+member/hash and specifically these three inputs, before/after catalogs and fresh
+B birth inventory. Preserve original refusal/drift and stop dependent work; use
+new output after diagnosis/corrected prerequisite. Success establishes only
+promotion declarations, not full R03/R04 or native graph. No new helper needed
+for this portion.
+
+### C-3 — proposed effective R03/R04 evidence contract
+
+The following projection is **unimplemented collection need**, not an existing
+DTO or command. Produce it at the actual consumer, bound to invocation/source;
+independent later recomputation does not prove the choice consumed. Any
+instrumentation needs a separately authorized development lot with functions,
+errors/docstrings and permitted checks defined first.
+
+| Future evidence / producer → reader | Safe fields, observable criteria and limits |
+| --- | --- |
+| R03-Python resolution/fallback → recipe reader | Identify resolution repo, phase/process, helper/runner version, saved/default/missing/error source, field presence/type, relevant value, resolved absolute path, schema_version/revision where present. Distinguish read metadata from full document validation: helper does not decode EngineSettingsDocument. Retain relevant ancestor modes, runner-tmp candidate, fallback branch/cause and transmitted TMPDIR. Do not invent saved revision for default. Exclude full .swarm content/history/secrets; hash relevant projection and retain provenance/before-after stability. |
+| R03-Rust first use/direct calls → bench reader | Identify binary/profile, repo embedded through CARGO_MANIFEST_DIR, process/first OnceLock call, read source/outcome, actually used path and distinct fallback destinations. Compare with passed TMPDIR without assuming equality. Saved change after first use distinguishes reread from cached value, never retroactive adoption evidence. |
+| Product setting chain → evidence reader | EngineSettingsDocument has schema_version/revision/values/history (engine_settings.rs:2446…); runtime_temporary_directory/path validator, then RootStore read/apply_runtime_temporary_directory (1855–1903). Generic Admin settings.rs API and CLI engine-settings (lib.rs:1634…) inspected; rendered save/reopen and each consumer's application remain to qualify on owned fixture. Runner repo setting is not automatically historical SOURCE Root setting. No real setting changed here. |
+| R04 effective configuration/guard → qualification reader | Bind cwd, exact commands, effective configs and resolved precedence, launcher argv0/path/resolved target/hash for Cargo/wrappers, consumed policy/hash/schema/threshold, outputs/volumes and admission-space observation. Separate existing threshold from consumption; never lower it to manufacture success. Preflight guard is no reservation/quota or coverage for rustdoc/build scripts/direct rustc without --out-dir. Retain refusal/cause/nonstarted stage; resume only after corrected prerequisite. |
+
+**C-D01 discovery, static, to qualify before claiming parity:** Rust maps every
+saved-file read error to absence (Err(_)) and non-string fields to absence via
+as_str; Python uses is_file then read_text and retains a non-null non-string
+field until refusal. Outcomes may differ by filesystem/type branch; runtime not
+reproduced. Path validation must not be presumed identical either, including
+separators/trailing separator. Value: avoid certifying saved choice when default
+was consumed. Owner Codex; resume with decided contract and authorized isolated
+control/refusal/recovery for each consumer, then separate corrective lot if
+needed. No silent alignment or rewriting A/B closure; full R03 stays open until
+required discrepancy is resolved and verified.
+
+### C-4 — R06/R08 prerequisites before native qualification
+
+| Gate / present state | Required evidence and resumption condition |
+| --- | --- |
+| R06-declarative — available, limited | Explicitly select runner for C-2 retention only; an input file is not its invocation. B proofs are not a build. |
+| R06-target — promotion mechanism unqualified | For --test paea_git_promote_call: prebind cross-crate sources, path-imported authority fixture module, resources/producers; future exact-target compilation only under authorization, raw Cargo events/depfiles and actual produced/used executable. Do not run existing acquisition collector to fill gap: it chains other compilation/tests. First define dedicated/adapted collector contract, files and authority; no tool added now. |
+| R06-rustdoc — separate evidence | Second promotion step is cargo doc swarm-engine --no-deps. Decide its own effective inventory/evidence; test depfile or “bound” comment cannot qualify it. Keep open if method missing. |
+| R08-config/env — not collected here | Retain relevant safe cwd, manifest/lock, source tree+diff, actually selected toolchain, local/ancestor/CARGO_HOME config, relevant Cargo/Rust/C/link flags/env, wrappers, target-dir, debug/incremental, offline/locked and feature options. Distinguish absent/effective/unknown; no complete environment/credentials, no omission-as-absence. Unresolved config inventory leaves gate open. |
+| R08-graph/binary — unestablished | Cargo events, transitively unified features (not merely no --features flag), actual artifact profiles, depfiles and prebound source hashes, generators/resources outside depfiles; bind actual Git and subprocesses, not only Cargo launcher recorded by recipe.py. Separate fixture/production targets/executables; do not add test-fixtures/test-util to manufacture delivered-profile qualification. Test code presence != execution; compile-only != effect evidence. |
+| R07/fixtures/resources — independent prerequisites | Before native execution: barrier-bound M0/Δ/M1 capture, fresh birth/ownership and A/B controls/fencing per existing lots; no historical writable Root. Future measured sufficient space under unchanged policy, real build lock available without deletion/bypass, stable inputs/fresh outputs. No arbitrary global watchdog or invented attempt limit. C grants none of these rights. |
+
+### Proposed sequence, acceptance and resumption
+
+| Step | Deliverable / criterion / remaining authority |
+| --- | --- |
+| C-0, current preparation | Inspected sources/hashes, scope and risks retained FR/EN; plan implicitly executes no C step. |
+| C-1, future declaration | Only three promotion inputs added; non-input JSON equal, preimages/concurrent work preserved; explicit application request required. |
+| C-2, future retention | Matching catalogs/members/bytes, valid input witnesses and stable sources; selection/archive-only authority required, no steps. |
+| C-3, projection | Finalize contract above, then separately authorize instrumentation/checks; valid saved/default controls before absent/null/non-string field, malformed JSON, read refusal, forbidden path, modes/fallback and between-read/first-use change variants. Recover only owned fixture and retain fresh evidence, no real setting mutation. Policy: valid existing control, missing/invalid policy/simulated insufficient-space refusals, restore/recover; no injections now. |
+| C-4, R06/R08 qualification | Validate target/profile/config/env/rustdoc matrix before launch; current documentary coverage only, graph/binary unestablished. Future compilation/tests need separate authority. |
+| C-5, future closure review | Reconcile C-1/C-2 bytes and actually available contracts/projections; distinguish established declarations, documented specification and verified/unverified dynamic collection. No open criterion promoted to conformance; possible closure only of ready scope, never automatic BF-L0/03-F/03-B. |
+
+Immediate recommendation: authorize C-1 separately, then C-2 without steps if
+desired; reserve projection/collector development and behavioral checks for
+explicit scope after C-D01 decision. Codex retains work; Fabrice arbitrates rights
+and shared-file sequencing. Other recipes/R01/R02/R05/R09 and remaining BF-L0 keep
+prior state, no bulk rollout.
+
+Preparation review: only two plans changed by append; no product
+policy/constant/fallback, function/docstring or error path modified. Missing
+guessed toolchain/settings paths during reading were resolved through actual
+path discovery, without toolchain commands or version inference. FR/EN consistent,
+diff/whitespace inspected, preimages/other work preserved. No runner/helper
+imports, C selection/archive, tests, compilation, provider, service, commit/push,
+installation, version_history or embedded-context changes. Reading/restoration
+index: `.cache/bf-l0-c-plan-20261109T085045Z/location-index.json`, Lexar copy after actual-mount check.
+
+
+### BF-L0-C — C-1 applied, declaration only (9 November 2026)
+
+Fabrice authorizes the three planned promotion-manifest entries, FR/EN plans and
+concurrent-work preservation, without tests, compilation, providers or services.
+**C-1 applied and static diff verified; C-2 not performed, BF-L0-C and overall
+BF-L0 open.** Initial framing above remains historical; current request
+authorizes only its declarative step.
+
+Replan: same canonical checkout, dirty main, HEAD `5d34d499fe38683c45a26a4b97a204aa631688df`; HEAD advanced since
+framing, without realignment here. Before editing, recipe equals B-1/B-2/B-4
+bytes, SHA-256
+`61fd3db892141e38c49e6ac843990ed9fda3831d4b15a095f0a168893afd3c99`.
+
+In `tools/verification/recipes/paea-owned-git-promote.json`, added after
+.cargo/config.toml once each, in order:
+
+- `tests/fixture_area.py`;
+- `tools/verification/cargo_space_guard.py`;
+- `.cargo/storage-policy.json`.
+
+Before/after JSON comparison: only these three input additions; prior order and
+other entries preserved, including B results/births and C/result. All non-input
+fields equal: steps/environment/assertions/counters unchanged, no feature option
+added. Text comparison: three added lines, no deleted manifest line. After SHA-256:
+`e7e12af94528ae00b68949912603f9b024af2781f99d29c557582e5e8360d6a7`. Three files exist and inspected hashes are retained in baseline.json;
+**their C-2 selection/archive has not been executed**.
+
+Byte review: policies — existing support paths only, no new operator choice,
+threshold, deadline, retry, fallback or bound; local Cargo policy/runtime settings
+unchanged. Functions/documentation — no function/docstring created/modified,
+FR/EN plan updated, no documentation compilation. Errors — no product path
+modified, no new refusal/recovery exercised; runner limitations and C-D01 stay
+documented, without claiming correction.
+
+Preimages, hashes, C-1-only diff and local review: `.cache/bf-l0-c-c1-20261109T085237Z/`; local/USB copy and
+restoration index in location-index.json after actual Lexar mount/capacity check
+and copy readback. Compare current bytes before replacement; preserve other plan
+additions, no index/branch change, staging/reset/stash, commit/push or A3 file
+changes. Only manifest and FR/EN plans change. git diff --check and diff review,
+without tests.
+
+Separate next step: obtain C-2 selection/retention-only authority on fresh inputs
+and new output, no Cargo steps. Earlier B-2 evidence remains historical and does
+not archive these new inputs. C-3, C-D01 and C-4/R06/R08 prerequisites stay open;
+no effective projection, Python/Rust parity, native qualification or R07 capture
+acquired. A/B retain historical bounded closure. No installation, version_history
+or embedded context change for this undelivered declarative increment.
+
+
+### BF-L0-C — C-2 selection and archiving verified (9 November 2026)
+
+Fabrice authorizes selection/archive of three C-1 entries and member/hash
+reinspection, FR/EN update and concurrent-work preservation, without tests,
+compilation, providers or services. **C-2 established for declared-byte retention;
+C-3/C-D01 and C-4/R06/R08 remain open, C-5 not performed, BF-L0-C and overall
+BF-L0 not closed.** Earlier C-2-not-performed statements retain C-1 history;
+current authority supersedes deferral for C-2 only.
+
+Replan: same canonical checkout, dirty main, HEAD `5d34d499fe38683c45a26a4b97a204aa631688df`. Current recipe equals
+C-1, SHA-256
+`e7e12af94528ae00b68949912603f9b024af2781f99d29c557582e5e8360d6a7`; runner
+retained/unchanged, SHA-256
+`348c9154cf1db9c2c2d6e187d5cb90d86b5125c8290159a6453193b037dbf74b`.
+Three target source hashes match C-1 inspection.
+
+| Target entry, included once | Archived/reread bytes | Recomputed SHA-256, equal to source/inventory |
+| --- | --- | --- |
+| tests/fixture_area.py | 3,873 | `4ece994bd492dc4e44adf24388ed50073ceeff7e74527cd106b31824c8ce566c` |
+| tools/verification/cargo_space_guard.py | 6,545 | `09b7d45c78c64282dee6265be2d26cea6066505963465e2a50a856f1fe8d5916` |
+| .cargo/storage-policy.json | 63 | `5e392baf7d475a34bd1c4614636682cd4e01bd21b007a3d4845b1e822c7f26dd` |
+
+Actual method: import recipe.py only, load_recipe, snapshot before →
+archive_inputs → snapshot after → tar reinspection without extraction → final
+snapshot. No run_recipe, verify, Cargo step, fixture_area import, wrapper call
+or collector. **742 paths in each inventory, 742 unique regular members**;
+exact catalog, safe names, sizes/content/SHA-256 compared for every member to
+inventory/reread sources. Three equal inventories; recipe/runner stable during
+operation. Three rows above are not the complete catalog, retained separately
+in archive-members.json.
+
+Archive declared-inputs.tar.gz: **2,388,551 bytes**, SHA-256
+`96c5172f1aa1b79340855c59167e14d37eea0cf8c6f33ba853f3e295becc7417`.
+Manual SOURCE/birth search without symlink following before/after: eight
+directories, one owned-root candidate linked to same result.root, zero symlinks;
+equal inventories/hashes. B SOURCE result/birth remain selected. Birth-pattern
+catalog agrees at these observations, not general born/glob equivalence or
+completeness across the entire window.
+
+Fresh evidence: `.cache/bf-l0-c-c2-20261109T093535Z/`: retained recipe/method, baseline/plan preimages,
+inputs.before/after/final.json, archive-members.json, three-target-inputs.json,
+birth-search.before/after.json, archive and summary.json. Copy at `/media/fpizzi/Lexar/swarm-evidence/bf-l0-c-c2-20261109T093535Z/`, after
+actual Lexar /dev/sda1 vfat rw mount/write/capacity check, then reread every file
+and complete archive. Local/USB location-index.json records scope, hashes and
+restoration into a fresh directory, never over active sources. Local Unix staging
+supports runner hardlink publication; no FAT execution or original deletion.
+Input package is not a complete run; no fabricated run result.json or assertion
+PASS, no historical B/C-1 evidence modified.
+
+Increment review: only FR/EN plans change, current status plus outcome addition.
+Compare before replacement, preserve other additions, inspect diff/whitespace.
+Recipe/helper/wrapper/policy/engine/harness/A3 files unchanged. Policies: no
+threshold/default/fallback/deadline/retry/bound changed; functions/docstrings:
+none created/modified; errors: no product path modified, no refusal observed or
+exercised here. No tests or documentation compilation. Comparisons prove neither
+global exclusion of concurrent processes nor unexercised refusal paths.
+
+Scope: declared-input retention only, not resolved setting/provenance, actually
+consumed TMPDIR, guard invocation, Python/Rust parity, compilation/graph/features/
+binary, dynamic R07, attribution or absence of effect. C-D01 remains static and
+unreproduced. No setting change, historical writable Root opening, new rights,
+commit/push, installation, version_history or embedded-context modification.
+Next: frame and separately authorize C-3 projection and C-4/R06/R08 mechanisms;
+C-5 may close only scope with all applicable criteria established. A/B retain
+historical closure, no automatic rollout to other recipes.
+
+
+### BF-L0-C — C-3 preparation: projection and C-D01 handling (9 November 2026)
+
+**C-3 refined as proposed contract only: no projection produced, instrumentation
+or C-D01 correction performed.** C-1/C-2 retain declarative evidence; C-D01,
+C-4/R06/R08 and C-5 remain open. This preparation supplements initial C-3 framing
+without adopting product behavior or changing previous A/B/C evidence.
+
+Replan: same canonical checkout, dirty main, HEAD `5d34d499fe38683c45a26a4b97a204aa631688df`; inspected sources and
+preimages in `.cache/bf-l0-c-c3-plan-20261109T105530Z/sources.json`. Reread Python configured_area (29–54), Rust
+configured_area/fixture_area/fallback_area (src/fixture_area.rs),
+engine_settings/runtime_temporary.rs validator, runner (recipe.py:195–250),
+settings document and Cargo wrapper. No module imports, live .swarm settings
+reading or Root opening. Future actually consumed values remain unobserved here.
+
+#### C3-P — proposed evidence schema, no implemented interface
+
+Names below are planning vocabulary, **not an existing API**. One projection
+envelope belongs to a specific invocation/consumption point; it replaces neither
+admission nor effect-attribution evidence.
+
+| Proposed group / types | Required content and future producer → reader |
+| --- | --- |
+| Envelope | Evidence-schema version, unique dossier/invocation/read ID, consumer/phase, process linked to executable/hash, observation sequence, HEAD+diff and producer hashes, original-evidence links. Recipe reader then qualification reader; PID/timestamp alone proves no identity/global order. |
+| Per-observation state | observed, not_observed or not_applicable with reason; typed value only when obtained. Missing/null/wrong type/error/default selection are distinct. Unknown is neither false, default nor absence. No invented saved schema_version/revision for shipped default/unreadable source. |
+| R03 source/read | Runner repo, binary-embedded repo or application Root role; explicit resolution base/candidate source. Access outcome read/absent/not_file/io_error/not_observed, document/values/field presence/type; actually selected origin saved/shipped_default/none/unknown. Separate is_file outcome from actual read; false alone does not prove ENOENT. Retain safe IO cause/chain, not full document. |
+| Value/validation | Relevant safe value and exact type; schema_version/revision metadata marked read_only or actually validated. Exact validator/version/result, relevant raw path and consumed resolved path/base; observed presence/symlink/identity where available. Helpers' partial JSON parsing is not EngineSettingsDocument::decode/history validation. |
+| Cache/coherence | First-resolution logical point, cache initialized or unobserved, reuse and link to originating evidence. Python import _AREA, later runner configured_area call and Rust OnceLock are separate records. Current read is not old-cache provenance. Bind projection/value to the same consumed access/buffer, not a reconstruction read; before/after stability is observation, not global atomicity. Drift suspends qualification, never replaces old evidence retroactively. |
+| Placement/local effects | Runner producer: configured/runner-tmp candidate, examined ancestor modes, fallback branch/cause and child TMPDIR. Rust helper: actual fixture_area path or explicit fallback_area call; distinguish returned path from created directory. Retain completed/failed/unknown creations even if later step refuses; refusal after mkdir is not zero filesystem effect. HOME may resolve fallback without dumping environment. |
+| R04 at guard decision | Wrapper invocation/phase, cwd and launcher/target/hash, actual --out-dir, policy actually read (schema/hash/threshold), checkout/output observations and admission/refusal/not_checked. Without --out-dir current code does not call load_policy/check_space: not_applicable with reason, not “policy validated.” --status attests only observed read/measurement, not compilation admission. No path invoked here. |
+| Evidence publication/reception | Fresh owned output; original size/hash, publication/sync/readback outcomes, then reader receipt bound to exact dossier/invocation/hash. Missing publication/reception means unavailable evidence, retaining prior known/unknown effects. No action reexecution to repair missing evidence. Production/reception mechanism remains to design/qualify before development. |
+
+Retain only targeted setting, relevant metadata, safe causes/references; no full
+history/values, tokens, credentials or authority material. Projection hash binds
+retained bytes, not omitted private content. Define exact serialization/comparison
+before implementation; no synthetic digest replaces missing source/reception.
+Escape invalid values/diagnostics. Unsafe necessary data remains unavailable and
+criterion open. Invent no existing export, command or collector.
+
+#### C-D01 — inspected facts, hypotheses and recommended target contract
+
+| Family / current source | Code-derived outcome, not rerun / evidence requirement |
+| --- | --- |
+| Saved source missing | Python is_file can skip reading; Rust groups read errors including NotFound. Both may read default. Record actual path, not certain absence without observation. |
+| Read failure, source present | If Python reaches read_text, error propagates; Rust Err(_) selects default. If is_file fails/returns false, distinguish that Python branch. Static divergence confirmed; actual filesystem cause/state not reproduced. |
+| Invalid JSON/structure/type | Invalid JSON may raise Python parser error, Rust expect panics; no runtime result observed. Non-null non-string field: Python refuses, Rust as_str returns None and may select default. Non-object values/document: Python .get may fail, optional Rust lookup may select default. Missing/null can select helper defaults; this is not explicit adoption of an old product document. |
+| Path/cache | Read validators: Python strip('/') permits a trailing separator for an otherwise valid non-/tmp path; Rust rejects raw.ends_with('/'). Python configured_area reevaluates on call but fixture_area uses import _AREA; Rust configured_area reuses OnceLock. “Mirror” proves no parity, reread-after-change or shared destination. |
+
+Two approaches: faithfully observing differences without behavior changes can
+qualify consumption provenance, not parity; aligning a decided refusal/absence
+contract then correcting consumers addresses the cause and requires further
+non-regression evidence. Recommend first retaining diagnosis/target contract,
+then a separate corrective lot before any parity claim. Observer must not change
+values while measuring or relabel current Rust default selection as a refusal
+that did not occur.
+
+**Target contract awaiting decision, not adopted here:** distinguish proven
+absence from access failure; IO error, malformed JSON or invalid type must not
+silently become default-backed success. Preserve cause, refuse qualification and
+avoid dependent stages under false evidence. Explicitly decide default permission
+for missing source/missing/null field, separating fixture helper from unadopted
+old product settings; no silent migration-policy change. Choose common path
+validator/base and cache/reread rules. Projection reports existing fallback with
+unknown cause honestly but grants neither conformity nor retry. Full R03 stays
+open pending decision, authorized correction and actual consumer verification.
+
+#### C3-A — future controls, variants and recovery, not executed
+
+| Group | Prior valid control / variant / observable criterion |
+| --- | --- |
+| Saved/default source | Same consumer/preconditions, valid saved setting differing from valid default, then default with actually established absence. Distinguish source/value/base/revision/destination; equal values cannot discriminate choices. |
+| Errors/structure | After control: read denial under known fixture identity, directory instead of file, link under decided contract, malformed JSON, non-object document/values, absent/null/bool/number/list/object field. Require exact cause/consumed branch and dependent-stage stop under target contract; privileges permitting read invalidate EACCES scenario. No live .swarm injection. |
+| Paths | Valid relative/absolute controls; empty, /tmp/descendants, NUL, dot/traversal components, repeated separators/trailing separator. Retain safe raw bytes, verdict/consumed path; record pre-fix differences, no normalization hiding counterexample. |
+| Cache/read race | Change between Python import/runner call and Rust first/later resolution; fresh process/cache for control, explicit linkage for cache case. Observe consumed access, drift or cached value without arbitrary sleeps/post-hoc reread alone. Restoration does not mean initialized process adopted new setting. |
+| Placement | Private-ancestor control before writable ancestor, valid private fallback then inadmissible fallback/create error. Observe distinct runner/direct Rust paths, applied mkdir steps, passed TMPDIR and actual created destination; no universally shared fallback assumption. |
+| Cargo guard/evidence | Valid policy/admission observation on fixture --out-dir path; missing/invalid policy/simulated insufficient space; path without --out-dir marked unchecked. Missing/divergent publication/receipt blocks qualification, not grounds to reexecute for evidence. Restore owned fixture only, new output/original cause retained; zero real compilation in any explicitly authorized miniature. |
+
+Future C-3 acceptance: each exercised actual consumer emits projection linked
+to consumed source/bytes/value and verifiable reception; every decided applicable
+case has control, expected refusal/difference and recovery. Separate specified,
+implemented, observed, received and accepted. One helper proves neither the other
+nor runtime startup. Close C-D01 only after decided contract, pre-fix reproducer,
+authorized general correction/non-regression, FR/EN documentation and actual
+consumer flows exercised. Preserve original refusals/failures and bounded
+A/B/C-1/C-2 closure.
+
+Owner Codex for preparation/future correction; Fabrice decides contract/authority,
+no delegation. Recommended next increment: C-D01 decision and C3-P instrumentation
+scope/files below; reproduction/development/checks require separate authority.
+Future candidate files, unchanged here: tests/fixture_area.py;
+swarm-engine/src/fixture_area.rs, engine_settings/runtime_temporary.rs and
+RootStore contract under rust/crates/swarm-engine; recipe.py for resolution/
+placement/evidence linkage, cargo_space_guard.py for decision observation.
+Reinspect callers before extending to other helpers/crates/runtime; R06/R08
+collection/compilation and dynamic R07 remain separate, unestablished lots.
+
+Byte-bound review: only FR/EN plans change (status/addition), source hashes in
+sources.json, preimages/diff/review at `.cache/bf-l0-c-c3-plan-20261109T105530Z/`. No operator choice, threshold,
+timeout, retry, product fallback, function/docstring or error path modified.
+Semantic review and git diff --check only, no imports/helpers, tests,
+compilation, live collection, provider, service, commit/push, installation,
+version_history or embedded-context changes. Lexar provenance copy after
+mount/capacity/readback checks, local/USB location-index.json; no A3 report changes
+or deletion of original evidence.
+
+
+### BF-L0-C — D1…D5 adopted, C3-P P-0 formalized (9 November 2026)
+
+**Fabrice adopted D1…D5 as target contract; documentary P-0 completed.
+P-1…P-4 unauthorized, no instrumentation/correction performed. C-D01, full C-3,
+C-4/R06/R08, C-5 and overall BF-L0 remain open.** Relayed human decision
+supersedes historical “awaiting decision” wording, not current code. A/B and
+C-1/C-2 retain exactly their historical scope.
+
+Resume: canonical checkout used since A, dirty main, HEAD `5d34d499fe38683c45a26a4b97a204aa631688df`; welcoming
+pr20-ci-rotation worktree retained without realignment. Concurrent engine/POC-06,
+README and other work excluded from our writes. A3 local proposal
+ARBITRAGE-CD01-C3P.md, inventory and ETAT-BF-L0-C.md reread; detailed adopted
+wording governs, originals untouched. Dated hashes are not presumed current:
+comparison at `.cache/bf-l0-c-c3p-p0-20261109T132800Z/sources.json`, retaining any differences. Current targeted
+Python/runner passages read; no live collection.
+
+#### Adopted target decisions, separate from implementation
+
+| ID | Adopted decision / scope | Bounded current state |
+| --- | --- | --- |
+| D1 | Checkout fixture helper: shipped default only after absence established at actual access, then successful default validation. is_file=false/unresolved link/unknown origin insufficient. Product/old-adoption contract distinct. | Python may default after is_file=false, Rust after Err(_); no actual access qualified here. |
+| D2 | Present unreadable source or invalid JSON/structure/type: safe cause retained, no implicit default/dependent launch under invalid resolution. | Static differences remain; no fix. Future observer reports actual default selection, never fictional target refusal. |
+| D3 | Present document with missing/null field: unconfigured, no silent migration/completion/adoption. Old product document uses its adoption procedure; fixture is explicitly configured through supported setup. | Current helpers may default on None; reproduce/verify target discrepancy under separate authority, not hidden in P. |
+| D4 | Reference grammar EngineSettingsValues::runtime_temporary_directory, explicit relative base, no trim/normalization admitting rejected input. Symlink/permission rules stay at placement boundaries. | Distinct Python/Rust validation remains; initial observation P does not align it. |
+| D5 | Retained resolution immutable per invocation, exact access/cache/generation; each new call observable, no silent process-cache adoption. Fresh resolution context/process needed to claim new adoption. | Import _AREA, explicit runner call and OnceLock stay separate; P observes without altering lifetimes. |
+
+D1 and D3 are different kinds of absence. Adoption supplies the future corrective
+contract, **not** development/test authority. Preserve completed local effects,
+primary/secondary causes and corrected prerequisite for fresh owned-fixture
+recovery; no automatic retry.
+
+#### P0-F — exact proposed file list, no new code file
+
+| Existing file | Proposed future work / boundary |
+| --- | --- |
+| tests/fixture_area.py | Observe branches of same configured_area computing Path. Preserve current selection/grammar during P, no early D1…D5 correction. Docstring observation option/causes/import limits. |
+| tools/verification/recipe.py | Bind explicit call/Path/placement to invocation; publish proof/receipt using existing fresh-output mechanisms, evidence causes separate from resolution causes. No declared steps/env, fallback decision/modes/policy-selection change. |
+| tools/verification/test_recipe.py | Future P-1/P-3 support in existing RecipeTests, isolated repo/inert Python child; reread final setup/contract before launch. No tests written now. |
+| tests/test_fixture_area.py | Future compatibility checks without observer and same-access events with observer; retain pre-fix behavior expectations before separate C-D01 correction. |
+| tools/verification/test_snapshot.py | Synthetic repo writes one-argument configured_area(root) today, around 35–36. Explicitly adapt this labeled double to future observation contract; do not alter snapshot.py to hide missing interface or treat double as real resolution. |
+| tools/verification/README.md | Existing FR/EN runner documentation sections: artifacts/scope, errors/recovery, no Rust/R04 guarantee. Concurrently dirty now; sequence/compare before future edit. |
+| docs/plans/AGENT-CONTROL-POCS.md and docs/en/plans/AGENT-CONTROL-POCS.md | FR/EN tracking/evidence each future increment; only files modified now. |
+
+No new helper/manifest/endpoint/flag/dependency/environment variable for P-0.
+snapshot.py, bf_l0_a_inputs.py and rust_agent_model_route.py are inspected
+readers/copies, not default edit targets. Rust/Cargo wrapper/policy/runtime/R07
+collector remain outside initial P; expanding list requires replan and authorized
+scope before editing.
+
+#### P0-I — precise proposed interfaces, not delivered
+
+Planning choice: additive existing-function extension
+`configured_area(repo=_REPO, *, observer=None) -> Path`. observer would be a
+callable receiving safe versioned event, enabled by runner for **its explicit
+call** only. None preserves Path return, exception type/cause and existing access
+count/order. No second resolver or post-hoc source read. Events come from
+variables/buffer already consumed by is_file/read_text/json.loads/validation;
+unobtained state stays unobserved, no added syscall manufacturing ENOENT.
+
+Runner retains exec_module import then passes local collector to
+configured_area(root, observer=…). Each event has invocation/phase/sequence and
+resolution ID; returned Path used for runner-tmp binds same resolution. Import
+success proves no shared _AREA provenance: internal import is **not** instrumented
+in first P. On import failure retain available runner cause/internal-unobserved
+fields, never reread file to reconstruct _AREA. Visible _AREA value may be recorded
+as observed cache with unknown origin, not authenticated historical resolution.
+
+Proposed events: candidate access/branch, parse/type/safe target value, validation,
+final resolution/error, then separate placement (actual mkdir/checks, fallback,
+destination/TMPDIR). Revision read from same document is not full settings
+validation. Do not replace resolver exception with observer exception. Future
+collector preserves primary cause and independent observation/publication failure;
+publication-only failure retains resolution result/prior known or unknown local
+effects and cannot allow a stage under fictional qualified evidence. Error
+contract remains unimplemented/unverified; no new exception signature/recovery
+routine claimed available.
+
+Proposed fresh-output artifacts: fixture-area-proof.json (resolver/placement
+events and observed/not_observed/not_applicable states) and
+fixture-area-proof.receipt.json (runner reader, invocation ID, exact first-file
+size/hash/readback result). Names reserved in plan, **neither produced by current
+runner**. Reuse publish/save and existing files inventory after contract inspection;
+no self-containing digest. Internal receipt/readback is not independent reception
+or engine acceptance. P-3 inert child may report received TMPDIR through
+invocation-bound stdout; native/arbitrary steps gain no such capability from
+runner receipt.
+
+#### P0-M — access → consumption → evidence / limits
+
+| Current inspected point | P consumption link / future observation | Limit and qualification refusal |
+| --- | --- | --- |
+| Helper import: _AREA = configured_area() (fixture_area.py:54) | Runner records exec_module start/success/failure and known cause. | Internal/cache provenance unobserved if not exposed; may fail before explicit call. No reread/import instrumentation in first lot. |
+| area.configured_area(root) (recipe.py:222) | Observer events and returned Path from same access, explicit repo base. | Missing helper/double interface or evidence is visible incompatibility, no silent reconstructive fallback. |
+| saved.is_file/read_text/JSON/value | Only reached branches/relevant same-buffer data, current rule and target verdict separate. | False is not proven absence; no hidden D1/D2/D3 correction; no full values/history dump. |
+| fixture_area()/fixture_root() | Observer-free callers retain _AREA/current effects; compatibility checked later. | No invocation here or allocation observation inferred from runner receipt. |
+| runner-tmp mkdir/_ancestor_modes_private | Events around existing operations and actually examined modes, prior effects retained on refusal. | Ancestor measurement is no lock/confinement; no ownership/mode changes manufacturing control. |
+| Fallback/environment.update/child launch | Final TMPDIR bound to explicit call/selected branch; P-3 inert child reads passed value. | TMPDIR proves no direct Rust placement; no real command executed in preparation. |
+| save/publish then reader | Runner receipt bound to reread bytes, publication/sync failures distinct. | publish may leave incomplete lot; final save is no infallible error channel. Define primary/secondary preservation before P-2, never fabricate PASS with inaccessible proof. |
+
+Inspected caller inventory: explicit runner, tests/test_fixture_area.py,
+RecipeTests and SnapshotTests double; rust_agent_model_route imports fixture_root,
+bf_l0_a_inputs copies sources, snapshot.py retains helper/runner. Retained RG
+search supplies candidates, not proof of no other dynamic calls. Preserve Path
+signature without observer for other callers; prebind every new dependency before
+qualification, no automatic scope expansion.
+
+#### P0-A — criteria, remaining authority and transmission
+
+P-0 established when adopted D1…D5, proposed file/interface/artifact list, matrix,
+limits/remaining authority persist in both languages with current byte-linked
+sources. Documentary criterion validates neither proposed API by execution nor
+any effective setting observation.
+
+P-1 requires separate isolated-control/reproducer authority: distinct saved/
+default witnesses before IO/JSON/type/cache/fallback variants, actual denied
+fixture identity (not privileged false EACCES), originals retained. Initial P
+expectations describe current behavior including defaults divergent from D1…D5,
+not fabricated target refusals. P-2 needs development authority on listed files,
+shared-file ownership/sequencing, docstrings and cause/publication contract.
+P-3 needs separately authorized targeted checks, same controls, controlled
+between-read change, inert child, missing publication/reception and recovery
+without double effect; no Cargo/Rust/provider. P-4 requires frozen sources,
+received evidence, policy/function/error review and new-candidate retention:
+C-2 becomes historical after helper/runner edits. No arbitrary test count/time
+limit set before final contract.
+
+Explicit remaining gaps: internal import/cache observation, implemented events/
+receipt, verified proof-failure handling; Python/Rust C-D01 correction, Rust/R04
+projection, R06/R08 qualification/dynamic R07. Codex owns historical work, Fabrice
+rights/arbitration, coordinator overlaps. No other chat/agent/outbound message.
+D1…D5 adopted, P-0 prepared; only a verified future correction can make consumers
+conformant/close C-D01. BF-L0-C and overall BF-L0 remain open.
+
+Increment review: two plans only, status/addition; source/preimage hashes at
+`.cache/bf-l0-c-c3p-p0-20261109T132800Z/`, compare before replacement, concurrent work retained. No product
+policy/constant/default/fallback, function/docstring or error path change;
+interfaces/errors specified only. FR/EN semantic and git diff --check, no tests,
+live collection/helper import, runner, development/build, provider/service,
+commit/push/installation, version_history or embedded-context change. Lexar copy
+after actual mount/capacity/write/readback checks, local/USB location-index.json.
+A3 reports left at read bytes except changes by their owner, no writes here.
+
+
+### BF-L0-C / C3-P — P-1 through P-4 local Python→runner handoff (9 November 2026)
+
+**Initial Python→runner C3-P implemented, verified and handed off locally.
+P-1/P-2/P-3 established within scope, P-4 documentary handoff; no independent or
+engine acceptance. C-D01/full C-3, C-4/R06/R08, dynamic R07, C-5, BF-L0-C and
+overall BF-L0 remain open.** Fabrice replied “OK FAIS” after P-0; resumption was
+announced/scoped to P-1…P-4 and isolated Python checks. No D1…D5 correction,
+Rust compilation, installation/service/provider or publication/commit/push.
+Earlier unauthorized-P statements retain their historical scope.
+
+APEX/replan, actual CLI verification and same-context code review, not independent.
+Reading HEAD `efafb54cdaf8d013431a330be97007ddc9ceeaf6`, dirty canonical checkout retained, no mutating Git operation.
+Nine-file preimages/initial inventory at `.cache/bf-l0-c-c3p-20261109T133439Z/baseline.json` and before/.
+
+| Step / criterion | Observed result / evidence and limits |
+| --- | --- |
+| P-1 historical control | Existing 13 checks passed before instrumentation: 8 runner, 4 snapshot, 1 helper. Private bootstrap/helper preload and synthetic source/settings, no live .swarm setting read. p1-baseline/, raw p1 outputs and argv retained. |
+| P-1 missing observation | Six new criteria refused pre-instrumentation (19 checks: 1 failure, 5 errors): missing observer option/proof/receipt. p1-new.* retained diagnostically; exact intermediate test sources were not all frozen then. Not acceptance evidence or C-D01-fix reproducer; final candidate has its complete inventory. |
+| P-2 same access | configured_area(repo, *, observer=None) preserves Path/accesses/historical decisions. Optional observer receives same-buffer source/branches/types, field presence distinct from null, read but unvalidated integer metadata, validated path/safe errors, no reconstructive read. Primary error preserved; observer errors separately attached as fixture_observation_errors. |
+| P-2 runner/internal reception | Invocation/resolution IDs and sequence; known import but internal provenance unobserved; placement/examined modes/mkdir/fallback and prepared TMPDIR, not invented child reception. fixture-area-proof.json/receipt.json published/bound/reread, retained runner hash and declared-helper hash or explicit undeclared helper. Publication failure stops next steps without retry, keeps primary/evidence_failures distinct and prior mkdir effects. |
+| P-3 final candidate | Permanent CLI recipe over frozen copied sources: **14 runner + 5 helper + 4 snapshot = 23 named checks, all passed, none skipped**. p3-final/ has three PASS steps, stable sources, verify_evidence VERIFIED/PASS. Seven exercised production/support/test/documentation files byte-match qualified copy; plans tracked separately. No Cargo graph qualified. |
+| P-3 discriminating assertions | Saved/default and missing/null fields, invalid types/structure/JSON, after-read and import/call changes, cache not reattributed, inert child TMPDIR reception, valid fallback/refusal after mkdir, false/missing receipt despite rehash, proof then receipt publication failures, primary plus proof error, restoration/new output. Actual EACCES under UID 1001 after readable control; separate injected IO for secondary observer cause. No real settings chmod/write. |
+| P-4 retention/handoff | Function docstrings, bilingual README, permanent recipe and FR/EN plans updated; three-axis review below. Complete final source archive, before sources/original diagnostics retained. New targeted cases also copied 17 scenario results before fixture teardown; these predate final additive metadata fields and do not replace p3-final. |
+
+Changed files: tests/fixture_area.py, tests/test_fixture_area.py;
+tools/verification/recipe.py, test_recipe.py, test_snapshot.py, recipes/runner.json,
+README.md; two FR/EN plans. No new maintained source file. One-argument
+SnapshotTests double explicitly adapted and labeled synthetic, not real setting IO.
+
+P-4 scope replan: runner.json expected eight tests and omitted helper/check
+sources. Maintaining it is necessary for verifiable delivery; now retains helper,
+helper test and shipped default, and runs three targeted Python suites (14/5/4).
+Counts are recipe assertions, not operator policy. Promotion/other recipes unchanged
+by P. C-2 package remains historical and does not qualify new helper/runner.
+
+Method replan: guarded substitution refused similar indentation blocks; prerequisite
+stopped, boundaries reread/reanchored before dependent work. Review restored
+exclusivity/error assertions to original test methods after method insertion.
+Final named checks cover corrected structure. Initial results, diagnostic red,
+first 19-PASS candidate and targeted/final runs retained, never rewritten.
+
+Byte review: **policies**, no new limit/timeout/retry/threshold/setting value or
+fallback choice; schema versions/event labels are evidence invariants, incomplete
+proof refusal is qualification condition, not budget policy. **Functions/docs**,
+configured_area, _ancestor_modes_private, run_recipe and verify_evidence reader
+reviewed with callers/docstrings/README; function inventory retained. No claim of
+C-D01 correction/Rust coverage. **Errors**, read/parse/validation and observation/
+publication/sync retained without turning failure into PASS; missing proof/receipt
+blocks stages. Final writes may still fail leaving incomplete output, never
+qualified. Import FAIL may lack environment.json and is not a complete verifiable
+run under historical mandatory artifacts; retain partial causes/proof, do not
+reclassify. Only complete final run is claimed VERIFIED.
+
+Evidence limitations: recipe stdout/assertions/archive prove no authenticated
+author, independent reception or physical restored-Root identity. Import _AREA,
+Rust OnceLock, R04, profiles/graphs/binaries/R07 and attribution/no-effect scenarios
+remain outside initial P. Verifier preserves old format without making it current
+evidence. Tests preserve divergent behavior: incomplete document may still default
+and Python grammar is unaligned. D1…D5 adopted targets, **not achieved conformity**.
+No live service/settings/embedded context changed, no delivered product binary or
+version_history change needed for source-invoked tools qualified in isolation.
+
+Evidence/index: `.cache/bf-l0-c-c3p-20261109T133439Z/`, exact argv, frozen copies/internal archives/raw outputs
+and source review. Envelope copied to Lexar after actual mount/capacity check,
+sync/readback/member inventory; local location-index.json gives archive/hashes and
+fresh-directory restoration. Originals retained. Concurrent README/plan edits
+preserved by append/compare; no other files/commits/index changed by this lot.
+
+Recommended next scope: authorize separate Python/Rust C-D01 correction under
+D1…D5 with its own reproducers/non-regression (Rust compilation authority separate),
+then Rust/R04 projection and C-4 prerequisites. Honest historical fallback
+observation cannot close C-D01. C-5 may decide only proven scope; no BF-L0 closure
+or implicit native resume. No further work launched.
+
+
+### BF-L0-C/C3-P — bounded Git publication (10 November 2026)
+
+Fabrice authorizes this lot's commit/push without rerunning tests, Rust compilation,
+providers or services. Dedicated branch prepared from already-pushed BF-L0-B
+commit `23d53781f97c54c9ce03d25b8c1642715be2214d`; includes only C-1/C3-P and our
+documentary sections. Local main commits, concurrent plan/README additions and
+A3 reports excluded, retained in primary checkout. Six code/test/recipe files
+byte-match those verified by 23 checks on 9 November; branch documents assembled
+separately. Evidence remains tied to original inventories, not a native graph or
+the whole new branch. No tests rerun, PR/main integration or installation.
+Current push workflow targets main, not this branch. Review against explicit
+parent using separate index; primary HEAD/index preserved. Configured Git identity
+used, no added attribution. Lexar mounted but full: new publication evidence at
+`.cache/bf-l0-c-c3p-commit-20261110T014213Z/` locally, no cleanup or relocation of original USB data.
+P-1 authorizations retransmitted during publication are historical and trigger no
+replay; current direct human instruction prohibits reruns. BF-L0-C/C-D01 and
+overall BF-L0 remain open.
 
 ### C-D01 — private composition onto the CI checkpoint (16 November 2026)
 
