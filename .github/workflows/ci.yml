@@ -142,6 +142,23 @@ jobs:
           binary="$(cat .cache/ci-native-candidate/binary.path)"
           python3 tests/rust_wasm_validation_control.py --binary "$binary" --profile .cache/ci-native-candidate/profile.json \
             --control "$SWARM_RUNNER_TMPDIR/wasm-control-target/debug/swarm-wasm-validation" --output .cache/ci-wasm-native-graph
+      - name: Verify observable Git promotion reconciliation
+        shell: bash
+        run: |
+          export TMPDIR="$SWARM_RUNNER_TMPDIR"
+          export SWARM_PROTECTED_FIXTURE_AREA="$SWARM_RUNNER_TMPDIR"
+          SWARM_PAEA_DELIVERED_BIN="$(cat .cache/ci-native-candidate/binary.path)"
+          SWARM_PAEA_DELIVERED_BIN_SHA256="$(python3 -c 'import json; print(json.load(open(".cache/ci-native-candidate/profile.json"))["sha256"])')"
+          export SWARM_PAEA_DELIVERED_BIN SWARM_PAEA_DELIVERED_BIN_SHA256
+          output="$PWD/.cache/ci-paea-reconciliation"
+          mkdir "$output"
+          export SWARM_PAEA_SOURCE_FIXTURE="$output/source"
+          python3 tests/rust_native_first_publication.py --binary "$SWARM_PAEA_DELIVERED_BIN" \
+            --profile "$PWD/.cache/ci-native-candidate/profile.json" --output "$SWARM_PAEA_SOURCE_FIXTURE"
+          cargo test --locked --manifest-path rust/Cargo.toml -p swarm-engine --test paea_git_promote_call \
+            promote_call_reconcile_before_commit_observes_ref_without_history -- --ignored --exact --nocapture
+          cargo test --locked --manifest-path rust/Cargo.toml -p swarm-cli --test paea_promote \
+            promote_call_cli_reconciles_before_commit_reports_not_committed -- --ignored --exact --nocapture
       - name: Check authority log rotation and history through Admin
         env:
           CHROME_BIN: /usr/bin/google-chrome
@@ -277,6 +294,9 @@ jobs:
             .cache/ci-native-candidate/profile.json
             .cache/ci-wasm-native-graph/inputs.json
             .cache/ci-wasm-native-graph/result.json
+            .cache/ci-paea-reconciliation/source/result.json
+            .cache/ci-paea-reconciliation/source/failure.json
+            .cache/ci-paea-reconciliation/source/inputs.json
             .cache/ci-authority-logs/binaries.sha256
             .cache/ci-authority-logs/browser/checks.json
             .cache/ci-task-detail-human-review/result.json
