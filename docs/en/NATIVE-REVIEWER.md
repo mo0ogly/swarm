@@ -1426,3 +1426,12 @@ Maintained recipe: `tools/verification/recipes/gieth-review-refresh.json`; scope
 plan, evidence and limits: [Gi.eth report (French)](../plans/actions-confiance/GIETH-REVUE-V1-V2-CADRAGE.md).
 
 The `task review-refresh` command is listed in both French and English CLI help. This reference describes explicit proof renewal; help grants no review, publication or acceptance authority.
+
+### Diagnostics for a failed review
+
+The task detail shows the review budget and the latest failure receipt for
+the same revision. A response for an obsolete task or revision cannot replace
+the current detail. The diagnostic can show the exit code and a refusal
+reported by the provider. It retains the receipt ID and the approval button
+state. The browser check covers this refusal in English and retains the
+task detail's file preview, count and filter checks.
