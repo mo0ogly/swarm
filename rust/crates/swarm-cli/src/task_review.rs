@@ -21,7 +21,7 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
     let takes_input = run || retire;
     if !matches!(
         action,
-        "review" | "review-reconcile" | "review-retire-stale" | "review-retire-unstarted"
+        "review" | "review-reconcile" | "review-retire-stale" | "review-retire-unstarted" | "review-archive-failure"
     ) || takes_input == a.input.is_empty()
     {
         return Err(CliError::Usage);
@@ -54,6 +54,8 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
             }
         } else if action == "review-retire-stale" {
             store.retire_stale_task_review(&a.pos[2])
+        } else if action == "review-archive-failure" {
+            store.archive_failed_task_review(&a.pos[2])
         } else {
             store.reconcile_task_review(&a.pos[2])
         }

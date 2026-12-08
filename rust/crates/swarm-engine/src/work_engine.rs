@@ -411,6 +411,13 @@ impl<'a, E: WorkEnvironment> WorkEngine<'a, E> {
         } else {
             None
         };
+        let reviewer_model = if kind == "reviewer.model" {
+            let request = crate::decode_reviewer_model_request(raw).map_err(WorkEngineError::TaskModel)?;
+            crate::require_reviewer_model_preview(&request).map_err(WorkEngineError::TaskModel)?;
+            Some(request)
+        } else {
+            None
+        };
         let task_model = if kind == "task.model" {
             Some(crate::decode_task_model_request(raw).map_err(WorkEngineError::TaskModel)?)
         } else {
@@ -478,6 +485,13 @@ impl<'a, E: WorkEnvironment> WorkEngine<'a, E> {
                 ..Default::default()
             }, crate::encode_model(change).map_err(|e| WorkEngineError::Quota(
                 crate::AgentLaunchError::caused("quota-request-encoding", e)))?)
+        } else if let Some(change) = &reviewer_model {
+            (
+                Request { schema_version: change.schema_version, event_id: change.event_id.clone(),
+                    expected_revision: change.expected_revision, ..Default::default() },
+                crate::encode_model(change).map_err(|e| WorkEngineError::TaskModel(
+                    crate::AgentLaunchError::caused("reviewer-model-request-encoding", e)))?,
+            )
         } else if let Some(change) = &task_model {
             (
                 Request {
@@ -567,6 +581,7 @@ impl<'a, E: WorkEnvironment> WorkEngine<'a, E> {
                     intent: &intent,
                     mission: mission.as_ref().map(|(r,a)|(r,*a)),
                     quota: quota.as_ref(),
+                    reviewer_model: reviewer_model.as_ref(),
                     task_model: task_model.as_ref(),
                     task_report: task_report.as_ref(),
                     memory: memory.as_ref().map(|(r, a)| (r, a.as_str())),
@@ -699,6 +714,7 @@ struct Invocation<'a> {
     intent: &'a [u8],
     mission: Option<(&'a crate::MissionControlRequest, crate::MissionControlAction)>,
     quota: Option<&'a crate::QuotaChange>,
+    reviewer_model: Option<&'a crate::ReviewerModelRequest>,
     task_model: Option<&'a crate::TaskModelRequest>,
     task_report: Option<&'a crate::TaskReportRequest>,
     memory: Option<(&'a crate::ProjectMemoryRequest, &'a str)>,
@@ -737,6 +753,7 @@ fn apply<E: WorkEnvironment>(
         graph,
         mission,
         quota,
+        reviewer_model,
         task_model,
         task_report,
         memory,
@@ -754,6 +771,7 @@ fn apply<E: WorkEnvironment>(
         && planning.is_none()
         && budget.is_none()
         && quota.is_none()
+        && reviewer_model.is_none()
         && task_model.is_none()
         && task_report.is_none()
         && memory.is_none()
@@ -869,6 +887,19 @@ fn apply<E: WorkEnvironment>(
                     git_issues: vec![],
                 });
             }
+        }
+        "reviewer.model" => {
+            #[cfg(target_os = "linux")]
+            {
+                let request = reviewer_model.ok_or(WorkEngineError::UnportedStatus)?;
+                let settings = planning_settings.ok_or(WorkEngineError::TaskModel(
+                    crate::AgentLaunchError::Refused("reviewer-model-settings-required"),
+                ))?;
+                crate::reviewer_model::apply(tx, root, &mut candidate, request, settings, environment)
+                    .map_err(WorkEngineError::TaskModel)?;
+            }
+            #[cfg(not(target_os = "linux"))]
+            return Err(WorkEngineError::UnportedStatus);
         }
         "task.model" => {
             let request = task_model.ok_or(WorkEngineError::UnportedStatus)?;
@@ -1420,14 +1451,29 @@ fn apply<E: WorkEnvironment>(
             {
                 #[cfg(target_os = "linux")]
                 {
-                    require_native_task_idle(tx, &candidate.id, &r.id, "managed-submission-controls-worker-active")?;
+                    // A never-started task has no submission to verify; every
+                    // other status keeps the submission path and its refusals.
+                    let unstarted = candidate.tasks.iter().flatten()
+                        .any(|task| task.id == r.id && task.status == "todo");
+                    let worker_refusal = if unstarted {
+                        "managed-unstarted-policy-worker-active"
+                    } else {
+                        "managed-submission-controls-worker-active"
+                    };
+                    require_native_task_idle(tx, &candidate.id, &r.id, worker_refusal)?;
                     let settings = planning_settings.ok_or(WorkEngineError::TaskReport(
                         crate::AgentLaunchError::Refused("task-report-settings-required")))?;
                     let at = environment.timestamp().map_err(WorkEngineError::Runtime)?;
                     let actor = environment.operator().map_err(WorkEngineError::Runtime)?;
-                    crate::root_store::attach_managed_submission_controls(
-                        tx, root, &mut candidate, r, settings, at, actor,
-                    ).map_err(WorkEngineError::TaskReport)?;
+                    if unstarted {
+                        crate::root_store::attach_managed_unstarted_policy(
+                            tx, &mut candidate, r, settings, at, actor,
+                        ).map_err(WorkEngineError::TaskReport)?;
+                    } else {
+                        crate::root_store::attach_managed_submission_controls(
+                            tx, root, &mut candidate, r, settings, at, actor,
+                        ).map_err(WorkEngineError::TaskReport)?;
+                    }
                 }
                 #[cfg(not(target_os = "linux"))]
                 return Err(WorkEngineError::Lifecycle(crate::TaskLifecycleError::HierarchyNotPorted));

@@ -180,7 +180,7 @@ fn clean(name: &str) -> String {
     }
 }
 #[derive(Clone, Copy)]
-enum DocumentKind { Profile, Instruction, ReviewDelivery }
+enum DocumentKind { Profile, Instruction, ReviewDelivery, UnchangedReviewControl }
 
 /// Resolve the admitted physical document within the project. Private engine/VCS
 /// state and non-document alias targets are never instruction inputs. These are
@@ -233,6 +233,8 @@ fn instruction_file(root: &Path, relative: &Path) -> Result<File> {
 /// metadata and a NOFOLLOW descriptor walk. The versioned memory guard runs on this opened instruction before context
 /// publication. Pattern filtering and these snapshots
 /// do not establish immutable content, arbitrary alias absence or OS confinement.
+/// An unchanged control input may classify a NUL already within its text
+/// allowance before a size refusal. Ordinary document refusal order is unchanged.
 fn read_text(root: &Path, name: &str, cap: Option<usize>, kind: DocumentKind) -> Result<String> {
     if clean(name) != name || name.starts_with("../") {
         return Err(invalid("source-path-not-clean"));
@@ -274,6 +276,12 @@ fn read_text(root: &Path, name: &str, cap: Option<usize>, kind: DocumentKind) ->
                 .map_err(|e| ProjectContextError::caused("source-read", e))?;
             if n == 0 {
                 break;
+            }
+            if matches!(kind, DocumentKind::UnchangedReviewControl) {
+                let within_cap = cap.map_or(n, |limit| n.min(limit.saturating_sub(raw.len())));
+                if buffer[..within_cap].contains(&0) {
+                    return Err(invalid("source-text-required"));
+                }
             }
             let size = raw
                 .len()
@@ -408,6 +416,19 @@ pub fn read_review_delivery(
 ) -> Result<String> {
     read_text(root, name, limits.review_delivery_bytes, DocumentKind::ReviewDelivery)
 }
+
+/// Read review text for a caller-verified unchanged control input. A NUL
+/// observed within the saved allowance returns the existing non-text refusal;
+/// other oversized inputs still refuse. The caller retains full input/hash
+/// custody and decides whether the non-text observation belongs in the review.
+pub(crate) fn read_unchanged_review_control(
+    root: &Path,
+    name: &str,
+    limits: &ContextPolicyLimits,
+) -> Result<String> {
+    read_text(root, name, limits.review_delivery_bytes, DocumentKind::UnchangedReviewControl)
+}
+
 pub fn read_project_context(
     root: &Path,
     selected_role: &str,
@@ -634,5 +655,22 @@ mod supplied_document_tests {
         assert!(!bare.join("swarm.project.json").exists());
         let Err(role) = read_project_context(&bare,"unknown",&limits) else {panic!("role validation precedes absence")};
         assert_eq!(role.reason(),"project-role-unknown");
+    }
+
+    /// A NUL within the allowance identifies unchanged control data. Oversized
+    /// text, ordinary inputs and a NUL beyond the allowance still refuse by size.
+    #[test]
+    fn unchanged_review_control_detects_nul_within_saved_limit() {
+        let root = fixture_root("review-control-nul");
+        fs::write(root.join("control.dat"), b"AB\0CDEF").unwrap();
+        let reason = |kind, cap| match read_text(&root, "control.dat", Some(cap), kind) {
+            Err(error) => error.reason(),
+            Ok(_) => panic!("expected a retained refusal"),
+        };
+        assert_eq!(reason(DocumentKind::UnchangedReviewControl, 3), "source-text-required");
+        assert_eq!(reason(DocumentKind::UnchangedReviewControl, 2), "source-exceeds-configured-cap");
+        assert_eq!(reason(DocumentKind::ReviewDelivery, 3), "source-exceeds-configured-cap");
+        fs::write(root.join("control.dat"), b"ABCDEFG").unwrap();
+        assert_eq!(reason(DocumentKind::UnchangedReviewControl, 3), "source-exceeds-configured-cap");
     }
 }

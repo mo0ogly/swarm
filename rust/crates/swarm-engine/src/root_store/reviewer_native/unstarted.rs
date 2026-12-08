@@ -81,10 +81,11 @@ fn terminal(original: &Job, hash: String, revision: i64) -> Job {
 
 /// Acknowledgement describes only this historical non-verdict. Returned Work
 /// is current and may already contain a newer claim; it is never modified here.
+/// Retirement and replay do not run a review diagnostic sink.
 fn outcome(job: &Job, work: crate::Work, replayed: bool) -> TaskReviewOutcome {
     TaskReviewOutcome { schema_version: 1, review_id: job.id.clone(),
         review_recorded: false, verdict_applicable: false,
-        task_accepted: false, replayed, work }
+        task_accepted: false, replayed, review_diagnostic_failures: Vec::new(), work }
 }
 
 /// Read and validate the distinct retirement event before any journal path.
@@ -129,12 +130,35 @@ fn replay_in(root: &RootStore, tx: &Transaction<'_>, job: &Job) -> Result<(TaskR
     Ok((outcome(job, work, true), decision))
 }
 
-/// Historical replay for a childless refused job. No owner/clock freshness
-/// requirement is reapplied and no permission, budget or new claim is touched.
-pub(super) fn replay(root: &RootStore, job: &Job) -> Result<TaskReviewOutcome, E> {
+/// Distinguish the explicit retirement from historical no-grant originals.
+/// Only the exact engine event selects the explicit protocol. Once selected,
+/// any mismatch refuses instead of falling back to legacy reconciliation.
+pub(super) fn verified_retirement(
+    root: &RootStore,
+    tx: &Transaction<'_>,
+    job: &Job,
+) -> Result<Option<TaskReviewOutcome>, E> {
+    let Some(revision) = job.published_revision else { return Ok(None); };
+    if job.phase != Phase::Refused || job.permission != 0 || job.child_pid.is_some() {
+        return Ok(None);
+    }
+    let explicit: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM events WHERE work_id=? AND revision=? AND kind=?)",
+        params![job.work_id, revision, KIND],
+        |row| row.get(0),
+    ).map_err(E::Sql)?;
+    if explicit {
+        return replay_in(root, tx, job).map(|(outcome, _)| Some(outcome));
+    }
+    Ok(None)
+}
+
+/// Replay an explicit retirement in one read snapshot. Older original-backed
+/// records continue through their own verification path.
+pub(super) fn replay_if_retired(root: &RootStore, job: &Job) -> Result<Option<TaskReviewOutcome>, E> {
     crate::agent_storage_retry::execute_borrowed(&root.db, &root.directory, false, |_, _| {
         native_transaction::apply(root, |tx| {
-            replay_in(root, tx, job).map(|(value, _)| Change::Observe(value))
+            verified_retirement(root, tx, job).map(Change::Observe)
         })
     })
 }

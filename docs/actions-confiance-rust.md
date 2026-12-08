@@ -50,6 +50,18 @@ niveau envoyé dans une commande. `show`, `export` et `anchor` sont des lectures
 d’audit opérateur ; les lectures métier `read-object`/`read-original` passent
 par le moniteur Biba et ne sont pas des vues opérateur.
 
+L’export intégral HTTP exige l’identité courante I3 avec rôle `admin`. Le moteur
+vérifie cette autorité avant de produire l’export. Les vues Actions et Audit
+utilisent le champ Admin pour **Exporter les preuves** et affichent un refus
+local avant toute requête si ce champ est vide. La CLI locale exporte sous
+l’autorité d’accès à la racine ouverte. Le format de preuve reste vérifiable.
+
+Un `commit` avec mandat actif et accord absent conserve le motif attribué dans
+l’audit. Le corps public indique `denied` et `business_mutated: false` avec un
+motif générique. Le rejeu authentifié de ce même refus renvoie la même réponse
+publique, y compris pour la forme historique exacte. Il conserve les octets
+enregistrés, la preuve interne et l’état métier.
+
 Après la première initialisation d’une racine non configurée, les opérations
 HTTP `config-preview` et `config-apply`, replays compris, exigent un jeton courant
 d’identité I3 avec rôle `admin`, relu sous le verrou Trust (partagé en preview, exclusif à l’application). Le cookie

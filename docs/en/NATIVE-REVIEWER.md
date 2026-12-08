@@ -9,6 +9,30 @@ review states are outside this projection.
 
 The native evidence below targets Linux; cross-platform equivalence is not established.
 
+
+The native reviewer helper sets `TMPDIR` to its own verified I0 workspace.
+The configured host temporary directory cannot become a writable area for the
+provider. Account configuration and network policy retain their existing paths
+and checks.
+
+## Read-only managed control with declared inputs
+
+An operator can use `schema_version: 2` with `task validation-preview` and
+`task validate` for a managed candidate with an existing checkpoint and one
+saved control with explicit inputs. Preview reports `declared_candidate_inputs`.
+The engine compares those regular files with the committed checkpoint and
+observes the retained report separately. It does not build a new candidate or
+walk the full worktree for this control.
+
+The private Linux helper grants read access to the exact verified input inodes
+inside the candidate. Directory listing, other candidate files and writes are
+denied. Stdout/stderr and the usual host read-only runtime are available as
+before. A missing, changed, redirected or undeclared dependency fails. Use
+request version 1 for controls with implicit inputs or mutable workspaces.
+A job binds its original mode in both its replay request and source digest.
+Review reuses the declared inputs from that job. Managed publication still
+performs its separate whole-candidate integrity and approval checks.
+
 ## Actual availability
 
 Previews, reviewer controller, context reader, publication and reconciliation
@@ -42,6 +66,34 @@ Both task previews accept `schema_version`, `event_id`, `expected_revision`,
 `task_id`. Caller-supplied actor or command assertions grant no authority. Public
 preview refuses an ongoing review; internal readback permits only the exact review
 attached to its normalized job.
+
+The parent verifies the dossier when it claims the review. Startup reuses
+the committed scheduling data. The parent registers the helper, then grants
+entry to private admission after checking its identity, Root, claim, funding,
+lease, settings and original expiry. The helper independently rebuilds and
+compares the current dossier, verifies the route and executable, and checks
+expiry again before provider exec. The original deadline remains in force.
+
+```mermaid
+sequenceDiagram
+    participant P as Parent engine
+    participant H as Registered helper
+    participant R as Provider
+    P->>P: Verify dossier and claim review
+    P->>H: Verify identity and allow private admission
+    H->>H: Recheck sources, route and expiry
+    alt Every check passes
+        H->>R: Execute within the authorized boundary
+    else Refusal
+        H-->>P: Return diagnostics for receipt-based closure
+    end
+```
+
+If a reaped helper fails before any grant, its original
+receipt can close exactly that claim as a non-verdict. The report, candidate
+and consumed quota are retained.
+The `native-reviewer-pregrant-recovery` recipe checks the accepted receipt
+shape and refusals with a previously admitted Cargo target.
 
 ## Native control source mapping
 
@@ -411,6 +463,47 @@ validation remain normally compiled. Web wiring and active decisions remain open
 two results/public contexts09, five normal start guards07, four stale10, eight
 publications11 and Clippy/Rustdoc12 passed on05. Normal06 SHA cc2e88 compiles255
 effective sources identical in05 (08), without fixture features or installation.
+
+
+## Archive a reviewer failure on a managed candidate
+
+`swarm task review-archive-failure REVIEW_ID --root ROOT --json` archives the
+current error of a submitted task when the original proves a waited process
+after grant. It accepts a nonzero exit without a reply or a known protocol
+failure at exit zero with a retained reply. The private gate can qualify only
+when its exact diagnostic and reaped helper receipt establish that the original
+preflight expired before provider execution, with successful capture and empty
+stdout. Other private admission refusals, an existing opinion, a retained reply
+currently decoded as favorable, uncertain wait status or failed capture refuse.
+Archival preserves the original freshness deadline and the configured policy.
+The archive event binds the original to the same Work and retains the receipt,
+producer attempt, controls, report and charged call. Replay verifies the event
+without mutation. A later call is a separate command subject to current quota,
+preflight and evidence. Archival grants no acceptance.
+
+A protocol refusal after a zero exit with the original reply retained remains
+ineligible for this archive. The managed decision dispatcher routes
+`review-retry` to the existing reviewer recovery check. That check requires the
+verified original, delivered supervisor input and available review capacity.
+The decision updates the corrective instruction and acknowledges the input.
+`task review-inputs` can reopen the candidate for read-only inspection when
+the engine finds that decision and the verified receipt. It compares the
+reconstructed materials and controls with the refused review's inventory. The
+context attributes the corrective instruction to its decision, separately
+from criterion evidence. Inspection consumes no call. Supplemental evidence
+binding and the subsequent invocation still require qualification.
+
+`task review-supplement WORK --input FILE --root ROOT --json` records a
+bundle for the verified refusal. Supply `request` with the four fields of
+`review-inputs` and `sources`. Each source has a `name`, UTF-8 `content` and
+`sha256`. A projected original can include `original` with `name`, `sha256`,
+`base64` and `comparison_sha256`. The last field references the operator's
+comparison evidence. The engine checks the original binary and text hashes.
+The Word transformation is verified separately. Recording adds an evidence
+revision. A second bundle, wrong digest, stale revision or exceeded limit
+refuses. `review-inputs` reads the recorded event and durable frame and adds
+the text to the `supplement/` catalogue. The original binary stays in the
+private frame. This inspection path starts no subsequent review.
 
 ## Run and recover through the normal CLI
 
@@ -827,8 +920,62 @@ declares `inspection_only=true`, `native_invocation_supported=false`,
 it does not claim historical accepted-verdict verification. Truncated control
 output stays explicitly marked as such, never invented as complete evidence.
 
-Existing settings govern: `review_delivery_files` bounds the full presented Git
-inventory; `review_context_files` counts every material including attributed
+`task review-preview` returns a compact inventory (`managed_inventory`).
+It separates the candidate’s total tree entries from paths changed against its
+recorded parent. The list shows added, deleted, modified and type-changed paths.
+A rename appears as an addition and a deletion. The configured delivery file
+limit and over-limit indicator describe the full candidate inventory. When it
+exceeds the cap, the dossier includes added or changed files and declared
+control inputs, deduplicated. Deletions appear in the delta. Unchanged non-text
+control inputs retain their verified digest, path and control attribution.
+Their contents are unavailable for citation. Missing declared originals refuse.
+The existing count and byte limits apply to the selected files. The reviewer
+must return `unknown` if required evidence is unavailable. The engine still
+verifies the entire retained candidate and original control receipts. Dossiers
+that fit the file cap retain their historical representation. The focused
+dossier carries the attributed cohort receipt and control results in its
+review protocol without copying the validation receipt's full artifact digest
+table. Inspection grants
+no invocation or acceptance.
+
+A focused review acquisition verifies the Git identities and the binding
+to the original control receipt. It reopens only selected paths, declared
+inputs and related evidence. Other file digests describe the historical
+control preimage. Task publication requires reading and verifying the
+complete candidate. Full acquisitions reuse digests checked in the same pass.
+
+Each read of a published control opens its private receipt once. The engine
+compares its actual digest with the ledger and checks every step receipt.
+A later pass reads its originals again to confirm their current state.
+
+When Codex is the reviewer, preflight binds the local announcement of the
+selected model and effort. A cache rewrite that changes its timestamp or other
+models preserves that evidence. Withdrawal of the announcement, an unreadable
+cache and executable drift are still detected. Admission of an outstanding
+claim holding the old whole-cache digest can refuse after an upgrade. Use the
+recovery operation that matches the observed process state.
+Worker reservations retain their original whole-cache fingerprint.
+
+A retained version 3 no-grant original remains readable through reconciliation.
+Explicit retirement of an expired claim with no child or original uses
+`task review-retire-unstarted REVIEW_ID --root ROOT --input REQUEST.json --json`.
+The engine binds this decision to the current Work revision and keeps it
+distinct from a historical provider original. See the explicit retirement
+section for the full input and refusal contract.
+
+In Dispatch, **Approve** uses native publication for a managed candidate
+whose policy requires human approval. The precheck is read-only. The protected
+write checks identity and revision, then records candidate publication and
+task acceptance together. Dispatch reads back the Work state.
+
+In `managed_inventory.control_inputs`, each declared control input carries
+its task, control and repository-relative path. A Git-tracked input includes
+its mode and its digest from the retained candidate, including unchanged paths.
+An input outside the Git inventory remains listed without a tracked digest.
+The list does not open the input files.
+
+Existing settings govern: `review_delivery_files` bounds the presented Git
+files; `review_context_files` counts every material including attributed
 duplicates; `review_source_bytes` counts UTF-8 source bytes, and
 `review_context_bytes` the final prompt including framing/escaping. Global delivery
 read limits also apply to sources. Zero explicitly means no additional bound;
@@ -885,6 +1032,45 @@ sequenceDiagram
     R-->>U: Refuse until final protocol is wired
 ```
 
+
+## Supplement managed review with operator observations
+
+A project operator can place a UTF-8 JSON document at
+`docs/swarm-review-evidence/{work_id}/{task_id}.json` in the project Root, outside
+the candidate checkout. Version 1 requires `work_id`, `task_id`, `attempt_id`,
+`candidate_commit`, `report_sha256` and `observations` alongside `schema_version`.
+Each observation declares a unique 1-based `criterion`, a `source` and a
+`detail`. The source is attributed operator material. The reviewer still
+decides whether it proves the criterion. Missing optional files leave existing
+reviews compatible. Invalid bindings, unsafe file types, duplicate observation
+indices and limits refuse. The retained bytes enter the normal catalogue and
+artifact freshness checks. The focused prompt gives the material index without
+a second copy of the text already carried by the protocol. In that prompt,
+operator observation text is reconstructed from catalogue spans. The retained
+protocol and public inputs keep the exact originals. They can be inspected with `review-inputs` even
+when the saved reviewer counter exactly equals its cap. Execution still needs
+an available call and authorized native admission.
+
+In a cumulative review, an accepted task outside the review target keeps its
+operator supplement bound to the verified native publication's commit,
+attempt and original report digest. The submitted task stays bound to the
+current candidate. A mismatched historical binding refuses before a reviewer
+call. Current candidate controls and a whole-cohort opinion remain required.
+
+The focused inventory points to the complete submitted report when its
+canonical Git path, mode and digest agree. The inventory retains the verified
+path and digest. An unchanged control input may be identified as binary when
+a NUL byte is observed within the read allowance. Existing limits still refuse
+oversized text.
+
+The focused reviewer message reuses source text from the
+citation catalogue and keeps canonical identifiers and digests. Quotes use
+`[id, text]`. An ordered span uses reference `n` for literal text and
+`-n-1` for escaped JSON-string content. Offsets and sizes follow from the
+reconstructed bytes. A control alias identifies its complete original by
+digest. The prompt schema shares reply forms only when their constraints
+agree. Complete originals and the protocol consumed by the reply validator
+keep their canonical format.
 
 ## Check supplied cohort output
 
@@ -1372,3 +1558,17 @@ Box<dyn Error> representation and Termination trait is proposed, not executed. T
 parent must still capture stderr and wait for the process; the wrapper cannot make
 lost or unflushed output durable. Actual compiler/profile qualification and parent
 capture remain open. Versions05/06/07 remain preserved.
+
+### Diagnostics for a failed review
+
+The task detail shows the review budget and the latest failure receipt for
+the same revision. A response for an obsolete task or revision cannot replace
+the current detail. The diagnostic can show the exit code and a refusal
+reported by the provider. It retains the receipt ID and the approval button
+state. The browser check covers this refusal in English and retains the
+task detail's file preview, count and filter checks.
+
+The focused managed control uses request version 2 for control preview,
+execution and reconciliation. Review, claim retirement and other shared
+request consumers keep version 1. Both formats reject caller-supplied actor,
+origin, command and producer fields.

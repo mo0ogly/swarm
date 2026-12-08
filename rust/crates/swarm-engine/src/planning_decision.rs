@@ -710,6 +710,9 @@ fn current_native_review_input(
 /// after original copy/commit observation; future-task instruction additions also
 /// preserve that repository observation, as does retry of a failed native worker.
 /// Retry retains the same task, original end event and explicit attempt cap.
+/// The reviewer-only `review-retry` decision can acknowledge a verified original
+/// review failure and update the corrective instruction. It does not grant
+/// source custody, reserve a review or start a process.
 /// Holder equality is a concurrency fence, not authenticated agent authority.
 pub(crate) fn decide(
     root: &Path,
@@ -732,7 +735,7 @@ pub(crate) fn decide(
         .as_deref()
         .ok_or(E::Refused("planning-not-enabled"))?;
     if p.repository.is_some() {
-        if r.operations.iter().flatten().any(|op|!matches!(op.kind.as_str(),"delegate"|"task"|"revise-instructions"|"revise-dependencies"|"retry")) {
+        if r.operations.iter().flatten().any(|op|!matches!(op.kind.as_str(),"delegate"|"task"|"revise-instructions"|"revise-dependencies"|"retry"|"review-retry")) {
             return Err(E::Refused("planning-decision-managed-operation-unported"));
         }
         #[cfg(target_os="linux")]

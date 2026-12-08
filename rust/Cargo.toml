@@ -18,3 +18,8 @@ opt-level = 2
 
 [profile.dev.package.swarm-wire-json]
 opt-level = 2
+
+# Keep complete native review revalidation affordable in local delivery.
+# Only optimization changes here; dev assertions and overflow checks remain.
+[profile.dev.package.swarm-engine]
+opt-level = 2
