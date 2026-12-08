@@ -15,13 +15,21 @@ from rust_planning_activation import configured,claim_request,apply_policy
 from rust_planning_call_preview import preview_request
 from rust_planning_budget import ledger
 
+# Since the I0 boundary (6706e201b) the native planner runs in its own leaf
+# `.swarm/biba-i0/planning/<claim>/` with no right on the private Root. The
+# fixture proposal is read from the cwd when delivered there, otherwise from
+# the `<root>.exchange/` mirror that rust_agent_model_route.publish maintains.
+PROPOSAL_LINE="proposal=json.load(open(planning_proposal_path()))"
 PROGRAM=r'''#!/usr/bin/python3
 import sys,os,json,hashlib
+def planning_proposal_path():
+ if os.path.exists('planning-proposal.json'): return 'planning-proposal.json'
+ return os.path.realpath(sys.argv[0]).rsplit('/',1)[0]+'.exchange/planning-proposal.json'
 raw=sys.stdin.buffer.read()
 args=sys.argv[1:]
 with open('model-received.json','x',encoding='utf8') as f:
  json.dump(dict(argv=args,pid=os.getpid(),ppid=os.getppid(),prompt_sha256=hashlib.sha256(raw).hexdigest(),prompt_bytes=len(raw)),f);f.flush();os.fsync(f.fileno())
-proposal=json.load(open('planning-proposal.json'))
+proposal=json.load(open(planning_proposal_path()))
 print(json.dumps(dict(type='result',structured_output=proposal,usage=dict(input_tokens=7,output_tokens=8))),flush=True)
 '''
 
@@ -156,7 +164,7 @@ def held(binary,out,label,inject,renew,stop=None,hold_for_stop=False,after_origi
     if after_original is not None and (not inject or renew or stop is not None):raise ValueError('held-after-original-requires-isolated-sql-recovery')
     owned=fixture.Fixture(binary,out,label)
     barrier="import socket\nwith socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as gate:\n gate.connect('planning-fixture.sock')\n gate.sendall(b'R')\n assert gate.recv(1)==b'1'\n"
-    program=PROGRAM.replace("proposal=json.load(open('planning-proposal.json'))",barrier+"proposal=json.load(open('planning-proposal.json'))")
+    program=PROGRAM.replace("proposal=json.load(open(planning_proposal_path()))",barrier+"proposal=json.load(open(planning_proposal_path()))")
     fixture.publish(owned.root/'codex',program.encode());os.chmod(owned.root/'codex',0o700)
     changes=dict(storage_busy_retries='0',storage_busy_timeout_ms='0')
     if renew:changes.update(planning_scope_lease_min_seconds='1',planning_default_lease_seconds='2',planning_lease_renew_after_percent='25')

@@ -1,0 +1,39 @@
+[package]
+name = "swarm-wasm-validation"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+wasmtime = { version = "=36.0.23", default-features = false, features = ["std", "runtime", "cranelift", "wat"] }
+wasmparser = { version = "=0.236.1", default-features = false, features = ["std"] }
+
+wat = "=1.263.0"
+
+[workspace]
+
+[dependencies.ed25519-dalek]
+version = "=2.2.0"
+
+[dependencies.serde]
+version = "=1.0.228"
+features = ["derive"]
+
+[dependencies.serde_json]
+version = "=1.0.150"
+
+[dependencies.sha2]
+version = "=0.10.9"
+
+[dependencies.rusqlite]
+version = "=0.40.2"
+features = ["bundled"]
+
+[dependencies.hex]
+version = "=0.4.3"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "=0.2.191"
+
+[dev-dependencies]
+tempfile = "=3.27.0"

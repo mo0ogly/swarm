@@ -239,6 +239,66 @@ pub struct WorkEngine<'a, E: WorkEnvironment> {
     fence: Option<&'a dyn MutationFence>,
 }
 impl<'a, E: WorkEnvironment> WorkEngine<'a, E> {
+    /// Journalise best-effort un refus/échec `task.submit` après la fin de la
+    /// transaction (seulement si `execute_external` a ouvert sa transaction —
+    /// un échec de décodage antérieur n'a pas d'identifiant fiable). Sortir du
+    /// chemin de mutation, jamais un journal : l'appelant retourne ensuite son
+    /// erreur primaire inchangée. Classification : `TaskReport(Refused)` =>
+    /// `task.submit.refused` avec son code ; `TaskReport(autre)` et autres
+    /// variantes => `task.submit.failed` avec le code stable de la variante.
+    /// L'instant est pris à l'écriture (post-rollback) ; si l'horloge échoue,
+    /// un horodatage vide est conservé (le lecteur affiche l'inconnu).
+    /// EN: Best-effort journals a `task.submit` refusal/failure after the
+    /// transaction ends (only when `execute_external` opened its transaction —
+    /// an earlier decode failure has no reliable id). Kept off the mutation
+    /// path, never the reverse: the caller then returns its primary error
+    /// unchanged. Classification: `TaskReport(Refused)` =>
+    /// `task.submit.refused` with its code; `TaskReport(other)` and other
+    /// variants => `task.submit.failed` with the variant's stable code. The
+    /// instant is taken at write time (post-rollback); a failing clock keeps
+    /// an empty timestamp (readers render the unknown).
+    fn journal_submit_outcome(
+        &mut self,
+        kind: &str,
+        request: Option<&crate::TaskReportRequest>,
+        primary: &WorkEngineError,
+        fallback_code: &str,
+    ) {
+        if kind != "task.submit" {
+            return;
+        }
+        let (journal_kind, code) = match primary {
+            WorkEngineError::TaskReport(error) => (
+                crate::task_report_journal::submit_journal_kind(error),
+                crate::task_report_journal::submit_journal_code(error),
+            ),
+            _ => (
+                crate::task_report_journal::SubmitJournalKind::Failed,
+                if fallback_code.is_empty() {
+                    primary.code().to_string()
+                } else {
+                    fallback_code.to_string()
+                },
+            ),
+        };
+        let at = self
+            .environment
+            .timestamp()
+            .unwrap_or_default();
+        // L'identifiant de work n'est pas transporté par l'erreur ; un champ
+        // vide reste sûr (omis du message composé).
+        // EN: the work id is not carried by the error; an empty field stays
+        // safe (omitted from the composed message).
+        crate::task_report_journal::record_after_rollback_best_effort(
+            self.db,
+            journal_kind,
+            request.map(|r| r.agent_id.as_str()),
+            &at,
+            None,
+            request.map(|r| r.id.as_str()),
+            &code,
+        );
+    }
     /// The caller owns database/root selection and must supply effective settings,
     /// not an agent-supplied authority assertion. This opens or migrates no root.
     pub fn new(
@@ -575,11 +635,36 @@ impl<'a, E: WorkEnvironment> WorkEngine<'a, E> {
             Err(primary) => {
                 if tx.is_autocommit() {
                     drop(tx);
+                    // État incertain (mutation jamais encadrée par une
+                    // transaction) : journal `failed` best-effort, erreur
+                    // primaire inchangée.
+                    // EN: uncertain state (mutation never framed by a
+                    // transaction): `failed` best-effort journal, primary
+                    // error unchanged.
+                    self.journal_submit_outcome(kind, task_report.as_ref(), &primary, "command-transaction-lost");
                     return Err(WorkEngineError::TransactionLost {
                         primary: Box::new(primary),
                     });
                 }
-                match tx.rollback() {
+                let rollback = tx.rollback();
+                // `rollback()` a consommé `tx` : l'emprunt &mut de self.db est
+                // déjà libéré pour l'INSERT journal en autocommit.
+                // EN: `rollback()` consumed `tx`: the &mut borrow of self.db
+                // is already released for the autocommit journal INSERT.
+                // transaction aurait été annulé par le rollback ci-dessus —
+                // l'écriture se fait donc ICI, après rollback, en autocommit.
+                // Elle n'altère jamais l'erreur primaire retournée (le journal
+                // n'annule jamais la mutation). Limite assumée : crash entre
+                // rollback et INSERT => trace perdue, état correct.
+                // EN: T8 constraint: any refusal INSERT made in the
+                // transaction would have been erased by the rollback above —
+                // the write therefore happens HERE, after rollback, in
+                // autocommit. It never alters the returned primary error
+                // (journaling never cancels the mutation). Accepted limit: a
+                // crash between rollback and INSERT loses the trace, state
+                // stays correct.
+                self.journal_submit_outcome(kind, task_report.as_ref(), &primary, "");
+                match rollback {
                     Ok(()) => Err(primary),
                     Err(cleanup) => Err(WorkEngineError::Rollback {
                         primary: Box::new(primary),
@@ -764,8 +849,26 @@ fn apply<E: WorkEnvironment>(
             let settings = planning_settings.ok_or(WorkEngineError::TaskReport(
                 crate::AgentLaunchError::Refused("task-report-settings-required"),
             ))?;
-            crate::task_report::apply(tx, root, &mut candidate, request, settings, environment)
+            let submit_outcome = crate::task_report::apply(tx, root, &mut candidate, request, settings, environment)
                 .map_err(WorkEngineError::TaskReport)?;
+            // Une reprise rapprochée (`Reconciled`) ne mute pas : retour
+            // anticipé avant l'épilogue partagé (bump de révision +
+            // enregistrement), sinon la reprise produirait une seconde
+            // mutation et une seconde entrée enregistrée. La ligne de journal
+            // `task.submit.resumed` déjà écrite dans la transaction sera
+            // rendue visible par le commit du bras Ok ordinaire.
+            // EN: a reconciled resume does not mutate: early return before the
+            // shared epilogue (revision bump + recorded change), otherwise a
+            // resume would produce a second mutation and a second recorded
+            // entry. The `task.submit.resumed` journal row already written in
+            // the transaction becomes visible through the plain-Ok commit.
+            if submit_outcome == crate::task_report::TaskReportOutcome::Reconciled {
+                return Ok(WorkMutationOutcome {
+                    work: candidate,
+                    replayed: false,
+                    git_issues: vec![],
+                });
+            }
         }
         "task.model" => {
             let request = task_model.ok_or(WorkEngineError::UnportedStatus)?;
@@ -969,6 +1072,7 @@ fn apply<E: WorkEnvironment>(
                 .map_err(WorkEngineError::Budget)?;
         }
         "planning.enable"
+        | "planning.attach"
         | "planning.claim"
         | "planning.decide"
         | "planning.lease-renew"
@@ -976,7 +1080,9 @@ fn apply<E: WorkEnvironment>(
         | "planning.renew"
         | "planning.pause"
         | "planning.resume"
-        | "planning.reject-instructions" => {
+        | "planning.reject-instructions"
+        | "planning.budget-extend"
+        | "planning.model-reannounce" => {
             let (request, action) = planning.ok_or(WorkEngineError::UnportedStatus)?;
             let settings = planning_settings.ok_or(WorkEngineError::PlanningControl(
                 crate::PlanningControlError::Refused("planning-policy-not-supplied"),
@@ -1022,6 +1128,44 @@ fn apply<E: WorkEnvironment>(
                 }
                 #[cfg(not(target_os = "linux"))]
                 {
+                    return Err(WorkEngineError::UnportedStatus);
+                }
+            } else if action == crate::PlanningControlAction::ModelReannounce {
+                // Root supplies the mission root for the readonly provider
+                // re-observation; the operator has already revised the saved
+                // policy through the Admin route, this control only aligns the
+                // announcement. No model call is started here.
+                #[cfg(target_os = "linux")]
+                {
+                    // Replay returned above; a live claim prepared against the
+                    // old announcement is fenced by the generation bump inside
+                    // the re-announcement itself — but a physically active run
+                    // keeps its own ownership, so refuse while one exists.
+                    crate::planning_run_store::require_claim_available(
+                        tx,
+                        &candidate.id,
+                        "root",
+                    )
+                    .map_err(|e| {
+                        WorkEngineError::PlanningActivation(Box::new(
+                            crate::AgentLaunchError::caused(
+                                "planning-model-reannounce-owner-active",
+                                e,
+                            ),
+                        ))
+                    })?;
+                    candidate = crate::planning_activation::model_reannounce(
+                        root,
+                        &candidate,
+                        request,
+                        &at,
+                        settings,
+                    )
+                    .map_err(|e| WorkEngineError::PlanningActivation(Box::new(e)))?;
+                }
+                #[cfg(not(target_os = "linux"))]
+                {
+                    let _ = (&root, &at, settings);
                     return Err(WorkEngineError::UnportedStatus);
                 }
             } else if action == crate::PlanningControlAction::LeaseRenew {
@@ -1071,17 +1215,56 @@ fn apply<E: WorkEnvironment>(
                 for op in request.operations.iter().flatten().filter(|op| matches!(op.kind.as_str(), "retry" | "review-retry" | "revise-instructions")) {
                     require_native_task_idle(tx, &candidate.id, &op.id, "planning-retry-worker-active")?;
                 }
+                for op in request.operations.iter().flatten().filter(|op| op.kind == "revise-dependencies") {
+                    #[cfg(target_os = "linux")]
+                    {
+                        require_native_task_idle(tx, &candidate.id, &op.id, "planning-dependency-worker-active")?;
+                        let reserved = crate::agent_launch::query(tx,
+                            "SELECT 1 FROM main.preparation_launch_locks WHERE work_id=? AND task_id=? AND released=0 LIMIT 1",
+                            rusqlite::params![candidate.id, op.id], |rows| Ok(rows.next()?.is_some()))
+                            .map_err(|error| WorkEngineError::PlanningActivation(Box::new(error)))?;
+                        if reserved {
+                            return Err(WorkEngineError::PlanningActivation(Box::new(
+                                crate::AgentLaunchError::Refused("planning-dependency-preparation-reserved"),
+                            )));
+                        }
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    return Err(WorkEngineError::UnportedStatus);
+                }
                 candidate = prepared;
             } else {
                 // Keep the original request in mutation intent/replay. Only this
                 // trusted Root adapter may attach source-observed repository data.
                 let mut local_request=request.clone();
-                if action==crate::PlanningControlAction::Enable {local_request.repository=None;}
-                let provider = if action == crate::PlanningControlAction::Enable
+                let configures_repository = matches!(
+                    action,
+                    crate::PlanningControlAction::Enable | crate::PlanningControlAction::Attach
+                );
+                if configures_repository {
+                    local_request.repository = None;
+                }
+                if action == crate::PlanningControlAction::Attach {
+                    crate::planning_control::validate_planning_attach_target(&candidate, &local_request)
+                        .map_err(WorkEngineError::PlanningControl)?;
+                    #[cfg(target_os = "linux")]
+                    {
+                        crate::root_store::require_attachment_idle(tx, &candidate.id)
+                            .map_err(|error| WorkEngineError::Mission(Box::new(error)))?;
+                        for task in candidate.tasks.iter().flatten() {
+                            require_native_task_idle(tx, &candidate.id, &task.id, "planning-attach-worker-active")?;
+                        }
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    return Err(WorkEngineError::UnportedStatus);
+                }
+                let provider = if matches!(action, crate::PlanningControlAction::Enable | crate::PlanningControlAction::Attach)
                     && !request.provider.is_empty()
                 {
-                    crate::planning_control::validate_planning_enable_target(&candidate, &local_request)
-                        .map_err(WorkEngineError::PlanningControl)?;
+                    if action == crate::PlanningControlAction::Enable {
+                        crate::planning_control::validate_planning_enable_target(&candidate, &local_request)
+                            .map_err(WorkEngineError::PlanningControl)?;
+                    }
                     #[cfg(target_os = "linux")]
                     {
                         Some(
@@ -1105,7 +1288,18 @@ fn apply<E: WorkEnvironment>(
                     provider.as_ref(),
                 )
                 .map_err(WorkEngineError::PlanningControl)?;
-                if action==crate::PlanningControlAction::Enable {
+                #[cfg(target_os = "linux")]
+                if action == crate::PlanningControlAction::Attach {
+                    let actor = environment.operator().map_err(WorkEngineError::Runtime)?;
+                    crate::planning_control::bind_attachment_workspaces(
+                        root, &mut candidate, request, &at, &actor,
+                    ).map_err(|error| WorkEngineError::PlanningBootstrap(Box::new(error)))?;
+                    crate::RootStore::attach_worker_completions(root, tx, &mut candidate)
+                        .map_err(|error| WorkEngineError::PlanningBootstrap(Box::new(
+                            crate::AgentLaunchError::caused("planning-attach-native-completion", error),
+                        )))?;
+                }
+                if configures_repository {
                     if let Some(repository)=request.repository.as_deref(){
                         #[cfg(target_os = "linux")]
                         {
@@ -1198,7 +1392,46 @@ fn apply<E: WorkEnvironment>(
                 .ok_or_else(|| refused("gate-task-not-found"))?[index] = prepared;
         }
         "task.update" => {
-            if !r.status.is_empty() {
+            if candidate.planning.as_ref().is_some_and(|p| p.repository.is_some())
+                && crate::mutation_guard::managed_retry_capacity_only(r)
+            {
+                #[cfg(target_os = "linux")]
+                {
+                    require_native_task_idle(tx, &candidate.id, &r.id, "managed-worker-retry-active")?;
+                    let settings = planning_settings.ok_or(WorkEngineError::UnportedStatus)?;
+                    let actor = environment.operator().map_err(WorkEngineError::Runtime)?;
+                    let refused = |code| WorkEngineError::PlanningActivation(Box::new(crate::AgentLaunchError::Refused(code)));
+                    if actor.trim().is_empty() || r.contract_revision_reason.trim().len() < 16
+                        || r.contract_revision_reason.len() > 2000
+                    {
+                        return Err(refused("managed-worker-retry-capacity-authorization-required"));
+                    }
+                    crate::root_store::require_planning_mission_active(tx, &candidate.id)
+                        .map_err(|e| WorkEngineError::Mission(Box::new(e)))?;
+                    crate::RootStore::initialize_managed_worker_retry_capacity(
+                        root, &mut candidate, r, settings, limits.task.max_attempts,
+                    ).map_err(|e| WorkEngineError::PlanningActivation(Box::new(
+                        crate::AgentLaunchError::caused("managed-worker-retry-capacity", e))))?;
+                }
+                #[cfg(not(target_os = "linux"))]
+                return Err(WorkEngineError::UnportedStatus);
+            } else if candidate.planning.as_ref().is_some_and(|p| p.repository.is_some())
+                && crate::mutation_guard::managed_submission_controls_only(r)
+            {
+                #[cfg(target_os = "linux")]
+                {
+                    require_native_task_idle(tx, &candidate.id, &r.id, "managed-submission-controls-worker-active")?;
+                    let settings = planning_settings.ok_or(WorkEngineError::TaskReport(
+                        crate::AgentLaunchError::Refused("task-report-settings-required")))?;
+                    let at = environment.timestamp().map_err(WorkEngineError::Runtime)?;
+                    let actor = environment.operator().map_err(WorkEngineError::Runtime)?;
+                    crate::root_store::attach_managed_submission_controls(
+                        tx, root, &mut candidate, r, settings, at, actor,
+                    ).map_err(WorkEngineError::TaskReport)?;
+                }
+                #[cfg(not(target_os = "linux"))]
+                return Err(WorkEngineError::Lifecycle(crate::TaskLifecycleError::HierarchyNotPorted));
+            } else if !r.status.is_empty() {
                 let context = crate::TaskLifecycleContext {
                     root,
                     quality_policy,

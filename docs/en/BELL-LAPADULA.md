@@ -7,6 +7,15 @@ provide end-to-end confidentiality protection.** The engine capability keeps
 `runtime_enforced:false` and `declassification_available:false`, including after
 policy configuration.
 
+### Settings for P01 preparation
+
+Admin and the CLI share three schema 53 settings for a call ceiling, a UTF-8
+byte ceiling and a strictly positive window duration. Set all three together
+or leave them all unconfigured. Zero sets a zero ceiling for calls or bytes.
+Older documents remain readable, with their history retained on explicit
+adoption. Binding the receiver, defining the accumulation key and reserving
+before emission still require an approved mandate and emission point.
+
 ## Available capabilities
 
 | Capability | Implemented behavior | Assurance limit |
@@ -45,12 +54,21 @@ The session alone grants no authority for these operations. These BLP recipes
 do not qualify the Authority/enrollment access modes developed in other packages.
 
 `blp-preparation-check` accepts only `schema_version:1`, `expected_revision`
-(observed BLP revision), `preparation_id` and `turn_id`. Result contains actor,
+(observed BLP revision), `preparation_id`, `turn_id` and an optional
+`engine_source_index` for checking a specific source. Result contains actor,
 revision, prompt digest, part count and joined classification, with
 `diagnostic_only:true` and `runtime_authorized:false`. No prompt text is returned.
 Digests concern transmitted bytes including JSON escaping; attributing the raw
 document is insufficient. Structured values remain aggregate slices and no
 slice-digest inventory screen is provided.
+
+An invalid diagnostic request retains HTTP 400 and code
+`blp-preparation-check-invalid`. `failure.reason` identifies either
+`blp-preparation-request-decode` for a decoding failure or
+`blp-preparation-request-fields` for invalid decoded fields.
+The fixed reason also appears in `outcome.error_reason` on the service console,
+which the local launcher redirects to `server.log`. Request identifiers and
+decoder text stay outside those outputs.
 
 HTTP diagnostic refusals distinguish invalid intent (400), identity/clearance
 (403), missing turn (404) and a prerequisite requiring correction (409).
@@ -199,7 +217,7 @@ recipe `tools/verification/recipes/blp-preparation-transport-public.json`.
 The API worker (`_prepare_turn`, Api branch of `swarm-cli/src/
 preparation_worker.rs`) now calls the decision at last use before any
 classified emission, through
-`RootStore::preparation_worker_transport_gate(id, token, base_url, model)`.
+`RootStore::preparation_worker_transport_gate(id, token, base_url, model, prompt)`.
 The gate runs inside the shared egress reservation already held by the worker
 and refuses before the HTTP request is built: no socket opens without a
 decision.
@@ -441,6 +459,22 @@ static safe codes only); this increment closes propositions and the list:
   `SWARM_TRUST_TOKEN` resolved in `write()` (command) and in the
   readonly path for `list`. Budget views: counters only, no preparation
   bytes — out of scope (BF-16a choice unchanged).
+
+D05 adds a consistency check at first adoption. If the
+source turn's SQL status is `answered` and its decoded body status differs,
+`use-proposal` returns the static code
+`preparation-dialogue-row-status-mismatch` before writing the document,
+revision or receipt. Active turns remain ineligible, including historical
+Go cancellations that could update the SQL column alone. Receipt replay
+follows the existing branch, and the reader verdict still applies before
+commit on successful responses.
+
+For this typed refusal, the CLI reports the status mismatch on `stderr`
+and asks the operator to check the protected source before retrying.
+The diagnostic is available in English and French, as text or with
+`--json`. It retains the public code and exit status 2. A compound close
+failure retains its own recovery diagnostic. The message carries no turn
+contents, and the CLI opens no additional journal.
 
 BF-16d verification: `preparation_dialogue_readers.rs` extended to 8/8 —
 the new

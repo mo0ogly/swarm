@@ -1,0 +1,32 @@
+name: Rust review artifact control
+on:
+  pull_request:
+    paths:
+      - 'tools/wasm-validation/**'
+      - 'rust/crates/swarm-engine/src/invoice_draft_pilot.rs'
+      - 'rust/crates/swarm-engine/src/invoice_draft_pilot/**'
+      - 'rust/crates/swarm-engine/tests/invoice_wasmtime.rs'
+      - 'rust/crates/swarm-engine/tests/fixtures/t110/**'
+      - 'tools/verification/recipes/biba-t110-invoice-wasmtime.json'
+      - '.github/workflows/review-artifact.yml'
+permissions:
+  contents: read
+jobs:
+  review-artifact:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - run: rustup toolchain install 1.96.0 --profile minimal
+      - run: cargo +1.96.0 test --locked --manifest-path tools/wasm-validation/Cargo.toml -- --nocapture
+
+      - name: Verify the synthetic PDF to draft chain
+        shell: bash
+        run: |
+          if ! command -v pdftotext >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y poppler-utils
+          fi
+          export T110_PDFTOTEXT="$(command -v pdftotext)"
+          export T110_WASM_VALIDATOR="$PWD/tools/wasm-validation/target/debug/swarm-wasm-validation"
+          cargo +1.96.0 build --locked --manifest-path tools/wasm-validation/Cargo.toml --bin swarm-wasm-validation
+          python3 tools/verification/recipe.py run --recipe tools/verification/recipes/biba-t110-invoice-wasmtime.json --output "$RUNNER_TEMP/t110-receipt"

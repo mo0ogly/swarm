@@ -54,6 +54,28 @@ son contrat consommé change ; conserver la portée exacte des preuves réutilis
 Vérifier aussi les lots antérieurs concernés par une découverte, sans réécrire leur
 historique. Cette règle s'applique à toute la migration, pas seulement au dernier lot.
 
+### Rust — Journalisation, erreurs et messages console
+
+Dans chaque remise Rust, préciser pour le parcours modifié quels résultats sont
+journalisés, quel composant les émet, et ce que voit l'opérateur (journal du
+service, `stderr` CLI, réponse API ou événement d'audit). Couvrir les refus, les
+échecs et les effets dont l'issue reste incertaine. Pour un effet sensible, vérifier
+aussi la trace prévue lors d'une réussite. Une fonction de bibliothèque peut
+propager un `Result` typé jusqu'au composant chargé du diagnostic. Éviter les traces
+en double et les `println!` ou `eprintln!` ad hoc dans la bibliothèque. Traiter les
+erreurs attendues par `Result` et éviter `panic!`, `unwrap` ou `expect` sur les
+données externes et les opérations faillibles en production.
+
+Réutiliser le canal et le schéma existants. Émettre un code stable et le contexte
+minimal autorisé. Protéger les secrets, les arguments bruts et les données
+protégées, y compris lors du rendu `Debug` ou du déroulage des causes. Garder la
+sortie standard structurée exploitable par ses consommateurs. Vérifier sur le
+parcours concerné que le bon diagnostic est observable, qu'un refus ou une issue
+incertaine ne sont pas présentés comme une réussite, et que les données protégées
+sont absentes de la sortie. Distinguer une assertion de fixture ou une sortie CI
+d'une trace observée en exploitation. Si le raccordement ou cette preuve manque,
+consigner le propriétaire et le contrôle restant dans le suivi du lot.
+
 ## Common quality standard — Codex and Claude
 
 These rules apply to both assistants. They adapt the development discipline in
@@ -234,6 +256,28 @@ why. Use the configured Git identity, never invent attribution or add
 `Co-Authored-By` lines, including inherited messages. Do not rewrite published
 history or force-push without explicit authority.
 
+### Commit and main integration — Fabrice, 15 November 2026
+
+For the authorized Swarm plans, Fabrice explicitly requests commits and merges
+into `main` to avoid losing work across branches. This supersedes the earlier
+session instruction “no commit/merge” for those plans. Do not ask again for that
+same authority. Save attributable work in bounded commits on the appropriate
+branch; label an unfinished checkpoint honestly and never merge it as verified.
+Integrate reviewed and verified lots into `main`, using the configured remote,
+PR path and required checks where applicable. A saved commit, a merge, a push,
+a local installation and functional acceptance are separate outcomes to verify.
+
+Before any Git mutation, identify the actual branch/HEAD, index, worktrees,
+remote/base and owners of dirty hunks. Preserve all unrelated work and staging;
+do not switch a dirty shared checkout, bulk-stage foreign hunks, reset, stash,
+clean, rewrite history or force-push to obtain a merge. Reuse qualified checks
+while their effective inputs remain unchanged; inspect the merge result and
+run only checks justified by a changed contract or new failure. Keep each lot's
+commit/merge SHA, evidence, owner and remaining limits in its plan. If a branch
+conflict occurs, recover and resolve the real contract without dropping code.
+This Git authority does not authorize unrelated releases, social/site publishing,
+account actions or reactivation of X. The coordinator sequences integration.
+
 ## Local delivery version and release notes
 
 Every delivered change must have an identifiable running version and current
@@ -299,6 +343,23 @@ Project skills are in `.agents/skills/`. They link to the canonical files under
 Choose the smallest relevant method. Do not chain every method for a trivial edit.
 See `docs/AGENT-METHODS.md` (French) or `docs/en/AGENT-METHODS.md` (English).
 
+### Repository map for coding agents
+
+Start with the [shared workflow contract](tools/agent-workflows/CONTRACT.md).
+Use this map to find the producer and consumers of the change before selecting
+a method. The extended guide explains context, tooling and evidence for each
+area. [English](docs/en/AGENT-METHODS.md#repository-map-for-coding-agents) ·
+[Français](docs/AGENT-METHODS.md#repères-du-dépôt-pour-les-agents).
+
+| Change | First sources |
+| --- | --- |
+| Architecture, mission, concurrency or recovery | [Architecture](docs/en/ARCHITECTURE.md), [agent–engine protocol](docs/en/AGENT-ENGINE-PROTOCOL.md), [Tokio orchestration](docs/en/TOKIO-ORCHESTRATION.md) and affected Rust producers |
+| API, provider or settings | [Native HTTP errors](docs/en/NATIVE-HTTP-ERRORS.md), [provider resolution](docs/en/NATIVE-PROVIDER-RESOLUTION.md), shared validation and the effective consumers |
+| UI, graph or localization | [Product architecture](docs/PRODUCT-ARCHITECTURE.md), [UI design](docs/UI-DESIGN.md), [frontend scripts](package.json) and the affected served assets |
+| Authority, identity or data flow | [Identity contract](docs/en/AGENT-IDENTITY-CONTRACT.md), [Biba](docs/en/BIBA-RUST.md), [BLP flow inventory](docs/en/BLP-FLOWS.md) and enforcement at use |
+| Memory, review or proof | [Project memory](docs/PROJECT-MEMORY.md), [review evidence](docs/en/REVIEW-EVIDENCE.md), [traceability](docs/en/TRACEABILITY.md) and the actual context consumer |
+| Build, test or delivery | [Current CI entry points](.github/workflows/ci.yml), [verification recipes](tools/verification/README.md), [local launcher contract](docs/en/NATIVE-LOCAL-LAUNCHER.md) and the checks below |
+
 ## Modèles Swarm
 
 Toute création ou modification d’un modèle Swarm doit utiliser la skill
@@ -363,6 +424,27 @@ or unsuitable, report the local fallback and proceed only with adequate space.
 This preference changes no configured fixture directory, running execution,
 publication right or embedded agent context. See the bilingual storage guidance
 in `tools/verification/README.md`.
+
+## External disk scope — Fabrice, 15 November 2026
+
+The external disk, like Lexar, is for **evidence and temporary files only**:
+archives, isolated fixtures and compiler caches/temporary outputs. Keep Swarm's
+canonical repository, `.git`, live mission data, configuration, service/runtime
+and installed executable on the local disk. Do not migrate the application or
+run the installed service from removable storage. A compiler target on the disk
+is temporary; the supported delivery path must still qualify and install the
+local executable. Do not move the outputs of an already running command.
+
+Observe the actual mount/device, permissions, filesystem and free space before
+writing. On 15 November, SWARM was observed at `/run/media/fpizzi/SWARM` as ext4;
+this dated observation is not a future mount guarantee. Admit an external build
+target only through the qualified path, refuse a missing/changed mount before
+writing and preserve the host/output reserve. A `rw` mount alone does not close
+Lexar's earlier incident. No formatting, uncertain cache deletion or lowering
+the disk guard is authorized. Copy, synchronize and reread evidence hashes before
+any authorized relocation; retain the old reference or a restoration index and
+command, original failure status, metadata and active work. These rules do not
+change fixture selection, running jobs or publication rights by themselves.
 
 ## Permanent verification recipes — Claude and Codex
 

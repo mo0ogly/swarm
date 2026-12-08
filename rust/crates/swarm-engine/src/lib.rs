@@ -7,12 +7,28 @@ mod linux_peer_credentials;
 #[cfg(target_os = "linux")]
 pub use swarm_linux_prerequisites as linux_prerequisites;
 mod biba;
+mod tool_diagnostics;
+pub mod mcp_biba;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod q03_git_handoff;
+pub mod ephemeral_keys;
+pub mod document_cipher;
+pub mod passage_rank;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod p01_output_ledger;
+#[cfg(all(target_os = "linux", any(test, feature = "test-fixtures")))]
+pub mod sealed_action;
+pub mod invoice_draft_pilot;
 pub use biba::{Integrity, BibaAccess, BibaDenied, check_biba};
 mod trust_types;
 #[cfg(unix)]
 mod trust;
 #[cfg(unix)]
-pub use trust::{TrustError,TrustReply,verify_trust,verify_public_trust,digest_trust};
+pub use trust::{
+    CheckpointUpdate, PublicCheckpointRetention,
+    TrustError, TrustReply, digest_trust, verify_public_trust, verify_public_trust_checkpoint,
+    verify_trust,
+};
 #[cfg(target_os = "linux")]
 mod agent_launch;
 #[cfg(target_os = "linux")]
@@ -22,6 +38,7 @@ mod task_model;
 mod graph_batch;
 pub use graph_batch::{decode_graph_batch, GraphBatchRequest, GraphBatchPreview, GraphTaskChange, GraphTaskDefinition};
 mod task_report;
+mod task_report_journal;
 pub use task_model::{decode_task_model_request, TaskModelPreview, TaskModelRequest};
 pub use task_report::{decode_task_report_request, TaskReportRequest};
 #[cfg(target_os = "linux")]
@@ -34,6 +51,7 @@ pub use assistant_provider::{prepare_assistant_provider, AssistantProviderError}
 mod agent_worker_context;
 pub use agent_launch_error::AgentLaunchError;
 mod agent_tool_guard;
+mod task_action_observation;
 pub use agent_tool_guard::{
     AgentGuardError, AgentGuardObservation, AgentGuardStop, AgentGuardVisibility, AgentToolGuard,
 };
@@ -95,6 +113,7 @@ mod mission_status_runtime;
 mod mission_organization;
 pub use mission_organization::{
     validate_mission_organization, validate_mission_reviewer_capacity, MissionOrganizationError,
+    ROOT_ORCHESTRATOR_SCOPE,
 };
 mod mission_control_request;
 pub use mission_control_request::{decode_mission_priority_request, decode_mission_control_request, decode_mission_start_request, MissionControlAction, MissionControlRequest, MissionControlView};
@@ -110,7 +129,7 @@ pub use root_store::{
     TaskFreshnessEvidence, MissionResultObservation, MissionStatusObservation,
     MissionStatusInputs, MissionStatusVisit, MissionStatusPlanningCall, MissionStatusExchange, MissionStatusExchangeArtifact,
     MissionWorkspaceQueue, MissionWorkspaceTurn, MissionWorkspaceBlocker,
-    MissionQueueRegistration, MissionCandidateRefusal,
+    MissionQueueRegistration, MissionCandidateRefusal, MissionLaunchDiagnostics, MissionLaunchRefusal,
     MissionWorkerAdoptionRequest, MissionWorkerAdoptionOutcome, MissionWorkerRecovery,
     MissionWorkerDispatchRequest, MissionWorkerDispatchOutcome, MissionWorkerDispatchFailure,
     MissionDispatchCause, MissionDispatchQueueEffect, MissionDispatchPreparationEffect,
@@ -328,7 +347,7 @@ mod root_schema;
 mod root_store;
 pub use engine_settings::{
     EngineSettingsChange, EngineSettingsDocument, EngineSettingsEntry, EngineSettingsError,
-    EngineSettingsPreview, EngineSettingsValues, SettingCap, SettingCount,
+    EngineSettingsPreview, EngineSettingsValues, P01OutputLimits, SettingCap, SettingCount,
 };
 #[cfg(all(unix, feature = "test-fixtures"))]
 pub use local_storage::AtomicStorageFault;
@@ -337,7 +356,11 @@ pub use local_storage::{LocalStorageError, LocalStorageOperation, PublicationSta
 #[cfg(unix)]
 pub use root_schema::{RootSchemaError, RootSchemaFailure};
 #[cfg(target_os = "linux")]
-pub use root_store::{RootBinding, TrustEnrollmentRequest};
+pub use root_store::{
+    P02AgentInvoice, P02Context, P02DraftDeliveryError, P02DraftDestination, P02DraftReceipt,
+    P02Grant, P02InvoiceBatch, P02InvoiceDraft,
+    P02InvoiceInput, P02ResolvedValue, P02Vault, RootBinding, TrustEnrollmentRequest,
+};
 #[cfg(target_os = "linux")]
 pub use root_store::TrustEnrollmentCallError;
 #[cfg(target_os = "linux")]
@@ -741,6 +764,7 @@ mod planning_scope_context;
 
 #[cfg(target_os = "linux")]
 pub use root_store::{execute_planning_gate, PlanningRunOutcome, execute_review_gate, TaskReviewOutcome};
+pub use root_store::TaskReviewFileReader;
 
 #[cfg(target_os = "linux")]
 pub use root_store::PlanningStepOutcome;

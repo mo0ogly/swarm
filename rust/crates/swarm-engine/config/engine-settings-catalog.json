@@ -1479,6 +1479,33 @@
    "nullable": false,
    "help": "Écart maximal, en secondes strictement positives, entre l’heure d’une assertion du démon et l’heure du moteur. Au-delà, la requête est refusée ; chaque assertion ne sert qu’une fois dans cette fenêtre.",
    "introduced_schema_version": 52
+  },
+  {
+   "name": "p01_output_max_calls",
+   "label": "P01 — appels par fenêtre",
+   "unit": "count",
+   "nullable": true,
+   "null_label": "Non configuré",
+   "help": "Plafond explicite d’appels par fenêtre. Renseigner les trois réglages P01 ensemble. Zéro fixe un plafond nul. La saisie ne donne aucun droit d’émission.",
+   "introduced_schema_version": 53
+  },
+  {
+   "name": "p01_output_max_bytes",
+   "label": "P01 — octets par fenêtre",
+   "unit": "bytes",
+   "nullable": true,
+   "null_label": "Non configuré",
+   "help": "Plafond explicite d’octets UTF-8 par fenêtre. Renseigner les trois réglages P01 ensemble. Zéro fixe un plafond nul. La saisie ne donne aucun droit d’émission.",
+   "introduced_schema_version": 53
+  },
+  {
+   "name": "p01_output_window_seconds",
+   "label": "P01 — durée de la fenêtre",
+   "unit": "seconds",
+   "nullable": true,
+   "null_label": "Non configuré",
+   "help": "Fenêtre de cumul en secondes strictement positives. Renseigner les trois réglages P01 ensemble. La saisie ne donne aucun droit d’émission.",
+   "introduced_schema_version": 53
   }
  ]
 }

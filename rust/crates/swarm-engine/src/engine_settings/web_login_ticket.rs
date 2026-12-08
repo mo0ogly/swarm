@@ -34,13 +34,13 @@ mod tests {
     fn installation_default_is_current_schema() {
         let s = EngineSettingsValues::installation_defaults().unwrap();
         s.validate().unwrap();
-        assert_eq!(s.schema_version(), 52);
+        assert_eq!(s.schema_version(), 53);
         assert_eq!(s.web_login_ticket_seconds().unwrap(), 60);
     }
 
     #[test]
     fn historical_absence_and_zero_refuse_without_fallback() {
-        let mut s = EngineSettingsValues::installation_defaults().unwrap();
+        let mut s = super::super::historical_settings_fixture(52);
         s.runtime_temporary_directory = None; // later independent v51 group
         s.web_access_mode = None; s.web_authority_public_key = None; s.web_assertion_max_age_seconds = None;
         s.web_login_ticket_seconds = None;

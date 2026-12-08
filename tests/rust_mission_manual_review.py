@@ -31,7 +31,7 @@ def provider_program():
     tree=ast.parse(Path(planning.__file__).read_text())
     prefixes=[n.value for n in ast.walk(tree) if isinstance(n,ast.Constant) and isinstance(n.value,str) and n.value.startswith('import io,json,hashlib,os,sys\n')]
     check(len(prefixes)==1,'reviewer fixture prefix boundary changed')
-    original="proposal=json.load(open('planning-proposal.json'))"
+    original="proposal=json.load(open(planning_proposal_path()))"
     check(flow.feedback.PROGRAM.count(original)==1,'planner fixture boundary changed')
     replacement="""context=json.loads(raw.rsplit(b'\\n\\n',1)[1])
 assert isinstance(context,dict) and isinstance(context['scope']['id'],str)

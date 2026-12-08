@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "id": "biba-t105-last-use-write",
+  "inputs": [
+    "rust/Cargo.lock",
+    "rust/crates/swarm-engine/src/sealed_action.rs",
+    "rust/crates/swarm-engine/src/biba.rs",
+    "rust/crates/swarm-confidentiality/src/lib.rs"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "refuse-before-tool-effect",
+      "command": [
+        "cargo", "+1.96.0", "test", "--locked", "--manifest-path", "rust/Cargo.toml",
+        "-p", "swarm-engine", "--lib", "sealed_action::tests::sealed_tool_write"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "sealed_action::tests::sealed_tool_write_checks_both_guards_and_the_exact_destination_before_effect ... ok",
+        "sealed_action::tests::sealed_tool_write_reports_diagnostic_io_failures_independently ... ok"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

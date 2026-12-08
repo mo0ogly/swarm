@@ -1,0 +1,49 @@
+[package]
+name = "swarm-d11-tonic-fixture"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# La feature `engine` porte le seul binaire de raccord (`q05-engine-server`) :
+# le serveur de transport historique et les témoins clients restent compilables
+# sans elle, sans dépendance moteur. Les versions du graphe de `swarm-engine`
+# dans Cargo.lock sont alignées sur rust/Cargo.lock (cargo update --precise).
+# EN: the `engine` feature gates only the bind binary; the historical transport
+# server and the client witnesses build without it. Versions of the
+# `swarm-engine` graph in Cargo.lock are aligned with rust/Cargo.lock.
+[features]
+engine = ["dep:swarm-engine"]
+
+[dependencies]
+hyper-util = { version = "=0.1.20", features = ["tokio"] }
+prost = "=0.14.3"
+serde_json = "=1.0.150"
+swarm-engine = { path = "../../../rust/crates/swarm-engine", optional = true }
+tokio = { version = "=1.52.3", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-stream = { version = "=0.1.18", features = ["net"] }
+tonic = "=0.14.3"
+tonic-prost = "=0.14.3"
+tower = { version = "=0.5.3", features = ["util"] }
+
+[build-dependencies]
+prost-build = "=0.14.3"
+protoc-bin-vendored = "=3.2.0"
+tonic-prost-build = "=0.14.3"
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+
+[[bin]]
+name = "q05-client"
+path = "src/bin/q05-client.rs"
+
+[[bin]]
+name = "q05-engine-server"
+path = "src/bin/q05-engine-server.rs"
+required-features = ["engine"]
+
+[[bin]]
+name = "q05-bind-client"
+path = "src/bin/q05-bind-client.rs"
+
+[workspace]

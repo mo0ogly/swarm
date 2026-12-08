@@ -884,6 +884,7 @@ pub(super) fn shape_memory_version() -> Fields {
         ("reason", Kind::String),
         ("at", Kind::String),
         ("sha256", Kind::String),
+        ("derived_from", Kind::Array(&Kind::Object(shape_memory_reference))),
     ]
 }
 // internal/engine/provider_models.go SHA-256 d1c32751ad1420662b630defb18a04e5bdca71e38a0c5e8fe5dc1aa96e6b3a4b

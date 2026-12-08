@@ -206,13 +206,21 @@ fn effect_config(root: &Path) -> Vec<u8> {
 fn effect_config_agreement(root: &Path) -> Vec<u8> {
     // Idempotent on both regimes: a fresh root (no state file) applies at
     // expected revision 0 with a stable event id; a retained root already
-    // configured applies a run-unique event at its actual current revision.
+    // configured applies an event unique per harness CALL (process id plus a
+    // per-process sequence, like `effect_config`) at its actual current
+    // revision. A process-only nonce conflicted (`event_conflict`) as soon as
+    // two tests of one run used this agreement configuration.
     let fresh = !root.join(".swarm/trust-actions.json").exists();
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let (event_id, expected) = if fresh {
         ("promote-effect-config-agreement".to_owned(), 0)
     } else {
         (
-            format!("promote-effect-config-agreement-{}", std::process::id()),
+            format!(
+                "promote-effect-config-agreement-{}-{}",
+                std::process::id(),
+                SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            ),
             current_trust_revision(root),
         )
     };
@@ -517,6 +525,14 @@ fn promotion_resource(owned: &Owned) -> String {
 /// run nonce, so chains in one run and reruns on a retained root never collide
 /// with prior evidence. Returns the approved action reply.
 fn seed_agreement(owned: &Owned, prefix: &str, resource: &str) -> Value {
+    seed_agreement_until(owned, prefix, resource, None)
+}
+/// Same producer chain as [`seed_agreement`], with an optional explicit
+/// mandate deadline (`expires_at`, RFC3339 UTC, second precision). `None`
+/// keeps the saved policy TTL. The deadline is an input of the mandate
+/// producer, never a clock override; request and approval must complete
+/// before it or the Trust operations refuse and this helper panics.
+fn seed_agreement_until(owned: &Owned, prefix: &str, resource: &str, expires_at: Option<&str>) -> Value {
     let nonce = std::process::id();
     let event = move |name: &str| format!("{name}-{nonce}-{prefix}");
     let mandate_id = event("mandate");
@@ -530,21 +546,21 @@ fn seed_agreement(owned: &Owned, prefix: &str, resource: &str) -> Value {
         )
         .unwrap()
     };
-    trust_as(
-        "mandate-create",
-        json!({
-            "schema_version":1,
-            "event_id":event("mandate-create"),
-            "mandate_id":mandate_id,
-            "subject":"requester",
-            "actions":["settle"],
-            "resource":resource,
-            "max_amount_minor":1,
-            "currency":"OID",
-            "beneficiary":owned.old.clone(),
-        }),
-        "fixture-admin-token",
-    );
+    let mut mandate = json!({
+        "schema_version":1,
+        "event_id":event("mandate-create"),
+        "mandate_id":mandate_id,
+        "subject":"requester",
+        "actions":["settle"],
+        "resource":resource,
+        "max_amount_minor":1,
+        "currency":"OID",
+        "beneficiary":owned.old.clone(),
+    });
+    if let Some(expires_at) = expires_at {
+        mandate["expires_at"] = expires_at.into();
+    }
+    trust_as("mandate-create", mandate, "fixture-admin-token");
     let action = trust_as(
         "request",
         json!({
@@ -778,6 +794,237 @@ fn promote_call_refuses_mandate_revoked_after_agreement_then_readmits_once() {
         replay,
         PaeaGitPromoteOutcome::Recorded { replayed: true, .. }
     ));
+    owned.commit_prepared.close().unwrap();
+    owned.reconcile_prepared.close().unwrap();
+    owned.service.close().unwrap();
+    owned.project.close().unwrap();
+}
+/// Lot 48 (promotion, stale decision): a mandate that EXPIRES after a valid
+/// agreement was captured and before the engine consumption refuses the commit
+/// with the same typed code as a revocation, publishes nothing and leaves the
+/// official reference unchanged; a fresh agreement on the same prepared bytes
+/// then promotes exactly once and replays.
+///
+/// The expiry is real: the mandate carries an explicit `expires_at` a few
+/// seconds ahead and the test waits for that deadline on the system clock —
+/// the contract value under test, not a verification timeout. The valid
+/// control (agreement matches before the deadline) shares every other
+/// precondition, so only expiry differs. Auth simulated on the isolated
+/// fixture (labeled bearers); no human presence, protected daemon or accepted
+/// service is claimed, and no commit-time expiry race is exercised.
+#[test]
+#[ignore = "requires explicit retained native source fixture"]
+fn promote_call_refuses_mandate_expired_after_agreement_then_readmits_once() {
+    let owned = owned_with(effect_config_agreement);
+    let resource = promotion_resource(&owned);
+    let candidate = owned.candidate.clone();
+    let release = |owned: &Owned| -> String {
+        let refs = Command::new(git_executable())
+            .args([
+                "--git-dir",
+                owned._service_dir.path().join(".swarm/bare").to_str().unwrap(),
+                "rev-parse",
+                "--verify",
+                "refs/heads/release",
+            ])
+            .output()
+            .unwrap();
+        assert!(refs.status.success());
+        String::from_utf8(refs.stdout).unwrap().trim().to_owned()
+    };
+    let before = release(&owned);
+    assert_ne!(before, candidate, "fixture must start with OLD at the official reference");
+    let unix = |at: std::time::SystemTime| -> i64 {
+        i64::try_from(at.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs()).unwrap()
+    };
+    let deadline = unix(std::time::SystemTime::now()) + 4;
+    let expires_at = swarm_engine::format_utc_timestamp(deadline, 0).unwrap();
+    seed_agreement_until(&owned, "expiry", &resource, Some(&expires_at));
+    // Valid control before the deadline: the exact bytes match the agreement.
+    assert!(
+        owned
+            .project
+            .paea_git_agreement_match(owned.commit_prepared.canonical().bytes())
+            .unwrap()
+            .is_some(),
+        "fresh agreement must match before its mandate deadline"
+    );
+    assert!(
+        unix(std::time::SystemTime::now()) < deadline,
+        "agreement completed after the mandate deadline: no valid expiry witness"
+    );
+    while unix(std::time::SystemTime::now()) <= deadline {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let error = invoke(&owned, &owned.commit_prepared).unwrap_err();
+    assert!(
+        matches!(error, RootStoreError::Refused("paea-git-promote-agreement-stale")),
+        "expired-mandate commit must refuse with the typed stale-agreement code, got {:?}",
+        error
+    );
+    assert_eq!(release(&owned), before, "refused commit must leave the official reference unchanged");
+    // Re-admission with a current mandate: the same prepared bytes promote once.
+    seed_agreement(&owned, "expiry-2", &resource);
+    let outcome = invoke(&owned, &owned.commit_prepared).unwrap();
+    let PaeaGitPromoteOutcome::Recorded {
+        target_ref, new_oid, replayed, ..
+    } = &outcome
+    else {
+        panic!("re-admitted commit expected recorded outcome, got {outcome:?}");
+    };
+    assert!(!replayed);
+    assert_eq!(target_ref, "refs/heads/release");
+    assert_eq!(new_oid, &candidate);
+    assert_eq!(release(&owned), candidate, "official reference must be the exact promoted candidate");
+    let replay = invoke(&owned, &owned.commit_prepared).unwrap();
+    assert!(matches!(
+        replay,
+        PaeaGitPromoteOutcome::Recorded { replayed: true, .. }
+    ));
+    owned.commit_prepared.close().unwrap();
+    owned.reconcile_prepared.close().unwrap();
+    owned.service.close().unwrap();
+    owned.project.close().unwrap();
+}
+/// Lot 59, common Biba guard at a current consumer: the Git promotion effect
+/// is an `Invoke` on an I2 target. The enrolled `effect` subject is lowered to
+/// I1 through a real Trust configuration change, everything else unchanged,
+/// and a grant is signed for that current revision. The commit refuses with
+/// `paea-git-promote-effect-integrity` and the official reference still names
+/// OLD. A grant signed for the earlier revision refuses on the revision, a
+/// distinct code checked before integrity. The subject is then restored to I2
+/// and a commit prepared at that revision promotes exactly once: the boundary
+/// value is accepted. The common guard itself is not modified.
+///
+/// Scope: fixture Roots and the retained source fixture; the identity set of
+/// that retained project is replaced here and restored by the next fixture
+/// configuration. Not a qualification of a delivered binary.
+#[test]
+#[ignore = "requires explicit retained native source fixture"]
+fn promote_call_refuses_effect_subject_below_i2_then_i2_promotes_once() {
+    let owned = owned_with(effect_config_agreement);
+    let resource = promotion_resource(&owned);
+    let candidate = owned.candidate.clone();
+    let release = |owned: &Owned| -> String {
+        let refs = Command::new(git_executable())
+            .args([
+                "--git-dir",
+                owned._service_dir.path().join(".swarm/bare").to_str().unwrap(),
+                "rev-parse",
+                "--verify",
+                "refs/heads/release",
+            ])
+            .output()
+            .unwrap();
+        assert!(refs.status.success());
+        String::from_utf8(refs.stdout).unwrap().trim().to_owned()
+    };
+    let before = release(&owned);
+    assert_ne!(before, candidate, "fixture must start with OLD at the official reference");
+    seed_agreement(&owned, "integrity", &resource);
+    // Read the applied identity set and vary only the effect subject integrity.
+    let view: Value =
+        serde_json::from_slice(&owned.project.trust("show", b"{}", "").unwrap().bytes).unwrap();
+    let mut identities = view["identities"].clone();
+    for identity in identities.as_array_mut().unwrap() {
+        if identity["enrollment_principal"].is_null() {
+            identity["token"] =
+                format!("fixture-{}-token", identity["subject"].as_str().unwrap()).into();
+        }
+    }
+    let admin = identities
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|identity| identity["subject"] == "agreement-admin")
+        .expect("fixture agreement administrator");
+    admin["token"] = "fixture-admin-token".into();
+    let effect = identities
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|identity| !identity["enrollment_principal"].is_null())
+        .expect("fixture enrolled effect identity");
+    let mut apply = |integrity: i64| -> i64 {
+        identities[effect]["integrity"] = integrity.into();
+        let revision = current_trust_revision(&owned.project_path);
+        let change = json!({
+            "schema_version":1,
+            "event_id":format!("lot59-effect-integrity-{integrity}-{}-{revision}", std::process::id()),
+            "expected_revision":revision,
+            "reason":"Explicit fixture subject integrity",
+            "policy":view["policy"],
+            "identities":identities,
+        });
+        owned
+            .project
+            .trust("config-apply", &serde_json::to_vec(&change).unwrap(), "")
+            .unwrap_or_else(|e| panic!("fixture integrity {integrity} refused: {}", e.code()));
+        current_trust_revision(&owned.project_path)
+    };
+    let invoke_at = |prepared: &swarm_engine::PaeaGitPromoteCall, revision: i64| {
+        let f = fixture::Fixture::build_for_trust(
+            prepared.request().permission(),
+            owned.scope.clone(),
+            revision,
+        );
+        let (app, head) =
+            authenticated_startup::open(&Context::new(), f.path.to_str().unwrap(), &f.pin).unwrap();
+        let result = owned
+            .service
+            .call_paea_git_promote(
+                &owned.project,
+                prepared,
+                &app,
+                &UseContext::new(),
+                &head,
+                b"STARTUP_FIXTURE_PASSWORD",
+            )
+            .map_err(|e| match e {
+                PaeaGitPromoteCallError::Action(error) => error,
+                other => panic!("unexpected authority refusal: {}", other.code()),
+            });
+        app.close().unwrap();
+        f.close();
+        result
+    };
+
+    let low = apply(1);
+    assert!(low > owned.trust_revision);
+    let earlier = invoke_at(&owned.commit_prepared, owned.trust_revision).unwrap_err();
+    assert!(
+        matches!(earlier, RootStoreError::Refused("paea-git-promote-trust-revision")),
+        "grant for the earlier revision: {earlier:?}"
+    );
+    let refused = invoke_at(&owned.commit_prepared, low).unwrap_err();
+    assert!(
+        matches!(refused, RootStoreError::Refused("paea-git-promote-effect-integrity")),
+        "I1 effect subject must refuse on integrity, got {refused:?}"
+    );
+    assert_eq!(release(&owned), before, "refused commit must leave the official reference unchanged");
+
+    let restored = apply(2);
+    let commit_at_i2 = owned
+        .service
+        .paea_git_promote_call(
+            &owned.project,
+            owned.commit_prepared.proposal(),
+            &context(restored),
+            swarm_enrollment_authority::paea_action::Operation::Commit,
+            &owned.work,
+            "bare",
+            PIN,
+        )
+        .unwrap_or_else(|e| panic!("commit preparation at I2 refused: {:?}", e));
+    seed_agreement(&owned, "integrity-i2", &resource);
+    let outcome = invoke_at(&commit_at_i2, restored).unwrap();
+    let PaeaGitPromoteOutcome::Recorded { new_oid, replayed, .. } = &outcome else {
+        panic!("I2 effect subject expected a recorded outcome, got {outcome:?}");
+    };
+    assert!(!replayed);
+    assert_eq!(new_oid, &candidate);
+    assert_eq!(release(&owned), candidate);
+    commit_at_i2.close().unwrap();
     owned.commit_prepared.close().unwrap();
     owned.reconcile_prepared.close().unwrap();
     owned.service.close().unwrap();

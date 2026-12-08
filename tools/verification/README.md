@@ -1,6 +1,158 @@
 # Recettes permanentes / Permanent verification recipes
 
+## Redémarrage du démon d’autorité / Authority daemon restart
+
+Le parcours habituel passe par `./swarm.sh authority restart`. Utiliser la
+commande de vérification ci-dessous si le démon a déjà été redémarré par
+une autre procédure.
+
+For a normal restart use `./swarm.sh authority restart`. Use the standalone
+verifier below when another procedure already restarted the daemon.
+
+Sur un poste Linux, relever le PID avant le redémarrage et prendre le SHA-256
+attendu dans le relevé du binaire qualifié. Après le redémarrage, le vérificateur
+attend HTTP 200 sur `/login` en IPv4 loopback, puis contrôle le nouveau PID,
+l’empreinte de son exécutable et la stabilité du PID pendant la mesure.
+Une unité systemd `Type=simple` peut annoncer son démarrage alors que
+`systemd-executor` prépare encore le processus. Le vérificateur est en lecture
+seule et utilise une authentification sudo déjà validée dans le terminal.
+Le délai est choisi par l’opérateur en fonction de l’instance.
+
+On Linux, record the PID before restart and take the expected SHA-256 from
+the qualified binary receipt. After restarting, the verifier waits for HTTP
+200 on the IPv4 loopback login page, then checks the new PID, its executable
+digest and PID stability. A `Type=simple` systemd unit can report startup
+while `systemd-executor` is still preparing the process. The verifier is read-only
+and uses the terminal’s cached sudo authentication. Choose the startup budget
+for the local instance.
+
+```bash
+sudo -v
+previous_pid=$(systemctl show swarm-authority.service -p MainPID --value)
+sudo systemctl restart swarm-authority.service &&
+  python3 tools/verification/verify_authority_restart.py \
+    --previous-pid "$previous_pid" --expected-sha256 "$qualified_sha256" \
+    --port "$authority_port" --startup-seconds "$startup_seconds"
+```
+
+La recette `recipes/authority-restart-verification.json` simule HTTP 503 au
+démarrage, redirection, ancien PID, remplacement concurrent et empreinte
+incorrecte. Elle teste aussi la commande du lanceur, ses refus avant redémarrage
+et la remontée des échecs après redémarrage. La disponibilité de `/login` est le témoin de démarrage du démon.
+La consultation connectée des archives est un contrôle distinct.
+
+The recipe simulates startup HTTP 503, a redirect, the previous PID, a
+concurrent replacement and a wrong digest. It also exercises the launcher
+command, preflight refusals and reporting of post-restart failures. The login HTTP response signals
+daemon readiness. Reading archives requires a separate signed-in check.
+
+
+**Remontées de statut** — `recipes/orchestration-signals.json` utilise le
+binaire Rust de livraison indiqué par `SWARM_SIGNALS_BINARY`. Elle suit
+l’escalade native d’un sous-orchestrateur, la décision du parent et l’affichage
+protégé du même événement. Fournisseur inerte, Root et preuves isolés.
+
+**Status updates** — `recipes/orchestration-signals.json` takes a delivered
+Rust binary in `SWARM_SIGNALS_BINARY`. It follows native child escalation,
+the parent decision, and the protected display of that same event. It uses
+an inert provider and isolated Root and evidence.
+
+
+**Fichier d’actions** — `recipes/task-actions.json` prend un Swarm Rust livré
+dans `SWARM_ACTIONS_BINARY`. Elle vérifie la lecture avant tentative, le relevé
+pendant l’appel, le reçu terminal, les modales et le fichier effectivement
+téléchargé avec Chrome, puis l’attente humaine. Le fournisseur est inerte et
+l’acceptation prématurée est refusée. Préparer un répertoire de preuves neuf
+sur le volume gouverné et utiliser un Root de recette isolé.
+
+**Task action file** — `recipes/task-actions.json` takes a delivered Rust
+Swarm in `SWARM_ACTIONS_BINARY`. It checks the pre-attempt read, in-flight
+observation, terminal receipt, dialogs, Chrome download, and human review
+wait. An inert provider is used and premature acceptance is refused. Use a
+fresh evidence directory on the governed volume and an isolated recipe Root.
+
+
+T4.06 : `recipes/t406-last-use-matrix.json` exerce les 768 verdicts du
+catalogue BLP de fixture (quatre niveaux, deux compartiments et trois parcours),
+le refus d'engagement Trust à l'échéance ou après changement de révision, et
+l'invalidation de l'accord Git après changement de révision. Le témoin Trust
+observe un connecteur simulé. Utiliser une cible Cargo de test admise et un
+répertoire de preuves neuf.
+
+T4.06: `recipes/t406-last-use-matrix.json` checks all 768 verdicts for the BLP
+fixture catalogue (four levels, two compartments and three operations),
+Trust commit refusal at expiry or after revision change, and Git agreement
+invalidation after revision change. The Trust control uses a simulated
+connector. Use an admitted Cargo test target and a fresh evidence directory.
+
+Recette capture PAEA : `recipes/paea-capture-reader.json` vérifie les gardes
+`paea_capture_*` du témoin approval-web (27 noms attendus dans la recette ;
+ce compte est une attente, pas une preuve d'exécution). Le refus d'attente du
+parent est transféré PUR : aucune jointure, écriture de reçu, E/S ni rendu
+stderr ne précède `panic_any` ; le reçu réel n'est écrit que par le récepteur
+explicite APRÈS la résolution (premier `wait` réel selon la politique du
+récepteur pour la couture FnOnce connue), en retenant le texte d'étape `Err`
+de l'écrivain OU sa panique opaque comme données, l'état de publication étant
+observé sur le système de fichiers, jamais supposé ; UNKNOWN n'est jamais
+présenté comme Finished.
+
+PAEA capture recipe: `recipes/paea-capture-reader.json` checks the
+`paea_capture_*` guards of the approval-web witness (27 expected names in the
+recipe; this count is an expectation, not a proof of execution). The parent
+wait refusal is transferred PURELY: no join, receipt write, IO or stderr
+rendering precedes `panic_any`; the real receipt is written only by the
+explicit receiver AFTER resolution (the first real `wait` under the
+receiver's own policy for the known FnOnce seam), retaining the writer's
+`Err` stage text OR its opaque panic as data, with the publication state
+observed on the filesystem, never assumed; UNKNOWN is never presented as
+Finished.
+
+### PAEA C3b — réception explicite / explicit receiver
+
+Contrat cible du code et des deux gardes affectées :
+`paea_capture_parent_wait_refusal_retains_owned_handoff` (garde22 modifiée)
+et `paea_capture_parent_wait_refusal_transfers_before_receipt_or_rendering`
+(nouvelle garde27). La conservation ne joint ni ne réattend l’enfant et n’écrit
+ni reçu ni diagnostic. La porte ne fait que `panic_any` du carrier entier.
+Le récepteur de fixture autorise un premier vrai wait uniquement après une
+couture déterministe qui n’a jamais appelé le wait OS ; ce n’est pas une reprise
+automatique d’un vrai refus OS. Après reap et deux jointures, le reçu reprend
+les faits Finished réels. Les observations faillibles gardent leurs faits
+possédés hors du catch et conservent toute panique secondaire avec eux.
+
+La garde27 attend un contrôle sain réel, zéro rendu/reçu avant réception,
+le payload contrôleur Some/None conservé, puis un vrai refus rename EISDIR.
+Le temporaire refusé est gardé ; seul le répertoire vide de collision détenu,
+observé et identifié est retiré, avant un nouveau reçu sous précondition corrigée.
+Une panique locale injectée dans l’annonce après fsync/rename reste un échec
+portant le payload opaque original ; la publication réelle est relue, jamais
+déduite d’un Err/panic. Le writer standard conserve son annonce et son contrat
+existant ; le nouveau paramètre FnOnce est un seam de test, sans état global.
+Aucun nouveau budget, délai, retry ou politique opérateur. Les invariants de
+join et le cleanup global restent hors de cette preuve. Le compteur27 du
+manifeste n’établit pas une exécution27 ; les deux contrôles ciblés doivent être
+reçus séparément. Les récits des lots capture antérieurs ci-dessous conservent
+leurs attentes et limites historiques ; la présente section et le manifeste
+courant décrivent le contrat C3b, sans réécrire leurs preuves.
+
+Target contract: guard22 changes and guard27 is new. The pending carrier moves
+whole before joins, wait, receipts or diagnostic rendering. Only an explicit
+fixture receiver may perform the first real wait after a known seam that never
+called OS wait. Actual Finished receipts follow reap and both joins. Fallible
+observations borrow complete owned facts inside a catch; any secondary panic
+travels with the original owner. Guard27 expects a healthy real control, zero
+pre-reception rendering/receipt, preserved None/Some payload, real EISDIR,
+identity-checked removal of only its empty collision directory, preserved failed
+temporary and one changed-precondition recovery. A local post-publication
+announcement panic retains its opaque payload and the actual published receipt
+is read back. Standard writer behavior remains unchanged; no global stderr/hook
+mutation or new policy. Join invariants/global cleanup are not qualified.
+The permanent27 count is an expectation, not a27-test PASS claim. Historical
+capture-lot narratives below keep their original scope; this section and the
+current manifest describe C3b without rewriting their proof history.
+
 Précontrôles archive/Git en lecture seule : [contrats et commandes](PREFLIGHTS.md).
+
 Read-only archive/Git preflights: [contracts and commands](PREFLIGHTS.en.md).
 
 Pour les paramètres des prochaines compilations Cargo et le garde d'admission
@@ -1077,6 +1229,30 @@ cover a positive witness, ignored tools, failed components and exclusive history
 This is PATH observation plus declared dependency checking, not a hermetic process
 graph against absolute nested tool paths. No model, deployment or watchdog right
 is created. Historical archive tests remain a separate explicit legacy target.
+
+Manual native admission fixtures prepare the team through public Work mutations.
+When a CLI case runs a provider, it gives the provider a workspace below the
+fixture Root and observes process readiness and termination with workspace FIFOs
+and a CLI pidfd. The catalogue entry for the team stays frozen when a case
+changes the worker provider. The retained integration results distinguish
+admission, process execution, budget settlement and task acceptance.
+
+Les fixtures d’admission manuelle native déclarent l’équipe par les opérations
+publiques Work. Les essais CLI qui démarrent un fournisseur lui réservent un
+espace sous la racine de la fixture. Ils observent sa disponibilité par des
+FIFO dans cet espace et la fin de la CLI par pidfd. Modifier le fournisseur
+worker conserve l’entrée de catalogue de l’équipe. Les preuves distinguent
+admission, exécution, règlement budgétaire et acceptation de la tâche.
+
+The engine admission recipe uses the same team setup. Summary source, preview
+and admission checks include a valid selected dialogue and a cross-scope
+refusal. The parent-death witness binds the provider PID reported from its
+workspace FIFO to the saved session identity before observing actual reap.
+
+La recette moteur reprend la même déclaration d’équipe. Les contrôles des
+sources, de la prévisualisation et de l’admission couvrent le dialogue autorisé
+et le refus interbranche. La recette de mort du superviseur lie le PID annoncé
+dans la FIFO à l’identité enregistrée avant d’observer l’arrêt du processus.
 
 Native141 follow-up: five generator guards now use the versioned32-type wire
 contract and exact rustfmt-normalized Rust regeneration, with .go reads denied.
@@ -3205,6 +3381,16 @@ compilation, ni la provenance de livraison du fichier, ni l'installation du
 service, la séparation UID ou une mission vivante acceptée.
 
 
+For the controlled delivered-settlement recipe, `SWARM_PAEA_DELIVERED_ADMITTED_FIXTURES=1`
+requires the private `TMPDIR` effective in the test process. The supported
+Cargo launcher may replace the recipe runner's initial temporary directory
+with its admitted scratch. Both fixture allocators validate the private
+parent before allocation and emit placement witnesses. Missing or invalid
+scratch fails before allocation in this mode. Direct test invocations with
+the mode unset keep the historical private fallback. The launcher owns
+volume admission and descriptor retention. Select the Cargo target through
+the launcher's existing configuration or an admitted target override.
+
 Delivered-binary fictitious settlement chain: `recipes/paea-delivered-settlement-cli-rust.json`
 runs the second domain (separate fictitious ledger) through the same one
 designated delivered ELF. With fresh isolated owned project/ledger roots and the
@@ -3254,6 +3440,15 @@ fail the test — and the public reconciliation journal stays `consistent` with
 `effectCount=1`, the exact provisioned terms and the debt settled once, also
 read through SQLite connections opened read-only separately from the CLI. No
 UID separation, real payment or independent acceptance is claimed by this case.
+
+La recette contrôlée du règlement livré fixe `SWARM_PAEA_DELIVERED_ADMITTED_FIXTURES=1`.
+Les deux allocateurs vérifient le `TMPDIR` privé effectif du processus de test
+avant allocation et consignent leur parent. Le lanceur Cargo pris en charge
+peut remplacer le répertoire initial de la recette par son aire temporaire
+admise. En mode contrôlé, un parent absent ou invalide bloque l’allocation.
+L’appel direct sans ce mode conserve le repli privé historique. Le lanceur
+assure l’admission du volume et la conservation du descripteur. La cible Cargo
+vient de la configuration du lanceur ou d’une cible explicite admise.
 
 Chaîne de règlement fictif sur binaire livré : la recette
 `recipes/paea-delivered-settlement-cli-rust.json` exécute le second domaine
@@ -4604,9 +4799,31 @@ by observation (≤ 26 s real rendering), diagnostic keeping the rendered state.
 
 ### Primitive PAEA / PAEA primitive
 
-La recette `paea-capture-reader` attend 23 gardes de capture nommées, dont `paea_capture_receipt_temp_create_refusal_keeps_stage_inventory_and_recovers_fresh` ; les 22 gardes antérieures — dont `paea_capture_parent_wait_refusal_retains_owned_handoff` — sont conservées à l'identique. Le nouveau garde attend : un fixture privé frais de `private_fixture_leaf` (0700 exclusif sous un TMPDIR explicite, préservé sur disque, jamais `TempDir`, jamais une mission utilisateur) ; une écriture de reçu saine RÉELLE d’abord, avec `stdout.raw`/`stderr.raw` contrôlés, relue et validée champ par champ avec les vrais SHA-256 — pas seulement un code de sortie ; une précondition UID explicite (uid propriétaire du répertoire == uid effectif du processus, mode 0700) qui REFUSE proprement au lieu de PASSER si elle ne s’applique pas ; puis `chmod 0500` par le propriétaire même-uid : les raw existants restent lisibles tandis que le `create_new` exclusif du temp du reçu est refusé par l’OS (EACCES, os error 13) au stade connu `receipt temp creation refused` — un refus de CRÉATION fraîche, jamais une collision de rename, sans jamais deviner le nom du temp ; l’inventaire réel et la comparaison octet par octet prouvent qu’aucun temp n’existe et qu’aucun octet n’a bougé ; le restore 0700 précède TOUTE assertion pouvant paniquer, toute erreur secondaire de restore restant une donnée ; enfin une écriture de récupération explicite et fraîche (payload distinct) est relue sur le même leaf restauré. Pas d’erreur OS synthétique, pas de nouvel UID, pas de root réel, pas de /tmp codé en dur, pas de timestamp inféré, pas de retry d’entrée inchangée, pas de kill automatique, pas de timeout. Limites exposées : le rédacteur de reçu renvoie `Err(String)` — stade et cause non typés en chaîne OS, l’errno étant validé via le suffixe `os error 13` indépendant de la locale ; les couvertures child-wait, HTTP live, installation et acceptation Authority restent hors périmètre ; les ouvertures du garde 22 (`PreparationRefused`, `SignalRefused`, refus de setup du helper) sont inchangées. Ce sont les assertions attendues de la recette, pas un PASS : Codex vérifie après stabilité. Preuve conservée : les observations de faute (JSON 0600) restent dans la feuille de preuve externe 0700, chemin imprimé sur stderr pour relecture par Codex.
+Au lot du garde 23 (narratif historique conservé tel quel ; le lot à 24 gardes est décrit dans la section Garde 24 ci-dessous ; la liste courante fait autorité dans le manifeste JSON référencé ci-dessous), la recette `paea-capture-reader` attendait 23 gardes de capture nommées, dont `paea_capture_receipt_temp_create_refusal_keeps_stage_inventory_and_recovers_fresh` ; les 22 gardes antérieures — dont `paea_capture_parent_wait_refusal_retains_owned_handoff` — sont conservées à l'identique. Le nouveau garde attend : un fixture privé frais de `private_fixture_leaf` (0700 exclusif sous un TMPDIR explicite, préservé sur disque, jamais `TempDir`, jamais une mission utilisateur) ; une écriture de reçu saine RÉELLE d’abord, avec `stdout.raw`/`stderr.raw` contrôlés, relue et validée champ par champ avec les vrais SHA-256 — pas seulement un code de sortie ; une précondition UID explicite (uid propriétaire du répertoire == uid effectif du processus, mode 0700) qui REFUSE proprement au lieu de PASSER si elle ne s’applique pas ; puis `chmod 0500` par le propriétaire même-uid : les raw existants restent lisibles tandis que le `create_new` exclusif du temp du reçu est refusé par l’OS (EACCES, os error 13) au stade connu `receipt temp creation refused` — un refus de CRÉATION fraîche, jamais une collision de rename, sans jamais deviner le nom du temp ; l’inventaire réel et la comparaison octet par octet prouvent qu’aucun temp n’existe et qu’aucun octet n’a bougé ; le restore 0700 précède TOUTE assertion pouvant paniquer, toute erreur secondaire de restore restant une donnée ; enfin une écriture de récupération explicite et fraîche (payload distinct) est relue sur le même leaf restauré. Pas d’erreur OS synthétique, pas de nouvel UID, pas de root réel, pas de /tmp codé en dur, pas de timestamp inféré, pas de retry d’entrée inchangée, pas de kill automatique, pas de timeout. Limites exposées : le rédacteur de reçu renvoie `Err(String)` — stade et cause non typés en chaîne OS, l’errno étant validé via le suffixe `os error 13` indépendant de la locale ; les couvertures child-wait, HTTP live, installation et acceptation Authority restent hors périmètre ; les ouvertures du garde 22 (`PreparationRefused`, `SignalRefused`, refus de setup du helper) étaient laissées inchangées À CE LOT — le consommateur `PreparationRefused` du parent HTTP positif conserve désormais la capture entière par valeur (garde 24 ci-dessous), tandis que `SignalRefused`, un refus pidfd réel et le refus de setup du helper restent ouverts. Ce sont les assertions attendues de la recette, pas un PASS : Codex vérifie après stabilité. Preuve conservée : les observations de faute (JSON 0600) restent dans la feuille de preuve externe 0700, chemin imprimé sur stderr pour relecture par Codex.
 
-The `paea-capture-reader` recipe expects 23 named capture guards, including `paea_capture_receipt_temp_create_refusal_keeps_stage_inventory_and_recovers_fresh`; the prior 22 guards — including `paea_capture_parent_wait_refusal_retains_owned_handoff` — are preserved unchanged. The new guard expects: a fresh private fixture from `private_fixture_leaf` (exclusive 0700 under an explicit TMPDIR, preserved on disk, never `TempDir`, never a user mission); a real healthy receipt write FIRST with controlled `stdout.raw`/`stderr.raw`, read back and validated field by field against the real SHA-256 hashes — not just an exit code; an explicit same-UID precondition (fixture dir owner uid == process effective uid, mode 0700) that REFUSES safely instead of PASSING when it does not apply; then `chmod 0500` by the same-uid owner: the existing raw files stay readable while the receipt writer's exclusive `create_new` temp open is refused by the OS (EACCES, os error 13) at the known stage `receipt temp creation refused` — a FRESH-CREATION refusal, never a rename collision, with the temp filename never guessed; the real inventory plus byte-for-byte comparison prove no temp exists and no byte moved; the 0700 restore precedes ANY assertion that could panic, with any secondary restore error preserved as data; finally an explicit fresh recovery write (distinct payload) is read back on the same restored leaf. No synthetic OS error, no new UID, no live root, no hardcoded /tmp, no inferred timestamp, no retry of unchanged input, no automatic kill, no timeout. Exposed limitations: the receipt writer reports stage and cause as a single `Err(String)` — not a typed OS error chain — so the errno is validated through std's locale-independent `os error 13` display; child-wait, live HTTP, installation, and Authority acceptance coverage stays out of scope; the guard-22 openings (`PreparationRefused`, `SignalRefused`, the helper-setup refusal) are unchanged. These are the recipe's expected assertions, not a PASS claim: Codex verifies after stability. Retained proof: the fault observations (JSON 0600) stay in the external 0700 proof leaf, path printed to stderr for Codex to re-read.
+At the guard-23 lot (historical narrative kept as written; the 24-guard lot is described in the Guard 24 section below; the JSON manifest referenced below is authoritative for the current case list), the `paea-capture-reader` recipe expected 23 named capture guards, including `paea_capture_receipt_temp_create_refusal_keeps_stage_inventory_and_recovers_fresh`; the prior 22 guards — including `paea_capture_parent_wait_refusal_retains_owned_handoff` — are preserved unchanged. The new guard expects: a fresh private fixture from `private_fixture_leaf` (exclusive 0700 under an explicit TMPDIR, preserved on disk, never `TempDir`, never a user mission); a real healthy receipt write FIRST with controlled `stdout.raw`/`stderr.raw`, read back and validated field by field against the real SHA-256 hashes — not just an exit code; an explicit same-UID precondition (fixture dir owner uid == process effective uid, mode 0700) that REFUSES safely instead of PASSING when it does not apply; then `chmod 0500` by the same-uid owner: the existing raw files stay readable while the receipt writer's exclusive `create_new` temp open is refused by the OS (EACCES, os error 13) at the known stage `receipt temp creation refused` — a FRESH-CREATION refusal, never a rename collision, with the temp filename never guessed; the real inventory plus byte-for-byte comparison prove no temp exists and no byte moved; the 0700 restore precedes ANY assertion that could panic, with any secondary restore error preserved as data; finally an explicit fresh recovery write (distinct payload) is read back on the same restored leaf. No synthetic OS error, no new UID, no live root, no hardcoded /tmp, no inferred timestamp, no retry of unchanged input, no automatic kill, no timeout. Exposed limitations: the receipt writer reports stage and cause as a single `Err(String)` — not a typed OS error chain — so the errno is validated through std's locale-independent `os error 13` display; child-wait, live HTTP, installation, and Authority acceptance coverage stays out of scope; the guard-22 openings (`PreparationRefused`, `SignalRefused`, the helper-setup refusal) were left unchanged AT THAT LOT — the positive HTTP parent's `PreparationRefused` consumer now keeps the whole capture by value (guard 24 below), while `SignalRefused`, a genuine pidfd failure and the helper-setup refusal remain open. These are the recipe's expected assertions, not a PASS claim: Codex verifies after stability. Retained proof: the fault observations (JSON 0600) stay in the external 0700 proof leaf, path printed to stderr for Codex to re-read.
+
+La liste des cas et leur compte font autorité dans le [manifeste de recette](recipes/paea-capture-reader.json) ; les comptes ci-dessous décrivent les lots historiques correspondants. Le lot C2/C3 du 15 novembre 2026 se réfère à la recette SHA-256 `a19e4e3fa14848bd56cd57c29c73af548ec3f2cb4c973dba0bc18f426022869b`, pas à un résultat de campagne complète.
+
+The [recipe manifest](recipes/paea-capture-reader.json) is authoritative for the case list and count; the counts below describe their historical lots. The 15 November 2026 C2/C3 increment refers to recipe SHA-256 `a19e4e3fa14848bd56cd57c29c73af548ec3f2cb4c973dba0bc18f426022869b`, not to a full-campaign result.
+
+#### Garde 24 : le consommateur `PreparationRefused` du parent HTTP conserve la capture entière / Guard 24: the HTTP parent's `PreparationRefused` consumer keeps the whole capture
+
+FR : le bras `PreparationRefused` du témoin HTTP positif n’écrit plus de reçu UNKNOWN prématuré (l’ancien bras lisait ENTIERS les fichiers de flux encore en croissance, puis sérialisait en texte et abandonnait la capture possédée) : un helper parent PUR, `fail_signal_stop_preparation_refused`, ne fait QUE `std::panic::panic_any(refusal)` — aucun formatage, aucune journalisation, aucune écriture de reçu avant le transfert BY-VALUE du refus typé COMPLET `SignalStopPreparationRefusal` (capture intacte : enfant non récolté, stdin NON fermé, DEUX captures encore en cours, deux chemins d’évidence — plus la cause non Clone d’origine). Aucun contrôleur n’existe sur cette route : l’absence de panic contrôleur est un fait CONNU (`controller_panic: false`, jamais null) et le struct de refus n’a aucun champ de payload ; le reçu FINISHED (`finished_process_outcome` sur les faits terminaux réels) n’est écrit qu’au récepteur explicite, APRÈS que son finish a RENVOYÉ `Finished` — jamais une enveloppe UNKNOWN fabriquée après un finish connu — et n’implique jamais UNKNOWN == Finished. Le garde permanent `paea_capture_parent_preparation_refusal_keeps_owned_capture` — au lot du garde 24, la recette `paea-capture-reader` attendait 24 gardes nommées — exerce cette frontière AU NIVEAU DU HELPER PARENT (exercice synthétique : PAS la route HTTP réelle de bout en bout, PAS un refus pidfd réel, PAS le nettoyage global, l’installation ni l’acceptation) : D’ABORD un enfant réel coopératif sain du helper existant (mêmes tubes stdin/stdout/stderr, mêmes chemins de fixture privés) vraiment terminé — exit réel 7 jamais un succès, DEUX captures `Completed` aux compteurs exacts 57, octets bruts préfixe+final exacts — avec un reçu Finished VALIDE écrit puis relu AVANT toute injection de faute ; ENSUITE un `SignalStopPreparationRefusal` SYNTHÉTIQUE (erreur de couture clairement étiquetée ; aucun appel `signal_stop`, aucun contrôleur invoqué, AUCUN échec réel de syscall pidfd revendiqué ou exécuté) enveloppant la capture RÉELLE intacte, passé par le MÊME helper pur au sein d’un `catch_unwind` de test, payload boxed récupéré PAR VALEUR (downcast de l’ENTIÈRETÉ du refus typé) et déstructuré par move ; les faits (pid, deux chemins, présence stdin et le kind de la cause — accessoires infaillibles seulement ; l’`io::Error` possédée reste entière et son texte n’est rendu qu’après le finish) sont SNAPSHOTNÉS en données SANS aucun verdict tant que l’enfant est non résolu ; le récepteur termine ENSUITE explicitement la capture AVANT tout verdict ou relecture — le script enfant ne sort que sur EOF stdin, donc `finish` possède lui-même la fermeture du stdin et la collecte complète, sans `take_stdin` (le récepteur tiendrait le tube et bloquerait l’enfant) — et SEULEMENT ENSUITE le reçu FINISHED est écrit puis relu (l’objet process EXACT de `finished_process_outcome` sur les mêmes faits réels : `finished: true`, exit 7, signal null, `success: false`, `controller_panic: false` CONNU, deux états terminaux `Completed` aux compteurs exacts, plus les deux chemins d’artefacts, leurs compteurs et leurs SHA256 des octets bruts déjà vérifiés, et le texte de la couture n’apparaît JAMAIS dans le reçu). Verdicts ensuite uniquement : cause verbatim (kind et texte), même pid et chemins inchangés au travers de tout le transfert, stdin présent (NON fermé), Finished réel exit 7, deux `Completed` 57, octets bruts préfixe+final exacts. Un `WaitRefused` inattendu du finish passe DÉSORMAIS par les contrats de récepteur possédés partagés avec le garde `paea_capture_parent_preparation_receiver_refusals_preserve_primary_and_recover` : le mapper PUR `map_preparation_receiver_outcome` associe la cause de préparation ORIGINALE au résultat RÉEL, un refus d’attente atteint la porte pure `fail_preparation_receiver_carrier` (`panic_any`) comme UN SEUL carrier typé — cause primaire ET handback complet ENSEMBLE, la cause primaire n’étant jamais abandonnée dans un carrier d’attente seul — et l’écriture du reçu finished passe par le helper possédé `write_preparation_receiver_finished_receipt` (succès : les faits possédés reviennent INCHANGÉS ; refus réel du rédacteur : carrier typé COMPLET — cause primaire, cause d’attente synthétique antérieure optionnelle, faits Finished réels, texte de stade VERBATIM, cible et feuille, incertitude préservée — jamais un `.expect` qui échangerait la cause primaire contre une chaîne). Limites : le refus injecté est une couture de TEST qui prouve le transfert typé, PAS un refus pidfd OS réel ; sans consommateur récupérateur, le drop libtest de premier niveau ferme le stdin possédé par la capture et les descripteurs de LECTURE d’évidence, tandis que chaque `LiveRecordedStream` — sans aucun `Drop` — DÉTACHE son worker (drop du `JoinHandle`) qui possède toujours les extrémités de lecture réelles des tubes stdout/stderr de l’enfant et le fichier de conservation (ces extrémités ne sont PAS fermées par ce drop) ; il n’arrête, ne récolte et ne termine PAS la capture et n’établit ni join ni complétion terminale, et aucun nettoyage global n’est établi ; aucun sleep, timeout, retry, mutation de hook global ni kill ; pas de boucle de capture ni d’enveloppe de démarrage nouvelle ; les constantes du garde sont des données de fixture, pas une politique d’opérateur. Restent OUVERTS et non touchés : `SignalRefused`, un échec pidfd réel, le nettoyage global, l’acceptation Authority live, le refus de setup du helper et l’écriture de reçu pré-payload du helper WaitRefused ; le narratif du garde 23 ci-dessus reste le récit historique de son lot — jamais un PASS du garde 24 ; ce lot ne prétend pas compléter le travail global. Proposition implémentée, en attente de la vérification ciblée du principal — ce sont les assertions attendues de la recette, pas un PASS : le principal vérifie personnellement le garde 24 d’abord, après stabilité.
+
+EN: the positive HTTP parent's `PreparationRefused` arm no longer writes a premature UNKNOWN receipt (the old arm read the WHOLE still-growing stream files, then stringified and dropped the owned capture): a PURE parent helper, `fail_signal_stop_preparation_refused`, does ONLY `std::panic::panic_any(refusal)` — no formatting, no logging, no receipt I/O before the BY-VALUE transfer of the COMPLETE typed `SignalStopPreparationRefusal` (intact capture: unreaped child, stdin NOT closed, BOTH captures still running, both evidence paths — plus the original non-Clone cause). No controller exists on that route: the absence of a controller panic is a KNOWN fact (`controller_panic: false`, never null) and the refusal struct carries no payload field; the FINISHED receipt (`finished_process_outcome` over the real terminal facts) is written only by the explicit receiver, AFTER its finish REALLY returns `Finished` — never a manufactured UNKNOWN envelope after a known finish — and never implies UNKNOWN == Finished. The permanent guard `paea_capture_parent_preparation_refusal_keeps_owned_capture` — at the guard-24 lot, the `paea-capture-reader` recipe expected 24 named guards — exercises this boundary at the PARENT-HELPER level (a synthetic exercise: NOT the real HTTP parent route end-to-end, NOT a real pidfd refusal, NOT global cleanup, installation or acceptance): FIRST a healthy real cooperative child from the existing helper (same stdin/stdout/stderr pipes, same private fixture paths) really finished — real exit 7 never a success, BOTH captures `Completed` with the exact 57-byte counts, exact prefix+final raw bytes — plus a VALID Finished receipt written and read back BEFORE any fault injection; THEN a SYNTHETIC `SignalStopPreparationRefusal` (a clearly labeled seam error; no `signal_stop` call, no controller invoked, NO real pidfd syscall failure claimed or performed) wrapping the REAL intact capture, passed through the SAME pure helper inside a test `catch_unwind`, the boxed payload recovered BY VALUE (downcast of the ENTIRE typed refusal) and destructured by move; the facts (pid, both paths, stdin presence and the cause's error KIND — infallible accessors only; the owned `io::Error` stays whole and its text is rendered only after the finish) are SNAPSHOTTED as data with NO verdict while the child is unresolved; the receiver then explicitly finishes the capture BEFORE any verdict or readback — the child script exits only on stdin EOF, so `finish` itself owns the stdin closing and the whole collection, with NO `take_stdin` (the receiver would hold the pipe and deadlock the child) — and ONLY then is the FINISHED receipt written and read back (the EXACT process object of `finished_process_outcome` over the same real facts: `finished: true`, exit 7, null signal, `success: false`, KNOWN `controller_panic: false`, both `Completed` terminal states with the exact counts, plus both artifact paths, counts and SHA256 of the already-asserted raw bytes, and the seam text NEVER appears in the receipt). Verdicts only afterwards: verbatim cause (kind and text), same pid and unchanged paths through the whole transfer, stdin present (NOT closed), real Finished exit 7, both `Completed` 57, exact prefix+final raw bytes. An unexpected finish `WaitRefused` now goes through the SAME owned receiver contracts shared with the `paea_capture_parent_preparation_receiver_refusals_preserve_primary_and_recover` guard: the PURE mapper `map_preparation_receiver_outcome` pairs the ORIGINAL preparation cause with the ACTUAL outcome, a refused wait reaches the PURE `panic_any` door `fail_preparation_receiver_carrier` as ONE typed carrier — original cause AND complete handback TOGETHER, the primary cause never dropped into a wait-only carrier — and the finished-path receipt write goes through the owned helper `write_preparation_receiver_finished_receipt` (success: the owned facts come back UNCHANGED; a real writer refusal: a COMPLETE typed carrier — original cause, optional prior synthetic wait cause, actual Finished facts, VERBATIM stage text, target and leaf, uncertainty preserved — never an `.expect` trading the primary cause for a string). Limits: the injected refusal is a TEST SEAM proving the typed transfer, NOT a real OS pidfd refusal; with no recovering consumer, the libtest top-level drop closes the capture's OWNED stdin and the evidence READER descriptors while DETACHING each worker (each `LiveRecordedStream` has NO `Drop`; the detached workers still own the child's actual stdout/stderr pipe read ends and the conservation files, so those pipe ends are NOT closed by the drop), and does NOT stop, reap or finish the capture — no join and no terminal-completion establishment — and no global cleanup is established; no sleeps, timeouts, retries, global hook mutation or kill; no new capture loop or start wrapper; the guard's constants are fixture data, not operator policy. Still OPEN and untouched: `SignalRefused`, a genuine pidfd failure, global cleanup, live Authority acceptance, the helper-setup refusal and the WaitRefused helper's pre-payload receipt write; the guard-23 narrative above stays the historical record of its lot — never a PASS claim for guard 24; this lot claims no global completion. Implemented proposal pending the principal's targeted verification — these are the recipe's expected assertions, not a PASS claim: the principal personally verifies the newly affected guard 24 first, after stability.
+
+#### Garde 25 : le consommateur `SignalRefused` du parent HTTP conserve la capture entière, le pidfd possédé et la panique contrôleur d'origine / Guard 25: the HTTP parent's `SignalRefused` consumer keeps the whole capture, the owned pidfd and the original controller panic
+
+FR : proposition C3 — contrat SYNTHÉTIQUE ATTENDU, PAS un PASS (le garde 24 du C2 est déjà reçu et intégré ; le principal vérifie personnellement le garde 25 d'abord, après stabilité, ce garde seul d'abord) : le bras `SignalRefused` du témoin HTTP positif ne lit plus les fichiers de flux encore en croissance dans un reçu UNKNOWN prématuré et ne formate/n'abandonne plus la capture possédée + le pidfd détenu + la panique contrôleur d'origine OPTIONNELLE : un helper parent PUR, `fail_signal_stop_signal_refused`, ne fait QUE `std::panic::panic_any(refusal)` — aucun formatage, aucune journalisation, aucune écriture de reçu avant le transfert BY-VALUE du refus typé COMPLET `SignalStopSignalRefusal` (capture rendue sans fermeture supplémentaire : enfant possédé, état stdin inchangé même si déjà transféré, DEUX propriétaires de flux non joints, deux chemins d'évidence — plus le pidfd DÉJÀ DÉTENU, la cause non Clone d'origine et le payload de panique contrôleur ORIGINAL `Option<Box<dyn Any + Send>>` : `None` reste `None`, `Some` garde son type et son marqueur EXACTS). Le garde permanent proposé `paea_capture_parent_signal_refusal_keeps_owned_capture_and_controller_panic` — la proposition du lot garde 25 attendait alors 25 gardes nommées — exerce cette frontière AU NIVEAU DU HELPER PARENT (exercice synthétique : PAS la route HTTP réelle de bout en bout, PAS le wrapper `signal_stop` réel, PAS un refus `pidfd_send_signal` réel, PAS le nettoyage global, l'installation ni l'acceptation) : D'ABORD un contrôle réel sain — enfant coopératif du helper existant (mêmes tubes stdin/stdout/stderr, mêmes chemins de fixture privés), pidfd RÉEL ouvert depuis l'identifiant de CET enfant possédé via l'API producteur exacte fournie (conversion i32 vérifiée, `Pid::from_raw` non nul, `pidfd_open`) pendant que la capture est possédée, finish explicite vers l'exit réel 7 (jamais un succès), DEUX captures `Completed` aux compteurs exacts 57, octets bruts préfixe+final exacts, modes 0600 des évidences et 0700 du feuillet, et un reçu Finished VALIDE écrit puis relu (objet process EXACT, chemins relatifs, compteurs, SHA256, modes) AVANT toute injection — tout refus de setup RÉEL à cette ouverture (conversion, pid non nul, `pidfd_open`) étant conservé ENTIER par le helper typé C2 `fail_signal_stop_preparation_refused`, jamais abandonné par `.expect` (cette portée n'est PAS injectée, donc non prouvée) ; ENSUITE un stand-in de panique contrôleur RÉEL mais FIXTURE-ONLY — un vrai payload de panique capturé par un `catch_unwind` de test AVANT le démarrage de tout enfant synthétique, avec marqueur distinctif, jamais présenté comme l'exercice du wrapper `signal_stop` réel ou du contrôleur HTTP réel ; PUIS DEUX refus `SignalStopSignalRefusal` SYNTHÉTIQUES dans le MÊME garde (sous-cas A `controller_panic: None`, sous-cas B `Some(stand-in)`), chacun autour d'une capture RÉELLE intacte + d'un pidfd RÉEL d'enfant réel, avec une `io::Error` de couture clairement étiquetée — AUCUN refus `pidfd_send_signal` OS réel revendiqué ou exécuté, aucun signal envoyé — passés par le MÊME helper pur au sein d'un `catch_unwind` de test, payload boxed récupéré PAR VALEUR (downcast de l'ENTIÈRETÉ du refus typé) et déstructuré par move ; les faits infaillibles (pid, deux chemins, présence stdin, numéro brut du descripteur pidfd via `AsRawFd`, kind de la cause) sont SNAPSHOTNÉS en données AVANT et APRÈS le transfert, SANS aucun verdict tant que l'enfant est non résolu ; le récepteur termine ENSUITE explicitement la capture AVANT tout verdict, rendu du texte de cause, lecture d'évidence ou sonde de descripteur — le script enfant ne sort que sur EOF stdin, donc `finish` possède lui-même la fermeture du stdin et la collecte complète, sans `take_stdin` — et SEULEMENT ENSUITE le texte de la cause est rendu et le reçu FINISHED (`finished_process_outcome` sur les faits terminaux réels — jamais une enveloppe UNKNOWN après un finish connu) est écrit puis relu : objet process EXACT (`finished: true`, exit 7, signal null, `success: false`, la présence `controller_panic` enregistrée comme le champ de payload FIXTURE réel — `false` pour le sous-cas `None`, `true` pour le sous-cas `Some`, jamais une exécution ou panique de contrôleur inventée), deux états terminaux `Completed` aux compteurs exacts, chemins relatifs, compteurs, SHA256 des octets bruts déjà vérifiés, modes 0600/0700 relus, et NI le texte de la couture NI le marqueur du payload n'apparaissent JAMAIS dans le JSON du reçu. Le pidfd reste POSSÉDÉ à travers toute la résolution (sorti par move du refus récupéré, jamais fermé tôt, jamais signalé) : le MÊME descripteur est vérifié par égalité `AsRawFd` plus la sémantique possédée du transfert by-value — aucune sonde de validité plus profonde n'est revendiquée (aucun appel rustix spéculatif n'est inventé ; le descripteur possédé se ferme exactement une fois à la fin de chaque sous-cas). Un `WaitRefused` inattendu du finish est transmis sans IO par `ParentSignalReceiverWaitRefusal` : cause signal primaire, pidfd possédé, payload optionnel original et handback wait secondaire complet restent ensemble par valeur. Cette route exceptionnelle n'est pas injectée ici ; l'ancien helper WaitRefused et son IO pré-payload restent ouverts et inchangés. Un refus de reçu après finish conserve également la cause primaire, le pidfd, le payload original et les faits collectés avec la cause secondaire dans `ParentSignalReceiverReceiptRefusal` ; cette route reste non injectée. Limites : les refus injectés sont des coutures de TEST prouvant le transfert typé, PAS des refus OS réels ; le garde exerce le HELPER parent seulement — pas la route HTTP réelle, pas le wrapper `signal_stop` réel, pas le nettoyage global, l'installation ni l'acceptation ; aucun service ni identité live ; sans récepteur récupérateur, le drop libtest de premier niveau fermerait le stdin possédé par la capture et les descripteurs de LECTURE d'évidence en DÉTACHANT les workers (chaque `LiveRecordedStream` n'a PAS de `Drop` ; les workers détachés gardent les extrémités de lecture réelles des tubes et les fichiers de conservation) sans arrêter, récolter ni terminer la capture — aucun join ni complétion terminale établis — et aucun nettoyage global n'existe ; le hook de panique par défaut peut imprimer, sans mutation de hook global ; aucun sleep, timeout, retry ni kill ; pas de boucle de capture ni d'enveloppe de démarrage nouvelle ; les constantes du garde sont des données de fixture, pas une politique d'opérateur. Restent OUVERTS : le refus OS GÉNUINE de `pidfd_send_signal`, l'erreur positiveHTTP réelle et le nettoyage global — la note du garde 24 selon laquelle `SignalRefused` restait ouvert décrit le lot C2 À SON MOMENT : après l'implémentation du helper C3, le transfert À LA FRONTIÈRE est typé by-value, tandis que l'exercice d'un refus OS réel, l'erreur positiveHTTP réelle et le nettoyage global restent ouverts ; le narratif du garde 23 ci-dessus reste le récit historique de son lot ; ce lot ne prétend pas compléter le travail global.
+
+EN: C3 proposal — EXPECTED synthetic contract, NOT a PASS (C2's guard 24 is already received and integrated; the principal personally verifies the newly affected guard 25 first, after stability, that guard only first): the positive HTTP parent's `SignalRefused` arm no longer reads the still-growing stream files into a premature UNKNOWN receipt and no longer formats or drops the owned capture + held pidfd + OPTIONAL original controller panic: a PURE parent helper, `fail_signal_stop_signal_refused`, does ONLY `std::panic::panic_any(refusal)` — no formatting, no logging, no receipt I/O before the BY-VALUE transfer of the COMPLETE typed `SignalStopSignalRefusal` (returned capture: owned child, unchanged stdin state even if previously transferred, BOTH unjoined stream owners, both evidence paths — plus the ALREADY-HELD pidfd, the original non-Clone cause and the ORIGINAL optional controller-panic payload `Option<Box<dyn Any + Send>>`: `None` stays `None`, `Some` keeps its EXACT type + marker). The proposed permanent guard `paea_capture_parent_signal_refusal_keeps_owned_capture_and_controller_panic` — the guard-25 proposal then expected 25 named guards — exercises this boundary at the PARENT-HELPER level (a synthetic exercise: NOT the real HTTP parent route end-to-end, NOT the real `signal_stop` wrapper, NOT a real `pidfd_send_signal` refusal, NOT global cleanup, installation or acceptance): FIRST a healthy real control — cooperative child from the existing helper (same stdin/stdout/stderr pipes, same private fixture paths), a REAL pidfd opened from THIS owned child's id via the exact supplied producer API (checked i32 conversion, non-zero `Pid::from_raw`, `pidfd_open`) while the capture is owned, explicit finish to the real exit 7 (never a success), BOTH `Completed` 57-byte captures, exact prefix+final raw bytes, 0600 evidence modes and the 0700 leaf mode, and a VALID Finished receipt written and read back (EXACT process object, relative paths, counts, SHA256, modes) BEFORE any injection — where ANY real setup refusal at that opening (conversion, zero pid, `pidfd_open`) is conserved WHOLE by the C2 typed helper `fail_signal_stop_preparation_refused`, never silently dropped with `.expect` (that scope is NOT injected, hence unproven); THEN a REAL but FIXTURE-ONLY controller-panic stand-in — a real caught panic payload with a distinctive marker captured by a test `catch_unwind` BEFORE any synthetic child starts, never presented as an exercised real `signal_stop` wrapper or real HTTP controller; THEN TWO SYNTHETIC `SignalStopSignalRefusal` refusals within the ONE guard (sub-case A `controller_panic: None`, sub-case B `Some(stand-in)`), each around a REAL intact capture + a REAL owned child pidfd, with a clearly labeled SEAM `io::Error` — NO real `pidfd_send_signal` OS refusal claimed or performed, no signal sent — passed through the SAME pure helper inside a test `catch_unwind`, the boxed payload recovered BY VALUE (downcast of the ENTIRE typed refusal) and destructured by move; the infallible facts (pid, both paths, stdin presence, pidfd raw descriptor number via `AsRawFd`, cause KIND) are SNAPSHOTTED as data BEFORE and AFTER the transfer with NO verdict while the child is unresolved; the receiver then explicitly finishes the capture BEFORE any behavioral verdict, cause-text rendering, evidence read or fd-probe assertion — the child script exits only on stdin EOF, so `finish` itself owns the stdin closing and the whole collection, with NO `take_stdin` — and ONLY then is the cause text rendered and the FINISHED receipt (`finished_process_outcome` over the real terminal facts — never a manufactured UNKNOWN envelope after a known finish) written and read back: the EXACT process object (`finished: true`, exit 7, null signal, `success: false`, the `controller_panic` PRESENCE recorded as the ACTUAL FIXTURE PAYLOAD FIELD — `false` for sub-case A's `None`, `true` for sub-case B's `Some`, never invented controller execution or panic), both `Completed` terminal states with the exact 57-byte counts, relative artifact paths, counts, SHA256 of the already-asserted raw bytes, the 0600/0700 mode readback, and NEITHER the seam text NOR the fixture payload marker EVER in the receipt JSON. The pidfd stays OWNED through the whole resolution (moved out of the recovered refusal, never closed early, never signaled): the SAME descriptor is verified by `AsRawFd` equality plus the owned by-value semantics — no deeper validity probe is claimed (no speculative rustix call is invented; the owned descriptor closes exactly once at the end of each sub-case). An unexpected finish `WaitRefused` is transferred without IO through `ParentSignalReceiverWaitRefusal`: primary signal cause, owned pidfd, original optional panic and complete secondary wait handback travel together by value. This exceptional route is not injected here; the older WaitRefused helper and its pre-payload IO remain open and unchanged. A post-finish receipt refusal similarly preserves the primary cause, pidfd, original payload and collected facts with the secondary receipt cause inside `ParentSignalReceiverReceiptRefusal`; this path remains uninjected. Limits: the injected refusals are TEST SEAMS proving the typed transfer, NOT real OS refusals; the guard exercises the parent HELPER only — not the real HTTP parent route, not the real `signal_stop` wrapper, not global cleanup, installation or acceptance; no live service or identity; with no recovering consumer, the libtest top-level drop would close the capture's OWNED stdin and the evidence READER descriptors while DETACHING the workers (each `LiveRecordedStream` has NO `Drop`; the detached workers keep owning the child's actual stdout/stderr pipe read ends and the conservation files) without stopping, reaping or finishing the capture — no join and no terminal-completion establishment — and no global cleanup exists; the default panic hook may print, with no global hook mutation; no sleeps, timeouts, retries or kill; no new capture loop or start wrapper; the guard's constants are fixture data, not operator policy. Still OPEN: a GENUINE OS `pidfd_send_signal` refusal, the real positive-HTTP route error and global cleanup — guard 24's note that `SignalRefused` stayed open describes the C2 lot AT ITS TIME: after the C3 helper is implemented, the boundary transfer is typed by-value, while the genuine OS refusal exercise, the real positive-HTTP error and global cleanup remain open; the guard-23 narrative stays the historical record of its lot; this lot claims no global completion. These are the recipe's expected assertions, not a PASS claim.
+
+#### Garde 26 : les refus secondaires du récepteur `PreparationRefused` préservent la primaire et rétablissent le reçu / Guard 26: the `PreparationRefused` receiver's secondary refusals preserve the primary and recover the receipt
+
+FR : le garde permanent `paea_capture_parent_preparation_receiver_refusals_preserve_primary_and_recover` — pour l’incrément du 15 novembre 2026, la recette `paea-capture-reader` référencée ci-dessus attend 26 gardes nommées — corrige les DEUX refus secondaires du récepteur garde-24 à la même frontière parente : la cause de préparation originale qui était abandonnée quand le finish renvoyait `WaitRefused` (l’ancien carrier d’attente ne portait que l’erreur d’attente), et le `.expect` après finish qui échangeait la cause primaire et les faits terminaux typés contre une simple chaîne de stade. Contrats possédés partagés (la branche injectée du garde 24 les utilise DÉSORMAIS aussi) : le mapper PUR `map_preparation_receiver_outcome` associe la cause primaire originale au `ChildCaptureOutcome` RÉEL — le finish normal ET la couture déterministe `finish_with_wait` exercent le MÊME code récepteur ; `PreparationReceiverFinished` porte la cause `io::Error` originale ENTIÈRE, la cause d’attente synthétique antérieure OPTIONNELLE, l’`ExitStatus` réel et les DEUX états terminaux `LiveStreamState` avec leurs chemins ; `PreparationReceiverWaitRefusal` porte la cause primaire ET le `WaitRefusalHandback` COMPLET ; `write_preparation_receiver_finished_receipt` n’appelle le rédacteur EXISTANT qu’APRÈS un vrai `Finished` (enveloppe `finished_process_outcome(..., false)`), rend les faits possédés INCHANGÉS au succès, et au refus rend le carrier typé COMPLET (faits + texte de stade VERBATIM + cible et feuille ; incertitude préservée : un `Err` après rename ne prouve NI rollback NI non-publication) ; la porte PURE `fail_preparation_receiver_carrier` transfère chaque carrier ENTIER par valeur (`panic_any`) pour une récupération `catch_unwind` par downcast de l’ENTIÈRETÉ du type (jamais un downcast au travers d’une `Option`). Phases : D’ABORD un contrôle sain réel (enfant coopératif réel vraiment terminé — exit réel 7 jamais un succès, DEUX captures `Completed` aux compteurs exacts 57, octets bruts exacts, modes 0600 — et un reçu Finished VALIDE écrit puis relu : objet process exact, chemins d’artefacts relatifs, compteurs, SHA-256 — AVANT toute injection) ; ENSUITE la couture d’attente : un refus de préparation SYNTHÉTIQUE clairement étiqueté (jamais un échec pidfd réel) passe par le MÊME helper primaire pur dans un `catch_unwind` de test, l’ENTIÈRETÉ du refus typé est récupérée PAR VALEUR et déstructurée par move ; la couture `finish_with_wait` déterministe refuse AVANT tout wait réel (invocation et id enfant suivis comme DONNÉES) ; le MÊME mapper et la MÊME porte transportent la cause primaire ET le handback complet comme payload typé récupéré PAR VALEUR ; le récepteur exécute alors le PREMIER vrai wait/récolte — pour ce cas de couture connu SEULEMENT, jamais un retry aveugle d’un refus d’attente réel — et joint les DEUX propriétaires de flux AVANT tout verdict/relecture/rendu de cause, les deux objets d’erreur restant préservés au travers de la collecte et du reçu (un refus inattendu de ce premier vrai wait transporterait le carrier typé `PreparationReceiverRealWaitAlsoRefused` ENTIER — les deux causes antérieures, la nouvelle cause, l’enfant, les DEUX captures encore en cours, les deux chemins — PAR VALEUR, jamais un `.expect` qui les abandonnerait) ; verdicts : kind/texte de la primaire ET de l’attente récupérée verbatim, couture invoquée avec le MÊME id enfant, même pid et chemins inchangés au travers de chaque transfert, présence stdin au travers du transfert de préparation typé, exit réel 7, DEUX `Completed` 57, octets bruts exacts, reçu Finished réel stable (objet process exact, chemins/compteurs/SHA-256 d’artefacts) qui ne sérialise AUCUN marqueur de couture ; ENFIN le refus de reçu RÉEL : sur une feuille privée fraîche avec des préconditions brutes/finished valides correspondant au témoin sain (enfant réel vraiment terminé, compteurs/octets/modes vérifiés), un RÉEL répertoire VIDE est créé à `process-receipt.json` pour que le rename atomique de l’écrivain EXISTANT refuse RÉELLEMENT (jamais un temp deviné, jamais une erreur OS synthétique) ; le MÊME helper de reçu et la MÊME porte rendent le carrier ENTIER PAR VALEUR — cause de préparation originale ET stade/cause secondaire RÉEL ET faits Finished réels ; assertions : aucune perte ni succès vide (kind/texte primaire, texte de stade rename réel — jamais deviné —, exit 7, deux compteurs `Completed`), fichiers bruts inchangés à l’octet avec modes 0600, temporaire d’échec préservé (INVENTORIÉ par listage, nom jamais deviné ; 0600 ; corps de reçu complet dedans), identité du répertoire injecté conservée (device/inode) — le refus ne prétend ni rollback ni non-publication ; RÉTABLISSEMENT : SEUL ce répertoire de fixture fraîchement créé, observé vide et validé par identité est explicitement supprimé pour corriger la précondition injectée (aucune autre suppression ; un échec de suppression porterait le refus typé ENTIER plus la cause de nettoyage comme UN tuple PAR VALEUR ; un second refus d’écriture inattendu porterait le texte de stade du PREMIER refus PLUS le carrier typé complet nouveau) ; puis UN reçu de rétablissement FRAIS est écrit sur les MÊMES faits réels récupérés par le MÊME helper et relu (schéma complet, objet process exact, chemins/compteurs/SHA-256, modes 0600) — un rétablissement de fixture à précondition CHANGÉE, jamais un retry arbitraire inchangé. Erreurs : chaque précondition, transfert, reçu ou rétablissement raté panique avec son carrier typé réel — rien n’est retry, masqué, stringifié ou avalé ; le hook de panique par défaut peut imprimer pendant les `catch_unwind` (aucune mutation de hook global) et le texte de refus original n’entre JAMAIS dans un JSON de reçu. Effets : trois enfants réels vont à leurs exits réels ; les trois feuilles privées, les six fichiers d’évidence 0600, les reçus Finished sain et couture, le temporaire d’échec préservé et le reçu de rétablissement frais restent sur disque même en PASS pour Codex ; la SEULE suppression du garde est le répertoire de fixture vide injecté. Limites : les refus injectés sont des COUTURES DE TEST (transfert typé et refus rename réel — PAS des échecs pidfd ou d’attente OS réels) ; le garde exerce le niveau HELPER parent seulement — pas la route HTTP réelle, pas le nettoyage global, l’installation ni l’acceptation ; le drop d’un `LiveRecordedStream` détache ses workers (jamais stop/récolte/join) ; aucun sleep, timeout, retry, kill, mutation de hook ni politique d’opérateur — chaque constante est une DONNÉE DE FIXTURE ; restent OUVERTS : `SignalRefused`, un échec pidfd réel, l’écriture de reçu pré-payload du helper WaitRefused et l’acceptation Authority live. Proposition implémentée, en attente de la vérification ciblée du principal sur le garde 24 modifié et ce nouveau garde — ce sont les assertions attendues de la recette, jamais un PASS.
+
+EN: the permanent guard `paea_capture_parent_preparation_receiver_refusals_preserve_primary_and_recover` — for the 15 November 2026 increment, the `paea-capture-reader` recipe identified above expects 26 named guards — fixes the TWO secondary refusals of the guard-24 receiver at the same parent boundary: the original preparation cause that was dropped when the finish returned `WaitRefused` (the old wait carrier carried only the wait error), and the post-finish `.expect` that traded the primary cause and the typed terminal facts for a bare stage string. Shared owned contracts (the modified guard-24 injected branch now uses them too): the PURE mapper `map_preparation_receiver_outcome` pairs the original primary cause with the ACTUAL `ChildCaptureOutcome` — the normal `finish` AND the deterministic `finish_with_wait` seam exercise the SAME receiver code; `PreparationReceiverFinished` carries the WHOLE original `io::Error`, the OPTIONAL prior synthetic wait cause, the real `ExitStatus` and BOTH `LiveStreamState` terminals with their paths; `PreparationReceiverWaitRefusal` carries the primary cause AND the COMPLETE `WaitRefusalHandback`; `write_preparation_receiver_finished_receipt` calls the EXISTING writer ONLY AFTER a real `Finished` (the `finished_process_outcome(..., false)` envelope), returns the owned facts UNCHANGED on success, and on refusal returns the COMPLETE typed carrier (facts + VERBATIM stage text + target and leaf; uncertainty preserved: an `Err` after rename proves NEITHER rollback NOR non-publication); the PURE door `fail_preparation_receiver_carrier` transfers EVERY whole carrier BY VALUE (`panic_any`) for `catch_unwind` recovery by downcasting the ENTIRE type (never a downcast through an `Option`). Phases: FIRST a healthy real control (a real cooperative child really finished — real exit 7 never a success, BOTH `Completed` captures with the exact 57-byte counts, exact raw bytes, 0600 modes — plus a VALID Finished receipt written and read back: exact process object, relative artifact paths, counts, SHA-256 — BEFORE any injection); THEN the wait seam: a clearly labeled SYNTHETIC preparation refusal (never a real pidfd failure) passes through the SAME pure primary helper inside a test `catch_unwind`, the ENTIRE typed refusal is recovered BY VALUE and destructured by move; the deterministic `finish_with_wait` seam refuses BEFORE any real wait (invocation and child id tracked as DATA); the SAME mapper and door carry the primary cause AND the full handback as a typed payload recovered BY VALUE; the receiver then performs the FIRST REAL wait/reap — for this known seam case ONLY, never a blind retry of an actual wait refusal — and joins BOTH stream owners BEFORE any verdict/readback/cause rendering, both error objects staying preserved through collection and receipt (an unexpected refusal of that first real wait would carry the WHOLE `PreparationReceiverRealWaitAlsoRefused` typed carrier — both earlier causes, the new cause, the child, BOTH still-running captures, both paths — BY VALUE, never `.expect`-dropped); verdicts: original primary AND recovered wait kind/text verbatim, the seam invoked with the SAME child id, same pid and unchanged paths through every transfer, stdin presence through the typed preparation transfer, real exit 7, BOTH `Completed` 57, exact raw bytes, a stable REAL Finished receipt (exact process object, artifact paths/counts/SHA-256) that serializes NEITHER seam marker; FINALLY the REAL receipt refusal: on a fresh private leaf with valid raw/finished preconditions matching the healthy control (a real child really finished, counts/bytes/modes asserted), a REAL EMPTY directory is created at `process-receipt.json` so the EXISTING writer's atomic rename REALLY refuses (never a guessed temp, never a synthetic OS error); the SAME receipt helper and door hand back the ENTIRE carrier BY VALUE — original preparation cause AND real secondary stage/cause AND actual Finished facts; assertions: no loss and no empty success (primary kind/text, the real rename stage text — never guessed —, exit 7, both `Completed` counts), byte-unchanged raw files with 0600 modes, the failed writer temporary preserved (INVENTORIED by listing, its name never guessed; 0600; the complete receipt body inside), the injected directory's identity retained (device/inode) — the refusal claims neither rollback nor non-publication; RECOVERY: ONLY this freshly created, observed-empty, identity-validated fixture directory is explicitly removed to correct the injected precondition (no other deletion; a removal failure would carry the WHOLE typed refusal plus the cleanup cause as ONE BY-VALUE tuple; an unexpected second writer refusal would carry the FIRST refusal's real stage text PLUS the complete new typed carrier); then ONE FRESH recovery receipt is written over the SAME recovered real facts through the SAME helper and read back (full schema, exact process object, artifact paths/counts/SHA-256, 0600 modes) — a CHANGED-precondition fixture recovery, never an unchanged arbitrary retry. Errors: every failed precondition, transfer, receipt or recovery step panics with its real typed carrier — nothing is retried, masked, stringified or swallowed; the default panic hook may print during the `catch_unwind` blocks (no global hook mutation) and the original refusal text NEVER enters any receipt JSON. Effects: three real children run to their real exits; all three private leaves, all six 0600 evidence files, the healthy and seam Finished receipts, the preserved failed temporary and the fresh recovery receipt stay on disk even on PASS for Codex; the guard's ONLY deletion is the injected empty fixture directory. Limits: the injected refusals are TEST SEAMS (typed transfer and a real rename refusal — NOT real pidfd or OS wait failures); the guard exercises the parent HELPER level only — not the real HTTP route, not global cleanup, installation or acceptance; a dropped `LiveRecordedStream` detaches its workers (never stop/reap/join); no sleeps, timeouts, retries, kills, hook mutation or operator policy — every constant is FIXTURE DATA; still OPEN: `SignalRefused`, a genuine pidfd failure, the WaitRefused helper's pre-payload receipt write and live Authority acceptance. Implemented proposal pending the principal's targeted verification of the modified guard 24 and this new guard — these are the recipe's expected assertions, never a PASS claim.
 
 `recipes/paea-capture-stream.json` vérifie trois gardes nommées de copie brute,
 refus d'écrasement et préfixe/erreur/reprise fraîche, avec témoin valide avant
@@ -4636,7 +4853,7 @@ Permanent recipe `tools/verification/recipes/paea-approval-state-fail-closed.jso
 
 `recipes/paea-capture-reader.json` exige vingt et une gardes nommées : trois pour la
 primitive, dix pour le lecteur live et sept gardes du propriétaire
-Child. La vingt-et-unième garde parente `paea_capture_startup_eof_retains_actual_exit_and_raw` (collectée par le filtre `paea_capture_` existant) partage le lecteur de ligne complète de démarrage extrait des deux boucles live du témoin positif — décodage UTF-8 exact, et non plus octet-par-caractère. L’enfant réel sain émet une ligne préparée complète puis attend l’EOF stdin : lecture causale, libération, collecte réelle. L’enfant fautif réel ignore SIGINT, écrit un fragment stdout sans newline et un diagnostic stderr connu, puis sort naturellement 7 sans ligne préparée : sous le vrai wrapper `signal_stop`, l’EOF avant newline est un échec du lecteur partagé (diagnostic sûr — phase et chemin brut, jamais les octets capturés), la propriété brute est capturée avant tout verdict, le payload de panic d’origine n’est observé qu’après la collecte, l’exit réel 7 est récolté par l’unique vrai wait (enfant réellement reapé, jamais un faux exit de nettoyage) et les deux terminaux `Completed` conservent les octets bruts exacts. Le même constructeur local de reçu du témoin écrit ensuite, AVANT tout verdict, un reçu de chemin terminé pour l’enfant sain réel d’abord (exit réel 0, aucun signal, succès réel, deux `Completed` aux compteurs exacts, absence réelle de panic contrôleur) puis pour l’enfant fautif réel : code de sortie réel 7, aucun signal Unix, pas de succès, présence du panic contrôleur vraie (jamais le payload privé ni les octets bruts dans le JSON), les deux variantes terminales réelles avec leurs compteurs `Completed` exacts, chemin relatif et hachage SHA-256 réels des deux fichiers bruts conservés, et mode 0600 appliqué À LA CRÉATION du fichier temporaire via `OpenOptionsExt::mode` (aucune fenêtre de protection post-création ; mêmes fsync fichier, rename, fsync répertoire ; un refus d’écriture du reçu reste un échec, jamais un faux PASS). L’erreur retournée par le constructeur est un texte étiqueté par étape (`Err(String)`, p. ex. `receipt atomic rename refused: <affichage de l’erreur io>`), pas une cause OS typée ni une chaîne d’erreurs traversable ; une régression déterministe, sur une feuille privée avec des octets bruts contrôlés puis un vrai répertoire vide nommé `process-receipt.json`, force le refus RÉEL du rename (aucun horodatage deviné, aucune erreur OS simulée) et vérifie, après capture du unwind et downcast, que le transporteur typé `CompoundPanic` conserve à la fois l’étape/cause secondaire du reçu et le payload d’origine resté downcastable — le type de premier niveau est honnêtement le transporteur, jamais déguisé ; la voie normale à payload seul garde le type de panic d’origine. Portée et limites : ce lecteur de démarrage, ses fautes et ce reçu de chemin terminé seulement — ni confinement OS, ni approbation humaine, ni acceptation globale ; aucune limite, minuteur, retry, chemin ou dépendance inventé ; la propriété typée des routes de refus (enveloppe UNKNOWN / non terminé, conservation du panic d’origine) reste une tâche ultérieure ouverte. Le lecteur doit rendre le premier fragment avant EOF, rester lié au
+Child. La vingt-et-unième garde parente `paea_capture_startup_eof_retains_actual_exit_and_raw` (collectée par le filtre `paea_capture_` existant) partage le lecteur de ligne complète de démarrage extrait des deux boucles live du témoin positif — décodage UTF-8 exact, et non plus octet-par-caractère. L’enfant réel sain émet une ligne préparée complète puis attend l’EOF stdin : lecture causale, libération, collecte réelle. L’enfant fautif réel ignore SIGINT, écrit un fragment stdout sans newline et un diagnostic stderr connu, puis sort naturellement 7 sans ligne préparée : sous le vrai wrapper `signal_stop`, l’EOF avant newline est un échec du lecteur partagé (diagnostic sûr — phase et chemin brut, jamais les octets capturés), la propriété brute est capturée avant tout verdict, le payload de panic d’origine n’est observé qu’après la collecte, l’exit réel 7 est récolté par l’unique vrai wait (enfant réellement reapé, jamais un faux exit de nettoyage) et les deux terminaux `Completed` conservent les octets bruts exacts. Le même constructeur local de reçu du témoin écrit ensuite, AVANT tout verdict, un reçu de chemin terminé pour l’enfant sain réel d’abord (exit réel 0, aucun signal, succès réel, deux `Completed` aux compteurs exacts, absence réelle de panic contrôleur) puis pour l’enfant fautif réel : code de sortie réel 7, aucun signal Unix, pas de succès, présence du panic contrôleur vraie (jamais le payload privé ni les octets bruts dans le JSON), les deux variantes terminales réelles avec leurs compteurs `Completed` exacts, chemin relatif et hachage SHA-256 réels des deux fichiers bruts conservés, et mode 0600 appliqué À LA CRÉATION du fichier temporaire via `OpenOptionsExt::mode` (aucune fenêtre de protection post-création ; mêmes fsync fichier, rename, fsync répertoire ; un refus d’écriture du reçu reste un échec, jamais un faux PASS). L’erreur retournée par le constructeur est un texte étiqueté par étape (`Err(String)`, p. ex. `receipt atomic rename refused: <affichage de l’erreur io>`), pas une cause OS typée ni une chaîne d’erreurs traversable ; une régression déterministe, sur une feuille privée avec des octets bruts contrôlés puis un vrai répertoire vide nommé `process-receipt.json`, force le refus RÉEL du rename (aucun horodatage deviné, aucune erreur OS simulée) et vérifie, après capture du unwind et downcast, que le transporteur typé `CompoundPanic` conserve à la fois l’étape/cause secondaire du reçu et le payload d’origine resté downcastable — le type de premier niveau est honnêtement le transporteur, jamais déguisé ; la voie normale à payload seul garde le type de panic d’origine. Portée et limites : ce lecteur de démarrage, ses fautes et ce reçu de chemin terminé seulement — ni confinement OS, ni approbation humaine, ni acceptation globale ; aucune limite, minuteur, retry, chemin ou dépendance inventé ; la propriété typée du consommateur `PreparationRefused` du parent HTTP positif conserve désormais la capture entière par valeur, le reçu FINISHED n’étant écrit qu’au récepteur explicite après son finish réel (garde 24 ci-dessous) ; la conservation typée de `SignalRefused`, d’un refus pidfd réel et du nettoyage global reste une tâche ultérieure ouverte, tout comme l’écriture de reçu pré-payload du helper WaitRefused existant. Le lecteur doit rendre le premier fragment avant EOF, rester lié au
 fichier réservé après substitution du chemin, refuser un EOF physique prématuré,
 conserver le fichier vide et la cause d’un refus de préparation du descripteur
 (injection déterministe locale), conserver préfixes et causes en erreur/panic,
@@ -4868,17 +5085,21 @@ unique) et les assertions métier (ack `approved`/`trust-status-ack-v1`/
 principal `operator` dans le root PROJET, SERVICE et refs Git inchangés)
 s'exécutent DANS le wrapper `signal_stop` : le pidfd est ouvert AVANT le
 contrôleur depuis le Child possédé, le signal est demandé exactement une fois
-sur les chemins normal ET panic. Les routes typées `PreparationRefused`,
-`SignalRefused` et `WaitRefused` sont gérées explicitement (reçu écrit, cause
-et propriété conservées, réémission) mais ne sont PAS exercées par ce témoin
-positif — elles restent des limites déclarées. Après l'arrêt, les événements
+sur les chemins normal ET panic. `PreparationRefused` transfère désormais le refus entier par `panic_any`, sans
+lire les flux ni écrire de reçu avant le transfert ; le garde 24 synthétique
+exerce ce helper, pas un refus pidfd réel ni le parcours HTTP de refus. Les
+chemins `SignalRefused` et `WaitRefused` conservent leurs traitements distincts ;
+leurs limites de propriété et d’IO pré-payload restent ouvertes. Ces refus ne
+sont PAS exercés par ce témoin positif. Après l'arrêt, les événements
 `prepared`/`bound` (re-prouvés identiques aux lectures live) et les
 `NativeOutcomeRecord` v1 sont parsés depuis `stdout.raw` conservé — aucune
 nouvelle boucle de conservation, aucun thread de drain. Preuves persistantes :
 le reçu processus (chemins relatifs + SHA-256 des octets bruts + argv exact,
 mode de sélection, PID, boot id/start ticks, hash `/proc/<pid>/exe` réel lu
 pendant la vie du Child) est écrit 0600 de façon atomique (temp exclusif,
-fsync, rename, fsync répertoire) AVANT tout verdict — refus, panic ou PASS —
+fsync, rename, fsync répertoire) sur le chemin terminé AVANT son verdict
+normal ou sa réémission de panic — aucun reçu final n’est promis au point
+de transfert non résolu `PreparationRefused` —
 et la feuille (stdout.raw, stderr.raw, reçu) n'est JAMAIS supprimée par le
 témoin : elle reste dans la zone privée TMPDIR jusqu'à réception par Codex.
 Une seule ligne manifeste JSON est imprimée sur STDERR (jamais stdout : sous
@@ -4924,18 +5145,21 @@ consumption POST) and the business assertions (ack
 `approved` action attributed to principal `operator` in the PROJECT root,
 SERVICE and Git refs unchanged) run INSIDE the `signal_stop` wrapper: the
 pidfd is opened BEFORE the controller from the owned Child, the signal is
-requested exactly once on both the normal and the panic path. The typed
-routes `PreparationRefused`, `SignalRefused` and `WaitRefused` are handled
-explicitly (receipt written, cause and ownership conserved, re-raise) but are
-NOT exercised by this positive witness — they remain declared limits. After
+requested exactly once on both the normal and the panic path. `PreparationRefused` now transfers the whole refusal through `panic_any`,
+without reading streams or writing a receipt before transfer; synthetic guard24
+exercises that helper, not a real pidfd refusal or the HTTP refusal flow.
+`SignalRefused` and `WaitRefused` retain their distinct handling and open
+ownership/pre-payload-IO limits. These refusals are NOT exercised by this
+positive witness. After
 the stop, the `prepared`/`bound` events (re-proven identical to the live
 reads) and the `NativeOutcomeRecord` v1 records are parsed from the conserved
 `stdout.raw` — no second conservation loop, no drain thread. Persistent
 evidence: the process receipt (relative paths + SHA-256 of the raw bytes +
 exact argv, selection mode, PID, boot id/start ticks, real `/proc/<pid>/exe`
 hash read while the Child was alive) is written 0600 atomically (exclusive
-temp, fsync, rename, directory fsync) BEFORE any verdict — refusal, panic or
-PASS — and the leaf (stdout.raw, stderr.raw, receipt) is NEVER deleted by the
+temp, fsync, rename, directory fsync) on the finished path BEFORE its verdict
+or original-panic rethrow — no final receipt is promised at the unresolved
+`PreparationRefused` transfer boundary — and the leaf (stdout.raw, stderr.raw, receipt) is NEVER deleted by the
 witness: it stays in the private TMPDIR area until Codex receives it. A
 single manifest JSON line is printed on STDERR (never stdout: under
 `--nocapture`, a witness `println!` would interleave with the harness's own
@@ -4996,3 +5220,313 @@ arbitraire. Cette fixture unitaire ne prouve ni fournisseur natif, ni approbatio
 E2E, ni acceptation indépendante. Garder le rouge original et un vert frais ;
 `recipe.py verify` contrôle l’intégrité, pas la livraison. Publication source
 complète et approbation protégée restent des vérifications distinctes.
+
+## Recette locale P02
+
+Linux, Python 3.11 ou ultérieur et Cargo hors ligne verrouillé. Exécuter depuis
+la racine du dépôt avec une cible Cargo admise et un répertoire de preuves neuf
+dont le parent existe. La recette compile un exemple réservé au banc, observe
+son empreinte, puis rejoue la qualification et le pilote sur des factures
+fictives dans deux racines isolées. Le résultat contient les décisions
+simulées et le contrôle de clôture. Les empreintes et le reçu sont des preuves
+locales de recette. Aucune mission ni aucun fournisseur n’est lu ou appelé.
+
+Linux, Python 3.11 or later and locked, offline Cargo are required. Run from
+the repository root with an admitted Cargo target and a fresh evidence
+directory whose parent exists. The recipe builds and hashes a fixture-only
+example, then runs qualification and the pilot with fictional invoices in two
+isolated Roots. Its output includes simulated decisions and closure checks.
+The receipt and hashes are local fixture evidence. The recipe reads no mission
+and calls no provider.
+
+```sh
+python3 tools/verification/recipe.py run --recipe tools/verification/recipes/p02-pilot-simulated.json --output /CHEMIN/NEUF
+python3 tools/verification/recipe.py verify --evidence /CHEMIN/NEUF
+python3 -B tests/p02_pilot/run.py --verify-output /CHEMIN/NEUF/step-0001.stdout
+```
+
+Le contrôle automatique P02 appelle `make check-p02-pilot`. Cette cible
+exécute la recette, contrôle les empreintes et recalcule la décision de clôture
+depuis le dossier conservé. La CI conserve ce dossier comme artefact. Pour
+refaire le même contrôle en local, indiquer un chemin neuf. Pour relire
+seulement un dossier existant, utiliser `make verify-p02-pilot`.
+
+The automatic P02 check calls `make check-p02-pilot`. It executes the recipe,
+verifies evidence hashes and recomputes closure from the retained output. CI
+retains the evidence directory as an artifact. Use a fresh path to run the same
+check locally, or `make verify-p02-pilot` to check existing evidence only.
+
+```sh
+make check-p02-pilot P02_PILOT_EVIDENCE=/CHEMIN/NEUF
+make verify-p02-pilot P02_PILOT_EVIDENCE=/CHEMIN/NEUF
+```
+
+### Validation humaine depuis le détail / Human approval from task details
+
+La recette `task-detail-human-review` utilise le binaire natif de production
+fourni par `SWARM_STATUS_CONTRACT_BINARY` et un nouveau répertoire de fixture
+sur le volume admis, fourni par `SWARM_TASK_REVIEW_FIXTURE`. Elle crée une
+tâche isolée via la CLI. Le navigateur vérifie le motif visible lorsque la preuve
+de livraison manque, pendant le blocage artificiel de la lecture annexe.
+Il vérifie aussi l’aide du cockpit en FR/EN, le retour du focus par Échap,
+le raccourci Conduite et l’absence d’écriture à l’ouverture de l’aide.
+Le contrôle GitHub `checks` utilise la même recette sur le cockpit embarqué.
+La recette historique du cockpit inclut le lecteur dans son inventaire strict de scripts.
+Les réponses d’inventaire et du rapport sont des doubles explicites dans le
+navigateur pour vérifier le rapport ouvert en premier dans Monaco, la recherche,
+le lecteur mobile et la reprise d’une lecture indisponible. Les sondes HTTP
+de refus et les écritures de validation restent natives.
+Le premier affichage doit réutiliser le rapport fourni par l’inventaire.
+Une réouverture explicite relit le fichier. Un rapport en erreur laisse les
+autres pièces accessibles.
+Le contrôle unitaire `recorded_work::tests::observed_work_rejects_revision_and_body_drift`
+vérifie séparément la comparaison de la révision et des octets de la mission.
+Il vérifie aussi que deux lectures identiques réutilisent le même décodage et
+qu’une divergence à révision égale impose un nouveau décodage. Les lectures de
+fichiers et leurs contrôles ne sont pas mis en cache.
+Sur le parcours français, la sélection d’une autre pièce déclenche uniquement
+sa lecture et conserve l’inventaire. Le navigateur utilise une réponse contrôlée.
+Le scénario retient la liste des missions et vérifie le lien direct avant de la
+libérer. Une réponse textuelle de saturation affiche son motif, conserve
+l’arborescence et permet une reprise explicite de la pièce choisie.
+Le test Rust `recheck_preserves_mismatch_and_decode_failure` vérifie la
+comparaison de l’empreinte et la conservation d’une erreur de décodage.
+Avec la preuve rattachée, il valide la tâche et relit le
+nouvel état après un seul enregistrement. La recette vérifie aussi le refus
+d’une révision périmée et d’une écriture sans CSRF. Node utilise le Puppeteer du
+projet, ou son chemin via `NODE_PATH` dans un worktree sans dépendances locales.
+
+The `task-detail-human-review` recipe uses the production native binary supplied
+via `SWARM_STATUS_CONTRACT_BINARY` and a new fixture directory on the admitted
+volume supplied via `SWARM_TASK_REVIEW_FIXTURE`. It creates an isolated task via
+the CLI. The browser checks the reason shown when delivery evidence is missing while an auxiliary read is
+held. Explicit browser doubles for the file list and report exercise the default
+Monaco report, search, the mobile reader and recovery from a failed read.
+It checks that the inventory response supplies the initial report without a
+second request, that explicit reopening revalidates it, and that a report
+error leaves the rest of the inventory available.
+The unit test `recorded_work::tests::observed_work_rejects_revision_and_body_drift`
+separately checks the mission revision and body comparison.
+It also checks reuse of an identical decoded record and a fresh decode when bytes
+change at the same revision. File data and evidence checks remain uncached.
+The French browser path selects a different item and checks that only its
+original is requested, using a controlled response.
+The fixture holds the mission list while checking that a direct link is usable.
+A plain-text saturation response keeps the tree available, shows the reason and
+allows explicit retry of the selected item.
+The Rust test `recheck_preserves_mismatch_and_decode_failure` checks digest
+comparison and retention of a decode error.
+The browser also checks cockpit help in FR/EN, Escape and focus return,
+the Dispatch shortcut and opening help without a write.
+The GitHub `checks` job runs this recipe against the embedded cockpit.
+If Node exits unsuccessfully, the recipe log includes the browser assertion and
+the completed checks for that language. The isolated fixture keeps both original
+streams, and the recipe reports the original failure.
+
+En cas d’échec de Node, le journal de la recette contient l’assertion du
+navigateur et les contrôles terminés pour la langue concernée. La fixture isolée
+conserve les deux flux originaux et la recette transmet l’échec initial.
+The existing cockpit recipe includes the reader in its strict script inventory.
+HTTP refusal probes and approval writes use the native service.
+With evidence attached, it approves the task and reads back the resulting state
+after one recorded operation. The recipe checks stale revision and missing CSRF
+refusals. Node uses the project's Puppeteer installation, or its path through
+`NODE_PATH` in a worktree without local dependencies.
+
+
+### C3-P — observation Python du résolveur et du placement / Python resolution and placement observation
+
+Le premier lot C3-P observait les décisions historiques sans les corriger.
+Le correctif C-D01 Python distingue maintenant l'absence observée d'une entrée
+sauvegardée des erreurs et d'un champ absent/null : seul le premier cas peut
+sélectionner le défaut livré. Un document présent incomplet refuse sans adoption
+ou écriture automatique. La grammaire suit le validateur Rust de référence,
+sans normalisation ; cela ne corrige pas le résolveur Rust lui-même.
+
+`fixture_area.configured_area(repo, observer=...)` conserve sa signature et le
+retour Path. Base et parent détenus par descripteurs, ouverture NONBLOCK et fstat
+précèdent la lecture du fichier régulier ; une substitution du nom du parent ne
+redirige pas cette lecture. Les octets peuvent encore changer pendant la lecture :
+aucun snapshot atomique, confinement ou authenticité n'est promis. `_AREA` reste
+un cache d'import ; un appel explicite résout à nouveau. Le buffer consommé alimente
+la décision et l'observation. Les causes secondaires de fermeture sont attachées
+à l'erreur primaire dans `fixture_close_errors`, celles d'observer dans
+`fixture_observation_errors`. Sans primaire, la panne de fermeture/observer refuse.
+Le passage des causes close vers result.json du runner est couvert par la garde
+ciblée décrite plus bas ; revue indépendante et autres consommateurs restent
+distincts.
+
+Le runner conserve `fixture-area-proof.json` et
+`fixture-area-proof.receipt.json` dans sa sortie neuve. Le premier distingue
+l'import (provenance interne non observée), l'appel explicite et le placement ;
+le second lie relecture interne, taille/empreinte et invocation. Les données
+comprennent seulement types/métadonnées pertinentes, chemin validé, modes examinés
+et événements mkdir/repli. Le TMPDIR préparé n'est pas un reçu d'enfant ; un
+contrôle avec enfant inerte vérifie séparément sa réception. Aucun historique de
+réglages ou environnement hérité complet n'est ajouté. Ce reçu n'est ni
+indépendant, ni une authentification, ni une preuve de Rust/R04/acceptation.
+
+Un échec de publication de cette preuve arrête les étapes et reste distinct de
+la cause primaire, dans `evidence_failures`. Les effets mkdir précédents ne sont
+pas annulés. Une panne des écritures finales peut encore laisser un dossier
+incomplet, jamais qualifié par l'absence d'erreur. Corriger la précondition puis
+prendre une sortie neuve ; ne pas réessayer automatiquement ni écraser l'ancien
+lot. `verify` exige les preuves/liens pour les nouveaux PASS et accepte le format
+historique sans attribuer rétroactivement une projection aux anciens dossiers.
+La recette `recipes/runner.json` déclare 14 tests runner, 13 helper et 4 snapshot.
+Seules les 13 méthodes helper de ce correctif ont été exécutées sur copies privées
+figées (13 PASS, aucun ignoré), après un D3 rouge sur préimage. Cela ne constitue
+ni un rejeu de la recette entière ni 31 contrôles qualifiés sur ce nouveau candidat.
+
+The first C3-P lot observed historical choices without correcting them. The
+Python C-D01 fix distinguishes observed missing saved entries from IO/shape/type
+errors and missing/null saved fields. Only observed absence can select the shipped
+default; a present incomplete document refuses without automatic adoption/write.
+The path grammar follows the supplied Rust validator, not a shared implementation
+or a correction of the Rust fixture resolver.
+
+`fixture_area.configured_area(repo, observer=...)` keeps its signature and Path
+return. Held base/parent descriptors, NONBLOCK open and fstat precede a regular-file
+read; replacing the parent pathname does not redirect that held read. Content can
+still change during reading: no atomic snapshot, confinement or authenticity is
+promised. `_AREA` remains import-cached; explicit calls resolve afresh. The consumed
+buffer drives choice and observation. Secondary close failures attach to the
+primary as `fixture_close_errors`, observer failures as `fixture_observation_errors`.
+Without a primary, a close/observer failure refuses return. Targeted retention of close details in runner result.json is covered by the
+guard below; independent review and other consumers remain distinct.
+
+Runner retains `fixture-area-proof.json` and `fixture-area-proof.receipt.json`.
+The first separates import (internal provenance unobserved), explicit resolution
+and placement; the second binds internal readback, size/hash and invocation.
+Only relevant types/metadata, validated path, examined modes and mkdir/fallback
+events are added, not full settings history or inherited environment. Prepared
+TMPDIR is not child reception; an inert-child check proves that separately.
+Receipt is neither independent/authenticated nor Rust/R04/engine acceptance.
+Proof-publication failure stops steps, separately retaining the primary cause
+and `evidence_failures`; previous mkdir effects remain. Final writes can still
+leave incomplete evidence. Recover the prerequisite and use new output; never
+automatically retry/overwrite a failed lot. `verify` requires coherent proof for
+new PASS while preserving historical evidence compatibility without inventing
+old projections. `recipes/runner.json` declares 14 runner, 13 helper and 4 snapshot
+tests. Only the 13 affected helper methods were run on frozen private copies
+(13 PASS, none skipped), after a D3 failure on the preimage. This is neither a
+complete recipe replay nor 31 qualified checks on this new candidate.
+
+
+C-D01 / CD01-R09-01 — correction privée après revue09 (15 novembre 2026).
+Le remplacement du lecteur texte avait ignoré le mode UTF-8 de Python : sous
+LC_ALL=C et -X utf8, le JSON UTF-8 brut « évidence » refusait, contrairement à
+Path.read_text et au JSON échappé équivalent. Contre-exemple désormais exécuté,
+témoins ASCII/ancien lecteur, faute brute, équivalent échappé et reprise conservés.
+Le codec est choisi via io.text_encoding(None), puis locale.getencoding seulement
+si Python renvoie locale : compatibilité texte par défaut, aucune politique
+UTF-8 imposée. Les chemins et la détention/fermeture des FD ne changent pas.
+
+Nouvelle garde pérenne séparée tests/test_fixture_area_encoding.py : une méthode,
+modes UTF-8 1 et 0 sous C, comparaison au vrai Path.read_text. La même garde est
+rouge sur le helper revu précédent, verte sur le correctif ; sorties/hashes stables
+retenus en fixture privée. Les 13 méthodes précédentes restent inchangées et non
+rejouées : leur PASS reste lié à l'ancien hash, aucune annonce de 14 tests relancés.
+La recette déclare cette garde séparément et conserve 13 pour le helper historique.
+Revue delta09 requise avant checkpoint/application ; sources partagées et main
+non modifiés. Diagnostic close vers runner, Rust/R04 et acceptation globale ouverts.
+
+
+C-D01 / CD01-R09-01 — private correction after review09 (15 November 2026).
+The replacement decoder ignored Python UTF-8 mode: under LC_ALL=C and -X utf8,
+raw UTF-8 JSON for “évidence” refused while Path.read_text and the escaped JSON
+equivalent accepted it. The counterexample is now executed, retaining ASCII and
+old-reader controls, raw failure, escaped equivalent and recovery. Encoding now
+uses io.text_encoding(None), resolving locale.getencoding only when Python returns
+locale. This preserves default text decoding without imposing a UTF-8 policy.
+Path validation and held-FD/open/close mechanisms are unchanged.
+
+Separate permanent guard tests/test_fixture_area_encoding.py: one named method,
+UTF-8 modes1 and0 under C, compared with actual Path.read_text. The same guard
+fails on the reviewed helper and passes on the fix; private stdout/stderr and
+stable hashes retained. The previous13 methods remain unchanged and unreplayed;
+their PASS stays bound to the old helper hash, not a claim of14 rerun tests.
+Recipe declares this guard separately and keeps13 for the existing helper suite.
+Delta review09 is required before checkpoint/application. No shared/main mutation.
+Runner close diagnostics, Rust/R04 and global acceptance remain open.
+
+
+### C-D01 — causes secondaires du helper jusqu'au runner (delta privé)
+
+Le runner conserve maintenant les causes retenues par le helper dans
+fixture_close_errors, comme celles de fixture_observation_errors : chaque élément
+est résumé par type, errno et phase (fixture-resolution-close ou
+fixture-resolution-observation), sans message secondaire. La cause primaire reste
+dans failure ; aucune perte n'est transformée en PASS, aucune action réexécutée
+pour compléter une preuve. Le résumé CLI conserve status/evidence/steps et exit1
+pour FAIL ; les causes sont consultables dans result.json de la sortie liée.
+
+Une garde nouvelle pérenne test_recipe_fixture_errors.py exerce l'entrée CLI
+réelle avec une injection de fixture explicitement étiquetée : close seul puis
+close+observer, chaque fois témoin valide, refus lecture/fermeture, reprise en
+sortie neuve. La fermeture libère réellement les FD puis lève un diagnostic
+synthétique, pas un refus noyau. Avant correctif : une méthode, deux sous-cas en
+échec car les trois causes close manquent ; après : une méthode PASS, deux
+sous-cas avec trois causes close et zéro/deux causes observer, primaire distincte,
+zéro étape/compteur d'effet inchangé au refus, reprises PASS. Les entrées de la
+version finale restent stables ; noms, argv, stdout/stderr et résultats internes
+sont conservés. Aucun rejeu helper13/codec1, runner14 ou153consommateurs.
+
+Le manifeste runner déclare une étape ciblée supplémentaire ; la recette entière
+n'est pas exécutée. Le bootstrap de qualification reste privé, avec le helper
+codec approuvé figé inchangé. L'allocateur normal de fixture est aussi exercé
+dans le contrôle final, sur réglages explicitement fictifs. Les messages
+secondaires ne sont pas repris dans result.json. Les dossiers d'échec précoces
+peuvent manquer environment.json : aucune nouvelle intégrité verify de ces
+dossiers incomplets n'est revendiquée. Des preuves écrites ne sont pas une
+réception indépendante ; Rust/R04, intégration et BF-L0 global restent ouverts.
+
+
+### C-D01 — helper secondary causes through the runner (private delta)
+
+Runner now retains fixture_close_errors alongside fixture_observation_errors,
+summarizing each by type, errno and phase (fixture-resolution-close or
+fixture-resolution-observation), without secondary messages. Primary remains in
+failure. Missing evidence never becomes PASS and actions are not retried to
+manufacture proof. Public CLI still reports status/evidence/steps and exit1 for
+FAIL; causes are read from the linked output's result.json.
+
+One new permanent test_recipe_fixture_errors.py guard invokes the real CLI with
+an explicitly fixture-only injection: close-only and close+observer, each with
+valid control, read/close refusal, then fresh-output recovery. The close double
+really releases FDs then raises synthetic diagnostics, not a kernel close refusal.
+Before: one method, two failing subcases because three close causes are absent.
+After: one method PASS, both subcases retain three close causes and zero/two
+observer causes, distinct primary, zero steps and unchanged effect counter on
+refusal, successful recoveries. Final inputs stable; names, argv, raw streams and
+inner results retained. No helper13/codec1, runner14 or153consumer replay.
+
+Permanent manifest declares a separate targeted step; the full recipe was not
+run. Qualification uses frozen private sources and the unchanged approved codec
+helper. Final guard also exercises ordinary fixture allocation with explicitly
+synthetic settings. Secondary messages stay out of result.json. Early failed
+dossiers may lack environment.json: no new verify integrity claim is made for
+those incomplete dossiers. Written evidence is not independent receipt; Rust/
+R04, shared integration and global BF-L0 acceptance remain open.
+
+### Refus de JSON dans le règlement fictif PAEA
+
+La recette `recipes/paea-settlement-invalid-json.json` lance le cas précis
+`delivered_settlement_refuses_invalid_json_without_business_mutation`.
+Préparer une zone temporaire isolée et une sortie neuve selon les règles
+de stockage, puis utiliser `recipe.py run` et `recipe.py verify`.
+Le témoin positif précède le document tronqué. Le verdict exige le refus
+typé sans sortie standard, l’égalité des lignes des deux tables métier
+et des octets Trust, puis exactement un effet lors de la reprise valide.
+La CI exécute le même cas avec son exécutable de livraison et son empreinte.
+La recette locale par défaut utilise l’exécutable de test Cargo.
+
+### PAEA malformed JSON in the fictitious ledger
+
+Run the named integration case with `recipes/paea-settlement-invalid-json.json`
+and verify its retained evidence with `recipe.py verify`. Use a fresh output
+directory and isolated scratch area under the applicable storage rules. The
+valid witness precedes the truncated document. The test requires the typed
+refusal, empty stdout, identical ledger rows and Trust bytes, then one durable
+effect after a valid retry. CI exercises the same case with its built binary
+and hash witness. The local recipe defaults to Cargo’s test binary.

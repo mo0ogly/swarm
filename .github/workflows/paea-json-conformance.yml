@@ -1,0 +1,30 @@
+name: PAEA JSON conformance
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/paea-json-conformance.yml'
+      - '.cargo/config.toml'
+      - '.cargo/storage-policy.json'
+      - 'tools/verification/cargo_space_guard.py'
+      - 'rust/Cargo.toml'
+      - 'rust/Cargo.lock'
+      - 'rust/crates/swarm-protection-contract/**'
+      - 'rust/crates/swarm-identity-contract/**'
+      - 'tests/fixtures/paea/contract-v1.json'
+permissions:
+  contents: read
+jobs:
+  paea-json-conformance:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Select the repository Rust toolchain
+        run: rustup toolchain install 1.96.0 --profile minimal
+      - name: Test the corpus and repeated-failure reporting
+        run: cargo +1.96.0 test --locked --manifest-path rust/Cargo.toml -p swarm-protection-contract --example paea_json_conformance -- --nocapture
+      - name: Verify the executable verdict
+        shell: bash
+        run: |
+          cargo +1.96.0 run --locked --manifest-path rust/Cargo.toml -p swarm-protection-contract --example paea_json_conformance |
+            tee "$RUNNER_TEMP/paea-json-conformance.log"
+          grep -Fx 'verdict=PASS checked=70 failed=0' "$RUNNER_TEMP/paea-json-conformance.log"

@@ -71,6 +71,13 @@ code, output and digests. Validation remains blocked, without automatically
 launching another producer. Undeclared codes retain their objective-failure
 meaning. Correct classification is the control author's responsibility.
 
+When the native gate refuses before execution, Swarm retains the gate
+diagnostic and the helper's observed exit code. The result records
+`executed: false`. The `environment_exit_codes` list applies to the executed
+validation command, including a Wasmtime validator launched as a separate
+process. The `control_helper_refusal_is_not_a_command_environment_failure`
+check covers both origins with the same exit code.
+
 After actually repairing and checking the service, use
 `validation recheck-preview/recheck-apply` on **the same completed attempt**.
 To keep an identical policy after an identified environment failure, supply
@@ -122,3 +129,23 @@ from the usage journal. Valid lines in partially corrupt journals survive;
 the campaign stops if usage cannot be recovered completely. Historical results
 are neither recalculated nor replaced. Scripts and fixtures do not demonstrate
 real-provider autonomy.
+
+## Recorded control diagnostics
+
+`swarm-rust task validation-diagnostics WORK --root ROOT` reports counts
+for control results stored in the current Work. Add `--json` for a summary
+that can be captured in an operator journal. The two formats distinguish
+passes, failures, environment failures, observed non-execution, and unknown
+or inconsistent results. Configured controls without a result and historical
+receipts are excluded. The summary contains no command, private output, or
+acceptance decision. The read does not run any control.
+
+A process-level test (`task_validation_diagnostics`) runs the binary on a Work
+whose stored record holds one control in each state. Each state gets its own
+count, no stored command runs, the outputs repeat no stored identifier or
+diagnostic, and the database bytes are unchanged. A Work without stored
+results yields zero in every count, so an absent control is never counted as
+passed; it has no counter of its own. A missing Work, a directory without Root
+and an unreadable database fail with empty stdout instead of a zero summary.
+The stored results are injected by the fixture; this is not a qualification
+of an installed instance.
