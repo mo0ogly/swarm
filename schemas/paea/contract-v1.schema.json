@@ -20,7 +20,7 @@
       "properties": {
         "schema_version": {"const": 1, "type": "integer"},
         "request_id": {"$ref": "#/$defs/name"},
-        "action": {"oneOf": [{"$ref": "#/$defs/payment"}, {"$ref": "#/$defs/git"}]}
+        "action": {"oneOf": [{"$ref": "#/$defs/payment"}, {"$ref": "#/$defs/git"}, {"$ref": "#/$defs/file_replace"}]}
       }
     },
     "payment": {
@@ -44,6 +44,20 @@
         "target_ref": {"type": "string", "pattern": "^refs/heads/", "description": "Full direct-branch grammar, same-algorithm distinct OIDs, physical repository binding and symbolic-ref refusal require the semantic/domain checks."},
         "expected_old_oid": {"$ref": "#/$defs/oid"},
         "candidate_oid": {"$ref": "#/$defs/oid"}
+      }
+    },
+    "file_replace": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "work_id", "task_id", "attempt_id", "target_id", "expected_version", "expected_sha256", "replacement_sha256"],
+      "properties": {
+        "kind": {"const": "file.replace"},
+        "work_id": {"$ref": "#/$defs/name"},
+        "task_id": {"$ref": "#/$defs/name"},
+        "attempt_id": {"$ref": "#/$defs/name"},
+        "target_id": {"$ref": "#/$defs/name"},
+        "expected_version": {"$ref": "#/$defs/name"},
+        "expected_sha256": {"$ref": "#/$defs/digest"},
+        "replacement_sha256": {"$ref": "#/$defs/digest"}
       }
     },
     "source": {

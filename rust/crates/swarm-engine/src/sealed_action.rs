@@ -164,6 +164,8 @@ pub struct ToolWriteAuthority<'a> {
 /// Refusal before calling the selected tool, or the tool's own result error.
 pub enum ToolWriteError<E> {
     Seal(SealError),
+    /// A recognized data contract has no receiver on this invocation path.
+    UnsupportedAction,
     DestinationMismatch,
     Confidentiality(ConfidentialityError),
     Integrity(BibaDenied),
@@ -175,6 +177,7 @@ impl<E> fmt::Display for ToolWriteError<E> {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.write_str(match self {
             Self::Seal(_) => "sealed action verification failed",
+            Self::UnsupportedAction => "tool write action has no receiver",
             Self::DestinationMismatch => "tool destination or registry differs",
             Self::Confidentiality(_) => "tool write confidentiality refused",
             Self::Integrity(_) => "tool write integrity refused",
@@ -195,7 +198,7 @@ impl<E: std::error::Error + 'static> std::error::Error for ToolWriteError<E> {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Seal(cause) => Some(cause),
-            Self::DestinationMismatch => None,
+            Self::UnsupportedAction | Self::DestinationMismatch => None,
             Self::Confidentiality(cause) => Some(cause),
             Self::Integrity(cause) => Some(cause),
             Self::Effect(cause) => Some(cause),
@@ -241,6 +244,7 @@ impl ActionSealer {
                 ..
             } => beneficiary_account_id,
             Action::Git { repository_id, .. } => repository_id,
+            Action::FileReplace { .. } => return Err(ToolWriteError::UnsupportedAction),
         };
         if destination.id != *expected_destination
             || destination.manifest_digest != context.tool_manifest_digest

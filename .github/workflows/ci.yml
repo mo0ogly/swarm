@@ -159,6 +159,8 @@ jobs:
             promote_call_reconcile_before_commit_observes_ref_without_history -- --ignored --exact --nocapture
           cargo test --locked --manifest-path rust/Cargo.toml -p swarm-cli --test paea_promote \
             promote_call_cli_reconciles_before_commit_reports_not_committed -- --ignored --exact --nocapture
+      - name: Check PAEA file observations through the recipient CLI
+        run: TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --locked --manifest-path rust/Cargo.toml -p swarm-cli --test paea_file_target
       - name: Check the scoped native mandate on the built candidate
         shell: bash
         run: |

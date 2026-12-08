@@ -264,6 +264,21 @@ impl fmt::Debug for ProcessAnchor {
     }
 }
 impl ProcessAnchor {
+    /// Bind the held process object inherited on the recipient startup slot.
+    /// The trusted launcher owns and protects slot 3 until this call. No PID,
+    /// alternate slot, credential or authority is read from packet bytes.
+    /// Refuse invalid or exited descriptors and retain checked cleanup.
+    pub fn from_recipient_startup_slot() -> Result<Self, Error> {
+        let process = kernel::recipient_process_anchor()?;
+        let checked = kernel::process_identity(process.as_fd())
+            .and_then(|_| kernel::process_live(process.as_fd()));
+        if let Err(mut error) = checked {
+            error.cleanup(process, "close-rejected-recipient-anchor");
+            return Err(error);
+        }
+        Ok(Self { process })
+    }
+
     /// Capture a live, caller-owned Child before receiving an untrusted request.
     /// `try_wait` may observe/reap an ended child and refuses it. Caller must
     /// prevent SIGCHLD auto-reap and other threads/process APIs from reaping this

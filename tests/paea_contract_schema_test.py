@@ -45,6 +45,22 @@ class ContractSchema(unittest.TestCase):
                 self.assertEqual(regenerated, v)
                 self.assertEqual(hashlib.sha256(v['canonical'].encode()).hexdigest(), v['action_digest'])
 
+    def test_file_replacement_terms_require_scope_digests_and_logical_target(self):
+        """Recognize file terms without recognizing paths, claims or effects."""
+        action = dict(kind='file.replace', work_id='work-1', task_id='task-1',
+                      attempt_id='attempt-1', target_id='file-1', expected_version='v1',
+                      expected_sha256='a'*64, replacement_sha256='b'*64)
+        make = lambda terms: self.oracle.vector('file-replace', terms)
+        original = make(action)
+        self.validator.validate({k: original[k] for k in ('proposal', 'context')})
+        retry = make(dict(action, attempt_id='attempt-2', replacement_sha256='c'*64))
+        self.assertNotEqual(original['action_digest'], retry['action_digest'])
+        self.assertEqual(original['intent_id'], retry['intent_id'])
+        for delta in ({'target_id': '/private/path'}, {'attempt_id': ''},
+                      {'replacement_sha256': 'A'*64}, {'path': '/private/path'}):
+            other = make(dict(action, **delta))
+            self.assertFalse(self.validator.is_valid({k: other[k] for k in ('proposal', 'context')}))
+
     def test_unknown_authority_claims_and_malformed_shapes_refuse(self):
         """Schema itself never admits a supplied actor or approval flag."""
         valid = {k: self.vectors[0][k] for k in ('proposal', 'context')}

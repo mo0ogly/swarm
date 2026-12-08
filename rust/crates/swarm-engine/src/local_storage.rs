@@ -363,6 +363,12 @@ impl LocalDirectory {
     /// Ownership/mode/link errors retain their cause and checked partial close.
     /// This is a file capability, not data authenticity or effect permission.
     pub(crate) fn open_stream(&self,name:&str)->Result<File,LocalStorageError>{self.open_file(name,OFlags::RDONLY)}
+    /// Open an owned private target for observation without updating atime.
+    /// Unsupported permission or filesystem operations refuse without fallback.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn open_unaccessed_stream(&self, name: &str) -> Result<File, LocalStorageError> {
+        self.open_file(name, OFlags::RDONLY | OFlags::NOATIME)
+    }
     /// Close one owned stream explicitly. Consumes the descriptor even on error;
     /// do not retry close on a potentially reused numeric FD. No fsync is implied.
     pub(crate) fn close_stream(file:File)->Result<(),LocalStorageError>{close(file,LocalStorageOperation::CloseFile)}

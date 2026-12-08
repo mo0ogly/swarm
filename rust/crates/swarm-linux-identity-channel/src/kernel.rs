@@ -8,6 +8,25 @@ use std::{
 };
 use zeroize::{Zeroize, Zeroizing};
 const SCM_PIDFD: libc::c_int = 0x04;
+
+/// Duplicate the recipient supervisor's inherited process anchor on descriptor
+/// 3 into owned CLOEXEC storage. The inherited descriptor stays launcher-owned.
+/// Admission still requires a genuine live pidfd and protects the startup slot
+/// from reassignment; this does not accept a descriptor number from the wire.
+pub(crate) fn recipient_process_anchor() -> Result<OwnedFd, Error> {
+    // SAFETY: fcntl checks the fixed inherited descriptor and returns a fresh
+    // owned descriptor on success. No Rust borrow of the inherited slot is made.
+    let fd = unsafe { libc::fcntl(3, libc::F_DUPFD_CLOEXEC, 4) };
+    if fd < 0 {
+        return Err(Error::syscall(
+            "identity-channel-recipient-anchor-duplicate",
+            io::Error::last_os_error(),
+        ));
+    }
+    // SAFETY: fd was created by successful F_DUPFD_CLOEXEC and has one owner.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
 // Linux UAPI representation invariants, never operator execution limits. Refuse
 // compilation on an unsupported layout instead of silently reinterpreting it.
 const _: () = {

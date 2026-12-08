@@ -1535,6 +1535,7 @@ dependencies = [
  "swarm-enrollment-config",
  "swarm-enrollment-state",
  "swarm-identity-contract",
+ "swarm-linux-identity-channel",
  "swarm-linux-prerequisites",
  "swarm-protection-contract",
  "swarm-wire-json",
