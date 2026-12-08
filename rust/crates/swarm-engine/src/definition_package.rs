@@ -1,0 +1,406 @@
+//! Signed definition package v1: one validated mission plan carried from a
+//! definition Root to an execution Root.
+//!
+//! Pure data and signature checks. A package that opens successfully proves
+//! only that these exact bytes were signed by the pinned publication key and
+//! that the envelope is one this engine understands. It carries no right: it
+//! authenticates no operator, adopts no plan, creates no Work, releases no
+//! task and starts no provider. Plan validation against the execution Root's
+//! own policy, requirement checks, replay refusal and conversion belong to the
+//! import step, which is not implemented here.
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{error::Error, fmt};
+
+/// Only package format this engine reads or writes. A protocol constant, not
+/// an operator setting: another value refuses instead of being interpreted.
+pub const DEFINITION_PACKAGE_FORMAT: i64 = 1;
+
+/// Domain separation for the signed preimage, so a signature over a package
+/// body can never be replayed as another Swarm signed document.
+const DOMAIN: &[u8] = b"swarm-definition-package-v1\n";
+
+/// Where the plan was approved. Audit information only: none of these fields
+/// is authenticated beyond the package signature, and none grants a right.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DefinitionOrigin {
+    /// Publication instant supplied by the publisher; not a trusted clock.
+    pub approved_at: String,
+    /// Identifier of the preparation whose validated plan is carried.
+    pub preparation: String,
+    /// Positive preparation revision at publication.
+    pub revision: i64,
+    /// Identifier of the definition Root, as that Root names itself.
+    pub root: String,
+}
+
+/// The signed part of a package. Fields are declared in alphabetical order:
+/// the wire form and the signed preimage are the compact JSON encoding with
+/// sorted keys, and any other byte representation refuses at opening.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DefinitionPackageBody {
+    /// Must equal [`DEFINITION_PACKAGE_FORMAT`].
+    pub format_version: i64,
+    /// Preparation method the plan was validated under.
+    pub method: String,
+    /// Lowest engine settings schema able to run this definition. The
+    /// execution engine refuses when its own schema is lower.
+    pub min_settings_schema: i64,
+    /// Audit origin.
+    pub origin: DefinitionOrigin,
+    /// Exact validated plan text. Never normalized or re-encoded here.
+    pub plan: String,
+    /// Lowercase hex SHA-256 of `plan` bytes; the same digest the engine
+    /// records as the plan hash at conversion and checks at release.
+    pub plan_sha256: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Envelope {
+    body: DefinitionPackageBody,
+    /// Unpadded URL-safe base64 SHA-256 of the 32-byte public key.
+    key_id: String,
+    /// Unpadded URL-safe base64 Ed25519 signature of the domain-separated body.
+    signature: String,
+}
+
+/// Typed refusal with a stable content-free code and the original cause when
+/// one exists. No plan text, key material or signature bytes appear in it.
+#[derive(Debug)]
+pub struct DefinitionPackageError {
+    code: &'static str,
+    cause: Option<Box<dyn Error + Send + Sync>>,
+}
+impl DefinitionPackageError {
+    fn refuse(code: &'static str) -> Self {
+        Self { code, cause: None }
+    }
+    fn caused(code: &'static str, cause: impl Error + Send + Sync + 'static) -> Self {
+        Self { code, cause: Some(Box::new(cause)) }
+    }
+    /// Stable diagnostic code, safe to log and to show an operator.
+    pub fn code(&self) -> &'static str {
+        self.code
+    }
+}
+impl fmt::Display for DefinitionPackageError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.code)
+    }
+}
+impl Error for DefinitionPackageError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        self.cause.as_deref().map(|e| e as &(dyn Error + 'static))
+    }
+}
+
+/// Identifier of a publication key: what an execution Root pins and what a
+/// package declares. A digest of public bytes, never a secret or a credential.
+pub fn definition_key_id(public_key: &[u8; 32]) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(public_key))
+}
+
+/// Lowercase hex SHA-256 of plan text, identical to the engine's plan hash.
+pub fn definition_plan_sha256(plan: &str) -> String {
+    format!("{:x}", Sha256::digest(plan.as_bytes()))
+}
+
+/// Sign `body` with the publication key and return the package bytes.
+///
+/// Preconditions checked here: supported format, positive schema and revision,
+/// nonempty method/plan/origin fields, and `plan_sha256` matching `plan`.
+/// The caller alone is responsible for having validated the plan, for the
+/// operator's approval and for custody of `key`; this function reads no Root,
+/// clock or policy and writes nothing. Errors keep their stable code.
+pub fn seal_definition_package(
+    body: &DefinitionPackageBody,
+    key: &SigningKey,
+) -> Result<Vec<u8>, DefinitionPackageError> {
+    check_body(body)?;
+    let signature = key.sign(&preimage(body)?);
+    let envelope = Envelope {
+        body: body.clone(),
+        key_id: definition_key_id(&key.verifying_key().to_bytes()),
+        signature: URL_SAFE_NO_PAD.encode(signature.to_bytes()),
+    };
+    encode(&envelope)
+}
+
+fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>, DefinitionPackageError> {
+    serde_json::to_vec(value).map_err(|e| DefinitionPackageError::caused("definition-package-encoding", e))
+}
+
+fn preimage(body: &DefinitionPackageBody) -> Result<Vec<u8>, DefinitionPackageError> {
+    let mut bytes = DOMAIN.to_vec();
+    bytes.extend_from_slice(&encode(body)?);
+    Ok(bytes)
+}
+
+/// Format first, then field shape, then the plan digest. Shared by both sides
+/// so a publisher cannot emit what an execution Root would refuse on shape.
+fn check_body(body: &DefinitionPackageBody) -> Result<(), DefinitionPackageError> {
+    if body.format_version != DEFINITION_PACKAGE_FORMAT {
+        return Err(DefinitionPackageError::refuse("definition-package-format-unsupported"));
+    }
+    let origin = &body.origin;
+    if body.min_settings_schema < 1
+        || origin.revision < 1
+        || [&body.method, &body.plan, &origin.root, &origin.preparation, &origin.approved_at]
+            .iter()
+            .any(|text| text.is_empty())
+    {
+        return Err(DefinitionPackageError::refuse("definition-package-field-invalid"));
+    }
+    if body.plan_sha256 != definition_plan_sha256(&body.plan) {
+        return Err(DefinitionPackageError::refuse("definition-package-plan-hash-mismatch"));
+    }
+    Ok(())
+}
+
+/// Verify package bytes against one pinned publication key and this engine's
+/// settings schema, returning the signed body unchanged.
+///
+/// `max_bytes` is the caller's transport bound and `engine_settings_schema`
+/// the running engine's highest settings schema; neither has a default here.
+/// Checks run in a fixed order and stop at the first failure, with no partial
+/// result: size, strict decoding, format, key pin, signature, field shape,
+/// plan digest, engine schema. Success grants nothing beyond the statement in
+/// the module documentation; the caller must still validate the plan under its
+/// own policy and refuse a replayed or withdrawn package.
+pub fn open_definition_package(
+    raw: &[u8],
+    pinned_public_key: &[u8; 32],
+    engine_settings_schema: i64,
+    max_bytes: usize,
+) -> Result<DefinitionPackageBody, DefinitionPackageError> {
+    if raw.len() > max_bytes {
+        return Err(DefinitionPackageError::refuse("definition-package-size"));
+    }
+    let envelope: Envelope = serde_json::from_slice(raw)
+        .map_err(|e| DefinitionPackageError::caused("definition-package-encoding", e))?;
+    // One byte representation only: array forms, reordered keys and added
+    // whitespace decode to the same value but are not what was published.
+    if encode(&envelope)? != raw {
+        return Err(DefinitionPackageError::refuse("definition-package-encoding"));
+    }
+    let body = envelope.body;
+    if body.format_version != DEFINITION_PACKAGE_FORMAT {
+        return Err(DefinitionPackageError::refuse("definition-package-format-unsupported"));
+    }
+    if envelope.key_id != definition_key_id(pinned_public_key) {
+        return Err(DefinitionPackageError::refuse("definition-package-key-not-pinned"));
+    }
+    let invalid = || DefinitionPackageError::refuse("definition-package-signature-invalid");
+    let key = VerifyingKey::from_bytes(pinned_public_key).map_err(|_| invalid())?;
+    if key.is_weak() {
+        return Err(invalid());
+    }
+    let signature = URL_SAFE_NO_PAD.decode(&envelope.signature).map_err(|_| invalid())?;
+    let signature = Signature::from_slice(&signature).map_err(|_| invalid())?;
+    key.verify_strict(&preimage(&body)?, &signature).map_err(|_| invalid())?;
+    check_body(&body)?;
+    if engine_settings_schema < body.min_settings_schema {
+        return Err(DefinitionPackageError::refuse("definition-package-engine-too-old"));
+    }
+    Ok(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCHEMA: i64 = 53;
+    const MAX: usize = 1 << 20;
+
+    fn key(seed: u8) -> SigningKey {
+        SigningKey::from_bytes(&[seed; 32])
+    }
+    fn body() -> DefinitionPackageBody {
+        let plan = r#"{"version":1,"objective":"o","assumptions":[],"questions":[],"tasks":[]}"#;
+        DefinitionPackageBody {
+            format_version: DEFINITION_PACKAGE_FORMAT,
+            min_settings_schema: SCHEMA,
+            method: "ks-work".into(),
+            plan: plan.into(),
+            plan_sha256: definition_plan_sha256(plan),
+            origin: DefinitionOrigin {
+                root: "root-definition".into(),
+                preparation: "p-1".into(),
+                revision: 3,
+                approved_at: "2026-12-08T18:00:00Z".into(),
+            },
+        }
+    }
+    fn open(raw: &[u8], k: &SigningKey) -> Result<DefinitionPackageBody, &'static str> {
+        open_definition_package(raw, &k.verifying_key().to_bytes(), SCHEMA, MAX).map_err(|e| e.code())
+    }
+    /// Rewrite one envelope through a JSON value, keeping every other byte's meaning.
+    fn tamper(raw: &[u8], edit: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
+        let mut v: serde_json::Value = serde_json::from_slice(raw).unwrap();
+        edit(&mut v);
+        serde_json::to_vec(&v).unwrap()
+    }
+
+    #[test]
+    fn sealed_package_opens_to_the_same_body_and_is_deterministic() {
+        let k = key(7);
+        let raw = seal_definition_package(&body(), &k).unwrap();
+        assert_eq!(raw, seal_definition_package(&body(), &k).unwrap());
+        assert_eq!(open(&raw, &k).unwrap(), body());
+    }
+
+    #[test]
+    fn plan_digest_is_the_engine_plan_hash() {
+        // Same construction as the plan document digest recorded at conversion.
+        assert_eq!(
+            definition_plan_sha256("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn another_key_is_not_pinned() {
+        let raw = seal_definition_package(&body(), &key(7)).unwrap();
+        assert_eq!(open(&raw, &key(8)), Err("definition-package-key-not-pinned"));
+    }
+
+    #[test]
+    fn declared_pinned_key_with_foreign_signature_is_invalid() {
+        let pinned = key(7);
+        let forged = seal_definition_package(&body(), &key(8)).unwrap();
+        let id = definition_key_id(&pinned.verifying_key().to_bytes());
+        let raw = tamper(&forged, |v| v["key_id"] = id.into());
+        assert_eq!(open(&raw, &pinned), Err("definition-package-signature-invalid"));
+    }
+
+    #[test]
+    fn any_signed_field_change_invalidates_the_signature() {
+        let k = key(7);
+        let raw = seal_definition_package(&body(), &k).unwrap();
+        let edits: [fn(&mut serde_json::Value); 4] = [
+            |v| v["body"]["method"] = "ks-product".into(),
+            |v| v["body"]["origin"]["revision"] = 4.into(),
+            |v| v["body"]["min_settings_schema"] = 1.into(),
+            |v| {
+                let plan = "{}";
+                v["body"]["plan"] = plan.into();
+                v["body"]["plan_sha256"] = definition_plan_sha256(plan).into();
+            },
+        ];
+        for edit in edits {
+            assert_eq!(open(&tamper(&raw, edit), &k), Err("definition-package-signature-invalid"));
+        }
+    }
+
+    #[test]
+    fn malformed_signature_text_is_invalid() {
+        let k = key(7);
+        let raw = seal_definition_package(&body(), &k).unwrap();
+        for bad in ["", "not base64 !", "AAAA"] {
+            let altered = tamper(&raw, |v| v["signature"] = bad.into());
+            assert_eq!(open(&altered, &k), Err("definition-package-signature-invalid"));
+        }
+    }
+
+    #[test]
+    fn unsupported_format_refuses_on_both_sides() {
+        let k = key(7);
+        let mut b = body();
+        b.format_version = 2;
+        assert_eq!(seal_definition_package(&b, &k).unwrap_err().code(), "definition-package-format-unsupported");
+        let raw = seal_definition_package(&body(), &k).unwrap();
+        let altered = tamper(&raw, |v| v["body"]["format_version"] = 2.into());
+        assert_eq!(open(&altered, &k), Err("definition-package-format-unsupported"));
+    }
+
+    #[test]
+    fn engine_older_than_the_package_refuses_and_equal_or_newer_opens() {
+        let k = key(7);
+        let raw = seal_definition_package(&body(), &k).unwrap();
+        let pinned = k.verifying_key().to_bytes();
+        let at = |schema| open_definition_package(&raw, &pinned, schema, MAX).map(|_| ()).map_err(|e| e.code());
+        assert_eq!(at(SCHEMA - 1), Err("definition-package-engine-too-old"));
+        assert_eq!(at(SCHEMA), Ok(()));
+        assert_eq!(at(SCHEMA + 1), Ok(()));
+    }
+
+    #[test]
+    fn seal_refuses_a_digest_that_does_not_match_the_plan() {
+        let mut b = body();
+        b.plan_sha256 = definition_plan_sha256("other");
+        assert_eq!(seal_definition_package(&b, &key(7)).unwrap_err().code(), "definition-package-plan-hash-mismatch");
+    }
+
+    #[test]
+    fn seal_refuses_empty_or_nonpositive_fields() {
+        let cases: [fn(&mut DefinitionPackageBody); 7] = [
+            |b| b.method.clear(),
+            |b| { b.plan.clear(); b.plan_sha256 = definition_plan_sha256(""); },
+            |b| b.origin.root.clear(),
+            |b| b.origin.preparation.clear(),
+            |b| b.origin.approved_at.clear(),
+            |b| b.origin.revision = 0,
+            |b| b.min_settings_schema = 0,
+        ];
+        for case in cases {
+            let mut b = body();
+            case(&mut b);
+            assert_eq!(seal_definition_package(&b, &key(7)).unwrap_err().code(), "definition-package-field-invalid");
+        }
+    }
+
+    #[test]
+    fn oversized_input_refuses_before_decoding() {
+        let k = key(7);
+        let raw = seal_definition_package(&body(), &k).unwrap();
+        let pinned = k.verifying_key().to_bytes();
+        let got = open_definition_package(&raw, &pinned, SCHEMA, raw.len() - 1).unwrap_err();
+        assert_eq!(got.code(), "definition-package-size");
+        assert!(open_definition_package(&raw, &pinned, SCHEMA, raw.len()).is_ok());
+    }
+
+    #[test]
+    fn unknown_duplicate_missing_or_trailing_content_is_an_encoding_refusal() {
+        let k = key(7);
+        let raw = seal_definition_package(&body(), &k).unwrap();
+        let text = String::from_utf8(raw.clone()).unwrap();
+        let unknown = tamper(&raw, |v| v["extra"] = 1.into());
+        let nested = tamper(&raw, |v| v["body"]["extra"] = 1.into());
+        let missing = tamper(&raw, |v| { v.as_object_mut().unwrap().remove("key_id"); });
+        let duplicate = text.replacen("{\"body\":", "{\"key_id\":\"x\",\"body\":", 1).into_bytes();
+        let trailing = format!("{text} x").into_bytes();
+        for bad in [unknown, nested, missing, duplicate, trailing, b"".to_vec(), b"[]".to_vec()] {
+            let e = open_definition_package(&bad, &k.verifying_key().to_bytes(), SCHEMA, MAX).unwrap_err();
+            assert_eq!(e.code(), "definition-package-encoding");
+        }
+        let e = open_definition_package(b"{", &k.verifying_key().to_bytes(), SCHEMA, MAX).unwrap_err();
+        assert!(e.source().is_some(), "decoder cause must be retained");
+    }
+
+    #[test]
+    fn only_the_published_byte_representation_opens() {
+        let k = key(7);
+        let raw = seal_definition_package(&body(), &k).unwrap();
+        let text = String::from_utf8(raw.clone()).unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        // Same value, other bytes: leading space, pretty form, positional array.
+        let spaced = format!(" {text}").into_bytes();
+        let pretty = serde_json::to_vec_pretty(&v).unwrap();
+        let array = serde_json::to_vec(&serde_json::json!([v["body"], v["key_id"], v["signature"]])).unwrap();
+        for other in [spaced, pretty, array] {
+            assert_ne!(other, raw);
+            assert_eq!(open(&other, &k), Err("definition-package-encoding"));
+        }
+    }
+
+    #[test]
+    fn error_text_is_only_the_stable_code() {
+        let e = open_definition_package(b"{", &[0; 32], SCHEMA, MAX).unwrap_err();
+        assert_eq!(e.to_string(), e.code());
+    }
+}

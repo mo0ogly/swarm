@@ -807,6 +807,10 @@ mod workspace_turn_write;
 #[cfg(target_os = "linux")]
 pub use root_store::MissionReportRelayOutcome;
 
+/// Signed definition package v1 (definition Root to execution Root); data and
+/// signature checks only, never adoption, conversion or release.
+mod definition_package;
+pub use definition_package::{definition_key_id, definition_plan_sha256, open_definition_package, seal_definition_package, DefinitionOrigin, DefinitionPackageBody, DefinitionPackageError, DEFINITION_PACKAGE_FORMAT};
 mod preparation_models;
 pub use preparation_models::{Preparation, PreparationDocument, PreparationSource, PreparationVerdict, PreparationConversion};
 pub use engine_settings::{PreparationReadPolicy, PreparationWritePolicy, PreparationPlanPolicy, PreparationSourcePolicy, PreparationTemplatePolicy};
