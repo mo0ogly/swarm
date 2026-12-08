@@ -299,7 +299,7 @@ pub(super) fn assemble_managed(
     candidate:&crate::root_store::task_validation::ReviewCandidate,
     reports:&[crate::TaskReportRequest],
 )->Result<TaskReviewInputs,E>{
-    assemble_managed_using(root,prepared,candidate,reports,false,&mut Sizes::default())
+    assemble_managed_using(root,prepared,candidate,reports,false,&mut Sizes::default(),None)
 }
 /// Engine-only invocation framing over the same verified source/citation producer.
 /// This fact is not a public policy/grant; owner/child/source/funding gates remain
@@ -307,7 +307,7 @@ pub(super) fn assemble_managed(
 pub(super) fn assemble_managed_using(
     root:&Path, mut prepared:PreparedReview,
     candidate:&crate::root_store::task_validation::ReviewCandidate,
-    reports:&[crate::TaskReportRequest], invocation:bool, sizes:&mut Sizes,
+    reports:&[crate::TaskReportRequest], invocation:bool, sizes:&mut Sizes, supplement:Option<&super::supplement::Supplement>,
 )->Result<TaskReviewInputs,E>{
     let reviewer=prepared.work.planning.as_deref().and_then(|p|p.reviewer.as_deref())
         .ok_or(E::Refused("reviewer_required"))?;
@@ -383,6 +383,33 @@ pub(super) fn assemble_managed_using(
             _=>return Err(E::Refused("review-candidate-source-mode-unported")),
         }
     }
+    if let Some(recovery) = &prepared.recovery {
+        if invocation || candidate.inspection_retry().is_none() {
+            return Err(E::Refused("review-managed-inspection-only"));
+        }
+        let mut artifacts = prepared.controls.artifacts.clone();
+        for source in &materials.sources {
+            if artifacts.get(&source.name).is_some_and(|hash| hash != &source.sha256) {
+                return Err(E::Refused("review-input-artifact-changed-since-controls"));
+            }
+            artifacts.insert(source.name.clone(), source.sha256.clone());
+        }
+        if recovery.previous.report_artifacts.as_ref() != Some(&artifacts) {
+            return Err(E::Refused("review-managed-recovery-original-materials-changed"));
+        }
+    }
+    if let Some(bundle) = supplement {
+        if invocation || candidate.inspection_retry().is_none() {
+            return Err(E::Refused("review-managed-inspection-only"));
+        }
+        let deliveries_count = inventory.len().checked_add(bundle.sources.len())
+            .ok_or(E::Refused("review-source-count-overflow"))?;
+        bounded(deliveries_count, deliveries, "review-delivery-files-exceeded")?;
+        for source in &bundle.sources {
+            bounded(source.content.len(), limits.review_delivery_bytes, "review-source-bytes-exceeded")?;
+            materials.add(format!("supplement/{}", source.name), "document", source.content.clone())?;
+        }
+    }
     if focused.is_none() {
         materials.add("candidate-cohort.json".into(),"engine_controls",serde_json::to_string(candidate.metadata())
             .map_err(|e|E::Launch(Box::new(crate::AgentLaunchError::caused("review-managed-context-encode",e))))?)?;
@@ -406,6 +433,13 @@ pub(super) fn assemble_managed_using(
         "accepted_baseline_verdicts_verified":false,
         "candidate":candidate.metadata(),"tracked_sources":inventory,"tasks":tasks,
         "materials":prompt_materials});
+    if let Some(recovery) = &prepared.recovery {
+        body["review_recovery"] = serde_json::to_value(&recovery.directive)
+            .map_err(|e| E::Launch(Box::new(crate::AgentLaunchError::caused("review-recovery-context-encode", e))))?;
+    }
+    if let Some(bundle) = supplement {
+        body["supplement_originals"] = serde_json::json!(super::supplement::original_provenance(bundle));
+    }
     if let Some(scope) = focused {
         // This is only a rendering change. The typed protocol, public
         // review-inputs and retained snapshot still carry the exact sources.

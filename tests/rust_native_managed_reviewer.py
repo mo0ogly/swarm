@@ -20,6 +20,8 @@ from pathlib import Path
 from urllib.parse import urlencode
 from rust_native_http_cli import Server, finish as finish_server
 import rust_native_managed_review_inputs as inspection
+from rust_planning_rejection_recovery import PROGRAM as PLANNER_PROGRAM
+from rust_planning_worker_public_flow import pending
 from rust_native_task_validation import invoke
 from rust_native_reviewer import finance
 
@@ -32,7 +34,7 @@ def provider_program(config):
 
  Purpose: build the standalone `#!/usr/bin/python3` program the engine launches
  as the managed native reviewer. Inputs: `config` — the small dict of fixture
- options (`case` in pass/partial/publish-refusal/source/startup/protocol, `source` absolute path
+ options (`case` in pass/partial/protocol/publish-refusal/source/startup, `source` absolute path
  used only by the source variant, `marker_event` = the request event_id naming
  the I0 reviewer leaf). Output: bytes, with the config serialized JSON embedded
  quoting-safe (the json.dumps string literal is repr-escaped) so the provider
@@ -68,7 +70,11 @@ if config['case']=='source':
  fd=os.open(config['source'],os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o700)
  with os.fdopen(fd,'w') as f:f.write('Changed native reviewer candidate source\\n')
 reply=dict(catalog_sha256=protocol['catalog_sha256'],candidate_commit=context['candidate_commit'],tasks=entries)
-print(json.dumps(dict(type='item.completed',item=dict(type='agent_message',id='review',text='not a JSON object' if config['case']=='protocol' else json.dumps(reply)))),flush=True)
+reply_text=json.dumps(reply)
+# Keep the provider transport valid and let the domain decoder reject the
+# original reply. The format fix already handles a correctly closed JSON fence.
+if config['case']=='protocol':reply_text='\\x60\\x60\\x60json\\n'+reply_text
+print(json.dumps(dict(type='item.completed',item=dict(type='agent_message',id='review',text=reply_text))),flush=True)
 print(json.dumps(dict(type='turn.completed',usage=dict(input_tokens=7,output_tokens=8))),flush=True)
 '''%(embedded,)
  return text.encode()
@@ -169,6 +175,43 @@ def read_diagnostics_over_http(binary,root,out,environment,work,producer,attempt
   primary=error
  finally:
   finish_server(server,primary)
+
+
+def check_protocol_dispatch(root, work, after, task, review, private, frame, rows, call, shown, publish):
+ """Apply an inert planner decision to the exact retained protocol refusal.
+
+ Only the fixture planner spends one activation. The review stays refused,
+ the original frame and worker/control records remain exact, and no reviewer
+ call or acceptance occurs. The planner receives a frozen fixture proposal.
+ """
+ scope=task['scope_id']
+ selected=pending(after,scope)
+ assert review['id'] in selected
+ first_pending=next(e for e in after['planning']['inbox'] if not e.get('decision'))
+ assert first_pending['scope']==scope,first_pending['scope']
+ instruction='Review the same evidence independently and return the complete criterion verdict in JSON.'
+ proposal=dict(input_events=selected,reason='Respond to the verified reviewer protocol refusal',
+               operations=[dict(kind='review-retry',id=task['id'],next=instruction)])
+ needle="proposal=json.load(open('planning-proposal.json'))"
+ assert PLANNER_PROGRAM.count(needle)==1
+ program=PLANNER_PROGRAM.replace(needle,'proposal=json.loads('+repr(json.dumps(proposal))+')')
+ compile(program,'inert-review-retry-planner','exec')
+ executable=root/'codex'
+ publish(executable,program.encode())
+ executable.chmod(0o700)
+ step=call('review-retry-planner-step',['planning','step',work])
+ assert step['selected_scope']==scope and step['run']['decision_applied']
+ current=shown('after-protocol-dispatch')
+ current_task=next(t for t in current['tasks'] if t['id']==task['id'])
+ assert task.get('next')!=instruction and current_task==dict(task,next=instruction),current_task
+ inbox={event['id']:event for event in current['planning']['inbox']}
+ decisions={inbox[event]['decision'] for event in selected}
+ assert len(decisions)==1 and all(decisions)
+ assert current['planning']['reviewer']==after['planning']['reviewer']
+ after_rows=finance(root,work)
+ assert len(after_rows)==len(rows)+1 and all(row in after_rows for row in rows)
+ assert any(row[0]==step['claim_id'] for row in after_rows)
+ assert private.read_bytes()==frame
 
 
 def run(binary,profile,out,case='pass',reuse=None,before_binary=None,pending_dependent=False,cumulative_fixture=False,extra_tracked=0):
@@ -290,7 +333,8 @@ def run(binary,profile,out,case='pass',reuse=None,before_binary=None,pending_dep
  # The only executable changed belongs to this isolated fixture; provider
  # identity comes from real public setup, never a fabricated SQL row. The
  # config is frozen into the generated program — no Root-relative config file.
- program=provider_program(dict(case=case,source=str(source),marker_event=request['event_id']))
+ provider_case='protocol' if case=='protocol-dispatch' else case
+ program=provider_program(dict(case=provider_case,source=str(source),marker_event=request['event_id']))
  fixture.publish(root/'codex',program);(root/'codex').chmod(0o700)
  rows_before=finance(root,work)
  expected_success=case=='pass'
@@ -326,12 +370,27 @@ def run(binary,profile,out,case='pass',reuse=None,before_binary=None,pending_dep
   assert snapshot['protocol']['context_sha256']==protocol['context_sha256'] and (original['failed'] or original['original_reply'])
   fixture.publish(out/'retained-original.frame',frame)
   checks.append('framed-original-retains-full-cohort-protocol-frozen-policy-and-actual-wait')
-  if case in ('startup','protocol'):
-   assert original['failed']
-   if case=='startup':
-    assert original['exit_code']==101 and not original['original_reply']
-   else:
-    assert original['exit_code']==0 and bytes(original['original_reply'])==b'not a JSON object'
+  if case in ('protocol','protocol-dispatch'):
+   assert original['failed'] and original['exit_code']==0 and original['original_reply']
+   assert not original['output_complete'] and not original['raw_capture']['failed']
+   assert any('review_fragment_protocol' in cause['labels'] for cause in original['causes'])
+   assert task['status']=='submitted' and review['state']=='error'
+   ready=dict(request,event_id=request['event_id']+'-next',expected_revision=after['revision'])
+   refused=call('protocol-retry-unavailable',['task','review-inputs',work],ready,success=False)
+   assert 'review-recovery' in json.dumps(refused),refused
+   archive=call('protocol-is-not-process-failure',['task','review-archive-failure',review['id']],success=False)
+   assert 'review-archive-managed-process-failure-required' in json.dumps(archive),archive
+   assert shown('after-protocol-refusals')==after and finance(root,work)==rows
+   assert private.read_bytes()==frame
+   checks+=['terminal-protocol-refusal-retains-original-without-verdict','process-failure-archive-refuses-protocol-error']
+   if case=='protocol-dispatch':
+    check_protocol_dispatch(root,work,after,task,review,private,frame,rows,call,shown,fixture.publish)
+    checks.append('managed-planner-applies-review-retry-without-review-debit')
+   fixture.publish(out/'result.json',dict(status='PASS',checks=checks,paid_provider=False,accepted=False))
+   print('MANAGED_REVIEW_PROTOCOL_DISPATCH_PASS' if case=='protocol-dispatch' else 'MANAGED_REVIEW_TERMINAL_PROTOCOL_WITNESS_PASS',flush=True)
+   return
+  if case=='startup':
+   assert original['failed'] and original['exit_code']==101 and not original['original_reply']
    assert review['state']=='error'
    ready=dict(request,event_id=request['event_id']+'-next',expected_revision=after['revision'])
    call('before-archive-refusal',['task','review-inputs',work],ready,success=False)
@@ -497,16 +556,127 @@ def recover_original(binary,profile,out,previous):
  print('MANAGED_NATIVE_ORIGINAL_RECOVERY_PASS',flush=True)
 
 
+def inspect_protocol_recovery(binary,profile,out,previous,before_binary):
+ """Read the same owned candidate after its recorded protocol retry decision.
+
+ The inputs are a qualified binary and the retained dispatch fixture. Verify
+ provenance before reading, then compare the public inputs and original frame.
+ No worker, planner, reviewer, fixture edit or new control execution is needed.
+ """
+ out.mkdir(mode=0o700,parents=True,exist_ok=False)
+ fixture=inspection.native.fixture
+ qualification=json.loads(profile.read_bytes())
+ assert qualification['no_fixture_feature'] and qualification['sha256']==fixture.digest(binary.read_bytes())
+ proof=json.loads((previous/'result.json').read_bytes())
+ assert 'managed-planner-applies-review-retry-without-review-debit' in proof['checks']
+ setup=json.loads((previous/'inspection/setup.json').read_bytes())
+ root,work=Path(setup['root']),setup['work']
+ environment=dict(os.environ,CODEX_HOME=str(root/'codex-home'))
+ def call(label,args,request=None,exe=binary):
+  return invoke(exe,root,out,label,args,request,environment)
+ code,wire=call('before',['work','show',work]);assert code==0,wire
+ before=wire['work']
+ assert before==json.loads((previous/'after-protocol-dispatch.stdout').read_bytes())['work']
+ task=next(task for task in before['tasks'] if task['id']=='task')
+ review=task['independent_review'];assert review['state']=='error' and task['status']=='submitted'
+ frame=root/'.swarm'/('native-review-'+fixture.digest(review['id'].encode())+'.receipt')
+ original=(previous/'retained-original.frame').read_bytes();assert frame.read_bytes()==original
+ rows=finance(root,work)
+ request=dict(schema_version=1,event_id='managed-review-read-'+uuid.uuid4().hex,expected_revision=before['revision'],task_id=task['id'])
+ if before_binary:
+  code,wire=call('old-input-refusal',['task','review-inputs',work],request,before_binary)
+  assert code!=0 and 'task-validation-review-recovery-unported' in json.dumps(wire),wire
+ code,wire=call('stale-input-refusal',['task','review-inputs',work],dict(request,expected_revision=before['revision']-1))
+ assert code!=0 and 'review-revision-conflict' in json.dumps(wire),wire
+ code,inputs=call('current-inputs',['task','review-inputs',work],request);assert code==0,inputs
+ body=json.loads(inputs['prompt'].rsplit('Do not use tools.\n',1)[1])
+ old=json.loads((previous/'valid-inputs.stdout').read_bytes())
+ assert inputs['materials']==old['materials'] and inputs['managed_protocol']==old['managed_protocol']
+ assert body['inspection_only'] and not body['native_invocation_supported'] and not body['native_verdict_supported']
+ assert body['review_recovery']['review']==review['id'] and body['review_recovery']['instruction']==task['next']
+ assert body['review_recovery']['original_body_sha256']==original.split(b'\n',3)[2].decode()
+ code,wire=call('after',['work','show',work]);assert code==0 and wire['work']==before,wire
+ assert finance(root,work)==rows and frame.read_bytes()==original
+ fixture.publish(out/'result.json',dict(status='PASS',case='managed-protocol-retry-inspection',original_from=str(previous),review_id=review['id'],work_revision=before['revision'],original_frame_sha256=fixture.digest(original),prompt_sha256=inputs['prompt_sha256'],paid_provider=False,accepted=False))
+ print('MANAGED_PROTOCOL_RETRY_INSPECTION_PASS',flush=True)
+
+
+def bind_protocol_supplement(binary,profile,out,previous,source_file):
+ """Attach one owned bundle and verify its effective read-only reviewer inputs.
+
+ Reuse the same failed managed fixture and retain its originals. The explicit
+ source file is operator-owned test input. Incorrect hashes and a second binding
+ must refuse. The only successful mutation adds the evidence revision.
+ """
+ out.mkdir(mode=0o700,parents=True,exist_ok=False)
+ fixture=inspection.native.fixture
+ qualification=json.loads(profile.read_bytes())
+ assert qualification['no_fixture_feature'] and qualification['sha256']==fixture.digest(binary.read_bytes())
+ previous_result=json.loads((previous/'result.json').read_bytes())
+ assert previous_result['status']=='PASS' and previous_result['case']=='managed-protocol-retry-inspection'
+ dispatch=Path(previous_result['original_from'])
+ setup=json.loads((dispatch/'inspection/setup.json').read_bytes())
+ root,work=Path(setup['root']),setup['work']
+ environment=dict(os.environ,CODEX_HOME=str(root/'codex-home'))
+ sources=json.loads(source_file.read_bytes())
+ def call(label,verb,request=None):
+  return invoke(binary,root,out,label,verb,request,environment)
+ code,wire=call('before',['work','show',work]);assert code==0,wire
+ before=wire['work'];assert before==json.loads((previous/'after.stdout').read_bytes())['work']
+ task=next(task for task in before['tasks'] if task['id']=='task');review=task['independent_review']
+ frame=root/'.swarm'/('native-review-'+fixture.digest(review['id'].encode())+'.receipt')
+ exact_frame=frame.read_bytes();assert fixture.digest(exact_frame)==previous_result['original_frame_sha256']
+ rows=finance(root,work)
+ request=dict(schema_version=1,expected_revision=before['revision'],event_id='bind-review-evidence-'+uuid.uuid4().hex,task_id=task['id'])
+ broken=json.loads(json.dumps(sources))
+ projection=next(source for source in broken if source.get('original'))
+ projection['original']['sha256']='0'*64
+ verb=['task','review-supplement',work]
+ code,error=call('wrong-original',verb,dict(request=request,sources=broken));assert code!=0 and 'review-supplement-original' in json.dumps(error),error
+ code,wire=call('after-refusal',['work','show',work]);assert code==0 and wire['work']==before
+ code,bound=call('bind',verb,dict(request=request,sources=sources));assert code==0,bound
+ current=bound['work'];assert current==dict(before,revision=before['revision']+1,updated=current['updated'])
+ code,error=call('duplicate',verb,dict(request=dict(request,expected_revision=current['revision']),sources=sources));assert code!=0 and 'review-supplement-already-bound' in json.dumps(error),error
+ live=dict(request,expected_revision=current['revision'],event_id='inspect-review-evidence-'+uuid.uuid4().hex)
+ code,inputs=call('effective-inputs',['task','review-inputs',work],live);assert code==0,inputs
+ prior=json.loads((previous/'current-inputs.stdout').read_bytes())
+ complete={source['name']:source for source in inputs['materials']}
+ assert all(complete[source['name']]==source for source in prior['materials'])
+ assert len(complete)==len(prior['materials'])+len(sources)
+ body=json.loads(inputs['prompt'].rsplit('Do not use tools.\n',1)[1])
+ context=inputs['managed_protocol']['context']
+ assert context['candidate_commit']==prior['managed_protocol']['context']['candidate_commit']
+ assert body['inspection_only'] and not body['native_invocation_supported']
+ for entry in sources:
+  name='supplement/'+entry['name']
+  assert complete[name]['sha256']==entry['sha256'] and complete[name]['content']==entry['content']
+  assert any(s['path']==name and s['sha256']==entry['sha256'] for s in context['sources'])
+  if entry.get('original'):
+   original=entry['original']
+   assert original['base64'] not in inputs['prompt']
+   assert dict(projection=name,projection_sha256=entry['sha256'],original=original['name'],original_sha256=original['sha256'],comparison_sha256=original['comparison_sha256']) in body['supplement_originals']
+ code,wire=call('after',['work','show',work]);assert code==0 and wire['work']==current
+ assert finance(root,work)==rows and frame.read_bytes()==exact_frame
+ fixture.publish(out/'result.json',dict(status='PASS',case='managed-protocol-review-supplement',old_revision=before['revision'],new_revision=current['revision'],candidate=context['candidate_commit'],sources={a['name']:a['sha256'] for a in sources},attached_body_sha256=bound['body_sha256'],original_frame_sha256=fixture.digest(exact_frame),paid_provider=False,accepted=False))
+ print('MANAGED_PROTOCOL_REVIEW_SUPPLEMENT_PASS',flush=True)
+
+
 def main():
  """Freeze actual normal-profile binary and the maintained helper import closure."""
  parser=argparse.ArgumentParser(description=__doc__)
  for name in ['binary','profile','output']:parser.add_argument('--'+name,type=Path,required=True)
  parser.add_argument('--extra-tracked',type=int,default=0)
- parser.add_argument('--case',choices=['pass','partial','publish-refusal','source','startup','protocol'],default='pass');parser.add_argument('--reuse-from',type=Path);parser.add_argument('--before-binary',type=Path);parser.add_argument('--recover-from',type=Path)
+ parser.add_argument('--case',choices=['pass','partial','protocol','protocol-dispatch','publish-refusal','source','startup'],default='pass');parser.add_argument('--reuse-from',type=Path);parser.add_argument('--before-binary',type=Path);parser.add_argument('--recover-from',type=Path)
+ parser.add_argument('--inspect-retry-from',type=Path)
+ parser.add_argument('--bind-supplement-from',type=Path);parser.add_argument('--supplement-sources',type=Path)
  a=parser.parse_args();out=a.output.resolve();fixture=inspection.native.fixture
  inputs=dict(binary=str(a.binary.resolve()),binary_sha256=fixture.digest(a.binary.read_bytes()),profile_sha256=fixture.digest(a.profile.read_bytes()),helpers=inspection.native.helper_inputs(Path(__file__)),global_watchdog=None)
  try:
-  if a.recover_from:recover_original(a.binary.resolve(),a.profile.resolve(),out,a.recover_from.resolve())
+  if a.bind_supplement_from:
+   if a.supplement_sources is None:parser.error('--bind-supplement-from requires --supplement-sources')
+   bind_protocol_supplement(a.binary.resolve(),a.profile.resolve(),out,a.bind_supplement_from.resolve(),a.supplement_sources.resolve())
+  elif a.inspect_retry_from:inspect_protocol_recovery(a.binary.resolve(),a.profile.resolve(),out,a.inspect_retry_from.resolve(),a.before_binary.resolve() if a.before_binary else None)
+  elif a.recover_from:recover_original(a.binary.resolve(),a.profile.resolve(),out,a.recover_from.resolve())
   else:run(a.binary.resolve(),a.profile.resolve(),out,a.case,reuse=a.reuse_from.resolve() if a.reuse_from else None,before_binary=a.before_binary.resolve() if a.before_binary else None,extra_tracked=a.extra_tracked)
   assert fixture.digest(a.binary.read_bytes())==inputs['binary_sha256'] and all(fixture.digest(Path(f).read_bytes())==h for f,h in inputs['helpers'].items())
   fixture.publish(out/'inputs.json',inputs)

@@ -152,7 +152,7 @@ fn launch(error: A) -> E {
 /// Completed opinion observation is not admission: native job consumers still
 /// require their exact running record and publication verifies original custody.
 /// Fresh/public controls retain their absent-review check; no DTO grants a mode.
-fn review_source(review:Option<&crate::IndependentReview>)->ReviewSource<'_>{
+pub(super) fn review_source(review:Option<&crate::IndependentReview>)->ReviewSource<'_>{
     match review {
         Some(r) if matches!(r.state.as_str(),"passed"|"changes_requested")=>ReviewSource::RecordedOpinion(r),
         Some(r)=>ReviewSource::Claimed(r),
@@ -171,12 +171,12 @@ fn inputs(
     request: &Request,
     job: Option<&store::Job>,
 ) -> Result<Option<Inputs>, E> {
-    inputs_using(store,work,request,job,None)
+    inputs_using(store,work,request,job,ReviewSource::Fresh)
 }
-/// Internal reviewer observation names the exact current running record or a
-/// completed opinion for readonly source inspection;
-/// the shared submission guard compares it in full. This is no exec allowance.
-fn inputs_using(store:&RootStore,work:&str,request:&Request,job:Option<&store::Job>,review:Option<&crate::IndependentReview>)->Result<Option<Inputs>,E>{
+/// Observe the exact current submission under a source purpose already chosen
+/// by the internal caller. Submission compares the full reviewer record for
+/// claimed, recorded-opinion and checked readonly retry sources.
+fn inputs_using(store:&RootStore,work:&str,request:&Request,job:Option<&store::Job>,source:ReviewSource<'_>)->Result<Option<Inputs>,E>{
     let reservation = store.directory.reserve(false, false).map_err(E::Storage)?;
     let result = (|| {
         let settings = store.read_settings()?;
@@ -219,7 +219,7 @@ fn inputs_using(store:&RootStore,work:&str,request:&Request,job:Option<&store::J
                 &settings,
                 work,
                 &request,
-                review_source(review),
+                source,
                 RepositoryPurpose::Candidate,
             )
             .map_err(launch)?;
@@ -471,9 +471,9 @@ pub(super) fn acquire_job(
 /// Pin an existing completed control job for an internally selected current
 /// running reviewer or readonly completed opinion. Full submission equality and immutable checkpoint guards
 /// remain; fresh public controls still use None and cannot name this allowance.
-pub(super) fn acquire_for_review(store:&RootStore,job:&store::Job,candidate:&ManagedCandidate,review:Option<&crate::IndependentReview>, opinion_only: bool)->Result<Session,E>{
+pub(super) fn acquire_for_review(store:&RootStore,job:&store::Job,candidate:&ManagedCandidate,source:ReviewSource<'_>, opinion_only: bool)->Result<Session,E>{
     let request=Request{schema_version:1,event_id:job.event_id.clone(),expected_revision:job.work_revision,task_id:job.task_id.clone()};
-    let input=inputs_using(store,&job.work_id,&request,Some(job),review)?
+    let input=inputs_using(store,&job.work_id,&request,Some(job),source)?
         .ok_or(E::Refused("task-validation-managed-repository-required"))?;
     let initial=initial_artifacts(store,job,candidate)?;
     acquire(store,input,false,Some(candidate), focused_job(job)?, Some(&initial), true, opinion_only)
@@ -544,11 +544,11 @@ pub(super) fn prepare(
     request: &Request,
     data: &Captured,
 ) -> Result<Prepared, A> {
-    prepare_for_review(db,directory,root,settings,work,request,data,None)
+    prepare_for_review(db,directory,root,settings,work,request,data,ReviewSource::Fresh)
 }
-/// Borrow a checked reviewer record while recomputing the same complete source.
+/// Recompute the same complete source under the caller's checked review purpose.
 /// No descriptor, Git operation, mutation or process grant is created.
-pub(super) fn prepare_for_review(db:&rusqlite::Connection,directory:&crate::root_store::LocalDirectory,root:&Path,settings:&crate::EngineSettingsDocument,work:&str,request:&Request,data:&Captured,review:Option<&crate::IndependentReview>)->Result<Prepared,A>{
+pub(super) fn prepare_for_review(db:&rusqlite::Connection,directory:&crate::root_store::LocalDirectory,root:&Path,settings:&crate::EngineSettingsDocument,work:&str,request:&Request,data:&Captured,source:ReviewSource<'_>)->Result<Prepared,A>{
     let actual_instance = crate::root_store::observe_instance(db, directory)
         .map_err(|e| A::caused("task-validation-managed-root-instance", e))?;
     if actual_instance != data.root_instance {
@@ -560,7 +560,7 @@ pub(super) fn prepare_for_review(db:&rusqlite::Connection,directory:&crate::root
         settings,
         work,
         request,
-        review_source(review),
+        source,
         RepositoryPurpose::Candidate,
     )?;
     let limits = settings

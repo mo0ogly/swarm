@@ -8,7 +8,9 @@ pub use file_reader::TaskReviewFileReader;
 pub(super) mod inventory;
 pub use inventory::{ManagedReviewControlInput, ManagedReviewInventory, ManagedReviewPath};
 mod check;
+mod supplement;
 pub use check::TaskReviewCheck;
+pub use supplement::ReviewSupplementOutcome;
 pub use inputs::{TaskReviewInputs, ReviewInputSource};
 use super::{finished, task_validation, RootStore, RootStoreError as E};
 use serde::Serialize;
@@ -71,6 +73,7 @@ impl RootStore {
         self.with_prepared_review(
             work,
             raw,
+            false,
             |_, prepared, _| {
                 let planning = prepared.work.planning.as_deref();
                 let delivery_limit = planning.and_then(|planning| planning.reviewer.as_deref())
@@ -100,7 +103,7 @@ impl RootStore {
     /// refuse without mutation; typed read/codec and cleanup causes are retained.
     /// Returned text is private input data, never authority or an execution lease.
     pub fn materialize_task_review(&self, work: &str, raw: &[u8]) -> Result<TaskReviewInputs, E> {
-        self.with_prepared_review(work, raw, |tx, prepared, candidate| {
+        self.with_prepared_review(work, raw, true, |tx, prepared, candidate| {
             self.assemble_review_inputs(tx, prepared, candidate)
         }, |value, _| Ok(value))
     }
@@ -137,7 +140,8 @@ impl RootStore {
                     let plan=candidate.candidate().control_plan.as_ref().ok_or(E::Refused("review-managed-plan-required"))?;
                     let reports=plan.policies.iter().map(|policy|task_validation::submission(tx,&prepared.work,&policy.task_id)
                         .map_err(|e|E::Launch(Box::new(e)))).collect::<Result<Vec<_>,E>>()?;
-                    inputs::assemble_managed_using(&self.root,prepared,candidate,&reports,invocation,sizes)
+                    let supplement = supplement::read(self, tx, &prepared, candidate)?;
+                    inputs::assemble_managed_using(&self.root,prepared,candidate,&reports,invocation,sizes,supplement.as_ref())
                 }
                 None => inputs::assemble(&self.root, prepared, &submitted, sizes),
             }
@@ -152,6 +156,7 @@ impl RootStore {
         &self,
         work: &str,
         raw: &[u8],
+        inspect_retry: bool,
         consume: impl FnOnce(&rusqlite::Transaction<'_>, PreparedReview, Option<&task_validation::ReviewCandidate>) -> Result<T, E>,
         inspect: impl FnOnce(T, Option<&task_validation::ReviewCandidate>) -> Result<U, E>,
     ) -> Result<U, E> {
@@ -159,7 +164,11 @@ impl RootStore {
         let request = task_validation::decode(raw).map_err(launch)?;
         // Custody stays outside every snapshot/result wrapper, including failures
         // during reservation/rollback/assembly and the final outside-lock refresh.
-        let candidate=task_validation::acquire_review_candidate(self,work,&request)?;
+        let candidate = if inspect_retry {
+            task_validation::acquire_review_inspection(self,work,&request)?
+        } else {
+            task_validation::acquire_review_candidate(self,work,&request)?
+        };
         let result = (|| {
             let reservation = self.directory.reserve(false, false).map_err(E::Storage)?;
             let result=(||{
@@ -230,9 +239,25 @@ impl RootStore {
         if current.planning.as_deref().is_some_and(|p| p.repository.is_some()) && candidate.is_none() {
             return Err(E::Refused("review-managed-candidate-unported"));
         }
-        let recovery = self.review_recovery(tx, &current, &request.task_id, review, &settings)?;
+        let recovery = if let Some(original) = candidate.and_then(|held| held.inspection_retry()) {
+            if review.is_some() {
+                return Err(E::Refused("review-managed-inspection-only"));
+            }
+            let recovery = self.managed_review_recovery(tx, &current, &request.task_id, &settings)?
+                .ok_or(E::Refused("review-managed-recovery-changed"))?;
+            if recovery.previous != original.previous || recovery.directive != original.directive
+                || recovery.validation.receipt_sha256 != original.validation.receipt_sha256
+            {
+                return Err(E::Refused("review-managed-recovery-changed"));
+            }
+            Some(recovery)
+        } else {
+            self.review_recovery(tx, &current, &request.task_id, review, &settings)?
+        };
         let source = if let Some(candidate)=candidate {
-            if recovery.is_some(){return Err(E::Refused("review-managed-recovery-unported"));}
+            if recovery.is_some() && candidate.inspection_retry().is_none() {
+                return Err(E::Refused("review-managed-recovery-unported"));
+            }
             candidate.preview(self,tx,&settings,work,request,review)
         }else{match (review, recovery.as_ref()) {
             (None, Some(recovery)) => task_validation::prepare_reviewer_retry_preview(
@@ -324,6 +349,14 @@ impl RootStore {
         Ok(PreparedReview { work: current, preview, workflow, controls, settings,
             admission_source_sha256: source.source_sha256, recovery })
     }
+}
+
+/// Read canonical reports for exactly the held candidate's control cohort.
+/// Borrow the caller's snapshot and preserve failures without partial reports.
+fn managed_reports(tx: &rusqlite::Transaction<'_>, work: &crate::Work, candidate: &task_validation::ReviewCandidate) -> Result<Vec<crate::TaskReportRequest>, E> {
+    let plan = candidate.candidate().control_plan.as_ref().ok_or(E::Refused("review-managed-plan-required"))?;
+    plan.policies.iter().map(|policy| task_validation::submission(tx, work, &policy.task_id)
+        .map_err(|error| E::Launch(Box::new(error)))).collect()
 }
 
 // The historical internal module name preserves existing replay filters. Normal

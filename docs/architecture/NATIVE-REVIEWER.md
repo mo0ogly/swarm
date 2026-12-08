@@ -505,6 +505,32 @@ l’exécution productrice, les contrôles, le rapport et le débit. Le rejeu v�
 l’événement sans muter. Le prochain appel reste une commande distincte, soumise
 au quota, au prévol et aux preuves courantes. L’archivage n’accepte aucune tâche.
 
+Un refus du protocole après une sortie zéro, avec le texte original conservé,
+reste exclu de cet archivage. Le répartiteur des décisions gérées transmet
+`review-retry` au contrôle existant de reprise du reviewer. Ce contrôle exige
+notamment l’original vérifié, une entrée remise au superviseur et une capacité
+de revue disponible. La décision met à jour l’instruction corrective et
+acquitte l’entrée. `task review-inputs` peut rouvrir le candidat en lecture
+seule lorsque le moteur retrouve cette décision et le reçu vérifié. Il
+compare les pièces reconstituées et les contrôles à l’inventaire de la revue
+refusée. L’instruction corrective reste attribuée à sa décision dans la trame
+et n’est pas une pièce de critère. Le mode lecture seule ne consomme pas
+d’appel. Le rattachement de pièces supplémentaires et la nouvelle invocation
+restent à qualifier.
+
+`task review-supplement WORK --input FILE --root ROOT --json` enregistre un
+lot de pièces pour le refus vérifié. Le document contient `request` avec les
+quatre champs de `review-inputs` et `sources`. Chaque pièce a un `name`, un
+`content` UTF-8 et un `sha256`. Une projection peut porter `original` avec
+`name`, `sha256`, `base64` et `comparison_sha256`. Ce dernier champ référence
+la preuve de comparaison fournie par l’opérateur. Le moteur vérifie le hash
+du binaire original et du texte reçu. La conversion Word est vérifiée
+séparément. La commande ajoute une révision de preuve. Un lot déjà enregistré,
+un hash incorrect, une révision périmée ou un dépassement de limite est refusé.
+`review-inputs` relit l’événement et le cadre durable puis expose les textes
+dans le catalogue `supplement/`. Le binaire original reste dans le cadre
+privé. Ce parcours d’inspection ne démarre pas la prochaine revue.
+
 ## Exécuter et reprendre depuis le CLI normal
 
 `task review WORK --input FILE --root ROOT --json` prend les quatre champs des

@@ -75,7 +75,7 @@ impl RootStore {
         };
         let canonical = serde_json::to_vec(&native)
             .map_err(|e| launch(A::caused("review-check-request-invalid", e)))?;
-        self.with_prepared_review(work, &canonical, |tx, prepared, candidate| {
+        self.with_prepared_review(work, &canonical, false, |tx, prepared, candidate| {
             let settings = prepared.settings.clone();
             let inputs = self.assemble_review_inputs(tx, prepared, candidate)?;
             if inputs.prompt_sha256 != request.prompt_sha256 {

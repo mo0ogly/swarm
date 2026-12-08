@@ -3247,6 +3247,24 @@ refuses that write, so the variant stays NOT QUALIFIED with its limit visible
 pid/ppid are coherence fields — never a process-identity qualification; the
 real NEW producer and raw frame remain Codex's personal steps.
 
+FR — Pour vérifier le routage géré d'un refus de protocole, sélectionner
+`--case protocol-dispatch` dans `tests/rust_native_managed_reviewer.py` avec
+le binaire natif qualifié, son reçu de profil et un répertoire de preuve neuf.
+Le scénario produit un refus du reviewer inerte, conserve le reçu original
+et demande au planificateur inerte d'appliquer `review-retry`. Il compare la
+tâche, les contrôles, la revue et le registre des appels avant et après la
+décision. Une activation de planification est attendue. La fixture laisse la
+reprise du reviewer et l'admission de ses pièces complémentaires ouvertes.
+
+EN — To verify managed routing after a protocol refusal, use
+`--case protocol-dispatch` in `tests/rust_native_managed_reviewer.py` with the
+qualified native binary, its profile receipt and a fresh evidence directory.
+The case produces an inert reviewer refusal, retains the original receipt and
+asks the inert planner to apply `review-retry`. It compares the task, controls,
+review and call ledger before and after the decision. One planner activation
+is expected. Reviewer retry and admission of its supplemental evidence remain
+outside the fixture's coverage.
+
 The source case checks actual shared-lane writer contention, retained custody
 after repository-capability close, wrong Root/candidate, bare and lock inode
 substitution/refusal/restoration, explicit source close/writer recovery and

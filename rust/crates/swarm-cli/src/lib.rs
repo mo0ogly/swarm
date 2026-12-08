@@ -901,7 +901,7 @@ fn execute(
     if a.pos[0] == "task" && a.pos.get(1).is_some_and(|v| v == "validation-diagnostics") {
         return task_validation::diagnostics(a, out);
     }
-    if a.pos[0] == "task" && a.pos.get(1).is_some_and(|v| matches!(v.as_str(), "review-refresh" | "review-preview" | "review-inputs" | "review-check" | "baseline-preview" | "publication-preview" | "publish" | "retain-handoff" | "validation-preview" | "validation-candidate" | "validate" | "validation-reconcile" | "validation-retire")) {
+    if a.pos[0] == "task" && a.pos.get(1).is_some_and(|v| matches!(v.as_str(), "review-refresh" | "review-preview" | "review-inputs" | "review-supplement" | "review-check" | "baseline-preview" | "publication-preview" | "publish" | "retain-handoff" | "validation-preview" | "validation-candidate" | "validate" | "validation-reconcile" | "validation-retire")) {
         return task_validation::execute(a, out);
     }
     if matches!(
