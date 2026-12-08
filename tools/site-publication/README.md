@@ -36,8 +36,10 @@ Under the existing deployment lock, the publisher clones the exact baseline, app
 python3 tools/site-publication/test_publication_sitemap.py
 ```
 
-Nine named tests exercise valid add/retirement, private exclusion, stale sitemap, generation/write refusal and recovery, language/noindex conflict, generator identity, removal acknowledgement and postactivation rollback. Service/network checks are explicit doubles; archive assembly, filesystem generation, activation pointers and rollback logic run in isolated roots. A retained original publisher fixture reproduces the previous sitemap-delta rejection. These tests never create or retire a production article.
+Eleven named tests exercise valid add/retirement, private exclusion, stale sitemap, generation/write refusal and recovery, language/noindex conflict, generator identity, removal acknowledgement and postactivation rollback. Service/network checks are explicit doubles; archive assembly, filesystem generation, activation pointers and rollback logic run in isolated roots. A retained original publisher fixture reproduces the previous sitemap-delta rejection. These tests never create or retire a production article.
 
 A fresh full site build and the installed live check match the current public 60-URL sitemap. All 420 public files, release, configuration/service identities and three established LIA witnesses remained unchanged during installation. This is not future production add/remove acceptance, global LIA validation or a Google indexing guarantee.
 
 [Notes françaises](README.fr.md)
+
+The deployer stages its inventory and verification receipt before committing the public inventory. An earlier error restores the previous release. If final receipt publication fails after inventory commit, the error identifies the active release and the retained pending receipt.

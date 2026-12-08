@@ -111,6 +111,46 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual((self.root/'current').resolve(),self.old)
         self.assertTrue(json.loads((self.root/'deployments/new/failure.json').read_text())['rollbackVerified'])
 
+    def test_inventory_stage_failure_rolls_back(self):
+        """Keep the original pointer and inventory after a post-activation IO failure."""
+        path, _ = self.prepare()
+        inventory = self.root / 'inventory.json'
+        old_bytes = json.dumps(self.base['inventory']).encode()
+        inventory.write_bytes(old_bytes)
+        original_open = Path.open
+
+        def fail_inventory_stage(target, *args, **kwargs):
+            if target == self.root / 'inventory.new.json':
+                raise OSError('inventory stage refused')
+            return original_open(target, *args, **kwargs)
+
+        with patch.object(Path, 'open', fail_inventory_stage):
+            with self.assertRaisesRegex(OSError, 'inventory stage refused'):
+                self.run_publisher(path)
+        self.assertEqual((self.root / 'current').resolve(), self.old)
+        self.assertEqual(inventory.read_bytes(), old_bytes)
+        evidence = self.root / 'deployments/new'
+        self.assertFalse((evidence / 'result.json').exists())
+        self.assertTrue(json.loads((evidence / 'failure.json').read_text())['rollbackVerified'])
+
+    def test_final_receipt_failure_reports_active_release(self):
+        """After inventory commit, retain the pending receipt and report the applied state."""
+        path, config = self.prepare()
+        original_replace = publisher.os.replace
+
+        def fail_final_receipt(source, target):
+            if Path(target).name == 'result.json':
+                raise OSError('receipt publication refused')
+            return original_replace(source, target)
+
+        with patch.object(publisher.os, 'replace', side_effect=fail_final_receipt):
+            with self.assertRaisesRegex(RuntimeError, 'Release and inventory are active'):
+                self.run_publisher(path)
+        self.assertEqual((self.root / 'current').resolve(), self.root / 'releases/new')
+        self.assertEqual(json.loads((self.root / 'inventory.json').read_text()), config['inventory'])
+        self.assertTrue((self.root / 'deployments/new/result.pending.json').is_file())
+        self.assertFalse((self.root / 'deployments/new/result.json').exists())
+
     def test_missing_generator_and_unacknowledged_retirement_refuse(self):
         """Missing generator identity and unacknowledged removals cannot activate."""
         path,config=self.prepare('remove')

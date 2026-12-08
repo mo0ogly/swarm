@@ -72,6 +72,19 @@ def check_lia(witnesses):
     return observed
 
 
+def stage_json(path, value):
+    """Create and synchronize a fresh publication record.
+
+    Existing files and write errors are reported to the deployment coordinator;
+    this helper never replaces a live pointer or inventory.
+    """
+    with path.open('x', encoding='utf-8') as stream:
+        json.dump(value, stream, indent=2)
+        stream.write('\n')
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
 def main(config_path=None):
     """Validate, activate, verify every HTTPS file and preserve the prior release.
 
@@ -81,6 +94,8 @@ def main(config_path=None):
     Activation is an atomic owned symlink replacement. A post-activation failure
     restores the original pointer, verifies its public homepage and LIA witnesses,
     records the original failure and any rollback failure, then propagates it.
+    After inventory commit, a receipt publication error reports the active
+    release and the retained pending receipt for recovery.
     This is content deployment evidence, not engine or global LIA qualification.
     """
     config = json.loads(Path(config_path or sys.argv[1]).read_text())
@@ -164,6 +179,13 @@ def main(config_path=None):
             lia = check_lia(baseline['liaWitnesses'])
             assert service_identity() == baseline['services']
             assert {p: digest(Path(p).read_bytes()) for p in baseline['configHashes']} == baseline['configHashes']
+            result = {'state': 'LIVE_HTTPS_VERIFIED', 'release': str(destination), 'previousRelease': str(previous), 'verifiedFiles': len(expected), 'articlesUpdated': len({n.split('/')[1] for n in set(archive_inventory) | removed if n.startswith('articles/')}), 'languagePages': len([n for n in archive_inventory if n.endswith(('/fr.html', '/en.html'))]), 'newArticleRoutes': int(operation == 'add'), 'operation': operation, 'removedFiles': sorted(removed), 'sitemap': sitemap, 'nginxAndLiaConfigsUnchanged': True, 'serviceIdentitiesUnchanged': True, 'liaWitnesses': lia, 'reloads': 0}
+            pending_result = evidence / 'result.pending.json'
+            stage_json(pending_result, result)
+            stage_json(evidence / 'public-inventory.json', expected)
+            temporary = root / ('inventory.' + config['releaseId'] + '.json')
+            stage_json(temporary, expected)
+            os.replace(temporary, root / 'inventory.json')
         except BaseException as error:
             failure = {'originalFailure': repr(error), 'restoredRelease': str(previous)}
             try:
@@ -177,15 +199,16 @@ def main(config_path=None):
                 failure['rollbackVerified'] = True
             except BaseException as rollback_error:
                 failure['rollbackFailure'] = repr(rollback_error)
-            (evidence / 'failure.json').write_text(json.dumps(failure, indent=2) + '\n')
+            try:
+                stage_json(evidence / 'failure.json', failure)
+            except OSError as receipt_error:
+                error.add_note(f'Failure receipt could not be written: {receipt_error}')
             print(json.dumps(failure), flush=True)
             raise
-        result = {'state': 'LIVE_HTTPS_VERIFIED', 'release': str(destination), 'previousRelease': str(previous), 'verifiedFiles': len(expected), 'articlesUpdated': len({n.split('/')[1] for n in set(archive_inventory) | removed if n.startswith('articles/')}), 'languagePages': len([n for n in archive_inventory if n.endswith(('/fr.html', '/en.html'))]), 'newArticleRoutes': int(operation == 'add'), 'operation': operation, 'removedFiles': sorted(removed), 'sitemap': sitemap, 'nginxAndLiaConfigsUnchanged': True, 'serviceIdentitiesUnchanged': True, 'liaWitnesses': lia, 'reloads': 0}
-        (evidence / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
-        (evidence / 'public-inventory.json').write_text(json.dumps(expected, indent=2) + '\n')
-        temporary = root / ('inventory.' + config['releaseId'] + '.json')
-        temporary.write_text(json.dumps(expected, indent=2) + '\n')
-        os.replace(temporary, root / 'inventory.json')
+        try:
+            os.replace(pending_result, evidence / 'result.json')
+        except OSError as error:
+            raise RuntimeError(f'Release and inventory are active; verified receipt remains at {pending_result}') from error
         print(json.dumps(result), flush=True)
 
 
