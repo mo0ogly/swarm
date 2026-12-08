@@ -320,3 +320,11 @@ assertions et valeurs des deux recettes restent inchangées. Les résultats
 historiques64/13 gardent leurs entrées d’origine : les nouveaux inventaires
 ne complètent pas rétroactivement une empreinte manquante ni ne constituent
 une nouvelle exécution ou qualification de leurs parcours.
+
+## Vérification du candidat dans la CI
+
+La CI réutilise le binaire construit, son profil par défaut et les intrants
+de compilation archivés pour les scénarios CLI contrôlés et le parcours HTTP
+authentifié en lecture seule. Le fournisseur et le connecteur du scénario CLI
+sont des doublures déterministes. Le parcours HTTP mesure les ressources
+servies sans qualifier le rendu navigateur ni l’installation.

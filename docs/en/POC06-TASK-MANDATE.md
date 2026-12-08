@@ -299,3 +299,11 @@ CPython, OS or compiler graph. Both recipes retain their steps, assertions and
 values. Historical64/13 results keep their original inputs: the new inventories
 do not retrospectively supply a missing hash and establish no new execution or
 qualification of either journey.
+
+## Candidate verification in CI
+
+The native-mandate CI step reuses the built binary, its default profile and
+the archived compiler inputs. It runs the existing controlled CLI scenarios
+and the read-only authenticated HTTP journey. The provider and connector in
+the CLI fixture are deterministic doubles. The HTTP journey measures served
+assets and does not qualify browser rendering or installation.
