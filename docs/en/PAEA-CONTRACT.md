@@ -46,6 +46,10 @@ carries no reply. The launcher restricts stdout to the authorized observer.
 This mode performs a recipient observation. It neither gives the worker the
 file contents nor grants permission to apply or reconcile.
 
+The Linux CLI fixture checks a valid attributed packet, a refused mismatched UID
+with empty stdout, and a fresh valid observation of the same generation and
+digest. It uses a private socketpair and a synthetic file with no write effect.
+
 ## Current capability
 
 The [PAEA plan](plans/actions-confiance/PAEA-APEX.md) retains delivered versions,

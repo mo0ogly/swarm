@@ -46,6 +46,11 @@ la socket de requête. Le lanceur protège stdout pour l’observateur habilité
 Ce mode exerce l’observation du destinataire, sans lecture des octets par le
 worker ni permission d’appliquer ou de réconcilier.
 
+La recette CLI Linux couvre un paquet attribué valide, le refus d'un UID
+configuré différent avec une sortie standard vide, puis une observation valide de
+la même génération et de la même empreinte. Elle utilise une paire de sockets
+privée et un fichier de fixture sans effet d'écriture.
+
 ## Capacité actuelle
 
 Le [plan PAEA](../plans/actions-confiance/PAEA-APEX.md) conserve les versions
