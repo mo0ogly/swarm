@@ -26,6 +26,16 @@ L’autorité peut lier une permission `effect.execute` au service `file.replace
 Cette liaison ne choisit aucun chemin et le futur destinataire doit encore
 vérifier le plan, le mandat et l’état courants sous réservation.
 
+Sur Linux, le destinataire peut relever les deux termes attendus avec
+`swarm paea file-target-check PARENT FICHIER --json` sous le compte propriétaire.
+Le parent doit être absolu, canonique, privé et détenu par le compte. Le fichier
+doit être régulier, privé et sans alias physique. Le moteur tient les descripteurs,
+lit sans mise à jour d’atime, puis vérifie que le nom et la génération n’ont pas
+changé. Une nouvelle génération peut conserver la même empreinte du contenu.
+La commande ne rend pas les octets et refuse toute lecture au compte worker.
+Le résultat est une observation ponctuelle. L’application doit encore contrôler
+l’état courant sous le mandat et la réservation de publication.
+
 ## Capacité actuelle
 
 Le [plan PAEA](../plans/actions-confiance/PAEA-APEX.md) conserve les versions

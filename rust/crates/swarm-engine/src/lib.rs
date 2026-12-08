@@ -18,6 +18,11 @@ pub mod passage_rank;
 pub mod p01_output_ledger;
 #[cfg(all(target_os = "linux", any(test, feature = "test-fixtures")))]
 pub mod sealed_action;
+#[cfg(target_os = "linux")]
+mod paea_file_target;
+#[cfg(target_os = "linux")]
+pub use paea_file_target::{observe_paea_file_target, PaeaFileTargetObservation};
+
 pub mod invoice_draft_pilot;
 pub use biba::{Integrity, BibaAccess, BibaDenied, check_biba};
 mod trust_types;

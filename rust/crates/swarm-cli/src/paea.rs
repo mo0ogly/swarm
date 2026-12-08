@@ -17,6 +17,10 @@ use swarm_engine::RootStore;
 /// failures are errors; no auxiliary state is written. Observation grants no
 /// authority and proves no acceptance.
 pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
+    #[cfg(target_os = "linux")]
+    if a.pos.get(1).is_some_and(|operation| operation == "file-target-check") {
+        return file_target_check(a, out);
+    }
     if a.pos.len() != 3
         || a.pos[1] != "reconcile-effects"
         || !a.input.is_empty()
@@ -72,4 +76,25 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
         }),
     };
     result
+}
+
+/// Read the recipient-owned target observation using the current OS identity.
+/// This path opens no Root, changes no state and returns no file bytes.
+/// Malformed options, storage refusals and output failures retain their causes.
+#[cfg(target_os = "linux")]
+fn file_target_check(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
+    if a.pos.len() != 4
+        || a.root != "."
+        || !a.input.is_empty()
+        || !a.output.is_empty()
+        || a.server
+        || !a.task.is_empty()
+        || a.phase != "delivery"
+    {
+        return Err(CliError::Usage);
+    }
+    let report = swarm_engine::observe_paea_file_target(Path::new(&a.pos[2]), &a.pos[3])
+        .map_err(|error| CliError::Root(Box::new(error)))?;
+    write_output(out, &json_bytes(&report).map_err(CliError::Output)?)?;
+    Ok(0)
 }

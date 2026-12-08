@@ -26,6 +26,16 @@ Permission to commit does not grant permission to reconcile. The binding
 selects no path. The eventual recipient must still check the current plan,
 mandate and target state under the held reservation.
 
+On Linux the recipient can observe the two expected terms using
+`swarm paea file-target-check PARENT FILE --json` under the owning OS account.
+The parent must be absolute, canonical, private and owned by that account.
+The file must be regular, private and single-linked. The engine holds the
+descriptors, reads without updating atime and then rechecks the currently
+named file and generation. A different generation can have the same content
+digest. The command returns no file bytes and requires the recipient's
+existing OS access. The result is a point-in-time observation. Publication
+still has to check current state under the mandate and held reservation.
+
 ## Current capability
 
 The [PAEA plan](plans/actions-confiance/PAEA-APEX.md) retains delivered versions,
