@@ -4,6 +4,7 @@ import contextlib
 import fcntl
 import hashlib
 from http.client import HTTPException
+import io
 import json
 import math
 import os
