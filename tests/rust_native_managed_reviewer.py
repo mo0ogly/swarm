@@ -521,7 +521,25 @@ def run(binary,profile,out,case='pass',reuse=None,before_binary=None,pending_dep
   if case=='pass':
    assert diagnostic_rows(call,work,producer,'diagnostic-replay-correlation',diagnostic_attempt)==candidates
    assert diagnostic_rows(call,work,producer,'diagnostic-exact-kind-no-match',diagnostic_attempt,'review-warn')==[]
+   # Web starts a real conductor. This observation is read-only and owns
+   # the fixture Root; quiesce its automatic mission before launching Web.
+   mission_before=call('diagnostic-http-mission-before',['mission','show',work])
+   was_paused=mission_before['paused']
+   assert isinstance(was_paused,bool),mission_before
+   if not was_paused:
+    call('diagnostic-http-pause',['mission','pause',work],dict(schema_version=1,
+         event_id='review-diag-http-pause-'+uuid.uuid4().hex,expected_revision=after['revision'],
+         reason='Isolated read-only review journal observation'))
+   assert call('diagnostic-http-paused',['mission','show',work])['paused'] is True
+   paused_work=shown('diagnostic-http-work-before')
    read_diagnostics_over_http(binary,root,out,environment,work,producer,diagnostic_attempt,candidates)
+   assert shown('diagnostic-http-work-after')==paused_work and finance(root,work)==rows
+   if not was_paused:
+    call('diagnostic-http-unpause',['mission','unpause',work],dict(schema_version=1,
+         event_id='review-diag-http-unpause-'+uuid.uuid4().hex,expected_revision=paused_work['revision'],
+         reason='Restore fixture mission control after closing the read-only server'))
+   assert call('diagnostic-http-mission-after',['mission','show',work])['paused'] is was_paused
+   assert shown('diagnostic-http-restored')['tasks']==after['tasks'] and finance(root,work)==rows
    checks.append('review-diagnostics-replay-filter-and-protected-http')
   fixture.publish(out/'result.json',dict(status='PASS',case=case,checks=checks,root=str(root),work=work,review_id=review['id'],paid_provider=False,accepted=False,model_authenticated=False,os_sandbox=False,global_watchdog=None))
   print('MANAGED_NATIVE_REVIEWER_PASS '+case+' '+str(len(checks))+' assertions',flush=True)
