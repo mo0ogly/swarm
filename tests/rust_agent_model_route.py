@@ -176,31 +176,35 @@ class Fixture:
         assert code == 0, (self.label,args,code,value)
         return value
 
-    def configure_team(self, team_provider=None):
-        """Attach the inert fixture's one task and retain its new revision.
+    def configure_team(self, team_provider=None, *, work=None, task='task', workspace=None):
+        """Attach an owned fixture task with the public configuration contract.
 
-        Use only public authorization and attachment. The provider is a local
-        test command and no launch or review follows from configuration.
+        Default to the fixture's initial work and workspace. A sibling Work
+        receives its own returned revision, leaving the initial worker request
+        untouched. Public authorization and attachment start no provider.
         """
+        work = self.work if work is None else work
+        workspace = self.workspace if workspace is None else workspace
         if team_provider is not None:
             self.team_provider = team_provider
             self.save_provider()
-        current = self.ok(['work', 'show', self.work])['work']
-        authorized = self.ok(['task', 'update', self.work], dict(
+        current = self.ok(['work', 'show', work])['work']
+        authorized = self.ok(['task', 'update', work], dict(
             schema_version=1, event_id='authorize-fixture-task', expected_revision=current['revision'],
-            id='task', validation_policy={'mode': 'human'},
+            id=task, validation_policy={'mode': 'human'},
         ))['work']
-        attached = self.ok(['planning', 'attach', self.work], dict(
+        attached = self.ok(['planning', 'attach', work], dict(
             schema_version=1, event_id='attach-fixture-team', expected_revision=authorized['revision'],
             provider='team-fixture' if self.team_provider else 'fixture',
             level='standard', max_activations=1, max_review_calls=1,
-            max_tasks=1, max_decisions=1, task_scopes={'task': 'worker-scope'},
-            task_workspaces={'task': str(self.workspace)},
+            max_tasks=1, max_decisions=1, task_scopes={task: 'worker-scope'},
+            task_workspaces={task: str(workspace)},
             checks={'req-1': [dict(id='fixture-provider-ready',
                 command=['python3', '-c', "import os; assert os.access('codex', os.X_OK)"],
                 inputs=['codex'], justification='Check the owned test provider is executable')]},
         ))
-        self.request['expected_revision'] = attached['revision']
+        if work == self.work and task == self.request['task_id']:
+            self.request['expected_revision'] = attached['revision']
         return attached
 
     def prepare(self, preview=False):

@@ -146,6 +146,7 @@ def unmapped_final_intent_probe(binary, output):
     program="#!/usr/bin/python3\nimport sys,json\nsys.stdin.buffer.read()\nprint(json.dumps("+repr(dict(
         type='item.completed',item=dict(id='final',type='agent_message',text=intent)))+"),flush=True)\n"
     publish(f.root/'codex',program.encode());os.chmod(f.root/'codex',0o700)
+    f.configure_team()
     preview=f.prepare(True);f.request['model_policy_hash']=preview['agent']['model_route']['policy_hash']
     f.prepare();code,reply=f.call(['agent','run','session'])
     agent=f.ok(['agent','show','session'])['agent']
@@ -169,6 +170,7 @@ class Run:
         # through public persisted Admin validation. Launch cannot relax a
         # provider policy; product defaults/ceilings are never bypassed.
         self.f.settings_change(runtime_max_consecutive_errors_default=str(planned_denials+1))
+        self.f.configure_team()
         preview = self.f.prepare(True)
         require(preview['preview_only'] and not preview['process_started'], 'preview-is-inert')
         self.f.request['model_policy_hash'] = preview['agent']['model_route']['policy_hash']
@@ -350,7 +352,8 @@ def new_sibling(run, requester=False):
     f.ok(['budget','apply',work],dict(schema_version=1,event_id='budget-b',expected_revision=2,
         budget=dict(limit_usd=10,reserve_per_launch_usd=1,estimate_source='Owned native sibling fixture',reference_date='2026-11-09')))
     workspace=f.root/'i0-workspace-b';workspace.mkdir(mode=0o700)
-    request=dict(schema_version=1,event_id='session-b',expected_revision=3,task_id='task-b',provider='fixture',
+    attached=f.configure_team(work=work,task='task-b',workspace=workspace)
+    request=dict(schema_version=1,event_id='session-b',expected_revision=attached['revision'],task_id='task-b',provider='fixture',
                  capture_output=True,workspace=str(workspace))
     preview=f.ok(['agent','preview',work],request)
     request['model_policy_hash']=preview['agent']['model_route']['policy_hash']
