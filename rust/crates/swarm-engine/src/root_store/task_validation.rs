@@ -48,8 +48,9 @@ pub(super) struct Request {
     pub(super) expected_revision: i64,
     pub(super) task_id: String,
 }
-/// Strict common command projection; version1 is a protocol invariant, not an
-/// operator policy. Invalid names/revision/unknown fields refuse before any IO.
+/// Decode the shared request for ordinary (v1) or focused managed (v2) controls.
+/// Invalid versions, names, revisions and unknown fields refuse before any IO.
+/// Version selection supplies neither action authority nor a process permit.
 pub(super) fn decode(raw: &[u8]) -> Result<Request, E> {
     const FIELDS: Fields = &[
         ("schema_version", Kind::Int64),
@@ -621,28 +622,29 @@ mod tests {
     /// native schema/revision/name invariants are distinct from operator policy.
     #[test]
     fn validation_request_cannot_supply_execution_authority() {
-        let valid = serde_json::json!({"schema_version":1,"event_id":"check","expected_revision":4,"task_id":"task"});
-        assert!(decode(&serde_json::to_vec(&valid).unwrap()).is_ok());
-        // Version 2 names the focused managed control and is a valid frame;
-        // any other version stays refused.
-        let focused = serde_json::json!({"schema_version":2,"event_id":"check","expected_revision":4,"task_id":"task"});
-        assert!(decode(&serde_json::to_vec(&focused).unwrap()).is_ok());
-        for patch in [
-            serde_json::json!({"actor":"operator"}),
-            serde_json::json!({"origin":"automatic"}),
-            serde_json::json!({"command":["python3"]}),
-            serde_json::json!({"agent_id":"another"}),
-            serde_json::json!({"expected_revision":0}),
-            serde_json::json!({"schema_version":0}),
-            serde_json::json!({"schema_version":3}),
-            serde_json::json!({"task_id":"../outside"}),
-        ] {
-            let mut invalid = valid.clone();
-            invalid
-                .as_object_mut()
-                .unwrap()
-                .extend(patch.as_object().unwrap().clone());
-            assert!(decode(&serde_json::to_vec(&invalid).unwrap()).is_err());
+        for schema_version in [1, 2] {
+            let valid = serde_json::json!({
+                "schema_version": schema_version,
+                "event_id": "check",
+                "expected_revision": 4,
+                "task_id": "task",
+            });
+            let request = decode(&serde_json::to_vec(&valid).unwrap()).unwrap();
+            assert_eq!(request.schema_version, schema_version);
+            for patch in [
+                serde_json::json!({"actor":"operator"}),
+                serde_json::json!({"origin":"automatic"}),
+                serde_json::json!({"command":["python3"]}),
+                serde_json::json!({"agent_id":"another"}),
+                serde_json::json!({"expected_revision":0}),
+                serde_json::json!({"schema_version":0}),
+                serde_json::json!({"schema_version":3}),
+                serde_json::json!({"task_id":"../outside"}),
+            ] {
+                let mut invalid = valid.clone();
+                invalid.as_object_mut().unwrap().extend(patch.as_object().unwrap().clone());
+                assert!(decode(&serde_json::to_vec(&invalid).unwrap()).is_err());
+            }
         }
     }
 }
