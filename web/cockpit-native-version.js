@@ -86,3 +86,221 @@
 
   globalThis.SwarmNativeVersionHooks = Object.freeze({ read });
 })();
+
+(() => {
+  // Snapshot the native page's declared, versioned scripts after the HTML parser has
+  // finished. A fixed build reference is supplied separately during qualification.
+  const cockpitScriptPaths = Array.from(document.querySelectorAll('script[src]'), (script) =>
+    new URL(script.src));
+  const evidenceStrings = {
+    fr: {
+      title: 'Vérifier les scripts du cockpit',
+      help: 'Swarm recharge les scripts dans votre session et mesure les réponses. Le rapport contient leurs empreintes et les données Réseau disponibles.',
+      run: 'Mesurer les réponses',
+      download: 'Télécharger le rapport JSON',
+      close: 'Fermer',
+      running: 'Mesure en cours…',
+      ready: (measured, total, fresh) => measured + '/' + total +
+        ' réponses mesurées · ' + fresh + '/' + total + ' transferts réseau observés.',
+      error: 'Mesure interrompue. Vérifiez que la session est toujours ouverte, puis relancez.',
+      unsupported: 'Cette page ne permet pas la mesure ou un service worker contrôle les requêtes.',
+      changed: 'La version ou le contrôle des requêtes a changé pendant la mesure. Rechargez la page.',
+    },
+    en: {
+      title: 'Verify cockpit scripts',
+      help: 'Swarm fetches the scripts again in your session and measures the responses. The report includes their hashes and the available network data.',
+      run: 'Measure responses',
+      download: 'Download JSON report',
+      close: 'Close',
+      running: 'Measuring responses…',
+      ready: (measured, total, fresh) => measured + '/' + total +
+        ' responses measured · ' + fresh + '/' + total + ' network transfers observed.',
+      error: 'Measurement stopped. Check that your session is still open, then try again.',
+      unsupported: 'Measurement is unavailable on this page or a service worker controls the requests.',
+      changed: 'The version or request control changed during measurement. Reload the page.',
+    },
+  };
+
+  /**
+   * Read one declared script through the protected session. Return only its status,
+   * MIME, byte count and SHA-256 of the decoded body. HTTP and IO failures remain
+   * explicit observations and never contribute a digest.
+   */
+  async function measureCockpitScript(url) {
+    let response;
+    try {
+      response = await fetch(url, {credentials: 'same-origin', cache: 'no-store', redirect: 'error'});
+    } catch {
+      return {url, result: 'request_failed'};
+    }
+    const type = response.headers.get('Content-Type') || '';
+    const metadata = {url, finalUrl: response.url, status: response.status, type};
+    if (response.status !== 200 || response.redirected || response.url !== url ||
+        !/^(application|text)\/(java|ecma)script(?:\s*;|$)/i.test(type) ||
+        response.headers.has('Content-Range')) {
+      return {...metadata, result: 'unexpected_response'};
+    }
+    try {
+      const bytes = await response.arrayBuffer();
+      const digest = await crypto.subtle.digest('SHA-256', bytes);
+      const sha256 = Array.from(new Uint8Array(digest), (byte) =>
+        byte.toString(16).padStart(2, '0')).join('');
+      return {...metadata, bytes: bytes.byteLength, sha256, result: 'measured'};
+    } catch {
+      return {...metadata, result: 'body_or_digest_failed'};
+    }
+  }
+
+  /**
+   * Bind fresh observations to the declared script set and compiled version metadata.
+   * Resource Timing provides network observations for these fetches. Missing or
+   * ambiguous entries remain visible. This report requires independent comparison
+   * to a build archive and cannot establish process identity.
+   */
+  async function collectCockpitScriptEvidence() {
+    const urls = [...new Set(cockpitScriptPaths.map((url) => url.href))];
+    if (!urls.length || !crypto.subtle || !globalThis.PerformanceObserver ||
+        navigator.serviceWorker?.controller ||
+        cockpitScriptPaths.some((url) => url.origin !== location.origin ||
+          !url.pathname.endsWith('.js') || url.search || url.hash || url.username || url.password)) {
+      throw new Error('unsupported');
+    }
+
+    const {binary: before} = await globalThis.SwarmNativeVersionHooks.read();
+    const timings = [];
+    const observer = new PerformanceObserver((list) => timings.push(...list.getEntries()));
+    let controllerChanged = false;
+    const noteControllerChange = () => { controllerChanged = true; };
+    navigator.serviceWorker?.addEventListener('controllerchange', noteControllerChange);
+    try {
+      if (navigator.serviceWorker?.controller) throw new Error('changed');
+      observer.observe({entryTypes: ['resource']});
+      const startedAt = performance.now();
+      const startedAtUtc = new Date().toISOString();
+      const results = [];
+      for (const url of urls) results.push(await measureCockpitScript(url));
+      const {binary: after} = await globalThis.SwarmNativeVersionHooks.read();
+      if (controllerChanged || navigator.serviceWorker?.controller ||
+          JSON.stringify(before) !== JSON.stringify(after)) {
+        throw new Error('changed');
+      }
+      timings.push(...observer.takeRecords());
+      const network = timings.filter((entry) => entry.startTime >= startedAt &&
+        entry.initiatorType === 'fetch' && urls.includes(entry.name)).map((entry) => ({
+        url: entry.name,
+        status: entry.responseStatus ?? null,
+        transferSize: entry.transferSize,
+        encodedBodySize: entry.encodedBodySize,
+        decodedBodySize: entry.decodedBodySize,
+        workerStart: entry.workerStart,
+        redirectStart: entry.redirectStart,
+        deliveryType: entry.deliveryType ?? null,
+      }));
+      for (const row of results) {
+        const matching = network.filter((entry) => entry.url === row.url);
+        const [entry] = matching;
+        row.networkTransferObserved = row.result === 'measured' && matching.length === 1 &&
+          entry.status === 200 && entry.transferSize > 0 && entry.workerStart === 0 &&
+          entry.redirectStart === 0 && entry.deliveryType === '' && entry.decodedBodySize === row.bytes;
+      }
+      return {
+        schemaVersion: 1, origin: location.origin, startedAt: startedAtUtc,
+        finishedAt: new Date().toISOString(), binaryBefore: before, binaryAfter: after,
+        results, network,
+      };
+    } finally {
+      observer.disconnect();
+      navigator.serviceWorker?.removeEventListener('controllerchange', noteControllerChange);
+    }
+  }
+
+  /**
+   * Add a native keyboard-operable report dialog to the cockpit tools menu.
+   * A completed measurement exposes one local download. Closing during a read
+   * hides the dialog and lets the read finish. Reopening shows the same attempt.
+   */
+  function installCockpitScriptEvidence() {
+    const tools = document.querySelector('.rail-settings-body');
+    if (!tools) return;
+
+    const dialog = document.createElement('dialog');
+    const header = document.createElement('header');
+    header.className = 'modal-header';
+    const heading = document.createElement('h2');
+    heading.id = 'cockpit-script-evidence-title';
+    header.append(heading);
+    dialog.setAttribute('aria-labelledby', heading.id);
+    const body = document.createElement('div');
+    body.className = 'modal-body';
+    const help = document.createElement('p');
+    help.id = 'cockpit-script-evidence-help';
+    dialog.setAttribute('aria-describedby', help.id);
+    const status = document.createElement('p');
+    status.setAttribute('role', 'status');
+    const run = document.createElement('button');
+    run.type = 'button';
+    run.className = 'primary';
+    const download = document.createElement('a');
+    download.download = 'swarm-scripts.json';
+    download.hidden = true;
+    const close = document.createElement('button');
+    close.type = 'button';
+    body.append(help, status, run, document.createTextNode(' '), download,
+      document.createTextNode(' '), close);
+    dialog.append(header, body);
+    document.body.append(dialog);
+
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.setAttribute('aria-haspopup', 'dialog');
+    tools.append(trigger);
+
+    const getStrings = () => document.documentElement.lang === 'en' ? evidenceStrings.en : evidenceStrings.fr;
+    let report;
+    let state = '';
+    let objectUrl;
+    const render = () => {
+      const strings = getStrings();
+      trigger.textContent = heading.textContent = strings.title;
+      help.textContent = strings.help;
+      run.textContent = strings.run;
+      download.textContent = strings.download;
+      close.textContent = strings.close;
+      run.disabled = state === 'running';
+      status.textContent = state === 'ready'
+        ? strings.ready(report.results.filter((row) => row.result === 'measured').length,
+          report.results.length, report.results.filter((row) => row.networkTransferObserved).length)
+        : strings[state] || '';
+    };
+    new MutationObserver(render).observe(document.documentElement, {attributes: true, attributeFilter: ['lang']});
+    render();
+
+    trigger.addEventListener('click', () => {
+      render();
+      dialog.showModal();
+      globalThis.SwarmShell?.focusWindowStart(dialog);
+    });
+    close.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => trigger.focus());
+    run.addEventListener('click', async () => {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      download.removeAttribute('href');
+      download.hidden = true;
+      state = 'running';
+      render();
+      try {
+        report = await collectCockpitScriptEvidence();
+        objectUrl = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], {type: 'application/json'}));
+        download.href = objectUrl;
+        download.hidden = false;
+        state = 'ready';
+      } catch (error) {
+        state = ['unsupported', 'changed'].includes(error?.message) ? error.message : 'error';
+      } finally {
+        render();
+      }
+    });
+  }
+
+  installCockpitScriptEvidence();
+})();

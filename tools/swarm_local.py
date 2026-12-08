@@ -4,6 +4,7 @@ import contextlib
 import fcntl
 import hashlib
 from http.client import HTTPException
+import io
 import json
 import math
 import os
@@ -126,7 +127,22 @@ def main():
     reading partial state or probing the server. Mutations retain exclusive locking.
     Browser hand-off uses native sign-in: an owner-key single-use ticket or
     Authority login, without printing credentials. Source binaries are built;
-    external binaries stay external.
+    external binaries stay external. Managed means exactly SOURCE/bin/swarm or
+    SOURCE/bin/swarm-local; external means any other resolved path taken from
+    --binary, SWARM_BINARY or persisted settings, and start, restart and
+    configure keep such a binary as-is without rebuilding it. `build` with an
+    external binary is refused before any Root/runtime creation, locking,
+    owned observation, candidate/destination write or stop; this is an
+    application-level selection gate, not an OS-confinement claim, and adds
+    no timeout, retry, cap or operator knob. For an active managed
+    build/start/restart, a fresh preparation receives the owned image/version
+    captured before the producer, then refuses a version/hash drift at the
+    second capture. Explicitly selected candidates retain one post capture.
+    Every active path passes the observed version/identity gate before any
+    stop; build never stops the service. Without a running server the producer
+    keeps its legacy call without an installed observation. Unreadable, older or unorderable versions
+    refuse; labels order local deliveries, not source authenticity. Refusal
+    cleanup preserves the installed binary and retains primary/cleanup causes.
     """
     config_path = SOURCE / "deploy" / "local-web.json"
     settings = json.loads(config_path.read_text()) if config_path.exists() else {}
@@ -151,11 +167,18 @@ def main():
         parser.error("--address : 127.0.0.1 et port fixe 1..65535 requis")
     if args.startup_timeout <= 0 or args.stop_timeout <= 0:
         parser.error("Délais strictement positifs requis")
+    # External binaries stay external: classify before any Root/runtime
+    # creation, locking or owned observation so `build` on a nonmanaged
+    # resolved path refuses before those lifecycle/build side effects. Settings
+    # and path metadata may already have been read; this is not OS confinement.
+    binary = Path(args.binary).resolve() if args.binary else SOURCE / "bin" / "swarm-local"
+    source_binary = binary in (SOURCE / "bin/swarm", SOURCE / "bin/swarm-local")
+    if args.action == "build" and not source_binary:
+        parser.error("Construction refusée : un binaire externe reste externe ; pour construire, sélectionnez explicitement un chemin source géré (bin/swarm ou bin/swarm-local) via --binary, SWARM_BINARY ou la configuration locale.")
     os.umask(0o077)
     root.mkdir(parents=True, exist_ok=True)
     runtime = root / ".swarm" / "local-web" / hashlib.sha256(args.address.encode()).hexdigest()[:16]
     runtime.mkdir(parents=True, exist_ok=True)
-    binary = Path(args.binary).resolve() if args.binary else SOURCE / "bin" / "swarm-local"
     state_path = runtime / "server.json"
     log_path = runtime / "server.log"
     with contextlib.ExitStack() as stack, (runtime / "lifecycle.lock").open("a") as lock:
@@ -201,37 +224,51 @@ def main():
             for line in log_path.read_text().splitlines()[-80:] if log_path.exists() else []:
                 print(line.split("/session/")[0] + "/session/[private]" if "/session/" in line else line)
             return 0
-        source_binary = binary in (SOURCE / "bin/swarm", SOURCE / "bin/swarm-local")
         if args.prepared_build and not source_binary:parser.error("--prepared-build exige le chemin binaire source géré")
         prepared = None
         if args.action == "build" or source_binary and (args.action == "restart" or args.action == "start" and (not running or args.prepared_build)):
             (SOURCE / "deploy").mkdir(parents=True, exist_ok=True)
             build_lock = stack.enter_context((SOURCE / "deploy/.local-build.lock").open("a"))
             fcntl.flock(build_lock, fcntl.LOCK_EX)
+            pre = pre_sha = None
             if args.prepared_build:
                 prepared,selected = prepare_recorded(SOURCE,binary,args.prepared_build)
+            elif running:
+                # Active fresh build: capture the owned image before the producer
+                # so the candidate is pinned to that exact observed floor.
+                pre,pre_sha = owned_running_version(state,args.address,root)
+                prepared,selected = prepare_versioned_build(SOURCE,binary,installed={'version':pre['binary']['version'],'binary_sha256':pre_sha})
+            else:
+                prepared,selected = prepare_versioned_build(SOURCE, binary)
+            try:
+                if running and args.action in ('build','start','restart'):
+                    live,live_sha=owned_running_version(state,args.address,root)
+                    if not owned(state):raise RuntimeError('Server identity changed during managed candidate selection')
+                    if pre is not None and (live['binary']['version'],live_sha)!=(pre['binary']['version'],pre_sha):
+                        raise RuntimeError('Active engine image changed during the managed build: candidate refused, active server untouched.')
+                    require_prepared_not_older(live['binary']['version'],selected['version'],live_sha,selected['binary_sha256'])
+                    if args.prepared_build and args.action=="start":
+                        if live_sha!=args.prepared_build:raise RuntimeError('Prepared start requires restart to replace an active server')
+                        if prepared != binary:prepared.unlink()
+                        prepared=None
+            except BaseException as primary:
                 try:
-                    if running:
-                        live,live_sha=running_version(args.address,root,state['pid'])
-                        if not owned(state):raise RuntimeError('Server identity changed during prepared selection')
-                        require_prepared_not_older(live['binary']['version'],selected['version'],live_sha,args.prepared_build)
-                        if args.action=="start":
-                            if live_sha!=args.prepared_build:raise RuntimeError('Prepared start requires restart to replace an active server')
-                            prepared.unlink();prepared=None
-                except BaseException as primary:
-                    try:
-                        if prepared is not None:prepared.unlink(missing_ok=True)
-                    except BaseException as cleanup:raise BaseExceptionGroup('Prepared refusal and candidate cleanup failed',[primary,cleanup])
-                    raise
-            else:prepared, _ = prepare_versioned_build(SOURCE, binary)
+                    if prepared is not None and prepared != binary:prepared.unlink(missing_ok=True)
+                except BaseException as cleanup:raise BaseExceptionGroup('Managed candidate refusal and cleanup failed',[primary,cleanup])
+                raise
         # Pair guard: before stopping anything, refuse an engine replacement
         # that would desynchronize the authority assertion pair (2026-10-31
-        # incident prevention). The currently running binary, not the
+        # incident prevention). The currently running engine image, not the
         # candidate, is the one whose settings decide — `candidate` only
-        # carries bytes the live server has not loaded yet.
+        # carries bytes the live server has not loaded yet. While the recorded
+        # server was owned, the guard revalidates and reads that process through
+        # /proc (identity and image inode rechecked around the query), never
+        # the selected pathname, which may be missing or already replaced; a
+        # foreign or vanished process is never adopted.
         if args.action in ("restart", "start"):
             pair_candidate = str(prepared) if prepared is not None else str(binary)
-            require_matching_assertion_pair(str(binary), pair_candidate, str(root))
+            require_matching_assertion_pair(str(binary), pair_candidate, str(root),
+                                            running=state if running else None)
         if args.action in ("stop", "restart"):
             stop(state, args.stop_timeout, args.address)
             state_path.unlink(missing_ok=True)
@@ -428,47 +465,264 @@ def assertion_protocol(path):
     return next((name for name, marker in ASSERTION_PROTOCOL_DOMAINS if marker in data), None)
 
 
-def require_matching_assertion_pair(current, candidate, root):
+def _engine_settings_mode(shown):
+    """Extract `web_access_mode` from a completed `engine-settings show --json`
+    run, refusing instead of guessing.
+
+    A missing run, a nonzero exit or an unparseable/malformed payload raises
+    RuntimeError ("Réglages du moteur illisibles ; ...") so an unknowable mode
+    is never silently treated as the owner-key default; a present-but-unset
+    key keeps the historical owner-key fallback, unchanged in width. Returns
+    the mode value; reads the completed-process object only, does no IO.
+    A failed child's return code is retained in the safe diagnostic; its private
+    stdout/stderr are not copied into the public error.
+    Missing-mode fallback and accepted mode values retain the existing policy;
+    this parser alone does not establish a stronger settings schema.
+    """
+    if shown is None:
+        raise RuntimeError("Réglages du moteur illisibles ; compatibilité d’assertion inconnaissable, moteur non arrêté.")
+    if shown.returncode != 0:
+        raise RuntimeError(
+            f"Réglages du moteur illisibles (code {shown.returncode}) ; "
+            "compatibilité d’assertion inconnaissable, moteur non arrêté.")
+    try:
+        return json.loads(shown.stdout)["values"].get("web_access_mode", "owner-key")
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        raise RuntimeError("Réglages du moteur illisibles ; compatibilité d’assertion inconnaissable, moteur non arrêté.") from error
+
+def _require_owned_image(state, descriptor=None):
+    """Refuse unless `state` still names the running process and `descriptor`
+    still refers to that process's current kernel image when supplied.
+
+    descriptor=None performs only the pre-open process check. The caller must
+    retain the lifecycle lock and recheck the opened image around its query.
+
+    `owned` rechecks the full recorded identity (pid, kernel start time,
+    executable name, cmdline) against /proc; a matching pathname or file
+    owner alone is never accepted. The opened descriptor's (st_dev, st_ino)
+    must equal a fresh stat of /proc/<pid>/exe, so a differing process or image observed at either check is refused even
+    when the old path still exists. A temporary change between observations
+    can remain unseen; this is not a continuous process lease. Errors: RuntimeError naming the identity or inode
+    mismatch; OSError from the stat calls propagates unchanged for the caller
+    to wrap with its cause. Limits: Linux /proc only; narrows but does not
+    eliminate image-swap windows (no full TOCTOU claim). Read-only generic
+    image observation shared by every owned reader; it decides nothing about
+    settings, versions or any other caller outcome by itself.
+    """
+    if not owned(state):
+        raise RuntimeError(
+            f"Identité du moteur en cours (pid {state['pid']}) changée pendant l’observation de l’image ; "
+            "observation refusée, moteur non arrêté.")
+    if descriptor is None:
+        return
+    opened = os.fstat(descriptor)
+    current = os.stat(f"/proc/{state['pid']}/exe")
+    if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
+        raise RuntimeError(
+            f"Image du moteur en cours (pid {state['pid']}) remplacée pendant l’observation de l’image ; "
+            "observation refusée, moteur non arrêté.")
+
+def owned_running_version(state, address, root):
+    """Read the protected native-version DTO and hash the held owned image.
+
+    Caller preconditions: loopback address, lifecycle lock held, build locks
+    held when called from the managed build block, and `state` recording the
+    owned server. Opens /proc/<recorded pid>/exe once with
+    O_RDONLY|O_CLOEXEC after the pre-open identity check, revalidates the
+    full recorded identity and the descriptor's (st_dev, st_ino) against a
+    fresh /proc/<pid>/exe stat after the open and again after the protected
+    query and hashing, then closes the descriptor and only then returns the
+    (DTO, sha256) pair, like running_version. The hash always covers the
+    bytes of the held descriptor — never the selected pathname and never an
+    independently reopened /proc/<pid>/exe — read straight to EOF through
+    os.read with the stdlib buffer only: no size cap, deadline, retry or
+    child process here. session_request plus urlopen(timeout=1) reuse the
+    existing individual-probe deadline, no new global watchdog; the body
+    must be a dict with schema_version 1, a binary object and a nonempty
+    string binary.version — canonical form and version ordering stay the
+    producer's job. This is local observation of the running image, not
+    cryptographic server authentication: a swap completing between the
+    bracketing checks can remain unseen, and no continuous process lease is
+    claimed. Errors: RuntimeError with the original OSError attached as
+    __cause__ when the descriptor cannot be opened or the protected read
+    fails on OSError; ValueError for an unusable body; RuntimeError naming
+    the identity or inode change from the guard; BaseExceptionGroup with the
+    primary original cause first when a body failure strikes while the
+    descriptor also cannot be closed; and a close failure after an
+    otherwise successful read refuses instead of returning a version,
+    never claiming the descriptor is definitely closed. No Root write,
+    settings change, provider call or native child; raw HTTP bodies and
+    private credentials are never printed.
+    """
+    _require_owned_image(state)
+    try:
+        descriptor = os.open(f"/proc/{state['pid']}/exe", os.O_RDONLY | os.O_CLOEXEC)
+    except OSError as error:
+        raise RuntimeError(
+            f"Descripteur de l’image du moteur en cours (pid {state['pid']}) indisponible ; "
+            "version courante inconnaissable, moteur non arrêté.") from error
+    try:
+        _require_owned_image(state, descriptor)
+        request = session_request(address, root, '/api/v1/native-version')
+        with urllib.request.urlopen(request, timeout=1) as response:
+            value = json.load(response)
+        if not isinstance(value,dict) or value.get('schema_version')!=1 or not isinstance(value.get('binary'),dict) or not isinstance(value['binary'].get('version'),str) or not value['binary']['version']:
+            raise ValueError('Native compiled version response invalid')
+        digest = hashlib.sha256()
+        while True:
+            chunk = os.read(descriptor, io.DEFAULT_BUFFER_SIZE)
+            if not chunk:
+                break
+            digest.update(chunk)
+        sha = digest.hexdigest()
+        _require_owned_image(state, descriptor)
+    except BaseException as primary:
+        try:
+            os.close(descriptor)
+        except BaseException as cleanup:
+            raise BaseExceptionGroup(
+                "Lecture de la version du moteur en cours refusée et fermeture du descripteur échouée",
+                [primary, cleanup])
+        if isinstance(primary, OSError):
+            raise RuntimeError(
+                f"Lecture de la version sur l’image du moteur en cours (pid {state['pid']}) impossible ; "
+                "version courante inconnaissable, moteur non arrêté.") from primary
+        raise
+    try:
+        os.close(descriptor)
+    except OSError as error:
+        raise RuntimeError(
+            f"Descripteur de l’image du moteur en cours (pid {state['pid']}) non refermé ; "
+            "moteur non arrêté.") from error
+    return value, sha
+
+
+@contextlib.contextmanager
+def owned_engine_mode(state, root):
+    """Read `web_access_mode` from the exact owned running engine image.
+
+    Opens the process kernel image once through /proc/<pid>/exe, requires the
+    full recorded identity and the opened descriptor's (st_dev, st_ino) to
+    match a fresh /proc/<pid>/exe stat, runs the public read-only
+    `engine-settings show --json` query with the child inheriting the
+    descriptor via pass_fds and exec'ing /proc/self/fd/<fd> — the child thus
+    runs the exact loaded image, not a pathname another writer could have
+    replaced — revalidates identity and inode after the child exits, parses
+    the mode, and only then closes the descriptor before yielding. The
+    descriptor is not returned; only the parsed mode leaves this helper.
+    Closing it does not confine the OS or forbid other image references. Yields
+    the `web_access_mode` value. Errors: RuntimeError when the descriptor
+    cannot be opened (original OSError attached as __cause__), when the
+    process identity or the image inode changed between the bracketing
+    checks, when the settings child cannot be started (original OSError
+    attached) or its output is unusable, or when the descriptor cannot be
+    closed; a failure striking while an earlier refusal already propagates
+    raises BaseExceptionGroup with the primary cause first, never dropping
+    it. Limits: Linux /proc only (elsewhere the open fails and the guard
+    refuses closed); identity plus dev/ino narrows but does not eliminate
+    image-swap windows; a deleted-but-running image stays observable and
+    executable through the held descriptor; the child sees /proc/self/fd/<fd>
+    as its argv[0]. Reads only; mutates nothing on the Root and starts
+    nothing but the settings-query child.
+    """
+    _require_owned_image(state)
+    try:
+        descriptor = os.open(f"/proc/{state['pid']}/exe", os.O_RDONLY | os.O_CLOEXEC)
+    except OSError as error:
+        raise RuntimeError(
+            f"Descripteur de l’image du moteur en cours (pid {state['pid']}) indisponible ; "
+            "réglages inconnaissables, moteur non arrêté.") from error
+    try:
+        _require_owned_image(state, descriptor)
+        shown = subprocess.run(
+            [f"/proc/self/fd/{descriptor}", "--root", str(root),
+             "engine-settings", "show", "--json"],
+            cwd=SOURCE, capture_output=True, text=True, pass_fds=(descriptor,))
+        _require_owned_image(state, descriptor)
+        mode = _engine_settings_mode(shown)
+    except BaseException as primary:
+        try:
+            os.close(descriptor)
+        except BaseException as cleanup:
+            raise BaseExceptionGroup(
+                "Lecture des réglages du moteur en cours refusée et fermeture du descripteur échouée",
+                [primary, cleanup])
+        if isinstance(primary, OSError):
+            raise RuntimeError(
+                f"Lecture des réglages sur l’image du moteur en cours (pid {state['pid']}) impossible ; "
+                "réglages inconnaissables, moteur non arrêté.") from primary
+        raise
+    try:
+        os.close(descriptor)
+    except OSError as error:
+        raise RuntimeError(
+            f"Descripteur de l’image du moteur en cours (pid {state['pid']}) non refermé ; "
+            "moteur non arrêté.") from error
+    yield mode
+
+def require_matching_assertion_pair(current, candidate, root, *, running=None):
     """Refuse an engine replacement that would desynchronize the authority pair,
     before the launcher stops anything.
 
+    The saved access mode is read from the engine that will actually be
+    replaced. When `running` carries the launcher's owned server record (pid
+    plus identity from server.json, still matching /proc), the mode comes from
+    that exact process's kernel image through `owned_engine_mode`: a held
+    /proc/<pid>/exe descriptor, identity and image inode rechecked before and
+    after the public read-only settings query, the child exec'ing
+    /proc/self/fd/<fd> inherited via pass_fds. The selected install pathname
+    (`current`) is then irrelevant — it may be missing or already differ from
+    the loaded image. With no owned server (`running=None`), the mode is read
+    by executing the installed engine at `current`; on an initialized Root
+    (.swarm/state.db present) a missing `current` is refused, because the
+    saved mode is then unknowable and guessing would risk the 2026-10-31
+    desynchronization; restoring a current engine requires the supported
+    delivery route and its own qualification); a never-initialized Root keeps the historical
+    skip, since nothing was ever switchable there.
+
     On a Root whose saved access mode is `authority` (read through the public
-    read-only `engine-settings show` run with the binary in place), the
-    installed daemon (SWARM_AUTHORITY_INSTALLED, default
+    read-only `engine-settings show`), the installed daemon
+    (SWARM_AUTHORITY_INSTALLED, default
     /usr/local/lib/swarm-authority/swarm-authority) and the candidate engine
     binary must speak the same assertion protocol. Errors: RuntimeError naming
     both binaries, their protocols and the supported recovery (`./swarm.sh
     authority install`) on protocol mismatch or on an installed daemon file
     that carries no recognized protocol marker; a mode that cannot be read
-    from an initialized Root is also refused (never silently treated as
-    owner-key). Passes: owner-key Roots, a Root never initialized (no
-    .swarm/state.db — the saved mode is then the owner-key default, nothing
-    was ever switchable), and an absent daemon file (nothing on disk to
-    desynchronize with; refusing would lock the operator out of a Root whose
-    daemon was uninstalled, and the start path already warns about the
-    missing front). Limits: the guard observes AUTHORITY_INSTALLED only — a
-    daemon served from another path is out of its sight, and a copied
-    authority Root whose daemon is elsewhere still fails closed at runtime
-    with `assertion-format` on every relayed request; `authority install`
-    replaces the daemon before the engine restart this guard observes, so the
-    supported recovery stays a same-tree rebuild of both sides. Reads
-    settings and binary bytes; starts, stops and reconfigures nothing.
+    from an initialized Root — including through the owned running engine — is
+    also refused (never silently treated as owner-key). Passes: owner-key
+    Roots, a Root never initialized (no .swarm/state.db — the saved mode is
+    then the owner-key default, nothing was ever switchable), and an absent
+    daemon file (nothing on disk to desynchronize with; refusing would lock
+    the operator out of a Root whose daemon was uninstalled, and the start
+    path already warns about the missing front). Limits: the guard observes
+    AUTHORITY_INSTALLED only — a daemon served from another path is out of its
+    sight, and a copied authority Root whose daemon is elsewhere still fails
+    closed at runtime with `assertion-format` on every relayed request;
+    `authority install` replaces the daemon before the engine restart this
+    guard observes, so the supported recovery stays a same-tree rebuild of
+    both sides. Reads settings and binary bytes; starts, stops and
+    reconfigures nothing; the owned-process observation is read-only and the
+    descriptor never outlives the settings query. The three positional
+    arguments keep their meaning for direct callers: `current` decides only
+    when no owned server is running.
     """
     if not (Path(root) / ".swarm" / "state.db").is_file():
         return
-    if not Path(current).is_file():
-        return
-    try:
-        shown = subprocess.run([str(current), "--root", str(root), "engine-settings", "show", "--json"],
-                               cwd=SOURCE, capture_output=True, text=True)
-    except OSError:
-        shown = None
-    if shown is None or shown.returncode != 0:
-        raise RuntimeError("Réglages du moteur illisibles ; compatibilité d’assertion inconnaissable, moteur non arrêté.")
-    try:
-        mode = json.loads(shown.stdout)["values"].get("web_access_mode", "owner-key")
-    except (ValueError, KeyError, TypeError, AttributeError):
-        raise RuntimeError("Réglages du moteur illisibles ; compatibilité d’assertion inconnaissable, moteur non arrêté.") from None
+    if running is not None:
+        # The descriptor is already closed here; only the parsed mode escapes.
+        with owned_engine_mode(running, root) as mode:
+            pass
+    else:
+        if not Path(current).is_file():
+            raise RuntimeError(
+                f"Binaire courant absent ({current}) sur un Root initialisé ; "
+                "compatibilité d’assertion inconnaissable, opération non engagée.")
+        try:
+            shown = subprocess.run([str(current), "--root", str(root), "engine-settings", "show", "--json"],
+                                   cwd=SOURCE, capture_output=True, text=True)
+        except OSError as error:
+            raise RuntimeError("Réglages du moteur illisibles ; compatibilité d’assertion inconnaissable, moteur non arrêté.") from error
+        mode = _engine_settings_mode(shown)
     if mode != "authority":
         return
     installed_path = Path(AUTHORITY_INSTALLED)

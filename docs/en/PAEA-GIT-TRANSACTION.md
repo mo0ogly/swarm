@@ -481,13 +481,14 @@ Commit, policy freshness at Commit). Then:
   (recovery), different OLD → `paea-git-promote-old-changed` refusal; actually
   observed OID after the protocol; effect recorded on the service journal;
   uncertain SQL COMMIT preserved as `paea-git-promote-commit-uncertain`.
-- Reconcile: pure service-journal read. No Git, no publication. Missing intent
-  or missing effect → explicit `ReconciledNotCommitted`; compatible stored
-  effect → `Recorded{replayed:true}`.
+- Reconcile: read the service journal and the exact direct Git reference
+  under the held repository fence, without publishing. A recorded effect is
+  historical. An absent journal row leaves the effect unknown. The observed
+  OID is null only when Git confirms that the direct reference is absent.
 
 `PaeaGitPromoteOutcome` distinguishes
 `Recorded{intent_id, action_digest, target_ref, new_oid, replayed}` and
-`ReconciledNotCommitted{intent_id, target_ref}`;
+`Reconciled{intent_id, target_ref, observed_oid, recorded_effect}`;
 `PaeaGitPromoteReceipt{target_ref, old_oid, new_oid}` witnesses the real Git
 effect. `PaeaGitPromoteCallError` preserves Personal/Authority/Action/
 MissingAction, `known_outcome()` and independent branches. A wrong-root
@@ -497,8 +498,7 @@ closure remain pending (CONTINUITE-80 boundary).
 
 Verification: `tools/verification/recipes/paea-owned-git-promote.json` runs the
 four `paea_git_promote_call` integration tests (real commit under OLD fencing
-after the prior qualified transfer, replay + reconciliation, negative
-reconciliation before commit, wrong-root refusal) and Rustdoc `-D warnings`,
+after the prior qualified transfer, replay + reconciliation, direct ref observation before commit without an effect row, wrong-root refusal) and Rustdoc `-D warnings`,
 against the same live writer78b/current71c fixtures, without a global watchdog.
 The tested business flow is the real transfer (increment 82) → promote order:
 without importing the candidate pack first, Git refuses the ref write with a
@@ -517,18 +517,15 @@ starts the enrolled authority on DECLARATION (refused as
 header, length, separator or hex64 pin is invalid; the password is never
 emitted). The result is one `paea-promote-result` line:
 `outcome:"recorded"` (intent_id, action_digest, target_ref, new_oid,
-replayed) or `outcome:"reconciled_not_committed"` (intent_id, target_ref) —
-the explicit negative result, never an empty success. For Commit, the real
-reference transaction with exact OLD fencing runs (the reference observed
-after the call names the candidate); for Reconcile, no Git process and no ref
-change. Every error closes service, project, prepared call and authority while
+replayed) or `outcome:"reconciled"` (intent_id, target_ref, observed_oid,
+recorded_effect). Commit runs the real reference transaction with exact OLD
+fencing. Reconcile observes the direct ref and journal without changing either. Every error closes service, project, prepared call and authority while
 retaining each cause (paired RootCleanup); no auto-grant or implicit
 provisioning occurs.
 
 Verification: the three real CLI tests (`paea_promote`) run in the
 `tools/verification/recipes/paea-transfer-call-cli-rust.json` recipe (one-shot
-commit with OLD fencing verified through rev-parse; negative reconciliation
-before commit; invalid-frame refusal with no consumption and no Trust
+commit with OLD fencing verified through rev-parse; direct ref observation before commit without an effect row; invalid-frame refusal with no consumption and no Trust
 mutation), against the writer78b fixture, without a global watchdog.
 
 ### End-to-end composed scenario (same root, same candidate)
@@ -617,8 +614,7 @@ BOTH roots writable, rechecks both witnesses, consumes the one-shot call
 (`call_paea_git_transfer`/`call_paea_git_promote`), then closes them (paired
 closes, no cause lost). The JSON v1 reply `paea-git-call-result` carries
 `call`, `outcome:"prepared"` + the transfer receipt (candidate, pack_bytes,
-pack_sha256) or `outcome:"recorded"` / `"reconciled_not_committed"` + promote
-data. Errors are typed through the new `RootStoreError::PaeaGitTransferCall|
+pack_sha256) or `outcome:"recorded"` / `"reconciled"` with the promotion fields above. Errors are typed through the new `RootStoreError::PaeaGitTransferCall|
 PaeaGitPromoteCall` variants (code(), source(), branches of the existing
 native diagnostic). A second exact call refuses: the prepared call is
 one-shot. The `paea_git_call` field is closed with the service (`close()`

@@ -49,6 +49,38 @@ async function engineReady(address,root,child){
   await new Promise(resolve=>setTimeout(resolve,50));
  }
 }
+/**
+ * Open the exact audit group and require the HTTP response and visible
+ * session-table result from that action. Reject terminal errors explicitly.
+ * The only retained diagnostics are HTTP status and fixture booleans.
+ */
+async function openAccessAudit(page, origin, expectedNetwork) {
+ const group='details.engine-settings-group:has([data-audit-tab="connections"])';
+ const panel=group+' [role="tabpanel"]';
+ const action=group+' > summary';
+ const state=await page.$eval(group,element=>({open:element.open,tables:element.querySelectorAll('[role="tabpanel"] table').length}));
+ if(state.open)throw Error('Audit fixture group was already open');
+ if(state.tables)throw Error('Audit fixture group was already populated');
+ const [response]=await Promise.all([
+  page.waitForResponse(item=>{
+   const url=new URL(item.url());
+   return url.origin===origin&&url.pathname==='/api/v1/authority/audit/sessions'&&
+    url.searchParams.get('page')==='1'&&item.request().method()==='GET';
+  }),
+  page.locator(action).click(),
+ ]);
+ if(response.status()!==200)throw Error('Admin access audit sessions: HTTP '+response.status());
+ const rendered=await page.waitForFunction((selector,expected)=>{
+  const panel=document.querySelector(selector);
+  if(!panel?.checkVisibility())return false;
+  if(panel.querySelector('.notice.alert'))return 'error';
+  const table=panel.querySelector('table');
+  if(!table)return false;
+  return [...table.querySelectorAll('tbody td')].some(cell=>cell.textContent===expected)?'matched':'missing-network';
+ },{},panel,expectedNetwork);
+ const outcome=await rendered.jsonValue();
+ if(outcome!=='matched')throw Error('Admin access audit did not render the fixture network: '+outcome);
+}
 (async()=>{let browser,success=false;try{
  const prep=run(daemonBin,['prepare','--dir',dir,'--controller-uid','4242','--admin','ana','--json']);
  fs.writeFileSync(path.join(dir,'configuration/authority.json'),JSON.stringify({schema_version:1,session_absolute_seconds:3600,session_idle_seconds:1800,argon2:{memory_kib:8,passes:1,parallelism:1},relay_body_max_bytes:16777216}));
@@ -212,8 +244,7 @@ async function engineReady(address,root,child){
   row.peer_ips.includes('127.0.0.1')&&row.networks.includes('127.0.0.0/24')));
  check('audit dashboard and export use the session filter',filteredAudit.blank.kpis.sign_ins===0&&
   filteredAudit.blank.total===0&&filteredAudit.export.total===filteredAudit.session.total);
- await page.click('::-p-text(Journal d’accès)');
- await page.waitForFunction(()=>[...document.querySelectorAll('td')].some(cell=>cell.textContent==='127.0.0.0/24'));
+ await openAccessAudit(page,origin,'127.0.0.0/24');
  check('authorized audit table renders the recorded network',true);
  // Use a stable, visible shortcut after audit navigation scrolls the page.
  await page.locator('[data-authority-log-jump]').click();

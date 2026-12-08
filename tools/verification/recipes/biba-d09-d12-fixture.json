@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "biba-d09-d12-fixture",
+  "inputs": [
+    "tests/fixtures/biba-contracts/d09_d12.py"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "d09-d12-witnesses",
+      "command": [
+        "python3",
+        "-B",
+        "tests/fixtures/biba-contracts/d09_d12.py",
+        "-v"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [],
+      "required_stderr": [
+        "test_d09_chaine_complete_conforme (",
+        "test_d09_refuse_tronque_rechaine (",
+        "test_d10_filtre_transitivite_spy (",
+        "test_d10_refuse_derive_orphelin (",
+        "test_d12_conformite_exacte (",
+        "test_d12_refuse_octets_modifies (",
+        "Ran 6 tests",
+        "OK"
+      ]
+    }
+  ]
+}

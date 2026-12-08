@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "id": "biba-d05-fixture",
+  "inputs": [
+    "tests/fixtures/biba-contracts/d05.py"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "d05-endorsement-witnesses",
+      "command": [
+        "python3",
+        "-B",
+        "tests/fixtures/biba-contracts/d05.py",
+        "-v"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [],
+      "required_stderr": [
+        "test_accepte_facture_avec_mandat_et_relit_la_preuve (",
+        "test_exact_memes_octets_sans_mandat_refuse_et_registre_vide (",
+        "test_mandat_pour_autre_objet_ou_identite_refuse (",
+        "test_facture_valide_hors_regle_refuse (",
+        "test_champ_inconnu_refuse (",
+        "Ran 5 tests",
+        "OK"
+      ]
+    }
+  ]
+}

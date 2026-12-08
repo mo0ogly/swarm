@@ -770,8 +770,8 @@ fn promote_call_cli_commits_once_and_records_effect() {
     owned.project.close().unwrap();
 }
 
-/// Reconciliation before any commit reports the explicit negative outcome
-/// through the CLI with no Git process and no ref change.
+/// Reconciliation before any commit reports the current direct ref and no
+/// journaled effect through the CLI. The reference stays at its seeded OID.
 #[test]
 #[ignore = "requires explicit retained native source fixture"]
 fn promote_call_cli_reconciles_before_commit_reports_not_committed() {
@@ -781,9 +781,11 @@ fn promote_call_cli_reconciles_before_commit_reports_not_committed() {
     assert!(status.success(), "stderr: {stderr}");
     let reply: Value = serde_json::from_str(rest.trim()).unwrap();
     assert_eq!(reply["event"], "paea-promote-result");
-    assert_eq!(reply["outcome"], "reconciled_not_committed");
+    assert_eq!(reply["outcome"], "reconciled");
+    assert_eq!(reply["target_ref"], "refs/heads/release");
+    assert_eq!(reply.get("recorded_effect"), Some(&Value::Null));
     assert!(reply["intent_id"].as_str().unwrap().len() == 64);
-    // The bare reference still names the seeded OLD object, never the candidate.
+    // Reconciliation reports the real direct ref without changing it.
     let refs = Command::new("git")
         .args([
             "--git-dir",
@@ -795,10 +797,10 @@ fn promote_call_cli_reconciles_before_commit_reports_not_committed() {
         .output()
         .unwrap();
     assert!(refs.status.success());
-    assert_ne!(
-        String::from_utf8(refs.stdout).unwrap().trim(),
-        owned.candidate
-    );
+    let current_oid = String::from_utf8(refs.stdout).unwrap();
+    assert_eq!(reply["observed_oid"].as_str(), Some(current_oid.trim()));
+    assert_eq!(current_oid.trim(), owned.old);
+    assert_ne!(current_oid.trim(), owned.candidate);
     owned.service.close().unwrap();
     owned.project.close().unwrap();
 }

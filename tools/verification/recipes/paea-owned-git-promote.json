@@ -51,7 +51,7 @@
       "required_stdout": [
         "test promote_call_current_authority_commits_once_and_records_effect ... ok",
         "test promote_call_replays_recorded_effect_and_reconciles ... ok",
-        "test promote_call_reconcile_before_commit_reports_not_committed ... ok",
+        "test promote_call_reconcile_before_commit_observes_ref_without_history ... ok",
         "test promote_call_refuses_mandate_revoked_after_agreement_then_readmits_once ... ok",
         "test promote_call_refuses_other_service_root_without_effect ... ok",
         "5 passed; 0 failed"

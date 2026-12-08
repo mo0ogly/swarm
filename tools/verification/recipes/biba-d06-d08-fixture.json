@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "biba-d06-d08-fixture",
+  "inputs": [
+    "tests/fixtures/biba-contracts/d06_d08.py"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "d06-d08-witnesses",
+      "command": [
+        "python3",
+        "-B",
+        "tests/fixtures/biba-contracts/d06_d08.py",
+        "-v"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [],
+      "required_stderr": [
+        "test_nominal (",
+        "test_champ_interdit_change_le_secret_erreur_inchangee (",
+        "test_mauvaise_destination (",
+        "test_nominal_puis_replay_sans_second_effet (",
+        "test_revoque_ou_expire_avant_engagement (",
+        "test_destination_modifiee_erreur_sans_effet (",
+        "Ran 6 tests",
+        "OK"
+      ]
+    }
+  ]
+}

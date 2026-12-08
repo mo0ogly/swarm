@@ -29,11 +29,13 @@ fn settlement_outcome_label(outcome:&crate::PaeaSettlementOutcome)->&'static str
     match outcome {crate::PaeaSettlementOutcome::Recorded{replayed:false,..}=>"paea-settlement-recorded",crate::PaeaSettlementOutcome::Recorded{replayed:true,..}=>"paea-settlement-replayed",crate::PaeaSettlementOutcome::ReconciledNotCommitted{..}=>"paea-settlement-reconciled-not-committed"}
 }
 /// Classify one retained Git promotion observation without rendering receipt or
-/// authority data. ReconciledNotCommitted is the explicit negative, never a
-/// failed publication; these labels grant no retry or current authority.
+/// authority data. Reconciled is the explicit reconciliation observation
+/// (historical journal effect plus current direct Git ref), never a negative
+/// result, an absence claim or a failed-publication claim; these labels grant
+/// no retry or current authority.
 #[cfg(target_os="linux")]
 fn promote_outcome_label(outcome:&crate::PaeaGitPromoteOutcome)->&'static str{
-    match outcome {crate::PaeaGitPromoteOutcome::Recorded{replayed:false,..}=>"paea-git-promote-recorded",crate::PaeaGitPromoteOutcome::Recorded{replayed:true,..}=>"paea-git-promote-replayed",crate::PaeaGitPromoteOutcome::ReconciledNotCommitted{..}=>"paea-git-promote-reconciled-not-committed"}
+    match outcome {crate::PaeaGitPromoteOutcome::Recorded{replayed:false,..}=>"paea-git-promote-recorded",crate::PaeaGitPromoteOutcome::Recorded{replayed:true,..}=>"paea-git-promote-replayed",crate::PaeaGitPromoteOutcome::Reconciled{..}=>"paea-git-promote-reconciled"}
 }
 /// Inspect known compound native families without rendering private messages.
 /// Root/launch/work/storage/process/mission/identity/budget cleanup branches are explicit;
@@ -125,6 +127,7 @@ pub fn native_error_links<'a>(e: &'a (dyn Error + 'static)) -> NativeErrorLinks<
     if let Some(error)=native_ref::<crate::PaeaGitPromoteCallError>(e,&mut result,&mut explicit){
         result.labels.push(error.code().into());
         if let Some(known)=error.known_outcome(){result.labels.push(promote_outcome_label(known).into());}
+        else if error.effect_unknown(){result.labels.push("paea-git-promote-unknown".into());}
         result.children.extend(error.branches().into_iter().map(|cause|("source",cause)));explicit=true;
     }
     #[cfg(target_os="linux")]
@@ -345,6 +348,14 @@ pub fn native_error_links<'a>(e: &'a (dyn Error + 'static)) -> NativeErrorLinks<
                 result.children.push(("primary", primary.as_ref()));
             }
             result.children.push(("cleanup", cleanup.as_ref()));
+            explicit = true;
+        }
+        // The boxed promote-call observation envelope is visited explicitly so
+        // traversal and find() never depend on a derived source() that could
+        // skip its own wrapper; no recursive self loop is possible because the
+        // box is owned data and the walkers keep a seen-pointer guard.
+        if let crate::RootStoreError::PaeaGitPromoteCall(cause) = e {
+            result.children.push(("primary", cause.as_ref()));
             explicit = true;
         }
     }
