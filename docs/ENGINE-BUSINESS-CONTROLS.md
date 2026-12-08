@@ -78,6 +78,14 @@ n’est déclenchée par cette panne. Les codes non déclarés conservent leur
 interprétation de résultat non conforme. Déclarer les codes correctement est
 une responsabilité de l’auteur du contrôle.
 
+Dans un contrôle natif, un refus de la garde avant exécution conserve le
+diagnostic de la garde et le code observé de l’auxiliaire. Le résultat indique
+`executed: false`. La liste `environment_exit_codes` s’applique aux sorties de
+la commande de validation exécutée, y compris un validateur Wasmtime lancé
+comme processus séparé. Le contrôle
+`control_helper_refusal_is_not_a_command_environment_failure` couvre les deux
+origines avec le même code de sortie.
+
 Après réparation et vérification réelle du service, utiliser
 `validation recheck-preview/recheck-apply` sur **la même tentative terminée**.
 Pour conserver une politique identique après une panne identifiée, renseigner
@@ -132,3 +140,24 @@ journal. Les lignes valides d’un journal partiellement corrompu sont conservé
 la campagne s’arrête si la consommation ne peut pas être récupérée intégralement.
 Les résultats historiques ne sont pas recalculés ni remplacés. Les tests avec
 scripts et fixtures ne prouvent pas l’autonomie d’un fournisseur réel.
+
+## Diagnostic des résultats enregistrés
+
+`swarm-rust task validation-diagnostics WORK --root RACINE` affiche les
+comptages des résultats présents dans le dossier courant. Avec `--json`,
+la sortie forme un résumé structuré pour le journal. Le texte et le JSON
+distinguent réussites, échecs, échecs d’environnement, non-exécutions
+observées et résultats inconnus ou incohérents. Les contrôles configurés
+sans résultat et l’historique sont exclus. Aucune commande, sortie privée
+ou décision d’acceptation n’est diffusée. Cette lecture ne lance aucun contrôle.
+
+Un test au niveau processus (`task_validation_diagnostics`) lance le binaire
+sur un dossier dont l’enregistrement contient un contrôle dans chaque état.
+Chaque état a son propre compteur, aucune commande enregistrée n’est exécutée,
+les sorties ne reprennent ni identifiant ni diagnostic enregistré, et les
+octets de la base ne changent pas. Un dossier sans résultat enregistré donne
+zéro partout : un contrôle absent n’est jamais compté comme réussi, mais il
+n’a pas de compteur propre. Un dossier introuvable, un répertoire sans racine
+et une base illisible échouent avec une sortie standard vide, sans résumé à
+zéro. Les résultats sont injectés par la fixture ; ce n’est pas une
+qualification d’une instance installée.

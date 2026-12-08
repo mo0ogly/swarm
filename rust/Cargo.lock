@@ -1519,6 +1519,7 @@ dependencies = [
  "http",
  "nix",
  "regex",
+ "ring",
  "rusqlite",
  "rustix",
  "serde",

@@ -105,7 +105,7 @@ def lease_reopen_case(binary,out):
     # step guard: the composed program waits for the fixture release byte, so
     # the actual run owner stays alive through pause/resume and expiry.
     barrier="import socket\nwith socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as gate:\n gate.connect('lease-reopen-original-fixture.sock')\n gate.sendall(b'R')\n assert gate.recv(1)==b'1'\n"
-    program=run.PROGRAM.replace("proposal=json.load(open('planning-proposal.json'))",barrier+"proposal=json.load(open('planning-proposal.json'))")
+    program=run.PROGRAM.replace("proposal=json.load(open(planning_proposal_path()))",barrier+"proposal=json.load(open(planning_proposal_path()))")
     assert barrier in program,'Barrier composition failed; provider would not hold'
     fixture.publish(owned.root/'codex',program.encode());os.chmod(owned.root/'codex',0o700)
     apply_policy(owned,'lease-reopen-settings',dict(planning_scope_lease_min_seconds='1',planning_default_lease_seconds='2',planning_lease_renew_after_percent='0',planning_provider_silence_seconds='0',planning_provider_max_duration_seconds='0'))

@@ -77,14 +77,14 @@ mod tests {
     fn installation_default_is_owner_key_and_current_schema() {
         let s = EngineSettingsValues::installation_defaults().unwrap();
         s.validate().unwrap();
-        assert_eq!(s.schema_version(), 52);
+        assert_eq!(s.schema_version(), 53);
         let p = s.web_access_policy().unwrap();
         assert_eq!((p.mode, p.assertion_max_age_seconds), (WebAccessMode::OwnerKey, 30));
     }
 
     #[test]
     fn authority_key_partial_group_and_invalid_values() {
-        let mut s = EngineSettingsValues::installation_defaults().unwrap();
+        let mut s = super::super::historical_settings_fixture(52);
         s.web_access_mode = Some("authority".into());
         s.web_authority_public_key = Some(URL_SAFE_NO_PAD.encode([5u8; 32]));
         assert_eq!(s.web_access_policy().unwrap().mode, WebAccessMode::Authority { public_key: [5; 32] });

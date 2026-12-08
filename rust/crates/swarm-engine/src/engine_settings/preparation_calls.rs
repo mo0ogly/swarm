@@ -95,13 +95,13 @@ mod tests {
         let s = EngineSettingsValues::installation_defaults().unwrap();
         let p = s.preparation_call_policy().unwrap();
         // v52 adds the independent access mode group above the v46 call group.
-        assert_eq!(s.schema_version(), 52);
+        assert_eq!(s.schema_version(), 53);
         assert!(!p.enabled);
         assert_eq!((p.timeout_seconds, p.timeout_maximum_seconds), (300, 600));
     }
     #[test]
     fn legacy_absence_is_not_adopted() {
-        let s = EngineSettingsValues::installation_defaults().unwrap();
+        let s = super::super::historical_settings_fixture(52);
         let mut v = serde_json::to_value(s).unwrap();
         v.as_object_mut()
             .unwrap()

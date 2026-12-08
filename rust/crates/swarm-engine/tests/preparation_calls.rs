@@ -334,6 +334,236 @@ fn physical_root_switch_refuses_and_owned_restore_recovers() {
     f.close();
 }
 
+/// Finalize an owned turn without contacting a provider. The dialogue and a
+/// terminal replay must retain the first safe diagnostic and no candidate.
+#[test]
+fn worker_finish_persists_a_nonempty_failure_diagnostic() {
+    for (name, failure, expected) in [
+        ("blank", " \t\n", "preparation-call-failed"),
+        ("specific", "preparation-cli-exit-failed", "preparation-cli-exit-failed"),
+        (
+            "missing-workspace-witness",
+            "agent-execution-workspace-witness-required",
+            "agent-execution-workspace-witness-required",
+        ),
+    ] {
+        let f = Fixture::new(name);
+        let turn = f.admit("failure-diagnostic");
+        let token = f.register(&turn.id);
+        f.root.preparation_worker_claim(&turn.id, &token).unwrap();
+        let terminal = f.root.preparation_worker_finish(
+            &turn.id, None, None, failure, &mut SystemEnvironment,
+        ).unwrap();
+        assert_eq!(terminal.status, "failed");
+        assert_eq!(terminal.error, expected);
+        assert!(terminal.answer.is_none());
+
+        let dialogue = f.root.preparation_dialogue(&f.preparation.id, None).unwrap();
+        let recorded = dialogue.value.iter().find(|item| item.id == turn.id).unwrap();
+        assert_eq!(recorded.status, "failed");
+        assert_eq!(recorded.error, expected);
+        assert!(recorded.answer.is_none());
+
+        let replay = f.root.preparation_worker_finish(
+            &turn.id, None, None, "preparation-call-timeout", &mut SystemEnvironment,
+        ).unwrap();
+        assert_eq!(replay.status, "failed");
+        assert_eq!(replay.error, expected);
+        assert_eq!(replay.ended_at, terminal.ended_at);
+        f.close();
+    }
+}
+
+/// Exercise both orders of stop and candidate finalization at the store boundary.
+/// This uses a registered inert fixture and no provider, HTTP or scheduler race.
+#[test]
+fn preparation_stop_and_finish_preserve_the_first_terminal_outcome() {
+    for (label, stop_first) in [("stop-first", true), ("finish-first", false)] {
+        let f = Fixture::new(label);
+        let turn = f.admit(label);
+        let token = f.register(&turn.id);
+        f.root.preparation_worker_claim(&turn.id, &token).unwrap();
+
+        let before = f.root.preparation_show(&f.preparation.id, None).unwrap().value;
+        let candidate = serde_json::json!({
+            "message": format!("Inert candidate {}", turn.id),
+            "brief": "Inert brief"
+        }).to_string();
+        let stop = || {
+            f.root.preparation_stop(&f.preparation.id, &turn.id, &mut SystemEnvironment, None)
+                .unwrap()
+        };
+        let finalize = || {
+            f.root.preparation_worker_finish(
+                &turn.id, Some(&candidate), None, "", &mut SystemEnvironment,
+            ).unwrap()
+        };
+
+        if stop_first {
+            let stopping = stop();
+            assert_eq!(stopping.status, "stopping");
+            assert!(stopping.answer.is_none());
+            assert!(stopping.ended_at.is_empty());
+        }
+
+        let terminal = finalize();
+        assert!(!terminal.ended_at.is_empty());
+        if stop_first {
+            assert_eq!(terminal.status, "interrupted");
+            assert_eq!(terminal.error, "preparation-call-interrupted");
+            assert!(terminal.answer.is_none());
+        } else {
+            assert_eq!(terminal.status, "answered");
+            assert!(terminal.error.is_empty());
+            let answer = terminal.answer.as_ref().unwrap();
+            assert_eq!(answer.message, format!("Inert candidate {}", turn.id));
+            assert_eq!(answer.brief, "Inert brief");
+        }
+
+        let after_stop = stop();
+        let replay = f.root.preparation_worker_finish(
+            &turn.id, None, None, "fixture-replay-failure", &mut SystemEnvironment,
+        ).unwrap();
+        let dialogue = f.root.preparation_dialogue(&f.preparation.id, None).unwrap();
+        assert_eq!(dialogue.value.len(), 1);
+        for observed in [&after_stop, &replay, &dialogue.value[0]] {
+            assert_eq!(observed.id, turn.id);
+            assert_eq!(observed.status, terminal.status);
+            assert_eq!(observed.ended_at, terminal.ended_at);
+            assert_eq!(observed.error, terminal.error);
+            assert!(observed.answer == terminal.answer);
+        }
+
+        let after = f.root.preparation_show(&f.preparation.id, None).unwrap().value;
+        assert!(after.adopted_brief.is_none());
+        assert_eq!(after.revision, before.revision);
+        assert!(after.documents == before.documents);
+        println!("D11_PREPARATION_TERMINAL {label} {}", terminal.status);
+        f.close();
+    }
+}
+
+/// Use public send, claim, finish and adoption with an inert answer. First
+/// adopt native and legacy-shaped controls, then change only the body's status
+/// in a separate owned fixture. The same request must succeed after restoring
+/// the exact bytes, and replay its recorded result.
+#[test]
+fn use_proposal_refuses_divergent_answered_turn_status() {
+    let brief = "Fixture brief from the preparation producer";
+    for case in ["native-control", "legacy-control", "status-divergence"] {
+        let f = Fixture::new(case);
+        let turn = f.admit("proposal-source");
+        let token = f.register(&turn.id);
+        f.root.preparation_worker_claim(&turn.id, &token).unwrap();
+        let answer = serde_json::json!({"message":"Fixture answer","brief":brief});
+        let finished = f
+            .root
+            .preparation_worker_finish(
+                &turn.id,
+                Some(&answer.to_string()),
+                None,
+                "fixture-no-contact",
+                &mut SystemEnvironment,
+            )
+            .unwrap();
+        assert_eq!(finished.status, "answered");
+        let (status, body): (String, Vec<u8>) =
+            f.db.query_row(
+                "SELECT status, CAST(body AS BLOB) FROM preparation_turns WHERE id=?1",
+                [&turn.id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        let mut stored: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status, "answered");
+        assert_eq!(stored["status"].as_str(), Some(status.as_str()));
+        assert_eq!(stored["answer"]["brief"].as_str(), Some(brief));
+
+        let request = serde_json::to_vec(&serde_json::json!({
+            "version":1,"action":"use-proposal","event_id":"adopt",
+            "preparation_id":f.preparation.id,"expected_revision":f.preparation.revision,
+            "turn_id":turn.id,"adopt_brief":true
+        }))
+        .unwrap();
+        let snapshot = || {
+            f.db.query_row(
+                "SELECT revision, CAST(body AS BLOB),
+                        (SELECT COUNT(*) FROM preparation_documents WHERE preparation_id=?1),
+                        (SELECT COUNT(*) FROM preparation_commands WHERE preparation_id=?1)
+                 FROM preparations WHERE id=?1",
+                [&f.preparation.id],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, Vec<u8>>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(3)?,
+                    ))
+                },
+            )
+            .unwrap()
+        };
+        let before = snapshot();
+
+        if case != "native-control" {
+            if case == "legacy-control" {
+                assert!(stored.as_object_mut().unwrap().remove("_native").is_some());
+            } else {
+                stored["status"] = "failed".into();
+            }
+            assert_eq!(
+                f.db.execute(
+                    "UPDATE preparation_turns SET body=?1 WHERE id=?2",
+                    params![serde_json::to_vec(&stored).unwrap(), turn.id],
+                )
+                .unwrap(),
+                1
+            );
+        }
+        if case == "status-divergence" {
+            let error = f
+                .root
+                .preparation_command(&request, &mut SystemEnvironment, None)
+                .err()
+                .expect("a divergent answered turn must refuse adoption");
+            assert_eq!(error.code(), "preparation-dialogue-row-status-mismatch");
+            assert_eq!(snapshot(), before, "refusal must leave no adoption writes");
+            assert_eq!(
+                f.db.execute(
+                    "UPDATE preparation_turns SET body=?1 WHERE id=?2",
+                    params![body, turn.id],
+                )
+                .unwrap(),
+                1
+            );
+        }
+
+        let adopted = f
+            .root
+            .preparation_command(&request, &mut SystemEnvironment, None)
+            .unwrap()
+            .value;
+        assert_eq!(adopted.revision, before.0 + 1);
+        let document = adopted.documents.as_ref().unwrap().get("brief").unwrap();
+        assert_eq!(document.text, brief);
+        assert_eq!(document.source_turn, turn.id);
+        assert_eq!(adopted.adopted_brief.as_deref(), Some(document));
+        let after = snapshot();
+        assert_eq!(
+            (after.0, after.2, after.3),
+            (before.0 + 1, before.2 + 1, before.3 + 1)
+        );
+        let replay = f
+            .root
+            .preparation_command(&request, &mut SystemEnvironment, None)
+            .unwrap()
+            .value;
+        assert_eq!(replay, adopted);
+        assert_eq!(snapshot(), after);
+        f.close();
+    }
+}
+
 /// Terminal Go-format rows have no native worker envelope. Exact recorded
 /// intents remain observable, including their historical CLI/model level, but
 /// replay must not rewrite history, reserve budget or manufacture worker rights.

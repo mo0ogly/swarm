@@ -50,6 +50,8 @@ pub enum PlanningControlAction {
     /// Hierarchy creation; public pure calls require local-only data. Root observes
     /// provider/reviewer metadata separately; repository remains unported.
     Enable,
+    /// Attach a hierarchy to all tasks of an existing ordinary Work.
+    Attach,
     /// Root-only operator scope claim; pure controls cannot establish source IO.
     Claim,
     /// Root-only leased acknowledgement and supported planning operations.
@@ -64,6 +66,15 @@ pub enum PlanningControlAction {
     RejectInstructions,
     Pause,
     Resume,
+    /// Root-only operator increase of the global activation/decision budgets on a
+    /// live mission; never a decrease, reset, refund or new admission by itself.
+    BudgetExtend,
+    /// Root-only re-observation of the saved provider policy on a live mission:
+    /// the operator revises the saved model policy through the supported Admin
+    /// route first; this control re-resolves provider digest and model route and
+    /// updates the mission announcement to match the saved policy. Never starts
+    /// a provider call, agent launch or catalogue admission by itself.
+    ModelReannounce,
 }
 impl PlanningControlAction {
     /// Protocol classification for canonical mission-state fencing, not an
@@ -73,13 +84,14 @@ impl PlanningControlAction {
     pub(crate) fn requires_active_mission(self) -> bool {
         match self {
             Self::Claim | Self::Decide | Self::LeaseRenew | Self::Judge | Self::CycleRenew => true,
-            Self::Enable | Self::Pause | Self::Resume | Self::RejectInstructions => false,
+            Self::Enable | Self::Attach | Self::Pause | Self::Resume | Self::RejectInstructions | Self::BudgetExtend | Self::ModelReannounce => false,
         }
     }
     /// Select the exact supported recorded operation; unknown kinds remain unported.
     pub fn from_kind(kind: &str) -> Option<Self> {
         match kind {
             "planning.enable" => Some(Self::Enable),
+            "planning.attach" => Some(Self::Attach),
             "planning.claim" => Some(Self::Claim),
             "planning.decide" => Some(Self::Decide),
             "planning.lease-renew" => Some(Self::LeaseRenew),
@@ -88,6 +100,8 @@ impl PlanningControlAction {
             "planning.pause" => Some(Self::Pause),
             "planning.resume" => Some(Self::Resume),
             "planning.reject-instructions" => Some(Self::RejectInstructions),
+            "planning.budget-extend" => Some(Self::BudgetExtend),
+            "planning.model-reannounce" => Some(Self::ModelReannounce),
             _ => None,
         }
     }
@@ -98,6 +112,7 @@ pub enum PlanningControlError {
     Settings(crate::EngineSettingsError),
     State(crate::PlanningStateError),
     Policy(crate::ValidationPolicyError),
+    Organization(crate::MissionOrganizationError),
     ClockParse(swarm_wire_json::go_rfc3339::GoTimestampError),
     ClockFormat(time::error::Format),
     Allocation(std::collections::TryReserveError),
@@ -109,6 +124,7 @@ impl PlanningControlError {
             Self::Settings(e) => e.code(),
             Self::State(e) => e.code(),
             Self::Policy(e) => e.code(),
+            Self::Organization(e) => e.code(),
             Self::Refused(
                 "planning-enable-provider-unported" | "planning-enable-repository-unported",
             ) => "command_not_ported",
@@ -127,6 +143,7 @@ impl PlanningControlError {
             Self::Settings(e) => e.reason(),
             Self::State(e) => e.reason(),
             Self::Policy(e) => e.reason(),
+            Self::Organization(e) => e.code(),
             Self::ClockParse(_) | Self::ClockFormat(_) => "planning-control-timestamp",
             Self::Allocation(_) => "planning-control-buffer",
         }
@@ -149,6 +166,7 @@ impl Error for PlanningControlError {
             Self::Settings(e) => Some(e),
             Self::State(e) => Some(e),
             Self::Policy(e) => Some(e),
+            Self::Organization(e) => Some(e),
             Self::ClockParse(e) => Some(e),
             Self::ClockFormat(e) => Some(e),
             Self::Allocation(e) => Some(e),
@@ -173,6 +191,17 @@ pub(crate) fn validate_planning_control_action(
     request: &crate::PlanningRequest,
     action: PlanningControlAction,
 ) -> Result<(), PlanningControlError> {
+    if request.task_scopes.is_some() != (action == PlanningControlAction::Attach)
+        || (request.task_workspaces.is_some() && action != PlanningControlAction::Attach)
+    {
+        return Err(PlanningControlError::Refused("planning-task-scopes-not-applicable"));
+    }
+    if action == PlanningControlAction::Attach
+        && request.repository.is_some()
+        && request.task_workspaces.as_ref().is_some_and(|paths| !paths.is_empty())
+    {
+        return Err(PlanningControlError::Refused("planning-attach-managed-workspaces-conflict"));
+    }
     if action == PlanningControlAction::RejectInstructions {
         let mut envelope=request.clone();
         envelope.instruction_revision_id.clear();
@@ -180,7 +209,8 @@ pub(crate) fn validate_planning_control_action(
     }
     validate_control_fields(
         request,
-        action == PlanningControlAction::Enable && !request.provider.is_empty(),
+        matches!(action, PlanningControlAction::Enable | PlanningControlAction::Attach)
+            && !request.provider.is_empty(),
     )
 }
 /// Share the original strict checks; only the explicit action selects whether
@@ -252,6 +282,15 @@ pub(crate) fn apply_planning_control_prepared(
     if action == PlanningControlAction::Enable {
         return apply_local_planning_enable(work, request, at, settings, provider);
     }
+    if action == PlanningControlAction::Attach {
+        return attach_planning(work, request, at, settings, provider);
+    }
+    if action == PlanningControlAction::ModelReannounce {
+        // Provider re-observation reads the saved configuration and the local
+        // catalogue under the mission root: only the trusted engine adapter has
+        // that root, so the pure builder refuses without changing input.
+        return Err(E::Refused("planning-model-reannounce-requires-root"));
+    }
     let root_reason = match action {
         PlanningControlAction::Claim => Some("planning-claim-requires-root"),
         PlanningControlAction::Decide => Some("planning-decision-requires-root"),
@@ -259,8 +298,7 @@ pub(crate) fn apply_planning_control_prepared(
         PlanningControlAction::LeaseRenew => Some("planning-lease-renew-requires-root"),
         PlanningControlAction::Judge | PlanningControlAction::CycleRenew => Some("planning-judge-operator-requires-root"),
         _ => None,
-    };
-    if let Some(reason) = root_reason {
+    };    if let Some(reason) = root_reason {
         return Err(E::Refused(reason));
     }
     settings.validate().map_err(E::Settings)?;
@@ -272,6 +310,30 @@ pub(crate) fn apply_planning_control_prepared(
     let scopes = planning.scopes.as_deref().unwrap_or_default();
     let reason = action == PlanningControlAction::Resume
         && !crate::text::trim_space(&request.reason).is_empty();
+    // Budget extension: zero keeps a dimension unchanged; a supplied value must be
+    // a strict raise above the persisted limit (never a decrease, reset or refund).
+    // Usage invariants stay owned by validate_planning_state; no ceiling is invented.
+    // Like pause/resume this control applies through the transaction adapter; the
+    // global budgets it edits belong to the root scope only, so any other scope
+    // declaration refuses before the lease-revoking mutation.
+    let extension = if action == PlanningControlAction::BudgetExtend {
+        if !request.scope.is_empty() && request.scope != "root" {
+            return Err(E::Refused("planning-budget-extend-scope-invalid"));
+        }
+        let activations_ok = request.max_activations == 0
+            || request.max_activations > planning.max_activations;
+        let decisions_ok =
+            request.max_decisions == 0 || request.max_decisions > planning.max_decisions;
+        if !activations_ok || !decisions_ok {
+            return Err(E::Refused("planning-budget-extend-not-an-increase"));
+        }
+        if request.max_activations == 0 && request.max_decisions == 0 {
+            return Err(E::Refused("planning-budget-extend-no-change"));
+        }
+        Some((request.max_activations, request.max_decisions))
+    } else {
+        None
+    };
     let selected = if reason {
         let cap = settings
             .values
@@ -328,6 +390,39 @@ pub(crate) fn apply_planning_control_prepared(
     planning.paused = action == PlanningControlAction::Pause;
     if action == PlanningControlAction::Resume {
         planning.failure.clear();
+    }
+    if let Some((new_activations, new_decisions)) = extension {
+        if new_activations > 0 {
+            planning.max_activations = new_activations;
+        }
+        if new_decisions > 0 {
+            planning.max_decisions = new_decisions;
+        }
+        let previous = work
+            .planning
+            .as_deref()
+            .ok_or(E::Refused("planning-not-enabled"))?;
+        planning
+            .inbox
+            .get_or_insert_with(Vec::new)
+            .push(crate::PlanningEvent {
+                id: request.event_id.clone(),
+                scope: "root".into(),
+                kind: "operator_budget_extension".into(),
+                message: format!(
+                    "Budgets précédents : activations {}/{} ({} utilisée(s)), décisions {}/{} ({} utilisée(s)). Budgets retenus : activations {}, décisions {}.",
+                    previous.max_activations,
+                    previous.activations,
+                    previous.activations,
+                    previous.max_decisions,
+                    previous.decisions,
+                    previous.decisions,
+                    planning.max_activations,
+                    planning.max_decisions,
+                ),
+                at: timestamp.clone(),
+                ..Default::default()
+            });
     }
     for (scope, generation) in planning.scopes.iter_mut().flatten().zip(generations) {
         scope.generation = generation;
@@ -400,6 +495,156 @@ pub(crate) fn validate_planning_enable_target(
     }
     if request.repository.is_some() {
         return Err(E::Refused("planning-enable-repository-unported"));
+    }
+    Ok(())
+}
+
+/// Check a complete, explicitly assigned existing graph before provider IO.
+/// The Root writer must also prove that workers, validations and reviews are idle
+/// in the same transaction. No task, attempt, authority or launch is created here.
+pub(crate) fn validate_planning_attach_target(
+    work: &crate::Work,
+    request: &crate::PlanningRequest,
+) -> Result<(), PlanningControlError> {
+    use PlanningControlError as E;
+    let assignments = request.task_scopes.as_ref()
+        .filter(|assignments| !assignments.is_empty())
+        .ok_or(E::Refused("planning-attach-task-scopes-required"))?;
+    let tasks = work.tasks.as_deref().unwrap_or_default();
+    if work.planning.is_some() || tasks.is_empty() {
+        return Err(E::Refused("planning-attach-ordinary-work-required"));
+    }
+    if request.repository.is_some() {
+        return Err(E::Refused("planning-attach-repository-requires-root"));
+    }
+    if request.provider.is_empty() {
+        return Err(E::Refused("planning-attach-provider-required"));
+    }
+    if assignments.len() != tasks.len()
+        || !usize::try_from(request.max_tasks).is_ok_and(|limit| tasks.len() <= limit)
+    {
+        return Err(E::Refused("planning-attach-task-coverage"));
+    }
+    if request.task_workspaces.iter().flat_map(|paths| paths.iter()).any(|(task, path)| {
+        !assignments.contains_key(task) || !crate::text::nonempty(path)
+    }) {
+        return Err(E::Refused("planning-attach-task-workspace-invalid"));
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for task in tasks {
+        let scope = assignments.get(&task.id)
+            .ok_or(E::Refused("planning-attach-task-coverage"))?;
+        if !seen.insert(&task.id) {
+            return Err(E::Refused("planning-attach-task-coverage"));
+        }
+        if scope == "root" || !swarm_identity_contract::name(scope.as_bytes()) {
+            return Err(E::Refused("planning-attach-child-scope-required"));
+        }
+        if !task.scope_id.is_empty()
+            || task.status == "running"
+            || task.attempts.iter().flatten().any(|attempt| attempt.ended.is_empty())
+            || task.independent_review.as_ref().is_some_and(|review| {
+                matches!(review.state.as_str(), "queued" | "running")
+            })
+        {
+            return Err(E::Refused("planning-attach-existing-task-ownership"));
+        }
+        let policy = task.validation_policy.as_deref()
+            .filter(|policy| !policy.authorized_at.is_empty())
+            .ok_or(E::Refused("planning-attach-validation-unauthorized"))?;
+        crate::validation_policy_covers_task(policy, task).map_err(E::Policy)?;
+        if task.criteria.as_ref().is_none_or(Vec::is_empty) {
+            return Err(E::Refused("planning-attach-task-criteria-required"));
+        }
+    }
+    crate::task_definition::validate_task_dependency_graph(work, &tasks[0])
+        .map_err(|_| E::Refused("planning-attach-invalid-graph"))?;
+    Ok(())
+}
+
+/// Build the hierarchy on a copy of the current Work, retaining its graph,
+/// attempts, receipts and policies. Requirement ownership is assigned from each
+/// task's existing criteria. Start and consent remain separate operations.
+fn attach_planning(
+    work: &crate::Work,
+    request: &crate::PlanningRequest,
+    at: &str,
+    settings: &crate::EngineSettingsDocument,
+    provider: Option<&crate::reviewer_bootstrap::Prepared>,
+) -> Result<crate::Work, PlanningControlError> {
+    use PlanningControlError as E;
+    validate_planning_attach_target(work, request)?;
+    let assignments = request.task_scopes.as_ref()
+        .ok_or(E::Refused("planning-attach-task-scopes-required"))?;
+    let mut base = work.clone();
+    let mut tasks = base.tasks.take().unwrap_or_default();
+    let criteria = base.criteria.get_or_insert_default();
+    let original_criteria = criteria.len();
+    let mut scopes = std::collections::BTreeMap::new();
+    for task in &mut tasks {
+        let id = &assignments[&task.id];
+        let scope = scopes.entry(id.clone()).or_insert_with(|| crate::PlanningScope {
+            id: id.clone(),
+            parent: crate::ROOT_ORCHESTRATOR_SCOPE.into(),
+            objective: format!("Supervise assigned tasks in {id}"),
+            revision: 1,
+            state: "waiting".into(),
+            ..Default::default()
+        });
+        let mut owned = Vec::new();
+        for criterion in task.criteria.iter().flatten() {
+            criteria.push(criterion.clone());
+            owned.push(format!("req-{}", criteria.len()));
+        }
+        scope.requirements.get_or_insert_default().extend(owned.clone());
+        task.scope_id.clone_from(id);
+        task.plan_role = "worker".into();
+        task.requirements = Some(owned);
+    }
+    let mut next = apply_local_planning_enable(&base, request, at, settings, provider)?;
+    let planning = next.planning.as_deref_mut()
+        .ok_or(E::Refused("planning-attach-state-missing"))?;
+    let roles = planning.scopes.get_or_insert_default();
+    let root = roles.first_mut().ok_or(E::Refused("planning-attach-root-missing"))?;
+    root.requirements.get_or_insert_default().truncate(original_criteria);
+    roles.extend(scopes.into_values());
+    next.tasks = Some(tasks);
+    crate::validate_mission_organization(&next).map_err(E::Organization)?;
+    Ok(next)
+}
+
+/// Bind explicitly selected workspaces to worker profiles in the candidate.
+/// The caller holds the Work writer; dispatch must still recheck physical
+/// ownership, resources and the current profile before every launch.
+#[cfg(target_os = "linux")]
+pub(crate) fn bind_attachment_workspaces(
+    root: &std::path::Path,
+    work: &mut crate::Work,
+    request: &crate::PlanningRequest,
+    at: &str,
+    actor: &str,
+) -> Result<(), crate::AgentLaunchError> {
+    use crate::AgentLaunchError as E;
+    let Some(paths) = &request.task_workspaces else { return Ok(()) };
+    let root = root.canonicalize().map_err(|error| E::caused("agent-root-unavailable", error))?;
+    let private = root.join(".swarm");
+    for task in work.tasks.iter_mut().flatten() {
+        let Some(path) = paths.get(&task.id) else { continue };
+        let workspace = crate::agent_launch_preflight::workspace(&root, path)?;
+        if workspace.starts_with(&private) || private.starts_with(&workspace) {
+            return Err(E::Refused("planning-attach-task-workspace-private"));
+        }
+        let profile = task.launch_profile.get_or_insert_with(|| Box::new(crate::LaunchProfile {
+            provider: request.provider.clone(),
+            role: "worker".into(),
+            level: request.level.clone(),
+            capture_output: true,
+            ..Default::default()
+        }));
+        profile.workspace = workspace.to_str()
+            .ok_or(E::Refused("planning-attach-task-workspace-utf8"))?.into();
+        profile.updated = at.into();
+        profile.actor = actor.into();
     }
     Ok(())
 }
@@ -482,7 +727,7 @@ fn apply_local_planning_enable(
         max_decisions: request.max_decisions,
         max_activations: request.max_activations,
         scopes: Some(vec![crate::PlanningScope {
-            id: "root".into(),
+            id: crate::ROOT_ORCHESTRATOR_SCOPE.into(),
             objective: work.objective.clone(),
             requirements: Some(requirements),
             revision: 1,
@@ -509,4 +754,142 @@ fn apply_local_planning_enable(
     next.planning = Some(Box::new(planning));
     crate::validate_planning_state(&next).map_err(E::State)?;
     Ok(next)
+}
+
+#[cfg(test)]
+mod budget_extend_tests {
+    use super::*;
+
+    fn enabled_work() -> crate::Work {
+        let settings = crate::EngineSettingsDocument::initial(
+            crate::EngineSettingsValues::installation_defaults().unwrap(),
+            "fixture".into(),
+            "2026-10-22T12:00:00Z".into(),
+        )
+        .unwrap();
+        let w = crate::Work {
+            schema_version: 1,
+            id: "budget-extend-work".into(),
+            criteria: Some(vec!["Requirement".into()]),
+            ..Default::default()
+        };
+        crate::apply_planning_control(
+            &w,
+            PlanningControlAction::Enable,
+            &crate::PlanningRequest {
+                schema_version: 1,
+                event_id: "budget-enable".into(),
+                max_tasks: 60,
+                max_activations: 24,
+                max_decisions: 3,
+                ..Default::default()
+            },
+            "2026-10-22T12:00:00Z",
+            &settings,
+        )
+        .unwrap()
+    }
+
+    fn extend(action: PlanningControlAction, request: &crate::PlanningRequest, work: &crate::Work) -> Result<crate::Work, PlanningControlError> {
+        let settings = crate::EngineSettingsDocument::initial(
+            crate::EngineSettingsValues::installation_defaults().unwrap(),
+            "fixture".into(),
+            "2026-10-22T12:00:00Z".into(),
+        )
+        .unwrap();
+        crate::apply_planning_control(work, action, request, "2026-10-22T12:05:00Z", &settings)
+    }
+
+    #[test]
+    fn budget_extend_raises_and_records_attribution() {
+        let work = enabled_work();
+        let request = crate::PlanningRequest {
+            schema_version: 1,
+            event_id: "budget-extend-decision".into(),
+            max_decisions: 6,
+            ..Default::default()
+        };
+        let next = extend(PlanningControlAction::BudgetExtend, &request, &work).unwrap();
+        let planning = next.planning.as_deref().unwrap();
+        assert_eq!(planning.max_decisions, 6);
+        assert_eq!(planning.max_activations, work.planning.as_deref().unwrap().max_activations);
+        let event = planning
+            .inbox
+            .as_ref()
+            .unwrap()
+            .last()
+            .unwrap();
+        assert_eq!(event.kind, "operator_budget_extension");
+        assert_eq!(event.scope, "root");
+        assert!(event.message.contains("décisions 3/0"));
+        assert!(event.message.contains("6"));
+        // Historical state remains readable in the original Work.
+        assert_eq!(work.planning.as_deref().unwrap().max_decisions, 3);
+    }
+
+    #[test]
+    fn budget_extend_refuses_decrease_absence_and_empty_change() {
+        let work = enabled_work();
+        let decrease = crate::PlanningRequest {
+            schema_version: 1,
+            event_id: "budget-extend-decrease".into(),
+            max_decisions: 2,
+            ..Default::default()
+        };
+        assert!(matches!(
+            extend(PlanningControlAction::BudgetExtend, &decrease, &work),
+            Err(PlanningControlError::Refused("planning-budget-extend-not-an-increase"))
+        ));
+        let same = crate::PlanningRequest {
+            schema_version: 1,
+            event_id: "budget-extend-same".into(),
+            max_decisions: 3,
+            ..Default::default()
+        };
+        assert!(matches!(
+            extend(PlanningControlAction::BudgetExtend, &same, &work),
+            Err(PlanningControlError::Refused("planning-budget-extend-not-an-increase"))
+        ));
+        let empty = crate::PlanningRequest {
+            schema_version: 1,
+            event_id: "budget-extend-empty".into(),
+            ..Default::default()
+        };
+        assert!(matches!(
+            extend(PlanningControlAction::BudgetExtend, &empty, &work),
+            Err(PlanningControlError::Refused("planning-budget-extend-no-change"))
+        ));
+    }
+
+    #[test]
+    fn budget_extend_refuses_foreign_scope_and_revokes_leases() {
+        let work = enabled_work();
+        let request = crate::PlanningRequest {
+            schema_version: 1,
+            event_id: "budget-extend-decision".into(),
+            max_decisions: 6,
+            ..Default::default()
+        };
+        // The edited budgets belong to the root scope; a scope declaration refuses.
+        let child = crate::PlanningRequest {
+            scope: "child".into(),
+            ..request.clone()
+        };
+        assert!(matches!(
+            extend(PlanningControlAction::BudgetExtend, &child, &work),
+            Err(PlanningControlError::Refused("planning-budget-extend-scope-invalid"))
+        ));
+        // A lease present before the extension is revoked by the shared pause/resume path.
+        let mut leased = work.clone();
+        let planning = leased.planning.as_deref_mut().unwrap();
+        let scope = planning.scopes.as_mut().unwrap().get_mut(0).unwrap();
+        scope.holder = "lease-holder".into();
+        scope.lease_until = "2099-01-01T00:00:00Z".into();
+        let next = extend(PlanningControlAction::BudgetExtend, &request, &leased).unwrap();
+        let planning = next.planning.as_deref().unwrap();
+        assert_eq!(planning.max_decisions, 6);
+        let scope = planning.scopes.as_ref().unwrap().get(0).unwrap();
+        assert!(scope.holder.is_empty());
+        assert!(scope.lease_until.is_empty());
+    }
 }

@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "id": "biba-q04-invoice-pilot",
+  "inputs": [
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    "rust/crates/swarm-engine/Cargo.toml",
+    "rust/crates/swarm-engine/src/lib.rs",
+    "rust/crates/swarm-engine/src/invoice_draft_pilot.rs",
+    "rust/crates/swarm-engine/src/invoice_draft_pilot/artifact.rs",
+    "rust/crates/swarm-engine/src/tool_diagnostics.rs",
+    "rust/crates/swarm-confidentiality/Cargo.toml",
+    "rust/crates/swarm-confidentiality/src/lib.rs",
+    "tools/verification/cargo_space_guard.py"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "rust-invoice-draft-receiver",
+      "command": ["cargo", "test", "--locked", "--manifest-path", "rust/Cargo.toml", "-p", "swarm-engine", "--lib", "invoice_draft_pilot::tests", "--", "--test-threads=1"],
+      "expected_exit": 0,
+      "required_stdout": [
+        "candidate_cannot_supply_a_label_and_stale_policy_refuses ... ok",
+        "nominal_records_exactly_one_draft ... ok",
+        "same_candidate_in_incompatible_domain_preserves_receiver ... ok",
+        "same_shape_wrong_amount_preserves_receiver ... ok",
+        "debug_omits_invoice_values_without_changing_json ... ok",
+        "record_diagnostics_preserve_drafts_and_hide_invoice_fields ... ok",
+        "record_diagnostic_write_failures_preserve_draft_and_policy_refusal ... ok",
+        "mandate_for_another_recipient_preserves_receiver_and_hides_recipients ... ok",
+        "8 passed; 0 failed"
+      ],
+      "required_stderr": ["invoice-draft-recorded-in-memory"]
+    }
+  ]
+}

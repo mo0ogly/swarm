@@ -54,6 +54,28 @@ son contrat consommé change ; conserver la portée exacte des preuves réutilis
 Vérifier aussi les lots antérieurs concernés par une découverte, sans réécrire leur
 historique. Cette règle s'applique à toute la migration, pas seulement au dernier lot.
 
+### Rust — Journalisation, erreurs et messages console
+
+Dans chaque remise Rust, préciser pour le parcours modifié quels résultats sont
+journalisés, quel composant les émet, et ce que voit l'opérateur (journal du
+service, `stderr` CLI, réponse API ou événement d'audit). Couvrir les refus, les
+échecs et les effets dont l'issue reste incertaine. Pour un effet sensible, vérifier
+aussi la trace prévue lors d'une réussite. Une fonction de bibliothèque peut
+propager un `Result` typé jusqu'au composant chargé du diagnostic. Éviter les traces
+en double et les `println!` ou `eprintln!` ad hoc dans la bibliothèque. Traiter les
+erreurs attendues par `Result` et éviter `panic!`, `unwrap` ou `expect` sur les
+données externes et les opérations faillibles en production.
+
+Réutiliser le canal et le schéma existants. Émettre un code stable et le contexte
+minimal autorisé. Protéger les secrets, les arguments bruts et les données
+protégées, y compris lors du rendu `Debug` ou du déroulage des causes. Garder la
+sortie standard structurée exploitable par ses consommateurs. Vérifier sur le
+parcours concerné que le bon diagnostic est observable, qu'un refus ou une issue
+incertaine ne sont pas présentés comme une réussite, et que les données protégées
+sont absentes de la sortie. Distinguer une assertion de fixture ou une sortie CI
+d'une trace observée en exploitation. Si le raccordement ou cette preuve manque,
+consigner le propriétaire et le contrôle restant dans le suivi du lot.
+
 ## Common quality standard — Codex and Claude
 
 These rules apply to both assistants. They adapt the development discipline in
@@ -320,6 +342,23 @@ Project skills are in `.agents/skills/`. They link to the canonical files under
 
 Choose the smallest relevant method. Do not chain every method for a trivial edit.
 See `docs/AGENT-METHODS.md` (French) or `docs/en/AGENT-METHODS.md` (English).
+
+### Repository map for coding agents
+
+Start with the [shared workflow contract](tools/agent-workflows/CONTRACT.md).
+Use this map to find the producer and consumers of the change before selecting
+a method. The extended guide explains context, tooling and evidence for each
+area. [English](docs/en/AGENT-METHODS.md#repository-map-for-coding-agents) ·
+[Français](docs/AGENT-METHODS.md#repères-du-dépôt-pour-les-agents).
+
+| Change | First sources |
+| --- | --- |
+| Architecture, mission, concurrency or recovery | [Architecture](docs/en/ARCHITECTURE.md), [agent–engine protocol](docs/en/AGENT-ENGINE-PROTOCOL.md), [Tokio orchestration](docs/en/TOKIO-ORCHESTRATION.md) and affected Rust producers |
+| API, provider or settings | [Native HTTP errors](docs/en/NATIVE-HTTP-ERRORS.md), [provider resolution](docs/en/NATIVE-PROVIDER-RESOLUTION.md), shared validation and the effective consumers |
+| UI, graph or localization | [Product architecture](docs/PRODUCT-ARCHITECTURE.md), [UI design](docs/UI-DESIGN.md), [frontend scripts](package.json) and the affected served assets |
+| Authority, identity or data flow | [Identity contract](docs/en/AGENT-IDENTITY-CONTRACT.md), [Biba](docs/en/BIBA-RUST.md), [BLP flow inventory](docs/en/BLP-FLOWS.md) and enforcement at use |
+| Memory, review or proof | [Project memory](docs/PROJECT-MEMORY.md), [review evidence](docs/en/REVIEW-EVIDENCE.md), [traceability](docs/en/TRACEABILITY.md) and the actual context consumer |
+| Build, test or delivery | [Current CI entry points](.github/workflows/ci.yml), [verification recipes](tools/verification/README.md), [local launcher contract](docs/en/NATIVE-LOCAL-LAUNCHER.md) and the checks below |
 
 ## Modèles Swarm
 

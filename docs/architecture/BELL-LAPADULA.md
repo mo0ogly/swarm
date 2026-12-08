@@ -7,6 +7,16 @@ constituent pas une protection de confidentialité de bout en bout.** La capacit
 moteur conserve `runtime_enforced:false` et `declassification_available:false`.
 Ces valeurs restent vraies même après l’enregistrement d’une politique.
 
+### Réglages préparatoires pour P01
+
+L’Admin et la CLI partagent les trois réglages du schéma 53. Ils enregistrent
+le plafond d’appels, le plafond en octets UTF-8 et la durée strictement positive
+de la fenêtre. Saisir les trois ensemble ou les laisser tous non configurés.
+Zéro fixe un plafond nul pour les appels ou les octets. Un document antérieur
+reste lisible et son historique est conservé lors de l’adoption explicite.
+Le raccordement au destinataire, la clé de cumul et la réservation avant
+émission demandent encore le mandat et le point d’émission approuvés.
+
 ## Capacités disponibles
 
 | Capacité | Comportement implémenté | Limite de la garantie |
@@ -46,13 +56,22 @@ La session seule ne confère pas l’autorité de ces opérations. Ces recettes 
 ne qualifient pas les modes d’accès Authority/enrôlement développés dans d’autres lots.
 
 Le corps de `blp-preparation-check` contient uniquement `schema_version:1`,
-`expected_revision` (révision BLP observée), `preparation_id` et `turn_id`.
+`expected_revision` (révision BLP observée), `preparation_id`, `turn_id` et,
+en option, `engine_source_index` pour vérifier une source précise.
 Son résultat comporte acteur, révision, digest du prompt, nombre de parties et
 classification combinée, avec `diagnostic_only:true` et `runtime_authorized:false`.
 Il ne rend aucun texte du prompt. Chaque digest concerne les octets transmis,
 y compris l’échappement JSON ; attribuer un document brut ne suffit pas.
 Les valeurs structurées restent des parties agrégées et aucun écran d’inventaire
 de leurs digests n’est livré.
+
+Pour un refus `blp-preparation-check-invalid`, le statut HTTP 400 et le code
+restent stables. `failure.reason` indique `blp-preparation-request-decode` si le
+document ne peut pas être décodé ou `blp-preparation-request-fields` si les
+champs décodés sont invalides. Le motif fixe apparaît aussi dans
+`outcome.error_reason` sur la console du service, redirigée vers `server.log`
+par le lanceur local. Les identifiants de la requête et le texte du décodeur
+restent hors de ces sorties.
 
 Les refus HTTP du diagnostic distinguent intention invalide (400), identité ou
 habilitation (403), tour absent (404) et précondition à corriger (409). Provenance
@@ -205,7 +224,7 @@ d’intégration `preparation_transport.rs` et le parcours public
 Le travailleur API (`_prepare_turn`, branche Api de `swarm-cli/src/
 preparation_worker.rs`) appelle désormais la décision au dernier usage avant
 toute émission classifiée, via
-`RootStore::preparation_worker_transport_gate(id, token, base_url, model)`.
+`RootStore::preparation_worker_transport_gate(id, token, base_url, model, prompt)`.
 La gate tourne dans la réservation egress partagée déjà tenue par le
 travailleur et refuse avant la construction de la requête HTTP : aucun socket
 ne s’ouvre sans décision.
@@ -456,6 +475,23 @@ celui-ci ferme les propositions et la liste :
   dans le chemin read-only pour `list`. Vues budget : compteurs
   uniquement, aucun octet de préparation — hors périmètre (choix BF-16a
   inchangé).
+
+D05 ajoute un contrôle de cohérence lors de la première
+adoption. Si la colonne SQL du tour source vaut `answered` et si le
+statut décodé du corps diffère, `use-proposal` renvoie le code statique
+`preparation-dialogue-row-status-mismatch` avant toute écriture du
+document, de la révision ou du reçu. Les tours actifs restent inéligibles,
+y compris l'arrêt Go historique qui pouvait mettre à jour la colonne seule.
+Le rejeu d'un reçu suit la branche existante et le verdict lecteur reste
+appliqué aux réponses réussies avant commit.
+
+Pour ce refus typé, la CLI mentionne les statuts divergents sur `stderr`
+et demande de vérifier la source protégée avant une nouvelle tentative.
+Le diagnostic est disponible en français et en anglais, en texte ou avec
+`--json`. Le code public et le retour 2 sont conservés. Une erreur de
+fermeture composée garde son diagnostic de reprise propre. La CLI
+n’affiche aucun contenu de tour dans ce message et n’ouvre aucun journal
+supplémentaire.
 
 Vérification BF-16d : tests d'intégration `preparation_dialogue_readers.rs`
 portés à 8/8 — le nouveau

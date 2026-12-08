@@ -534,6 +534,83 @@ fn settlement_current_trust_revision_and_role_refuse_then_recover() {
     project.close().unwrap();
 }
 
+/// Lot 57, reference DAT requirement: at the settlement point of effect the
+/// Biba rule is "invoke requires subject integrity >= I2". The same enrolled
+/// principal, role, plan, proposal and ledger are kept; only the integrity
+/// recorded for the subject in Trust varies, and a request is prepared after
+/// each Trust change so that it is current. At I1 the first commit refuses
+/// with `paea-settlement-effect-integrity`, the Biba cause stays reachable as
+/// source, the outcome is known as not attempted and the ledger holds zero
+/// rows. At I2 the same request writes exactly one row.
+///
+/// Scope: integrity (Biba) only, on fictitious SQLite effects. Confidentiality
+/// of the receipt and of its reader (BLP) is a separate, open contract and is
+/// not exercised here. Not a qualification of a delivered binary.
+#[test]
+fn settlement_effect_integrity_below_i2_refuses_before_first_effect_then_i2_writes_once() {
+    let (_pd, project, scope) = project();
+    let (ld, ledger) = root();
+    let (p, c) = action();
+    ledger
+        .paea_initialize_settlement(&c.project_id, &"0b".repeat(32), std::slice::from_ref(&p))
+        .unwrap();
+    let view: Value =
+        serde_json::from_slice(&project.trust("show", b"{}", "").unwrap().bytes).unwrap();
+    let mut ids = view["identities"].clone();
+    for id in ids.as_array_mut().unwrap() {
+        if id["enrollment_principal"].is_null() {
+            id["token"] = format!("fixture-{}-token", id["subject"].as_str().unwrap()).into();
+        }
+    }
+    let effect = ids
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|id| {
+            !id["enrollment_principal"].is_null()
+                && id["roles"].as_array().unwrap().iter().any(|r| r == "effect")
+        })
+        .expect("fixture has one enrolled effect identity");
+    let mut apply = |event: &str, expected_revision: i64, integrity: i64| {
+        ids[effect]["integrity"] = integrity.into();
+        let change = json!({"schema_version":1,"event_id":event,"expected_revision":expected_revision,"reason":"Explicit fixture subject integrity","policy":view["policy"],"identities":ids});
+        project
+            .trust("config-apply", &serde_json::to_vec(&change).unwrap(), "")
+            .unwrap_or_else(|e| panic!("fixture integrity {integrity} refused: {}", e.code()));
+    };
+
+    apply("effect-integrity-i1", 1, 1);
+    let req = project
+        .paea_settlement_request(&ledger, &p, &c, Operation::Commit)
+        .unwrap();
+    let low = invoke_revision(&project, &ledger, &req, &scope, 2).unwrap_err();
+    assert_eq!(low.code, "paea-settlement-effect-integrity");
+    assert!(matches!(low.observation, Observation::NotAttempted));
+    let cause = std::error::Error::source(&low).expect("Biba cause retained");
+    assert!(!cause.to_string().is_empty());
+    assert_eq!(count(ld.path()), 0);
+    // The refusal is stable: the same request is refused again.
+    assert_eq!(
+        invoke_revision(&project, &ledger, &req, &scope, 2).unwrap_err().code,
+        "paea-settlement-effect-integrity"
+    );
+    assert_eq!(count(ld.path()), 0);
+    req.close().unwrap();
+
+    apply("effect-integrity-i2", 2, 2);
+    let req = project
+        .paea_settlement_request(&ledger, &p, &c, Operation::Commit)
+        .unwrap();
+    recorded(
+        invoke_revision(&project, &ledger, &req, &scope, 3).unwrap(),
+        false,
+    );
+    assert_eq!(count(ld.path()), 1);
+    req.close().unwrap();
+    ledger.close().unwrap();
+    project.close().unwrap();
+}
+
 /// Unsupported schema extras and a malformed receipt refuse rather than produce
 /// an empty success. Restore exact fixture inputs between faults and recover.
 #[test]

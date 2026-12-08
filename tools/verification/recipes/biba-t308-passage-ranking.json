@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "id": "biba-t308-passage-ranking",
+  "inputs": [
+    "rust/Cargo.lock",
+    "rust/crates/swarm-confidentiality/src/lib.rs",
+    "rust/crates/swarm-engine/src/passage_rank.rs"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "test-current-read-authorization",
+      "command": [
+        "cargo",
+        "+1.96.0",
+        "test",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "passage_rank::tests"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "passage_rank::tests::ranking_only_scores_live_attributed_passages_in_the_current_domain ... ok",
+        "passage_rank::tests::ranking_diagnostics_preserve_codes_and_typed_causes ... ok"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

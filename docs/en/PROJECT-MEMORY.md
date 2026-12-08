@@ -100,6 +100,35 @@ flowchart LR
   N --> H[Historical versions and contexts retained]
 ```
 
+## Derivation in the Rust engine
+
+The JSON preview and apply documents for `memory admit` and `memory replace`
+accept `derived_from`. Each reference identifies the actual source in the same
+Work by `work`, `id`, `version`, and `sha256`. The operator attributes the
+links when submitting the candidate. The engine binds them to the version
+digest. Omitting the list on replacement retains the previous links. An
+explicit empty list declares a new independent version. Versions without
+links retain their previous encoding.
+
+Catalog and selection readers recheck exact versions and their source closure.
+Withdrawal or replacement invalidates old references on the next read of the
+committed state. Duplicate, cyclic, and foreign links are rejected. The catalog
+withholds the body and conditions of unavailable or historical derived versions.
+Stored history stays intact. After refusal, review the content and request a
+new preview with current sources. This covers the Rust versioned memory
+selection and catalog. Previously issued outputs, external indexes, and
+in-flight provider calls belong to separate boundaries. Use a runtime that
+understands the links when consuming derived versions.
+
+The native API keeps HTTP 400 and the `project-memory-refused` code for
+preview and apply requests rejected for duplicate or cyclic links.
+`failure.reason` identifies `project-memory-derivation-duplicate` or
+`project-memory-derivation-cycle`. The same fixed reason appears in
+`outcome.error_reason` on the service's `web-outcome` line. The local
+launcher redirects this output to `server.log`. The reason carries no
+memory identifiers or contents. Other refusals and compound failures keep
+their existing diagnostics.
+
 ## Operator workflow
 
 1. Select the source mission, verified RETEX and `experience` or `procedure` type.
@@ -118,6 +147,11 @@ LLM improvements are not implied. A remembered procedure is conditional knowledg
 it does not freely rewrite shared engine instructions or model weights.
 
 ## CLI and API
+
+The Rust `Debug` representation of the request and preview omits their fields.
+Memory bodies, context and the preview token remain available through JSON on
+the authorized path. Callers project operator diagnostics according to that
+path's access controls.
 
 `swarm memory list --json` returns versions, provenance and availability. Other
 operations read `--input request.json`: `admit-preview`, `admit`,
@@ -409,8 +443,10 @@ flowchart LR
 
 ## Extractive selection for an explicit launch
 
-A first manually requested automated worker launch outside a hierarchical
-mission may include `summary_selection`: schema 1, M18 packet hash, dialogue
+A first manually requested worker launch in a configured team may include
+`summary_selection`. Each selected dialogue must belong to the task’s own scope.
+Reading the source, admitting the request and checking the queued receipt before
+launch all refuse dialogues from another scope. The selection includes schema 1, M18 packet hash, dialogue
 references, cutoff, protected annotations and reason. The engine rebuilds quotes
 from persisted texts; it accepts neither free paraphrases nor a Python receipt
 as authority. The full operator snapshot is checked but never injected: the

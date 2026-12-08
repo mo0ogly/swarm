@@ -82,7 +82,12 @@ class PlanningGuards(unittest.TestCase):
         first=replay.provider_program('nonce');second=replay.provider_program('nonce')
         self.assertEqual(first,second)
         compile(first,'<stable-provider>','exec')
-        self.assertIn('watch-planner.sock',first)
+        # I0 boundary: planner gate and worker channel are files in the
+        # provider's own leaf; no provider-side socket remains in either role.
+        self.assertIn('gate-request.json',first)
+        self.assertIn('provider-channel.jsonl',first)
+        self.assertNotIn('watch-planner.sock',first)
+        self.assertNotIn('watch-provider.sock',first)
         self.assertIn('release-worker.json',first)
         self.assertIn('unknown owned fixture role',first)
 

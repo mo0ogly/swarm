@@ -33,6 +33,7 @@ fn query(raw: Option<&str>) -> Result<Query, E> {
 fn kind(action: Option<&str>) -> Result<&'static str, E> {
     match action {
         Some("enable") => Ok("planning.enable"),
+        Some("attach") => Ok("planning.attach"),
         Some("claim") => Ok("planning.claim"),
         Some("lease-renew") => Ok("planning.lease-renew"),
         Some("decide") => Ok("planning.decide"),
@@ -41,6 +42,8 @@ fn kind(action: Option<&str>) -> Result<&'static str, E> {
         Some("pause") => Ok("planning.pause"),
         Some("resume") => Ok("planning.resume"),
         Some("reject-instructions") => Ok("planning.reject-instructions"),
+        Some("budget-extend") => Ok("planning.budget-extend"),
+        Some("model-reannounce") => Ok("planning.model-reannounce"),
         _ => Err(E::Refused("web-operation-unported")),
     }
 }
@@ -49,10 +52,11 @@ fn kind(action: Option<&str>) -> Result<&'static str, E> {
 /// particular Work or platform. Root still validates policy, ownership, schema
 /// and current state; no model launch or managed preview is promised.
 /// Allocation is proportional to this fixed protocol vocabulary, with no IO.
-pub(super) fn capabilities() -> [&'static str; 10] {
+pub(super) fn capabilities() -> [&'static str; 13] {
     [
         "show",
         "enable",
+        "attach",
         "claim",
         "lease-renew",
         "decide",
@@ -61,6 +65,8 @@ pub(super) fn capabilities() -> [&'static str; 10] {
         "pause",
         "resume",
         "reject-instructions",
+        "budget-extend",
+        "model-reannounce",
     ]
 }
 
@@ -119,7 +125,7 @@ impl NativeHttpService {
                 store.read_work(&query.work).map_err(|e| root("read", e))?
             };
             let bytes = swarm_engine::encode_model(&work).map_err(E::Model)?;
-            Ok(RouteBody { auxiliary_effects:Vec::new(), provider_probe:None, preparation_receipt:None, trust_publication:None, observation_causes: Vec::new(),
+            Ok(RouteBody { task_review_timing:None, auxiliary_effects:Vec::new(), provider_probe:None, preparation_receipt:None, trust_publication:None, observation_causes: Vec::new(),
                 bytes,
                 recorded_work: recorded.clone(),
                 configuration_recorded: false,
