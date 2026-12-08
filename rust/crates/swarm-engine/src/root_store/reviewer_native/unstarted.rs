@@ -81,10 +81,11 @@ fn terminal(original: &Job, hash: String, revision: i64) -> Job {
 
 /// Acknowledgement describes only this historical non-verdict. Returned Work
 /// is current and may already contain a newer claim; it is never modified here.
+/// Retirement and replay do not run a review diagnostic sink.
 fn outcome(job: &Job, work: crate::Work, replayed: bool) -> TaskReviewOutcome {
     TaskReviewOutcome { schema_version: 1, review_id: job.id.clone(),
         review_recorded: false, verdict_applicable: false,
-        task_accepted: false, replayed, work }
+        task_accepted: false, replayed, review_diagnostic_failures: Vec::new(), work }
 }
 
 /// Read and validate the distinct retirement event before any journal path.
