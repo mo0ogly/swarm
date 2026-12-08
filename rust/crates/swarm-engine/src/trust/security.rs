@@ -16,7 +16,9 @@ struct Request { schema_version: u32 }
 /// shared Trust reservation. Requires a current authenticated I3/admin and exactly
 /// schema_version=1. Returns build declarations, catalogue/inventory hashes, safe
 /// flow summaries and a digest of the complete observation before its digest field.
-/// Invalid requests/catalogues/build identities refuse with retained causes. No
+/// A malformed flow or a missing, empty or out-of-domain `missing_blp` list
+/// refuses before encoding with a static inventory-integrity reason.
+/// Invalid requests, catalogues and build identities refuse with retained causes. No
 /// grants, attributions, private paths, content, credentials or identity list are
 /// disclosed. No writes, receipt scan, provider/process IO or evidence import.
 /// The digest proves neither signed provenance nor an actual binary hash/profile;
@@ -34,18 +36,7 @@ pub(crate) fn observe(st: &State, raw: &[u8], source: Source<'_>) -> Result<Vec<
     if inventory["schema_version"] != 1 || inventory["runtime_enforced"] != false
         || catalogue["schema_version"] != 1 || !catalogue["recipes"].is_array()
     { return Err(trust(TrustError::Integrity("security-catalogue-invalid"))); }
-    let flows = inventory["flows"].as_array().filter(|v|!v.is_empty())
-        .ok_or_else(||trust(TrustError::Integrity("security-inventory-invalid")))?;
-    let mut ids=std::collections::BTreeSet::new();
-    let mut safe=Vec::new();
-    for flow in flows {
-        let valid=["id","name_fr","name_en","owner"].iter().all(|k|flow[k].as_str().is_some_and(|s|!s.is_empty()));
-        if !valid || !ids.insert(flow["id"].as_str().unwrap_or("")) || flow["status"]!="OPEN"
-            || !flow["missing_blp"].as_array().is_some_and(|v|v.iter().all(Value::is_string))
-        { return Err(trust(TrustError::Integrity("security-inventory-invalid"))); }
-        safe.push(json!({"id":flow["id"],"name_fr":flow["name_fr"],"name_en":flow["name_en"],
-            "owner":flow["owner"],"status":flow["status"],"missing_blp":flow["missing_blp"]}));
-    }
+    let safe = project_flows(&inventory).map_err(trust)?;
     let binary=crate::binary_version().map_err(|e|E::Runtime(RuntimeError::new(RuntimeOperation::Platform,e)))?;
     let mut view=json!({"schema_version":1,"kind":"security-observation-v1",
         "trust_revision":st.revision.to_string(),"binary":binary,
@@ -57,4 +48,82 @@ pub(crate) fn observe(st: &State, raw: &[u8], source: Source<'_>) -> Result<Vec<
             "qualification":{"state":"not_qualified","independent_review":false,"external_certification":false}}]});
     view["observation_digest"]=super::digest(&view).map_err(trust)?.into();
     super::encoded(&view).map_err(trust)
+}
+
+/// Project the public flow fields from a parsed inventory after validating them.
+/// Each open flow must list at least one BLP-01 through BLP-07 criterion.
+/// Preserve admitted field values and order. Invalid input returns a static
+/// integrity reason without returning a partial projection or exposing input.
+fn project_flows(inventory: &Value) -> Result<Vec<Value>, TrustError> {
+    let invalid = || TrustError::Integrity("security-inventory-invalid");
+    let flows = inventory["flows"]
+        .as_array()
+        .filter(|flows| !flows.is_empty())
+        .ok_or_else(invalid)?;
+    let mut ids = std::collections::BTreeSet::new();
+    let mut safe = Vec::new();
+    for flow in flows {
+        let valid = ["id", "name_fr", "name_en", "owner"]
+            .iter()
+            .all(|key| flow[key].as_str().is_some_and(|field| !field.is_empty()));
+        if !valid
+            || !ids.insert(flow["id"].as_str().unwrap_or(""))
+            || flow["status"] != "OPEN"
+            || !flow["missing_blp"].as_array().is_some_and(|criteria| {
+                !criteria.is_empty()
+                    && criteria.iter().all(|criterion| {
+                        matches!(
+                            criterion.as_str(),
+                            Some("BLP-01" | "BLP-02" | "BLP-03" | "BLP-04" | "BLP-05" | "BLP-06" | "BLP-07")
+                        )
+                    })
+            })
+        {
+            return Err(invalid());
+        }
+        safe.push(json!({
+            "id": flow["id"],
+            "name_fr": flow["name_fr"],
+            "name_en": flow["name_en"],
+            "owner": flow["owner"],
+            "status": flow["status"],
+            "missing_blp": flow["missing_blp"]
+        }));
+    }
+    Ok(safe)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Keep the same flow and vary only the criterion list after a valid control.
+    /// The control checks the projection and the refusals check the safe diagnostic.
+    #[test]
+    fn missing_blp_requires_known_nonempty_criteria() {
+        let valid_flow = json!({
+            "id": "BF-01",
+            "name_fr": "Flux",
+            "name_en": "Flow",
+            "owner": "fixture",
+            "status": "OPEN",
+            "missing_blp": ["BLP-07", "BLP-01", "BLP-02", "BLP-03", "BLP-04", "BLP-05", "BLP-06", "BLP-07"]
+        });
+        let mut inventory = json!({ "flows": [valid_flow.clone()] });
+        assert_eq!(project_flows(&inventory).unwrap(), vec![valid_flow]);
+
+        for (case, criteria) in [
+            ("empty list", json!([])),
+            ("unknown criterion after a valid one", json!(["BLP-01", "BLP-08"])),
+            ("non-text criterion after a valid one", json!(["BLP-01", 42])),
+        ] {
+            inventory["flows"][0]["missing_blp"] = criteria;
+            let error = project_flows(&inventory).expect_err(case);
+            assert_eq!(
+                error.to_string(),
+                "trust-proof-integrity: security-inventory-invalid",
+                "{case}"
+            );
+        }
+    }
 }

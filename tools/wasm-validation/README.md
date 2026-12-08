@@ -26,6 +26,13 @@ traps gardent le diagnostic générique `wasm-control-execution`. L'opérateur p
 conserver stderr dans le journal du contrôle. La décision d'adoption reste dans
 le parcours de validation Swarm.
 
+Sous Linux, l'ouverture demande `O_NONBLOCK`, puis le chargeur vérifie le type
+du descripteur ouvert avant la lecture. Un FIFO sans écrivain produit l'erreur
+technique `wasm-control-input-file` (code 2, sortie standard vide). Le verdict
+métier négatif garde `wasm-control-refused` (code 1). Le contrôle du type et la
+taille maximale s'appliquent au même descripteur. L'échéance Swarm reste
+nécessaire pour borner la durée du processus dans son ensemble.
+
 ## English
 
 This standalone executable plugs into an **existing Swarm validation control**.
@@ -104,13 +111,25 @@ path reported by the current build. The fixture uses the frozen image
 named by that receipt. A digest mismatch aborts before the graph runs. The
 ephemeral CI checkout provides the identity for commits in the inert repository.
 
+On Linux, the loader opens with `O_NONBLOCK` and checks the type of the opened
+descriptor before reading. A FIFO with no writer produces the technical error
+`wasm-control-input-file` (exit 2, empty stdout). A business refusal still
+produces `wasm-control-refused` (exit 1). The type and size checks use the same
+descriptor. The Swarm deadline still bounds the overall process duration.
+
 ## Build and verification / Construction et vérification
 
 Build with `cargo build --locked --manifest-path tools/wasm-validation/Cargo.toml`.
 The public journey is `tests/rust_wasm_validation_control.py` with an identified
 Swarm binary (`--binary`), its native profile receipt (`--profile`), the
 compiled control (`--control`), and a fresh evidence directory (`--output`).
-The isolated Python fixture dispatches two case inputs to the same executable
+The fixture first checks the executable directly for success on input 7 and
+a business refusal on 8. On Linux it also checks a technical error for a FIFO
+without a writer and a success after restoring the exact module.
+`result.json` records the exact exit code and streams for each case under
+`input_files`. The FIFO check has no separate test timeout. Monitor the
+child process during qualification, especially if running against a baseline.
+The managed portion dispatches two case inputs to the same executable
 based on the candidate marker. It records the real receipts, checks for
 preserved attempts and leaves the independent review pending.
 

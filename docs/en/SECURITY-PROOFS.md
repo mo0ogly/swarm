@@ -36,8 +36,12 @@ Recipe execution, evidence import/freshness, separate read permissions, export a
 qualification decisions remain L04–06. Biba and composition require integration.
 No button declares certification or enables global enforcement.
 
-Maintained recipe `security-proofs-engine.json` checks metadata. Public verification
-must also cover CLI/HTTP/UX and actual delivered bytes. Component verification is
+The `security-proofs-engine.json` recipe retains the control for all 25 projected
+flows and covers `missing_blp` admission with a valid control and three refusals
+(empty array, unknown identifier, non-string value). The reader refuses before
+producing an observation and uses the fixed diagnostic
+`trust-proof-integrity: security-inventory-invalid`. Public verification must
+also cover CLI/HTTP/UX and actual delivered bytes. Component verification is
 neither installation nor independent acceptance.
 
 
