@@ -4058,6 +4058,8 @@ pub use budget_history::{HistoricalBudgetView, HistoricalBudgetShow, HistoricalB
 
 #[cfg(target_os = "linux")]
 mod preparation_write;
+mod definition_import;
+pub use definition_import::DefinitionImportError;
 #[cfg(target_os = "linux")]
 mod preparation_conversion;
 #[cfg(target_os = "linux")]

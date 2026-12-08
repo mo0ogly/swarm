@@ -43,13 +43,22 @@ pub struct DefinitionOrigin {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DefinitionPackageBody {
+    /// Exact adopted brief text the plan was validated against.
+    pub brief: String,
+    /// Lowercase hex SHA-256 of `brief` bytes.
+    pub brief_sha256: String,
     /// Must equal [`DEFINITION_PACKAGE_FORMAT`].
     pub format_version: i64,
     /// Preparation method the plan was validated under.
     pub method: String,
+    /// Digest of the method sources observed by the definition Root. The
+    /// execution Root must observe the same digest for the same method.
+    pub method_sha256: String,
     /// Lowest engine settings schema able to run this definition. The
     /// execution engine refuses when its own schema is lower.
     pub min_settings_schema: i64,
+    /// Exact need text the brief was written from; empty when none was recorded.
+    pub need: String,
     /// Audit origin.
     pub origin: DefinitionOrigin,
     /// Exact validated plan text. Never normalized or re-encoded here.
@@ -57,6 +66,8 @@ pub struct DefinitionPackageBody {
     /// Lowercase hex SHA-256 of `plan` bytes; the same digest the engine
     /// records as the plan hash at conversion and checks at release.
     pub plan_sha256: String,
+    /// Preparation title, shown to the execution operator.
+    pub title: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -110,10 +121,63 @@ pub fn definition_plan_sha256(plan: &str) -> String {
     format!("{:x}", Sha256::digest(plan.as_bytes()))
 }
 
+/// Build the signed part of a package from a preparation whose plan is ready.
+///
+/// `preparation` must be an observation the caller was allowed to read (for
+/// example from `RootStore::preparation_show` under its reader verdict): this
+/// function applies no confidentiality control, and its output carries the
+/// brief, need and plan texts out of the Root that holds them. It requires a
+/// ready plan with a verdict whose three digests equal the current method,
+/// adopted brief and plan, and coherent recorded document digests; anything
+/// else refuses `definition-package-preparation-not-ready`. `root`,
+/// `approved_at` and `min_settings_schema` are supplied by the publisher and
+/// are not verified here. Nothing is read from disk or written.
+pub fn definition_body_from_preparation(
+    preparation: &crate::Preparation,
+    root: &str,
+    approved_at: &str,
+    min_settings_schema: i64,
+) -> Result<DefinitionPackageBody, DefinitionPackageError> {
+    let not_ready = || DefinitionPackageError::refuse("definition-package-preparation-not-ready");
+    let documents = preparation.documents.as_ref().ok_or_else(not_ready)?;
+    let plan = documents.get("plan").ok_or_else(not_ready)?;
+    let brief = preparation.adopted_brief.as_deref().ok_or_else(not_ready)?;
+    let verdict = preparation.verdict.as_deref().ok_or_else(not_ready)?;
+    if !preparation.plan_ready
+        || !crate::preparation_models::verdict_document_digests_match(preparation)
+        || verdict.plan_hash != plan.sha256
+        || verdict.brief_hash != brief.sha256
+        || verdict.method_hash != preparation.method_hash
+    {
+        return Err(not_ready());
+    }
+    let body = DefinitionPackageBody {
+        brief: brief.text.clone(),
+        brief_sha256: brief.sha256.clone(),
+        format_version: DEFINITION_PACKAGE_FORMAT,
+        method: preparation.method.clone(),
+        method_sha256: preparation.method_hash.clone(),
+        min_settings_schema,
+        need: documents.get("besoin").map(|d| d.text.clone()).unwrap_or_default(),
+        origin: DefinitionOrigin {
+            approved_at: approved_at.into(),
+            preparation: preparation.id.clone(),
+            revision: preparation.revision,
+            root: root.into(),
+        },
+        plan: plan.text.clone(),
+        plan_sha256: plan.sha256.clone(),
+        title: preparation.title.clone(),
+    };
+    check_body(&body)?;
+    Ok(body)
+}
+
 /// Sign `body` with the publication key and return the package bytes.
 ///
 /// Preconditions checked here: supported format, positive schema and revision,
-/// nonempty method/plan/origin fields, and `plan_sha256` matching `plan`.
+/// nonempty method, method digest, brief, plan, title and origin fields, and
+/// `plan_sha256`/`brief_sha256` matching their texts.
 /// The caller alone is responsible for having validated the plan, for the
 /// operator's approval and for custody of `key`; this function reads no Root,
 /// clock or policy and writes nothing. Errors keep their stable code.
@@ -150,13 +214,16 @@ fn check_body(body: &DefinitionPackageBody) -> Result<(), DefinitionPackageError
     let origin = &body.origin;
     if body.min_settings_schema < 1
         || origin.revision < 1
-        || [&body.method, &body.plan, &origin.root, &origin.preparation, &origin.approved_at]
+        || [&body.method, &body.method_sha256, &body.brief, &body.plan, &body.title,
+            &origin.root, &origin.preparation, &origin.approved_at]
             .iter()
             .any(|text| text.is_empty())
     {
         return Err(DefinitionPackageError::refuse("definition-package-field-invalid"));
     }
-    if body.plan_sha256 != definition_plan_sha256(&body.plan) {
+    if body.plan_sha256 != definition_plan_sha256(&body.plan)
+        || body.brief_sha256 != definition_plan_sha256(&body.brief)
+    {
         return Err(DefinitionPackageError::refuse("definition-package-plan-hash-mismatch"));
     }
     Ok(())
@@ -223,17 +290,22 @@ mod tests {
     fn body() -> DefinitionPackageBody {
         let plan = r#"{"version":1,"objective":"o","assumptions":[],"questions":[],"tasks":[]}"#;
         DefinitionPackageBody {
+            brief: "brief".into(),
+            brief_sha256: definition_plan_sha256("brief"),
             format_version: DEFINITION_PACKAGE_FORMAT,
-            min_settings_schema: SCHEMA,
             method: "ks-work".into(),
-            plan: plan.into(),
-            plan_sha256: definition_plan_sha256(plan),
+            method_sha256: "m".into(),
+            min_settings_schema: SCHEMA,
+            need: String::new(),
             origin: DefinitionOrigin {
-                root: "root-definition".into(),
+                approved_at: "2026-12-08T18:00:00Z".into(),
                 preparation: "p-1".into(),
                 revision: 3,
-                approved_at: "2026-12-08T18:00:00Z".into(),
+                root: "root-definition".into(),
             },
+            plan: plan.into(),
+            plan_sha256: definition_plan_sha256(plan),
+            title: "Titre".into(),
         }
     }
     fn open(raw: &[u8], k: &SigningKey) -> Result<DefinitionPackageBody, &'static str> {
@@ -334,12 +406,18 @@ mod tests {
         let mut b = body();
         b.plan_sha256 = definition_plan_sha256("other");
         assert_eq!(seal_definition_package(&b, &key(7)).unwrap_err().code(), "definition-package-plan-hash-mismatch");
+        let mut b = body();
+        b.brief_sha256 = definition_plan_sha256("other");
+        assert_eq!(seal_definition_package(&b, &key(7)).unwrap_err().code(), "definition-package-plan-hash-mismatch");
     }
 
     #[test]
     fn seal_refuses_empty_or_nonpositive_fields() {
-        let cases: [fn(&mut DefinitionPackageBody); 7] = [
+        let cases: [fn(&mut DefinitionPackageBody); 10] = [
             |b| b.method.clear(),
+            |b| b.method_sha256.clear(),
+            |b| b.title.clear(),
+            |b| { b.brief.clear(); b.brief_sha256 = definition_plan_sha256(""); },
             |b| { b.plan.clear(); b.plan_sha256 = definition_plan_sha256(""); },
             |b| b.origin.root.clear(),
             |b| b.origin.preparation.clear(),

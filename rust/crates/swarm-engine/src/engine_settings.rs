@@ -15,6 +15,11 @@ use std::{collections::BTreeSet, error::Error, fmt};
 /// v52 adds the cockpit access mode group (owner key or authority daemon).
 /// v53 adds explicit staged limits for the P01 output budget.
 const SETTINGS_SCHEMA_MAX: i64 = 53;
+/// Highest settings schema this engine reads and writes. An observation of
+/// the running build for compatibility checks, never a setting or a permission.
+pub fn engine_settings_schema_max() -> i64 {
+    SETTINGS_SCHEMA_MAX
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SettingCount(pub i64);
 /// Providers with a supported telemetry injection (protocol capability, not an
