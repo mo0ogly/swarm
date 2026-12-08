@@ -106,18 +106,18 @@ def fault(binary, out, baseline_probe=False):
     fixture.publish(out/'fixture.json',dict(root=str(root),work=f.work))
     fixture.publish(root/'codex',worker.provider_program(nonce).encode());(root/'codex').chmod(0o700)
     (root/'watch-worker').mkdir(mode=0o700)
-    listener=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM);connection=server=None
+    listener=connection=server=None
     supervisor=provider=None;supervisor_fd=provider_fd=server_fd=None;reaped=False;injected=False;errors=[];primary=None
     try:
-        listener.bind(str(root/'watch-provider.sock'));os.chmod(root/'watch-provider.sock',0o600);listener.listen(1)
+        # I0 boundary: the provider publishes a file channel in its workspace.
+        listener=worker.FileProviderListener(root/'watch-worker')
         server=native.Server(binary,root,out,'owner',environment=f.environment)
         identity=worker.observation(server.process.pid);server_fd=worker.attach(identity)
         csrf=server.request('/api/v1/native-session')['csrf_token']
         current=f.ok(['work','show',f.work])['work']
         path='/api/v1/mission?'+urlencode(dict(work=f.work,action='start'))
         request(server,'POST',path,dict(schema_version=1,event_id='recovery-start',expected_revision=current['revision'],reason='Owned recovery proof',slots=1,profile=dict(provider='fixture',role='worker',workspace='watch-worker',level='standard',capture_output=True)),csrf)
-        ready,_,_=select.select([listener,server_fd],[],[]);assert listener in ready and server_fd not in ready
-        connection,_=listener.accept()
+        connection=worker.await_provider(listener,[server_fd],'server exited before provider entry')
         supervisor,supervisor_fd,provider,provider_fd,agent=public.attach_provider(connection,identity,binary,root)
         assert worker.frame(connection)['nonce']==nonce
         active=worker.wait_running(f,agent,server_fd,supervisor_fd)

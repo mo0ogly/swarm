@@ -37,13 +37,50 @@ fn document() -> (Proposal, AdmissionContext, Vec<u8>) {
     (doc.proposal, doc.context, raw.to_vec())
 }
 
-/// Create one owned native Root; no existing user/project database is opened.
+/// In controlled runs, use the effective scratch directory passed to this
+/// test process. The Cargo launcher may replace the recipe's initial TMPDIR.
+/// Direct callers keep the historical fallback when the mode is unset.
+fn admitted_parent() -> Option<PathBuf> {
+    let mode = std::env::var_os("SWARM_PAEA_DELIVERED_ADMITTED_FIXTURES")?;
+    assert_eq!(mode, "1", "invalid delivered fixture placement mode");
+    let path = std::env::var_os("TMPDIR").expect("admitted fixture run requires TMPDIR");
+    Some(PathBuf::from(path))
+}
+
+/// Create a signed identity fixture under the same admitted parent as the
+/// ledger and project fixtures. In controlled mode, placement errors stop the
+/// test before it can fall back to a different filesystem.
+fn identity_fixture(
+    permission: swarm_identity_contract::Permission,
+    scope: Scope,
+    revision: i64,
+) -> fixture::Fixture {
+    match admitted_parent() {
+        Some(parent) => fixture::Fixture::build_for_trust_in(permission, scope, revision, &parent),
+        None => fixture::Fixture::build_for_trust(permission, scope, revision),
+    }
+}
+
+/// Create one owned native Root after the selected parent passes the existing
+/// private path check. Failure stops before creating a database.
 fn root() -> (tempfile::TempDir, RootStore) {
-    // The CLI child reads the operator declaration through
-    // authenticated_startup::open → open_private_directory, which refuses
-    // group/other-writable ancestors (checkout is 775): the private fallback
-    // area is required here.
-    let dir = tempfile::tempdir_in(swarm_engine::fallback_area()).unwrap();
+    let selected = admitted_parent();
+    let parent = match &selected {
+        Some(parent) => parent.clone(),
+        None => swarm_engine::fallback_area(),
+    };
+    let _parent = selected.as_ref().map(|parent| {
+        swarm_enrollment_config::store::open_private_directory(
+            parent,
+            rustix::process::geteuid().as_raw(),
+        )
+        .expect("delivered ledger fixture parent must be private")
+    });
+    let dir = tempfile::tempdir_in(&parent).unwrap();
+    assert_eq!(dir.path().parent(), Some(parent.as_path()));
+    if selected.is_some() {
+        println!("delivered-root-fixture-parent {}", parent.display());
+    }
     fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
     let store = RootStore::initialize(dir.path(), &mut SystemEnvironment).unwrap();
     (dir, store)
@@ -327,7 +364,7 @@ fn invoke_between(
     let permission: swarm_identity_contract::Permission =
         serde_json::from_value(prepared["permission"].clone()).unwrap();
     between();
-    let f = fixture::Fixture::build_for_trust(permission, owned.scope.clone(), revision);
+    let f = identity_fixture(permission, owned.scope.clone(), revision);
     if !bad_frame {
         fs::copy(&f.path, &declaration).unwrap();
         fs::set_permissions(&declaration, fs::Permissions::from_mode(0o600)).unwrap();
@@ -489,6 +526,95 @@ fn delivered_settlement_commit_replay_reconcile_once() {
     assert_eq!(report["git"]["state"], "uninitialized");
     owned.ledger.close().unwrap();
     owned.project.close().unwrap();
+}
+
+/// Capture the complete business rows of the isolated ledger in primary-key
+/// order through a separate read-only connection. Any read error fails the test.
+fn settlement_rows(dir: &Path) -> [Vec<Vec<rusqlite::types::Value>>; 2] {
+    let db = rusqlite::Connection::open_with_flags(
+        dir.join(".swarm/state.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let rows = [
+        "SELECT invoice_id,invoice_version,amount_minor,currency,beneficiary FROM paea_settlement_debts ORDER BY invoice_id",
+        "SELECT intent_id,invoice_id,action_digest,receipt FROM paea_settlement_effects ORDER BY intent_id",
+    ]
+    .map(|query| {
+        let mut stmt = db.prepare(query).unwrap();
+        let columns = stmt.column_count();
+        let rows = stmt
+            .query_map([], |row| {
+                (0..columns)
+                    .map(|index| row.get::<_, rusqlite::types::Value>(index))
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .unwrap();
+        rows.collect::<rusqlite::Result<Vec<_>>>().unwrap()
+    });
+    db.close().unwrap();
+    rows
+}
+
+/// Exercise the public CLI with a valid read on fresh roots, reject malformed
+/// JSON before preparation, compare the complete fictitious ledger and Trust
+/// snapshot, then commit the original valid document on the same roots.
+#[test]
+#[ignore = "guarded full-root settlement scenario; run explicitly via its recipe"]
+fn delivered_settlement_refuses_invalid_json_without_business_mutation() {
+    let owned = owned();
+    let project = owned.project_dir.path();
+    let ledger = owned.ledger_dir.path();
+    let trust = project.join(".swarm/trust-actions.json");
+
+    let (status, stdout, stderr) = invoke(&owned, "reconcile", false);
+    assert!(status.success(), "stderr: {stderr}");
+    let witness: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(witness["event"], "paea-settlement-result");
+    assert_eq!(witness["outcome"], "reconciled_not_committed");
+    let before = settlement_rows(ledger);
+    assert_eq!(before[0].len(), 1);
+    assert!(before[1].is_empty());
+    let trust_before = fs::read(&trust).unwrap();
+    println!("json-refusal-stage witness debts=1 effects=0");
+
+    let input = ledger.join("settlement-request.json");
+    let declaration = ledger.join("operator-declaration/declaration.json");
+    fs::write(&input, b"{").unwrap();
+    let output = delivered_binary()
+        .args(["--json", "paea", "settlement-call", "commit"])
+        .arg(project)
+        .arg(ledger)
+        .arg(declaration)
+        .arg("--input")
+        .arg(input)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let refusal: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(refusal["failure"]["code"], "protection-document-invalid");
+    assert_eq!(settlement_rows(ledger), before);
+    assert_eq!(fs::read(&trust).unwrap(), trust_before);
+    println!("json-refusal-stage rejected code=protection-document-invalid ledger=unchanged trust=unchanged");
+
+    let (status, stdout, stderr) = invoke(&owned, "commit", false);
+    assert!(status.success(), "stderr: {stderr}");
+    let receipt: Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(receipt["event"], "paea-settlement-result");
+    assert_eq!(receipt["outcome"], "recorded");
+    assert_eq!(receipt["replayed"], false);
+    let after = settlement_rows(ledger);
+    assert_eq!(after[0], before[0]);
+    assert_eq!(after[1].len(), 1);
+    let (intent, invoice, digest, _) = effect(ledger);
+    assert_eq!(receipt["intent_id"].as_str(), Some(intent.as_str()));
+    assert_eq!(receipt["invoice_id"].as_str(), Some(invoice.as_str()));
+    assert_eq!(receipt["action_digest"].as_str(), Some(digest.as_str()));
+    owned.ledger.close().unwrap();
+    owned.project.close().unwrap();
+    println!("json-refusal-verdict PASS recovery_effects=1");
 }
 
 /// A wrong frame refuses through the designated delivered binary without any
@@ -855,7 +981,7 @@ impl Prepared {
 /// consumption (verified reproducible defect of the first contention harness
 /// revision; the sequential harness keeps `f` alive through `invoke_between`).
 fn provision(owned: &Owned, prepared: &Prepared) -> (fixture::Fixture, Vec<u8>) {
-    let f = fixture::Fixture::build_for_trust(
+    let f = identity_fixture(
         prepared.permission.clone(),
         owned.scope.clone(),
         owned.trust_revision,
@@ -1030,7 +1156,7 @@ fn delivered_settlement_wrong_agreement_refuses_without_effect_then_recovers() {
     let (_alternate_child, _alternate_stdout, alternate_permission) = alternate;
     // --- Mismatched consumption: preparation A answered with agreement B. ---
     let (fixture1, packet1) = {
-        let f = fixture::Fixture::build_for_trust(
+        let f = identity_fixture(
             alternate_permission.clone(),
             owned.scope.clone(),
             owned.trust_revision,
@@ -1136,7 +1262,7 @@ fn delivered_settlement_wrong_agreement_refuses_without_effect_then_recovers() {
         "recovery preparation did not bind the original canonical action"
     );
     let (fixture2, packet2) = {
-        let f = fixture::Fixture::build_for_trust(
+        let f = identity_fixture(
             permission,
             owned.scope.clone(),
             owned.trust_revision,
@@ -1321,6 +1447,23 @@ fn delivered_settlement_lost_stdout_after_commit_replays_without_second_effect()
     // exact output loss must be the top-level failure, not a hidden success.
     assert!(!status.success());
     assert_eq!(code, "paea-settlement-call-output", "stderr: {stderr}");
+    // The operator must be able to tell this loss from a failure without
+    // effect: the diagnostic carries the known recorded outcome label and
+    // never the not-attempted or uncertain ones.
+    let causes: Vec<&str> = error["failure"]["causes"]
+        .as_array()
+        .expect("failure causes")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    println!("lost-response-causes {causes:?}");
+    assert!(
+        causes.contains(&"paea-settlement-recorded"),
+        "lost reply after a durable commit lacks the known-effect label: {stderr}"
+    );
+    for other in ["paea-settlement-commit-not-attempted", "paea-settlement-commit-uncertain"] {
+        assert!(!causes.contains(&other), "lost reply labelled {other}: {stderr}");
+    }
     // Independent durable observation: exactly one effect bound to the
     // provisioned terms; the debt never changed.
     assert_eq!(durable, 1);

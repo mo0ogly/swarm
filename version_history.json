@@ -7,6 +7,318 @@
     },
     "items": [
       {
+        "fr": "L’Admin peut enregistrer les plafonds d’appels et d’octets et la durée de fenêtre de P01. La saisie prépare la politique sans autoriser une émission.",
+        "en": "Admin can save P01 call and byte limits and the window duration. Saving prepares the policy without authorizing an emission."
+      },
+      {
+        "fr": "La sélection et le catalogue des mémoires de projet Rust revérifient les sources de dérivation et refusent la réutilisation après leur retrait.",
+        "en": "Rust project-memory selection and catalog recheck derivation sources and deny reuse after withdrawal."
+      },
+      {
+        "fr": "Le moteur Rust expose une garde locale de clés éphémères. Le retrait efface le tampon détenu et refuse les nouvelles lectures du handle retiré.",
+        "en": "The Rust engine exposes local custody of ephemeral keys. Withdrawal zeroizes the owned buffer and denies new reads with the withdrawn handle."
+      },
+      {
+        "fr": "La première adoption d’une proposition de préparation exige la concordance des statuts du tour dans le stockage.",
+        "en": "First adoption of a preparation proposal requires matching stored turn statuses."
+      },
+      {
+        "fr": "La vérification publique Trust dispose d'un mode qui exige un checkpoint acquis séparément et refuse son absence.",
+        "en": "Trust public verification offers a mode that requires a separately acquired checkpoint and rejects its absence."
+      },
+      {
+        "fr": "Le moteur réutilise la découverte groupée des missions au démarrage et conserve le contrôle des baux historiques avant la disponibilité HTTP.",
+        "en": "Engine startup reuses batched mission discovery and retains the legacy lease check before HTTP readiness."
+      },
+      {
+        "fr": "swarm.sh authority restart attend la réponse HTTP du démon d’autorité redémarré avant de vérifier son PID et l’empreinte du binaire.",
+        "en": "swarm.sh authority restart waits for the restarted authority daemon to answer HTTP before checking its PID and executable digest."
+      },
+      {
+        "fr": "Le journal d’accès partage ses filtres entre vues et exports, affiche les groupes observés et le pair réseau, et relie les requêtes relayées aux diagnostics Rust par un identifiant de suivi.",
+        "en": "Access audit views and exports share filters, show observed groups and the network peer, and link relayed requests to Rust diagnostics with a tracking ID."
+      },
+      {
+        "fr": "La planification remet les annulations avant démarrage dont le moteur a conservé la preuve. Le reçu natif reste requis pour les workers démarrés.",
+        "en": "Planning can deliver recorded pre-start cancellations. Started workers still require their native completion receipts."
+      },
+      {
+        "fr": "Une tentative native en échec peut reprendre dans une mission gérée avec un plafond explicite, une décision sous bail et une nouvelle copie de travail attribuée.",
+        "en": "A failed native attempt can be retried in a managed mission with an explicit attempt ceiling, a leased decision and a new attributed working copy."
+      },
+      {
+        "fr": "Le détail de tâche compte les pièces par dossier, filtre par chemin ou type et affiche le texte reçu pendant la préparation de Monaco.",
+        "en": "Task details count files by folder, filter by path or type, and show received text while Monaco loads."
+      },
+      {
+        "fr": "La console des logs sépare le journal et la rotation en onglets. Les termes recherchés sont surlignés dans le tableau.",
+        "en": "The log console has separate Log and Rotation tabs and highlights search terms in the table."
+      },
+      {
+        "fr": "La console des logs affiche les filtres amovibles, distingue l’absence d’archives et reprend la première page si l’instantané expire. Le démon Rust journalise son démarrage et les refus de lecture.",
+        "en": "The log console shows removable filters, reports when no archives are retained and resumes at the first page on snapshot expiry. The Rust daemon logs listener startup and rejected reads."
+      },
+      {
+        "fr": "Le détail d’une tâche en attente d’avis indépendant affiche les appels de revue utilisés, le plafond atteint et le dernier échec connu avant l’appel.",
+        "en": "Task details show recorded review call usage, an exhausted budget and the last known pre-invocation failure when an independent review is missing."
+      },
+      {
+        "fr": "Le contrôle des reçus sérialise plus efficacement les mêmes octets canoniques. Le diagnostic détaille les étapes du reçu, et le lecteur explique une indisponibilité du moteur.",
+        "en": "Receipt verification builds the same canonical bytes more efficiently. The diagnostic breaks down receipt stages, and the viewer explains engine unavailability."
+      },
+      {
+        "fr": "La console distingue le journal actif des archives et affiche le seuil, la rétention, le volume conservé et la dernière rotation.",
+        "en": "The console distinguishes the active log from archives and shows the threshold, retention, retained volume and last rotation."
+      },
+      {
+        "fr": "Administration ouvre une console de logs dédiée, avec fenêtres de lecture, pagination des archives, navigation des occurrences et exports TXT et HTML.",
+        "en": "Administration opens a dedicated application log console with read windows, archive paging, match navigation and TXT and HTML exports."
+      },
+      {
+        "fr": "Les logs applicatifs tournent par fichiers archivés avec des réglages persistants. Administration permet de chercher et filtrer les lignes conservées.",
+        "en": "Application logs rotate into retained files with saved settings. Administration can search and filter retained entries."
+      },
+      {
+        "fr": "Les logs applicatifs du démon distinguent identité, politique et réponse du moteur, avec codes de refus sélectionnés et niveau Critique.",
+        "en": "The authority application logs distinguish identity, policy and engine replies, with selected refusal codes and a Critical level."
+      },
+      {
+        "fr": "Le lecteur de livrables réutilise les contrôles déjà vérifiés au sein d’une lecture. Le diagnostic de lecture distingue les temps des vérifications, de Git et de l’affichage.",
+        "en": "The file viewer reuses verified controls within a single read. The file timing diagnostic distinguishes verification, Git, and display times."
+      },
+      {
+        "fr": "En cas de saturation des lectures, le lecteur conserve l’arborescence et propose de réessayer le fichier sélectionné.",
+        "en": "When read workers are busy, the viewer keeps the file tree available and lets you retry the selected file."
+      },
+      {
+        "fr": "Un lien vers une mission ouvre sa fiche avant de charger la liste complète des missions.",
+        "en": "A mission link opens its details before loading the full mission list."
+      },
+      {
+        "fr": "L’ouverture d’un livrable géré décode son reçu de validation une seule fois et revérifie l’empreinte avant de lire le fichier.",
+        "en": "Opening a managed deliverable decodes its validation receipt once and rechecks its digest before reading the file."
+      },
+      {
+        "fr": "La reprise d’un worker terminé relit son journal en tenant compte de l’effacement des actions en direct sur sa fiche terminale.",
+        "en": "Recovery reads the completed worker journal with the live actions cleared from the terminal record."
+      },
+      {
+        "fr": "Une première liste de contrôles peut être rattachée à une soumission gérée en validation humaine sans relancer son worker. La revue indépendante reste requise.",
+        "en": "A first set of controls can be attached to an existing managed submission in human validation mode without rerunning its worker. Independent review remains required."
+      },
+      {
+        "fr": "Le profil Rust local optimise SHA-256 pour les relectures de candidats gérés. Les empreintes, contrôles d’origine et délais configurés sont conservés.",
+        "en": "The local Rust profile optimizes SHA-256 for managed candidate reads. Digests, original checks, and configured deadlines are preserved."
+      },
+      {
+        "fr": "La sélection d’un autre livrable réutilise le décodage de la mission si ses octets sont identiques. Le fichier sélectionné est toujours vérifié et relu.",
+        "en": "Selecting another deliverable reuses the decoded mission if its bytes match. The selected file is always verified and read again."
+      },
+      {
+        "fr": "Le lecteur de livrables vérifie l’empreinte et la révision de la mission sans décoder une seconde fois le même enregistrement.",
+        "en": "The deliverables viewer checks the mission digest and revision without decoding the same record twice."
+      },
+      {
+        "fr": "Le détail de tâche ouvre le rapport et l’arborescence avec une seule lecture protégée. Une erreur sur le rapport laisse les autres pièces accessibles.",
+        "en": "Task details open the report and the file tree with one protected read. A report error leaves the other items available."
+      },
+      {
+        "fr": "Le menu du cockpit propose une aide FR/EN pour ouvrir un livrable, comprendre la validation et retrouver les journaux ou la reprise.",
+        "en": "The cockpit menu provides FR/EN help for opening a deliverable, understanding approval, and finding Logs or Resume."
+      },
+      {
+        "fr": "Conduite ouvre directement le rapport remis. Sur téléphone, le lecteur est prioritaire et l’arborescence s’ouvre avec Fichiers. Le diagnostic de validation est repliable.",
+        "en": "Dispatch opens the submitted report directly. On phones, the viewer takes priority and Files opens the tree. Approval diagnostics are expandable."
+      },
+      {
+        "fr": "Conduite agrandit le détail de tâche et y regroupe les pièces dans une arborescence. Le lecteur Monaco offre la recherche et la validation reste visible en haut.",
+        "en": "Dispatch expands task details and groups review material in a file tree. Monaco provides search, and approval stays visible at the top."
+      },
+      {
+        "fr": "Dans Conduite, le détail d’une tâche soumise en revue humaine vérifie si elle peut être validée, indique le motif d’un blocage et relit l’état après validation.",
+        "en": "In Dispatch, details for a submitted human-review task check whether approval is available, show the reason for a block, and read back the state after approval."
+      },
+      {
+        "fr": "Le bouton Voir de la synthèse Conduite ouvre la fiche dans une fenêtre au-dessus de la vue actuelle.",
+        "en": "View in the Dispatch summary opens the task details over the current view."
+      },
+      {
+        "fr": "Dans un périmètre ouvert, les tâches sont rangées par niveau de dépendance et les affectations utilisent un trajet commun distinct des prérequis. Les cartes se déplacent directement, à la souris ou au clavier.",
+        "en": "In an open scope, tasks are arranged by dependency rank and share an assignment route separated from prerequisites. Cards can be moved directly with the pointer or keyboard."
+      },
+      {
+        "fr": "Conduite aligne la hiérarchie par niveau et regroupe le chemin du principal au périmètre ouvert avec ses tâches.",
+        "en": "Dispatch aligns the hierarchy by level and groups the route from the principal orchestrator to the selected scope and its tasks."
+      },
+      {
+        "fr": "Un second clic sur l’orchestrateur referme son périmètre. Le validateur indépendant est visible dès l’ouverture du périmètre.",
+        "en": "A second click on an orchestrator closes its scope. The independent reviewer is visible as soon as the scope opens."
+      },
+      {
+        "fr": "Conduite ouvre les plans organisés sur les orchestrateurs. Chaque périmètre donne accès à ses agents et tâches, et les cartes affichent leur activité observée. Les flèches de responsabilité suivent des courbes.",
+        "en": "Dispatch opens organized plans on the orchestrators. Each scope opens its agents and tasks, with observed activity shown on the cards and curved responsibility arrows."
+      },
+      {
+        "fr": "Conduite montre les liens des orchestrateurs vers leurs tâches dès l’ouverture et présente le workflow recommandé au-dessus du graphe.",
+        "en": "Dispatch shows links from orchestrators to their tasks on opening and displays the recommended workflow above the graph."
+      },
+      {
+        "fr": "Conduite allège le graphe : les flèches d’affectation s’affichent à la demande pour le périmètre choisi.",
+        "en": "Dispatch declutters the graph by showing assignment arrows on demand for the selected scope."
+      },
+      {
+        "fr": "Conduite affiche les orchestrateurs et le validateur dans le même graphe que les tâches, avec les liens enregistrés et une animation contrôlable des tâches actives.",
+        "en": "Dispatch shows orchestrators and the independent reviewer on the task graph, with recorded links and pausable active-task motion."
+      },
+      {
+        "fr": "L’aide de Préparer explique les workflows séquentiels, parallèles, hiérarchiques et itératifs, et le rôle du plan et de la revue indépendante.",
+        "en": "Preparation help explains sequential, parallel, hierarchical, and iterative workflows, along with plan scoping and independent review."
+      },
+      {
+        "fr": "Conduite calcule un avis d’architecture sur le graphe enregistré. La validation explicite est liée à la révision et à l’empreinte de l’avis.",
+        "en": "Dispatch assesses workflow architecture from the recorded graph. Explicit approval is bound to the revision and assessment digest."
+      },
+      {
+        "fr": "Préparer avec l’IA propose un brouillon d’avis ou de réévaluation pour choisir entre séquence et hiérarchie, avec une aide intégrée.",
+        "en": "Prepare with AI drafts an assessment or reassessment for choosing between a sequential and hierarchical workflow, with in-app help."
+      },
+      {
+        "fr": "Conduite : la vue Équipe et validation rapproche les remontées transmises, reçues dans un contexte et traitées par une décision.",
+        "en": "Dispatch: Team and validation links sent updates, receipt in planning context, and the applied decision."
+      },
+      {
+        "fr": "Conduite : ouvrez et téléchargez le fichier d’actions d’une tâche. La vue présente son plan, les résultats d’outils observés, les ajustements enregistrés et l’attente de revue humaine, selon les droits de lecture des Journaux.",
+        "en": "Dispatch: open and download a task’s action file. The view shows the plan, observed tool outcomes, recorded adjustments, and pending human review, subject to Logs access."
+      },
+      {
+        "fr": "Conduite : un contour bleu animé brièvement signale les tâches dont l’exécution est confirmée. La préférence de mouvement réduit garde ce contour fixe.",
+        "en": "Dispatch: a briefly animated blue outline marks tasks with confirmed execution. With reduced motion, the outline stays still."
+      },
+      {
+        "fr": "Conduite : les boutons Graphe des tâches et Équipe et validation restent visibles en haut de la vue, y compris en plein écran. Sur écran étroit, l’aide des gestes est accessible depuis la barre du graphe.",
+        "en": "Dispatch: the Task graph and Team and validation buttons stay visible at the top of the view, including in fullscreen. On narrow screens, graph gestures are available from the toolbar."
+      },
+      {
+        "fr": "Conduite : graphes et tâches rattachées distinguent la pause, l’arrêt, l’exécution confirmée et l’activité à confirmer. Les repères d’équipe indiquent la pause des départs et les observations de conduite ou de revue disponibles.",
+        "en": "Dispatch: graph cards and assigned tasks distinguish paused, stopped, confirmed running and unconfirmed activity. Team markers show paused starts and available driver or review observations."
+      },
+      {
+        "fr": "Statut d’un dépôt géré : après la première soumission, un avis favorable attend la publication. Après publication, le moteur vérifie les preuves courantes avant d’afficher la validation.",
+        "en": "Managed repository status: after the first submission, a favorable review awaits publication. After publication, the engine checks current evidence before displaying validation."
+      },
+      {
+        "fr": "Conduite : bascule entre le graphe des tâches et l’équipe, avec retour à la position du graphe. La vue Équipe et validation présente les contrôles, l’avis indépendant enregistré et l’état de validation fourni par le moteur.",
+        "en": "Dispatch: switch between the task graph and the team, then return to the same graph position. Team and validation shows checks, the recorded independent review and the validation state supplied by the engine."
+      },
+      {
+        "fr": "Conduite : un losange, une flèche de branche et une coche distinguent l’orchestrateur principal, les sous-orchestrateurs et le validateur indépendant.",
+        "en": "Dispatch: a diamond, branch arrow and check mark distinguish the principal orchestrator, sub-orchestrators and independent reviewer."
+      },
+      {
+        "fr": "Un worker manuel en dépôt géré peut revalider un prévol expiré sur la même tentative. La rétention de son rapport prépare les preuves pour la soumission opérateur.",
+        "en": "A manual worker in a managed repository can revalidate an expired preflight on the same attempt. Retaining its report prepares the evidence for operator submission."
+      },
+      {
+        "fr": "Conducteur : le bail peut se renouveler après une contention SQLite transitoire sous la politique enregistrée. Un bail retiré, remplacé ou expiré reste refusé.",
+        "en": "Conductor: the lease can renew after transient SQLite contention under the saved policy. A retired, replaced or expired lease remains refused."
+      },
+      {
+        "fr": "Préparations Rust : le diagnostic Trust rapproche les octets des sources. Le travailleur API lie les octets du prompt au tour détenu et, lorsqu’elle existe, à son admission.",
+        "en": "Rust preparations: Trust diagnostics match source bytes. The API worker binds prompt bytes to the owned turn and its admission when present."
+      },
+      {
+        "fr": "Factures Rust : remise locale d’un brouillon P02 sur une socket Unix connectée avec accusé lié aux octets reçus. Le récepteur fictif est réservé aux tests.",
+        "en": "Rust invoices: local P02 draft delivery over a connected Unix socket with a byte-bound acknowledgement. The fictional receiver is test-only."
+      },
+      {
+        "fr": "Factures Rust : la préparation du rapprochement P02 remplace la référence de compte par un jeton et prépare un brouillon minimal sous mandat. Le pilote reste en pause.",
+        "en": "Rust invoices: P02 reconciliation preparation substitutes an account token and prepares a minimal draft under a mandate. The pilot remains paused."
+      },
+      {
+        "fr": "Moteur Rust : coffre P02 en mémoire par lot, résolution soumise à un mandat local courant et retrait des jetons. Les diagnostics de résolution masquent les valeurs brutes. Le pilote de facture reste à décider.",
+        "en": "Rust engine: in-memory P02 vault per batch, resolution under a current local mandate, and token withdrawal. Resolution diagnostics redact raw values. The invoice pilot remains a separate decision."
+      },
+      {
+        "fr": "Reprise automatique : une adoption sous un nouveau bail peut refaire le prévol expiré d’un agent admis avant son premier démarrage, dans le même périmètre.",
+        "en": "Automatic recovery: adoption under a new lease can refresh an expired preflight for an admitted, never-started agent in the same scope."
+      },
+      {
+        "fr": "Cockpit Rust : les échanges d’une mission permettent de rejoindre une remise ou sa réponse enregistrée et indiquent la présence d’un accusé.",
+        "en": "Rust cockpit: mission exchanges link to recorded handoffs and replies and show acknowledgement status."
+      },
+      {
+        "fr": "Cockpit Rust : si une tentative change d’état pendant le calcul du statut, Conduite indique que la lecture doit être actualisée.",
+        "en": "Rust cockpit: if an attempt changes state during a status read, Dispatch shows how to refresh the observation."
+      },
+      {
+        "fr": "Cockpit Rust : Conduite affiche la cause précise du blocage d’un démarrage automatique, par mission ou par tâche. La lecture ne lance aucun agent.",
+        "en": "Rust cockpit: Dispatch shows the specific reason automatic startup is blocked, by mission or task. Reading the diagnostics does not launch agents."
+      },
+      {
+        "fr": "Orchestration Rust : les refus d’autorité d’un sous-orchestrateur remontent à la racine. La reprise du sous-périmètre attend une décision racine.",
+        "en": "Rust orchestration: a sub-orchestrator's scope-authority refusal reaches the root, and the child resumes after a root decision."
+      },
+      {
+        "fr": "Orchestration Rust : priorité aux workers admissibles et utilisation des places disponibles avant une nouvelle activation du planificateur.",
+        "en": "Rust orchestration: eligible workers use available slots before a new planner activation."
+      },
+      {
+        "fr": "Mémoire : le premier lancement manuel dans une équipe configurée peut inclure un résumé extractif des dialogues de sa branche.",
+        "en": "Memory: the first manual launch in a configured team can include an extractive summary of dialogues from its own scope."
+      },
+      {
+        "fr": "Orchestration : canevas du travail avec orchestrateur principal dès la création, hiérarchie des sous-orchestrateurs et équipe configurée obligatoire pour tout lancement manuel.",
+        "en": "Orchestration: the Work canvas opens with its principal orchestrator, shows the sub-orchestrator hierarchy, and requires a configured team for manual launches."
+      },
+      {
+        "fr": "Planificateurs et validateurs peuvent démarrer lorsque les valeurs historiques d’attente concordent avec les réglages natifs.",
+        "en": "Planners and reviewers can start when historical wait values match native settings."
+      },
+      {
+        "fr": "Le graphe du cockpit regroupe les cartes par branche de planification et conserve les dépendances entre branches.",
+        "en": "The cockpit graph groups task cards by planning branch and preserves cross-branch dependencies."
+      },
+      {
+        "fr": "Vérifications PAEA et Sécurité et preuves : même habillage qu’Audit et Sécurité (rail commun, en-tête avec section, sélecteur Sombre/Clair, liens et sections en cartes). Aucun changement moteur.",
+        "en": "PAEA checks and Security and evidence: same shell as Audit and Security (shared rail, sectioned header, Dark/Light switch, links and sections as cards). No engine change."
+      },
+      {
+        "fr": "Sécurité suit la maquette : formulaire de configuration posé dans la page, bandeau du jeton I3, onglets, niveaux d’intégrité et tableau des identités tirés des identités déclarées, barre Prévisualiser/Enregistrer.",
+        "en": "Security follows the design board: configuration form in the page, I3 token banner, tabs, integrity levels and identity table from declared identities, Preview/Save bar."
+      },
+      {
+        "fr": "Administration Sécurité : les champs initiaux attendent à la fois les données et le montage de la page, sans clic Relire. Les saisies et prévisualisations ultérieures restent conservées ; la relecture explicite recharge les champs. Une garde navigateur ciblée couvre les deux ordres et les refus/reprises avec réponses synthétiques. Un rendu de lecture en échec ne rend pas les champs prêts ; seule une relecture explicite réussie permet la reprise.",
+        "en": "Security administration: initial fields wait for both data and page mounting without a Read click. Later edits and previews remain preserved; explicit reread reloads fields. A focused browser guard covers both orders and refusal/recovery with synthetic responses. A failed read render cannot mark fields ready; an explicit successful reread allows recovery."
+      },
+      {
+        "fr": "Administration Sécurité : la barre de sauvegarde reste dans le flux pour ne pas couvrir les contrôles BLP en fenêtre courte. Les recettes conservent aussi les issues de processus et les erreurs de contrôle/publication sans perdre leurs causes.",
+        "en": "Security administration: the save bar stays in document flow so it does not cover BLP controls in short windows. Verification tooling also retains process outcomes and admission/publication errors without losing their causes."
+      },
+      {
+        "fr": "Compilations locales : cache temporaire externe admis seulement après enregistrement explicite du montage/UUID, contrôles de descripteurs et réserve disque inchangée. Dépôt, données, service et binaire installé restent locaux.",
+        "en": "Local builds: external temporary cache admitted only after explicit mount/UUID registration, held-descriptor checks and the unchanged disk reserve. Repository, data, service and installed binary remain local."
+      },
+      {
+        "fr": "Attribution Bell-LaPadula : prévisualisation séparée en lecture seule, application explicite des mêmes octets, révisions décimales exactes et invalidation des propositions après modification des champs ou du jeton. La protection transversale reste incomplète.",
+        "en": "Bell-LaPadula attribution: separate readonly preview, explicit application of identical bytes, exact decimal revisions and proposal invalidation after field or token edits. Transversal protection remains incomplete."
+      },
+      {
+        "fr": "Audit et preuves : mise en page de la maquette (compteurs depuis les états enregistrés, liste des transactions avec badges, chaîne de preuve en étapes depuis le rapport d’audit, vérificateur public à droite) ; Actualiser recharge aussi la liste d’audit. Archives protégées de la maquette non affichées (fonction absente). Aucun changement moteur.",
+        "en": "Audit and evidence: board layout (counters from recorded states, transaction list with badges, step-by-step proof chain from the audit report, public verifier on the right); Refresh also refills the audit list. The board's protected archives are not shown (no such function). No engine change."
+      },
+      {
+        "fr": "Actions de confiance, Audit et Sécurité : le rail suit le thème choisi comme celui du cockpit, et un sélecteur Sombre/Clair remplace le bouton « Changer de thème » en haut à droite ; le choix reste dans l’URL. Aucun changement moteur.",
+        "en": "Trust actions, Audit and Security: the rail follows the selected theme like the cockpit rail, and a Dark/Light switch replaces the “Change theme” button at the top right; the choice stays in the URL. No engine change."
+      },
+      {
+        "fr": "Cockpit : le rail de navigation suit désormais le thème choisi (marine en sombre, clair en thème clair) au lieu de rester marine ; couleurs regroupées en jetons --rail-*. En-tête mobile, préparation et accès inchangés. Aucun changement moteur.",
+        "en": "Cockpit: the navigation rail now follows the selected theme (marine in dark, light in the light theme) instead of staying marine; colours grouped as --rail-* tokens. Mobile header, preparation and access pages unchanged. No engine change."
+      },
+      {
+        "fr": "Dialogue Version : les identifiants longs des notes restent lisibles sans défilement horizontal interne ; le thème choisi au bouton du cockpit est conservé dans l’URL lors du changement de langue et du rechargement. Aucun réglage moteur modifié.",
+        "en": "Version dialog: long identifiers in notes wrap without internal horizontal scrolling; the cockpit theme button preserves its choice in the URL across language changes and reload. No engine setting changed."
+      },
+      {
         "fr": "Catalogue historique anglais : cinq traductions réconciliées dans la source et son artefact généré ; installation de ce complément à vérifier.",
         "en": "Historical English catalogue: five translations reconciled in source and generated artifact; installation of this increment remains to be verified."
       },
@@ -1621,6 +1933,34 @@
       {
         "fr": "Garde de source mémoire versionnée : l'ancienne bascule HTTP 501 « garde non porté » est retirée — le garde est porté (project_memory_source.rs), ses refus typés remplacent le code mort : une source mémoire gérée visée comme consigne refuse 400 `project-source-memory-managed`, une entrée d'appelant invalide refuse 400 via caller_invalid, une défaillance d'inventaire racine/SQL reste une erreur serveur ; les attentes de test obsolètes sont mises à jour vers les codes réels (assertions conservées) et la clé UX morte est remplacée par les motifs français réels. Conformité /tmp : les trois producteurs de fixtures Rust qui écrivaient sous /tmp (project_context.rs:593, mission_status_review.rs:369, tests/project_context.rs Fixture) sont déplacés vers la zone de fixtures du dépôt `.swarm-fixtures/` (0700, base canonisée) ; la fixture diagnostique de la vague reste sous /tmp, préservée pour son propriétaire.",
         "en": "Versioned memory source guard: the legacy HTTP 501 \"guard not ported\" switch is retired — the guard is ported (project_memory_source.rs) and its typed refusals replace the dead code: a managed memory source targeted as a directive refuses 400 `project-source-memory-managed`, invalid caller input refuses 400 through caller_invalid, and a root/SQL inventory failure stays a server error; stale test expectations are updated to the real codes (assertions kept) and the dead UX key is replaced by the real French reasons. /tmp conformance: the three Rust fixture producers that wrote under /tmp (project_context.rs:593, mission_status_review.rs:369, tests/project_context.rs Fixture) are moved to the repository fixture area `.swarm-fixtures/` (0700, canonicalized base); the wave's diagnostic fixture remains under /tmp, preserved for its owner."
+      },
+      {
+        "fr": "Conduite alignée sur la maquette (lot 1) : compteurs en pastilles pleines colorées avec chiffre contrasté selon le thème, bouton « Décisions à traiter » or/marine, cercles décoratifs retirés, message d’état vide masqué, actions d’en-tête sans mot coupé, états de l’historique du plan affichés en badges traduits (Acceptée, Bloquée, À faire) au lieu des codes moteur.",
+        "en": "Conduite aligned with the design board (batch 1): counters shown as solid coloured badges with theme-contrasted numbers, gold/navy “Decisions to handle” button, decorative circles removed, empty status notice hidden, header actions no longer split words, plan history states shown as translated badges (Accepted, Blocked, To do) instead of engine codes."
+      },
+      {
+        "fr": "Conduite alignée sur la maquette (lot 2) : cartes de synthèse « À vérifier », « Bloquées » et « Avancement » calculées uniquement à partir des états enregistrés (projection puis statut du travail), avec pastille pleine, première tâche concernée et bouton « Voir » qui ouvre les Couloirs sur cette tâche sans action moteur ; « — » sans mission. Le triangle de dépliage de l’historique du plan est rétabli. Aucun producteur de décisions n’existe côté moteur natif : aucune carte de décision n’est inventée.",
+        "en": "Conduite aligned with the design board (batch 2): “Needs review”, “Blocked” and “Progress” summary cards computed only from recorded states (projection, then Work status), with a solid badge, the first matching task and a “View” button opening Lanes on that task without any engine action; “—” without a mission. The plan history disclosure triangle is restored. The native engine has no decisions producer, so no decision card is invented."
+      },
+      {
+        "fr": "Conduite alignée sur la maquette (lot 3) : pastilles de filtre « Toutes », « À traiter », « En cours », « Acceptées » avec compteur, calculées sur les états enregistrés ; elles filtrent les Couloirs et estompent dans le graphe les cartes hors filtre, sans les masquer ni rien enregistrer. La recherche du graphe passe en tête de barre et estompe les tâches non trouvées. Zoom, plein écran et navigation de recherche deviennent des boutons icônes (libellé conservé comme nom accessible et infobulle). Titres des cartes de synthèse en casse normale.",
+        "en": "Conduite aligned with the design board (batch 3): “All”, “Needs attention”, “In progress”, “Accepted” filter chips with counts computed from recorded states; they filter Lanes and dim out-of-filter graph cards without hiding them or saving anything. Graph search now leads the bar and dims non-matching tasks. Zoom, full screen and search navigation become icon buttons (label kept as accessible name and tooltip). Summary card titles use normal case."
+      },
+      {
+        "fr": "Conduite alignée sur la maquette (lot 4) : le détail de tâche est un panneau latéral partagé par le Graphe et les Couloirs (rôle, état, dépendances, tâches débloquées), qui suit la carte du graphe ayant le focus, au clavier comme à la souris, sans changer l’ouverture de la carte ni rien enregistrer ; empilé sous 1024 px. Le champ de recherche du graphe affiche l’indice « Rechercher une tâche ou un identifiant ».",
+        "en": "Conduite aligned with the design board (batch 4): the task detail is a side panel shared by Graph and Lanes (role, state, dependencies, unblocked tasks) that follows the focused graph card, by keyboard or pointer, without changing how the card opens or saving anything; stacked below 1024px. The graph search field shows the hint “Search a task or an identifier”."
+      },
+      {
+        "fr": "Conduite, gains rapides UX : le compteur « Décisions à traiter » est grisé avec « Non fourni par le moteur natif » ; « Validées actuellement » indique quand la validation courante n’est pas évaluée ; le bandeau sur les états enregistrés passe en information ; la légende du graphe utilise les badges d’état ; le nom de session n’est plus doublé par l’identifiant identique ; titres de section en casse normale ; « Outils du graphe » replié par défaut (choix enregistré respecté) ; assistant, état du travail, à traiter et fil d’activité regroupés sous « Détails de la mission » ; carte « Mission sélectionnée » dans la barre latérale ; cockpit en thème sombre par défaut comme la Préparation (?theme=etat pour le clair).",
+        "en": "Conduite UX quick wins: the “Decisions to address” counter is greyed with “Not provided by the native engine”; “Currently validated” says when current validation is not evaluated; the recorded-states banner becomes informational; the graph legend uses the state badges; the session name is no longer repeated by an identical login; sentence-case section titles; “Graph tools” collapsed by default (a saved choice is kept); assistant, work state, inbox and activity feed grouped under “Mission details”; “Selected mission” card in the rail; cockpit uses the dark theme by default like Preparation (?theme=etat for light)."
+      },
+      {
+        "fr": "Fenêtres : le libellé Fermer reste entier sur une ligne, y compris sur mobile ; le titre peut revenir à la ligne. Fermeture au clic et par Échap conservée.",
+        "en": "Dialogs: the Close label stays whole on one line, including on mobile; the title may wrap. Click and Escape closure retained."
+      },
+      {
+        "fr": "Journal de soumission task.submit : le refus d'un agent réclamé inexistant n'écrit pas de ligne — la clé étrangère partagée agent_logs→agents (foreign_keys=ON) l'interdit, y compris pour un identifiant vide. La trace vit au point d'appel (code stable dans la réponse CLI/API, registre d'attribution du démon pour un appel relayé). Garde de non-régression sur un schéma avec FK activée ; doc Admin-Debug FR/EN.",
+        "en": "task.submit submission journal: a refusal carrying a nonexistent claimed agent writes no row — the shared agent_logs→agents foreign key (foreign_keys=ON) forbids it, including for an empty id. The trace lives at the call site (stable code in the CLI/API response, the daemon attribution ledger for a relayed call). Regression guard on an FK-enabled schema; Admin-Debug FR/EN doc."
       }
     ]
   },

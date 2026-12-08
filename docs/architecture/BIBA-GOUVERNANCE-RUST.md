@@ -80,7 +80,9 @@ Le rapport `trust-transaction-audit-v1` distingue :
 - `transaction_verified` : liens mandat/demande/accord/état/reçu cohérents ;
 - `complete` : effet connu terminé, distinct d’une attente ou d’un résultat inconnu ;
 - `missing_evidence` : liens manquants, sans inventer une preuve ;
-- `report_prefix_sequence` : préfixe consulté avant l’enregistrement de cet accès ;
+- `report_prefix_sequence` et `report_prefix_hash` : séquence et empreinte de la
+  dernière entrée du préfixe vérifié avant l’enregistrement de cet accès. Cette
+  entrée peut être absente de la liste d’événements de la transaction ;
 - `audit_access` : séquence, empreinte, acteur et digest du rapport exact ;
 - `report_base64` : octets UTF-8 exacts du rapport avant ajout de son reçu d’accès.
 
@@ -162,6 +164,14 @@ extension après rotation accepte des clés distinctes, chacune épinglée par u
 voie de confiance ; une troncature ou divergence du préfixe attendu refuse.
 Les champs `trusted_*` expriment une précondition de l’appelant : les prendre dans
 le seul bundle attaquable ne constitue pas une acquisition indépendante.
+
+Pour exiger cette preuve, utiliser `trust public-verify-checkpoint --input verification.json`
+ou `POST /api/v1/trust-actions?action=public-verify-checkpoint` dans une session
+autorisée. Fournir les mêmes octets de requête et un `trusted_checkpoint` acquis
+séparément. Un succès inclut `checkpoint_verified:true`. Sans checkpoint,
+l'opération refuse avec `trust-public-checkpoint-required`. Une valeur nulle
+ou incomplète provoque un refus de format. Le mode existant conserve son
+checkpoint facultatif. Choisir le mode strict en dehors du document reçu.
 
 Le nouveau domaine est `swarm-rust-public-evidence-v1`, schéma 1. Sa préimage
 Ed25519 est un objet sérialisé par le codec Go-compatible partagé, dans cet ordre :
@@ -336,3 +346,15 @@ sequenceDiagram
 La disponibilité du bouton enrôlé est resynchronisée après chaque action locale et tient compte du geste en cours. Une source absente, inconnue ou hors portée reste inactive, même après succès ou erreur d’un autre formulaire. Cette mise à jour ne réécrit ni l’opération préparée ni les champs privés et ne constitue jamais une autorisation serveur.
 
 Livraison locale : la réutilisation d’un candidat inchangé exige aussi ses preuves de qualification conservées. Leur disparition impose une nouvelle construction ; une incohérence refuse. Le seul fichier binaire ne suffit pas à réinstaller une image qualifiée.
+
+## Preuve bornée du garde Rust — T4.08
+
+La recette biba-t408-kani-strict-guard exécute Kani sur le fichier
+swarm-engine/src/biba.rs du candidat. Les entrées symboliques couvrent
+les quatre niveaux et les trois opérations. Quatre harnais vérifient
+la table de décision, les champs rendus lors d’un refus et l’absence
+de hausse d’intégrité à travers les chaînes lecture–écriture et
+lecture–invocation–écriture, à labels fixes. Un témoin vérifie qu’une
+chaîne comportant une invocation entièrement autorisée est atteignable.
+La preuve porte sur la fonction pure. L’attribution des labels, le transport, le contrôleur
+d’effets et les changements de politique restent des preuves distinctes.

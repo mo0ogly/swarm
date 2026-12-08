@@ -43,7 +43,8 @@
       "expected_exit": 0,
       "required_stdout": [
         "worker_gate_refuses_unauthorized_and_passes_bound_sends",
-        "1 passed; 0 failed"
+        "worker_gate_refuses_changed_admitted_history",
+        "2 passed; 0 failed"
       ],
       "required_stderr": []
     },
@@ -67,6 +68,7 @@
       ],
       "expected_exit": 0,
       "required_stdout": [
+        "test use_proposal_refuses_divergent_answered_turn_status ... ok",
         "confidential_admission_is_fixed_authenticated_and_never_dispatchable",
         "transport_decision_is_fixed_authorized_and_never_emissive",
         "0 failed"

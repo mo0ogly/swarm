@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "id": "authority-restart-verification",
+  "inputs": [
+    "swarm.sh",
+    "tools/swarm_local.py",
+    "tools/swarm_version.py",
+    "docs/architecture/NATIVE-LOCAL-LAUNCHER.md",
+    "docs/en/NATIVE-LOCAL-LAUNCHER.md",
+    "tools/verification/verify_authority_restart.py",
+    "tools/verification/recipes/authority-restart-verification.json",
+    "tests/test_authority_restart_verification.py",
+    "tools/verification/README.md"
+  ],
+  "steps": [
+    {
+      "id": "http-before-process-identity",
+      "command": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tests",
+        "-p",
+        "test_authority_restart_verification.py",
+        "-v"
+      ],
+      "expected_exit": 0,
+      "required_stderr": [
+        "test_http_503_is_followed_by_readiness_before_the_first_pid_or_hash",
+        "test_http_redirect_refuses_without_measuring",
+        "test_previous_pid_refuses_without_measuring",
+        "test_pid_change_during_hash_refuses",
+        "test_wrong_executable_refuses_after_readiness",
+        "test_restart_command_verifies_daemon_after_systemctl",
+        "test_restart_command_keeps_verification_failure_visible",
+        "test_restart_command_refuses_stopped_unit",
+        "test_restart_command_refuses_non_loopback_or_invalid_timeout",
+        "Ran 9 tests",
+        "\nOK\n"
+      ],
+      "required_stdout": []
+    }
+  ],
+  "environment": {}
+}

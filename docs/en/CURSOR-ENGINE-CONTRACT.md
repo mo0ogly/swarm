@@ -147,6 +147,48 @@ spent budgets and blocked producer results are preserved. The old and new
 dependencies are attributed to the supervisor decision. Reordering never accepts
 the producer whose ordering prerequisite was removed.
 
+The Rust route carries this decision through the supervisor transaction. It
+preserves existing cross-scope dependencies and refuses new dependencies
+outside the owning scope. The live mission exposed one covered case: a
+cross-scope prerequisite attached before the owning scope's first claim makes
+that claim impossible (the containment contract refuses the observed graph),
+while the decision that would remove the prerequisite needs that scope's own
+lease. The root supervisor can therefore revise the dependencies of a future
+task in a direct child scope; every new dependency stays confined to the
+task's own scope, never to the caller's. Criteria and validation policy stay intact. The
+event records the old and new lists. Preparation, worker and review reservations
+remain authoritative. BIBA tracks qualification before use on the live mission.
+
+The `planning.budget-extend` control completes this path: while an exhausted
+activation or decision budget had no supported extension route, any structural
+supervisor decision stayed blocked on a live mission. The root operator can now
+raise the global `max_activations` and `max_decisions` counters (zero keeps a
+dimension unchanged); any value at or below the recorded limit refuses, with no
+decrease, reset or refund. The control revokes every lease like a pause,
+attributes the old and new budgets in an `operator_budget_extension` event, and
+admits no activation or decision by itself: ordinary admission checks still
+apply. No hidden ceiling is added; planning consistency invariants (usage ≤
+limit) remain the only bound. A scope declaration other than `root` refuses
+before any mutation.
+
+The `planning.model-reannounce` control covers a saved model policy that no
+longer names a model announced by the local catalogue (for example a model
+retired by the provider between attach and a claim). The saved policy remains
+the single source: the operator revises it first through the existing Admin
+route (`providers policies preview|apply`, `POST /api/v1/provider-policies`),
+which validates each level against the current catalogue. The control then
+re-observes the saved configuration (read-only, the same reservation as
+claims), brings `PlanningState.provider_digest` and `model_route` to that
+observation, revokes every lease like a pause, and records a
+`provider_model_reannounce` event with the previous and announced models. It
+refuses in pure calls (the engine supplies the root), for a mission without a
+saved provider, and when the request names a different provider than the saved
+one. No provider call, agent launch or catalogue admission starts by itself;
+typed re-observation refusals surface unchanged (for example
+`agent-model-choice-not-announced` while the saved policy still names a hidden
+model). A later claim re-observes the same configuration and no longer sees
+`planning-claim-model-changed` divergence while the policy stays identical.
+
 ```mermaid
 flowchart TD
     P[Supervisor requests immutable exploration] --> E[Engine records whole originals]

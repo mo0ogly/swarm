@@ -31,7 +31,7 @@ mod tests {
     use super::*;
     #[test]
     fn report_read_caps_absence_null_zero_and_invalid_inputs() {
-        let mut values = EngineSettingsValues::installation_defaults().unwrap();
+        let mut values = super::super::historical_settings_fixture(52);
         assert_eq!(values.schema_version(),52);
         // Isolate the historical report-read group from the later independent
         // cockpit and ledger-root choices; removing report caps still exposes v46.

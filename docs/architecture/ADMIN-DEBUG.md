@@ -1,0 +1,244 @@
+# Console Debug de Swarm
+
+Dans **Administration → Console Debug**, activez l’interrupteur puis ouvrez
+la console. L’interrupteur est désactivé à chaque chargement de la page.
+La console charge ses données et Monaco à l’ouverture. Fermer la fenêtre
+libère son éditeur et son journal en mémoire. Désactiver Debug ferme aussi
+la fenêtre. Ces commandes ne modifient ni l’enregistrement des logs ni les
+paramètres des agents.
+
+Dans l’arborescence **Projet → Tâche → Exécution**, sélectionnez une tentative.
+Le groupe **Orchestration et exécutions hors tâche** donne accès aux lancements
+des orchestrateurs et aux tentatives non rattachées à une tâche enregistrée.
+
+| Détail maximal | Événements visibles |
+| --- | --- |
+| Erreur | Erreurs, incidents et refus signalés |
+| Avertissement | Erreurs, avertissements et limites |
+| Info | Événements d’exécution et niveaux précédents. C’est le niveau initial. |
+| Debug | Niveaux précédents, événements détaillés et faits disponibles dans les reçus |
+
+La recherche d’une tentative utilise le filtre littéral du journal conservé,
+sur l’ensemble des pages accessibles. Un curseur permet de parcourir les
+correspondances. Le filtre de niveau agit sur la page affichée. Ctrl+F dans
+Monaco recherche dans cette page. Retirez la recherche pour retrouver les faits
+de fin d’exécution au niveau Debug sur la première page. Les journaux antérieurs
+à la rétention ne sont pas récupérables dans cette console.
+
+Les compteurs indiquent les niveaux présents sur la page chargée, y compris
+ceux masqués par le filtre. **Erreur précédente** et **Erreur suivante** révèlent
+chaque erreur dans Monaco et annoncent son rang. La navigation revient à
+l’autre extrémité de la page quand elle atteint la première ou la dernière
+erreur. Les faits de fin d’exécution portent l’heure du reçu quand elle est
+disponible. En mode texte de secours, les compteurs restent visibles.
+
+Les faits de fin d’exécution sont limités à des valeurs autorisées, comme le
+code de sortie, le volume de sortie et l’état de la capture. Pour une tentative
+d’orchestration, la console montre la phase enregistrée, les codes de refus et
+les faits du reçu dont le moteur a enregistré l’empreinte. En l’absence de
+cette empreinte, le diagnostic reste provisoire. Les projections de reçus
+excluent les prompts, captures brutes, chemins et secrets. Les messages du
+journal conservent le contrat de visibilité déjà appliqué à leur production.
+
+```mermaid
+flowchart LR
+    A["Administration · Debug"] --> B["Projet → Tâche → Exécution"]
+    B --> C["Lectures protégées · vue Administration"]
+    C --> D["Journaux conservés · pages et recherche"]
+    C --> E["Faits de fin d’exécution et reçus d’orchestration"]
+    D --> F["Monaco en lecture seule"]
+    E --> F
+```
+
+Si Monaco ne peut pas être chargé, le journal reste disponible en texte.
+Un refus de lecture reste visible dans la console avec son code quand celui-ci
+est fourni. Pour reprendre une lecture de projet en échec, refermez et rouvrez
+sa branche. Consultez la [version anglaise](../en/ADMIN-DEBUG.md).
+
+### Événements de soumission `task.submit.*`
+
+Le moteur écrit quatre types d’événements dans le journal conservé d’agent
+(`main.agent_logs`, lus par Suivi → Journaux et `/api/v1/agent-logs`) au point
+d’effet de la soumission d’un rapport de tâche. Producteur : le moteur, jamais
+l’agent. Consommateur : la lecture d’historique protégée, restreinte au couple
+(mission, agent) propriétaire.
+
+| Kind | Sens | Canal d’écriture |
+| --- | --- | --- |
+| `task.submit.applied` | Soumission enregistrée : la mutation et son handoff sont durables | Dans la transaction du moteur, visible après commit seulement |
+| `task.submit.resumed` | Reprise rapprochée : une intention identique était déjà durable, zéro mutation | Dans la transaction, comme `applied` ; une ligne au plus par décision |
+| `task.submit.refused` | Refus déterministe du point d’effet (mandat, termes, rapprochement) ; zéro effet produit | Après le retour arrière du propriétaire, en autocommit |
+| `task.submit.failed` | Échec non décisionnel (stockage, commit) ; état à relire | Après le retour arrière, comme `refused` |
+
+Les messages portent des identifiants (`work=… task=… attempt=…`), le code
+stable de la cause (`code=…`) et, pour `applied`/`resumed` seulement, l’empreinte
+du rapport (`report_sha256=…`). Ils excluent les chemins, les secrets, les
+prompts et le texte d’erreur brut. L’identifiant d’agent d’une ligne
+`refused`/`failed` est celui réclamé par la requête : sa présence n’établit ni
+l’existence de l’agent ni une permission. L’ordre `seq` est un ordre
+d’insertion ; deux refus concurrents peuvent s’intercaler. Un crash entre le
+retour arrière et l’écriture perd la trace du refus sans altérer l’état de
+mutation. Un échec d’écriture du journal n’annule jamais la mutation :
+l’erreur primaire du parcours est retournée inchangée.
+
+**Limite de la clé étrangère** : le schéma racine partagé porte
+`agent_logs.agent_id → agents(id)` et le moteur ouvre sa connexion avec
+`PRAGMA foreign_keys=ON`. Une ligne sans agent existant est donc impossible —
+y compris avec un identifiant vide, que le contrat d’identité refuse
+d’office. Un refus dont l’agent réclamé n’existe pas (ou qui ne porte pas
+d’identifiant fiable) n’écrit **pas** de ligne : l’écriture échoue et reste
+tuée côté moteur, l’erreur primaire du parcours étant retournée inchangée. La
+trace de ce cas vit au point d’appel : le code stable (`task-report-agent-invalid`
+notamment) figure dans la réponse CLI/API et, pour un appel relayé
+authentifié, une ligne `outcome` du registre d’attribution du démon corrèle la
+requête.
+
+## Journal d’accès
+
+**Connexions**, les exports et le **Tableau de bord** partagent les filtres
+de période et de session. Le tableau de bord compte aussi les connexions
+refusées sans session quand elles satisfont les critères applicables. Les
+dernières connexions listent les ouvertures réussies. **Actions d’administration**
+présente le résultat corrélé aux intentions de l’administration Authority. Un
+résultat historique sans corrélation reste inconnu. Pour purger, il faut le
+droit d’audit et celui de gestion des comptes. La lecture seule ne permet pas
+la purge.
+
+Les groupes proviennent du compte authentifié au moment de l’événement.
+L’adresse est celle du pair TCP immédiat, qui peut être un proxy. Le démon
+n’interprète pas les en-têtes transmis comme preuve de provenance. Les réseaux
+utilisent /24 en IPv4 et /64 en IPv6. Le filtre réseau s’applique aux sessions
+comme aux agrégats. L’activité horaire est en UTC. Le ratio donne les intentions
+d’action et les consultations comptées sur le même périmètre. Les anciennes
+lignes sans ces informations les laissent absentes.
+
+Dans le détail d’une session, l’identifiant de suivi d’une requête relayée
+permet de rechercher ses diagnostics dans **Logs applicatifs** si le compte
+peut ouvrir cette console. Les diagnostics à **Debug** montrent les étapes
+d’identité, d’habilitation et de relais, puis l’issue observable. Un échec
+de transport après une intention donne un résultat 502 dans l’audit. Les
+entrées peuvent manquer si le niveau ou la rétention les a écartées. Les
+diagnostics n’ajoutent ni IP, ni en-tête, ni contenu de requête. Les réponses réussies aux lectures du moteur sont au niveau Debug. Les succès des mutations sont au niveau Info. Les refus restent au niveau Warn et les erreurs serveur au niveau Critical.
+
+Le filtre hors ressources d’administration exclut les événements dans la vue ou l’API d’administration. Le filtre sans administration porte sur les droits actuels du compte. Un refus de préparation après une intention, comme HTTP 413 pour un corps trop volumineux, conserve son résultat et son identifiant.
+
+## Logs applicatifs du relais
+
+Dans **Administration → Comptes et accès → Logs applicatifs**, ouvrez la
+console dédiée. Le démon vérifie l’habilitation de gestion des comptes sur
+chaque lecture et écriture. Les appels HTTP aux missions, tâches, actions
+Trust et revues de préparation enregistrent les étapes du relais. Les codes
+Biba ou Bell–LaPadula issus de la projection autorisée restent visibles. Les
+journaux de mission ont leurs propres frontières de lecture.
+
+La vue de rotation affiche la taille du journal actif par rapport au seuil,
+le nombre d’archives comparé à la rétention enregistrée, le volume archivé et
+la dernière rotation observée. Si la rétention a baissé, elle indique le nombre
+d’archives à retirer au prochain déclenchement. La colonne **Source** distingue
+le journal actif des événements archivés et indique la date de l’archive. Dans **Options de lecture**, le
+filtre de source applique recherche, fenêtre d’octets et pagination au seul
+ensemble sélectionné. Une écriture dans le journal actif ne rend pas une
+lecture des archives obsolète tant que les archives n’ont pas changé.
+
+La recherche littérale et le seuil de gravité s’appliquent à la fenêtre
+d’octets choisie sur les archives conservées suivies du journal actif.
+**Début** et **Fin** retiennent seulement les lignes entières comprises dans
+la fenêtre, bornée par la taille de rotation enregistrée. **Tout l’historique**
+parcourt l’ensemble conservé par pages. Le nombre de lignes par page peut
+être réduit pour la consultation. L’ordre, les boutons de page et de
+correspondance, le retour à la ligne et le compteur guident la lecture.
+Les téléchargements TXT et HTML contiennent les colonnes de la page affichée.
+Échap ferme la console et replace le focus sur son raccourci.
+
+**Actualiser** rejoue les critères appliqués et ouvre une nouvelle lecture.
+Entre deux pages, une rotation ou de nouvelles écritures peuvent rendre la
+lecture précédente obsolète. Un refus ou une erreur de lecture s’affiche et
+efface les anciennes lignes.
+
+Les filtres appliqués de recherche, de niveau, de source et de position
+s’affichent au-dessus du tableau. Retirer une pastille relance la première page
+avec les autres critères appliqués. Si l’instantané expire entre deux pages,
+**Reprendre la lecture** recharge la première page avec ces mêmes critères.
+La source Archives signale explicitement l’absence d’archives conservées.
+
+L’onglet **Journal** s’ouvre par défaut et regroupe la recherche, les résultats
+et les exports. L’onglet **Rotation et rétention** affiche les mesures et les
+réglages. Les flèches gauche et droite, Début et Fin changent d’onglet au clavier.
+La recherche surligne le texte exact dans les cellules affichées, avec la casse
+saisie. Un rapprochement dans un champ du journal non affiché peut produire une
+ligne sans surlignage. Les réglages commencés et les filtres restent disponibles
+quand on change d’onglet. Les exports conservent le texte des cellules.
+
+Le démon Rust inscrit le démarrage de son écoute au niveau Info dans le
+journal applicatif. Une lecture invalide ou un instantané expiré émet un
+événement Warn sur la sortie d’erreur du démon. Un échec interne de lecture
+y émet un événement Error. Le diagnostic contient le statut HTTP et le code
+stable. Cette destination préserve les instantanés de `authority.log`.
+Le texte des filtres et la valeur de l’instantané restent hors de ces événements.
+
+Pour une consultation d’audit Trust relayée par Authority, filtrez le Journal
+sur `trust-audit-transaction`. L’issue HTTP du moteur apparaît à l’étape
+`engine-reply` avec le statut, le niveau et l’identifiant de requête du relais.
+Une consultation réussie apparaît en Info, un refus d’habilitation en Warn
+avec le code moteur `authorization_required`. Le journal ne contient ni le
+jeton, ni l’identifiant de transaction, ni le rapport d’audit. Le reçu
+`audit-access` reste la preuve métier de la consultation enregistrée.
+
+Filtrez sur `trust-public-verify-checkpoint` pour retrouver une vérification
+stricte de checkpoint relayée. La réussite apparaît en Info (HTTP 200). En
+l’absence du checkpoint requis, le moteur renvoie HTTP 409 et Authority
+conserve le code stable `trust-proof-integrity` en Warn. Le motif détaillé
+reste dans la réponse existante. Le journal conserve l’identifiant de
+requête, hors contenu de preuve, ancre, clé et signature.
+
+Filtrez sur `trust-public-anchor` pour retrouver l’émission d’une ancre signée.
+Une émission réussie apparaît en Info (HTTP 200). Une clé absente, inactive ou
+indisponible dans le processus signataire produit un diagnostic Critical
+(HTTP 500), avec le code stable du moteur. Le journal garde la corrélation
+de la requête et exclut le paquet d’export et le matériel cryptographique.
+Au terminal, `trust public-verify` rend son verdict sur `stdout`. Un
+`trust public-anchor` sans capacité privée dans son processus retourne le
+code 2 et le motif sur `stderr`.
+
+Filtrez sur `project-memory-withdraw` pour retrouver une demande de retrait
+de mémoire depuis l’interface. Le relais journalise l’issue du moteur et son
+identifiant de requête sans le motif saisi, l’identifiant de la leçon ou son
+contenu. Une leçon inconnue donne HTTP 400, niveau Warn et code
+`project-memory-refused`. Le terminal rend ce refus sur `stderr`, code 2,
+avec `stdout` vide. Les formats Rust `Display` et `Debug` des erreurs de
+mémoire exposent des codes stables. La cause SQL est accessible via le type
+d’erreur pour le diagnostic interne.
+
+Le journal actif reste dans le répertoire déclaré du démon, sous
+`authority.log`. Lorsque l’événement suivant dépasserait la taille configurée,
+le fichier actif devient une archive entière. La rétention réduite s’applique
+à la rotation suivante. Les valeurs livrées sont 8 Mio, 3 archives et 200
+lignes. Les réglages conservent leur contrôle de révision. Le contrat historique
+de `GET /log?q&level` reste disponible. La console reconnaît l’extension par
+`history_version` et reconnaît les compteurs et sources par `rotation_version`. Une ancienne version du démon conserve la consultation
+du lot récent avec les commandes compatibles.
+
+La [recette de consultation](../../tools/verification/recipes/authority-application-logs-ui.json)
+exerce la fenêtre dans Chromium avec des réponses simulées. Elle vérifie les
+commandes, le clavier, les refus, la reprise, les réponses obsolètes et les
+deux langues et thèmes sur mobile. Les vérifications HTTP des fichiers
+conservés s’exécutent avec un moteur et un démon de fixture via
+`tests/authority_app_logs_http_ui.cjs MOTEUR DÉMON SORTIE_NEUVE`.
+La recette attend les capacités natives protégées avant d’ouvrir l’interface Admin.
+
+Le contrôle GitHub Actions **Check authority log rotation and history through Admin**
+exécute les tests ciblés puis le parcours authentifié avec le moteur de distribution
+et le démon de production compilé en release. Il conserve les empreintes des deux
+binaires et le rapport des assertions.
+
+Si la compilation du moteur échoue avant la recette, l’artefact CI
+`native-compiler-failure` conserve les sorties du collecteur et les
+diagnostics Cargo disponibles.
+
+La recette navigateur conserve le code public reconnu d’un éventuel HTTP
+503 sur la liste des travaux, sans retenir le corps de la réponse. Ce
+diagnostic ne transforme pas le refus en test réussi.
+
+[Règle de codage des journaux](../../.claude/rules/structured-logging.md).
+
+Le nom d’affichage et le droit d’administration observé sont enregistrés avec le compte authentifié.

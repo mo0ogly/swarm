@@ -414,20 +414,93 @@ fn verify_anchor(export: &ProofExport, a: &PublicAnchor, key: &PublicKey) -> Res
 /// and rejects authentic rollback/divergence. Omission explicitly reports false;
 /// null/incomplete checkpoints refuse. No external service or time is inferred.
 pub fn verify(raw: &[u8]) -> Result<Vec<u8>, E> {
+    verify_input(decode(raw)?)
+}
+
+/// Verify a signed export against a mandatory, separately acquired checkpoint.
+/// Absence refuses with a stable integrity reason. Malformed input and
+/// checkpoint mismatches propagate their existing typed errors. This read-only
+/// operation trusts the caller's pins and never consults Root, network or time.
+pub fn verify_checkpoint(raw: &[u8]) -> Result<Vec<u8>, E> {
     let input: VerifyInput = decode(raw)?;
+    if input.trusted_checkpoint.is_none() {
+        return Err(E::Integrity("trust-public-checkpoint-required"));
+    }
+    verify_input(input)
+}
+
+/// Reconstruct and verify the exact complete prefix represented by an older
+/// checkpoint. A longer export cannot replace the retained prefix.
+fn verify_prefix(export: &ProofExport, latest_sequence: i64, old: &Checkpoint) -> Result<(), E> {
+    if old.anchor.sequence < 1 || old.anchor.sequence > latest_sequence {
+        return Err(E::Integrity("trust-public-checkpoint-rollback"));
+    }
+    let length = usize::try_from(old.anchor.sequence)
+        .map_err(|_| E::Integrity("trust-public-prefix-size"))?;
+    let mut prefix = export.clone();
+    prefix.evidence.truncate(length);
+    prefix
+        .originals
+        .retain(|key, _| prefix.evidence.iter().any(|e| &e.original_digest == key));
+    verify_anchor(&prefix, &old.anchor, &old.trusted_key)
+}
+
+/// A successful retention outcome. Replays retain the first checkpoint for the
+/// sequence and do not replace its key or signature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckpointUpdate {
+    Advanced,
+    Unchanged,
+}
+
+/// In-process retention of the latest verified checkpoint. The owner must acquire
+/// its trusted keys independently and protect this value. This type does no
+/// storage, scheduling, key discovery, or independent custody verification.
+#[derive(Default)]
+pub struct PublicCheckpointRetention {
+    latest: Option<Checkpoint>,
+}
+
+impl PublicCheckpointRetention {
+    /// Report the retained sequence. An empty value has never accepted a checkpoint.
+    pub fn sequence(&self) -> Option<i64> {
+        self.latest.as_ref().map(|value| value.anchor.sequence)
+    }
+
+    /// Retain a verified export only if it preserves the retained prefix.
+    /// The separately supplied key must exactly match the proof's public record.
+    /// All failures leave the checkpoint untouched. A same sequence necessarily
+    /// preserves the exact retained prefix and leaves the first checkpoint in place.
+    pub fn retain(&mut self, raw: &[u8], trusted_key: &[u8]) -> Result<CheckpointUpdate, E> {
+        let input: VerifyInput = decode(raw)?;
+        let key: PublicKey = decode(trusted_key)?;
+        if encoded(&key)? != encoded(&input.trusted_key)? {
+            return Err(E::Integrity("trust-public-retention-key-mismatch"));
+        }
+        verify_anchor(&input.export, &input.anchor, &key)?;
+        if let Some(supplied) = &input.trusted_checkpoint {
+            verify_prefix(&input.export, input.anchor.sequence, supplied)?;
+        }
+        if let Some(retained) = &self.latest {
+            verify_prefix(&input.export, input.anchor.sequence, retained)?;
+            if retained.anchor.sequence == input.anchor.sequence {
+                return Ok(CheckpointUpdate::Unchanged);
+            }
+        }
+        self.latest = Some(Checkpoint {
+            anchor: input.anchor,
+            trusted_key: key,
+        });
+        Ok(CheckpointUpdate::Advanced)
+    }
+}
+
+/// Verify the current anchor and any checkpoint against the same export bytes.
+/// A supplied checkpoint always participates in the verdict.
+fn verify_input(input: VerifyInput) -> Result<Vec<u8>, E> {
     verify_anchor(&input.export, &input.anchor, &input.trusted_key)?;
     let checkpoint_verified = if let Some(c) = &input.trusted_checkpoint {
-        if c.anchor.sequence < 1 || c.anchor.sequence > input.anchor.sequence {
-            return Err(E::Integrity("trust-public-checkpoint-rollback"));
-        }
-        let length = usize::try_from(c.anchor.sequence)
-            .map_err(|_| E::Integrity("trust-public-prefix-size"))?;
-        let mut prefix = input.export.clone();
-        prefix.evidence.truncate(length);
-        prefix
-            .originals
-            .retain(|key, _| prefix.evidence.iter().any(|e| &e.original_digest == key));
-        verify_anchor(&prefix, &c.anchor, &c.trusted_key)?;
+        verify_prefix(&input.export, input.anchor.sequence, c)?;
         true
     } else {
         false

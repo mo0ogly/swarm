@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "id": "biba-q02-mcp-gates",
+  "inputs": [
+    "rust/Cargo.lock",
+    "rust/Cargo.toml",
+    "rust/crates/swarm-engine/Cargo.toml",
+    "rust/crates/swarm-engine/src/**/*",
+    "rust/crates/swarm-identity-contract/src/**/*"
+  ],
+  "environment": {},
+  "steps": [{
+    "id": "verify-mcp-invoke-read-write-and-effect",
+    "command": ["cargo", "test", "--locked", "--manifest-path", "rust/Cargo.toml",
+      "-p", "swarm-engine", "--lib", "mcp_biba::tests::", "--", "--nocapture"],
+    "expected_exit": 0,
+    "required_stdout": [
+      "invoke_blocks_scope_expiry_mutating_tools_and_integrity_before_dispatch ... ok",
+      "response_requires_exact_peer_correlation_bytes_and_read_integrity ... ok",
+      "write_rechecks_approval_and_never_touches_receiver_on_refusal ... ok",
+      "receiver_observation_distinguishes_uncertain_commit_and_repeated_intent ... ok",
+      "write_diagnostics_distinguish_receipts_and_preserve_the_original_effect_error ... ok",
+      "write_diagnostics_flush_failures_preserve_applied_receipt ... ok",
+      "6 passed; 0 failed"
+    ],
+    "required_stderr": ["mcp-write-applied"]
+  }]
+}

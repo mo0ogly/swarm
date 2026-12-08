@@ -104,6 +104,37 @@ flowchart LR
   N --> H[Versions et contextes historiques conservés]
 ```
 
+## Dérivation dans le moteur Rust
+
+Le document JSON d’aperçu et d’application de `memory admit` et
+`memory replace` accepte `derived_from`. Chaque entrée contient `work`,
+`id`, `version` et `sha256` de la mémoire réellement utilisée dans le même
+travail. L’opérateur attribue ces liens avec le candidat. Le moteur lie les
+liens à l’empreinte de la version. Omettre la liste sur un remplacement
+conserve les liens actuels. Une liste vide explicite déclare une nouvelle version
+indépendante. Les versions sans liens conservent leur encodage historique.
+
+À la lecture, le catalogue et la sélection revérifient les versions exactes
+et leurs sources jusqu’aux feuilles. Un retrait ou un remplacement rend
+les anciennes références inutilisables dès la prochaine lecture de l’état
+enregistré. Les liens en double, cycliques ou étrangers sont refusés. Le
+catalogue ne renvoie ni corps ni conditions pour un dérivé indisponible
+ou historique. Les versions enregistrées restent intactes. Après un refus,
+soumettre un nouvel aperçu avec les sources courantes et réexaminer le contenu.
+Le parcours couvre la sélection et le catalogue versionnés Rust. Les sorties
+déjà remises, les index externes et les appels fournisseur en vol sont des
+frontières distinctes. Utiliser un moteur qui comprend ces liens pour
+consommer les versions dérivées.
+
+Sur l’API native, les aperçus et les applications refusés pour un doublon
+ou un cycle conservent le statut 400 et le code `project-memory-refused`.
+Le champ `failure.reason` précise `project-memory-derivation-duplicate` ou
+`project-memory-derivation-cycle`. Le même motif fixe figure dans
+`outcome.error_reason` de la ligne `web-outcome` sur la sortie du service.
+Le lanceur local redirige cette sortie vers `server.log`. Le motif ne contient
+aucun identifiant ni corps de mémoire. Les autres refus et les erreurs composées
+gardent leur diagnostic existant.
+
 ## Utilisation
 
 1. Choisir la mission source, son RETEX vérifié et le type `experience` ou
@@ -124,6 +155,11 @@ présumée. Une procédure mémorisée reste une connaissance conditionnelle ; e
 ne réécrit pas librement les consignes communes ou les poids du modèle.
 
 ## CLI et API
+
+Le format de diagnostic Rust `Debug` pour la requête et la prévisualisation
+reste opaque. Les corps de mémoire, le contexte et le jeton de prévisualisation
+restent disponibles via le JSON du parcours autorisé. Les appelants projettent
+les diagnostics opérateur selon les droits de ce parcours.
 
 `swarm memory list --json` retourne les versions, leur provenance et leur état.
 Les autres opérations prennent `--input demande.json` :
@@ -444,8 +480,10 @@ flowchart LR
 
 ## Sélection extractive pour un lancement explicite
 
-Un premier lancement manuel automatisé d'un worker hors mission hiérarchique
-peut porter `summary_selection`. Ce choix comporte schéma 1, empreinte du paquet
+Le premier lancement manuel d’un worker dans une équipe configurée peut porter
+`summary_selection`. Chaque dialogue choisi doit appartenir à la branche de la
+tâche. Un dialogue d’une autre branche est refusé lors de la lecture des sources,
+de l’admission et du contrôle avant départ. Ce choix comporte schéma 1, empreinte du paquet
 M18, références de dialogues, frontière, annotations protégées et motif. Le
 moteur reconstruit les citations depuis les textes persistés ; il n'accepte ni
 paraphrase libre ni reçu Python comme autorité. L'instantané opérateur complet

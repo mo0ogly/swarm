@@ -43,7 +43,52 @@ jobs:
       - run: python3 tools/check_distribution.py
       - run: python3 tools/agent-workflows/check.py
       - run: bash -n install.sh swarm.sh && sh -n deploy/entrypoint.sh
-      - run: make build
+      - run: python3 tests/test_authority_restart_verification.py -v
+      - name: Build and bind the native candidate receipt
+        shell: bash
+        run: |
+          mkdir -p .cache/ci-native-candidate
+          make build | tee .cache/ci-native-candidate/build.stdout
+          python3 - <<'PYEOF'
+          from pathlib import Path
+          import hashlib
+          import json
+
+          directory = Path('.cache/ci-native-candidate')
+          build = json.loads((directory / 'build.stdout').read_text().splitlines()[-1])
+          with Path('bin/swarm').open('rb') as binary:
+              sha256 = hashlib.file_digest(binary, 'sha256').hexdigest()
+          if build['status'] != 'VERIFIED_NATIVE_CANDIDATE' or build['sha256'] != sha256:
+              raise SystemExit('managed Wasmtime native candidate digest mismatch')
+          profile_bytes = Path(build['profile']).read_bytes()
+          profile = json.loads(profile_bytes)
+          if (profile['status'] != 'VERIFIED_DEFAULT_NATIVE_PROFILE'
+                  or profile['no_fixture_feature'] is not True
+                  or profile['sha256'] != sha256):
+              raise SystemExit('managed Wasmtime native profile mismatch')
+          frozen = Path(build['binary']).resolve(strict=True)
+          if frozen != Path(profile['binary']).resolve(strict=True):
+              raise SystemExit('managed Wasmtime native candidate path mismatch')
+          with frozen.open('rb') as binary:
+              frozen_sha256 = hashlib.file_digest(binary, 'sha256').hexdigest()
+          if frozen_sha256 != sha256:
+              raise SystemExit('managed Wasmtime frozen candidate digest mismatch')
+          (directory / 'profile.json').write_bytes(profile_bytes)
+          (directory / 'binary.path').write_text(str(frozen) + '\n')
+          PYEOF
+      - name: Retain native compiler failure channels
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-compiler-failure
+          path: |
+            .cache/local-delivery/build-sh-*/build/collector.stderr
+            .cache/local-delivery/build-sh-*/build/collector-result.json
+            .cache/local-delivery/build-sh-*/build/profile/cargo.stdout
+            .cache/local-delivery/build-sh-*/build/profile/cargo.stderr
+            .cache/local-delivery/build-sh-*/build/profile/cargo-result.json
+          if-no-files-found: warn
+          include-hidden-files: true
       - run: SWARM_TEST_BINARY="$PWD/bin/swarm" python3 tests/test_swarm_local.py
       - run: python3 tests/test_rust_distribution.py
       # Operator /tmp interdiction (2026-10-31): lib tests allocate fixture
@@ -73,11 +118,139 @@ jobs:
                   raise SystemExit('recipe-tmpdir-ancestors-not-private: ' + str(d))
           print('SWARM_RUNNER_TMPDIR=' + str(d))
           PYEOF
-      - run: TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked --workspace --lib
+      - name: Verify preparation proposal adoption and reader controls
+        run: |
+          export TMPDIR="$SWARM_RUNNER_TMPDIR"
+          cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test preparation_calls use_proposal_refuses_divergent_answered_turn_status -- --exact --nocapture
+          cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test preparation_calls worker_finish_persists_a_nonempty_failure_diagnostic -- --exact --nocapture
+          cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test preparation_calls preparation_stop_and_finish_preserve_the_first_terminal_outcome -- --exact --nocapture
+          cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test preparation_dialogue_readers use_proposal_replay_and_list -- --nocapture
+      - name: Check the owned preparation CLI helper handoff
+        run: |
+          export TMPDIR="$SWARM_RUNNER_TMPDIR"
+          export SWARM_PROTECTED_FIXTURE_AREA="$SWARM_RUNNER_TMPDIR"
+          output_parent="$(mktemp -d "$SWARM_RUNNER_TMPDIR/preparation-cli.XXXXXXXX")"
+          python3 tests/rust_preparation_cli_calls.py --binary bin/swarm --output "$output_parent/flow"
+      - name: Check the Wasmtime control on the native graph
+        run: |
+          export TMPDIR="$SWARM_RUNNER_TMPDIR"
+          export SWARM_PROTECTED_FIXTURE_AREA="$SWARM_RUNNER_TMPDIR"
+          # The managed graph creates commits in a separate inert repository.
+          git config --local user.name 'Owned fixture'
+          git config --local user.email 'fixture@example.invalid'
+          cargo build --locked --manifest-path tools/wasm-validation/Cargo.toml --target-dir "$SWARM_RUNNER_TMPDIR/wasm-control-target" --bin swarm-wasm-validation
+          binary="$(cat .cache/ci-native-candidate/binary.path)"
+          python3 tests/rust_wasm_validation_control.py --binary "$binary" --profile .cache/ci-native-candidate/profile.json \
+            --control "$SWARM_RUNNER_TMPDIR/wasm-control-target/debug/swarm-wasm-validation" --output .cache/ci-wasm-native-graph
+      - name: Check authority log rotation and history through Admin
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+        run: |
+          export TMPDIR="$SWARM_RUNNER_TMPDIR"
+          export SWARM_PROTECTED_FIXTURE_AREA="$SWARM_RUNNER_TMPDIR"
+          export SWARM_LOGS_FIXTURE_TMP="$(mktemp -d "$SWARM_RUNNER_TMPDIR/authority-logs.XXXXXXXX")"
+          cargo test --manifest-path rust/Cargo.toml --locked -p swarm-authority --lib diag::rotation_tests
+          cargo build --release --manifest-path rust/Cargo.toml --locked -p swarm-authority --bin swarm-authority --target-dir rust/target
+          mkdir -p .cache/ci-authority-logs
+          sha256sum bin/swarm rust/target/release/swarm-authority > .cache/ci-authority-logs/binaries.sha256
+          node tests/authority_app_logs_http_ui.cjs bin/swarm rust/target/release/swarm-authority .cache/ci-authority-logs/browser
+          sha256sum -c .cache/ci-authority-logs/binaries.sha256
+      - name: Check versioned project-memory derivation and revocation
+        run: |
+          printf 'T307: start Rust checks at %s\n' "$GITHUB_SHA"
+          cargo test --locked --manifest-path rust/Cargo.toml -p swarm-engine --lib project_memory::tests::derivation_ -- --nocapture
+          printf 'T307: PASS\n'
+      - run: TMPDIR="$SWARM_RUNNER_TMPDIR" SWARM_PROTECTED_FIXTURE_AREA="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked --workspace --lib
+      - name: Verify required Trust checkpoint
+        run: |
+          TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test trust_governance governance_public_signatures_checkpoints_and_revocation -- --exact
+          TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test trust_governance governance_audit_links_pending_and_completed_transaction -- --exact
+          output="$(mktemp -d "$SWARM_RUNNER_TMPDIR/trust-checkpoint.XXXXXXXX")"
+          python3 tests/rust_trust_governance.py --binary bin/swarm --output "$output/flow"
+      - name: Check configured worker admission and extractive summary scope
+        run: TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test agent_launch
+      - name: Check admitted settlement fixture placement
+        shell: bash
+        run: |
+          export SWARM_PAEA_DELIVERED_ADMITTED_FIXTURES=1
+          export SWARM_PAEA_DELIVERED_BIN="$PWD/bin/swarm"
+          SWARM_PAEA_DELIVERED_BIN_SHA256=$(sha256sum "$SWARM_PAEA_DELIVERED_BIN" | cut -d ' ' -f 1)
+          export SWARM_PAEA_DELIVERED_BIN_SHA256
+          output=$(mktemp -d "$SWARM_RUNNER_TMPDIR/settlement-check.XXXXXXXX")
+          TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked \
+            -p swarm-cli --test paea_settlement_delivered --no-run --message-format=json > "$output/cargo.json"
+          test_binary=$(python3 - "$output/cargo.json" <<'PYEOF'
+          import json
+          import sys
+
+          with open(sys.argv[1]) as stream:
+              events = [json.loads(line) for line in stream]
+          executables = [event["executable"] for event in events
+                         if event.get("target", {}).get("name") == "paea_settlement_delivered"
+                         and event.get("executable")]
+          executable, = executables
+          print(executable)
+          PYEOF
+          )
+          nominal=delivered_settlement_commit_replay_reconcile_once
+          wrong_agreement=delivered_settlement_wrong_agreement_refuses_without_effect_then_recovers
+          invalid_json=delivered_settlement_refuses_invalid_json_without_business_mutation
+          for case in "$nominal" "$invalid_json" "$wrong_agreement"; do
+            TMPDIR="$SWARM_RUNNER_TMPDIR" "$test_binary" --ignored --exact "$case" --nocapture | tee "$output/$case.log"
+            grep -F "test $case ... ok" "$output/$case.log"
+            grep -F "delivered-root-fixture-parent $SWARM_RUNNER_TMPDIR" "$output/$case.log"
+            grep -F "delivered-identity-fixture-parent $SWARM_RUNNER_TMPDIR" "$output/$case.log"
+          done
+          grep -Fx 'json-refusal-stage rejected code=protection-document-invalid ledger=unchanged trust=unchanged' "$output/$invalid_json.log"
+          grep -Fx 'json-refusal-verdict PASS recovery_effects=1' "$output/$invalid_json.log"
+          status=0
+          env -u TMPDIR "$test_binary" --ignored --exact "$nominal" --nocapture > "$output/missing.log" 2>&1 || status=$?
+          test "$status" -eq 101
+          grep -F "admitted fixture run requires TMPDIR" "$output/missing.log"
+          status=0
+          TMPDIR="$output/absent" "$test_binary" --ignored --exact "$nominal" --nocapture > "$output/invalid.log" 2>&1 || status=$?
+          test "$status" -eq 101
+          grep -F "delivered ledger fixture parent must be private" "$output/invalid.log"
+          test ! -e "$output/absent"
+          ! grep -E 'delivered-(root|identity)-fixture-parent|delivered-binary-witness' "$output/missing.log" "$output/invalid.log"
+      - name: Verify the P01 output budget settings catalogue
+        run: TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test engine_settings_catalog
+      - name: Check the unconfigured P01 setting in the protected Admin
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+        run: |
+          output="$(mktemp -d "$SWARM_RUNNER_TMPDIR/p01-admin.XXXXXXXX")"
+          TMPDIR="$SWARM_RUNNER_TMPDIR" SWARM_EXPECT_NULL_SETTING=1 node tests/rust_settings_field_ui.cjs bin/swarm p01_output_max_calls "$output/browser"
+      - name: Check the P02 vault with fictional invoices
+        run: TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test p02_vault
+      - name: Replay the fictional P02 pilot and verify closure
+        run: TMPDIR="$SWARM_RUNNER_TMPDIR" make check-p02-pilot
+      - name: Retain P02 pilot evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: p02-pilot-evidence
+          path: .cache/ci-p02-pilot/
+          if-no-files-found: warn
+          include-hidden-files: true
       - run: TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-cli --test version_no_repository
       - run: npm test
       - run: make smoke
+      - name: Check manual retry of a failed managed worker
+        run: TMPDIR="$SWARM_RUNNER_TMPDIR" python3 tests/rust_managed_worker_retry.py --binary "$PWD/bin/swarm" --output .cache/ci-managed-worker-retry --prestart-cancellation
       - run: SWARM_STATUS_CONTRACT_BINARY="$PWD/bin/swarm" python3 tools/verification/recipe.py run --recipe tools/verification/recipes/existing-cockpit-rust.json --output .cache/ci-cockpit
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+      - name: Check cockpit help and task review in the embedded Cockpit
+        run: |
+          export SWARM_STATUS_CONTRACT_BINARY="$PWD/bin/swarm"
+          export SWARM_TASK_REVIEW_FIXTURE="$SWARM_RUNNER_TMPDIR/ci-task-detail-human-review"
+          python3 tools/verification/recipe.py run --recipe tools/verification/recipes/task-detail-human-review.json --output .cache/ci-task-detail-human-review
+          python3 tools/verification/recipe.py verify --evidence .cache/ci-task-detail-human-review
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
+      - name: Check recorded exchange navigation in the embedded Cockpit
+        run: TMPDIR="$SWARM_RUNNER_TMPDIR" python3 tests/rust_agent_exchanges_browser.py --binary "$PWD/bin/swarm" --output .cache/ci-exchange-navigation
         env:
           CHROME_BIN: /usr/bin/google-chrome
       - name: Restore namespace test environment
@@ -95,7 +268,20 @@ jobs:
         with:
           name: cockpit-recipe-diagnostics
           path: |
+            .cache/ci-exchange-navigation/result.json
+            .cache/ci-exchange-navigation/failure.txt
+            .cache/ci-exchange-navigation/browser.stderr
+            .cache/ci-exchange-navigation/browser/failure.json
             .cache/ci-cockpit/result.json
+            .cache/ci-native-candidate/build.stdout
+            .cache/ci-native-candidate/profile.json
+            .cache/ci-wasm-native-graph/inputs.json
+            .cache/ci-wasm-native-graph/result.json
+            .cache/ci-authority-logs/binaries.sha256
+            .cache/ci-authority-logs/browser/checks.json
+            .cache/ci-task-detail-human-review/result.json
+            .cache/ci-task-detail-human-review/step-*.stdout
+            .cache/ci-task-detail-human-review/step-*.stderr
             .cache/ci-cockpit/step-*.json
             .cache/ci-cockpit/step-*.stdout
             .cache/ci-cockpit/step-*.stderr

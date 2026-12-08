@@ -10,6 +10,8 @@ struct Input {
 /// Verify the full recorded chain and correlate one action with its admitted
 /// mandate, exact approval and native receipt. Returns minimized event metadata,
 /// explicit missing links and completeness; no raw originals, tokens or writes.
+/// The prefix sequence and hash identify the same verified chain tip, before
+/// the storage caller appends the audit access event.
 /// The storage boundary owns operator/I3 authority. Local hash validity proves
 /// neither collection completeness, external freshness nor immutable storage.
 pub(crate) fn transaction(st: &State, raw: &[u8]) -> Result<Vec<u8>, E> {
@@ -113,7 +115,8 @@ pub(crate) fn transaction(st: &State, raw: &[u8]) -> Result<Vec<u8>, E> {
         }
     }
     let records:Vec<_>=events.iter().map(|e|json!({"sequence":e.sequence.to_string(),"kind":e.kind,"actor":e.actor,"integrity":e.integrity,"object_id":e.object_id,"content_digest":e.content_digest,"original_digest":e.original_digest,"hash":e.hash,"previous_hash":e.previous_hash,"result":e.result,"reason":e.reason,"at":e.at,"policy_revision":e.policy_context.as_ref().map(|p|p.revision),"role_separation":e.policy_context.as_ref().and_then(|p|p.role_separation.as_ref())})).collect();
+    let prefix_tip = st.evidence.last();
     encoded(
-        &json!({"schema_version":1,"kind":"trust-transaction-audit-v1","action_id":input.action_id,"mandate_id":mandate_id,"state":state,"content_digest":content,"chain_verified":true,"report_prefix_sequence":st.evidence.last().map(|e|e.sequence.to_string()),"transaction_verified":missing.is_empty(),"complete":matches!(state,"committed"|"reconciled")&&missing.is_empty(),"missing_evidence":missing,"events":records,"effect_receipt":receipt,"simulation":true,"external_checkpoint_verified":false,"physical_immutability_verified":false,"independent_acceptance":false}),
+        &json!({"schema_version":1,"kind":"trust-transaction-audit-v1","action_id":input.action_id,"mandate_id":mandate_id,"state":state,"content_digest":content,"chain_verified":true,"report_prefix_sequence":prefix_tip.map(|e|e.sequence.to_string()),"report_prefix_hash":prefix_tip.map(|e|e.hash.as_str()),"transaction_verified":missing.is_empty(),"complete":matches!(state,"committed"|"reconciled")&&missing.is_empty(),"missing_evidence":missing,"events":records,"effect_receipt":receipt,"simulation":true,"external_checkpoint_verified":false,"physical_immutability_verified":false,"independent_acceptance":false}),
     )
 }

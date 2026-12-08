@@ -44,7 +44,12 @@ fn operation(spelling: &str) -> Option<Operation> {
 /// must not be a terminal: the private frame arrives after the prepared
 /// event, mirroring the Trust enrollment handshake. Every refusal closes all
 /// acquired owners and retains their close causes; observation proves neither
-/// acceptance nor authority and grants no permission.
+/// acceptance nor authority and grants no permission. When the final result
+/// line cannot be written, the failure code stays `paea-settlement-call-output`
+/// and the diagnostic keeps the outcome the backend already established
+/// (`paea-settlement-recorded`, `-replayed` or `-reconciled-not-committed`):
+/// the effect is neither undone nor retried, and the operator must re-read it
+/// (reconcile or an identical commit) rather than assume nothing happened.
 pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
     let operation = if a.pos.len() == 6 {
         operation(&a.pos[2])
@@ -251,10 +256,24 @@ fn run(
             "invoice_id":invoice_id
         }),
     };
-    let written = line(out, &outcome).map_err(root);
-    match written {
+    // A failed result write does not undo the outcome already established by
+    // the backend. The output failure stays the top-level code, and the known
+    // outcome is retained as the error's observation so the diagnostic labels
+    // it (recorded, replayed or reconciled-not-committed): an operator can tell
+    // a lost reply after a durable effect from a failure without effect.
+    match line(out, &outcome) {
         Ok(()) => Ok(0),
-        Err(primary) => Err(failed(Ok(()), Ok(()), primary, closes)),
+        Err(cause) => {
+            let primary = CliError::PaeaSettlement(Box::new(
+                swarm_engine::PaeaSettlementCallError::Action(swarm_engine::PaeaSettlementError {
+                    code: "paea-settlement-call-output",
+                    cause: Box::new(cause),
+                    cleanup: Vec::new(),
+                    observation: swarm_engine::PaeaSettlementObservation::Known(Box::new(result)),
+                }),
+            ));
+            Err(failed(Ok(()), Ok(()), primary, closes))
+        }
     }
 }
 

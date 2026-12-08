@@ -13,7 +13,8 @@ use std::{collections::BTreeSet, error::Error, fmt};
 /// v50 adds the independent optional single-use cockpit login ticket lifetime.
 /// v51 adds the independent optional runtime temporary directory.
 /// v52 adds the cockpit access mode group (owner key or authority daemon).
-const SETTINGS_SCHEMA_MAX: i64 = 52;
+/// v53 adds explicit staged limits for the P01 output budget.
+const SETTINGS_SCHEMA_MAX: i64 = 53;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SettingCount(pub i64);
 /// Providers with a supported telemetry injection (protocol capability, not an
@@ -1055,6 +1056,15 @@ pub struct EngineSettingsValues {
     pub web_authority_public_key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_count")]
     pub web_assertion_max_age_seconds: Option<SettingCount>,
+    /// v53: maximum emissions in one P01 budget window. Null is unconfigured.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_cap")]
+    pub p01_output_max_calls: Option<SettingCap>,
+    /// v53: maximum emitted UTF-8 bytes in one P01 budget window.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_cap")]
+    pub p01_output_max_bytes: Option<SettingCap>,
+    /// v53: positive duration in seconds for one P01 budget window.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_cap")]
+    pub p01_output_window_seconds: Option<SettingCap>,
 }
 /// Preserve legacy absence separately from a validated explicit set; null and
 /// unknown phase names refuse. No task mutation, IO or authorization occurs.
@@ -1185,6 +1195,7 @@ impl EngineSettingsValues {
     /// Work/history or establishes active-server state. Typed validation causes
     /// survive rejection; caller still owes authority and publication freshness.
     pub fn validate(&self) -> Result<(), EngineSettingsError> {
+        self.p01_output_limits()?;
         if self.has_web_access_policy() {
             self.web_access_policy()?;
         }
@@ -1599,6 +1610,9 @@ impl EngineSettingsValues {
     /// Return the complete declared settings version, preserving historical
     /// absence. This does not adopt defaults, mutate history or grant authority.
     pub fn schema_version(&self) -> i64 {
+        if self.has_p01_output_settings() {
+            return 53;
+        }
         if self.has_web_access_policy() {
             return 52;
         }
@@ -2521,7 +2535,7 @@ impl EngineSettingsDocument {
         doc.validate()?;
         Ok(doc)
     }
-    /// Verify schema1–47 values, complete history, immutable digest chain and
+    /// Verify supported schema values, complete history, immutable digest chain and
     /// agreement between the head and last entry, preserving historical absence.
     /// Return typed format/policy errors without adoption, publication or IO.
     /// Logical integrity does not establish authentication or rollback protection.
@@ -2695,6 +2709,9 @@ mod runtime_temporary;
 
 mod web_access;
 pub use web_access::{WebAccessMode, WebAccessPolicy};
+
+mod p01_output;
+pub use p01_output::P01OutputLimits;
 
 /// Build a test-only historical settings snapshot from the authoritative field
 /// introduction catalogue. Later groups are removed together, preserving older

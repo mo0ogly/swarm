@@ -33,7 +33,7 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
     }
     let kind = a.pos[1].as_str();
     let before = match (kind, a.pos.len()) {
-        ("list" | "methods" | "templates", 2) | ("show" | "budget" | "template" | "release-review" | "dialogue", 3) | ("history", 4) | ("source",6) | ("files",3..=5) => None,
+        ("list" | "methods" | "templates", 2) | ("show" | "budget" | "template" | "release-review" | "dialogue" | "dialogue-diagnostics", 3) | ("history", 4) | ("source",6) | ("files",3..=5) => None,
         ("history", 5) => Some(a.pos[4].parse::<i64>().ok().filter(|v| *v > 0).ok_or(CliError::Usage)?),
         _ => return Err(CliError::Usage),
     };
@@ -54,6 +54,13 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
         "show" => bytes(store.preparation_show(&a.pos[2], reader_token), &mut causes),
         "release-review" => bytes(store.preparation_release_review(&a.pos[2], reader_token), &mut causes),
         "dialogue" => bytes(store.preparation_dialogue(&a.pos[2], reader_token), &mut causes),
+        "dialogue-diagnostics" => store.preparation_dialogue(&a.pos[2], reader_token)
+            .map_err(|error| CliError::Root(Box::new(error)))
+            .and_then(|mut observation| {
+                causes.append(&mut observation.causes);
+                render_terminal_diagnostics(&observation.value, a.json, a.language == "en")
+                    .map_err(CliError::Output)
+            }),
         "budget" => bytes(store.preparation_budget(&a.pos[2]), &mut causes),
         "files" => bytes(store.preparation_files(&a.pos[2],a.pos.get(3).map_or(".",String::as_str),a.pos.get(4).map_or("",String::as_str)),&mut causes),
         "source" => {
@@ -64,6 +71,38 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
         _ => unreachable!("validated operation vocabulary"),
     };
     finish_read(store,result,out,causes)
+}
+
+/// Render aggregate categories from an already authorized dialogue snapshot.
+/// Only failed and interrupted turns are counted. The underlying error, turn
+/// contents and identifiers are never copied. The caller closes Root and
+/// publishes these bytes through the usual output/flush boundary.
+fn render_terminal_diagnostics(
+    turns: &[swarm_engine::PreparationTurn],
+    json: bool,
+    english: bool,
+) -> std::io::Result<Vec<u8>> {
+    let (mut failed, mut interrupted) = (0usize, 0usize);
+    for turn in turns {
+        match turn.status.as_str() {
+            "failed" => failed += 1,
+            "interrupted" => interrupted += 1,
+            _ => {}
+        }
+    }
+    if json {
+        return json_bytes(&serde_json::json!({
+            "schema_version": 1,
+            "failed": failed,
+            "interrupted": interrupted,
+        }));
+    }
+    let text = if english {
+        format!("Preparation turns: failed {failed}, interrupted {interrupted}.\n")
+    } else {
+        format!("Tours de préparation : échecs {failed}, interruptions {interrupted}.\n")
+    };
+    Ok(text.into_bytes())
 }
 
 /// Apply supported preparation intents through the shared Root writer.
@@ -160,4 +199,146 @@ fn calls(a:&Arguments,out:&mut dyn Write)->Result<u8,CliError>{
             let r=swarm_engine::decode_preparation_stop(&raw).map_err(|e|CliError::Root(Box::new(e)))?;if r.preparation_id!=a.pos[2]{return Err(CliError::Usage);}root.preparation_stop(&r.preparation_id,&r.turn_id,&mut swarm_engine::SystemEnvironment,reader_token).map_err(|e|CliError::Root(Box::new(e)))?
         };json_bytes(&turn).map_err(CliError::Output)
     })();finish_read(root,result,out,Vec::new())
+}
+
+#[cfg(test)]
+mod terminal_diagnostics_tests {
+    use super::*;
+    use std::io;
+    use swarm_engine::{PreparationTurn, SystemEnvironment};
+
+    #[test]
+    fn terminal_diagnostics_omit_private_turn_fields() {
+        let turns = [
+            "failed",
+            "interrupted",
+            "running",
+            "answered",
+            "failed",
+            "unknown",
+        ]
+        .map(|status| PreparationTurn {
+            status: status.into(),
+            question: "private fixture question".into(),
+            id: "private fixture id".into(),
+            error: "private fixture diagnostic".into(),
+            provider: "private fixture provider".into(),
+            ..PreparationTurn::default()
+        });
+        let journal = render_terminal_diagnostics(&turns, true, false).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&journal).unwrap(),
+            serde_json::json!({"schema_version":1,"failed":2,"interrupted":1})
+        );
+        assert_eq!(
+            render_terminal_diagnostics(&turns, false, false).unwrap(),
+            "Tours de préparation : échecs 2, interruptions 1.\n".as_bytes()
+        );
+    }
+
+    /// Exercise the readonly command whether one or both output streams fail.
+    /// The public summary contains only counters, and the CLI retains the
+    /// reporting error independently from an earlier stdout flush failure.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn terminal_diagnostics_use_the_readonly_cli_and_propagate_flush_failure() {
+        const PRIVATE_FLUSH_CAUSE: &str = "private synthetic stdout flush cause";
+        #[derive(Default)]
+        struct FailFlush(Vec<u8>);
+        impl Write for FailFlush {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                self.0.write(data)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::Error::new(io::ErrorKind::BrokenPipe, PRIVATE_FLUSH_CAUSE))
+            }
+        }
+
+        let area = std::env::var_os("SWARM_PROTECTED_FIXTURE_AREA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(swarm_engine::fallback_area);
+        let fixture = tempfile::tempdir_in(area).unwrap();
+        let root = RootStore::initialize(fixture.path(), &mut SystemEnvironment).unwrap();
+        let doc = root.settings().unwrap();
+        let mut values = doc.values;
+        values.preparation_write_enabled = Some(swarm_engine::SettingCount(1));
+        let mut change = swarm_engine::EngineSettingsChange {
+            schema_version: values.schema_version(),
+            event_id: "q05-enable-fixture-writes".into(),
+            expected_revision: doc.revision,
+            values,
+            reason: "Q05 readonly diagnostic fixture".into(),
+            preview_token: String::new(),
+        };
+        change.preview_token = root.preview_settings(&change).unwrap().preview_token;
+        root.apply_settings(&change, &mut SystemEnvironment)
+            .unwrap();
+        let preparation = root.preparation_command(
+            br#"{"version":1,"action":"create","event_id":"q05-create","expected_revision":0,"text":"private fixture need"}"#,
+            &mut SystemEnvironment,
+            None,
+        ).unwrap().value;
+        root.close().unwrap();
+
+        let mut args = vec![
+            "prepare".into(),
+            "dialogue-diagnostics".into(),
+            preparation.id,
+            "--root".into(),
+            fixture.path().to_str().unwrap().into(),
+        ];
+        let before = std::fs::read(fixture.path().join(".swarm/state.db")).unwrap();
+        let mut console = Vec::new();
+        let mut errors = Vec::new();
+        assert_eq!(crate::run(&args, "en", &mut console, &mut errors), 0);
+        assert_eq!(console, b"Preparation turns: failed 0, interrupted 0.\n");
+        assert!(errors.is_empty());
+
+        args.push("--json".into());
+        let mut journal = Vec::new();
+        assert_eq!(crate::run(&args, "en", &mut journal, &mut errors), 0);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&journal).unwrap(),
+            serde_json::json!({"schema_version":1,"failed":0,"interrupted":0})
+        );
+        assert!(errors.is_empty());
+        let mut stdout = FailFlush::default();
+        let failed = crate::run_detailed(&args, "en", &mut stdout, &mut errors);
+        assert_eq!(failed.code, 2);
+        assert!(failed.diagnostic_error.is_none());
+        assert_eq!(stdout.0, journal);
+        let diagnostic: serde_json::Value = serde_json::from_slice(&errors).unwrap();
+        assert_eq!(diagnostic["failure"]["code"], "command_failed");
+        assert_eq!(
+            diagnostic["failure"]["causes"],
+            serde_json::json!(["io-kind:BrokenPipe"])
+        );
+        assert!(!String::from_utf8_lossy(&errors).contains(PRIVATE_FLUSH_CAUSE));
+
+        let mut stdout = FailFlush::default();
+        let mut closed_stderr: &mut [u8] = &mut [];
+        let failed = crate::run_detailed(&args, "en", &mut stdout, &mut closed_stderr);
+        assert_eq!(failed.code, 2);
+        assert_eq!(stdout.0, journal);
+        let Some(CliError::Output(error)) = failed.error else {
+            panic!("expected the original stdout failure");
+        };
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+        assert_eq!(error.to_string(), PRIVATE_FLUSH_CAUSE);
+        assert_eq!(
+            failed.diagnostic_error.unwrap().kind(),
+            io::ErrorKind::WriteZero
+        );
+
+        args[2] = "q05-does-not-exist".into();
+        journal.clear();
+        errors.clear();
+        assert_ne!(crate::run(&args, "en", &mut journal, &mut errors), 0);
+        assert!(journal.is_empty());
+        assert!(!errors.is_empty());
+        assert_eq!(
+            std::fs::read(fixture.path().join(".swarm/state.db")).unwrap(),
+            before
+        );
+    }
 }

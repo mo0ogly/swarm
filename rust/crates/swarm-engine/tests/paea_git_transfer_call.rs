@@ -338,12 +338,17 @@ fn invoke(
     f.close();
     result
 }
+/// The tests of this file share one retained project Root. They are
+/// serialized so that a Trust change made by one of them cannot invalidate
+/// the revision another one has already bound.
+static RETAINED_PROJECT: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Real authority consumes one exact reconciliation: the native preparation
 /// completes on owned fixtures and returns its frozen receipt. No ref effect
 /// occurs and the exact permission spelling is the GitPromotion reconcile one.
 #[test]
 #[ignore = "requires explicit retained native source fixture"]
 fn transfer_call_current_authority_prepares_once_and_reports_receipt() {
+    let _serial = RETAINED_PROJECT.lock().unwrap_or_else(|e| e.into_inner());
     let owned = owned();
     let receipt = invoke(&owned).unwrap();
     assert_eq!(receipt.candidate.len(), 40);
@@ -362,6 +367,7 @@ fn transfer_call_current_authority_prepares_once_and_reports_receipt() {
 #[test]
 #[ignore = "requires explicit retained native source fixture"]
 fn transfer_call_refuses_other_service_root_without_preparation() {
+    let _serial = RETAINED_PROJECT.lock().unwrap_or_else(|e| e.into_inner());
     let owned = owned();
     let f = fixture::Fixture::build_for_trust(
         owned.prepared.request().permission(),
@@ -392,6 +398,132 @@ fn transfer_call_refuses_other_service_root_without_preparation() {
     wrong.close().unwrap();
     app.close().unwrap();
     f.close();
+    owned.prepared.close().unwrap();
+    owned.service.close().unwrap();
+    owned.project.close().unwrap();
+}
+/// Lot 59, common Biba guard at the Git transfer consumer: the pack import is
+/// an `Invoke` on an I2 target. The enrolled `effect` subject is lowered to I1
+/// through a real Trust configuration change and a grant is signed for that
+/// revision: the transfer refuses with `paea-git-transfer-effect-integrity`
+/// and the candidate object is still absent from the service repository. A
+/// grant signed for the earlier revision refuses on the revision, a distinct
+/// code checked before integrity. Restored to I2, the same prepared call
+/// imports the pack once and the candidate object is present. The subject's
+/// original integrity is then put back for the retained project Root.
+///
+/// Scope: fixture Roots and the retained source fixture. The common guard is
+/// not modified. Not a qualification of a delivered binary.
+#[test]
+#[ignore = "requires explicit retained native source fixture"]
+fn transfer_call_refuses_effect_subject_below_i2_then_i2_imports_once() {
+    let _serial = RETAINED_PROJECT.lock().unwrap_or_else(|e| e.into_inner());
+    let owned = owned();
+    let Action::Git { candidate_oid, .. } = &owned.prepared.proposal().action else {
+        panic!("git proposal expected");
+    };
+    let candidate = candidate_oid.clone();
+    let present = |owned: &Owned| -> bool {
+        Command::new(git_executable())
+            .args([
+                "--git-dir",
+                owned._service_dir.path().join(".swarm/bare").to_str().unwrap(),
+                "cat-file",
+                "-e",
+                &format!("{candidate}^{{commit}}"),
+            ])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(!present(&owned), "fixture service repository must start without the candidate");
+    let view: Value =
+        serde_json::from_slice(&owned.project.trust("show", b"{}", "").unwrap().bytes).unwrap();
+    let mut identities = view["identities"].clone();
+    for identity in identities.as_array_mut().unwrap() {
+        if identity["enrollment_principal"].is_null() {
+            let subject = identity["subject"].as_str().unwrap();
+            // The promotion suite's bearer administrator uses its own token name.
+            identity["token"] = if subject == "agreement-admin" {
+                "fixture-admin-token".into()
+            } else {
+                format!("fixture-{subject}-token").into()
+            };
+        }
+    }
+    let effect = identities
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|identity| !identity["enrollment_principal"].is_null())
+        .expect("fixture enrolled effect identity");
+    let original = identities[effect]["integrity"].as_i64().unwrap();
+    let mut apply = |integrity: i64| -> i64 {
+        identities[effect]["integrity"] = integrity.into();
+        let revision = current_trust_revision(&owned.project_path);
+        let change = json!({
+            "schema_version":1,
+            "event_id":format!("lot59-transfer-integrity-{integrity}-{}-{revision}", std::process::id()),
+            "expected_revision":revision,
+            "reason":"Explicit fixture subject integrity",
+            "policy":view["policy"],
+            "identities":identities,
+        });
+        owned
+            .project
+            .trust("config-apply", &serde_json::to_vec(&change).unwrap(), "")
+            .unwrap_or_else(|e| panic!("fixture integrity {integrity} refused: {}", e.code()));
+        current_trust_revision(&owned.project_path)
+    };
+    let invoke_at = |revision: i64| {
+        let f = fixture::Fixture::build_for_trust(
+            owned.prepared.request().permission(),
+            owned.scope.clone(),
+            revision,
+        );
+        let (app, head) =
+            authenticated_startup::open(&Context::new(), f.path.to_str().unwrap(), &f.pin).unwrap();
+        let result = owned
+            .service
+            .call_paea_git_transfer(
+                &owned.project,
+                &owned.prepared,
+                &app,
+                &UseContext::new(),
+                &head,
+                b"STARTUP_FIXTURE_PASSWORD",
+            )
+            .map_err(|e| match e {
+                PaeaGitTransferCallError::Action(error) => error,
+                other => panic!("unexpected authority refusal: {}", other.code()),
+            });
+        app.close().unwrap();
+        f.close();
+        result
+    };
+
+    let low = apply(1);
+    assert!(low > owned.trust_revision);
+    let earlier = invoke_at(owned.trust_revision).unwrap_err();
+    assert!(
+        matches!(earlier, RootStoreError::Refused("paea-git-transfer-trust-revision")),
+        "grant for the earlier revision: {earlier:?}"
+    );
+    let refused = invoke_at(low).unwrap_err();
+    assert!(
+        matches!(refused, RootStoreError::Refused("paea-git-transfer-effect-integrity")),
+        "I1 effect subject must refuse on integrity, got {refused:?}"
+    );
+    assert!(!present(&owned), "refused transfer imported the candidate");
+
+    let restored = apply(2);
+    let receipt = invoke_at(restored).unwrap();
+    assert_eq!(receipt.candidate, candidate);
+    assert!(receipt.pack_bytes > 0);
+    assert!(present(&owned), "I2 transfer must import the candidate");
+
+    apply(original);
     owned.prepared.close().unwrap();
     owned.service.close().unwrap();
     owned.project.close().unwrap();
