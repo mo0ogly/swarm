@@ -39,8 +39,12 @@ droits de consultation distincts, export et décision de qualification restent l
 lots L04–06 du plan. Biba et composition restent à raccorder. Aucun bouton ne permet
 de déclarer une certification ou d'activer la protection globale.
 
-Recettes maintenues : `security-proofs-engine.json` pour la projection ; le parcours
-public doit aussi vérifier CLI/HTTP/UX et les octets de l'image effectivement livrée.
+La recette `security-proofs-engine.json` conserve le témoin des 25 projections
+et couvre l’admissibilité de `missing_blp` avec un témoin valide et trois refus
+(tableau vide, identifiant inconnu, valeur non textuelle). Le lecteur refuse
+avant de produire une observation avec le diagnostic fixe
+`trust-proof-integrity: security-inventory-invalid`. Le parcours public doit
+aussi vérifier CLI/HTTP/UX et les octets de l’image effectivement livrée.
 Une vérification de composant n'est ni installation ni acceptation indépendante.
 
 

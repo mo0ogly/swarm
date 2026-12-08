@@ -482,8 +482,8 @@
     {
       "id": "security_metadata",
       "path": "rust/crates/swarm-engine/src/trust/security.rs",
-      "sha256": "e1d5b5c7ae993267e36cfc097e1552f987ce29f4e985ee5bc606c8a31555a0c1",
-      "line": 25,
+      "sha256": "645927cdb56407248579db1f2a72f8c1da03f30aed3ea1a58389a1613427a469",
+      "line": 27,
       "anchor": "pub(crate) fn observe("
     },
     {

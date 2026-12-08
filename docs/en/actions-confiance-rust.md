@@ -880,6 +880,32 @@ parity witness. Permanent recipe
 (PASS, `verify` → VERIFIED). Still closed: read/summarize/transmit/compact
 rights (M20 operator rights, a distinct increment) and any public wiring.
 
+**D10 · M25 projection validation — qualification open.** The producer
+requires a unique ID for each source and derives its resource from that ID
+and its context. On a caller-supplied projection,
+`MemoryUsageBinding::requests` now also refuses repeated source IDs or
+resources with `memory-usage-binding-invalid`. A refusal returns no request
+list. Repeated resources would yield the same request ID for a given
+operation. The pure `evaluate_memory_summary_usage` evaluator rebuilds the
+binding and propagates the refusal before issuing a verdict. Serialization,
+key derivation and ordering for valid requests use the same code. The
+historical Go producer at `f32b9f8fa6e99f75845f57872a7f8a56a0ef9dc6`
+already required unique IDs. Its private consumer did not repeat the check.
+
+The producer excludes the reserved `current-task-snapshot` ID from
+transmissible sources. On a caller-supplied projection, `requests` also
+refuses `transmit: true` for that ID with `memory-usage-binding-invalid`, even
+when the digest matches. Transmission rules for other sources use the same
+code.
+
+The `rejects_invalid_without_partial_result` case starts with an M25-produced
+binding. It adds a duplicate of the entire source, its ID or its resource, or
+enables only `transmit` on the reserved snapshot in a separate variant. For
+each variant it recomputes the digest and expects the exact refusal and
+identical requests after restoration. [Targeted Rust recipe](../../tools/verification/recipes/memory-usage-projection-uniqueness-rust.json).
+This change covers the pure projection and static review. Executing the
+case, protected IA3 wiring and D10 revocation remain open for qualification.
+
 **IA2.2 identity kernel + M25 decision node ported (8 November 2026).** The
 pure IA2.2 kernel is ported in
 `rust/crates/swarm-engine/src/agent_identity_kernel.rs`: the

@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "id": "memory-usage-projection-uniqueness-rust",
+  "inputs": [
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    "rust/crates/*/Cargo.toml",
+    "rust/crates/swarm-engine/src/**/*",
+    "rust/crates/swarm-engine/config/**/*",
+    "rust/crates/swarm-identity-contract/src/**/*",
+    "rust/crates/swarm-wire-json/src/**/*",
+    "tools/verification/recipe.py",
+    "docs/actions-confiance-rust.md",
+    "docs/en/actions-confiance-rust.md"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "m25-projection-refusal-and-restoration",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--locked",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "memory_usage_binding::tests::rejects_invalid_without_partial_result",
+        "--",
+        "--exact"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "running 1 test",
+        "test memory_usage_binding::tests::rejects_invalid_without_partial_result ... ok",
+        "1 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}
