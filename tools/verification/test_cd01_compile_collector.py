@@ -668,11 +668,17 @@ class StdinLeaseWiringTests(unittest.TestCase):
         self.assertIn('cd01-pinned-pair-original-drift', str(caught.exception))
         helper_source.write_bytes(retained)
         collector._require_pinned_pair(stage, 'leased-custody-helper')
-        with self.assertRaises(ValueError) as caught:
+        with self.assertRaises(collector.LeasedArtifactFailure) as caught:
             collector._stage_leased_artifact(profile, out, target, helper_source,
                                              '0' * 64,
                                              collector.STAGED_CUSTODY_HELPER_NAME)
-        self.assertIn('cd01-leased-source-bytes-mismatch', str(caught.exception))
+        self.assertEqual(caught.exception.leased_failure_stage, 'staging')
+        self.assertEqual(str(caught.exception), 'cd01-leased-artifact-failed')
+        cause = caught.exception.original_exception
+        self.assertIsInstance(cause, ValueError)
+        self.assertEqual(str(cause), 'cd01-leased-buffer-bytes-mismatch:finite_input_custody.py')
+        self.assertEqual(copy_path.read_bytes(), retained)
+        collector._require_pinned_pair(stage, 'leased-custody-helper')
 
     def test_loader_io_close_wrong_api_and_cause_projection(self):
         """Healthy load control; IO/close/interrupt carriers project without paths."""
