@@ -1,0 +1,402 @@
+{
+  "updated_at": "2026-11-09T13:53:06.344022+00:00",
+  "authorization": "Fabrice : orchestration cette nuit, lancer sans carambolage, sérialiser sur main, commits et push ; pas de nouvelle branche",
+  "window_end": "2026-11-09T08:00:00+01:00",
+  "status": "night_handoff_complete_automation_deleted",
+  "main_observed": "477c26060e9c86fa8907136b5b5a72cf0a372720",
+  "tracking_comparison": "Exception livraison unique autorisée et poussée ; main local conservé, aucune fusion.",
+  "git_publication": "PR22_477c2606_checks_install_SUCCESS_not_merged",
+  "active_owners_to_release": [],
+  "worker": {
+    "thread_id": "01a1b540-a5ad-76c2-b0e5-ac4187f04fd4",
+    "scope": "CI remise terminée ; automatisation supprimée ; pas de nouveau lot, aucune action sur demande B-4 ultérieure",
+    "state": "night_assignment_released",
+    "billing": "deferred"
+  },
+  "tasks": [
+    {
+      "id": "N0",
+      "state": "owner_handoffs_received_with_bounded_resource_limits",
+      "need": "Recevoir remises des propriétaires existants et coordonner autres automations avant mutation partagée."
+    },
+    {
+      "id": "N1",
+      "state": "merged368_active_UI_observed_CSS_verified_required_JS_open",
+      "need": "Rapprocher commits/dirty et preuves des lots déjà faits ; préparer livraison propre sur main, sans absorber travail non vérifié. Protection Git : garder refus et demander décision de publication si nécessaire.",
+      "documentation_commit": "5efab9fcbcbe6b6f01f598b05e0ecf79a414b85f",
+      "scope": "36 documents coordination/plan directeur seulement, octets commit vérifiés ; sources produit et dirty étrangers exclus.",
+      "remaining": "Contrat assets complet non clos :22JS inventoriés, exporteur refuse script, GETanonyme401. Moyen autorisé d’export des réponses JS authentifiées requis, pas bypass/secret. Contrôles Version FR_EN/focus/résumé881/historique8Task et19CSS établis dans leur portée. Besoin projetX distinct à cadrer via planGI/POC02.",
+      "integration_manifest": ".cache/integration-code-20261109/state.json",
+      "delivery_owner": {
+        "thread_id": "01a1bbe3-cea2-7413-998e-6a27656acd69",
+        "authority_turn": "01a1c081-47c1-70b3-a8f9-c9534f7e61e1",
+        "acknowledged": "Attribution reçue; exécution unique fusion/build/install, no NUIT-QUEUE write",
+        "head_reported_by_owner": "5d34d499fe38683c45a26a4b97a204aa631688df",
+        "checks_reported": "checks/install SUCCESS; historical477c proof retained",
+        "coordinator_mutations": "none Git/build/service; owner handles delivery records",
+        "merge_receipt": {
+          "source": ".cache/pr22-main-delivery-20261109/merge.json",
+          "head": "5d34d499fe38683c45a26a4b97a204aa631688df",
+          "merge": "efafb54cdaf8d013431a330be97007ddc9ceeaf6",
+          "merged_at": "2026-11-09T13:34:18Z",
+          "read_by_coordinator": true
+        }
+      },
+      "delivery_handoff": {
+        "path": ".cache/pr22-main-delivery-20261109/handoff.json",
+        "report": "PR22-MAIN-DELIVERY-20261109.md",
+        "merge": "efafb54cdaf8d013431a330be97007ddc9ceeaf6",
+        "version": "v0.1.1-dev.368",
+        "binary_sha256": "dc14744a7b07a2bfd8a017ba0d2b888910326079a2fa89b23b41be1779d64968",
+        "status": "ready,modified=false,782hashes match merge; profile/builderverified; CLI FR_ENPASS;49tables/workmanifestsunchanged",
+        "owner_turn": "01a1c081-47c1-70b3-a8f9-c9534f7e61e1 completed/idle",
+        "active_source_retention": "/home/fpizzi/.codex/worktrees/pr22-main-delivery/swarm; do not archive/remove while active",
+        "UI": "pending authentication; user question arranged; not inherited from365"
+      },
+      "ui_resume": {
+        "owner_thread": "01a1bbe3-cea2-7413-998e-6a27656acd69",
+        "turn": "01a1c08a-f8ee-70d0-a060-87cc0913114e",
+        "reported_state": "active, browser1/tab2 login; formerly attached browser unavailable",
+        "cause": "Authenticated session not observable in currently accessible browser; origin of session difference not established",
+        "runtime": "owner reports same368readyPID753774/hash/merge/modifiedfalse",
+        "authority": "user requested verification after connection, not proof of auth",
+        "next": "Authorized JS response export capability; no repeated unchanged anonymous requests/build/restart",
+        "coordinator_actions": "Read handoff/observations/CSSreceipt; no duplicate browser or product action",
+        "handoff": "final bounded handoff received; owner resources released, no active UI operation",
+        "proofs": [
+          ".cache/pr22-main-delivery-20261109/ui368-final/observations.json",
+          ".cache/pr22-main-delivery-20261109/ui368-final/served-css-comparison.json"
+        ],
+        "status": "authenticated UI observations obtained; earlier login refusal historical",
+        "verified": "Version368FR_EN exactmerge link/date/selectednotes,focusEscapeFR_EN,calculatedresume881 and8historicalTasksFR_EN,19protectedCSS bytes equalarchive",
+        "open": "Required protected22JavaScriptbyte comparison not established; no completeassetconformance/globalclosure"
+      },
+      "project_requirement": {
+        "scope": "Review and CI of the project produced by agents, distinct from Swarm Version dialog/tool delivery",
+        "sources": "Gi.eth/Jackson/Efi historical originals reread by owner; x-originals-index in ui368-final",
+        "existing_plan": [
+          "docs/plans/AGENT-CONTROL-POCS.md POC-02",
+          "docs/plans/actions-confiance/GIETH-REVUE-V1-V2-CADRAGE.md"
+        ],
+        "known_scope": "GI-T1–T4 managed fixture candidate evidence as described in owner report; not external CI control authority",
+        "not_established": "Root current_git self.root alone does not demonstrate wrong mission-repository binding or bug; external CI write protections not proven",
+        "proposal": "Distinct fictitious Root A/projectB, control producer-review-verdict-integration chain and independent A/B changes, no execution",
+        "owner": "Fabrice/coordinator for chosen repository/CI/authority, candidate reviewer/control owner for inspection",
+        "state": "cadrage only, no new counterexample reproduced, code/campaign not decided",
+        "resume_condition": "Name actual project repo, CI/connector and reachable write authority; reconcile existing coverage first",
+        "report": "PR22-MAIN-DELIVERY-20261109.md final scope sections"
+      }
+    },
+    {
+      "id": "N2",
+      "state": "analysis_reviewed_implementation_deferred",
+      "thread_id": "01a1bcf7-55ee-7c02-90fb-b12f77a4da99",
+      "need": "X-IDEE-12 : cadrage ciblé transmission/arrêt A via relais, témoin A/B ; réaliser seulement écart borné démontré, si pas migration transversale ou nouvelle autorité.",
+      "implementation": "not_assigned_pending_delivery_and_scope",
+      "output": "04-transmission-supervision/ANALYSE-NUIT.md",
+      "result": "Cadrage rendu ; scénario deux relais A/B non établi, pas défaut moteur démontré.",
+      "report_sha256": "242b268886deff74d3c3e06e838fa7066b9ed1dddc2f6a12219ea400395d6f83"
+    },
+    {
+      "id": "N3",
+      "state": "analysis_reviewed_no_new_implementation",
+      "thread_id": "01a1bbb6-ef86-7471-9025-fba8d1edd81d",
+      "need": "Mark/Brandon : examiner couverture mandats/effets déjà qualifiée, proposer/réaliser plus petit complément isolé manquant, sans refaire R1/R2 ni lancer vrai modèle.",
+      "implementation": "not_assigned",
+      "output": "01-mandats-effets/ANALYSE-N3-NUIT.md",
+      "report_sha256": "f66e1370dd4644105d929446deddd0e94290e384762b39d6d62528d6358568d2",
+      "result": "Preuves R1/Trust et enfant natif déterministe déjà disponibles ; vrai modèle reste bloqué chez propriétaire. MCP/humain inconnus, pas absents."
+    },
+    {
+      "id": "N4",
+      "state": "analysis_reviewed_no_new_implementation",
+      "thread_id": "01a1bbe3-cea2-7413-998e-6a27656acd69",
+      "need": "Après remise actuelle, rapprochement Jackson/Gi.eth ; réutiliser GI-T1–T4 et preuves, cibler éventuel écart restant sans nouvelle refonte.",
+      "implementation": "not_assigned",
+      "output": "02-revues-candidats/ANALYSE-N4-NUIT.md",
+      "report_sha256": "aadfe16f8317d4dc8c006f07ba6f535eaf9beea76f028586db987ad7d677dd11",
+      "result": "Inventaire/hunks remis ; limites CI explicites ; aucun écart borné nouveau démontré."
+    },
+    {
+      "id": "N5",
+      "state": "historical_B4_and_P0_confirmed_subsequent_owner_work_active",
+      "thread_id": "01a1bbe6-9e55-7150-a909-5734cdca43d4",
+      "need": "Mikhail/Aiden : rapprochement sur main des lots de preuve déjà réalisés ; analyse puis complément borné si indépendance acquise. Ne pas redévelopper PAEA par Codex ni relancer un provider hors ses droits propres.",
+      "output": "03-resultats-inconnus/RAPPROCHEMENT-N5-COORDINATEUR.md",
+      "remaining": "BF-L0-C/global et C-D01/qualification native non clos. Attendre remise du tour propriétaire plus récent01a1c083, sans duplication ; ne pas présenter le non-autorisé du rapportP0 comme état actuel absolu.",
+      "latest_handoff": {
+        "thread": "01a1bbe6-9e55-7150-a909-5734cdca43d4",
+        "B4_turn": "01a1bf72-3817-7e00-9147-a1acc4d77451",
+        "reports_read": [
+          "03-resultats-inconnus/REVUE-B4.md",
+          "03-resultats-inconnus/ETAT-BF-L0-C.md",
+          "03-resultats-inconnus/ARBITRAGE-CD01-C3P.md",
+          "03-resultats-inconnus/REVUE-C3P-P0.md"
+        ],
+        "scope": "B739 historical retained-input closure; C742 retention, target decisions adopted, P0documentation only; no runtime qualification inferred",
+        "owner": "Mikhail; Fabrice for authorization/priority",
+        "new_execution_assigned": false
+      },
+      "subsequent_owner_activity": {
+        "thread": "01a1bbe6-9e55-7150-a909-5734cdca43d4",
+        "turn": "01a1c083-8e03-7d83-9d97-257e1c2ad3f6",
+        "observed": "inProgress; user OK FAIS after P0 report",
+        "latest_commentary": "19 controls then present pass; criteria strengthened and recipe update still required",
+        "scope_limit": "Owner progress report, not complete verification, acceptance or global closure; no work assigned by coordinator",
+        "historical_note": "P1–P4 non-authorized in REVUE-C3P-P0 is preserved as historical, superseding owner request observed"
+      }
+    },
+    {
+      "id": "N6",
+      "state": "night_handoff_documented_with_explicit_remaining_scope",
+      "need": "Consolider bilan, preuves, commits/push réels et un brouillon de petit article fondé sur preuves ; aucune publication X/LinkedIn/site.",
+      "taken_in_charge_at": "2026-11-08T22:47:02.652323+00:00",
+      "output": [
+        "BILAN-N6.md",
+        "ARTICLE-N6-EN-BROUILLON.md"
+      ],
+      "remaining": "Recherche générale et critères ouverts conservés ; B-4 ultérieur appartient à sa demande distincte, pas à cette automation.",
+      "finalized_at": "2026-11-08T22:50:53.781617+00:00"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-11-08T21:30:10.776669+00:00",
+      "kind": "user_requested_status_read_only",
+      "new_workers_started": 0,
+      "observation": "Design UX inactif, commit d084c1487726 sur main, push refusé. Gi.eth actif : formats copy-*.json et fragments Go examinés dans producteurs historiques ; correction et recette pas encore déclarées vérifiées. Sept autres chats de recherche inactifs. Aucun nouveau lot nocturne attribué.",
+      "automation": "ACTIVE toutes les 30 min ; configuration vérifiée, aucune attribution nocturne démontrée dans la file."
+    },
+    {
+      "at": "2026-11-08T21:39:16.678573+00:00",
+      "kind": "heartbeat_coordination",
+      "gieth_cursor": "8c5ea3c1-c9fb-4820-a503-0c3fdeb22e82:4",
+      "new_mutating_workers": 0,
+      "analysis_only_assignment": "N2 reserve A4, sortie séparée, pas de source partagée modifiée",
+      "publication": "Refus PR/checks/install déjà signalé, aucune nouvelle tentative inchangée."
+    },
+    {
+      "at": "2026-11-08T22:09:13.245205+00:00",
+      "kind": "heartbeat",
+      "gieth_cursor": "8c5ea3c1-c9fb-4820-a503-0c3fdeb22e82:5",
+      "N2": "cadrage relu, 22 empreintes vérifiées sans dérive, pas scénario exécuté",
+      "N3": "attribution analyse seulement au propriétaire Peter inactif",
+      "new_mutating_workers": 0
+    },
+    {
+      "at": "2026-11-08T22:40:56.941139+00:00",
+      "kind": "human_project_organization",
+      "action": "19 chats renommés, file APEX + cartes des cinq programmes, facturation différée, aucune nouvelle exécution"
+    },
+    {
+      "at": "2026-11-08T22:44:12.793416+00:00",
+      "kind": "heartbeat",
+      "N3": "Revue bornée terminée, aucun doublon développé",
+      "GQ": "364 image active comparée, rapport et résultat SDK lus",
+      "N4": "attribution analyse et remise seulement, pas nouveau lot moteur",
+      "automation": "Prompt actualisé avec plan directeur, cartes courtes et facturation différée"
+    },
+    {
+      "at": "2026-11-08T22:47:02.652323+00:00",
+      "kind": "N6_explicit_now_received",
+      "N3_sha256": "f66e1370dd4644105d929446deddd0e94290e384762b39d6d62528d6358568d2",
+      "N6": "Bilan intermédiaire et brouillon sourcé réellement écrits, attente N4/N5 pour consolidation finale",
+      "method_error": "Premier appel orchestration JS refusé SyntaxError avant toute exécution ; aucune étape dépendante lancée, création reprise via apply_patch puis lectures et index atomiques."
+    },
+    {
+      "at": "2026-11-08T22:50:53.781617+00:00",
+      "kind": "N6_final_documentary_snapshot",
+      "N4_received": "aadfe16f8317d4dc8c006f07ba6f535eaf9beea76f028586db987ad7d677dd11",
+      "N5": "Pas remise nocturne, preuves anciennes rapprochées seulement",
+      "N6": "Bilan et brouillon finalisés documentairement, réserves ouvertes, zéro test/build/modèle/publication"
+    },
+    {
+      "at": "2026-11-08T23:14:56.390142+00:00",
+      "kind": "bounded_documentation_commit",
+      "commit": "5efab9fcbcbe6b6f01f598b05e0ecf79a414b85f",
+      "files": 36,
+      "product_sources": 0,
+      "push_attempted": false,
+      "reason": "Préserver plan/RETEX/reprises sans absorber dirty produit ; index initial vide, noms et octets committés vérifiés.",
+      "n4_cursor": "8c5ea3c1-c9fb-4820-a503-0c3fdeb22e82:8"
+    },
+    {
+      "at": "2026-11-08T23:33:30.612958+00:00",
+      "kind": "user_authorized_code_integration",
+      "lot_commits": [
+        "7e8cca69076a60a7671d2179eec0f0f536392e8e",
+        "9d40b7e60648756ed1082b7991f6288e0063bf51",
+        "8549dcc42f8e924db76685a8d0d0d7292cefafca",
+        "1d69f956b7201f6266e773831700f3fb3b1da005",
+        "a547d8e0519e4bf5620842e991b535889e59be85"
+      ],
+      "delta364": [
+        "CLI HELP_EN",
+        "version_history notes"
+      ],
+      "protected_main": "API relue : PR obligatoire, checks/install stricts, admins soumis, 0 approbation humaine requise. Branche de livraison unique à autoriser ; aucune créée."
+    },
+    {
+      "at": "2026-11-08T23:37:13.318717+00:00",
+      "kind": "integration365_active",
+      "manifest": "INTEGRATION-CODE-20261109.json",
+      "ui": "login_required",
+      "push_attempted": false,
+      "new_worker": false
+    },
+    {
+      "at": "2026-11-09T06:06:30.523227+00:00",
+      "kind": "explicit_user_delivery_branch_and_PR_authorized_and_applied",
+      "pr": "https://github.com/mo0ogly/swarm/pull/22",
+      "head": "79b8d854a8e1aab4cc5d6f896b6cdb116918a34a",
+      "ui365": "FR_EN and recorded/calculated mission read observed",
+      "billing": "deferred"
+    },
+    {
+      "at": "2026-11-09T06:16:26.696693+00:00",
+      "kind": "CI254e_failed_and_diagnosed",
+      "checks": "FAILURE 779passed1failed30ignored",
+      "install": "SUCCESS",
+      "cause": "fixture reads unconfigured operator Git identity",
+      "correction": "cfg(test) synthetic identity, same assertions and hermetic recipe",
+      "local_build": "space guard refused before test, no bypass",
+      "report": "CI-PR22-20261109.md"
+    },
+    {
+      "at": "2026-11-09T06:18:42.430913+00:00",
+      "kind": "fixture_only_fix_pushed_same_PR",
+      "commit": "fe49bd4e49c4124f6c1c80e1919bb4b41ab2f083",
+      "run": "42572106701",
+      "local_tests_after": "not_executed_space_guard",
+      "independent_acceptance": false
+    },
+    {
+      "at": "2026-11-09T08:23:10.640557+00:00",
+      "event": "Night window ended; existing catalogue CI repair pushed on single branch; no new worker/lot. New B-2 owner report read without reopening execution.",
+      "head": "477c26060e9c86fa8907136b5b5a72cf0a372720"
+    },
+    {
+      "observed_at": "2026-11-09T09:39:49.506523+01:00",
+      "head": "477c26060e9c86fa8907136b5b5a72cf0a372720",
+      "run": "https://github.com/mo0ogly/swarm/actions/runs/42585429911",
+      "checks": "SUCCESS",
+      "install": "SUCCESS",
+      "pr_state": "OPEN",
+      "merged": false,
+      "automation": {
+        "id": "swarm-orchestration-s-quentielle-cette-nuit",
+        "deleteStatus": "deleted",
+        "receipt": "Codex automation_update mode delete: Deleted automation in the app."
+      },
+      "billing": "deferred",
+      "scope": "Night CI handoff complete only; no global project closure or new installation claim",
+      "separate_activity": {
+        "thread": "01a1bbe6-9e55-7150-a909-5734cdca43d4",
+        "turn": "01a1bf72-3817-7e00-9147-a1acc4d77451",
+        "state": "inProgress",
+        "source": "read_thread latest user request: B-4 verification/closure, no test/build/provider/service",
+        "handling": "Separate subsequent user request, not interrupted or reassigned"
+      }
+    },
+    {
+      "at": "2026-11-09T13:33:40.019630+00:00",
+      "event": "Read-only reconciliation for Peter status; B4/P0 current documentary scope; subsequent Gieth merge/install authority verified and unique execution handed off. Night automation remains deleted, no new night assignment.",
+      "scope": "NUIT-QUEUE only; delivery records reserved to Gieth"
+    },
+    {
+      "at": "2026-11-09T13:36:10.630228+00:00",
+      "event": "PR22 merge receipt read; isolated exact-main build reported active, previous runtime preserved. N1 not closed, no root Git/build/service mutation."
+    },
+    {
+      "at": "2026-11-09T13:41:10.888868+00:00",
+      "event": "Gieth delivery handoff read; main368active and CLIverified, authenticated UI pending. Mikhail new OKFAIS turn active beyond historicalP0, not closed. Peter status updated without duplicate execution."
+    },
+    {
+      "at": "2026-11-09T13:43:04.362073+00:00",
+      "event": "Visual resume owned by Gieth; runtime368unchanged; accessible browser redirectslogin despite reportedconnection, explicit auth precondition kept open, question at owner no duplicate."
+    },
+    {
+      "at": "2026-11-09T13:43:58.549272+00:00",
+      "event": "UI-auth refusal receipts read; runtime368ready same identity; bounded handoff received, visual acceptance remains open pending exact-session user action."
+    },
+    {
+      "at": "2026-11-09T13:53:06.344022+00:00",
+      "event": "Gieth final UI/cadrage handoff read; Version/FR_EN/history/CSS observed, requiredJScomparison open, login issue historical. ProjectXcandidate/CI authority separated from toolVersion. No duplicate execution, owner files returned."
+    }
+  ],
+  "automation_id": "swarm-orchestration-s-quentielle-cette-nuit",
+  "automation_verified_active": true,
+  "last_owner_observation": "N4 reçu/clos dans sa portée ; N6 documentaire livré ; Peter actif sur sa demande directe publication/graphes, pas attribué par nuit. Aucun nouveau worker moteur. 36 documents de plan directeur/reprises committés localement, sources produit exclues.",
+  "shared_automation_coordination": [
+    "suivi-paea-glm-uniquement",
+    "suivre-la-r-plication-compl-te-de-facturation"
+  ],
+  "analysis_worker": null,
+  "master_plan": "docs/plans/FILE-APEX.md",
+  "bounded_cards": "docs/plans/REPRISES-PAR-LOTS.md",
+  "billing_deferral": {
+    "decision": "Fabrice : fin, plus tard",
+    "monitor": "PAUSED",
+    "night_dispatch": "forbidden",
+    "preserve": "candidat, échec SQLite, 950/1700 et historique",
+    "resume": "demande explicite dédiée"
+  },
+  "gq_delivery_observed": {
+    "version": "v0.1.1-dev.364",
+    "sha256": "aed1422210080ceae550cdc7133f242134bfa4eb0b7088a44c40b37d3c9414f8",
+    "pid": 2171843,
+    "checked_at": "2026-11-08T22:44:12.793416+00:00",
+    "source": "/proc/2171843/exe + active-process-final + rapport qualification + recipe-sdk-03/result.json",
+    "scope": "Image active comparée, preuve SDK PASS/stable lue ; pas nouveau replay ni acceptation indépendante",
+    "git": "d084c1487726 main local, pas nouveau commit GQ"
+  },
+  "integration365": {
+    "manifest": "INTEGRATION-CODE-20261109.json",
+    "version": "v0.1.1-dev.365",
+    "sha256": "77a26af00a792d0090cd220306468e26e6f1fde5caa0b1f1641ba44a65c9fa6c",
+    "ui": "FR_EN_version_and_recorded_calculated_reads_observed",
+    "push": "branch_published_PR22_open"
+  },
+  "github_delivery": {
+    "branch": "codex/delivery-swarm-20261109",
+    "pr": "https://github.com/mo0ogly/swarm/pull/22",
+    "head": "fe49bd4e49c4124f6c1c80e1919bb4b41ab2f083",
+    "record": "PUBLICATION-GITHUB-20261109.json",
+    "checks": [
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/mo0ogly/swarm/actions/runs/42572106701/job/129011578893",
+        "name": "checks",
+        "startedAt": "2026-11-09T06:17:14Z",
+        "status": "IN_PROGRESS",
+        "workflowName": "CI"
+      },
+      {
+        "__typename": "CheckRun",
+        "completedAt": "0001-01-01T00:00:00Z",
+        "conclusion": "",
+        "detailsUrl": "https://github.com/mo0ogly/swarm/actions/runs/42572106701/job/129011579166",
+        "name": "install",
+        "startedAt": "2026-11-09T06:17:15Z",
+        "status": "IN_PROGRESS",
+        "workflowName": "CI"
+      }
+    ],
+    "merge_authorized": false,
+    "runtime_receipt": ".cache/integration-code-20261109/github-ci-latest.json"
+  },
+  "automation_final": {
+    "id": "swarm-orchestration-s-quentielle-cette-nuit",
+    "deleteStatus": "deleted",
+    "receipt": "Codex automation_update mode delete: Deleted automation in the app."
+  },
+  "separate_user_activity": {
+    "thread": "01a1bbe6-9e55-7150-a909-5734cdca43d4",
+    "turn": "01a1bf72-3817-7e00-9147-a1acc4d77451",
+    "state": "inProgress",
+    "source": "read_thread latest user request: B-4 verification/closure, no test/build/provider/service",
+    "handling": "Separate subsequent user request, not interrupted or reassigned"
+  }
+}

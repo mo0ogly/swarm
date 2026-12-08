@@ -1138,3 +1138,264 @@ non vérifié. La confidentialité relève d’un contrat BLP distinct et reste
 ouverte : classification du registre et du reçu, habilitation du lecteur et
 destination lors de la réconciliation n’ont ni consommateur attribué ni témoin.
 Aucun autre lot Rust n’est déduit de ce document.
+
+## Puits stdio fixe du worker Linux — candidat en revue
+
+Statut : contrat du candidat privé, revu en source ; qualification produit ouverte.
+La preuve unitaire datée ci-dessous établit seulement son périmètre à doubles,
+sans installation ni qualification du worker.
+À collationner avec les pages BIBA-RUST FR/EN sur leurs préfixes réels ; ne pas
+remplacer leurs autres sections ou y importer le profil de méthodes déclarées.
+
+Le gate natif existant vérifie les droits et prépare l’output I0. Son adaptateur
+appelle Sandbox::prepare_bound avec l’identité device/inode attendue. Le candidat
+prépare aussi un descripteur O_PATH|O_NOFOLLOW du node final /dev/null, détenu
+au-dessus de stdio, vérifie un périphérique caractère Linux major1/minor3 puis
+ajoute seulement READ_FILE|WRITE_FILE sur cet inode. Préparer n’applique pas le
+confinement ; l’appel d’enforcement ultérieur reste nécessaire avant exec.
+Le proxy et le backend descendants héritent ensuite de la frontière existante.
+Aucun rôle, mandat, niveau Biba, clairance, accès Root privé ou permission sur un
+autre output n’est ajouté. Le puits non persistant n’est pas un stockage I1.
+
+Une erreur d’ouverture, de pin, de métadonnées, de règle ou de fermeture refuse
+avec sa cause. Le correctif open/repin ferme explicitement l’original bas et,
+si nécessaire, le duplicata ; les causes primaire et indépendantes sont conservées
+via finish/into_parts et l’adaptateur existant. Une fermeture en erreur ne prouve
+pas une libération réussie ; aucun retry ou repli sans confinement. Le masque,
+le node et la borne FD sont des invariants techniques, pas une politique opérateur.
+Aucun timeout, budget, plafond ou paramètre Admin nouveau.
+
+Le candidat ajoute le témoin réel et les refus de type/node/symlink du test
+null_sink_requires_pinned_exact_character_device, conservé depuis la source380.
+Ce test n’a pas été exécuté ici et ne prouve pas l’application des règles à un
+worker. La future preuve doit distinguer ce contrôle, le Git I0 valide → refus
+sur sortie protégée sans mutation → nouvelle écriture de reprise de la recette
+existante, et le profil produit exact. Root/CI attribuent le créneau et les seuls
+contrôles justifiés. Les preuves64/13 restent sur380 ;381 n’est pas qualifiée.
+ReadOnly, prepare_declared et les17 deltas méthodes/avis sont exclus du candidat.
+
+
+Complément candidat de gestion des descripteurs, revu en source et vérifié
+unitairement dans le périmètre daté ci-dessous :
+le constructeur ABI `kernel::ruleset` rend un `OwnedFd` brut, éventuellement bas.
+Le wrapper privé de bibliothèque le passe au repin partagé avec `open` avant
+rétention dans `Sandbox`. Une création refusée garde `biba-ruleset` ; un dup
+refusé garde `biba-ruleset-repin` et chaque erreur indépendante de close. Si le
+close de l’original échoue après dup, le duplicata est fermé explicitement une
+fois et sa cause éventuelle reste distincte. Aucun retry de close ni succès bas
+n’est ajouté au chemin de production ; une erreur ne prouve pas une libération.
+
+La feuille de lecture englobe aussi métadonnées et ajout de règle dans une seule
+opération possédée, suivie de `finish` avec close explicite même si metadata
+refuse. `Error::into_parts` et l’adaptateur moteur inchangés conservent les
+branches primaire/cleanup ; aucun IO custom ne masque les causes. Les masques,
+permissions, droits, budgets et politiques sont inchangés.
+
+Les six gardes de `repin_tests.rs` ont été compilées et exécutées dans le
+périmètre unitaire daté ci-dessous.
+Elles utilisent des handles et errno simulés sans syscall ni vrai stdio ; elles
+ciblent témoins, refus, close exact-once, absence de Drop implicite et reprise.
+Un vrai chemin bas dans un enfant isolé, les refus/injections après témoin et la
+traversée publique moteur/diagnostics sous le profil livré restent à qualifier
+par root/CI. Aucun échec réel de close, enforcement, installation ou conformité
+globale n’est établi ici ; les limites et preuves historiques restent conservées.
+
+### Preuve unitaire conservée — 16 novembre 2026
+
+Root a exécuté une seule commande Cargo `--lib --no-run` avec succès
+(3,022 s observées), puis une seule sélection `repin_tests::` : six tests nommés
+réussis, zéro échec, zéro ignoré, un test filtré. Le garde null-sink ancien est
+filtré et ne compte pas comme PASS. Profil libtest `test=true`, `features=[]` ;
+28 entrées effectives archivées, image
+`2573511df9b7244df91018b7511ed4df33019799ed7da1f9a7d04d0bbbe1aac7`.
+Les trois sources Rust restent identiques aux postimages revues.
+
+Preuve : `/run/media/fpizzi/SWARM/swarm-evidence/biba-descriptor-unit-root-20261116-u6detosi`,
+`six-guards-01/result.json`, SHA256
+`10d4f0bb32b84dbcdb963a4fa29002487834a5e1953a4cc6e87515c3431c950e`.
+Revue indépendante 09 :
+`/run/media/fpizzi/SWARM/swarm-evidence/review09-version-cd01-20261116/biba-descriptor-unit/REPORT.json`,
+SHA256 `e72319e39d6332906924fc075f9df97238fb42ee5f3b4d316315147e76317e83`,
+approbation de cette preuve unitaire bornée. Le refus initial de qualification
+des chemins relatifs de depfile reste conservé ; la résolution a été corrigée
+sur la même image, sans seconde commande Cargo. Le paquet source et son état
+antérieur non exécuté demeurent des preuves historiques inchangées.
+
+Ces doubles ne prouvent ni un RED comportemental sur la base avant correction,
+ni un vrai FD bas possédé dans un enfant isolé, ni une erreur réelle de close,
+ni la projection publique des causes par le moteur. Ces critères, le profil
+produit normal, le binaire livré, Version/notes FR/EN et l’installation restent
+ouverts sous l’attribution root. Aucun enforcement ou succès global n’en découle.
+
+
+## Provenance des appendices stdio conservés — 16 novembre 2026
+
+Les sections suivantes reprennent les déclarations historiques des paquets
+privés 04. Leurs mentions « non exécuté » décrivent ces incréments ; voir la note
+WIP POC06-STDIO-20261116 pour les preuves ultérieures et leur portée de fixture.
+La mention historique « producteur absent de main230d » est erronée : le module
+`native_build_outcome.py` existe déjà aux bases 230d, 8d et df1f, SHA27b2bf5e… ;
+il est conservé inchangé dans cette sauvegarde. Les octets Biba5 ci-dessus sont
+intégralement préservés ; aucun résultat stdio ne qualifie les closes réels.
+
+
+### Contrôle Git/stdio — définition de recette à qualifier
+
+Le delta de qualification utilise le véritable `/dev/null` du processus confiné,
+puis `/usr/bin/git diff --no-index` sur deux fichiers synthétiques de l’output I0.
+Un patch contenant le contenu attendu précède la tentative de sortie vers le
+fichier privé synthétique ; le refus attendu et ses canaux sont conservés.
+L’observateur hors confinement vérifie ensuite les octets privés inchangés.
+Avant la reprise, le patch I0 est remplacé par une sentinelle distincte : retrouver
+les octets attendus après un nouvel appel exige une nouvelle écriture, pas un
+succès vide. La sortie JSON corrèle les trois appels. Ce texte décrit les
+assertions du candidat, aucune nouvelle exécution ou acceptation produit.
+
+Le build-driver existant compile la bibliothèque via Cargo offline/locked et
+sélectionne son véritable artefact, puis compile les drivers de fixture. Sa cible
+résolue doit rester sous le root de source et le lanceur choisit `.cache` : cette
+version ne prend pas directement une cible DD externe. La garde Cargo lit la
+politique persistée d’espace sur root et output, sans réservation, et ne couvre
+pas tous les `rustc -o` directs/compilateurs C. L’admission/placement réel reste
+à vérifier dans le créneau alloué ; aucune garde baissée ou chemin contourné.
+
+La recette conserve son entrée composant existante, sans ajouter une campagne
+native/agentique : le build-driver lance aussi les anciens contrôles Internet et
+workspace-swap, ce dernier rappelant le contrôle principal. Il n’existe pas de
+mode Git-seul à annoncer. Les sources/imports/défaut et configurations consommées
+sont déclarés ; des assertions Python actives (`sys.flags.optimize == 0`) sur les
+interpréteurs concernés sont une précondition de qualification à faire observer,
+non une garantie actuellement imposée par ces drivers. Les états IPv6 particuliers
+du contrôle Internet hérité restent distincts du témoin Git. Ni ce composant ni
+un résultat de génération ne qualifie le profil produit,381 ou tous les closes ;
+la limite `kernel::ruleset` conserve sa suite séparée.
+
+
+### Entrée Git/stdio ciblée — candidat permanent
+
+Le candidat ajoute `--scenario git-stdio` au seul script de frontière existant.
+L’absence du sélecteur conserve le parcours complet historique. Le témoin réel
+null/Git est extrait dans une fonction partagée : l’entrée ciblée crée un Root
+synthétique, exige une empreinte de driver avant/après et appelle seulement ce
+témoin, pas Internet/workspace-swap ni leur témoin répété. Le programme enfant et
+le parent refusent explicitement Python optimisé ; le scénario de contrôle reste
+le même, hors ce guard et l’observation du flag effectif.
+
+La recette dédiée `biba-git-stdio.json` ne compile rien. Elle consomme un driver
+déjà construit et qualifié par le rôle de build, via SWARM_BIBA_STDIO_DRIVER,
+SWARM_BIBA_STDIO_DRIVER_SHA256 et SWARM_BIBA_STDIO_EVIDENCE_PARENT. Une empreinte
+fournie ne prouve pas la provenance : avant exécution, root doit relier driver,
+rlib, sources, features/profil, configuration et outils au record de build choisi.
+Un build inchangé réellement qualifié se réutilise ; un changement pertinent
+justifie au plus un build du package et un lien du même driver, pas le rebuild
+de l’engine ni les anciens contrôles. Le build-driver agrégateur actuel n’est
+pas une voie ciblée/externe ; la production d’un nouveau driver externe exige
+le chemin d’admission qualifié `build_storage.admitted`, tenu durant build et
+recontrôlé après, plus les réserves hôte/sorties. Cette intégration de build n’est
+pas implémentée par la recette de test ; aucun DD, symlink ou baisse de garde
+n’est prétendu. Aucune exécution nouvelle ni qualification381 dans cet incrément.
+
+
+### Révision privée des preuves négatives — non exécutée
+
+Le candidat écrit directement stdout/stderr dans deux fichiers via le collecteur
+`native_build_outcome.py`. Il conserve statut/signal et empreintes avant de tenter
+le contrôle des octets du driver après tout départ du processus, y compris après
+un échec du processus ou de publication. Les erreurs secondaires sont regroupées ;
+une publication refusée ne prouve aucun retour arrière. Les erreurs ultérieures
+produisent `failure.json` si le stockage le permet, sans effacer les reçus.
+Les trois appels Git conservent aussi leurs argv, canaux bruts et statuts dans le
+workspace synthétique avant les assertions. Le producteur y est copié depuis
+la source déclarée ; l’observation imbriquée n’accorde aucun droit ni admission.
+Les deux recettes déclarent ce module, déjà présent dans main230d, SHA256
+`27b2bf5ebc57647876c00a338685cde71eaacea89d4bf1b55894fa33da5722ba`.
+La cohorte doit lier ces octets exacts au source pin ; aucun prérequis d’absence
+du module n’est établi.
+Cette révision n’a pas été exécutée, compilée, installée ou qualifiée.
+
+### Conservation indépendante de l'erreur JSON — candidat non exécuté
+
+Une vérification inerte du candidat précédent a observé deux méthodes en échec
+(JSON malformé + drift du driver ; JSON malformé + lecture posthash refusée),
+soit quatre sous-assertions en échec sur huit méthodes. Elle n'a appelé ni Biba
+ni Git. Les canaux et l'échec du postcontrôle étaient conservés, mais le parsing
+JSON n'était pas atteint après l'erreur du collecteur.
+
+Dans cette correction privée, `stdio_probe` tente séparément la validation de
+stdout après un refus du collecteur, seulement si les métadonnées établissent
+une tentative d'exécution, un code de retour entier connu et une empreinte
+SHA256 de stdout. Il relit les octets conservés, vérifie leur empreinte puis
+parse le JSON. Une erreur de lecture, d'empreinte ou JSON est regroupée avec
+l'erreur initiale, avec le même `native_outcome` transmis au consommateur final
+et à `failure.json`. Aucun canal ni reçu initial n'est réécrit. Si le JSON est
+valide, l'erreur initiale est tout de même propagée ; si l'issue ou stdout est
+inconnue, aucun parsing ni résultat vide n'est inventé. Les assertions métier
+ne sont pas évaluées pour accepter une sortie après un refus du collecteur.
+
+Le producteur, le harnais à huit méthodes, les doubles, recettes et sources
+figées antérieures restent inchangés. Cette correction requiert encore revue
+et exécution inerte des deux cas puis non-régression nonzero/publication/témoin,
+car le point d'appel est partagé. Elle ne prouve aucune exécution Biba réelle,
+aucun confinement, installation ou qualification globale.
+
+
+## Banc lowFD R3a — état source sauvegardé, qualification bornée
+
+Ce banc séparé consomme deux drivers Biba et un shim close précompilés via un
+descripteur explicite. Il ne compile rien et n'appelle ni enforce, moteur,
+provider, réseau ou service. Les chemins artifacts/output sont obligatoires ;
+la recette `biba-low-fd-close.json` emploie les entrées explicites du collecteur.
+Les mappings/reçus producteurs et hashes lient Biba/libc aux octets réellement
+retenus, sans authentifier toute la toolchain ni un profil produit complet.
+Le code Biba de bibliothèque est celui du parent ; aucun Rust moteur/config
+ou bootstrap étranger n'est ajouté avec les six fichiers de banc.
+
+L'état R3a conserve le collecteur9956 et ses gardes6132. Les réceptions séparées
+ont vérifié sept méthodes inertes de rétention, dix-neuf de producteurs, puis
+six de liaisons. Ce sont des doubles et contrôles de reçus, sans enfant lowFD.
+Ces réussites ne couvrent pas un refus tardif après completion réussie :
+fsync/validation/publication/nettoyage peuvent perdre le lien structuré dans
+9956 alors que process.json existe encore. Les quatre gardes post-completion
+R4 ne sont pas dans cet état source ; son défaut reste explicite, sans clôture.
+Aucune de ces étapes n'est rejouée pour la sauvegarde Git.
+
+Un futur usage exige son allocation et la cohorte exacte. Le parent WIP contient
+fixture_area4ece ; PR40/f5d contient1699 ; le bootstrap des dix enfants natifs
+observés contient25cabd. Ces hashes sont des sources différentes, pas une preuve
+d'équivalence. Le corpus25cabd demeure dans la preuve DD : il n'est pas ajouté
+au dépôt par ce lot. Ni recette/launcher sauvegardé entier, ni profil livré,
+conversion moteur ou installation ne sont qualifiés par les seuls résultats.
+
+
+### R4 — completion retenue après refus tardif, preuves séparées
+
+Le collecteur0ad rend le même CompletedProcess porteur de l'outcome final. invoke
+lie cette completion connue à la cause primaire ultérieure, ou au groupe de
+nettoyage seul ; aucun payload n'est dupliqué si une cause le porte déjà. Une
+completion0 ne devient pas un succès de toute la fixture ; aucun refus avant
+completion ne reçoit un résultat inventé. Les publications et leurs erreurs
+restent distinctes des octets observés, sans retry ni cause supprimée.
+Les quatre gardes ajoutées dans3faef utilisent des completions simulées et des
+FD privés : fsync+cleanup, cleanup seul, publication et diagnostic stdout.
+La réception02 conserve quatre assertions RED attendues sur9956 et quatre
+méthodes PASS sur0ad. Les anciennes étapes7/19/6 n'ont pas été rejouées.
+
+La réception native02 distincte relit146 fichiers et dix enfants prepare/close :
+six témoins sains (quatre avant variante, deux reprises fraîches), deux RED
+comportementaux attendus baseline et deux GREEN candidat. Les vingt closes
+réels observés ont rc0/errno0 ; EIO/EBADF sont injectés après un close réussi.
+Aucun échec OS réel de close, fuite ou libération complète n'en est établi.
+L'égalité stdio parent est une assertion exécutée du collecteur, pas un état
+après sérialisé indépendamment. Le bootstrap25cabd et ses données de configuration
+restent liés à cette exécution précise ; ils ne qualifient pas le launcher/recette
+entier sur le bootstrap4ece de ce WIP. Pas d'authentification complète du loader,
+de la toolchain ou des namespaces, ni de projection publique moteur démontrée.
+
+Preuves bornées, conservées sans nouveau run :
+- R3a7/19 : `bec52c7f31ac458ebd5c8e6ed8a245c4b25efd0eba14a61d633dbafa671b34a5`.
+- Bindings6 : `091b25c8219e6cbfc9241acbb3c416031aa2817ba49f3039876cc4487a1ac781`.
+- R4 RED/GREEN : `5e24c260553c4492e3232475308a5aed4349cea6cbdacb66c7387c69b03f2191`.
+- Dix natifs : `b7d94ffa6da7787af6380562bed19fbdad879d0f734deaf1d1f2f51fc5d513f0`.
+Le manifeste WIP fournit leurs chemins et sources exacts. Root reste propriétaire
+de l'admission de cohorte, du profil livré, des parcours moteur et de la livraison ;
+ces critères et l'acceptation globale ne sont pas clos par cette sauvegarde.
