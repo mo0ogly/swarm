@@ -203,3 +203,56 @@ fn successor_preserves_historical_catalog_semantics() {
     next=p.clone(); next.levels.push(Level{id:"extra".into(),name_fr:"Extra".into(),name_en:"Extra".into()});
     p.validate_successor(&next).unwrap();
 }
+
+#[test]
+fn fixed_domain_refuses_new_compartment_until_fresh_prepare() {
+    let p = policy();
+    let rev = 3;
+    let a = || label("confidential", &["client-a"]);
+    let b = || label("confidential", &["client-b"]);
+
+    assert!(p.check_read("worker", Some(&b())).is_ok());
+
+    let session = ExecutionDomain::prepare(&p, rev, "worker", &[Some(a())])
+        .expect("prepare initial session from client-a");
+    assert!(
+        matches!(
+            session.check_input(Some(&b())),
+            Err(ConfidentialityError::AccessDenied)
+        ),
+        "source client-b refusee dans la session figee client-a"
+    );
+    assert_eq!(
+        session.output_classification(),
+        &a(),
+        "la sortie de la session initiale reste etiquetee client-a"
+    );
+    assert!(
+        session.check_output(&p, rev, Some(&a())).is_ok(),
+        "sortie initiale valide vers destination client-a"
+    );
+
+    // Ce prepare reussit avec une source client-b : elle est donc admise par la clearance globale.
+    let both = ExecutionDomain::prepare(&p, rev, "worker", &[Some(a()), Some(b())])
+        .expect("prepare nouvelle session depuis les deux sources");
+    assert!(
+        both.check_input(Some(&b())).is_ok(),
+        "la nouvelle session accepte la source client-b"
+    );
+    assert!(
+        matches!(
+            both.check_output(&p, rev, Some(&a())),
+            Err(ConfidentialityError::AccessDenied)
+        ),
+        "sortie refusee vers destination client-a seul"
+    );
+    assert!(
+        both.check_output(
+            &p,
+            rev,
+            Some(&label("confidential", &["client-a", "client-b"]))
+        )
+        .is_ok(),
+        "sortie acceptee vers destination client-a + client-b"
+    );
+}

@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "id": "p7-positioned-read-fixture",
+  "inputs": [
+    "tests/fixtures/p7/positioned_read.py"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "positioned-read-witnesses",
+      "command": [
+        "python3",
+        "-B",
+        "tests/fixtures/p7/positioned_read.py",
+        "-v"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "P7_V1_RAW "
+      ],
+      "required_stderr": [
+        "test_V1_positive_and_true_fd_reuse (",
+        "test_F1_read_reports_old_generation (",
+        "test_F2_whole_file_digest_instead_of_range (",
+        "test_I1_missing_event_or_ambiguous_order (",
+        "Ran 4 tests",
+        "OK"
+      ]
+    }
+  ]
+}

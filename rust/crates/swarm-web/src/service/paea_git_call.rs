@@ -15,6 +15,36 @@ use swarm_enrollment_authority::{
 };
 use swarm_enrollment_state::Head;
 
+/// Project the first attributed promotion observation through HTTP, Root and
+/// IO wrappers. Primary causes precede independent cleanup; different calls are
+/// never merged. Missing metadata is not an absence-of-effect claim. This pure
+/// projection performs no readback, mutation, authentication or retry.
+pub(super) fn error_observation(error: &E) -> Option<serde_json::Value> {
+    use std::error::Error;
+    let mut pending: Vec<&(dyn Error + 'static)> = vec![error];
+    let mut seen: Vec<*const dyn Error> = Vec::new();
+    while let Some(cause) = pending.pop() {
+        let pointer = cause as *const dyn Error;
+        if seen.iter().any(|prior| std::ptr::eq(*prior, pointer)) { continue; }
+        seen.push(pointer);
+        if let Some(promotion) = cause.downcast_ref::<swarm_engine::PaeaGitPromoteCallError>() {
+            return Some(promotion.public_effect_observation());
+        }
+        if let Some(E::Close { primary, cleanup }) = cause.downcast_ref::<E>() {
+            pending.push(cleanup.as_ref());
+            if let Some(primary) = primary { pending.push(primary.as_ref()); }
+            continue;
+        }
+        if let Some(source) = cause.downcast_ref::<PaeaGitCallSourceError>() {
+            pending.extend(source.branches().into_iter().rev());
+            continue;
+        }
+        pending.extend(swarm_engine::native_error_links(cause).children.into_iter()
+            .rev().map(|(_, child)| child));
+    }
+    None
+}
+
 /// One exact prepared PAEA Git call with the trusted startup paths of BOTH
 /// roots it binds (service and separate project), held outside HTTP between
 /// preparation and single consumption. The prepared witnesses keep both
@@ -37,7 +67,8 @@ pub struct PaeaGitCallSource {
 enum Prepared {
     /// Pack import observation (one-shot transfer job, no ref effect).
     Transfer(swarm_engine::PaeaGitTransferCall),
-    /// Promotion with OLD-fenced commit or the explicit negative outcome.
+    /// Promotion with OLD-fenced commit or the explicit reconciliation
+    /// observation (historical journal effect plus current direct Git ref).
     Promote(swarm_engine::PaeaGitPromoteCall),
 }
 impl PaeaGitCallSource {
@@ -279,6 +310,35 @@ impl std::error::Error for PaeaGitCallSourceError {
         self.branches().into_iter().next()
     }
 }
+
+/// Join one promote reply with a root close. When the close fails after a
+/// known engine outcome, the outcome is retained in a typed observation
+/// envelope error before the generic close, so a recorded/replayed
+/// publication or a reconciliation observation is never erased by an
+/// independent cleanup refusal. Every other
+/// shape reuses the existing generic close unchanged; no service-level state
+/// is consulted and no cause is suppressed.
+fn close_known(
+    reply: Result<serde_json::Value, E>,
+    closed: Result<(), RootStoreError>,
+    known: Option<swarm_engine::PaeaGitPromoteOutcome>,
+) -> Result<serde_json::Value, E> {
+    if !matches!((&reply, &closed), (Ok(_), Err(_))) {
+        return close(reply, closed);
+    }
+    match (reply, closed, known) {
+        (Ok(_), Err(cleanup), Some(outcome)) => Err(root(
+            "paea-git-call-known",
+            RootStoreError::PaeaGitPromoteCall(Box::new(
+                swarm_engine::PaeaGitPromoteCallError::Effect {
+                    outcome: Some(outcome),
+                    cause: cleanup,
+                },
+            )),
+        )),
+        (reply, closed, _) => close(reply, closed),
+    }
+}
 /// One exact prepared call plus its current held authority, kept alive until
 /// the single authenticated consumption or an explicit source close. An
 /// optional prepared approval command (frozen operation + exact bytes bound to
@@ -418,12 +478,22 @@ impl PaeaGitCallAuthority {
         // refusal — the browser provides neither authority nor a replacement
         // action, and no fallback grants the call without a real agreement.
         // This precedes any root open and never substitutes the engine-side
-        // authority, witness, plan and policy checks that follow.
-        if self.source.agreement(raw)?.is_none() {
+        // authority, witness, plan and policy checks that follow, which are
+        // retained for both operations. The gate covers the Commit operation
+        // only: a prepared Reconcile consumes no agreement, reads the journal
+        // and the current direct ref, and never publishes, reserves or writes.
+        if self.source.request().operation()
+            == swarm_enrollment_authority::paea_action::Operation::Commit
+            && self.source.agreement(raw)?.is_none()
+        {
             return Err(E::Refused("paea-git-call-agreement"));
         }
         let service = RootStore::open(&self.source.service_path, true)
             .map_err(|cause| root("paea-git-call-open", cause))?;
+        // Retain the exact engine outcome of the promote call so a later root
+        // close failure cannot erase a known recorded/replayed/reconciled
+        // observation.
+        let mut promote_outcome: Option<swarm_engine::PaeaGitPromoteOutcome> = None;
         let result = (|| {
             let project = RootStore::open(&self.source.project_path, true)
                 .map_err(|cause| root("paea-git-call-open", cause))?;
@@ -473,6 +543,7 @@ impl PaeaGitCallAuthority {
                                     RootStoreError::PaeaGitPromoteCall(Box::new(e)),
                                 )
                             })?;
+                        promote_outcome = Some(outcome.clone());
                         Ok(match &outcome {
                             swarm_engine::PaeaGitPromoteOutcome::Recorded {
                                 intent_id,
@@ -491,28 +562,38 @@ impl PaeaGitCallAuthority {
                                 "new_oid":new_oid,
                                 "replayed":replayed,
                             }),
-                            // The explicit negative reconciliation is a
-                            // structured outcome, never an empty success.
-                            swarm_engine::PaeaGitPromoteOutcome::ReconciledNotCommitted {
+                            // The explicit reconciliation observation is a
+                            // structured outcome, never an empty success, a
+                            // negative result or an absence claim: it carries
+                            // the historical journal effect (if any) and the
+                            // actual current direct Git ref (null only when
+                            // Git successfully listed no exact direct ref).
+                            // FR : observation de réconciliation ; l'oid
+                            // observé n'impute jamais la cause à l'intention.
+                            swarm_engine::PaeaGitPromoteOutcome::Reconciled {
                                 intent_id,
                                 target_ref,
+                                observed_oid,
+                                recorded_effect,
                             } => serde_json::json!({
                                 "schema_version":1,
                                 "event":"paea-git-call-result",
                                 "call":"promote",
-                                "outcome":"reconciled_not_committed",
+                                "outcome":"reconciled",
                                 "intent_id":intent_id,
                                 "target_ref":target_ref,
+                                "observed_oid":observed_oid,
+                                "recorded_effect":recorded_effect,
                             }),
                         })
                     }
                 }
             })();
             let closed = project.close();
-            close(reply, closed)
+            close_known(reply, closed, promote_outcome.clone())
         })();
         let closed = service.close();
-        close(result, closed)
+        close_known(result, closed, promote_outcome)
     }
     /// Explicitly release the held authority and the prepared witnesses after
     /// all requests drain or on any refusal; all independent causes retained.
@@ -615,5 +696,59 @@ impl NativeHttpService {
         Ok(RouteBody::plain(
             serde_json::to_vec(&reply).map_err(E::ResponseJson)?,
         ))
+    }
+}
+
+
+#[cfg(test)]
+mod public_observation_tests {
+    use super::*;
+
+    /// Construct only a typed observation fixture, with no Root or Git effect.
+    fn recorded_error() -> E {
+        root("fixture-close", RootStoreError::PaeaGitPromoteCall(Box::new(
+            swarm_engine::PaeaGitPromoteCallError::Effect {
+                outcome: Some(swarm_engine::PaeaGitPromoteOutcome::Recorded {
+                    intent_id: "intent".into(), action_digest: "digest".into(),
+                    target_ref: "refs/heads/release".into(), new_oid: "candidate".into(), replayed: false,
+                }), cause: RootStoreError::Refused("fixture-close"),
+            },
+        )))
+    }
+
+    #[test]
+    fn public_error_body_retains_recorded_effect() {
+        let reply = super::super::error_reply(recorded_error(), false).unwrap();
+        assert!(!reply.response.status().is_success());
+        let value: serde_json::Value = serde_json::from_slice(reply.response.body()).unwrap();
+        assert_eq!(value["paea_git_effect"]["state"], "recorded");
+        assert_eq!(value["paea_git_effect"]["intent_id"], "intent");
+        assert_eq!(value["paea_git_effect"]["new_oid"], "candidate");
+    }
+
+    #[test]
+    fn public_error_body_keeps_unproven_history_unknown() {
+        let error = root("fixture-pre-effect", RootStoreError::PaeaGitPromoteCall(Box::new(
+            swarm_engine::PaeaGitPromoteCallError::Action(RootStoreError::Refused("fixture-refusal")),
+        )));
+        let reply = super::super::error_reply(error, false).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(reply.response.body()).unwrap();
+        assert_eq!(value["paea_git_effect"]["state"], "unknown");
+        assert!(value["paea_git_effect"].get("intent_id").is_none());
+    }
+
+    #[test]
+    fn head_retains_typed_observation_without_a_body() {
+        let reply = super::super::error_reply(recorded_error(), true).unwrap();
+        assert!(reply.response.body().is_empty());
+        let observation = error_observation(reply.failure.as_ref().unwrap()).unwrap();
+        assert_eq!(observation["state"], "recorded");
+    }
+
+    #[test]
+    fn unrelated_error_does_not_invent_paea_metadata() {
+        let reply = super::super::error_reply(E::Refused("fixture-unrelated"), false).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(reply.response.body()).unwrap();
+        assert!(value.get("paea_git_effect").is_none());
     }
 }

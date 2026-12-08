@@ -351,6 +351,13 @@ pub use engine_settings::{
 };
 #[cfg(all(unix, feature = "test-fixtures"))]
 pub use local_storage::AtomicStorageFault;
+/// Fixture-only observation hooks for the concurrent public mandate
+/// withdrawal recette. Compiled only on Linux with the `test-fixtures`
+/// feature; absent from every delivered profile, with no production default
+/// hook state, setting or retry. See `src/paea_git_fixture.rs` for the
+/// scoped thread-local contract.
+#[cfg(all(target_os = "linux", feature = "test-fixtures"))]
+pub mod paea_git_fixture;
 #[cfg(unix)]
 pub use local_storage::{LocalStorageError, LocalStorageOperation, PublicationState};
 #[cfg(unix)]
@@ -377,7 +384,7 @@ pub use root_store::{PaeaGitTransferCall, PaeaGitTransferCallError, PaeaGitTrans
 pub use root_store::{PaeaGitAgreementMatch, PaeaGitAgreementTerms};
 #[cfg(target_os = "linux")]
 pub use root_store::{
-    PaeaGitPromoteCall, PaeaGitPromoteCallError, PaeaGitPromoteOutcome, PaeaGitPromoteReceipt,
+    PaeaGitPromoteCall, PaeaGitPromoteCallError, PaeaGitPromoteOutcome, PaeaGitPromoteReceipt, PaeaGitPromoteReconciledEffect,
 };
 #[cfg(unix)]
 pub use root_store::ReaderVerdict;

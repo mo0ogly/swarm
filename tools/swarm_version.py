@@ -11,28 +11,24 @@ import urllib.request
 
 
 def _fixture_area():
-    """Return the temporary-work area for delivery qualification, creating it 0700.
+    """Request mode 0700 for the selected qualification work area and return it.
 
-    Purpose: honor the operator /tmp interdiction (2026-10-31) — project data
-    must never live under `/tmp`. This module is shipped inside launcher
-    checkouts (`tools/swarm_version.py` next to `swarm_local.py`), where the
-    repository's `tests/fixture_area` module does not exist, so it carries its
-    own bounded implementation instead of importing one. Inputs: none. Output:
-    a directory path — `<source>/.swarm-fixtures/` when a repository checkout
-    is detected (`tools/` sibling of a checkout root), else `~/.swarm-fixtures/`
-    for an installed launcher. Errors: OSError propagates (read-only hosts
-    refuse). Side effects: creates the area (0700) on first use, never at
-    import. Limits: scratch for one qualification run; retention/cleanup stay
-    the caller's (the run deletes its own workspace).
+    Inputs: none. Select the module base when it contains a tools directory,
+    otherwise Path.home(), then append .swarm-fixtures. This helper imports no
+    test helper and retains the existing selection policy.
+
+    mkdir and chmod OSError instances propagate unchanged, including errno and
+    cause; no cleanup, retry or alternative location follows refusal. A directory
+    may already exist or have been created before an error; no rollback is
+    established. Success is not a proof of ownership, ACLs or OS confinement.
+    The persisted runtime_temporary_directory setting is not consumed here.
+    The caller owns the lifetime of its subsequently created scratch workspace.
     """
     candidate = Path(__file__).resolve().parent.parent
     base = candidate if (candidate / 'tools').is_dir() else Path.home()
     area = base / '.swarm-fixtures'
     area.mkdir(mode=0o700, parents=True, exist_ok=True)
-    try:
-        area.chmod(0o700)
-    except OSError:
-        pass
+    area.chmod(0o700)
     return area
 
 
@@ -70,19 +66,123 @@ def source_identity(source,effective=None):
     return hashlib.sha256(raw).hexdigest(),rows
 
 
-def select_version(published, digest, previous):
-    match = re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:[-+].*)?", published)
+def _parse_canonical_dev(version):
+    """Parse one canonical local dev label 'vM.m.p-dev.N' into integers.
+
+    Private pure parser shared by select_version observed branch. Accepts
+    only str; every numeric segment must lack leading zeros; returns the
+    tuple (major, minor, patch, counter) or None for any other input. No IO,
+    no subprocess, no mutation or authority. Integer conversion can propagate
+    ValueError for Python's existing integer representation limits; no new
+    limit or interpreter-setting change is introduced here.
+    """
+    if not isinstance(version, str):
+        return None
+    match = re.fullmatch(
+        r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-dev\.(0|[1-9][0-9]*)',
+        version,
+    )
+    if match is None:
+        return None
+    return tuple(int(part) for part in match.groups())
+
+
+def select_version(published, digest, previous, *, installed=None):
+    """Choose a local development label without IO or argument mutation.
+
+    published is a string in the existing base-label form (including optional
+    -/+ suffix); its next patch defines the target family. digest is the plain
+    effective-source digest string. previous is a source-specific prior record,
+    or None. Caller qualification of that record is not performed here.
+
+    installed=None preserves the old three-argument behavior, including relaxed
+    prior counters and historical exception types. A supplied observation must
+    be a dict with exactly version (canonical vM.m.p-dev.N, no leading zeros)
+    and binary_sha256 (64 lowercase hex characters). A present prior record in
+    this branch needs a canonical version; its image hash must be canonical
+    when a same-version/same-digest comparison consumes it.
+
+    Installed or prior families above the target refuse. A prior in a lower
+    family contributes no counter to the target. An installed lower family
+    needs no counter floor: an unchanged target-family prior can be retained,
+    even at zero; otherwise normal new allocation starts at one or advances
+    the target-family prior. With installed in the target family, new allocation
+    is above its counter and advances a changed-digest target-family prior.
+    Same-digest priors above the observed counter retain their label; at equal
+    counters retention also requires the same image hash. All other cases use
+    max(target-family prior counter + 1, observed counter + 1), ignoring a prior
+    in another family. Without a usable prior, allocate from the applicable floor.
+
+    Invalid string bases, malformed observations/prior versions/consumed hashes
+    and incompatible families raise ValueError. Wrong published types retain
+    re.fullmatch's TypeError; int conversion may propagate Python's existing
+    representation-limit ValueError. No interpreter limit is introduced or changed.
+
+    The caller owes fresh owned-image capture under lifecycle/build locks,
+    prior qualification and a post-build version check. These labels authenticate
+    no source or actor and grant no release or installation authority. The
+    function itself reads no environment, starts no process and mutates no data.
+    prepare/main/cache/override capture is not wired to installed in this increment.
+    """
+    match = re.fullmatch(
+        r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:[-+].*)?",
+        published,
+    )
     if not match:
         raise ValueError("A valid published base version is required")
     major, minor, patch = map(int, match.groups())
     prefix = f"v{major}.{minor}.{patch + 1}-dev."
-    previous = previous or {}
-    prior = previous.get("version", "")
-    if prior.startswith(prefix) and prior[len(prefix):].isdigit():
-        if previous.get("source_digest") == digest:
-            return prior
-        return prefix + str(int(prior[len(prefix):]) + 1)
-    return prefix + "1"
+    target = (major, minor, patch + 1)
+    if installed is None:
+        # Legacy three-argument path, preserved verbatim; do not tighten.
+        previous = previous or {}
+        prior = previous.get("version", "")
+        if prior.startswith(prefix) and prior[len(prefix):].isdigit():
+            if previous.get("source_digest") == digest:
+                return prior
+            return prefix + str(int(prior[len(prefix):]) + 1)
+        return prefix + "1"
+    if not isinstance(installed, dict):
+        raise ValueError('installed observation must be a dict carrying exactly the keys version and binary_sha256')
+    if set(installed.keys()) != {'version', 'binary_sha256'}:
+        raise ValueError('installed observation must contain exactly the keys version and binary_sha256')
+    observed = _parse_canonical_dev(installed['version'])
+    if observed is None:
+        raise ValueError('installed version must be a canonical local dev label vM.m.p-dev.N without leading-zero segments')
+    observed_hash = installed['binary_sha256']
+    if not isinstance(observed_hash, str) or not re.fullmatch(r'[0-9a-f]{64}', observed_hash):
+        raise ValueError('installed binary_sha256 must be a 64-character lowercase hex string')
+    if observed[:3] > target:
+        raise ValueError('installed image family is above the next patch of the published base; refusing to invent a new release lineage')
+    floor = observed[3] + 1 if observed[:3] == target else 1
+    if previous is not None and not isinstance(previous, dict):
+        raise ValueError('previous must be a dict or None when an installed observation is given')
+    if previous is not None:
+        if 'version' not in previous:
+            raise ValueError('previous record is present without a version; refusing to replace history with an absent-record default')
+        prior = _parse_canonical_dev(previous['version'])
+        if prior is None:
+            raise ValueError('previous version must be a canonical local dev label vM.m.p-dev.N; refusing an unsafe or unorderable prior value')
+        if prior[:3] > target:
+            raise ValueError('previous record family is above the target family; lineage resolution is required instead of a silently invented default')
+        if prior[:3] == target:
+            digest_same = previous.get('source_digest') == digest
+            if observed[:3] == target:
+                if prior[3] > observed[3] and digest_same:
+                    return previous['version']
+                if prior[3] == observed[3] and digest_same:
+                    prior_hash = previous.get('binary_sha256')
+                    if not isinstance(prior_hash, str) or not re.fullmatch(r'[0-9a-f]{64}', prior_hash):
+                        raise ValueError('previous record claims the installed version without a canonical 64-character lowercase binary_sha256; refusing an incoherent prior record')
+                    if prior_hash == observed_hash:
+                        return previous['version']
+            elif digest_same:
+                # Prior sits in the target family while the observed image is
+                # in a lower family: the prior is already ordered above the
+                # observation, so the legacy same-digest rule applies.
+                return previous['version']
+            return prefix + str(max(prior[3] + 1, floor))
+    return prefix + str(floor)
 
 
 
@@ -147,17 +247,45 @@ def verify_candidate(candidate,version,notes,metadata=None):
                     raise failure
 
 
-def prepare(source,binary):
-    """Build/freeze/probe Rust before any live stop; return a replaceable candidate.
+def prepare(source,binary,*,installed=None):
+    """Build/freeze/probe Rust before a live stop; return a staged path and record.
 
-    Caller owns build lock. Exact observed dependencies determine numbering. A
-    changed dependency graph may require one corrected-number build; failures
-    preserve prior binary/number and retained evidence. State publication is
-    atomic, but a durability error never implies rollback. Unused candidate-file
-    edits invalidate cache only; actual profile bytes, initial/final delivery tools,
-    notes, Git and toolchain facts must remain equal. These are observations, not
-    an atomic filesystem lease. Cached reuse revalidates retained qualification; missing files rebuild,
-    incoherent evidence refuses. No paid calls occur.
+    Caller owns the build lock and source/target exclusivity. The optional
+    keyword-only installed DTO carries version and binary_sha256 from a fresh
+    owned image under lifecycle/build locks; this function captures no server.
+    None preserves legacy numbering/cache/loading and error precedence. A dual
+    qualification/publication and cleanup failure now retains both original
+    causes in a BaseExceptionGroup in either branch; cleanup success rethrows
+    the original primary. No retry, provider call or fallback engine is added.
+
+    With a DTO, the pure selector validates its schema, hash, canonical dev label
+    and target family. A direct history read distinguishes missing files from
+    present null/invalid records and propagates other IO/JSON errors. Present
+    history needs schema 2/rust, a canonical image hash and nonempty source digest;
+    the existing source-contained _read_prepared checks must return that same
+    record before numbering/cache use and again for cache reuse. Missing/tampered
+    proof or changed history refuses; observed failures never use the legacy
+    missing-cache-proof rebuild fallback. Digest fields remain local record facts,
+    not signed provenance or an independently authenticated source graph.
+
+    Both predicted and actual numbering consume the DTO. Cached reuse additionally
+    requires the selector to retain the qualified prior label. SWARM_VERSION keeps
+    its existing syntax gate and must be a comparable canonical dev label above
+    the observation; equality is admitted only by a qualified same-image cache.
+    Labels grant no installation or OS-confinement authority. The actual caller
+    still owes capture freshness and a post-build version/identity recheck.
+    The managed launcher supplies this DTO for a fresh preparation with an
+    active owned server and retains both bracketing observations; a stopped
+    server keeps the legacy call. This producer performs no capture itself.
+
+    Validation may already read manifest/history/source/toolchain facts. Exact
+    observed dependencies determine numbering; changed graphs can require the
+    existing corrected-number build. Effective inputs, delivery tools/notes, Git
+    and toolchain must remain stable; this is no atomic filesystem lease. The
+    installed image is untouched. Staging/evidence directories can already exist
+    after a failure. Before state publication the prior record remains; a state
+    publish/durability error can have changed that record and proves no rollback.
+    Retained evidence and both primary/cleanup causes describe those limits.
     """
     manifest=json.loads((source/'version_history.json').read_text());notes=manifest.get('local_changes')
     valid=isinstance(notes,dict) and isinstance(notes.get('items'),list) and bool(notes['items'])
@@ -169,21 +297,55 @@ def prepare(source,binary):
     # while unused candidates remain only a cache-invalidation inventory.
     delivery_digest,_=source_identity(source,{})
     state_path=source/'deploy/local-build.json'
-    previous=json.loads(state_path.read_text()) if state_path.exists() else None
-    numbering_previous=previous
-    if previous and (previous.get('schema_version')!=2 or previous.get('engine')!='rust'):previous=None
+    if installed is None:
+        # Preserve legacy record loading and exception precedence exactly.
+        previous=json.loads(state_path.read_text()) if state_path.exists() else None
+        numbering_previous=previous
+        if previous and (previous.get('schema_version')!=2 or previous.get('engine')!='rust'):previous=None
+    else:
+        # A successful read is a present record, even JSON null. Do not use a
+        # metadata predicate that can hide a read failure as absent history.
+        try:
+            previous=json.loads(state_path.read_text())
+        except FileNotFoundError:
+            previous=None
+            previous_present=False
+        else:
+            previous_present=True
+        numbering_previous=previous
     published=manifest['releases'][0]['version'] if manifest.get('releases') else 'v0.0.0'
     override=os.environ.get('SWARM_VERSION')
     if override is not None and not builder.release(override):raise ValueError('Invalid SWARM_VERSION')
-    if previous and previous.get('candidate_digest')==candidate_digest and (override is None or override==previous['version']):
+    if installed is not None:
+        select_version(published,candidate_digest,None,installed=installed)
+        if override is not None:
+            override_label=_parse_canonical_dev(override)
+            if override_label is None:
+                raise ValueError('SWARM_VERSION must be a canonical comparable dev label vM.m.p-dev.N when an installed observation is supplied')
+            if override_label<_parse_canonical_dev(installed['version']):
+                raise ValueError('SWARM_VERSION is older than the observed installed version; refusing to build or reuse a downgrade')
+        if previous_present:
+            if not isinstance(previous,dict) or previous.get('schema_version')!=2 or previous.get('engine')!='rust' or not isinstance(previous.get('binary_sha256'),str) or not re.fullmatch('[0-9a-f]{64}',previous['binary_sha256']):
+                raise ValueError('an installed observation requires a present schema-2 rust previous record with a canonical lowercase binary_sha256; refusing to treat an invalid, empty or legacy record as absent')
+            if not isinstance(previous.get('source_digest'),str) or not previous['source_digest']:
+                raise ValueError('an observed source history requires a nonempty source_digest; refusing an absent or invalid equality witness')
+            if _read_prepared(source,previous['binary_sha256'])[0]!=previous:
+                raise ValueError('deploy/local-build.json changed while its record was being qualified; refusing changed history instead of selecting an unrelated record')
+    if previous and previous.get('candidate_digest')==candidate_digest and (override is None or override==previous['version']) and (installed is None or select_version(published,previous['source_digest'],previous,installed=installed)==previous['version']):
         for artifact in [binary,Path(previous['artifact'])]:
             if artifact.is_file() and profile.digest(artifact)==previous['binary_sha256']:
-                try:_read_prepared(source,previous['binary_sha256'])
+                try:
+                    checked=_read_prepared(source,previous['binary_sha256'])
+                    if installed is not None and checked[0]!=previous:
+                        raise ValueError('deploy/local-build.json changed during cache qualification; refusing changed history')
                 except FileNotFoundError:
+                    if installed is not None:raise
                     print('Preuves de livraison absentes ; reconstruction qualifiée requise.',flush=True)
                     break
                 print('Version Rust locale inchangée : '+previous['version'],flush=True)
                 return artifact,previous
+    if installed is not None and override is not None and _parse_canonical_dev(override)==_parse_canonical_dev(installed['version']):
+        raise ValueError('SWARM_VERSION equal to the observed installed version is only servable by reusing a qualified cached image whose binary_sha256 equals the observation; refusing to build an equal label for an unknown or different image')
     settings_path=source/'deploy/local-web.json'
     settings=json.loads(settings_path.read_text()) if settings_path.exists() else {}
     target=Path(os.environ.get('SWARM_RUST_TARGET_DIR',settings.get('rust_target_dir',str(source/'.cache/rust-build-local')))).resolve()
@@ -191,14 +353,24 @@ def prepare(source,binary):
     evidence=Path(tempfile.mkdtemp(prefix='rust-',dir=evidence_base))
     prior_effective=previous.get('effective_inputs') if previous else None
     predicted=source_identity(source,prior_effective)[0] if prior_effective and all((source/n).is_file() for n in prior_effective) else 'new-effective-inputs'
-    version=override if override is not None else select_version(published,predicted,numbering_previous)
+    if override is not None:
+        version=override
+    elif installed is None:
+        version=select_version(published,predicted,numbering_previous)
+    else:
+        version=select_version(published,predicted,numbering_previous,installed=installed)
     print('Construction Rust : '+version,flush=True)
     built=builder.build(source,evidence/'build',target,version)
     actual=json.loads((evidence/'build/profile/after.json').read_text())
     digest,inputs=source_identity(source,actual)
     if any(inputs.get(name)!=value for name,value in actual.items()):
         raise RuntimeError('Native effective inputs changed after qualified build; previous server retained')
-    selected=override if override is not None else select_version(published,digest,numbering_previous)
+    if override is not None:
+        selected=override
+    elif installed is None:
+        selected=select_version(published,digest,numbering_previous)
+    else:
+        selected=select_version(published,digest,numbering_previous,installed=installed)
     if selected!=version:
         version=selected
         built=builder.build(source,evidence/'corrected-number',target,version)
@@ -218,8 +390,11 @@ def prepare(source,binary):
         state_path.parent.mkdir(parents=True,exist_ok=True);profile.publish(state_path,json.dumps(state,indent=2)+'\n')
         print('Livraison Rust locale préparée : '+version,flush=True)
         return candidate,state
-    except BaseException:
-        candidate.unlink(missing_ok=True)
+    except BaseException as primary:
+        try:
+            candidate.unlink(missing_ok=True)
+        except BaseException as cleanup:
+            raise BaseExceptionGroup('Native preparation and candidate cleanup failed', [primary, cleanup])
         raise
 
 
@@ -295,11 +470,12 @@ def prepare_recorded(source,binary,expected_sha):
 
 
 def require_prepared_not_older(installed,selected,installed_sha,selected_sha):
-    """Refuse a prepared downgrade before stopping a real owned server.
+    """Refuse a fresh or preselected managed downgrade before an owned stop.
 
     Equal exact binary hashes are the same image. Otherwise both local dev labels
     must be canonical comparable numeric versions; older/unknown labels refuse.
     These labels order local deliveries, never prove source or actor identity.
+    The historical prepared-build error identifiers stay unchanged for callers.
     """
     if installed_sha==selected_sha:return
     pattern=r'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-dev\.(0|[1-9][0-9]*)'

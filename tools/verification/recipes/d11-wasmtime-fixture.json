@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "id": "d11-wasmtime-fixture",
+  "inputs": [
+    "tests/fixtures/d11-wasmtime/Cargo.toml",
+    "tests/fixtures/d11-wasmtime/Cargo.lock",
+    "tests/fixtures/d11-wasmtime/src/lib.rs",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "tools/verification/cargo_space_guard.py"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "wasmtime-witnesses",
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "tests/fixtures/d11-wasmtime/Cargo.toml",
+        "--lib",
+        "--",
+        "--test-threads=1"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test temoins::temoin_nominal_reproductible_store_neuf ... ok",
+        "test temoins::temoin_import_declare_rejete_avant_instanciation ... ok",
+        "test temoins::temoin_demarrage_declare_rejete ... ok",
+        "test temoins::temoin_memoire_initiale_hors_profil ... ok",
+        "test temoins::temoin_fuel_epuise ... ok",
+        "test temoins::temoin_epoch_depassee_driver_stop_propre ... ok",
+        "test temoins::temoin_sortie_trop_grande_rejetee ... ok",
+        "test temoins::temoin_sortie_mal_formee_rejetee ... ok",
+        "test temoins::temoin_entree_mal_formee_trap_unreachable ... ok",
+        "9 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

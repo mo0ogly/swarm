@@ -2,10 +2,14 @@
   "schema_version": 1,
   "local_changes": {
     "summary": {
-      "fr": "Références mémoire historiques et consignes attribuées, avec contrôles avant lancement et rejet humain. Provenance des prompts de préparation. Frontière de lecture Bell-LaPadula des projections PAEA, statuts de démarrage réduits au booléen et purge des projections de consentement.",
-      "en": "Historical memory references and attributed instructions, with pre-launch checks and human rejection. Preparation prompt provenance. Bell-LaPadula reader frontier for the PAEA projections, startup statuses reduced to the boolean and consent projection purging."
+      "fr": "Références mémoire historiques et consignes attribuées, avec contrôles avant lancement et rejet humain. Provenance des prompts de préparation. Frontière de lecture Bell-LaPadula des projections PAEA, statuts de démarrage réduits au booléen et purge des projections de consentement. Promotion Git PAEA : suivi des effets, réconciliation et retrait concurrent. Préparation locale : erreurs de permissions conservées. Contrôle de version commun avant remplacement local. Lecture des réglages par le moteur courant possédé. Construction locale refusée pour un binaire externe sélectionné. Causes de qualification et de nettoyage conservées. Captures de l’image possédée avant et après préparation locale.",
+      "en": "Historical memory references and attributed instructions, with pre-launch checks and human rejection. Preparation prompt provenance. Bell-LaPadula reader frontier for the PAEA projections, startup statuses reduced to the boolean and consent projection purging. PAEA Git promotion: effect tracking, reconciliation and concurrent withdrawal. Local preparation: permission errors preserved. Shared version check before local replacement. Settings read through the owned current engine. Local build refused for a selected external binary. Qualification and cleanup causes retained. Owned image captures before and after local preparation."
     },
     "items": [
+   {
+    "fr": "Le cockpit natif permet de mesurer et d’exporter les empreintes des scripts reçus dans la session, depuis Apparence et outils.",
+    "en": "The native cockpit can measure and export hashes of scripts received in the current session from Appearance and tools."
+   },
       {
         "fr": "L’Admin peut enregistrer les plafonds d’appels et d’octets et la durée de fenêtre de P01. La saisie prépare la politique sans autoriser une émission.",
         "en": "Admin can save P01 call and byte limits and the window duration. Saving prepares the policy without authorizing an emission."
