@@ -186,7 +186,7 @@ impl Diag {
     }
 
     /// Append one JSON line when it passes the level. Diagnostics failures
-    /// go to stderr and never change the originating request result.
+    /// go to stderr as a classified IO error and never change the request result.
     pub fn log(&self, level: &str, message: &str, fields: serde_json::Value) {
         let result = (|| {
             let state = self.state.lock().map_err(|_| std::io::Error::other("diagnostics lock"))?;
@@ -206,7 +206,13 @@ impl Diag {
             self.append(&obj.to_string(), state.1)
         })();
         if let Err(e) = result {
-            eprintln!("{}", serde_json::json!({"schema_version": 1, "warning": "authority-diag-unavailable", "error": e.to_string()}));
+            let mut stderr = std::io::stderr().lock();
+            let _ = writeln!(stderr, "{}", serde_json::json!({
+                "schema_version": 1,
+                "warning": "authority-diag-unavailable",
+                "error_kind": format!("{:?}", e.kind()),
+                "errno": e.raw_os_error(),
+            }));
         }
     }
 

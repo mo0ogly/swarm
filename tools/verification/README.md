@@ -1690,6 +1690,63 @@ and textconv witnesses, refusal and byte restoration. No global watchdog;
 `--lib` bounds collection. This is data-custody proof, not native control
 admission, final review or publication.
 
+`submitted-worker-custody-fixture.json` utilise un binaire Rust normal et son
+reçu de profil pour produire une tâche soumise dans un Root neuf. Le prototype
+de conservation archive cette copie de fixture, relit les octets, permissions,
+horodatages et attributs étendus, puis restaure à un autre emplacement. Il
+refuse une révision périmée, un lecteur coopératif et un original modifié. Il
+vérifie la reprise après `SIGKILL` du seul processus de fixture, entre
+le déplacement synchronisé et la publication du reçu, ainsi que le
+rapport et le DAT synthétique dans la référence figée. La commande de lecture
+`agent custody-submitted-preview WORK TASK AGENT --root ROOT --json` vérifie
+la soumission exacte, le reçu terminal et le résultat figé. La recette vérifie
+le refus si l’agent, la référence ou la disponibilité du verrou moteur changent,
+puis relit la même observation sans la copie active. Le déplacement reste un
+prototype de fixture. Fournir `SWARM_STATUS_CONTRACT_BINARY`,
+`SWARM_STATUS_CONTRACT_PROFILE` et `SWARM_SUBMITTED_CUSTODY_FIXTURE_OUTPUT`
+(répertoire neuf dans le stockage de preuves admis).
+
+`submitted-worker-custody-fixture.json` uses a normal Rust binary and its
+profile receipt to submit one inert task in a fresh Root. The fixture-only
+prototype archives and verifies the bytes, modes, timestamps and extended
+attributes before restoring elsewhere. It refuses stale revisions, a
+cooperating reader and a changed original, then checks retained intent replay
+after `SIGKILL` of the owned fixture process between the synced move and receipt.
+It reads the report and synthetic DAT
+from the frozen reference. The read-only `agent custody-submitted-preview WORK TASK AGENT --root ROOT --json`
+command verifies the exact submission, the terminal receipt and the frozen
+result. The recipe checks refusal for a different agent, changed reference or
+busy managed lock and reads back the same observation after the active copy
+has moved. The move is still a fixture prototype. Set `SWARM_STATUS_CONTRACT_BINARY`,
+`SWARM_STATUS_CONTRACT_PROFILE` and `SWARM_SUBMITTED_CUSTODY_FIXTURE_OUTPUT`
+(a new directory in admitted evidence storage).
+
+`native-submitted-worker-retirement.json` exerce deux Roots jetables avec un
+binaire natif normal. `agent custody-submitted-plan WORK TASK AGENT --root ROOT --json`
+lie le rapport figé, l’identité et l’inventaire de la copie. `agent
+custody-submitted-retire WORK TASK AGENT --root ROOT --input PLAN --json` exige
+le plan exact, réserve le writer SQLite et le verrou géré, puis synchronise
+l’intention, déplace sans remplacement et publie le reçu. La copie déplacée
+est conservée sur le même filesystem. Rejouer le même plan pour réconcilier
+un arrêt, sous les mêmes coordonnées, sans changer les lignes du Work.
+Le verrou protège les lecteurs coopératifs et les références natives vérifiées.
+Les lecteurs externes non coopératifs, liens et entrées spéciales restent hors
+preuve. La recette exige `strace`, un témoin valide et vérifie un `SIGKILL`
+sur le chemin CLI, avant le reçu. Elle reprend les trois variables de recette
+du prévol. Elle n’autorise aucune opération sur une copie réelle.
+
+`native-submitted-worker-retirement.json` exercises two disposable Roots on a
+normal binary. The plan binds the frozen submission, copy identity and
+inventory. The writer reserves SQLite and the managed lane, synchronizes the
+intent, renames without replacement and publishes the receipt. The relocated
+copy remains on the same filesystem. Replay the exact plan after interruption
+with the same coordinates. Work and budget records remain unchanged.
+Cooperating readers and checked native references are covered. External
+uncoordinated readers, links and special entries remain outside proof.
+The recipe uses the preview recipe's three environment variables and
+requires `strace` to observe a positive control and a CLI `SIGKILL`
+before the receipt. It authorizes no real-copy operation.
+
 `native-receipt-binding.json` checks the exact policy/slot/result mapping with
 eight targeted Rust data tests, then uses the supplied normal native binary for
 real control execution, failure/reconciliation and output-loss replay. It starts
@@ -3189,6 +3246,24 @@ refuses that write, so the variant stays NOT QUALIFIED with its limit visible
 `publish-refusal` stays to be qualified independently. Limits: the marker's
 pid/ppid are coherence fields — never a process-identity qualification; the
 real NEW producer and raw frame remain Codex's personal steps.
+
+FR — Pour vérifier le routage géré d'un refus de protocole, sélectionner
+`--case protocol-dispatch` dans `tests/rust_native_managed_reviewer.py` avec
+le binaire natif qualifié, son reçu de profil et un répertoire de preuve neuf.
+Le scénario produit un refus du reviewer inerte, conserve le reçu original
+et demande au planificateur inerte d'appliquer `review-retry`. Il compare la
+tâche, les contrôles, la revue et le registre des appels avant et après la
+décision. Une activation de planification est attendue. La fixture laisse la
+reprise du reviewer et l'admission de ses pièces complémentaires ouvertes.
+
+EN — To verify managed routing after a protocol refusal, use
+`--case protocol-dispatch` in `tests/rust_native_managed_reviewer.py` with the
+qualified native binary, its profile receipt and a fresh evidence directory.
+The case produces an inert reviewer refusal, retains the original receipt and
+asks the inert planner to apply `review-retry`. It compares the task, controls,
+review and call ledger before and after the decision. One planner activation
+is expected. Reviewer retry and admission of its supplemental evidence remain
+outside the fixture's coverage.
 
 The source case checks actual shared-lane writer contention, retained custody
 after repository-capability close, wrong Root/candidate, bare and lock inode
@@ -5570,6 +5645,33 @@ a refusal. Preserve the original command/zero result; correcting its filter from
 actual evidence does not replay a passed case. Never change a function/feature
 to manufacture collection. Source review is not Rust type checking. Persisted
 guidance alone does not prove reception by already running contexts.
+
+### Prévol de revue sur un grand dépôt / Review preflight on a large repository
+
+La recette `native-managed-reviewer-scale` utilise le binaire natif et son
+profil qualifié (`SWARM_STATUS_CONTRACT_BINARY`, `SWARM_STATUS_CONTRACT_PROFILE`).
+Elle crée un dépôt isolé contenant au moins 21 466 fichiers suivis, garde un
+dossier de revue ciblé sous la limite de fixture et utilise le prévol de 120 s
+du cas de référence. La recette exige un marqueur du
+fournisseur local simulé et un reçu natif. Aucun appel payant ni acceptation
+de la tâche ne sont nécessaires à ce test.
+
+The `native-managed-reviewer-scale` recipe uses the qualified native binary and
+profile. It creates an isolated repository with at least 21,466 tracked files,
+checks the focused dossier under the fixture limit, uses the reference 120s
+preflight and requires a native
+receipt and an execution marker from the local provider double. It requires
+neither a paid call nor task acceptance.
+
+La qualification identifie l’empreinte Cargo par le nom et le hash de l’artefact.
+Elle vérifie le même fichier dans l’arborescence classique ou dans celle de
+`CARGO_BUILD_BUILD_DIR` selon le chemin effectif de l’artefact. Une arborescence
+inconnue, un hash de répertoire incohérent ou une empreinte absente refuse.
+
+Profile qualification locates the Cargo fingerprint by artifact name and unit
+hash in the classic layout or the explicit `CARGO_BUILD_BUILD_DIR` layout,
+as indicated by the actual artifact. An unknown layout, a mismatched directory
+hash or missing fingerprint fails qualification.
 
 ## Recette BIBA par entrée / Per-entry BIBA acceptance run
 

@@ -43,7 +43,7 @@
   const $=id=>document.getElementById(id),select=$('trust-audit-action'),report=$('trust-audit-report');
   document.body.classList.add('audit-workbench');
   const heading=el('div',undefined,'audit-heading'),h1=header.querySelector('h1'),lead=main.querySelector('.workbench-lead');heading.append(el('p','04 · Suivi','audit-eyebrow'));if(h1)heading.append(h1);if(lead){lead.textContent=tr('Retracer une action de confiance, vérifier ses preuves, exporter pour un tiers. Lecture seule.');heading.append(lead)}header.prepend(heading);
-  const tools=el('div',undefined,'audit-actions');for(const id of ['export','anchor'])if($(id))tools.append($(id));heading.after(tools);
+  const tools=el('div',undefined,'audit-actions');for(const id of ['export','anchor','trust-export-status'])if($(id))tools.append($(id));heading.after(tools);
   const strip=el('section',undefined,'audit-credentials');strip.append(el('h2','Identité de lecture'));for(const id of ['token','trust-admin-token']){const label=$(id)?.closest('label');if(label)strip.append(label)}if($('refresh'))strip.append($('refresh'));strip.append(el('p','Le jeton administrateur I3 est requis pour consulter une chaîne de preuve.','audit-hint'));
   const cards=el('section',undefined,'audit-cards');cards.setAttribute('aria-label',tr('Synthèse des transactions'));
   const grid=el('div',undefined,'audit-grid');

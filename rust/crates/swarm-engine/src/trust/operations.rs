@@ -662,6 +662,7 @@ pub(crate) fn execute<'a>(
     let before = st.evidence.len();
     let actions_before = st.actions.len();
     let mut effect = None;
+    let mut approval_missing = false;
     let value = if role_conflict {json!({"state":"denied","reason":"conflit de rôles sur cette transaction"})} else {match op {
         "direct-write" | "elevate" | "elevate-integrity" => {
             json!({"state":"denied","reason":"accès direct ou auto-élévation Biba refusé","next_action":"demander une admission autorisée"})
@@ -877,9 +878,16 @@ pub(crate) fn execute<'a>(
                 {
                     a
                 } else {
-                    let (result, snapshot) = effect_transition(st, &a, &actor, &cmd, op, now)?;
-                    effect = snapshot;
-                    result
+                    match effect_transition(st, &a, &actor, &cmd, op, now)? {
+                        EffectDecision::Reply(result, snapshot) => {
+                            effect = snapshot;
+                            result
+                        }
+                        EffectDecision::ApprovalMissing => {
+                            approval_missing = true;
+                            json!({"state":"denied","reason":"accord absent"})
+                        }
+                    }
                 }
             } else {
                 json!({"state":"denied","reason":"action absente"})
@@ -973,7 +981,12 @@ pub(crate) fn execute<'a>(
             st, op, &cmd, &actor, &object, &content, result, reason, raw, now, effect,
         )?;
     }
-    let bytes = encoded(&super::response::mediate(op, &actor, value)?)?;
+    let public = if approval_missing {
+        super::response::approval_missing_reply()
+    } else {
+        super::response::mediate(op, &actor, value)?
+    };
+    let bytes = encoded(&public)?;
     st.event_digests
         .insert(cmd.event_id.clone(), command::fingerprint(op, &mut cmd)?);
     st.event_authorities
@@ -1088,6 +1101,12 @@ fn snapshot(st: &State, a: &Value) -> Result<EffectProof, E> {
         )?,
     })
 }
+/// Internal effect decision. ApprovalMissing retains the attributed reason in
+/// the audit event while the public reply omits that reason.
+enum EffectDecision {
+    Reply(Value, Option<EffectProof>),
+    ApprovalMissing,
+}
 /// Fixed SPI boundary: current authority, action, policy and approvals are read
 /// again before the sole native entry. Reconciliation only reads that entry.
 fn effect_transition(
@@ -1097,7 +1116,7 @@ fn effect_transition(
     cmd: &Command,
     op: &str,
     now: OffsetDateTime,
-) -> Result<(Value, Option<EffectProof>), E> {
+) -> Result<EffectDecision, E> {
     proof::verify_chain(&proof::export(st)?)?;
     st.require_supported()?;
     bound_action(st, a)?;
@@ -1115,14 +1134,14 @@ fn effect_transition(
     let at = stamp(now)?;
     if op == "reconcile" {
         let Some(receipt) = st.connector_receipts.get(key) else {
-            return Ok((
+            return Ok(EffectDecision::Reply(
                 json!({"state":"denied","reason":"reçu connecteur absent ou incompatible"}),
                 None,
             ));
         };
         if receipt.action_id != text(a, "id") || receipt.content_digest != text(a, "content_digest")
         {
-            return Ok((
+            return Ok(EffectDecision::Reply(
                 json!({"state":"denied","reason":"reçu connecteur absent ou incompatible"}),
                 None,
             ));
@@ -1141,7 +1160,7 @@ fn effect_transition(
                     || text(&native, "currency") != text(a, "currency")
                     || text(&native, "beneficiary") != text(a, "beneficiary"))
         {
-            return Ok((
+            return Ok(EffectDecision::Reply(
                 json!({"state":"denied","reason":"reçu connecteur absent ou incompatible"}),
                 None,
             ));
@@ -1157,13 +1176,13 @@ fn effect_transition(
             }
         }
         if text(a, "state") != "unknown" {
-            return Ok((a.clone(), None));
+            return Ok(EffectDecision::Reply(a.clone(), None));
         }
         let ready = timestamp(text(a, "updated_at"))?
             .checked_add(time::Duration::seconds(st.policy.unknown_reconcile_seconds))
             .ok_or(E::Integrity("trust-reconcile-time-representation"))?;
         if now < ready {
-            return Ok((
+            return Ok(EffectDecision::Reply(
                 json!({"state":"denied","reason":"délai de réconciliation non écoulé"}),
                 None,
             ));
@@ -1183,14 +1202,14 @@ fn effect_transition(
             result.observed_at = at;
         }
         st.actions.insert(text(a, "id").into(), action.clone());
-        return Ok((action, Some(snapshot(st, a)?)));
+        return Ok(EffectDecision::Reply(action, Some(snapshot(st, a)?)));
     }
     let reason = active(st, text(a, "mandate_id"), now)?;
     if !reason.is_empty() {
-        return Ok((json!({"state":"denied","reason":reason}), None));
+        return Ok(EffectDecision::Reply(json!({"state":"denied","reason":reason}), None));
     }
     if text(a, "state") != "approved" {
-        return Ok((json!({"state":"denied","reason":"accord absent"}), None));
+        return Ok(EffectDecision::ApprovalMissing);
     }
     if st.connector_receipts.contains_key(key) {
         return Err(E::Conflict("idempotency_conflict"));
@@ -1329,7 +1348,7 @@ fn effect_transition(
     .into();
     action["updated_at"] = at.into();
     st.actions.insert(text(a, "id").into(), action.clone());
-    Ok((action, Some(snapshot(st, a)?)))
+    Ok(EffectDecision::Reply(action, Some(snapshot(st, a)?)))
 }
 
 /// Historical root-digest pin: the canonical encoding of a root mandate (no

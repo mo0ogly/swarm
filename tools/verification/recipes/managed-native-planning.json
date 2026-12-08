@@ -109,7 +109,7 @@
         "PASS managed-missing-copy-refuses-without-spend-or-provider",
         "PASS managed-restored-copy-resumes-child-and-creates-two-todo-tasks",
         "PASS managed-candidate-capabilities-delivered-without-source-paths",
-        "PASS managed-worker-launch-still-refuses-without-mutation",
+        "PASS managed-worker-preview-requires-copy-preparation-without-mutation",
         "MANAGED_PLANNING_PASS",
         "REPLAY_EVIDENCE",
         "PASS managed-prepermission-reobserves-copy-without-mutation-or-inference",

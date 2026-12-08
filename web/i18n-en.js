@@ -7403,5 +7403,17 @@ globalThis.SwarmEnglish = {
   "P01 — durée de la fenêtre": "P01 — window duration",
   "Fenêtre de cumul en secondes strictement positives. Renseigner les trois réglages P01 ensemble. La saisie ne donne aucun droit d’émission.": "Budget window in strictly positive seconds. Set the three P01 settings together. Saving grants no permission to send.",
   "Renseignez les trois réglages P01 ensemble ou laissez-les tous non configurés.": "Set all three P01 settings together or leave them all unconfigured.",
-  "Saisissez une durée de fenêtre P01 strictement positive.": "Enter a strictly positive P01 window duration."
+  "Saisissez une durée de fenêtre P01 strictement positive.": "Enter a strictly positive P01 window duration.",
+  "Dans Conduite, choisissez Voir sous À vérifier. Le rapport remis s’ouvre dès qu’il est disponible. Utilisez Rechercher pour trouver un passage.": "In Dispatch, choose View under Needs review. The submitted report opens when available. Use Find to look for a passage.",
+  "Conditions d’exécution non satisfaites": "Execution conditions were not met",
+  "Export des preuves reçu.": "Evidence export received.",
+  "Jeton administrateur I3 requis pour exporter.": "An I3 administrator token is required for export.",
+  "La dernière revue a échoué sans avis applicable.": "The latest review failed without an applicable opinion.",
+  "L’auxiliaire a refusé l’admission avant exécution.": "The helper refused admission before execution.",
+  "Le canal privé a été ouvert. La revue s’est arrêtée sans avis applicable.": "The private channel was opened. The review stopped without an applicable opinion.",
+  "Le fournisseur signale un refus de création de canal Unix (EPERM).": "The provider reports a Unix channel creation refusal (EPERM).",
+  "Code de sortie {code}.": "Exit code {code}.",
+  "La relance directe est bloquée. Le reçu d’origine est conservé.": "Direct retry is blocked. The original receipt is retained.",
+  "La lecture du reçu de la dernière revue est indisponible.": "The latest review receipt could not be read.",
+  "Incident de revue": "Review incident"
 };

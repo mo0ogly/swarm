@@ -1480,7 +1480,6 @@ pub(crate) fn prepare<E: WorkEnvironment>(
     let p = model.provider();
     let managed=chosen_work.planning.as_deref().is_some_and(|p|p.repository.is_some());
     if managed {
-        if preview { return Err(AgentLaunchError::Refused("agent-launch-work-branch-unported")); }
         // Revalidate the actual automatic fence before any retained copy effect.
         if fence.and_then(|f| f.mission_conductor()).is_some() {
             let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
@@ -1488,7 +1487,10 @@ pub(crate) fn prepare<E: WorkEnvironment>(
             let checked = check_fence(fence,&tx,work,settings,environment);
             finish(checked,tx.rollback().map_err(|e| AgentLaunchError::caused("managed-worker-fence-rollback",e)))?;
         }
-        r.workspace=crate::managed_repository::prepare_worker(root,&chosen_work,&r,&raw,settings,db,fence.and_then(|f|f.mission_conductor()))?;
+        r.workspace = crate::managed_repository::prepare_worker(
+            root, &chosen_work, &r, &raw, settings, db,
+            fence.and_then(|f| f.mission_conductor()), preview,
+        )?;
     }
     let host = agent_launch_preflight::observe(root, &r.provider, &model, &r, &policy)?;
     let workflow = crate::read_agent_workflow(

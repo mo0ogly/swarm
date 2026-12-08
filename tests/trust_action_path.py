@@ -176,7 +176,7 @@ class PathRun:
                 expected_reason = 'séparation demandeur/approbateur ou intégrité insuffisante'
             elif fault == 'unapproved-effect':
                 reply = self.trust(root, 'commit', command(fault, action_id=action['id']), 'admin')
-                expected_reason = 'accord absent'
+                expected_reason = 'Conditions d’exécution non satisfaites'
             else:
                 proposed['resource'] = 'invoice/tool-b'
                 reply = self.trust(root, 'approve', proposed, 'approver')

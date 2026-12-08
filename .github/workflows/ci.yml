@@ -161,6 +161,14 @@ jobs:
             promote_call_cli_reconciles_before_commit_reports_not_committed -- --ignored --exact --nocapture
       - name: Check PAEA file observations through the recipient CLI
         run: TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --locked --manifest-path rust/Cargo.toml -p swarm-cli --test paea_file_target
+      - name: Verify the native managed focused control receipt
+        run: |
+          export TMPDIR="$SWARM_RUNNER_TMPDIR"
+          export SWARM_PROTECTED_FIXTURE_AREA="$SWARM_RUNNER_TMPDIR"
+          output_parent="$(mktemp -d "$SWARM_RUNNER_TMPDIR/focused-control.XXXXXXXX")"
+          binary="$(cat .cache/ci-native-candidate/binary.path)"
+          python3 tests/rust_native_managed_focused_control.py "$PWD" "$binary" \
+            "$PWD/.cache/ci-native-candidate/profile.json" "$output_parent/flow"
       - name: Check the scoped native mandate on the built candidate
         shell: bash
         run: |
@@ -308,7 +316,7 @@ jobs:
       - run: npm test
       - run: make smoke
       - name: Check manual retry of a failed managed worker
-        run: TMPDIR="$SWARM_RUNNER_TMPDIR" python3 tests/rust_managed_worker_retry.py --binary "$PWD/bin/swarm" --output .cache/ci-managed-worker-retry --prestart-cancellation
+        run: TMPDIR="$SWARM_RUNNER_TMPDIR" python3 tests/rust_managed_worker_retry.py --binary "$PWD/bin/swarm" --output .cache/ci-managed-worker-retry
       - run: SWARM_STATUS_CONTRACT_BINARY="$PWD/bin/swarm" python3 tools/verification/recipe.py run --recipe tools/verification/recipes/existing-cockpit-rust.json --output .cache/ci-cockpit
         env:
           CHROME_BIN: /usr/bin/google-chrome

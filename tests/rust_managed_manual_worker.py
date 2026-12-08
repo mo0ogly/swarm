@@ -12,16 +12,18 @@ import rust_managed_planning as planning
 from rust_mission_report_relay import rows
 
 
-def run(binary,profile,out,*,faults=False,detached_git=False,subproject=False,expired_preflight=False,retain_handoff=False):
+def run(binary,profile,out,*,faults=False,detached_git=False,subproject=False,expired_preflight=False,retain_handoff=False,source_entries=None,return_fixture=False):
     """Bind source/candidate/copy/original intent and actual process settlement.
 
     The planning fixture supplies two existing todo tasks. The first executes;
     the second is cancelled before any provider. Every failure preserves Root,
     original CLI channels and copied sources; no test accepts or integrates a task.
+    Optional source entries are committed by the existing planning fixture.
+    Return the owned fixture only when a dependent test requests it.
     """
     out.mkdir(mode=0o700,parents=True,exist_ok=False)
     subdir='app' if subproject else ''
-    result,f=planning.run(binary,profile,out/'planning',return_fixture=True,project_subdir=subdir)
+    result,f=planning.run(binary,profile,out/'planning',return_fixture=True,project_subdir=subdir,source_entries=source_entries)
     f.work=result['planned_work'];root=f.root
     current=f.ok(['work','show',f.work])['work']
     current=f.ok(['budget','apply',f.work],dict(schema_version=1,event_id='managed-worker-budget',expected_revision=current['revision'],budget=dict(limit_usd=10,reserve_per_launch_usd=1,estimate_source='Owned inert worker fixture',reference_date='2026-10-24')))
@@ -143,7 +145,8 @@ def run(binary,profile,out,*,faults=False,detached_git=False,subproject=False,ex
         assert all(t['status']!='accepted' for t in submitted['tasks'])
         print('PASS managed-manual-retained-handoff-submitted-awaits-validation',flush=True)
     proof=dict(status='PASS',root=str(root),work=f.work,completed='session',cancelled='cancel-managed',accepted=False,installed=False,refusal_recovery=faults,worker_git_renamed=detached_git,project_subdir=subdir,expired_preflight=expired_preflight,retained_handoff=retain_handoff,global_watchdog=None)
-    fixture.publish(out/'result.json',proof);return proof
+    fixture.publish(out/'result.json',proof)
+    return (proof, f) if return_fixture else proof
 
 
 def main():

@@ -224,6 +224,13 @@ impl RootStore {
                     trust::encoded(&view).map_err(failure)?
                 }
                 "export" => {
+                    // HTTP exports contain the attributed audit reasons and originals.
+                    // Local CLI access remains governed by the opened Root.
+                    if principal {
+                        st.require_supported().map_err(failure)?;
+                        let actor = trust::operations::authenticated(&st, token).map_err(failure)?;
+                        trust::authentication::require_administrator(&actor).map_err(failure)?;
+                    }
                     trust::encoded(&trust::proof::export(&st).map_err(failure)?).map_err(failure)?
                 }
                 "anchor" => {
