@@ -162,3 +162,52 @@ fn a_preparation_without_a_current_verdict_is_not_publishable() {
     root.close().unwrap();
     std::fs::remove_dir_all(path).unwrap();
 }
+
+/// Save the publication key through the settings journal, as the Admin would.
+fn pin(root: &RootStore, key: &str, event: &str) {
+    let current = root.settings().unwrap();
+    let mut values = current.values.clone();
+    values.definition_publication_public_key = Some(key.into());
+    let mut change = swarm_engine::EngineSettingsChange {
+        schema_version: values.schema_version(),
+        event_id: event.into(),
+        expected_revision: current.revision,
+        values,
+        reason: "Definition publication key fixture".into(),
+        preview_token: String::new(),
+    };
+    change.preview_token = root.preview_settings(&change).unwrap().preview_token;
+    root.apply_settings(&change, &mut SystemEnvironment).unwrap();
+}
+
+#[test]
+fn import_uses_only_the_key_pinned_in_this_roots_settings() {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    let definition_path = swarm_engine::fixture_root("swarm-defpkg-def-");
+    let execution_path = swarm_engine::fixture_root("swarm-defpkg-exec-");
+    let definition = RootStore::initialize(&definition_path, &mut SystemEnvironment).unwrap();
+    let execution = RootStore::initialize(&execution_path, &mut SystemEnvironment).unwrap();
+    let publisher = key(7);
+    let raw = seal_definition_package(&body(&ready(&definition)), &publisher).unwrap();
+    let import = || {
+        execution.import_pinned_definition_package(&raw, MAX, &mut SystemEnvironment, None).map(|p| p.plan_ready).map_err(|e| e.code())
+    };
+
+    // Installation default: no key pinned, nothing can be imported.
+    assert_eq!(import(), Err("definition-package-key-not-configured"));
+    // Another publisher's key is pinned: this package is not accepted.
+    pin(&execution, &URL_SAFE_NO_PAD.encode(key(8).verifying_key().to_bytes()), "pin-other");
+    assert_eq!(import(), Err("definition-package-key-not-pinned"));
+    assert!(execution.preparation_list(None).unwrap().value.preparations.is_empty());
+    // The publisher's key is pinned: the same bytes import.
+    pin(&execution, &URL_SAFE_NO_PAD.encode(publisher.verifying_key().to_bytes()), "pin-publisher");
+    assert_eq!(import(), Ok(true));
+    // The pin is removed: even an already imported package refuses again.
+    pin(&execution, "", "pin-removed");
+    assert_eq!(import(), Err("definition-package-key-not-configured"));
+
+    definition.close().unwrap();
+    execution.close().unwrap();
+    std::fs::remove_dir_all(definition_path).unwrap();
+    std::fs::remove_dir_all(execution_path).unwrap();
+}

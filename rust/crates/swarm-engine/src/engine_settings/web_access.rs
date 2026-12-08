@@ -77,7 +77,7 @@ mod tests {
     fn installation_default_is_owner_key_and_current_schema() {
         let s = EngineSettingsValues::installation_defaults().unwrap();
         s.validate().unwrap();
-        assert_eq!(s.schema_version(), 53);
+        assert_eq!(s.schema_version(), 54);
         let p = s.web_access_policy().unwrap();
         assert_eq!((p.mode, p.assertion_max_age_seconds), (WebAccessMode::OwnerKey, 30));
     }

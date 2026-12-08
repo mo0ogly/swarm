@@ -54,6 +54,33 @@ impl Error for DefinitionImportError {
 }
 
 impl RootStore {
+    /// Import `raw` against the publication key saved in this Root's settings.
+    ///
+    /// The operator choice is the `definition_publication_public_key` setting
+    /// (Admin, settings journal). It is read once at the start of this call:
+    /// absent or empty refuses `definition-package-key-not-configured` before
+    /// the package is decoded, and an invalid saved value returns the settings
+    /// refusal under the step `settings`. There is no fallback key and no key
+    /// argument. Everything else is [`Self::import_definition_package`].
+    /// A key change saved after this read does not affect the call in flight.
+    pub fn import_pinned_definition_package<W: WorkEnvironment>(
+        &self,
+        raw: &[u8],
+        max_bytes: usize,
+        environment: &mut W,
+        reader_token: Option<&str>,
+    ) -> Result<Preparation, DefinitionImportError> {
+        let failed = |cause| DefinitionImportError::Preparation { step: "settings", cause: Box::new(cause) };
+        let pinned = self
+            .settings()
+            .map_err(failed)?
+            .values
+            .definition_publication_key()
+            .map_err(|e| failed(RootStoreError::Settings(e)))?
+            .ok_or(DefinitionImportError::Refused("definition-package-key-not-configured"))?;
+        self.import_definition_package(raw, &pinned, max_bytes, environment, reader_token)
+    }
+
     /// Open `raw` against `pinned_public_key`, then record its need, brief and
     /// plan in this Root as a preparation and validate the plan here.
     ///

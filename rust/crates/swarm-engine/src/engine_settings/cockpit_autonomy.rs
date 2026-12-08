@@ -52,7 +52,7 @@ mod tests {
     fn installation_default_is_autonome_and_current_schema() {
         let s = EngineSettingsValues::installation_defaults().unwrap();
         s.validate().unwrap();
-        assert_eq!(s.schema_version(), 53);
+        assert_eq!(s.schema_version(), 54);
         assert_eq!(s.cockpit_default_autonomy_mode().unwrap(), "autonome");
     }
 

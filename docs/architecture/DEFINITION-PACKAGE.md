@@ -11,8 +11,10 @@ de signature livré dans `swarm-engine` (`definition_package.rs`).
 **Livré dans la bibliothèque du moteur, testé :** l'enveloppe, sa signature et
 ses refus ; la construction du corps depuis une préparation dont le plan est
 prêt ; l'import dans un autre Root.
-**Non livré :** garde et épinglage de la clé, commande CLI, routes HTTP,
-section Admin, refus d'un paquet retiré, conversion et libération automatiques.
+le réglage Admin de la clé publique épinglée et l'import qui le lit.
+**Non livré :** garde de la clé privée, signature hybride post-quantique
+(décidée, voir plus bas), commande CLI, routes HTTP, écran de dépôt, refus
+d'un paquet retiré, conversion et libération automatiques.
 Aucun parcours public n'appelle encore ces fonctions : elles ne sont
 utilisables que depuis du code Rust.
 
@@ -21,6 +23,27 @@ signés par la clé de publication épinglée et que l'enveloppe est comprise pa
 ce moteur. Il ne transporte aucun droit : il n'authentifie aucun opérateur,
 n'adopte aucun plan, ne crée aucun Work, ne libère aucune tâche et ne lance
 aucun fournisseur.
+
+## Vue d'ensemble
+
+```mermaid
+flowchart LR
+  subgraph DEF[Root de définition]
+    P[Préparation : besoin, brief, plan] --> V[Plan validé]
+    V --> B[Corps du paquet]
+    K[Clé privée de publication, hors Root] --> S[Signature]
+    B --> S
+  end
+  S --> F[(Paquet signé)]
+  subgraph EXE[Root d'exécution]
+    A[Réglage Admin : clé publique épinglée] --> O[Ouverture et vérifications]
+    F --> O
+    O --> M[Méthode identique]
+    M --> R[Rejeu des commandes publiques]
+    R --> PR[Plan prêt]
+    PR -. commandes explicites existantes .-> C[Conversion puis libération]
+  end
+```
 
 ## Contenu
 
@@ -99,6 +122,33 @@ Le résultat est un plan prêt, rien de plus : aucun Work lié, aucune mission
 créée ni libérée, aucune équipe configurée, aucun fournisseur appelé. La
 conversion et la libération restent les commandes explicites existantes.
 
+## Clé épinglée dans les réglages
+
+Le réglage `definition_publication_public_key` (schéma de réglages 54, libellé
+« Déploiement — clé publique de publication des définitions ») nomme la seule
+clé Ed25519 dont ce Root accepte les paquets. Il s'enregistre par le journal des
+réglages et apparaît dans l'Admin par le catalogue. Sa valeur d'installation est
+vide : aucune clé n'est épinglée et tout import est refusé.
+
+`RootStore::import_pinned_definition_package` lit ce réglage au début de
+l'appel. Absent ou vide : `definition-package-key-not-configured`, avant tout
+décodage du paquet. Valeur enregistrée invalide :
+`settings-definition-publication-key-invalid`. Il n'existe ni clé de repli ni
+clé en argument. Retirer la clé refuse à nouveau tous les paquets, y compris
+ceux déjà importés.
+
+Une clé épinglée ne donne aucun droit : sans la clé privée correspondante aucun
+paquet ne peut être signé.
+
+## Signature hybride post-quantique : décidée, non réalisée
+
+Décision du 8 décembre 2026 : le paquet portera deux signatures du même
+contenu, Ed25519 et ML-DSA (FIPS 204), toutes deux exigées à l'ouverture. Le
+code actuel ne signe et ne vérifie qu'en Ed25519. Le choix de bibliothèque, les
+tailles de clé et de signature et la forme du réglage Admin ne sont pas
+arrêtés. Le format 1 n'étant pas publié, il changera pour porter l'algorithme
+et les deux signatures.
+
 ## Compatibilité avec l'évolution du moteur
 
 Le format du paquet est distinct des schémas internes. Un moteur d'exécution
@@ -107,8 +157,8 @@ mettre à jour l'exécution avant la définition.
 
 ## Limites
 
-La garde de la clé privée et l'épinglage de la clé publique ne sont pas
-réalisés : l'appelant fournit les clés. Rien ne refuse un paquet retiré après
+La garde de la clé privée n'est pas réalisée : l'appelant de la signature
+fournit la clé. Rien ne refuse un paquet retiré après
 publication. L'origine déclarée n'est pas vérifiée au-delà de la signature.
 Les essais portent sur deux Roots de fixture d'un même poste ; aucun essai sur
 deux machines, sous charge, ou avec des documents classifiés.

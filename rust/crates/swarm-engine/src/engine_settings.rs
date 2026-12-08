@@ -14,7 +14,8 @@ use std::{collections::BTreeSet, error::Error, fmt};
 /// v51 adds the independent optional runtime temporary directory.
 /// v52 adds the cockpit access mode group (owner key or authority daemon).
 /// v53 adds explicit staged limits for the P01 output budget.
-const SETTINGS_SCHEMA_MAX: i64 = 53;
+/// v54 adds the pinned definition publication key.
+const SETTINGS_SCHEMA_MAX: i64 = 54;
 /// Highest settings schema this engine reads and writes. An observation of
 /// the running build for compatibility checks, never a setting or a permission.
 pub fn engine_settings_schema_max() -> i64 {
@@ -1070,6 +1071,10 @@ pub struct EngineSettingsValues {
     /// v53: positive duration in seconds for one P01 budget window.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_cap")]
     pub p01_output_window_seconds: Option<SettingCap>,
+    /// v54: Ed25519 public key (base64url, 32 bytes) whose signed definition
+    /// packages this Root may import. Empty pins no key: every import refuses.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_string")]
+    pub definition_publication_public_key: Option<String>,
 }
 /// Preserve legacy absence separately from a validated explicit set; null and
 /// unknown phase names refuse. No task mutation, IO or authorization occurs.
@@ -1201,6 +1206,7 @@ impl EngineSettingsValues {
     /// survive rejection; caller still owes authority and publication freshness.
     pub fn validate(&self) -> Result<(), EngineSettingsError> {
         self.p01_output_limits()?;
+        self.definition_publication_key()?;
         if self.has_web_access_policy() {
             self.web_access_policy()?;
         }
@@ -1615,6 +1621,9 @@ impl EngineSettingsValues {
     /// Return the complete declared settings version, preserving historical
     /// absence. This does not adopt defaults, mutate history or grant authority.
     pub fn schema_version(&self) -> i64 {
+        if self.definition_publication_public_key.is_some() {
+            return 54;
+        }
         if self.has_p01_output_settings() {
             return 53;
         }
@@ -2715,6 +2724,7 @@ mod runtime_temporary;
 mod web_access;
 pub use web_access::{WebAccessMode, WebAccessPolicy};
 
+mod definition_publication;
 mod p01_output;
 pub use p01_output::P01OutputLimits;
 

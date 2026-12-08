@@ -11,14 +11,37 @@ shipped in `swarm-engine` (`definition_package.rs`).
 **Shipped in the engine library, tested:** the envelope, its signature and its
 refusals; building the body from a preparation whose plan is ready; import
 into another Root.
-**Not shipped:** key custody and pinning, CLI command, HTTP routes, Admin
-section, refusal of a withdrawn package, automatic conversion and release. No
+the Admin setting for the pinned public key and the import that reads it.
+**Not shipped:** private key custody, hybrid post-quantum signature (decided,
+see below), CLI command, HTTP routes, upload screen, refusal of a withdrawn
+package, automatic conversion and release. No
 public journey calls these functions yet: they are usable from Rust code only.
 
 A package that opens successfully establishes only that these exact bytes were
 signed by the pinned publication key and that this engine understands the
 envelope. It carries no right: it authenticates no operator, adopts no plan,
 creates no Work, releases no task and starts no provider.
+
+## Overview
+
+```mermaid
+flowchart LR
+  subgraph DEF[Definition Root]
+    P[Preparation: need, brief, plan] --> V[Validated plan]
+    V --> B[Package body]
+    K[Publication private key, outside the Root] --> S[Signature]
+    B --> S
+  end
+  S --> F[(Signed package)]
+  subgraph EXE[Execution Root]
+    A[Admin setting: pinned public key] --> O[Opening and checks]
+    F --> O
+    O --> M[Same method]
+    M --> R[Replay of public commands]
+    R --> PR[Ready plan]
+    PR -. existing explicit commands .-> C[Conversion then release]
+  end
+```
 
 ## Content
 
@@ -96,6 +119,32 @@ The result is a ready plan and nothing more: no Work bound, no mission created
 or released, no team configured, no provider called. Conversion and release
 remain the existing explicit commands.
 
+## Key pinned in settings
+
+The `definition_publication_public_key` setting (settings schema 54) names the
+only Ed25519 key whose packages this Root accepts. It is saved through the
+settings journal and appears in Admin through the catalogue. Its installation
+value is empty: no key is pinned and every import is refused.
+
+`RootStore::import_pinned_definition_package` reads this setting at the start
+of the call. Absent or empty: `definition-package-key-not-configured`, before
+the package is decoded. Invalid saved value:
+`settings-definition-publication-key-invalid`. There is no fallback key and no
+key argument. Removing the key refuses every package again, including those
+already imported.
+
+A pinned key grants no right: without the matching private key no package can
+be signed.
+
+## Hybrid post-quantum signature: decided, not implemented
+
+Decision of 8 December 2026: the package will carry two signatures of the same
+content, Ed25519 and ML-DSA (FIPS 204), both required at opening. The current
+code signs and verifies with Ed25519 only. The library choice, key and
+signature sizes and the shape of the Admin setting are not settled. Format 1
+is not published yet and will change to carry the algorithm and both
+signatures.
+
 ## Compatibility with engine evolution
 
 The package format is separate from internal schemas. An execution engine does
@@ -104,8 +153,8 @@ execution before definition.
 
 ## Limits
 
-Private key custody and public key pinning are not implemented: the caller
-supplies the keys. Nothing refuses a package withdrawn after publication. The
+Private key custody is not implemented: the caller of the signing function
+supplies the key. Nothing refuses a package withdrawn after publication. The
 declared origin is not verified beyond the signature. Tests use two fixture
 Roots on one host; nothing was tried across two machines, under load, or with
 classified documents.

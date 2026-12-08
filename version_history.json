@@ -7,6 +7,10 @@
     },
     "items": [
    {
+    "fr": "L’Admin peut épingler la clé publique de publication des définitions. Sans clé épinglée, aucun paquet de définition n’est importable ; un paquet importé reste un plan prêt, ni converti ni libéré.",
+    "en": "Admin can pin the definition publication public key. Without a pinned key no definition package can be imported; an imported package remains a ready plan, neither converted nor released."
+   },
+   {
     "fr": "Le cockpit natif permet de mesurer et d’exporter les empreintes des scripts reçus dans la session, depuis Apparence et outils.",
     "en": "The native cockpit can measure and export hashes of scripts received in the current session from Appearance and tools."
    },

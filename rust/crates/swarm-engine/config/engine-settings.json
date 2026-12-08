@@ -247,5 +247,6 @@
  "web_assertion_max_age_seconds": "30",
  "p01_output_max_calls": null,
  "p01_output_max_bytes": null,
- "p01_output_window_seconds": null
+ "p01_output_window_seconds": null,
+ "definition_publication_public_key": ""
 }

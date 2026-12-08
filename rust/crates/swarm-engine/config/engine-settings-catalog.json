@@ -1506,6 +1506,14 @@
    "null_label": "Non configuré",
    "help": "Fenêtre de cumul en secondes strictement positives. Renseigner les trois réglages P01 ensemble. La saisie ne donne aucun droit d’émission.",
    "introduced_schema_version": 53
+  },
+  {
+   "name": "definition_publication_public_key",
+   "label": "Déploiement — clé publique de publication des définitions",
+   "unit": "text",
+   "nullable": false,
+   "help": "Clé publique Ed25519 (base64url, 32 octets) dont ce Root accepte les paquets de définition signés. Vide : aucune clé épinglée, tout import est refusé. Elle ne donne aucun droit : sans la clé privée correspondante aucun paquet ne peut être signé, et un paquet importé reste un plan prêt, ni converti ni libéré.",
+   "introduced_schema_version": 54
   }
  ]
 }
