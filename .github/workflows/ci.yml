@@ -150,6 +150,58 @@ jobs:
           binary="$(cat .cache/ci-native-candidate/binary.path)"
           python3 tests/rust_native_managed_focused_control.py "$PWD" "$binary" \
             "$PWD/.cache/ci-native-candidate/profile.json" "$output_parent/flow"
+      - name: Check the scoped native mandate on the built candidate
+        shell: bash
+        run: |
+          output="$(mktemp -d "$SWARM_RUNNER_TMPDIR/native-mandate.XXXXXXXX")"
+          python3 - "$output" <<'PYEOF'
+          from pathlib import Path
+          import hashlib
+          import json
+          import subprocess
+          import sys
+
+          output = Path(sys.argv[1])
+          log = Path('.cache/ci-native-candidate/build.stdout')
+          built = json.loads(log.read_bytes().splitlines()[-1])
+          profile_path = Path(built['profile']).resolve(strict=True)
+          profile = json.loads(profile_path.read_bytes())
+          binary = Path(built['binary']).resolve(strict=True)
+          with binary.open('rb') as image:
+              measured = hashlib.file_digest(image, 'sha256').hexdigest()
+          if (built['status'] != 'VERIFIED_NATIVE_CANDIDATE'
+                  or profile['status'] != 'VERIFIED_DEFAULT_NATIVE_PROFILE'
+                  or profile['all_core_features_empty'] is not True
+                  or profile['all_core_test_false'] is not True
+                  or profile['no_fixture_feature'] is not True
+                  or measured != built['sha256'] or measured != profile['sha256']
+                  or Path(profile['binary']).resolve(strict=True) != binary):
+              raise SystemExit('native mandate candidate qualification mismatch')
+          evidence = profile_path.parents[2]
+          if evidence / 'build' / 'profile' / 'result.json' != profile_path:
+              raise SystemExit('native mandate profile is outside the build receipt')
+          identity = {'schema_version': 1, 'binary_sha256': measured,
+                      'evidence': str(evidence), 'version': built['metadata']['version']}
+          record = output / 'qualified-candidate.json'
+          with record.open('x') as stream:
+              json.dump(identity, stream)
+          for script, name, success in [
+              ('tests/native_task_mandate.py', 'cli', 'NATIVE_TASK_MANDATE_VERIFIED cases=6 '),
+              ('tests/native_task_mandate_web.py', 'http', 'NATIVE_TASK_MANDATE_WEB_VERIFIED assertions='),
+          ]:
+              result = subprocess.run(
+                  [sys.executable, script, '--binary', str(binary), '--build-record', str(record),
+                   '--output', str(output / name)], capture_output=True)
+              (output / (name + '.stdout')).write_bytes(result.stdout)
+              (output / (name + '.stderr')).write_bytes(result.stderr)
+              sys.stdout.buffer.write(result.stdout)
+              sys.stdout.buffer.flush()
+              sys.stderr.buffer.write(result.stderr)
+              sys.stderr.buffer.flush()
+              result.check_returncode()
+              if not any(line.startswith(success) for line in result.stdout.decode().splitlines()):
+                  raise SystemExit('native mandate qualification marker missing')
+          PYEOF
       - name: Check authority log rotation and history through Admin
         env:
           CHROME_BIN: /usr/bin/google-chrome

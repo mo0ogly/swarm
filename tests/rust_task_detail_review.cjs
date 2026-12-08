@@ -15,17 +15,22 @@ async function verify(){
   const split=cfg.cookie.indexOf('=');
   await context.setCookie({name:cfg.cookie.slice(0,split),value:cfg.cookie.slice(split+1),url:base,httpOnly:true,sameSite:'Strict'});
   const errors=[],writes=[];
-  page.on('pageerror',error=>errors.push(error.message));
   page.on('request',request=>{if(request.method()==='POST')writes.push(new URL(request.url()).pathname)});
   let held,heldCatalog,heldEditor,linkedReads=0,catalogReads=0,listReads=0,reportReads=0,supportReads=0;
   let reviewBudgetBlocked=false;
   let catalogRequested,editorRequested;
   const initialCatalog=new Promise(resolve=>{catalogRequested=resolve});
   const firstEditor=new Promise(resolve=>{editorRequested=resolve});
-  let failInterception;
-  const interceptionFailure=new Promise((_,reject)=>{failInterception=reject});
-  interceptionFailure.catch(()=>{});
-  const observe=promise=>Promise.race([promise,interceptionFailure]);
+  let failObservation;
+  const observationFailure=new Promise((_,reject)=>{failObservation=reject});
+  observationFailure.catch(()=>{});
+  const observe=promise=>Promise.race([promise,observationFailure]);
+  // A reported page failure ends the guarded wait with its original cause.
+  // Task state and visual checks keep their assertions and no timer is added.
+  page.on('pageerror',error=>{
+   errors.push(error.message);
+   failObservation(error);
+  });
   await page.setRequestInterception(true);
   // Provide a deterministic attachment to the real served browser in the
   // human-gate fixture. Approval, revision, session and readback stay native.
@@ -96,14 +101,14 @@ async function verify(){
     await request.continue();
    }catch(error){
     errors.push(error.message);
-    failInterception(error);
+    failObservation(error);
     await request.abort();
    }
   });
   await page.setViewport({width:cfg.eligible?1100:390,height:900});
   const query=new URLSearchParams({work:cfg.work,lang:cfg.lang,theme:cfg.eligible?'etat':'sombre'});
   if(cfg.eligible)query.set('fileTiming','1');
-  await page.goto(base+'/?'+query);
+  await observe(page.goto(base+'/?'+query));
   await observe(page.waitForSelector('[data-summary=warn] button',{visible:true}));
   assert.equal(await page.$eval('#work',node=>node.value),cfg.work);
   if(cfg.eligible)await observe(initialCatalog);
@@ -112,21 +117,21 @@ async function verify(){
   const help='#native-cockpit-help';
   if(!cfg.eligible)await page.click('#nav-toggle');
   await page.click('#help');
-  await page.waitForSelector(help+'[open]',{visible:true});
+  await observe(page.waitForSelector(help+'[open]',{visible:true}));
   assert.equal(await page.$eval(help+' h2',heading=>heading.textContent),cfg.eligible?'Aide du cockpit IA':'AI cockpit help');
   assert.equal(await page.$eval(help+' h2',heading=>heading===document.activeElement),true);
   assert.equal(await page.$$eval(help+' h3',headings=>headings.length),3);
   assert.equal(await page.$eval(help,node=>node.scrollWidth<=node.clientWidth),true);
   await page.screenshot({path:cfg.helpScreenshot});
   await page.keyboard.press('Escape');
-  await page.waitForSelector(help+'[open]',{hidden:true});
-  await page.waitForFunction(()=>document.activeElement?.id==='help');
+  await observe(page.waitForSelector(help+'[open]',{hidden:true}));
+  await observe(page.waitForFunction(()=>document.activeElement?.id==='help'));
   if(!cfg.eligible)await page.click('#nav-toggle');
   else{
    await page.click('#help');
    await page.click(help+' section button');
-   await page.waitForSelector(help+'[open]',{hidden:true});
-   await page.waitForFunction(()=>document.activeElement?.id==='main-content');
+   await observe(page.waitForSelector(help+'[open]',{hidden:true}));
+   await observe(page.waitForFunction(()=>document.activeElement?.id==='main-content'));
    assert.equal(await page.$eval('#tabs [data-view=conduite]',node=>node.getAttribute('aria-current')),'page');
   }
   assert.deepEqual(writes,[]);
@@ -134,7 +139,7 @@ async function verify(){
   if(!cfg.eligible)assert.equal(await page.$eval('#main-content',node=>node.getAttribute('aria-busy')),'true');
   const see='[data-summary=warn] button',dialog='.workbench-task-dialog[open]',button=dialog+' .workbench-review button';
   await page.click(see);
-  await page.waitForSelector(button);
+  await observe(page.waitForSelector(button));
   assert.equal(await page.$eval(button,node=>node.textContent),cfg.lang==='en'?'Approve':'Valider');
   assert.equal(await page.$eval(dialog,node=>node.scrollWidth<=node.clientWidth),true);
   assert.equal(await page.$eval(button,node=>!!node.closest('.task-detail-header')),true);
@@ -161,7 +166,7 @@ async function verify(){
    console.log('PASS the received report is readable while Monaco loads');
   }
   await observe(page.waitForSelector(dialog+' .monaco-editor'));
-  await page.waitForFunction(()=>[...document.querySelectorAll('.monaco-editor .view-lines')].some(node=>node.textContent.includes('review-task')));
+  await observe(page.waitForFunction(()=>[...document.querySelectorAll('.monaco-editor .view-lines')].some(node=>node.textContent.includes('review-task'))));
   assert.equal(reportReads,0,'the first visible report must reuse the inventory response');
   assert.equal(listReads,cfg.eligible?1:2,'one inventory read per attempt');
   if(cfg.eligible)assert.equal(await page.$eval(dialog+' .task-detail-file-editor',node=>node.contains(document.activeElement)),true);
@@ -169,9 +174,9 @@ async function verify(){
   const find=await page.$(dialog+' .task-detail-file-toolbar [data-task-file-find]');
   assert(find,'visible search command');
   await find.click();
-  await page.waitForSelector(dialog+' .find-widget.visible');
+  await observe(page.waitForSelector(dialog+' .find-widget.visible'));
   await page.keyboard.type('review-task');
-  await page.waitForFunction(()=>document.querySelector('.find-widget .matchesCount')?.textContent.includes('1'));
+  await observe(page.waitForFunction(()=>document.querySelector('.find-widget .matchesCount')?.textContent.includes('1')));
   await page.keyboard.press('Escape');
   if(!cfg.eligible)await page.click(mobileFiles);
   const filter=await page.$(dialog+' input[type=search]');
@@ -189,11 +194,11 @@ async function verify(){
   await page.keyboard.press('Backspace');
   if(!cfg.eligible){
    await page.click(dialog+' [data-file-id="original:report"]');
-   await page.waitForFunction(()=>document.querySelector('.monaco-editor .view-lines')?.textContent.includes('Revalidated'));
+   await observe(page.waitForFunction(()=>document.querySelector('.monaco-editor .view-lines')?.textContent.includes('Revalidated')));
    assert.equal(reportReads,1,'a later explicit open revalidates the file');
    assert.equal(await page.$eval(mobileFiles,node=>node.getAttribute('aria-expanded')),'false');
   }
-  await page.waitForFunction(()=>document.querySelector('.monaco-editor .view-lines')?.textContent.includes('Readable'));
+  await observe(page.waitForFunction(()=>document.querySelector('.monaco-editor .view-lines')?.textContent.includes('Readable')));
   assert.match(await page.$eval(dialog+' .swarm-files-path',node=>node.textContent),cfg.eligible?/Rapport remis/:/Report handed off/);
   assert.equal(await page.$eval(dialog+' [data-directory]',node=>node.dataset.directory),cfg.eligible?'Livrables':'Deliverables');
   const bounds=await page.$eval(dialog,node=>{
@@ -238,9 +243,9 @@ async function verify(){
    console.log('PASS saturation preserves the file tree and retries the selected original');
    console.log('PASS plain authority outage explains the error and retries the same file');
    await heldCatalog.continue();
-   await page.waitForFunction(selector=>document.querySelector(selector)?.disabled===false,{},button);
+   await observe(page.waitForFunction(selector=>document.querySelector(selector)?.disabled===false,{},button));
    await page.click(button);
-   await page.waitForSelector(dialog+' .task-detail-header [data-task-state=accepted]');
+   await observe(page.waitForSelector(dialog+' .task-detail-header [data-task-state=accepted]'));
    assert.match(await page.$eval('.workbench-ratio',node=>node.textContent),/1 \/ 1/);
    assert.deepEqual(writes,['/api/v1/action']);
   }else{
@@ -250,7 +255,7 @@ async function verify(){
    assert.equal(await page.$eval(dialog+' .task-detail-diagnostic code',node=>node.textContent),'gate-required');
    assert.equal(await page.$eval(button,node=>node.disabled),true);
    await page.keyboard.press('Escape');
-   await page.waitForSelector(dialog,{hidden:true});
+   await observe(page.waitForSelector(dialog,{hidden:true}));
    assert.equal(await page.$eval(see,node=>node===document.activeElement),true);
    assert.deepEqual(writes,[]);
    reviewBudgetBlocked=true;
@@ -266,17 +271,17 @@ async function verify(){
    assert.equal(await page.$eval(button,node=>node.disabled),true);
    assert.deepEqual(writes,[]);
    console.log('PASS task detail explains exhausted review budget without enabling approval');
-   await page.waitForSelector(dialog+' .task-detail-file-retry',{visible:true});
+   await observe(page.waitForSelector(dialog+' .task-detail-file-retry',{visible:true}));
    assert.match(await page.$eval(dialog+' .task-detail-file-viewer [role=status]',node=>node.textContent),/task-review-file-digest-changed/);
    assert.equal(await page.$$eval(dialog+' [data-file-id="original:support.md"]',nodes=>nodes.length),1);
    assert.equal(reportReads,1,'the initial failure must not trigger a second automatic read');
    await page.locator(dialog+' .task-detail-file-retry').click();
-   await page.waitForSelector(dialog+' .monaco-editor .view-lines');
-   await page.waitForFunction(()=>document.querySelector('.monaco-editor .view-lines')?.textContent.includes('review-task'));
+   await observe(page.waitForSelector(dialog+' .monaco-editor .view-lines'));
+   await observe(page.waitForFunction(()=>document.querySelector('.monaco-editor .view-lines')?.textContent.includes('review-task')));
    assert.equal(reportReads,2,'the retry must perform a fresh checked read');
    console.log('PASS failed initial report keeps other files and retries with a fresh read');
    await page.keyboard.press('Escape');
-   await page.waitForSelector(dialog,{hidden:true});
+   await observe(page.waitForSelector(dialog,{hidden:true}));
    await held.continue();
   }
   assert.deepEqual(errors,[]);
