@@ -359,6 +359,9 @@ jobs:
             .cache/ci-paea-reconciliation/source/result.json
             .cache/ci-paea-reconciliation/source/failure.json
             .cache/ci-paea-reconciliation/source/inputs.json
+            .cache/ci-paea-reconciliation/source/native/review-diagnostics-records.json
+            .cache/ci-paea-reconciliation/source/native/review-diagnostics-stderr.bin
+            .cache/ci-paea-reconciliation/source/native/review-diagnostics-remaining-stdout.bin
             .cache/ci-authority-logs/binaries.sha256
             .cache/ci-authority-logs/browser/checks.json
             .cache/ci-task-detail-human-review/result.json
