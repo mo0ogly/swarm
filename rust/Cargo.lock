@@ -1627,7 +1627,6 @@ dependencies = [
  "getrandom 0.2.17",
  "hmac",
  "http",
- "ml-dsa",
  "nix",
  "regex",
  "ring",
@@ -1645,6 +1644,7 @@ dependencies = [
  "swarm-enrollment-bootstrap",
  "swarm-enrollment-config",
  "swarm-enrollment-state",
+ "swarm-hybrid-signature",
  "swarm-identity-contract",
  "swarm-linux-identity-channel",
  "swarm-linux-prerequisites",
@@ -1746,6 +1746,15 @@ dependencies = [
  "swarm-identity-contract",
  "swarm-wire-json",
  "tempfile",
+]
+
+[[package]]
+name = "swarm-hybrid-signature"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "ml-dsa",
+ "sha2 0.10.9",
 ]
 
 [[package]]

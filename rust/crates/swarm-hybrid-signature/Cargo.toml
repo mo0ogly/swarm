@@ -1,0 +1,11 @@
+[package]
+name = "swarm-hybrid-signature"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Mandatory hybrid Ed25519 and ML-DSA-65 signatures for Swarm"
+
+[dependencies]
+ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std", "zeroize"] }
+ml-dsa = { version = "=0.1.2", default-features = false, features = ["alloc", "zeroize"] }
+sha2 = "=0.10.9"
