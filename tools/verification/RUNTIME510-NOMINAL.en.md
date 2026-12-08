@@ -1,5 +1,15 @@
 # Public nominal qualification for candidate 510
 
+## T0.3 — nonterminal original and first CLI recovery
+
+The first experiment genuinely produced the nonterminal original and completed the first CLI (`replayed=false`), but remains **FAIL**: the helper confused the SR1 frame hash with the JSON body hash returned by `journal::read`. The archived contract was reread and the assertion corrected for a future appropriate instance. `runtime510_t03_readback.py` / `recipes/runtime510-t03-readback.json` validate the retained phases and only the two public replays of that already recorded review. They do not reproduce the original or reset its budget. Combined evidence must link both recipes; the original failed run never becomes a green rerun.
+
+`runtime510_nonterminal.py`, through `recipes/runtime510-nonterminal.json`, reuses the managed Work and its second submitted task. Real controls precede an owned empty-directory fault at the future public context path. Actual execution must retain an SR1 original with a running review. After observing the nonterminal state and removing only the same-inode obstacle, the first public CLI must record that original with `replayed=false`; subsequent reconcile/event replays must preserve Work, original, I0 witness, policies and financial ledger. Reviewer calls consume the remaining saved allowance, from 1 to 2 with maximum 2. Candidate 510 records planning estimates at admission, already `estimated`; recovery must not introduce another financial transition. No SDK, external provider, watchdog, refund, increased limit or task acceptance. This experiment instance must not be rerun unchanged; its retained producer and combined outcome are described below; the corrected producer has not been rerun.
+
+The shared reviewer builder was checked byte-for-byte against the previously exercised program. T0.3 freezes its own actual protocol. Read-only SQL/procfs observations are evidence and never replace the engine's authority/quiescence checks. Existing synthetic Local identities, Biba I0 and BLP configuration/quarantine are preserved; global BLP enforcement and A/B independence remain unqualified.
+
+**8 December outcome: T0.3 established by combined evidence**, retaining the first FAIL and supplement PASS. First CLI replayed=false, both replays true; identical ledger/Work/witness and calls2/max2. Both instance outputs are consumed. [V17 report and 130-file restoration](../../docs/recherche/RUNTIME510-T03-ORIGINAL-CLI-20261208.md). The corrected producer has not produced another original on this consumed Work.
+
 ## Managed extension checked on 7–8 December 2026
 
 `runtime510_managed_nominal.py` and the `runtime510-managed-nominal.json` / `runtime510-managed-readback.json` recipe instances exercise a **separate** managed case: two completed workers, one real candidate control, native reviewer, retained SR1 original, reconciliation and replay. The reviewed candidate cohort contains `task`; `task-2` remains submitted and is not declared reviewed. This does not replace ordinary qualification or S01 A/B independence.
