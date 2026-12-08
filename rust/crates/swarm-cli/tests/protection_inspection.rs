@@ -70,3 +70,58 @@ fn inspection_cli_refusal_and_recovery_keep_output_and_root_safe() {
     assert!(!root.path().join(".swarm").exists());
     assert_eq!(call(root.path(), &file, "inspect", "en").stdout, control.stdout);
 }
+
+/// Inspect exact file terms through the normal CLI. Invalid identifiers are
+/// refused safely and the offline journey creates no Root or destination.
+#[test]
+fn file_replacement_terms_are_inspectable_without_granting_a_file_effect() {
+    let root = tempfile::tempdir_in(swarm_engine::fixture_area()).unwrap();
+    let file = root.path().join("file-replacement.json");
+    let vectors: Value =
+        serde_json::from_str(include_str!("../../../../tests/fixtures/paea/contract-v1.json")).unwrap();
+    let mut document = json!({
+        "context": vectors["vectors"][0]["context"],
+        "proposal": {
+            "schema_version": 1,
+            "request_id": "request-a",
+            "action": {
+                "kind": "file.replace",
+                "work_id": "work-a",
+                "task_id": "task-a",
+                "attempt_id": "attempt-a",
+                "target_id": "fixture-target",
+                "expected_version": "v1",
+                "expected_sha256": "a".repeat(64),
+                "replacement_sha256": "b".repeat(64),
+            }
+        }
+    });
+    let valid = serde_json::to_vec(&document).unwrap();
+    let canary = "/private/UNTRUSTED_PATH_CANARY";
+    for lang in ["fr", "en"] {
+        fs::write(&file, &valid).unwrap();
+        let healthy = call(root.path(), &file, "inspect", lang);
+        assert!(healthy.status.success());
+        assert!(healthy.stderr.is_empty());
+        let inspected: Value = serde_json::from_slice(&healthy.stdout).unwrap();
+        let terms: Value = serde_json::from_str(inspected["canonical"].as_str().unwrap()).unwrap();
+        assert_eq!(terms["action"], document["proposal"]["action"]);
+        assert_eq!(inspected["authority"], "not-established");
+        assert_eq!(inspected["effect"], "not-established");
+
+        let old = document["proposal"]["action"]["target_id"].clone();
+        document["proposal"]["action"]["target_id"] = json!(canary);
+        fs::write(&file, serde_json::to_vec(&document).unwrap()).unwrap();
+        let denied = call(root.path(), &file, "inspect", lang);
+        assert_eq!(denied.status.code(), Some(2));
+        assert!(denied.stdout.is_empty());
+        let diagnostic = String::from_utf8(denied.stderr).unwrap();
+        assert!(diagnostic.contains("protection-file-identifier"));
+        assert!(!diagnostic.contains(canary));
+        document["proposal"]["action"]["target_id"] = old;
+
+        fs::write(&file, &valid).unwrap();
+        assert_eq!(call(root.path(), &file, "inspect", lang).stdout, healthy.stdout);
+        assert!(!root.path().join(".swarm").exists());
+    }
+}

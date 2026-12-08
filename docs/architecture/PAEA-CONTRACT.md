@@ -3,6 +3,54 @@
 [English](../en/PAEA-CONTRACT.md) ·
 [Plan et état d’exécution](../plans/actions-confiance/PAEA-APEX.md)
 
+## Termes de remplacement d’un fichier local — A1
+
+Le domaine `file.replace` ajoute à la représentation hors ligne v1 les identifiants
+`work_id`, `task_id`, `attempt_id`, `target_id` et `expected_version`, ainsi que les
+SHA-256 `expected_sha256` et `replacement_sha256`. L’identifiant de cible est logique.
+Le décodeur refuse un chemin, un digest mal formé ou une tentative absente. La commande
+`swarm protection inspect --input FILE --json` restitue les termes exacts et leurs
+empreintes, avec `authority` et `effect` à `not-established`.
+
+L’empreinte d’action lie tous les termes et le contexte déclaré. L’identité d’intention
+lie le projet, la cible et la version attendue afin que les demandes concurrentes et
+leurs clés de transport ne scindent pas l’effet métier. Le destinataire doit établir
+ces faits au point d’effet. Les représentations et empreintes des domaines paiement
+et Git gardent leurs règles. Le récepteur de fixture existant refuse ce domaine et les
+journaux de paiement et Git ne l’interprètent pas. La lecture protégée, le mandat
+courant, le remplacement et le journal A1 demandent un raccord distinct.
+
+L’autorité peut lier une permission `effect.execute` au service `file.replace`,
+à l’opération, au témoin du stockage et à l’empreinte d’action exacts dans
+`paea-action-v1`. Une permission d’application ne donne pas celle de réconcilier.
+Cette liaison ne choisit aucun chemin et le futur destinataire doit encore
+vérifier le plan, le mandat et l’état courants sous réservation.
+
+Sur Linux, le destinataire peut relever les deux termes attendus avec
+`swarm paea file-target-check PARENT FICHIER --json` sous le compte propriétaire.
+Le parent doit être absolu, canonique, privé et détenu par le compte. Le fichier
+doit être régulier, privé et sans alias physique. Le moteur tient les descripteurs,
+lit sans mise à jour d’atime, puis vérifie que le nom et la génération n’ont pas
+changé. Une nouvelle génération peut conserver la même empreinte du contenu.
+La commande ne rend pas les octets et refuse toute lecture au compte worker.
+Le résultat est une observation ponctuelle. L’application doit encore contrôler
+l’état courant sous le mandat et la réservation de publication.
+
+En mode supervisé, `swarm paea file-target-check-packet PARENT FICHIER UID GID --json`
+attend sur stdin un paquet exact `swarm-paea-file-target-observe-v1` et exige
+l’ancre pidfd héritée du lanceur sur le descripteur 3. L’identité de connexion
+ne suffit pas. Les UID/GID configurés et le processus exact doivent correspondre
+aux justificatifs Linux par paquet avant toute ouverture du fichier. Le paquet
+ne désigne ni chemin ni destinataire de sortie. Aucun retour n’est envoyé sur
+la socket de requête. Le lanceur protège stdout pour l’observateur habilité.
+Ce mode exerce l’observation du destinataire, sans lecture des octets par le
+worker ni permission d’appliquer ou de réconcilier.
+
+La recette CLI Linux couvre un paquet attribué valide, le refus d'un UID
+configuré différent avec une sortie standard vide, puis une observation valide de
+la même génération et de la même empreinte. Elle utilise une paire de sockets
+privée et un fichier de fixture sans effet d'écriture.
+
 ## Capacité actuelle
 
 Le [plan PAEA](../plans/actions-confiance/PAEA-APEX.md) conserve les versions

@@ -50,8 +50,12 @@ def vector(name, action, request='request-1', **context_changes):
     intent = {'project_id': context['project_id'], 'kind': action['kind']}
     if action['kind'] == 'payment.settle':
         intent['invoice_id'] = action['invoice_id']
-    else:
+    elif action['kind'] == 'repository.promote':
         intent.update({k: action[k] for k in ('repository_id', 'target_ref', 'expected_old_oid')})
+    elif action['kind'] == 'file.replace':
+        intent.update({k: action[k] for k in ('target_id', 'expected_version')})
+    else:
+        raise ValueError('unsupported PAEA action kind')
     return {'name': name, 'proposal': {'schema_version': 1, 'request_id': request, 'action': action},
             'context': context, 'canonical': preimage.decode(),
             'action_digest': hashlib.sha256(preimage).hexdigest(),

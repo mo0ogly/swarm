@@ -35,6 +35,19 @@ pub enum Action {
         expected_old_oid: String,
         candidate_oid: String,
     },
+    /// One replacement of a registered logical file. No caller path is accepted.
+    /// The effect owner resolves the target and verifies its expected version,
+    /// previous content and proposed bytes against held evidence.
+    #[serde(rename = "file.replace")]
+    FileReplace {
+        work_id: String,
+        task_id: String,
+        attempt_id: String,
+        target_id: String,
+        expected_version: String,
+        expected_sha256: String,
+        replacement_sha256: String,
+    },
 }
 
 /// Source lineage observed by a future protected producer. Ordered sources
@@ -171,6 +184,25 @@ impl Proposal {
                 }
                 if expected_old_oid == candidate_oid {
                     return Err(Error::Invalid("protection-git-no-change"));
+                }
+            }
+            Action::FileReplace {
+                work_id,
+                task_id,
+                attempt_id,
+                target_id,
+                expected_version,
+                expected_sha256,
+                replacement_sha256,
+            } => {
+                if [work_id, task_id, attempt_id, target_id, expected_version]
+                    .iter()
+                    .any(|value| !name(value.as_bytes()))
+                {
+                    return Err(Error::Invalid("protection-file-identifier"));
+                }
+                if !digest(expected_sha256.as_bytes()) || !digest(replacement_sha256.as_bytes()) {
+                    return Err(Error::Invalid("protection-file-digest"));
                 }
             }
         }

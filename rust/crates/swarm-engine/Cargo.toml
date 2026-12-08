@@ -115,6 +115,7 @@ name = "validation_run_probe"
 required-features = ["test-fixtures"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
+swarm-linux-identity-channel = { path = "../swarm-linux-identity-channel" }
 swarm-biba-linux = { path = "../swarm-biba-linux" }
 swarm-enrollment-authority = { path = "../swarm-enrollment-authority" }
 swarm-enrollment-state = { path = "../swarm-enrollment-state" }

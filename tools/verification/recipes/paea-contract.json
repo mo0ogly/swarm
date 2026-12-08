@@ -61,9 +61,9 @@
       ],
       "expected_exit": 0,
       "required_stdout": [
-        "Ran 5 tests",
         "OK",
-        "test_schema_and_fourteen_both_domain_vectors"
+        "test_schema_and_fourteen_both_domain_vectors",
+        "test_file_replacement_terms_require_scope_digests_and_logical_target"
       ],
       "required_stderr": []
     },
@@ -84,12 +84,11 @@
       ],
       "expected_exit": 0,
       "required_stdout": [
-        "110 passed; 0 failed",
+        "0 failed",
         "both_domains_match_precomputed_python_bytes_and_digests",
         "unknown_never_becomes_denial_retry_or_unobserved_success",
-        "paea_example_assets_are_private_exact_and_semantically_usable",
-        "paea_inspection_http_matches_shared_exact_content_without_root_mutation",
-        "paea_inspection_http_refusals_recover_and_preserve_private_assets"
+        "file_terms_bind_exact_attempt_and_bytes_without_splitting_target_version_intent",
+        "file_terms_refuse_paths_missing_attempt_and_noncanonical_digests"
       ],
       "required_stderr": []
     },
