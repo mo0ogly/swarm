@@ -189,6 +189,8 @@ fn stage_using(root_store:&RootStore,tx:&mut Transaction<'_>,settings:crate::Eng
     )
     .map_err(|e| caused("review-budget-reservation", e))?;
     store::claim(tx, &job).map_err(|e| E::Launch(Box::new(e)))?;
+    // E1 ET-00: enrollment commits or rolls back with this same claim.
+    super::progress::enroll(tx, &job.id).map_err(|e| E::Launch(Box::new(e)))?;
     if let Some(binding)=binding.as_ref(){super::mission_authority::stage(tx,binding).map_err(|e|E::Launch(Box::new(e)))?;}
     let result = crate::stage_recorded_change(
         tx,

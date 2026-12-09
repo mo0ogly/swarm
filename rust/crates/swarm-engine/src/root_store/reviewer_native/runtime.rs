@@ -1,5 +1,5 @@
 //! Normal reviewer orchestration: one private gated process, original, result.
-use super::{archive, capture, claim, diagnostics, gate, guard, journal, process, publication, store};
+use super::{archive, capture, claim, diagnostics, gate, guard, journal, process, progress, publication, store, transaction::{self, Change}};
 use std::time::Instant;
 use crate::{
     root_store::{finished, task_validation, RootStore, RootStoreError as E},
@@ -294,7 +294,9 @@ fn execute_using(root:&RootStore,staged:claim::Staged,helper:std::path::PathBuf,
     let local_stop_complete=local_stop_transport_complete && receipt.original_reply.is_none() && receipt.raw_capture.as_ref().is_some_and(|raw|!raw.failed) && facts_error.is_none();
     let mut error = invocation_errors(observed, reply, facts_error);
     let receipt_start = Instant::now();
-    if let Err(persist) = journal::persist(root, &receipt) {
+    let persisted = journal::persist(root, &receipt)
+        .and_then(|original_sha256| original_ready(root, &receipt.job.id, &original_sha256));
+    if let Err(persist) = persisted {
         if let Some(diag) = diag {
             diag.emit(root, "receipt", receipt_start, Some(persist.code()), ());
         }
@@ -515,6 +517,31 @@ pub fn execute_review_gate(root: &Path, id: &str) -> Result<Infallible, E> {
         );
     }
     gate::execute_reported(root, id, channel)
+}
+
+/// E1 ET-01: record that this enrolled job's complete original is durable.
+///
+/// Runs after the original was written and synchronized, in its own committed
+/// transaction, before any publication. `original_sha256` is the hash returned
+/// by that write. A historical job is left untouched. An enrolled job that is
+/// not awaiting its original refuses: one original per job. Failure is returned
+/// to the caller like a failed original write; the job then stays without a
+/// ready witness, which only ever prevents a later local selection. This
+/// records a fact about the original, not that its owner has stopped.
+fn original_ready(root: &RootStore, id: &str, original_sha256: &str) -> Result<(), E> {
+    crate::agent_storage_retry::execute_borrowed(&root.db, &root.directory, false, |_, _| {
+        transaction::apply(root, |tx| {
+            match progress::membership(tx, id).map_err(|e| E::Launch(Box::new(e)))? {
+                progress::Membership::Historical => Ok(Change::Observe(())),
+                progress::Membership::Enrolled(current) if current.state == progress::State::AwaitingOriginal => {
+                    progress::ready(tx, &current, original_sha256)
+                        .map(|_| Change::Mutate(()))
+                        .map_err(|e| E::Launch(Box::new(e)))
+                }
+                progress::Membership::Enrolled(_) => Err(E::Refused("review-progress-original-already-recorded")),
+            }
+        })
+    })
 }
 
 impl RootStore {
