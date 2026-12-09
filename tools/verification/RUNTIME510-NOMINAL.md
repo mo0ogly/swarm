@@ -1,5 +1,11 @@
 # Qualification du nominal public 510
 
+## T0.4 — variantes entrée altérée et acceptation voisine (nuit du 9 décembre 2026)
+
+`runtime510_two_lots_variants.py`, lancé par `recipes/runtime510-two-lots-variants.json`, reprend le Work du banc deux lots à partir du dossier de preuves du run réussi (localisateurs seulement ; chaque fait est relu par la CLI). Il n'emploie que `task publication-preview`, `task publish`, `task review-inputs` et `work show`. Témoin valide d'abord pour les deux lots. I-02 : une entrée de contrôle du lot A est modifiée sur place dans la copie de son candidat, la publication de A doit refuser sans changer le Work, l'aperçu de B doit rester vérifié ; octets et horodatages sont restaurés dans un `finally`, puis l'aperçu de A doit revérifier. I-03 : B est publiée, puis A est observée ; la publication de A n'est tentée que si son aperçu a refusé.
+
+**Résultat : PASS.** I-02 refuse `managed-candidate-raw-source-changed` pour A seulement. Après acceptation de B, A refuse `managed-candidate-directory` et ses entrées de revue `task-validation-review-recovery-unported`. L'acceptation de B est irréversible sur ce Work : l'instance n'est pas rejouable. Ce PASS ne couvre ni la reprise de A, ni S01-A, ni une substitution d'inode. [Rapport](../../docs/recherche/RUNTIME510-T04-RACCORD-20261209.md).
+
 ## T0.4 — deux lots managed aux entrées propres (9 décembre 2026)
 
 `runtime510_two_lots.py`, lancé par `recipes/runtime510-two-lots.json`, crée un Work de fixture **distinct** : deux exigences, `task` pour le lot A et `task-2` pour le lot B, chacune avec son contrôle. Chaque contrôle lit seulement `docs/facturation/<lot>/lot.json` et `snapshot.json` dans la copie de son candidat et applique la règle `problems` extraite octet pour octet de `benchmarks/billing/bench/check_lot.py`. Les quatre fichiers viennent de `docs/recherche/s01-deux-lots-20261206/` et sont commités dans la base de la fixture : ce sont des données d'essai, pas une production des workers.
