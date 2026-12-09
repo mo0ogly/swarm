@@ -1,5 +1,15 @@
 # Public nominal qualification for candidate 510
 
+## T0.4 — two managed lots with their own inputs (9 December 2026)
+
+`runtime510_two_lots.py`, launched by `recipes/runtime510-two-lots.json`, creates a **separate** fixture Work: two requirements, `task` for lot A and `task-2` for lot B, each with its own control. Each control reads only `docs/facturation/<lot>/lot.json` and `snapshot.json` in its candidate copy and applies the `problems` rule extracted byte for byte from `benchmarks/billing/bench/check_lot.py`. The four files come from `docs/recherche/s01-deux-lots-20261206/` and are committed in the fixture base: they are test data, not worker output.
+
+Before any engine execution the helper checks the rule locally: a conforming witness for each lot, then refusal of a lot compared with the other snapshot and of a truncated lot. The review ceiling (`REVIEW_CALLS = 4`) is a fixture input fixed when planning is enabled: one review per lot, plus one per lot reserved for the announced variants; it is never raised afterwards. After both real controls, the helper reads lot A's review inputs, has lot B really reviewed, reads lot A's inputs again and requires an identical managed protocol, then has lot A reviewed. No acceptance, SQL write, SDK, paid provider or watchdog.
+
+To adapt the shared fixture without editing it, the helper replaces four module functions during the run and restores them even on failure: Work creation (two criteria), planning enablement (two controls, ceiling), planner proposal (second requirement) and source commit author. Every reply comes from the real CLI.
+
+**Result: PASS on the second run, sequential journey only.** The first run remains FAIL: the assertion in `tests/rust_managed_auto_worker.py` required a `waiting` turn for the other task after the pause, whereas the engine releases waiting turns at its next synchronization. The assertion now accepts an untouched `waiting` turn or an unowned `released` one. This PASS proves neither B despite a nonterminal A (S01-A), nor parallel workers, nor the effect of a neighbour's acceptance, nor global identity/BLP enforcement. Outputs `two-lots-01` and `two-lots-02` are consumed: do not rerun the unchanged instance. [Report (French)](../../docs/recherche/RUNTIME510-T04-RACCORD-20261209.md).
+
 ## T0.3 — nonterminal original and first CLI recovery
 
 The first experiment genuinely produced the nonterminal original and completed the first CLI (`replayed=false`), but remains **FAIL**: the helper confused the SR1 frame hash with the JSON body hash returned by `journal::read`. The archived contract was reread and the assertion corrected for a future appropriate instance. `runtime510_t03_readback.py` / `recipes/runtime510-t03-readback.json` validate the retained phases and only the two public replays of that already recorded review. They do not reproduce the original or reset its budget. Combined evidence must link both recipes; the original failed run never becomes a green rerun.

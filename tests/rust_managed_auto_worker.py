@@ -626,8 +626,18 @@ def run(binary, profile, out, *, project_subdir="", publication_refusal=False, g
             assert rows(f,'SELECT work_id,task_id,path,state FROM managed_attempts WHERE agent_id=?',(agent['id'],))==[(f.work,agent['task_id'],str(copy),'ready')]
             if turn==0:
                 other='task-2' if agent['task_id']=='task' else 'task'
-                waiting=rows(f,'SELECT workspace,state FROM workspace_turns WHERE work_id=? AND task_id=?',(f.work,other))
-                assert waiting==[(str(storage/'copies'/(other+'-1')/project_subdir),'waiting')],waiting
+                # The pause above withdraws launch permission: the conductor's
+                # next queue synchronization then submits an empty candidate set
+                # and releases every waiting claim (sync_mission_workspace_queue
+                # contract). Whether that synchronization runs before the server
+                # stop is timing, not state under test, so both an untouched
+                # waiting claim and an unowned released one are accepted. An
+                # acquired or owned row for the other task remains a failure.
+                # Reproducer: two-lots-01 evidence of 2026-12-09 (released 1.0 s
+                # after the pause, server stopped 2.5 s after it).
+                waiting=rows(f,'SELECT workspace,state,agent_id,acquired_at FROM workspace_turns WHERE work_id=? AND task_id=?',(f.work,other))
+                expected=str(storage/'copies'/(other+'-1')/project_subdir)
+                assert waiting in ([(expected,'waiting','','')],[(expected,'released','','')]),waiting
                 assert not (storage/'copies'/(other+'-1')).exists()
                 passed('managed-auto-waiting-FIFO-does-not-create-second-copy')
             assert rendezvous.release()==dict(nonce=nonce,release=True)

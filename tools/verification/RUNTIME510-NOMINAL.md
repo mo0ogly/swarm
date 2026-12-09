@@ -1,5 +1,15 @@
 # Qualification du nominal public 510
 
+## T0.4 — deux lots managed aux entrées propres (9 décembre 2026)
+
+`runtime510_two_lots.py`, lancé par `recipes/runtime510-two-lots.json`, crée un Work de fixture **distinct** : deux exigences, `task` pour le lot A et `task-2` pour le lot B, chacune avec son contrôle. Chaque contrôle lit seulement `docs/facturation/<lot>/lot.json` et `snapshot.json` dans la copie de son candidat et applique la règle `problems` extraite octet pour octet de `benchmarks/billing/bench/check_lot.py`. Les quatre fichiers viennent de `docs/recherche/s01-deux-lots-20261206/` et sont commités dans la base de la fixture : ce sont des données d'essai, pas une production des workers.
+
+Avant toute exécution moteur, le helper vérifie la règle localement : témoin conforme pour chaque lot, puis refus d'un lot comparé au snapshot de l'autre et d'un lot tronqué. Le plafond de revues (`REVIEW_CALLS = 4`) est une entrée de fixture fixée à l'activation du planning : une revue par lot, plus une par lot réservée aux variantes annoncées ; il n'est jamais relevé ensuite. Après les deux contrôles réels, le helper lit les entrées de revue de A, fait réellement revoir B, relit les entrées de A et exige un protocole managed identique, puis fait revoir A. Aucune acceptation, écriture SQL, SDK, fournisseur payant ou watchdog.
+
+Pour adapter la fixture partagée sans la modifier, le helper remplace quatre fonctions de module pendant le run et les restaure même en cas d'échec : création du Work (deux critères), activation du planning (deux contrôles, plafond), proposition du planner (seconde exigence) et auteur du commit source. Toutes les réponses viennent de la vraie CLI.
+
+**Résultat : PASS au second essai, parcours séquentiel seulement.** Le premier essai reste FAIL : l'assertion de `tests/rust_managed_auto_worker.py` exigeait un tour `waiting` pour l'autre tâche après la pause, alors que le moteur libère les tours en attente à la synchronisation suivante. L'assertion accepte désormais un tour `waiting` intact ou `released` sans propriétaire. Ce PASS ne prouve ni B malgré A non terminale (S01-A), ni des workers parallèles, ni l'effet d'une acceptation voisine, ni une application globale d'identité/BLP. Les sorties `two-lots-01` et `two-lots-02` sont consommées : ne pas relancer l'instance inchangée. [Rapport](../../docs/recherche/RUNTIME510-T04-RACCORD-20261209.md).
+
 ## T0.3 — original non terminal et première CLI
 
 Le premier essai a réellement produit l'original non terminal puis réussi la première CLI (`replayed=false`), mais reste **FAIL** : assertion du helper confondant hash de l'enveloppe SR1 et hash du corps JSON retourné par `journal::read`. Le contrat archivé a été relu ; le contrôle est corrigé pour une future instance appropriée. `runtime510_t03_readback.py` / `recipes/runtime510-t03-readback.json` vérifient les phases retenues puis les deux seuls rejeux sur la même revue déjà enregistrée. Aucun original n'est reproduit, ni budget réarmé. Leur résultat doit être lié aux deux recettes, jamais présenté comme un rejeu vert de l'essai initial.
