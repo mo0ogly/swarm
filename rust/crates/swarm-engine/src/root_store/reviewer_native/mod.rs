@@ -20,6 +20,9 @@ mod sources;
 mod reply;
 mod mission_authority;
 mod process;
+// E1 publication-progress register: candidate, not wired into any caller yet.
+#[allow(dead_code)]
+mod progress;
 mod publication;
 #[cfg(test)]
 mod recovery_sdk;
