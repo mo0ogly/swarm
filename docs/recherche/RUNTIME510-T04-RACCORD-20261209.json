@@ -111,5 +111,41 @@
       "managed-candidate-directory",
       "task-validation-review-recovery-unported"
     ]
+  },
+  "baseline": {
+    "date": "2026-12-09",
+    "status": "PASS_BASELINE_SELECTOR_MASKS_B",
+    "work": "w-ef23769dfce4968e354658b9",
+    "root": "/run/media/fpizzi/SWARM2/tmp/swarm-model83-ug402xqb",
+    "first_run": "FAIL retained (helper acknowledged an undelivered planner event)",
+    "method_defect": "PASS run: helper sent SIGINT early on the automatic_reviewer field; corrected; self-exit observed outside the recipe",
+    "watch_causes": [
+      "review-running-state-requires-reconciliation",
+      "native-validation-source-changed (first watch)",
+      "planning-activation-budget-exhausted (rerun)"
+    ],
+    "b_direct_review_admitted_while_a_running": true,
+    "evidence": [
+      "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/baseline-prep-01",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/baseline-01",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/baseline-01-diagnostic",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/baseline-02",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/baseline-02-watch-rerun",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/baseline-recipe-01",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/baseline-recipe-02",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/baseline-recipe-01.launch.log",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/baseline-recipe-02.launch.log",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/baseline-02-watch-rerun.log"
+    ],
+    "archive": "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/s01a-baseline-proof-20261209/s01a-baseline.tar.gz",
+    "archive_sha256": "a6f2f1ce7cfdc3020c9d9413bbebc0e1caaf321df9c64765c78eb75b14dbd727",
+    "archive_files": 460,
+    "archive_check": "every member reread from the archive and compared with its original by SHA-256",
+    "restore": "mkdir -m 700 NEW && tar -xzpf /run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/s01a-baseline-proof-20261209/s01a-baseline.tar.gz -C NEW",
+    "originals_kept": true,
+    "verify": {
+      "baseline-recipe-01": "VERIFIED, recorded FAIL",
+      "baseline-recipe-02": "VERIFIED, recorded PASS"
+    }
   }
 }

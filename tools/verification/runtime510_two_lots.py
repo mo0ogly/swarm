@@ -154,10 +154,14 @@ def main():
     second requirement, and the source commit keeps the checkout's configured
     author. Every engine reply still comes from the real CLI. Any refusal stops
     dependent steps; the traceback is published in ``failure.json``.
+    ``--stop-after-controls`` ends after both real controls with status
+    ``PREPARED_TWO_LOTS_CONTROLLED_UNREVIEWED``, for a journey continued by another helper.
     """
     p = argparse.ArgumentParser(description=__doc__)
     for name in ['binary', 'profile', 'sources', 'source-inventory', 'output']:
         p.add_argument('--' + name, type=Path, required=True)
+    p.add_argument('--stop-after-controls', action='store_true',
+                   help='stop once both lots are really controlled, before any review call')
     a = p.parse_args()
     binary = a.binary.resolve(strict=True); out = a.output.resolve()
     out.mkdir(mode=0o700, exist_ok=False)
@@ -285,6 +289,17 @@ def main():
         assert observed['a']['workspace'] != observed['b']['workspace'] and observed['a']['control_id'] != observed['b']['control_id']
         fixture.publish(out / 'candidates-observed.json', observed)
 
+        if a.stop_after_controls:
+            # Preparation for a later journey on this same Work: no review call
+            # is consumed and the review ceiling stays as fixed at enablement.
+            prepared = show('prepared')
+            assert prepared['planning']['reviewer'].get('calls', 0) == 0
+            assert (root / '.swarm/trust-actions.json').read_bytes() == security[str(root)]
+            fixture.publish(out / 'result.json', dict(status='PREPARED_TWO_LOTS_CONTROLLED_UNREVIEWED', root=str(root), work=work,
+                binary_sha256=sha, lots=LOTS, review_calls_limit=REVIEW_CALLS, review_calls_used=0,
+                task_accepted=False, sdk_used=False, paid_provider=False, global_watchdog=None))
+            print('PASS two managed lots prepared and controlled; no review call')
+            return
         workflow = call('reviewer-workflow', ['agent-workflow', 'reviewer'])
 
         def review(letter):
