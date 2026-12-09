@@ -4,7 +4,7 @@
   "step": "T0.4",
   "nature": "static reading of archived 510 sources and retained candidate records; nothing executed",
   "head": "83cc90048dee743078109dc7176d7388f09621b8",
-  "verdict": "T0.4 established for a sequential managed journey; I-02, I-03, nonterminal-A baseline and T0.5 open",
+  "verdict": "T0.4 established for a sequential managed journey; I-02 and I-03 observed; nonterminal-A baseline, lot A recovery after neighbour acceptance and T0.5 open",
   "read": [
     {
       "path": "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/restored-effective-sources/rust/crates/swarm-engine/src/root_store/task_validation/process.rs",
@@ -89,5 +89,27 @@
       "two-lots-recipe-01": "VERIFIED, recorded FAIL",
       "two-lots-recipe-02": "VERIFIED, recorded PASS"
     }
+  },
+  "variants": {
+    "date": "2026-12-09",
+    "status": "PASS_VARIANTS_I02_I03_OBSERVED",
+    "work": "w-11bdf840da8b01d9964e5776",
+    "evidence": [
+      "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/two-lots-variants-01",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/two-lots-variants-recipe-01"
+    ],
+    "result_sha256": "85bd046c2122b880e2d2c6582bee502247a4dc55b6213ed1d9fdd3fdb3545172",
+    "archive": "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/t04-variants-proof-20261209/t04-variants.tar.gz",
+    "archive_sha256": "086ed71ab67041b0f0505d52ecd022f5e136ce782b4aa2f292db23917fb5b9ac",
+    "archive_files": 77,
+    "archive_check": "every member reread from the archive and compared with its original by SHA-256",
+    "restore": "mkdir -m 700 NEW && tar -xzpf /run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/t04-variants-proof-20261209/t04-variants.tar.gz -C NEW",
+    "originals_kept": true,
+    "verify": "VERIFIED, recorded PASS",
+    "i02_refusal": "managed-candidate-raw-source-changed",
+    "i03_refusals": [
+      "managed-candidate-directory",
+      "task-validation-review-recovery-unported"
+    ]
   }
 }

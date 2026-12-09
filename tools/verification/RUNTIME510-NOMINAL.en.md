@@ -1,5 +1,11 @@
 # Public nominal qualification for candidate 510
 
+## T0.4 — altered-input and neighbour-acceptance variants (night of 9 December 2026)
+
+`runtime510_two_lots_variants.py`, launched by `recipes/runtime510-two-lots-variants.json`, continues the two-lot bench Work from the evidence directory of the successful run (locators only; every fact is reread through the CLI). It uses only `task publication-preview`, `task publish`, `task review-inputs` and `work show`. A valid witness comes first for both lots. I-02: one control input of lot A is changed in place inside its candidate copy, lot A's publication must refuse without changing the Work, and lot B's preview must still verify; bytes and timestamps are restored in a `finally` block, then lot A's preview must verify again. I-03: lot B is published, then lot A is observed; lot A's publication is attempted only if its preview refused.
+
+**Result: PASS.** I-02 refuses `managed-candidate-raw-source-changed` for lot A only. After lot B's acceptance, lot A refuses `managed-candidate-directory` and its review inputs refuse `task-validation-review-recovery-unported`. Lot B's acceptance is irreversible on this Work: the instance cannot be rerun. This PASS covers neither lot A's recovery, nor S01-A, nor inode substitution. [Report (French)](../../docs/recherche/RUNTIME510-T04-RACCORD-20261209.md).
+
 ## T0.4 — two managed lots with their own inputs (9 December 2026)
 
 `runtime510_two_lots.py`, launched by `recipes/runtime510-two-lots.json`, creates a **separate** fixture Work: two requirements, `task` for lot A and `task-2` for lot B, each with its own control. Each control reads only `docs/facturation/<lot>/lot.json` and `snapshot.json` in its candidate copy and applies the `problems` rule extracted byte for byte from `benchmarks/billing/bench/check_lot.py`. The four files come from `docs/recherche/s01-deux-lots-20261206/` and are committed in the fixture base: they are test data, not worker output.

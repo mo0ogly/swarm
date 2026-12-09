@@ -177,8 +177,42 @@ premier essai n'a pas été réutilisé ni modifié après diagnostic en lecture
 pour 02. La base de fixture a été lue en lecture seule pour le diagnostic du premier essai.
 
 **État de T0.4 après le banc** : raccord tranché, indépendance des entrées de contrôle et des
-sources de revue établie pour ce parcours séquentiel managed. Restent ouverts I-02, I-03, la
-baseline où A est non terminale et masque B (S01-A), et T0.5.
+sources de revue établie pour ce parcours séquentiel managed. I-02 et I-03 sont exécutés dans la section suivante. Restent ouverts la
+baseline où A est non terminale et masque B (S01-A), la reprise de A après acceptation de B, et T0.5.
+
+## Variantes I-02 et I-03 — nuit du 9 décembre 2026
+
+Helper `tools/verification/runtime510_two_lots_variants.py`, recette
+`tools/verification/recipes/runtime510-two-lots-variants.json`, même image, même Work
+`w-11bdf840da8b01d9964e5776`. Aucun appel de revue, fournisseur, écriture SQL ou SDK : seulement des
+aperçus publics et une publication publique. **PASS au premier essai**, statut
+`PASS_VARIANTS_I02_I03_OBSERVED`, intégrité du dossier de recette VERIFIED.
+
+| Cas | Observation | Verdict |
+| --- | --- | --- |
+| Témoin | Aperçu de publication de A puis de B : original natif et candidat courant vérifiés, avis `passed` ; Work, ledger et journal Trust inchangés | PASS |
+| I-02 — entrée consommée altérée | `docs/facturation/a/snapshot.json` modifié sur place dans la copie du candidat de A. Aperçu et publication de A refusés `managed-candidate-raw-source-changed` ; aperçu de B toujours vérifié ; état inchangé ; octets et horodatages restaurés, aperçu de A de nouveau vérifié | PASS : refus limité au lot touché |
+| I-03 — acceptation de la voisine | `task publish` de B : `task-2` `accepted`, commit candidat du Work = commit revu de B, révision 33, appels de revue toujours 2/4, ledger identique, enregistrement de revue de A conservé | PASS |
+| I-03 — effet sur A | Aperçu et publication de A refusés `managed-candidate-directory` (ouverture de répertoire, ENOENT). Entrées de revue de A refusées `task-validation-review-recovery-unported`. Work inchangé par ces refus ; A reste `submitted` | PASS : A n'est plus publiable avec sa revue d'avant |
+
+**Lecture du refus I-03.** Le répertoire du candidat revu de A existe toujours, intact, sous
+`candidates/bd93fce301a8…`. Le refus ne vient donc pas d'une suppression. Explication cohérente avec
+F5 à F7, non démontrée pas à pas : les coordonnées du candidat de A sont recalculées avec le nouveau
+commit de base et une cohorte qui contient maintenant B, et désignent un candidat qui n'existe pas.
+
+**Ce que cela établit pour S01.**
+
+- Le couplage à l'acceptation, déduit en V18, est maintenant **observé** : accepter B rend la revue
+  de A inutilisable pour une publication.
+- Dans 510, le chemin qui permettrait de reprendre A après cela répond
+  `task-validation-review-recovery-unported`. La reprise de A n'a pas été exercée ; ce code est une
+  limite de la référence à instruire, pas une conclusion sur le moteur courant.
+- Conséquence pour S01-R1 : « A intacte » doit être précisé. Laisser B avancer jusqu'à sa revue ne
+  touche pas A (banc du 9 décembre) ; laisser B être acceptée invalide la publication de A.
+
+**Limites.** Un seul fichier altéré, par un écrivain de même UID et sur place ; pas de substitution
+d'inode, de lien ou de modification de la base du dépôt. L'acceptation de B est un état irréversible
+de ce Work fictif. Aucune reprise de A, aucun worker relancé. Revue de même session.
 
 ## Revue de l'incrément
 
