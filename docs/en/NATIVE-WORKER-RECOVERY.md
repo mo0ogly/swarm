@@ -571,3 +571,72 @@ Another attempt conveys no validation or acceptance.
 Known budget and occupancy refusals precede copy creation. A later refusal
 can retain the attributed copy. Reconcile using the same event ID and
 parameters after inspecting the refusal.
+
+### Closing an agent whose supervisor vanished with a reboot
+
+After a machine reboot, an agent can stay recorded as active although its
+supervisor no longer exists. `agent reconcile` only replays a complete
+completion journal observed on the same boot. It therefore refuses these agents
+with `agent-completion-output-recovery-required` (incomplete output) or
+`agent-completion-supervisor-host-mismatch` (host tuple from an earlier boot).
+While an agent stays active, the engine refuses to attach a control to the
+mission's tasks (`task-active-agents`).
+
+The operator closure ends such an agent and keeps its original failure. It
+takes two commands.
+
+1. `swarm-rust agent closure-preview AGENT --root ROOT --json` opens the Root
+   read-only and prints the `receipt_sha256` digest of the original completion
+   journal, the expected outcome and the proof retained. Nothing is written.
+2. `swarm-rust agent close-abandoned AGENT --root ROOT --input REQUEST.json --json`
+   applies the request `{"schema_version":1,"agent_id":"AGENT","receipt_sha256":"…"}`.
+
+The engine closes only when all of these hold.
+
+- The original completion journal exists, records a failure or incomplete
+  output, and confirms the kernel reaped the process.
+- The request digest is the digest of the journal currently on disk.
+- The recorded supervisor has the same hostname and PID namespace, with a boot
+  identifier different from the current one (proof `previous-boot`).
+- The agent is a manual worker, without an automatic mission.
+- The agent row is exactly the journal's original, or its quarantine by the
+  engine (`stopping`).
+
+The agent becomes `failed` (or `interrupted` when an operator stop was
+pending). The execution result stays the one from the original journal. The
+task becomes `blocked` and requires review: the closure is neither validation
+nor acceptance. Nothing is relaunched, refunded or signalled. The completion
+journal is never modified. The agent, the task, the mission event and both
+agent log rows are written in one transaction.
+
+Replaying an identical request returns `replayed: true` without a write.
+
+| Refusal | Cause |
+| --- | --- |
+| `agent-closure-request-invalid` | Malformed request or unknown field |
+| `agent-closure-request-agent-mismatch` | The request id differs from the command id |
+| `agent-closure-receipt-mismatch` | The digest does not match the journal on disk |
+| `agent-closure-failed-original-required` | The original journal records a success |
+| `agent-closure-reap-not-confirmed` | The journal does not confirm the process was reaped |
+| `agent-closure-owner-same-boot` | Supervisor from the current boot: use `agent reconcile` |
+| `agent-closure-owner-host-foreign` | Other hostname, other PID namespace or unreadable host |
+| `agent-closure-manual-worker-required` | Automatic mission agent or a role other than worker |
+| `agent-closure-active-agent-required` | Agent already ended through another path |
+| `agent-completion-current-state-changed` | The agent row changed since the journal |
+| `agent-completion-journal-missing` | No completion journal: case not covered |
+
+Every refusal leaves the agent, the mission, the logs and the events
+unchanged. The agent log keeps one `lifecycle` row with the fixed closure text
+and one `incident` row shaped
+`closure=operator proof=previous-boot receipt_sha256=… operator=…`. Read them
+in Monitoring → Logs and through `/api/v1/agent-logs`.
+
+Limits. Two machines sharing a hostname and a Root are not told apart by the
+boot proof; the explicit operator request covers that case. An agent without a
+completion journal, an automatic mission agent and a successful original from
+an earlier boot stay outside this command. The command exists on the command
+line; the web interface does not expose it yet.
+
+The [recipe](../../tools/verification/recipes/agent-operator-closure.json)
+exercises the valid witness, the quarantine, the replay and every refusal on a
+fixture Root.

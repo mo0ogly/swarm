@@ -541,7 +541,7 @@ pub(crate) fn complete(
     expected: &Agent,
     receipt: &Completion<'_>,
 ) -> Result<Agent, AgentLaunchError> {
-    complete_with_owner(db, root, settings, expected, receipt, false, None)
+    complete_with_owner(db, root, settings, expected, receipt, Owner::Live, None)
 }
 /// Replay only a durable receipt whose original owner is no longer live. The
 /// caller validates journal binding; transaction rechecks the current Agent and
@@ -554,7 +554,7 @@ pub(crate) fn complete_recovered(
     expected: &Agent,
     receipt: &Completion<'_>,
 ) -> Result<Agent, AgentLaunchError> {
-    complete_with_owner(db, root, settings, expected, receipt, true, None)
+    complete_with_owner(db, root, settings, expected, receipt, Owner::Departed, None)
 }
 /// Recover the same durable completion under an additional current mission fence.
 /// The fence is checked inside the existing settlement writer transaction before
@@ -566,7 +566,45 @@ pub(crate) fn complete_recovered_fenced(
     db: &mut Connection, root: &Path, settings: &EngineSettingsDocument,
     expected: &Agent, receipt: &Completion<'_>, fence: &dyn crate::work_engine::MutationFence,
 ) -> Result<Agent, AgentLaunchError> {
-    complete_with_owner(db, root, settings, expected, receipt, true, Some(fence))
+    complete_with_owner(db, root, settings, expected, receipt, Owner::Departed, Some(fence))
+}
+/// Activity recorded by [`quarantine`]; the operator closure rebuilds the exact
+/// quarantined projection from it, so both sides share this one spelling.
+pub(crate) const QUARANTINE_ACTIVITY: &str =
+    "Sortie incomplète ; workspace et réservation bloqués, preuve de reprise requise";
+/// Activity of an Agent settled by an explicit operator closure. A fixed text:
+/// no operator free text, path or original error message reaches this field.
+pub(crate) const OPERATOR_CLOSURE_ACTIVITY: &str =
+    "Clôture opérateur : superviseur disparu au redémarrage ; échec d'origine conservé, tâche non acceptée";
+/// Which proof admits a settlement. Live is the owning supervisor itself.
+/// Departed replays a complete receipt once that supervisor is observed gone on
+/// the same boot. OperatorClosure is the explicit operator decision for a
+/// failed original whose supervisor belonged to an earlier boot of this host;
+/// it never yields a completed Agent and carries the receipt it was bound to.
+#[derive(Clone, Copy)]
+enum Owner<'a> {
+    Live,
+    Departed,
+    OperatorClosure(&'a crate::agent_completion_journal::OperatorClosure),
+}
+/// Settle a failed original by explicit operator closure. Purpose: end an Agent
+/// that stayed active after its supervisor vanished with a reboot, keeping the
+/// original failure. Inputs: the journal's expected Agent and a receipt whose
+/// `failed` flag the caller forced to true; `closure` names the bound receipt
+/// digest and the observed operator. Output: the terminal Agent (`failed`, or
+/// `interrupted` when an operator stop was pending). Errors: every refusal of
+/// the ordinary settlement plus the closure owner checks; a receipt that would
+/// settle as completed refuses with `agent-closure-outcome-invalid`. Effects:
+/// the same atomic Agent/task/event/reservation settlement as a live owner,
+/// plus one incident log row naming the proof. Limits: no process is observed
+/// or signalled here, nothing is refunded, relaunched or accepted, and
+/// mission-bound agents are refused by the owner check.
+pub(crate) fn complete_operator_closure(
+    db: &mut Connection, root: &Path, settings: &EngineSettingsDocument,
+    expected: &Agent, receipt: &Completion<'_>,
+    closure: &crate::agent_completion_journal::OperatorClosure,
+) -> Result<Agent, AgentLaunchError> {
+    complete_with_owner(db, root, settings, expected, receipt, Owner::OperatorClosure(closure), None)
 }
 /// Share identical atomic settlement semantics across live owner and durable
 /// replay. Recovery changes only the owner proof, never task/budget validation.
@@ -584,7 +622,7 @@ fn complete_with_owner(
     settings: &EngineSettingsDocument,
     expected: &Agent,
     receipt: &Completion<'_>,
-    recovering: bool,
+    owner: Owner<'_>,
     fence: Option<&dyn crate::work_engine::MutationFence>,
 ) -> Result<Agent, AgentLaunchError> {
     transaction(db, |tx| {
@@ -593,10 +631,12 @@ fn complete_with_owner(
             fence.check(tx,&expected.work_id,&now)
                 .map_err(|e|AgentLaunchError::caused("agent-recovery-mission-fence",e))?;
         }
-        let (before, raw) = if recovering {
-            crate::agent_completion_journal::recovery_owner(tx, expected)?
-        } else {
-            owned(tx, expected)?
+        let (before, raw) = match owner {
+            Owner::Live => owned(tx, expected)?,
+            Owner::Departed => crate::agent_completion_journal::recovery_owner(tx, expected)?,
+            Owner::OperatorClosure(_) => {
+                crate::agent_completion_journal::closure_owner(tx, expected, receipt)?
+            }
         };
         let provenance=crate::root_store::mission_agent::inspect(tx,&before,settings,crate::root_store::mission_agent::Check::Original)?;
         let mut a = before.clone();
@@ -608,6 +648,11 @@ fn complete_with_owner(
         } else {
             "completed"
         };
+        // An operator closure only ever ends a failed original: a receipt that
+        // would settle as completed is a caller defect, never a success.
+        if matches!(owner, Owner::OperatorClosure(_)) && outcome == "completed" {
+            return Err(AgentLaunchError::Refused("agent-closure-outcome-invalid"));
+        }
         let mut work = crate::read_recorded_work(tx, &a.work_id)
             .map_err(|e| AgentLaunchError::caused("agent-execution-work-read", e))?;
         if work.planning.as_deref().is_some_and(|p|p.repository.is_some()) {
@@ -759,7 +804,13 @@ fn complete_with_owner(
         a.native_execution_result = Some(receipt.details.clone());
         a.native_task_actions = None;
         receipt.facts.apply(&mut a);
-        a.activity = "Processus récolté ; tâche non acceptée, validation requise".into();
+        a.activity = match owner {
+            Owner::OperatorClosure(_) => OPERATOR_CLOSURE_ACTIVITY,
+            Owner::Live | Owner::Departed => {
+                "Processus récolté ; tâche non acceptée, validation requise"
+            }
+        }
+        .into();
         if interrupted {
             a.stop_kind = if before.desired == "stop" {
                 "operateur"
@@ -773,6 +824,10 @@ fn complete_with_owner(
         crate::root_store::mission_agent::release_workspace(tx, &a, provenance.as_ref(), &at)?;
         replace(tx, &before, &raw, &a)?;
         append_log(tx, &a, LogFamily::Lifecycle, &a.activity)?;
+        if let Owner::OperatorClosure(closure) = owner {
+            // Stable fields only: proof kind, bound receipt digest, operator.
+            append_log(tx, &a, LogFamily::Incident, &closure.log_message())?;
+        }
         let final_res = query(
             tx,
             "SELECT work_id,amount,state FROM main.reservations WHERE agent_id=?",
@@ -855,9 +910,7 @@ pub(crate) fn quarantine(
         a.status = "stopping".into();
         a.heartbeat = crate::system_timestamp()
             .map_err(|e| AgentLaunchError::caused("agent-execution-clock", e))?;
-        a.activity =
-            "Sortie incomplète ; workspace et réservation bloqués, preuve de reprise requise"
-                .into();
+        a.activity = QUARANTINE_ACTIVITY.into();
         a.progress = receipt.progress.clone();
         a.native_execution_result = Some(receipt.details.clone());
         a.native_task_actions = None;

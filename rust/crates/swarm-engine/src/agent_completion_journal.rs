@@ -450,6 +450,270 @@ fn recover_original(
     })
 }
 
+/// Name of the only absence proof an operator closure admits.
+pub(crate) const PREVIOUS_BOOT: &str = "previous-boot";
+/// The operator decision carried into the settlement: the digest of the exact
+/// original journal it was bound to, and the engine-observed operator.
+pub(crate) struct OperatorClosure {
+    pub receipt_sha256: String,
+    pub operator: String,
+}
+impl OperatorClosure {
+    /// Incident log detail. Stable fields only: proof kind, receipt digest and
+    /// observed operator; no path, prompt, capture or original error text.
+    pub(crate) fn log_message(&self) -> String {
+        format!(
+            "closure=operator proof={PREVIOUS_BOOT} receipt_sha256={} operator={}",
+            self.receipt_sha256, self.operator
+        )
+    }
+}
+/// Split the recorded `hostname:boot:namespace` tuple. The namespace link text
+/// itself contains a colon, so only the first two separators are structural.
+fn host_parts(host: &str) -> Option<(&str, &str, &str)> {
+    let (name, rest) = host.split_once(':')?;
+    let (boot, namespace) = rest.split_once(':')?;
+    (!name.is_empty() && !boot.is_empty() && !namespace.is_empty()).then_some((name, boot, namespace))
+}
+/// Decide whether a recorded host tuple belongs to an earlier boot of the
+/// current host. Same hostname and PID namespace with a different boot id is
+/// the proof; the same boot refuses (`agent-closure-owner-same-boot`: the
+/// supervisor or a descendant may still run, `agent reconcile` owns that case);
+/// any other difference or a malformed tuple refuses
+/// (`agent-closure-owner-host-foreign`). Pure comparison, no IO. Limit: two
+/// machines sharing a hostname and a Root are indistinguishable here, which is
+/// why the closure also needs the explicit operator request.
+fn previous_boot_between(recorded: &str, current: &str) -> Result<(), AgentLaunchError> {
+    let (Some(old), Some(now)) = (host_parts(recorded), host_parts(current)) else {
+        return Err(AgentLaunchError::Refused("agent-closure-owner-host-foreign"));
+    };
+    if old.0 != now.0 || old.2 != now.2 {
+        return Err(AgentLaunchError::Refused("agent-closure-owner-host-foreign"));
+    }
+    if old.1 == now.1 {
+        return Err(AgentLaunchError::Refused("agent-closure-owner-same-boot"));
+    }
+    Ok(())
+}
+/// Establish that the original supervisor belonged to an earlier boot of this
+/// host. Observation failure keeps its cause; nothing is signalled or written.
+fn previous_boot(expected: &Agent) -> Result<(), AgentLaunchError> {
+    let current = crate::SupervisorIdentity::current()
+        .map_err(|e| AgentLaunchError::caused("agent-closure-host-observation", e))?;
+    if expected.supervisor_identity.is_empty() || expected.supervisor_pid < 1 {
+        return Err(AgentLaunchError::Refused("agent-closure-owner-host-foreign"));
+    }
+    previous_boot_between(&expected.host, current.host())
+}
+/// Transaction-local owner proof for an operator closure. Purpose: bind the
+/// current Agent row to the original journal before the settlement writes.
+/// Inputs: the journal's expected Agent and its receipt. Output: the current
+/// Agent and its exact stored bytes. Refusals: schema epoch, owner not from an
+/// earlier boot, a mission-bound or non-worker Agent
+/// (`agent-closure-manual-worker-required`), and any current row that is
+/// neither the journal's original (`starting`/`running`, no result yet) nor
+/// the exact quarantine projection of that original (`stopping`)
+/// (`agent-completion-current-state-changed`); a terminal Agent refuses with
+/// `agent-closure-active-agent-required`. Effects: reads only. Limits: no
+/// process observation beyond the boot comparison, no authority check on the
+/// caller.
+pub(crate) fn closure_owner(
+    tx: &rusqlite::Transaction<'_>,
+    expected: &Agent,
+    receipt: &store::Completion<'_>,
+) -> Result<(Agent, Vec<u8>), AgentLaunchError> {
+    let epoch: i64 = tx.query_row("PRAGMA main.user_version", [], |row| row.get(0))?;
+    if epoch != crate::RECORDED_COMMAND_SCHEMA_VERSION {
+        return Err(AgentLaunchError::Refused("storage_version_conflict"));
+    }
+    previous_boot(expected)?;
+    let current =
+        crate::read_agent(tx, &expected.id).map_err(|e| AgentLaunchError::caused(e.code(), e))?;
+    crate::agent_store::verify_agent_ownership(tx, &current)
+        .map_err(|e| AgentLaunchError::caused(e.code(), e))?;
+    if matches!(current.status.as_str(), "completed" | "failed" | "interrupted") {
+        return Err(AgentLaunchError::Refused("agent-closure-active-agent-required"));
+    }
+    if current.role != "worker"
+        || current.native_mission.is_some()
+        || !matches!(current.origin.as_str(), "" | "operateur")
+    {
+        return Err(AgentLaunchError::Refused("agent-closure-manual-worker-required"));
+    }
+    let mut original = expected.clone();
+    original.desired = current.desired.clone();
+    let bound = match current.status.as_str() {
+        "starting" | "running" => {
+            current == original && current.native_execution_result.is_none()
+        }
+        "stopping" => {
+            // Exact projection written by store::quarantine on this original.
+            let mut quarantined = original.clone();
+            quarantined.status = "stopping".into();
+            quarantined.heartbeat = current.heartbeat.clone();
+            quarantined.activity = store::QUARANTINE_ACTIVITY.into();
+            quarantined.progress = receipt.progress.clone();
+            quarantined.native_execution_result = Some(receipt.details.clone());
+            quarantined.native_task_actions = None;
+            receipt.facts.apply(&mut quarantined);
+            current == quarantined
+        }
+        _ => false,
+    };
+    if !bound || !matches!(current.desired.as_str(), "" | "stop") {
+        return Err(AgentLaunchError::Refused(
+            "agent-completion-current-state-changed",
+        ));
+    }
+    let raw = crate::agent_launch::query(
+        tx,
+        "SELECT CAST(body AS BLOB) FROM main.agents WHERE id=?",
+        [&expected.id],
+        |rows| {
+            Ok(rows
+                .next()?
+                .ok_or(AgentLaunchError::Refused("agent-execution-missing"))?
+                .get(0)?)
+        },
+    )?;
+    Ok((current, raw))
+}
+/// Read the original a closure may bind to and check what the journal alone
+/// establishes: a recorded failure (failed process or incomplete output) and a
+/// confirmed kernel reap of the owned leader. A successful original refuses
+/// (`agent-closure-failed-original-required`); an unconfirmed reap refuses
+/// (`agent-closure-reap-not-confirmed`). Returns the journal and its digest.
+fn closure_original(directory: &LocalDirectory, id: &str) -> Result<(Journal, String), RootStoreError> {
+    let (journal, bytes) = read_journal(directory, id)?;
+    if !journal.failed && !journal.incomplete_output {
+        return Err(RootStoreError::Refused("agent-closure-failed-original-required"));
+    }
+    let facts: WaitFacts = swarm_wire_json::decode(journal.details.0.get().as_bytes()).map_err(|e|
+        RootStoreError::Launch(Box::new(AgentLaunchError::caused("agent-completion-wait-format", e))))?;
+    if facts.schema_version != 1 || facts.kernel_reaped != Some(true) {
+        return Err(RootStoreError::Refused("agent-closure-reap-not-confirmed"));
+    }
+    Ok((journal, format!("{:x}", Sha256::digest(&bytes))))
+}
+/// Borrow the journal as the settlement receipt of a closure. `failed` is
+/// forced: incomplete output is a failure even when the leader exit was lost.
+fn closure_receipt(journal: &Journal) -> store::Completion<'_> {
+    store::Completion {
+        exit_code: journal.exit_code,
+        failed: true,
+        interrupted: journal.interrupted,
+        stop_kind: journal.stop_kind.as_deref(),
+        reserved: &journal.reserved,
+        may_have_started: journal.may_have_started,
+        progress: &journal.progress,
+        details: &journal.details,
+        public_reply: &journal.public_reply,
+        facts: &journal.facts,
+    }
+}
+/// Show what an operator closure of `id` would bind to. Purpose: give the
+/// operator the receipt digest to copy and the outcome to expect, after the
+/// same journal and owner checks as the closure itself. Inputs: the Root
+/// connection and private directory, the Agent id. Output: identifiers, digest,
+/// proof and outcome. Errors: every journal and owner refusal, unchanged.
+/// Effects: one explicit read transaction, rolled back; nothing is written.
+/// Limits: an observation only; the state may change before the closure runs,
+/// which repeats every check in its own transaction.
+pub(crate) fn preview_operator_closure(
+    db: &mut rusqlite::Connection,
+    directory: &LocalDirectory,
+    id: &str,
+) -> Result<crate::AgentClosurePreview, RootStoreError> {
+    let (journal, receipt_sha256) = closure_original(directory, id)?;
+    let receipt = closure_receipt(&journal);
+    let mut tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)
+        .map_err(RootStoreError::Sql)?;
+    tx.set_drop_behavior(rusqlite::DropBehavior::Ignore);
+    let observed = closure_owner(&tx, &journal.expected, &receipt)
+        .map_err(|e| RootStoreError::Launch(Box::new(e)));
+    let (current, _) = crate::root_store::finished(observed, tx.rollback().map_err(RootStoreError::Sql))?;
+    Ok(crate::AgentClosurePreview {
+        schema_version: 1,
+        outcome: if journal.interrupted || current.desired == "stop" { "interrupted" } else { "failed" },
+        agent_id: current.id,
+        work_id: current.work_id,
+        task_id: current.task_id,
+        attempt_id: current.attempt_id,
+        status: current.status,
+        receipt_sha256,
+        incomplete_output: journal.incomplete_output,
+        owner_proof: PREVIOUS_BOOT,
+    })
+}
+/// Close a failed Agent by explicit operator decision. Purpose: settle an Agent
+/// left active after its supervisor vanished with a reboot, keeping the
+/// original failure. Inputs: Root connection, project root and private
+/// directory; the Agent id; the receipt digest the operator bound the request
+/// to; the engine-observed operator. Output: the terminal Agent, with
+/// `replayed` true when this exact closure was already recorded. Errors: a
+/// digest that is not the current original (`agent-closure-receipt-mismatch`),
+/// every journal and owner refusal, and every settlement error with its cause.
+/// Effects: one atomic settlement under the saved storage policy: Agent
+/// `failed` (or `interrupted` for a pending stop), task blocked for review,
+/// Work event, reservation per the original, lifecycle and incident log rows.
+/// A replay writes nothing. Limits: nothing is relaunched, refunded, signalled
+/// or accepted; the original journal file is never modified.
+pub(crate) fn close_by_operator(
+    db: &mut rusqlite::Connection,
+    root: &Path,
+    directory: &LocalDirectory,
+    id: &str,
+    receipt_sha256: &str,
+    operator: String,
+) -> Result<crate::AgentClosureOutcome, RootStoreError> {
+    let (journal, actual) = closure_original(directory, id)?;
+    if actual != receipt_sha256 {
+        return Err(RootStoreError::Refused("agent-closure-receipt-mismatch"));
+    }
+    let receipt = closure_receipt(&journal);
+    let closure = OperatorClosure { receipt_sha256: actual.clone(), operator };
+    let (agent, replayed) = crate::agent_storage_retry::execute(db, directory, true, |db, settings| {
+        let current = crate::read_agent(db, id).map_err(RootStoreError::Agent)?;
+        if matches!(current.status.as_str(), "completed" | "failed" | "interrupted") {
+            // Idempotent replay: one explicit read snapshot, no write.
+            let mut tx = db
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)
+                .map_err(RootStoreError::Sql)?;
+            tx.set_drop_behavior(rusqlite::DropBehavior::Ignore);
+            let observed = (|| {
+                let current = crate::read_agent(&tx, id).map_err(RootStoreError::Agent)?;
+                crate::agent_store::verify_agent_ownership(&tx, &current)
+                    .map_err(RootStoreError::Agent)?;
+                let original = &journal.expected;
+                if !matches!(current.status.as_str(), "failed" | "interrupted")
+                    || current.activity != store::OPERATOR_CLOSURE_ACTIVITY
+                    || current.native_execution_result.as_ref() != Some(&journal.details)
+                    || current.ended.is_empty()
+                    || current.attempt_id != original.attempt_id
+                    || current.supervisor_pid != original.supervisor_pid
+                    || current.supervisor_identity != original.supervisor_identity
+                    || current.host != original.host
+                {
+                    return Err(RootStoreError::Refused(
+                        "agent-completion-current-state-changed",
+                    ));
+                }
+                Ok((current, true))
+            })();
+            return crate::root_store::finished(observed, tx.rollback().map_err(RootStoreError::Sql));
+        }
+        store::complete_operator_closure(db, root, settings, &journal.expected, &receipt, &closure)
+            .map(|agent| (agent, false))
+            .map_err(|e| RootStoreError::Launch(Box::new(e)))
+    })?;
+    Ok(crate::AgentClosureOutcome { agent, replayed, receipt_sha256: actual, owner_proof: PREVIOUS_BOOT })
+}
+
+#[cfg(test)]
+#[path = "agent_completion_journal_closure_tests.rs"]
+mod closure_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -473,6 +737,18 @@ mod tests {
             departed(&agent).unwrap_err().code(),
             "agent-completion-supervisor-host-mismatch"
         );
+        // Operator closure admits only an earlier boot of this same host.
+        let now = "box:boot-b:pid:[4026531836]";
+        assert!(previous_boot_between("box:boot-a:pid:[4026531836]", now).is_ok());
+        for (recorded, code) in [
+            (now, "agent-closure-owner-same-boot"),
+            ("other:boot-a:pid:[4026531836]", "agent-closure-owner-host-foreign"),
+            ("box:boot-a:pid:[1]", "agent-closure-owner-host-foreign"),
+            ("box", "agent-closure-owner-host-foreign"),
+            ("", "agent-closure-owner-host-foreign"),
+        ] {
+            assert_eq!(previous_boot_between(recorded, now).unwrap_err().code(), code, "{recorded}");
+        }
         assert_ne!(name("a/b"), name("a-b"));
         assert!(!name("a/b").contains('/'));
     }

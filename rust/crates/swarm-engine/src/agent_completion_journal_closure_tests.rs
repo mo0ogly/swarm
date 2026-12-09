@@ -1,0 +1,252 @@
+//! Operator closure journeys on an owned fixture Root. Storage doubles only:
+//! no provider, process or live mission database is involved.
+use super::*;
+use crate::{RootStore, SystemEnvironment};
+use std::path::PathBuf;
+
+/// Where the recorded supervisor ran, relative to the current host.
+#[derive(Clone, Copy, PartialEq)]
+enum Boot {
+    Previous,
+    Same,
+    ForeignHost,
+}
+/// What the original journal recorded.
+#[derive(Clone, Copy)]
+struct Original {
+    failed: bool,
+    incomplete: bool,
+    reaped: bool,
+}
+const FAILED_INCOMPLETE: Original = Original { failed: true, incomplete: true, reaped: true };
+
+struct Fixture {
+    root: PathBuf,
+    work: String,
+    journal: Journal,
+}
+impl Fixture {
+    /// Initialize a native Root through public commands, then seed one running
+    /// manual worker whose supervisor host follows `boot`, and publish its
+    /// original completion journal. `origin` is the recorded Agent origin.
+    fn new(boot: Boot, original: Original, origin: &str) -> Self {
+        let root = crate::fixture_root("closure-fixture-");
+        let mut store = RootStore::initialize(&root, &mut SystemEnvironment).unwrap();
+        let work = store.execute_external("", "work.create", br#"{"schema_version":1,"event_id":"create","expected_revision":0,"title":"Closure","objective":"Storage contract","scope":"Fixture","criteria":["Proof"]}"#, &mut SystemEnvironment).unwrap().result.work.id;
+        store.execute_external(&work, "task.add", br#"{"schema_version":1,"event_id":"add","expected_revision":1,"id":"task","title":"Closure","deliverable":"Report","criteria":["Proof"]}"#, &mut SystemEnvironment).unwrap();
+        let settings = store.settings().unwrap();
+        store.close().unwrap();
+        let db = rusqlite::Connection::open(root.join(".swarm/state.db")).unwrap();
+        crate::register_identity_plan_projection(&db).unwrap();
+        let mut recorded = crate::read_recorded_work(&db, &work).unwrap();
+        let task = &mut recorded.tasks.as_mut().unwrap()[0];
+        task.status = "running".into();
+        task.attempts = Some(vec![crate::Attempt {
+            id: "attempt".into(),
+            status: "running".into(),
+            started: "2026-11-29T00:00:00Z".into(),
+            ended: String::new(),
+        }]);
+        db.execute("UPDATE works SET body=? WHERE id=?", rusqlite::params![crate::encode_model(&recorded).unwrap(), work]).unwrap();
+        let current = crate::SupervisorIdentity::current().unwrap();
+        let (name, now, namespace) = host_parts(current.host()).unwrap();
+        let host = match boot {
+            Boot::Previous => format!("{name}:boot-before-restart:{namespace}"),
+            Boot::Same => format!("{name}:{now}:{namespace}"),
+            Boot::ForeignHost => format!("{name}-elsewhere:boot-before-restart:{namespace}"),
+        };
+        let prompt = "Controlled closure fixture";
+        let agent = crate::decode_agent(&serde_json::to_vec(&serde_json::json!({
+            "id":"session","work_id":work,"task_id":"task","attempt_id":"attempt","workspace":root,
+            "status":"running","role":"worker","origin":origin,
+            "supervisor_pid":4242,"supervisor_identity":"1000","child_pid":4243,"child_identity":"1001",
+            "host":host,"started":"2026-11-29T00:00:00Z","heartbeat":"2026-11-29T00:01:00Z","prompt":prompt,
+            "native_execution":{"schema_version":1,"settings_revision":settings.revision,"work_revision":2,
+                "context_sha256":crate::provider_configuration::configuration_digest(prompt.as_bytes()),
+                "phase":"permission_recorded","policy":settings.values.agent_execution_policy().unwrap()}
+        })).unwrap()).unwrap();
+        db.execute("INSERT INTO agents(id,work_id,task_id,cwd,status,body,request) VALUES('session',?,'task',?,'running',?,?)",
+            rusqlite::params![work, root.to_str().unwrap(), crate::encode_model(&agent).unwrap(), b"{}".as_slice()]).unwrap();
+        db.close().unwrap();
+        let details = crate::model_wire::persisted_raw(&serde_json::json!({
+            "schema_version":1,"kernel_reaped":original.reaped,"workspace_release_confirmed":!original.incomplete,
+            "recovery_required":original.incomplete,"output_complete":!original.incomplete,
+            "gate_release_attempted":true,"provider_may_have_started":true,"private_gate_eof":true,
+            "private_gate_invalid":false,"pre_exec_failure":null,"process_error":"process-control"
+        })).unwrap();
+        let facts = CompletionFacts { usage: None, reported_model: None, raw: crate::model_wire::persisted_raw(&serde_json::json!({"schema_version":1})).unwrap() };
+        let directory = LocalDirectory::open(&root.join(".swarm")).unwrap();
+        let reserved = None;
+        let progress = crate::AgentProgress::default();
+        persist(&directory, &agent, &store::Completion {
+            exit_code: None, failed: original.failed, interrupted: false, stop_kind: None,
+            reserved: &reserved, may_have_started: true, progress: &progress,
+            details: &details, public_reply: "", facts: &facts,
+        }, original.incomplete).unwrap();
+        let (journal, _) = read_journal(&directory, "session").unwrap();
+        directory.close().unwrap();
+        Self { root, work, journal }
+    }
+    fn db(&self) -> rusqlite::Connection {
+        let db = rusqlite::Connection::open(self.root.join(".swarm/state.db")).unwrap();
+        crate::register_identity_plan_projection(&db).unwrap();
+        db
+    }
+    /// Everything a refusal must leave untouched.
+    fn state(&self) -> (crate::Agent, crate::Work, i64, i64) {
+        let db = self.db();
+        let state = (
+            crate::read_agent(&db, "session").unwrap(),
+            crate::read_recorded_work(&db, &self.work).unwrap(),
+            db.query_row("SELECT count(*) FROM agent_logs", [], |r| r.get(0)).unwrap(),
+            db.query_row("SELECT count(*) FROM events", [], |r| r.get(0)).unwrap(),
+        );
+        db.close().unwrap();
+        state
+    }
+    fn digest(&self) -> String {
+        format!("{:x}", Sha256::digest(std::fs::read(self.root.join(".swarm").join(name("session"))).unwrap()))
+    }
+    fn request(&self, agent: &str, digest: &str) -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({"schema_version":1,"agent_id":agent,"receipt_sha256":digest})).unwrap()
+    }
+    fn close(&self, raw: &[u8]) -> Result<crate::AgentClosureOutcome, RootStoreError> {
+        let mut store = RootStore::open(&self.root, true).unwrap();
+        let result = store.close_abandoned_agent("session", raw, &mut SystemEnvironment);
+        store.close().unwrap();
+        result
+    }
+    fn preview(&self) -> Result<crate::AgentClosurePreview, RootStoreError> {
+        let mut store = RootStore::open(&self.root, false).unwrap();
+        let result = store.preview_agent_closure("session");
+        store.close().unwrap();
+        result
+    }
+    /// Rewrite the stored row as store::quarantine would have left it.
+    fn quarantine_row(&self, activity: &str) {
+        let db = self.db();
+        let mut agent = crate::read_agent(&db, "session").unwrap();
+        agent.status = "stopping".into();
+        agent.heartbeat = "2026-11-29T00:02:00Z".into();
+        agent.activity = activity.into();
+        agent.progress = self.journal.progress.clone();
+        agent.native_execution_result = Some(self.journal.details.clone());
+        agent.native_task_actions = None;
+        self.journal.facts.apply(&mut agent);
+        db.execute("UPDATE agents SET status='stopping',body=? WHERE id='session'", [crate::encode_model(&agent).unwrap()]).unwrap();
+        db.close().unwrap();
+    }
+}
+impl Drop for Fixture {
+    /// Retain a failed fixture for diagnosis; remove only this owned root on success.
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            std::fs::remove_dir_all(&self.root).unwrap();
+        }
+    }
+}
+
+/// Valid witness: a running Agent with a failed, incomplete original from an
+/// earlier boot is previewed, closed once and replayed without a second write.
+#[test]
+fn operator_closure_settles_failed_original_once() {
+    let f = Fixture::new(Boot::Previous, FAILED_INCOMPLETE, "operateur");
+    let before = f.state();
+    // Reproducer of the blocked mission: the supported reconcile refuses.
+    let mut store = RootStore::open(&f.root, true).unwrap();
+    assert_eq!(store.reconcile_agent("session", &mut SystemEnvironment).err().unwrap().code(), "agent-completion-output-recovery-required");
+    store.close().unwrap();
+    let preview = f.preview().unwrap();
+    assert_eq!(f.state(), before, "preview writes nothing");
+    assert_eq!(preview.receipt_sha256, f.digest());
+    assert_eq!((preview.status.as_str(), preview.outcome, preview.owner_proof, preview.incomplete_output), ("running", "failed", PREVIOUS_BOOT, true));
+    let journal_bytes = std::fs::read(f.root.join(".swarm").join(name("session"))).unwrap();
+    let outcome = f.close(&f.request("session", &preview.receipt_sha256)).unwrap();
+    assert!(!outcome.replayed);
+    assert_eq!(outcome.agent.status, "failed");
+    assert_eq!(outcome.agent.activity, store::OPERATOR_CLOSURE_ACTIVITY);
+    assert_eq!(outcome.agent.native_execution_result.as_ref(), Some(&f.journal.details), "original failure kept");
+    assert!(!outcome.agent.ended.is_empty());
+    let after = f.state();
+    assert_eq!(after.0, outcome.agent);
+    let task = &after.1.tasks.as_ref().unwrap()[0];
+    assert_eq!(task.status, "blocked", "task is not accepted");
+    assert_eq!(after.1.revision, before.1.revision + 1);
+    assert_eq!(after.3, before.3 + 1, "one Work event");
+    let db = f.db();
+    let logs: Vec<(String, String)> = db.prepare("SELECT kind,message FROM agent_logs WHERE agent_id='session' ORDER BY seq").unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<Result<_, _>>().unwrap();
+    db.close().unwrap();
+    assert_eq!(logs.len(), 2);
+    assert_eq!(logs[0], ("lifecycle".into(), store::OPERATOR_CLOSURE_ACTIVITY.into()));
+    assert_eq!(logs[1].0, "incident");
+    assert!(logs[1].1.starts_with(&format!("closure=operator proof=previous-boot receipt_sha256={} operator=", preview.receipt_sha256)), "{}", logs[1].1);
+    assert_eq!(std::fs::read(f.root.join(".swarm").join(name("session"))).unwrap(), journal_bytes, "original journal untouched");
+    // Replay: same request, no write.
+    let replay = f.close(&f.request("session", &preview.receipt_sha256)).unwrap();
+    assert!(replay.replayed);
+    assert_eq!(replay.agent, outcome.agent);
+    assert_eq!(f.state(), after);
+    // A terminal Agent is no longer previewable as a closure subject.
+    assert_eq!(f.preview().unwrap_err().code(), "agent-closure-active-agent-required");
+}
+
+/// The quarantined projection (`stopping`, original result already attached)
+/// closes like the running original; any other `stopping` row refuses.
+#[test]
+fn operator_closure_binds_exact_quarantine_projection() {
+    let f = Fixture::new(Boot::Previous, FAILED_INCOMPLETE, "operateur");
+    f.quarantine_row("Texte modifié hors moteur");
+    let before = f.state();
+    assert_eq!(f.close(&f.request("session", &f.digest())).err().unwrap().code(), "agent-completion-current-state-changed");
+    assert_eq!(f.state(), before);
+    f.quarantine_row(store::QUARANTINE_ACTIVITY);
+    assert_eq!(f.preview().unwrap().status, "stopping");
+    let outcome = f.close(&f.request("session", &f.digest())).unwrap();
+    assert_eq!(outcome.agent.status, "failed");
+    assert_eq!(f.state().1.tasks.as_ref().unwrap()[0].status, "blocked");
+}
+
+/// Each refusal keeps Agent, Work, logs and events exactly as they were.
+#[test]
+fn operator_closure_refusals_have_no_effect() {
+    let success = Original { failed: false, incomplete: false, reaped: true };
+    let unreaped = Original { failed: true, incomplete: true, reaped: false };
+    for (boot, original, origin, code) in [
+        (Boot::Same, FAILED_INCOMPLETE, "operateur", "agent-closure-owner-same-boot"),
+        (Boot::ForeignHost, FAILED_INCOMPLETE, "operateur", "agent-closure-owner-host-foreign"),
+        (Boot::Previous, success, "operateur", "agent-closure-failed-original-required"),
+        (Boot::Previous, unreaped, "operateur", "agent-closure-reap-not-confirmed"),
+        (Boot::Previous, FAILED_INCOMPLETE, "conducteur", "agent-closure-manual-worker-required"),
+    ] {
+        let f = Fixture::new(boot, original, origin);
+        let before = f.state();
+        assert_eq!(f.preview().unwrap_err().code(), code);
+        assert_eq!(f.close(&f.request("session", &f.digest())).err().unwrap().code(), code);
+        assert_eq!(f.state(), before, "{code}");
+    }
+    let f = Fixture::new(Boot::Previous, FAILED_INCOMPLETE, "operateur");
+    let before = f.state();
+    for (raw, code) in [
+        (f.request("session", &"0".repeat(64)), "agent-closure-receipt-mismatch"),
+        (f.request("other", &f.digest()), "agent-closure-request-agent-mismatch"),
+        (br#"{"schema_version":1,"agent_id":"session"}"#.to_vec(), "agent-closure-request-invalid"),
+    ] {
+        assert_eq!(f.close(&raw).err().unwrap().code(), code);
+        assert_eq!(f.state(), before, "{code}");
+    }
+    // A read-only Root refuses before any decode.
+    let mut store = RootStore::open(&f.root, false).unwrap();
+    assert_eq!(store.close_abandoned_agent("session", &f.request("session", &f.digest()), &mut SystemEnvironment).err().unwrap().code(), "root-read-only");
+    store.close().unwrap();
+    // A row changed after the original (new heartbeat) is not that original.
+    let db = f.db();
+    db.execute("UPDATE agents SET body=json_set(CAST(body AS TEXT),'$.heartbeat','2026-11-29T00:09:00Z') WHERE id='session'", []).unwrap();
+    db.close().unwrap();
+    let before = f.state();
+    assert_eq!(f.close(&f.request("session", &f.digest())).err().unwrap().code(), "agent-completion-current-state-changed");
+    assert_eq!(f.state(), before);
+    // The valid witness still works on a pristine fixture with these inputs.
+    let witness = Fixture::new(Boot::Previous, FAILED_INCOMPLETE, "operateur");
+    assert!(!witness.close(&witness.request("session", &witness.digest())).unwrap().replayed);
+}

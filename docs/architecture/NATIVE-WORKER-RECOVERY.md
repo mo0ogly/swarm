@@ -602,3 +602,74 @@ ni acceptation.
 Les refus connus de budget ou d’occupation précèdent la création de la copie.
 Un refus plus tardif peut conserver la copie attribuée. Reprendre avec le même
 identifiant d’événement et les mêmes paramètres après vérification du refus.
+
+### Clore un agent dont le superviseur a disparu au redémarrage
+
+Après un redémarrage de la machine, un agent peut rester noté actif alors que
+son superviseur n’existe plus. `agent reconcile` rejoue uniquement un journal
+de fin complet, observé sur le même démarrage. Il refuse donc ces agents avec
+`agent-completion-output-recovery-required` (sortie incomplète) ou
+`agent-completion-supervisor-host-mismatch` (hôte d’un démarrage antérieur).
+Tant qu’un agent reste actif, le moteur refuse d’attacher un contrôle aux
+tâches de la mission (`task-active-agents`).
+
+La clôture opérateur termine un tel agent en conservant son échec d’origine.
+Elle se fait en deux commandes.
+
+1. `swarm-rust agent closure-preview AGENT --root RACINE --json` ouvre la
+   racine en lecture seule et affiche l’empreinte `receipt_sha256` du journal
+   de fin d’origine, l’issue prévue et la preuve retenue. Rien n’est écrit.
+2. `swarm-rust agent close-abandoned AGENT --root RACINE --input DEMANDE.json --json`
+   applique la demande `{"schema_version":1,"agent_id":"AGENT","receipt_sha256":"…"}`.
+
+Le moteur clôt seulement si toutes ces conditions sont réunies.
+
+- Le journal de fin d’origine existe, il enregistre un échec ou une sortie
+  incomplète, et il confirme la récolte du processus par le noyau.
+- L’empreinte de la demande est celle du journal présent.
+- Le superviseur enregistré appartient au même nom d’hôte et au même espace de
+  PID, avec un identifiant de démarrage différent de l’actuel
+  (preuve `previous-boot`).
+- L’agent est un worker manuel, sans mission automatique.
+- La ligne de l’agent est exactement celle du journal, ou sa mise en
+  quarantaine par le moteur (`stopping`).
+
+L’agent passe à `failed` (ou `interrupted` si un arrêt opérateur était
+demandé). Le résultat d’exécution reste celui du journal d’origine. La tâche
+passe à `blocked` et exige une revue : la clôture ne vaut ni validation ni
+acceptation. Rien n’est relancé, remboursé ni signalé. Le journal de fin n’est
+jamais modifié. L’agent, la tâche, l’événement de mission et les deux lignes de
+journal d’agent sont écrits dans une seule transaction.
+
+Une demande identique rejouée renvoie `replayed: true` sans écriture.
+
+| Refus | Cause |
+| --- | --- |
+| `agent-closure-request-invalid` | Demande mal formée ou champ inconnu |
+| `agent-closure-request-agent-mismatch` | L’identifiant de la demande diffère de celui de la commande |
+| `agent-closure-receipt-mismatch` | L’empreinte ne correspond pas au journal présent |
+| `agent-closure-failed-original-required` | Le journal d’origine enregistre une réussite |
+| `agent-closure-reap-not-confirmed` | Le journal ne confirme pas la récolte du processus |
+| `agent-closure-owner-same-boot` | Superviseur du démarrage courant : utiliser `agent reconcile` |
+| `agent-closure-owner-host-foreign` | Autre nom d’hôte, autre espace de PID ou hôte illisible |
+| `agent-closure-manual-worker-required` | Agent de mission automatique ou rôle autre que worker |
+| `agent-closure-active-agent-required` | Agent déjà terminé par une autre voie |
+| `agent-completion-current-state-changed` | La ligne de l’agent a changé depuis le journal |
+| `agent-completion-journal-missing` | Aucun journal de fin : cas non couvert |
+
+Chaque refus laisse l’agent, la mission, les journaux et les événements
+inchangés. Le journal d’agent garde une ligne `lifecycle` avec le texte fixe de
+clôture et une ligne `incident` de la forme
+`closure=operator proof=previous-boot receipt_sha256=… operator=…`. Elles se
+lisent dans Suivi → Journaux et par `/api/v1/agent-logs`.
+
+Limites. Deux machines qui partagent un nom d’hôte et une racine ne sont pas
+distinguées par la preuve de démarrage ; la demande explicite de l’opérateur
+couvre ce cas. Un agent sans journal de fin, un agent de mission automatique
+et un journal d’origine réussi venant d’un démarrage antérieur restent hors de
+cette commande. La commande existe en ligne de commande ; l’interface web ne
+l’expose pas encore.
+
+La [recette](../../tools/verification/recipes/agent-operator-closure.json)
+exerce le témoin valide, la quarantaine, le rejeu et chaque refus sur une
+racine de fixture.

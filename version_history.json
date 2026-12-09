@@ -2037,6 +2037,10 @@
       {
         "fr": "Journal de soumission task.submit : le refus d'un agent réclamé inexistant n'écrit pas de ligne — la clé étrangère partagée agent_logs→agents (foreign_keys=ON) l'interdit, y compris pour un identifiant vide. La trace vit au point d'appel (code stable dans la réponse CLI/API, registre d'attribution du démon pour un appel relayé). Garde de non-régression sur un schéma avec FK activée ; doc Admin-Debug FR/EN.",
         "en": "task.submit submission journal: a refusal carrying a nonexistent claimed agent writes no row — the shared agent_logs→agents foreign key (foreign_keys=ON) forbids it, including for an empty id. The trace lives at the call site (stable code in the CLI/API response, the daemon attribution ledger for a relayed call). Regression guard on an FK-enabled schema; Admin-Debug FR/EN doc."
+      },
+      {
+        "fr": "Clôture opérateur d'un agent en échec dont le superviseur a disparu au redémarrage : `agent closure-preview` affiche l'empreinte du journal de fin d'origine, `agent close-abandoned` clôt l'agent en `failed` en conservant cet échec, tâche bloquée pour revue, sans relance ni acceptation. Preuve exigée : même hôte, démarrage antérieur. Rejeu sans écriture ; chaque refus est sans effet.",
+        "en": "Operator closure of a failed agent whose supervisor vanished with a reboot: `agent closure-preview` prints the digest of the original completion journal, `agent close-abandoned` closes the agent as `failed` and keeps that failure, task blocked for review, no relaunch and no acceptance. Required proof: same host, earlier boot. Replay writes nothing; every refusal has no effect."
       }
     ]
   },

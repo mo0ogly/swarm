@@ -1793,6 +1793,48 @@ impl RootStore {
         crate::agent_completion_journal::recover(&mut self.db, &self.root, &self.directory, id)
     }
 
+    /// Show what an operator closure of this Agent would bind to; see
+    /// [`crate::AgentClosurePreview`]. Runs the journal and owner checks of the
+    /// closure in one read transaction and writes nothing. Refusals keep their
+    /// stable code. The observation can be stale by the time a closure runs;
+    /// the closure repeats every check.
+    #[cfg(target_os = "linux")]
+    pub fn preview_agent_closure(&mut self, id: &str) -> Result<crate::AgentClosurePreview, RootStoreError> {
+        crate::agent_completion_journal::preview_operator_closure(&mut self.db, &self.directory, id)
+    }
+    /// Close, by explicit operator request, a failed Agent whose supervisor
+    /// belonged to an earlier boot of this host. `raw` is the strict version 1
+    /// request; its `agent_id` must equal `id` and its `receipt_sha256` the
+    /// digest of the current original journal (read it with
+    /// [`Self::preview_agent_closure`]). The Agent becomes `failed` (or
+    /// `interrupted` for a pending stop) and its task is blocked for review,
+    /// atomically; a repeated identical request returns `replayed` without a
+    /// write. A read-only Root, a malformed request, a mismatched id or digest,
+    /// a successful or unreaped original, a same-boot or foreign owner, a
+    /// mission-bound Agent and a changed row all refuse with their stable code
+    /// and no effect. Nothing is relaunched, refunded, signalled or accepted.
+    #[cfg(target_os = "linux")]
+    pub fn close_abandoned_agent<E: WorkEnvironment>(
+        &mut self,
+        id: &str,
+        raw: &[u8],
+        environment: &mut E,
+    ) -> Result<crate::AgentClosureOutcome, RootStoreError> {
+        if !self.writable {
+            return Err(RootStoreError::Refused("root-read-only"));
+        }
+        crate::check_command_input_size(raw).map_err(RootStoreError::Input)?;
+        let request = crate::decode_agent_closure_request(raw)
+            .map_err(|e| RootStoreError::Launch(Box::new(e)))?;
+        if request.agent_id != id {
+            return Err(RootStoreError::Refused("agent-closure-request-agent-mismatch"));
+        }
+        let operator = environment.operator().map_err(RootStoreError::Runtime)?;
+        crate::agent_completion_journal::close_by_operator(
+            &mut self.db, &self.root, &self.directory, id, &request.receipt_sha256, operator,
+        )
+    }
+
     /// Read all retained attempts newest first, without a recent-UI count ceiling.
     /// Invalid history refuses the read; no missing prices/usage or live identity
     /// is invented. This is observation only and changes no stored state.

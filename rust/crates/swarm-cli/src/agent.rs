@@ -38,6 +38,10 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
     if a.pos.get(1).is_some_and(|v| v == "history") {
         return super::agent_history::execute(a, out);
     }
+    #[cfg(target_os = "linux")]
+    if a.pos.get(1).is_some_and(|v| matches!(v.as_str(), "closure-preview" | "close-abandoned")) {
+        return closure(a, out);
+    }
     if a.pos.get(1).is_some_and(|v| v == "list") {
         return list(a, out);
     }
@@ -170,6 +174,80 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
             primary
         }
     })
+}
+
+/// Preview or apply the explicit operator closure of a failed Agent whose
+/// supervisor belonged to an earlier boot of this host.
+/// `agent closure-preview ID` opens the Root read-only and prints what a
+/// closure would bind to, including the receipt digest to copy.
+/// `agent close-abandoned ID --input FILE` applies the strict version 1 request
+/// `{schema_version, agent_id, receipt_sha256}`. Both need an exact ID; the
+/// closure needs an input and the preview refuses one. Engine refusals keep
+/// their stable code and change nothing. The output never carries the prompt,
+/// capture, host or process stamps. When the closure is recorded but output or
+/// close fails, the error says so and asks to re-read the Agent before any
+/// replay; a replay of the same request writes nothing. The task is never
+/// accepted by this command.
+#[cfg(target_os = "linux")]
+fn closure(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
+    let apply = a.pos[1] == "close-abandoned";
+    if a.pos.len() != 3 || apply == a.input.is_empty() || !a.output.is_empty()
+        || a.server || !a.task.is_empty() || a.phase != "delivery" {
+        return Err(CliError::Usage);
+    }
+    let english = a.language == "en";
+    let root_error = |e| CliError::Root(Box::new(e));
+    let raw = if !apply {
+        None
+    } else if a.input == "-" {
+        Some(swarm_engine::read_command_document(&mut std::io::stdin().lock()).map_err(CliError::CommandInput)?)
+    } else {
+        Some(swarm_engine::read_command_file(Path::new(&a.input)).map_err(CliError::CommandInput)?)
+    };
+    let mut store = swarm_engine::RootStore::open(Path::new(&a.root), apply).map_err(root_error)?;
+    let mut recorded = false;
+    let result = (|| {
+        let Some(raw) = raw.as_deref() else {
+            let preview = store.preview_agent_closure(&a.pos[2]).map_err(root_error)?;
+            return if a.json {
+                json_bytes(&preview).map_err(CliError::Output)
+            } else if english {
+                Ok(format!("Agent {} ({}) can be closed by the operator: outcome {}, proof {}.\nReceipt digest to copy into the request: {}\nNothing was changed.\n",
+                    preview.agent_id, preview.status, preview.outcome, preview.owner_proof, preview.receipt_sha256).into_bytes())
+            } else {
+                Ok(format!("L’agent {} ({}) peut être clos par l’opérateur : issue {}, preuve {}.\nEmpreinte du journal à recopier dans la demande : {}\nRien n’a été modifié.\n",
+                    preview.agent_id, preview.status, preview.outcome, preview.owner_proof, preview.receipt_sha256).into_bytes())
+            };
+        };
+        let outcome = store
+            .close_abandoned_agent(&a.pos[2], raw, &mut swarm_engine::SystemEnvironment)
+            .map_err(root_error)?;
+        recorded = !outcome.replayed;
+        if a.json {
+            json_bytes(&serde_json::json!({"schema_version":1,"agent_id":outcome.agent.id,"work_id":outcome.agent.work_id,
+                "task_id":outcome.agent.task_id,"status":outcome.agent.status,"replayed":outcome.replayed,
+                "receipt_sha256":outcome.receipt_sha256,"owner_proof":outcome.owner_proof,"accepted_by_closure":false}))
+                .map_err(CliError::Output)
+        } else {
+            Ok(match (outcome.replayed, english) {
+                (false, true) => format!("Agent {} closed as {}; the original failure is kept and the task still requires review.\n", outcome.agent.id, outcome.agent.status),
+                (true, true) => format!("Agent {} was already closed as {}; nothing was changed.\n", outcome.agent.id, outcome.agent.status),
+                (false, false) => format!("Agent {} clos en {} ; l’échec d’origine est conservé et la tâche exige encore une revue.\n", outcome.agent.id, outcome.agent.status),
+                (true, false) => format!("L’agent {} était déjà clos en {} ; rien n’a été modifié.\n", outcome.agent.id, outcome.agent.status),
+            }.into_bytes())
+        }
+    })();
+    let result = match (result, store.close()) {
+        (Ok(bytes), Ok(())) => write_output(out, &bytes),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(_), Err(error)) => Err(root_error(error)),
+        (Err(primary), Err(cleanup)) => Err(CliError::RootCleanup {
+            primary: Box::new(primary), cleanup: Box::new(cleanup),
+        }),
+    };
+    result.map(|()| 0).map_err(|primary| if recorded {
+        CliError::AgentExecutionPreserved { primary: Box::new(primary), english }
+    } else { primary })
 }
 
 /// Project a prepared agent's retained scope for explicit operator mapping.
