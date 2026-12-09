@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import select
 import traceback
 from urllib.parse import urlencode
@@ -27,6 +28,19 @@ import rust_native_http_cli as native
 from rust_native_http_mission import request
 from rust_mission_report_relay import rows
 from rust_mission_watch_worker import check as _kernel_check
+
+
+def _instant(text):
+    """Return a comparable (second, nanosecond) key for one engine UTC timestamp.
+
+    Accepts only the engine's ``YYYY-MM-DDTHH:MM:SS[.fraction]Z`` form with one to
+    nine fractional digits; anything else raises instead of comparing as text.
+    Both compared values must come from the same host clock; this orders two
+    recorded instants and proves nothing about wall-clock accuracy.
+    """
+    match=re.fullmatch(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z',text)
+    if match is None:raise ValueError('engine UTC timestamp required: '+repr(text))
+    return (match.group(1),int((match.group(2) or '0').ljust(9,'0')))
 
 
 def assert_resources(owned, agents, *, expected_task_status='blocked'):
@@ -638,6 +652,12 @@ def run(binary, profile, out, *, project_subdir="", publication_refusal=False, g
                 waiting=rows(f,'SELECT workspace,state,agent_id,acquired_at FROM workspace_turns WHERE work_id=? AND task_id=?',(f.work,other))
                 expected=str(storage/'copies'/(other+'-1')/project_subdir)
                 assert waiting in ([(expected,'waiting','','')],[(expected,'released','','')]),waiting
+                if waiting[0][1]=='released':
+                    # A release is accepted only as the consequence of this
+                    # turn's recorded pause, never one that preceded it.
+                    released=rows(f,'SELECT released_at FROM workspace_turns WHERE work_id=? AND task_id=?',(f.work,other))
+                    paused=rows(f,'SELECT at FROM events WHERE work_id=? AND id=? AND kind=?',(f.work,'managed-auto-pause-'+str(turn),'mission.pause'))
+                    assert len(released)==1 and len(paused)==1 and _instant(released[0][0])>=_instant(paused[0][0]),(released,paused)
                 assert not (storage/'copies'/(other+'-1')).exists()
                 passed('managed-auto-waiting-FIFO-does-not-create-second-copy')
             assert rendezvous.release()==dict(nonce=nonce,release=True)
