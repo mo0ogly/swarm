@@ -55,8 +55,9 @@ impl State {
 }
 
 /// One register row. `sequence` increases by exactly one per transition and is
-/// the compare-and-swap key. `receipt_sha256` is set from `Ready` onwards and
-/// `intent_id`/`intent_mode` from `PublicationCommitted` onwards.
+/// the compare-and-swap key. `receipt_sha256` is set when the job passes through
+/// `Ready`; a job published without any original never has one.
+/// `intent_id`/`intent_mode` are set from `PublicationCommitted` onwards.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Progress {
     pub job_id: String,
@@ -159,8 +160,10 @@ fn valid(row: &Progress) -> Result<(), E> {
     let shape = match row.state {
         State::AwaitingOriginal => receipt.is_none() && intent == (None, None),
         State::Ready => receipt.is_some_and(digest) && intent == (None, None),
+        // A job retired before any original (unstarted mode) publishes with no
+        // receipt hash; when one is present it must be a digest.
         State::PublicationCommitted | State::Final => {
-            receipt.is_some_and(digest) && matches!(intent, (Some(id), Some(mode)) if named(id) && named(mode))
+            receipt.is_none_or(digest) && matches!(intent, (Some(id), Some(mode)) if named(id) && named(mode))
         }
     };
     if !named(&row.job_id) || row.sequence < 1 || !shape {
@@ -249,7 +252,7 @@ fn advance(db: &Connection, old: &Progress, new: &Progress) -> Result<(), E> {
     valid(new)?;
     let forward = matches!(
         (old.state, new.state),
-        (State::AwaitingOriginal, State::Ready)
+        (State::AwaitingOriginal, State::Ready | State::PublicationCommitted)
             | (State::Ready, State::PublicationCommitted)
             | (State::PublicationCommitted, State::Final)
     );
@@ -401,10 +404,17 @@ mod tests {
         let db = database(&[]);
         db.execute("INSERT INTO native_review_jobs(id) VALUES('review-1')", []).unwrap();
         let enrolled = enroll(&db, "review-1").unwrap();
-        // Skipping `Ready` yields a committed row without an original hash:
-        // refused on shape, before the transition table is consulted.
-        assert_eq!(code(commit_publication(&db, &enrolled, "intent-1", "verdict")), "review-progress-row-invalid");
-        assert!(row(&db, "review-1").unwrap() == Some(enrolled.clone()));
+        // A job with no original may engage directly (unstarted mode); it can
+        // then never become `Ready`, so it is never offered to a selector.
+        db.execute("INSERT INTO native_review_jobs(id) VALUES('review-0')", []).unwrap();
+        let bare = enroll(&db, "review-0").unwrap();
+        let engaged = commit_publication(&db, &bare, "intent-0", "unstarted").unwrap();
+        assert!(engaged.receipt_sha256.is_none() && ready_unengaged(&db, "review-0").unwrap().is_none());
+        // Going back to ready would be a ready row carrying an intention: refused on shape.
+        assert_eq!(code(ready(&db, &engaged, HASH)), "review-progress-row-invalid");
+        assert!(row(&db, "review-0").unwrap() == Some(engaged.clone()));
+        assert!(finalize(&db, &engaged, "intent-0").unwrap().state == State::Final);
+        assert_eq!(code(finalize(&db, &enrolled, "intent-1")), "review-progress-intent-mismatch");
         assert_eq!(code(enroll(&db, "review-1")), "other-error");
         let ready_row = ready(&db, &enrolled, HASH).unwrap();
         assert_eq!(code(ready(&db, &enrolled, HASH)), "review-progress-state-changed");

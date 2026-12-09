@@ -91,6 +91,18 @@ fn stage_using(root_store:&RootStore,tx:&mut Transaction<'_>,settings:crate::Eng
             return Err(E::Refused("review-attempt-already-reviewed"));
         }
     }
+    // E1 ET-02: on the automatic mission path, any other review still running in
+    // this Work must be enrolled, ready and unengaged inside this same claim
+    // transaction. A direct request by task ID (no lease) keeps its behavior.
+    if lease.is_some() {
+        for other in candidate.tasks.iter().flatten().filter(|t| t.id != preview.task_id) {
+            if let Some(review) = other.independent_review.as_deref().filter(|r| r.state == "running") {
+                if super::progress::ready_unengaged(tx, &review.id).map_err(|e| E::Launch(Box::new(e)))?.is_none() {
+                    return Err(E::Refused("review-running-state-requires-reconciliation"));
+                }
+            }
+        }
+    }
     let review_id =
         crate::generate_identifier("review-").map_err(|e| caused("review-identifier", e))?;
     let at = crate::system_timestamp().map_err(|e| caused("review-claim-clock", e))?;

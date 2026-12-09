@@ -1,4 +1,5 @@
 //! Original reviewer result publication; no provider call or task acceptance.
+use super::progress;
 use super::{
     guard, journal,
     store::{self, Job, Phase},
@@ -509,7 +510,62 @@ pub(super) enum Mode {
     StaleOriginal,
     Unstarted,
 }
+/// E1 ET-03: commit this publisher's intention before any publication effect.
+///
+/// Runs in its own committed transaction, before candidate custody and before
+/// any file is written. Returns `None` for a historical job or a job already
+/// terminal (replay publishes nothing new). An enrolled job awaiting its
+/// original is first marked ready from the verified stored original, except
+/// in unstarted mode where no original exists. A job already engaged is
+/// resumed only in the same mode (ET-07); another mode refuses with
+/// `review-progress-mode-changed`, never a silent switch. After this returns
+/// `Some`, the register stays engaged whatever happens next: an error does not
+/// return the job to ready. Grants no publication right by itself.
+fn engage(root: &RootStore, id: &str, mode: Mode) -> Result<Option<progress::Progress>, E> {
+    let label = match mode {
+        Mode::Verdict => "verdict",
+        Mode::FailedOriginal => "failed-original",
+        Mode::StaleOriginal => "stale-original",
+        Mode::Unstarted => "unstarted",
+    };
+    crate::agent_storage_retry::execute_borrowed(&root.db, &root.directory, false, |_, _| {
+        transaction::apply(root, |tx| {
+            let job = store::job(tx, id)
+                .map_err(|e| E::Launch(Box::new(e)))?
+                .ok_or(E::Refused("review-publication-job-required"))?;
+            if matches!(job.phase, Phase::Recorded | Phase::Refused) {
+                return Ok(Change::Observe(None));
+            }
+            let mut current = match progress::membership(tx, id).map_err(|e| E::Launch(Box::new(e)))? {
+                progress::Membership::Historical => return Ok(Change::Observe(None)),
+                progress::Membership::Enrolled(current) => current,
+            };
+            match current.state {
+                progress::State::PublicationCommitted => {
+                    if current.intent_mode.as_deref() != Some(label) {
+                        return Err(E::Refused("review-progress-mode-changed"));
+                    }
+                    Ok(Change::Observe(Some(current)))
+                }
+                progress::State::Final => Err(E::Refused("review-progress-final-without-terminal-job")),
+                progress::State::AwaitingOriginal | progress::State::Ready => {
+                    if current.state == progress::State::AwaitingOriginal && !matches!(mode, Mode::Unstarted) {
+                        let (_, hash) = journal::read(root, id)?;
+                        current = progress::ready(tx, &current, &hash).map_err(|e| E::Launch(Box::new(e)))?;
+                    }
+                    let intent = crate::generate_identifier("review-intent-")
+                        .map_err(|e| caused("review-intent-identifier", e))?;
+                    progress::commit_publication(tx, &current, &intent, label)
+                        .map(|row| Change::Mutate(Some(row)))
+                        .map_err(|e| E::Launch(Box::new(e)))
+                }
+            }
+        })
+    })
+}
 /// Share the exact atomic publication/replay path for explicit lifecycle modes.
+/// For an enrolled job the publication intention is committed first (`engage`)
+/// and finalized in the same transaction as the terminal job transition.
 /// Mode selection cannot change the original outcome: a stale non-verdict
 /// requires a successful original, while failed-call mode requires a failed one;
 /// original terminal phase/receipt/certificate govern historical replay.
@@ -526,6 +582,7 @@ pub(super) fn record_mode(
     let mut known = None;
     let selected=store::job(&root.db,id).map_err(|e|E::Launch(Box::new(e)))?
         .ok_or(E::Refused("review-publication-job-required"))?;
+    let intent = engage(root, id, mode)?;
     let mut operation=|source:Option<&crate::root_store::task_validation::ReviewCandidate>|crate::agent_storage_retry::execute_borrowed(
         &root.db,
         &root.directory,
@@ -644,7 +701,13 @@ pub(super) fn record_mode(
                         done.receipt_sha256 = Some(ready.hash.clone());
                         done.published_revision = Some(ready.work.revision);
                         store::change(db, &job, &done)
-                            .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)
+                            .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?;
+                        // E1 ET-05: same intention, same transaction as the terminal phase.
+                        if let Some(row) = intent.as_ref() {
+                            progress::finalize(db, row, row.intent_id.as_deref().unwrap_or_default())
+                                .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?;
+                        }
+                        Ok(())
                     },
                 )
                 .map_err(|e| caused("review-publication-stage", e))?;

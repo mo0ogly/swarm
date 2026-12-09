@@ -551,9 +551,33 @@ impl RootStore {
     /// no public request can supply automatic rights or reset consumption.
     /// Returns None for explicitly paused/unconfigured planning or no new task;
     /// an existing same-attempt result is not automatically retried or declared
-    /// fresh. A retained running review requires explicit reconciliation.
+    /// fresh. A retained running review requires explicit reconciliation, except
+    /// in the one locally proven case of [`Self::ready_departed_review`], which is
+    /// passed over without touching it so that a later task can be examined.
     /// Runs foreground; no task acceptance or whole-mission completion follows.
     /// Errors preserve actual claim/result Work and original cleanup/IO causes.
+    /// Decide whether one running review may be passed over by the selector.
+    ///
+    /// `true` only when all hold for this exact job: phase permitted with its
+    /// permission; enrolled, ready and with no publication intention (E1); the
+    /// stored original matches the recorded hash and is a complete, waited,
+    /// non-failed call with a reply; and the existing guards confirm the
+    /// original owner departed and its child absent. `false` for a live or
+    /// unconfirmed owner, an engaged, awaiting or terminal register, or an
+    /// incomplete original. Errors (unreadable original, historical or missing
+    /// enrollment) are returned for the caller to attach to its refusal.
+    /// Nothing is written, reconciled, refunded or restarted; the claim of the
+    /// later task rechecks the register in its own transaction. Remote
+    /// providers and escaped descendants are outside this proof.
+    fn ready_departed_review(&self,id:&str)->Result<bool,E>{
+        let job=store::job(&self.db,id).map_err(|e|E::Launch(Box::new(e)))?.ok_or(E::Refused("review-job-missing"))?;
+        if job.phase!=store::Phase::Permitted || job.permission!=1{return Ok(false);}
+        let Some(row)=progress::ready_unengaged(&self.db,id).map_err(|e|E::Launch(Box::new(e)))? else{return Ok(false)};
+        let (original,hash)=journal::read(self,id)?;
+        if row.receipt_sha256.as_deref()!=Some(hash.as_str()) || original.failed || !original.waited
+            || !original.output_complete || original.original_reply.is_none(){return Ok(false);}
+        Ok(publication::quiescent(&job,publication::OwnerBoundary::ConfirmedDeparted).is_ok())
+    }
     pub fn run_next_mission_review(&self,lease:&crate::MissionLease)->Result<Option<TaskReviewOutcome>,E>{
         let id=crate::root_store::mission_supervision_store::bound_mission_work(self,lease)
             .map_err(|e|caused("mission-review-lease",e))?.to_owned();
@@ -564,7 +588,13 @@ impl RootStore {
             let Some(attempt)=task.attempts.as_ref().and_then(|a|a.last()) else{continue};
             if attempt.status!="completed"{continue;}
             if let Some(review)=task.independent_review.as_ref().filter(|r|r.attempt==attempt.id){
-                if review.state=="running"{return Err(E::Refused("review-running-state-requires-reconciliation"));}
+                if review.state=="running"{
+                    match self.ready_departed_review(&review.id){
+                        Ok(true)=>continue,
+                        Ok(false)=>return Err(E::Refused("review-running-state-requires-reconciliation")),
+                        Err(cause)=>return Err(E::Cleanup{primary:Some(Box::new(E::Refused("review-running-state-requires-reconciliation"))),cleanup:Box::new(cause)}),
+                    }
+                }
                 continue;
             }
             let request=task_validation::Request{schema_version:1,event_id:crate::generate_identifier("mission-review-").map_err(E::Runtime)?,expected_revision:work.revision,task_id:task.id.clone()};
