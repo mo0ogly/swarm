@@ -1,5 +1,11 @@
 # Public nominal qualification for candidate 510
 
+## S01-A — masking selector baseline (night of 9 December 2026)
+
+`runtime510_two_lots.py --stop-after-controls` prepares two controlled, unreviewed lots; `runtime510_masked_baseline.py`, launched by `recipes/runtime510-masked-baseline.json`, continues that Work. It drains pending planner events through public steps whose inert program acknowledges exactly the events delivered on stdin, makes lot A's review nonterminal with an owned empty directory at the future public context path, checks that lot B's review inputs are readable, runs the real `mission watch`, then asks for lot B's review directly. The helper stops the watch only after an event whose name mentions a review; otherwise it waits for its exit. The obstacle is removed by inode identity; lot A's review stays nonterminal.
+
+**Result: PASS on resume, with two retained method defects.** The watch fails with cause `review-running-state-requires-reconciliation`, lot B is not reviewed by the watch, and lot B's direct review is admitted while lot A stays `running`. The first run is FAIL (acknowledging an event that was not delivered). In the PASS run the helper interrupted the watch too early on the `automatic_reviewer` field; the condition is corrected and the watch's own exit was observed outside the recipe. The selector refusal is not isolated as the only exit cause. The instance is consumed. [Report (French)](../../docs/recherche/RUNTIME510-T04-RACCORD-20261209.md).
+
 ## T0.4 — altered-input and neighbour-acceptance variants (night of 9 December 2026)
 
 `runtime510_two_lots_variants.py`, launched by `recipes/runtime510-two-lots-variants.json`, continues the two-lot bench Work from the evidence directory of the successful run (locators only; every fact is reread through the CLI). It uses only `task publication-preview`, `task publish`, `task review-inputs` and `work show`. A valid witness comes first for both lots. I-02: one control input of lot A is changed in place inside its candidate copy, lot A's publication must refuse without changing the Work, and lot B's preview must still verify; bytes and timestamps are restored in a `finally` block, then lot A's preview must verify again. I-03: lot B is published, then lot A is observed; lot A's publication is attempted only if its preview refused.

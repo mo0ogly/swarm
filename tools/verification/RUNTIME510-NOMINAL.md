@@ -1,5 +1,11 @@
 # Qualification du nominal public 510
 
+## S01-A — baseline du sélecteur masquant (nuit du 9 décembre 2026)
+
+`runtime510_two_lots.py --stop-after-controls` prépare deux lots contrôlés sans revue ; `runtime510_masked_baseline.py`, lancé par `recipes/runtime510-masked-baseline.json`, continue ce Work. Il vide les événements planner en attente par des pas publics dont le programme inerte acquitte exactement les événements livrés sur stdin, rend la revue du lot A non terminale par un répertoire vide possédé au futur chemin du contexte public, vérifie que les entrées de revue de B sont lisibles, lance le vrai `mission watch`, puis demande directement la revue de B. Le watch n'est arrêté par le helper qu'après un événement dont le nom mentionne une revue ; sinon le helper attend sa sortie. L'obstacle est retiré par identité d'inode ; la revue de A reste non terminale.
+
+**Résultat : PASS à la reprise, avec deux défauts de méthode conservés.** Le watch échoue avec la cause `review-running-state-requires-reconciliation`, B n'est pas revue par le watch, et la revue directe de B est admise pendant que A reste `running`. Premier essai FAIL (acquittement d'un événement non livré). Dans le run PASS, le helper a interrompu le watch trop tôt sur le champ `automatic_reviewer` ; condition corrigée et sortie autonome du watch observée hors recette. Le refus du sélecteur n'est pas isolé comme cause unique de sortie. L'instance est consommée. [Rapport](../../docs/recherche/RUNTIME510-T04-RACCORD-20261209.md).
+
 ## T0.4 — variantes entrée altérée et acceptation voisine (nuit du 9 décembre 2026)
 
 `runtime510_two_lots_variants.py`, lancé par `recipes/runtime510-two-lots-variants.json`, reprend le Work du banc deux lots à partir du dossier de preuves du run réussi (localisateurs seulement ; chaque fait est relu par la CLI). Il n'emploie que `task publication-preview`, `task publish`, `task review-inputs` et `work show`. Témoin valide d'abord pour les deux lots. I-02 : une entrée de contrôle du lot A est modifiée sur place dans la copie de son candidat, la publication de A doit refuser sans changer le Work, l'aperçu de B doit rester vérifié ; octets et horodatages sont restaurés dans un `finally`, puis l'aperçu de A doit revérifier. I-03 : B est publiée, puis A est observée ; la publication de A n'est tentée que si son aperçu a refusé.

@@ -214,6 +214,49 @@ commit de base et une cohorte qui contient maintenant B, et désignent un candid
 d'inode, de lien ou de modification de la base du dépôt. L'acceptation de B est un état irréversible
 de ce Work fictif. Aucune reprise de A, aucun worker relancé. Revue de même session.
 
+## Baseline S01-A — la revue non terminale de A masque B (nuit du 9 décembre 2026)
+
+Helper `tools/verification/runtime510_masked_baseline.py`, recette
+`tools/verification/recipes/runtime510-masked-baseline.json`, préparation par
+`runtime510_two_lots.py --stop-after-controls`. Nouveau Work de fixture annoncé
+`w-ef23769dfce4968e354658b9`, plafond de revues 4 fixé à la création. Aucun changement du moteur.
+
+**Sélecteur lu dans l'archive 510** : `RootStore::run_next_mission_review`
+(`root_store/reviewer_native/runtime.rs` l.367–384) parcourt les tâches `submitted` contrôlées dans
+l'ordre du Work ; si la revue de la tentative courante est `running`, il retourne
+`review-running-state-requires-reconciliation` sans examiner les tâches suivantes.
+
+| Étape | Observation | Verdict |
+| --- | --- | --- |
+| Préparation | Deux lots contrôlés, aucune revue, 0 appel | PASS |
+| Vidage du planner | Deux pas de planning publics ; le programme inerte acquitte exactement les événements livrés sur stdin, sans opération ; 6 puis 1 événements en attente, puis 0 | PASS |
+| A non terminale | Vraie revue de A, original SR1 complet (`waited`, sortie 0), publication empêchée par un répertoire vide possédé ; revue `running`, 1 appel | PASS |
+| Témoin B | Entrées de revue de B lisibles, cohorte = B seule, B sans revue | PASS |
+| `mission watch` réel | Échec dont les causes contiennent `review-running-state-requires-reconciliation` ; B non revue ; appels inchangés (1) ; aucun fournisseur de revue lancé ; original de A et ledger identiques | PASS : B masquée |
+| Revue directe de B | `task review` de B par son identifiant **admise** pendant que A reste `running` : revue `passed`, 2 appels, original de A inchangé, aucune acceptation | Observé |
+
+**Ce que la baseline établit.** Le masquage de B vient du sélecteur automatique : le moteur admet la
+revue de B quand elle est demandée directement, A étant toujours non terminale. C'est le
+reproducteur attendu pour S01-A (T2) : même état, sélection automatique refusée avant B.
+
+**Défauts de méthode et limites, à lire avec le PASS.**
+
+- Premier essai de la recette FAIL, conservé (`baseline-01`, `baseline-recipe-01`) : ma proposition
+  de planner acquittait un événement du scope `root` alors que le moteur a servi `child` ;
+  refus `planning-decision-input-not-delivered`, état conservé, une activation consommée. Corrigé
+  dans le helper, reprise sur le même Work.
+- Dans le run PASS, le helper a interrompu le watch par SIGINT trop tôt : sa condition d'arrêt
+  cherchait « review » dans tout l'enregistrement et a rencontré le champ `automatic_reviewer`.
+  Corrigé (nom d'événement seulement). Observation complémentaire hors recette
+  (`baseline-02-watch-rerun`) : le watch sort de lui-même, code 2, sans signal du helper.
+- Le refus du sélecteur n'est pas isolé comme cause unique : il est accompagné de
+  `native-validation-source-changed` dans le premier watch et de
+  `planning-activation-budget-exhausted` dans le second. Il est la cause commune aux deux.
+- L'événement `mission-watch-blocked` annonce `automatic_reviewer: false` alors que la cause du
+  sélecteur apparaît dans l'échec : non expliqué, à lire dans le code du conducteur.
+- La revue de A est laissée non terminale, non réconciliée ; l'obstacle possédé est retiré.
+  Quiescence, Q5 et E0/E1 non traités. Revue de même session.
+
 ## Revue de l'incrément
 
 - **Politiques codées en dur** : `REVIEW_CALLS = 4` est une entrée de fixture déclarée (une revue
