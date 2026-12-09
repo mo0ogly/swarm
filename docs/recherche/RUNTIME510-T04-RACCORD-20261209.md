@@ -253,7 +253,9 @@ reproducteur attendu pour S01-A (T2) : même état, sélection automatique refus
   `native-validation-source-changed` dans le premier watch et de
   `planning-activation-budget-exhausted` dans le second. Il est la cause commune aux deux.
 - L'événement `mission-watch-blocked` annonce `automatic_reviewer: false` alors que la cause du
-  sélecteur apparaît dans l'échec : non expliqué, à lire dans le code du conducteur.
+  sélecteur apparaît dans l'échec. Lu ensuite dans l'archive 510 : ce champ est une constante
+  littérale des enregistrements (`swarm-cli/src/mission_watch.rs` l.660, 702, 786), pas un état
+  calculé. Il ne dit donc pas si le rôle de revue s'exécute ; ne pas s'en servir comme témoin.
 - La revue de A est laissée non terminale, non réconciliée ; l'obstacle possédé est retiré.
   Quiescence, Q5 et E0/E1 non traités. Revue de même session.
 
