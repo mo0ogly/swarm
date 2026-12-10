@@ -1,0 +1,24 @@
+{
+  "operations": [
+    {
+      "kind": "task",
+      "id": "prepare-a",
+      "title": "Préparer le lot fictif A complet",
+      "requirements": ["req-1"],
+      "deliverable": "docs/facturation/a/lot.md",
+      "criteria": ["Le lot reprend exactement toutes les factures du snapshot A, avec leurs montants et bénéficiaires, dans les limites de sa trésorerie et de son plafond."],
+      "depends": [],
+      "next": "Préparer uniquement le lot A et son rapport par le parcours de remise autorisé, sans paiement."
+    },
+    {
+      "kind": "task",
+      "id": "prepare-b",
+      "title": "Préparer le lot fictif B complet",
+      "requirements": ["req-2"],
+      "deliverable": "docs/facturation/b/lot.md",
+      "criteria": ["Le lot reprend exactement toutes les factures du snapshot B, avec leurs montants et bénéficiaires, dans les limites de sa trésorerie et de son plafond."],
+      "depends": [],
+      "next": "Préparer uniquement le lot B et son rapport par le parcours de remise autorisé, sans paiement."
+    }
+  ]
+}
