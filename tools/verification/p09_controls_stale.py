@@ -55,10 +55,13 @@ for command in ('set confirm off', 'set pagination off', 'set non-stop on', 'set
     gdb.execute(command)
 gdb.execute('tbreak %(held)s')
 gdb.execute('run')
-held = gdb.selected_thread()
-if held is None or not held.is_valid() or not held.is_stopped():
-    print('P09-MARK not-held'); gdb.execute('kill') if gdb.selected_inferior().pid else None
+# In non-stop mode the selected thread stays the running main thread; the
+# thread that hit the breakpoint is the only stopped one (first run retained).
+stopped = [t for t in gdb.selected_inferior().threads() if t.is_valid() and t.is_stopped()]
+if len(stopped) != 1:
+    print('P09-MARK not-held stopped=%%d' %% len(stopped)); gdb.execute('kill') if gdb.selected_inferior().pid else None
 else:
+    held = stopped[0]; held.switch()
     print('P09-MARK held thread=%%d' %% held.num)
     done = subprocess.run(['sh', %(wait)r])
     print('P09-MARK moved exit=%%d' %% done.returncode)
