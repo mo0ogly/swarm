@@ -1813,6 +1813,54 @@ candidate stale; it must be controlled and reviewed again), the managed
 `changes_requested` path (`native-managed-current-review-unported`), a real
 supervisor.
 
+### Waits of the review role and automatic reconciliation
+
+Three normal situations no longer end the watch. In each, the review role ends
+its pass on a wait, the conductor announces it **once** with the
+`mission-review-waiting` event (reason, recovery, `watch_continues`), then
+stays silent on later passes, each of which asks the engine again.
+
+| Situation | Engine refusal | Mission journal | Recovery |
+| --- | --- | --- | --- |
+| Retained review to reconcile | `review-running-state-requires-reconciliation` | `selector-hold` (Warn) | `reconcile-current-review` |
+| Same refusal returned by another task's claim | same | `selector-pass` already written | `reconcile-current-review` |
+| Favourable managed opinion awaiting publication | `review-awaits-managed-publication` | `selector-await` (Warn) | `publish-reviewed-task` |
+
+The watch waits only for these exact refusals, with no recorded Work in the
+error chain and no output already written (`role_job::review_hold`). A
+`running` review without its ledger row is refused inside an envelope naming
+`review-running-job-ledger-missing`: that is an anomaly and it ends the watch.
+
+**No review bound to be redone.** Managed candidates are cumulative: publishing
+a favourable opinion makes the other candidates stale. The selector therefore
+opens no review while a task holds a favourable opinion that is **still
+publishable**: task `submitted`, review `passed` for its latest attempt, and
+`previous_candidate` equal to the repository's current candidate
+(`planning_scope_context::task_awaits_publishable_managed_review`). An opinion
+made stale by another task's publication blocks nothing; it needs a refreshed
+review, not a publication.
+
+**Automatic reconciliation (setting v55).** The setting
+`review_departed_owner_reconciliation`, shown in the engine settings, is `0`
+(manual, default) or `1` (automatic). In automatic mode, when a retained review
+is enrolled in the register as `ready` or `publication_committed` and the
+existing guard confirms its owner departed, the selector writes one
+`selector-reconcile` event (Info, "reconciliation started") and then applies
+the existing reconciliation (`reconcile_task_review`): the recorded original is
+published, with no reviewer call, acceptance, refund or budget change. This
+mode then replaces S01-A's pass-over for a ready review: it is reconciled
+instead of passed over. An installation older than v55 stays manual until it
+adopts the setting explicitly.
+
+Limits: a review without an original (`awaiting_original`) whose owner is dead
+keeps the role waiting forever in both modes; an owner that is still alive is
+never reconciled; if the automatic reconciliation fails, the error ends the
+watch with its cause and the `selector-reconcile` event stays alone in the
+journal (it says "started", not "done"). The bench has two lots only: the
+three-lot case with a stale opinion is covered by a unit test only. Evidence on
+a qualified binary for this section is listed in the index
+`docs/recherche/S01A-E1-CANDIDAT-20261210.json`.
+
 ### Known limits
 
 - **Narrow practical scope.** The "ready, unengaged, owner departed" state exists
@@ -1838,9 +1886,8 @@ supervisor.
   in `s01a-candidate-v3-rest.json` (two PASS, overall FAIL on a refusal code
   wrongly assumed by the bench) then `s01a-candidate-v3-altered.json` (PASS).
   The failures are retained.
-- Any role refusal still ends the watch, including the selector's normal
-  refusal on a retained review: the watch stays in service only while no role
-  refuses. The "controls" and "reviewer" cases on a moved Work are fixed
+- A role refusal ends the watch, except the waits named in "Waits of the
+  review role" and the stale observations described above. The "controls" and "reviewer" cases on a moved Work are fixed
   (see above).
 - Finding P-08, fixed (see "Favourable opinion awaiting publication"); original description: when both managed lots hold a `passed` review without
   acceptance, the planner role refuses

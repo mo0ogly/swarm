@@ -48,7 +48,7 @@ mod tests {
     fn installation_default_pins_no_key_at_the_current_schema() {
         let s = EngineSettingsValues::installation_defaults().unwrap();
         s.validate().unwrap();
-        assert_eq!(s.schema_version(), 54);
+        assert_eq!(s.schema_version(), 55);
         assert_eq!(s.definition_publication_public_key.as_deref(), Some(""));
         assert_eq!(s.definition_publication_key().unwrap(), None);
     }

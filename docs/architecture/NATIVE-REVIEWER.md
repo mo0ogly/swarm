@@ -1907,6 +1907,54 @@ de l'autre, qui doit repasser contrôles et revue), le chemin
 `changes_requested` managed (`native-managed-current-review-unported`), un
 superviseur réel.
 
+### Attentes du rôle de revue et réconciliation automatique
+
+Trois situations normales ne terminent plus le watch. Dans chacune, le rôle de
+revue finit sa passe sur une attente, le conducteur l'annonce **une fois** par
+l'événement `mission-review-waiting` (raison, reprise, `watch_continues`), puis
+reste muet aux passes suivantes, qui reposent chacune la question au moteur.
+
+| Situation | Refus du moteur | Journal de mission | Reprise |
+| --- | --- | --- | --- |
+| Revue retenue à réconcilier | `review-running-state-requires-reconciliation` | `selector-hold` (Warn) | `reconcile-current-review` |
+| Même refus rendu par la claim d'une autre tâche | idem | `selector-pass` déjà écrit | `reconcile-current-review` |
+| Avis favorable managed en attente de publication | `review-awaits-managed-publication` | `selector-await` (Warn) | `publish-reviewed-task` |
+
+Le watch n'attend que pour ces refus exacts, sans Work enregistré dans la chaîne
+d'erreur et sans sortie déjà écrite (`role_job::review_hold`). Une revue
+`running` sans ligne au registre est refusée dans une enveloppe nommant
+`review-running-job-ledger-missing` : c'est une anomalie, elle arrête le watch.
+
+**Pas de revue vouée à être refaite.** Les candidats managed sont cumulatifs :
+publier un avis favorable périme les autres candidats. Le sélecteur n'ouvre donc
+aucune revue tant qu'une tâche porte un avis favorable **encore publiable** :
+tâche `submitted`, revue `passed` de sa dernière tentative, et
+`previous_candidate` égal au candidat courant du dépôt
+(`planning_scope_context::task_awaits_publishable_managed_review`). Un avis
+devenu périmé après la publication d'une autre tâche ne bloque rien ; il lui
+faut un renouvellement de revue, pas une publication.
+
+**Réconciliation automatique (réglage v55).** Le réglage
+`review_departed_owner_reconciliation`, visible dans les réglages du moteur,
+vaut `0` (manuelle, défaut) ou `1` (automatique). En mode automatique, quand une
+revue retenue est enrôlée au registre en `ready` ou `publication_committed` et
+que la garde existante confirme le départ de son propriétaire, le sélecteur
+écrit un événement `selector-reconcile` (Info, « réconciliation commencée »)
+puis applique la réconciliation existante (`reconcile_task_review`) : l'original
+enregistré est publié, sans aucun appel au vérificateur, acceptation,
+remboursement ni changement de budget. Ce mode remplace alors le dépassement de
+S01-A pour une revue prête : elle est réconciliée au lieu d'être dépassée. Une
+installation antérieure à v55 reste en mode manuel jusqu'à adoption explicite.
+
+Limites : une revue sans original (`awaiting_original`) dont le propriétaire est
+mort fait attendre le rôle sans fin dans les deux modes ; un propriétaire encore
+vivant n'est jamais réconcilié ; si la réconciliation automatique échoue,
+l'erreur arrête le watch avec sa cause et l'événement `selector-reconcile` reste
+seul au journal (il dit « commencée », pas « faite »). Le banc n'a que deux
+lots : le cas à trois lots avec avis périmé est couvert par test unitaire
+seulement. Les preuves sur binaire qualifié de cette section sont données dans
+l'index `docs/recherche/S01A-E1-CANDIDAT-20261210.json`.
+
 ### Limites connues
 
 - **Portée pratique étroite.** L'état « prêt, non engagé, propriétaire parti »
@@ -1932,9 +1980,8 @@ superviseur réel.
   cas restants passent dans `s01a-candidate-v3-rest.json` (deux PASS, FAIL
   global sur un code de refus mal supposé par le banc) puis
   `s01a-candidate-v3-altered.json` (PASS). Les échecs sont conservés.
-- Tout refus d'un rôle termine encore le watch, y compris le refus normal du
-  sélecteur sur une revue retenue : le watch ne reste en service que si aucun
-  rôle ne refuse. Les cas « contrôles » et « reviewer » sur Work déplacé sont corrigés
+- Un refus de rôle termine le watch, sauf les attentes nommées dans « Attentes
+  du rôle de revue » et les observations périmées décrites plus haut. Les cas « contrôles » et « reviewer » sur Work déplacé sont corrigés
   (voir ci-dessus).
 - Constat P-08, corrigé (voir « Avis favorable en attente de publication ») ; description d'origine : quand les deux lots managed ont une revue `passed` sans
   acceptation, le rôle planificateur refuse

@@ -264,6 +264,7 @@ fn recovery(code: &str) -> Option<&'static str> {
         "review-job-active" | "review-running-state-requires-reconciliation" => {
             Some("reconcile-current-review")
         }
+        "review-awaits-managed-publication" => Some("publish-reviewed-task"),
         _ => None,
     }
 }
@@ -301,7 +302,7 @@ impl Attempt<'_> {
         };
         let (level, outcome) = match (severity_phase, cause) {
             (_, None) => ("info", "observed"),
-            ("preflight" | "reservation" | "reply" | SELECTOR_HOLD, Some(_)) => ("warn", "refused"),
+            ("preflight" | "reservation" | "reply" | SELECTOR_HOLD | SELECTOR_AWAIT, Some(_)) => ("warn", "refused"),
             (_, Some(_)) => ("error", "failed"),
         };
         let event = Event {
@@ -377,6 +378,12 @@ const SELECTOR_PASS: &str = "selector-pass";
 /// Phase of the one event recording that the automatic selector stopped on a
 /// retained running review that requires explicit reconciliation.
 const SELECTOR_HOLD: &str = "selector-hold";
+/// Phase of the one event recording that the automatic selector itself starts
+/// the reconciliation of a retained review whose owner has departed (v55 mode).
+const SELECTOR_RECONCILE: &str = "selector-reconcile";
+/// Phase of the one event recording that the automatic selector opens no new
+/// review because this favourable managed opinion still awaits publication.
+const SELECTOR_AWAIT: &str = "selector-await";
 
 /// Record the automatic selector's decision about one retained running review
 /// in its producer's mission journal, through the same restricted emitter as
@@ -396,6 +403,40 @@ const SELECTOR_HOLD: &str = "selector-hold";
 /// code and nothing is written; a failed write is attempted again at the next
 /// selection because no event marks it as seen.
 pub(super) fn selector(root: &RootStore, job: &Job, cause: Option<&'static str>, failures: &Failures) {
+    let phase = if cause.is_none() { SELECTOR_PASS } else { SELECTOR_HOLD };
+    selector_event(root, job, phase, cause, serde_json::json!({
+        "review_id": job.id, "task_id": job.task_id,
+        "passed_over": cause.is_none(), "reconciliation_required": true,
+    }), failures);
+}
+
+/// Record, once, that the automatic selector starts reconciling this retained
+/// review itself because the saved mode allows it and its owner has departed.
+/// Same scope, correlation, deduplication and failure handling as
+/// [`selector`]; Info, no cause. The reconciliation's own outcome is reported
+/// by its publication events, not by this one.
+pub(super) fn selector_reconcile(root: &RootStore, job: &Job, failures: &Failures) {
+    selector_event(root, job, SELECTOR_RECONCILE, None, serde_json::json!({
+        "review_id": job.id, "task_id": job.task_id,
+        "passed_over": false, "reconciliation_required": true, "reconciliation_started": true,
+    }), failures);
+}
+
+/// Record, once, that the automatic selector opens no new review because the
+/// favourable opinion of `job` (a recorded, still publishable managed review)
+/// awaits its publication. Warn, with the stable cause and its recovery
+/// (`publish-reviewed-task`), in the scope of that review so it joins its
+/// earlier events. Same deduplication and failure handling as [`selector`]:
+/// one event per decision, never one per pass; it changes no decision.
+pub(super) fn selector_await(root: &RootStore, job: &Job, cause: &'static str, failures: &Failures) {
+    selector_event(root, job, SELECTOR_AWAIT, Some(cause), serde_json::json!({
+        "review_id": job.id, "task_id": job.task_id,
+        "passed_over": false, "reconciliation_required": false, "publication_awaited": true,
+    }), failures);
+}
+
+/// Shared emitter of the selector's events about one retained review.
+fn selector_event(root: &RootStore, job: &Job, phase: &'static str, cause: Option<&'static str>, facts: serde_json::Value, failures: &Failures) {
     let cap = match root.settings().and_then(|settings| {
         settings.values.agent_execution_policy().map_err(|_| E::Refused("review-diagnostic-policy-unavailable"))
     }) {
@@ -414,11 +455,7 @@ pub(super) fn selector(root: &RootStore, job: &Job, cause: Option<&'static str>,
     };
     let last_phase = Cell::new(None);
     let attempt = Attempt { scope: &scope, last_phase: &last_phase, correlation: &job.request_sha256, failures };
-    let phase = if cause.is_none() { SELECTOR_PASS } else { SELECTOR_HOLD };
-    attempt.emit_elapsed(root, phase, 0, cause, serde_json::json!({
-        "review_id": job.id, "task_id": job.task_id,
-        "passed_over": cause.is_none(), "reconciliation_required": true,
-    }));
+    attempt.emit_elapsed(root, phase, 0, cause, facts);
 }
 
 /// Reservation fields from the committed Work and job, with no provider or

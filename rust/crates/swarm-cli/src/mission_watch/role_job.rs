@@ -239,6 +239,12 @@ fn deferred_review_request(
 }
 /// Code of the selector's normal refusal on a retained review.
 pub(super) const REVIEW_HOLD: &str = "review-running-state-requires-reconciliation";
+/// Code of the selector's normal refusal while a managed opinion awaits publication.
+pub(super) const REVIEW_AWAITED: &str = "review-awaits-managed-publication";
+/// Known recovery of a reviewer wait, for the conductor's one announcement.
+pub(super) fn review_wait_recovery(reason: &str) -> &'static str {
+    if reason == REVIEW_AWAITED { "publish-reviewed-task" } else { "reconcile-current-review" }
+}
 /// Turn the reviewer's normal refusal on a retained review into a wait.
 ///
 /// The automatic selector refuses while a running review must be reconciled
@@ -249,10 +255,16 @@ pub(super) const REVIEW_HOLD: &str = "review-running-state-requires-reconciliati
 /// (`selector-hold`, with its recovery). Ending the watch on it stopped every
 /// other role until an operator restarted it.
 ///
+/// The same holds for `review-awaits-managed-publication`: in a managed Work
+/// the selector opens no review while a still publishable favourable opinion
+/// awaits `task publish`.
+///
 /// Qualifies only when all hold: the role is the reviewer; this pass recorded
 /// no Work and wrote no output; the error carries no recorded Work anywhere
-/// in its chain; and the error is exactly that refusal, bare or as a launch
-/// refusal. A diagnostic envelope (the journal write itself failed), a
+/// in its chain; and the error is exactly one of those refusals (the hold,
+/// bare or as a launch refusal; the awaited publication, bare). A running
+/// review without its ledger row is refused by the engine inside a cleanup
+/// envelope naming that anomaly, so it never qualifies. A diagnostic envelope (the journal write itself failed), a
 /// cleanup envelope, any other code or role keeps the original error and
 /// still ends the watch.
 ///
@@ -269,14 +281,15 @@ fn review_hold(
     output: &[u8],
 ) -> (Result<(), RootError>, Option<&'static str>) {
     let Err(error) = result else { return (result, None); };
-    let hold = role == Role::Reviewer && recorded.is_none() && output.is_empty()
-        && error.recorded_work().is_none()
-        && match &error {
-            RootError::Refused(code) => *code == REVIEW_HOLD,
-            RootError::Launch(cause) => matches!(**cause, swarm_engine::AgentLaunchError::Refused(REVIEW_HOLD)),
-            _ => false,
-        };
-    if hold { (Ok(()), Some(REVIEW_HOLD)) } else { (Err(error), None) }
+    let wait = if role == Role::Reviewer && recorded.is_none() && output.is_empty() && error.recorded_work().is_none() {
+        match &error {
+            RootError::Refused(code) if *code == REVIEW_HOLD => Some(REVIEW_HOLD),
+            RootError::Refused(code) if *code == REVIEW_AWAITED => Some(REVIEW_AWAITED),
+            RootError::Launch(cause) if matches!(**cause, swarm_engine::AgentLaunchError::Refused(REVIEW_HOLD)) => Some(REVIEW_HOLD),
+            _ => None,
+        }
+    } else { None };
+    match wait { Some(code) => (Ok(()), Some(code)), None => (Err(error), None) }
 }
 /// Join only our actual handle. An unexpected unwind is an error, never completion.
 pub(super) fn joined(handle: ScopedJoinHandle<'_, Report>) -> Report {
@@ -617,6 +630,8 @@ mod tests {
         assert!(result.is_err() && waiting.is_none());
         for error in [
             RootError::Refused("review-job-active"),
+            RootError::Launch(Box::new(swarm_engine::AgentLaunchError::Refused(REVIEW_AWAITED))),
+            RootError::Cleanup { primary: Some(Box::new(RootError::Refused(REVIEW_HOLD))), cleanup: Box::new(RootError::Refused("review-running-job-ledger-missing")) },
             RootError::Refused("task-validation-revision-conflict"),
             RootError::WorkRecorded { primary: Box::new(RootError::Refused(REVIEW_HOLD)), work: "work".into(), revision: 2 },
             RootError::Cleanup { primary: Some(Box::new(RootError::Refused(REVIEW_HOLD))), cleanup: Box::new(RootError::Refused("fixture-close")) },
@@ -626,6 +641,11 @@ mod tests {
         }
         let (result, waiting) = review_hold(Role::Reviewer, Ok(()), None, b"");
         assert!(result.is_ok() && waiting.is_none());
+        let (result, waiting) = review_hold(Role::Reviewer, Err(RootError::Refused(REVIEW_AWAITED)), None, b"");
+        assert!(result.is_ok());
+        assert_eq!(waiting, Some(REVIEW_AWAITED));
+        assert_eq!(review_wait_recovery(REVIEW_AWAITED), "publish-reviewed-task");
+        assert_eq!(review_wait_recovery(REVIEW_HOLD), "reconcile-current-review");
     }
 
     /// Only the reviewer's exact unrecorded stale-revision refusal is deferred.

@@ -604,6 +604,24 @@ pub(crate) fn task_awaits_managed_publication(work: &Work, task: &crate::Task) -
         })
 }
 
+/// Recognize a managed task whose favourable opinion can still be published.
+///
+/// [`task_awaits_managed_publication`] plus one condition: the review was
+/// made on a candidate whose parent is the repository's current candidate
+/// (`review.previous_candidate == repository.candidate_commit`). Once another
+/// task is published the repository's candidate moves, this opinion's
+/// candidate is stale and `task publish` refuses it; the task then needs a
+/// refreshed review, not a publication, and must not be treated as awaited.
+/// Same reading of saved Work data only; no Git or evidence check.
+pub(crate) fn task_awaits_publishable_managed_review(work: &Work, task: &crate::Task) -> bool {
+    task_awaits_managed_publication(work, task)
+        && work.planning.as_deref().and_then(|p| p.repository.as_deref()).is_some_and(|repository| {
+            task.independent_review.as_deref().is_some_and(|r| {
+                !r.previous_candidate.is_empty() && r.previous_candidate == repository.candidate_commit
+            })
+        })
+}
+
 /// Recognize only a native certificate reference in the owning task's current
 /// or archived review. This is classification, not validation; selected events
 /// still require the actual ledger/private/event/certificate proof below.
@@ -1020,5 +1038,28 @@ mod awaiting_publication_tests {
         let mut unreviewed = work(true, "submitted", "passed");
         unreviewed.tasks.as_mut().unwrap()[0].independent_review = None;
         assert!(!task_awaits_managed_publication(&unreviewed, &first(&unreviewed)));
+    }
+
+    /// A favourable opinion made on a candidate whose parent is no longer the
+    /// repository's current candidate is stale: it is not awaited any more.
+    #[test]
+    fn a_stale_favourable_opinion_is_not_publishable() {
+        let first = |w: &Work| w.tasks.as_ref().unwrap()[0].clone();
+        let mut w = work(true, "submitted", "passed");
+        {
+            let review = w.tasks.as_mut().unwrap()[0].independent_review.as_mut().unwrap();
+            review.attempt = "attempt".into();
+            review.previous_candidate = "parent".into();
+        }
+        w.planning.as_mut().unwrap().repository.as_mut().unwrap().candidate_commit = "parent".into();
+        assert!(task_awaits_publishable_managed_review(&w, &first(&w)));
+        // Another task was published: the repository's candidate moved on.
+        w.planning.as_mut().unwrap().repository.as_mut().unwrap().candidate_commit = "published-other".into();
+        assert!(task_awaits_managed_publication(&w, &first(&w)));
+        assert!(!task_awaits_publishable_managed_review(&w, &first(&w)));
+        // An opinion that records no parent proves nothing and is not awaited.
+        w.tasks.as_mut().unwrap()[0].independent_review.as_mut().unwrap().previous_candidate = String::new();
+        w.planning.as_mut().unwrap().repository.as_mut().unwrap().candidate_commit = String::new();
+        assert!(!task_awaits_publishable_managed_review(&w, &first(&w)));
     }
 }

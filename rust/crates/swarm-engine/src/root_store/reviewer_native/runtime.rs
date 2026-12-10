@@ -566,6 +566,25 @@ impl RootStore {
             || !original.output_complete || original.original_reply.is_none(){return Ok(false);}
         Ok(publication::quiescent(job,publication::OwnerBoundary::ConfirmedDeparted).is_ok())
     }
+    /// Decide whether the selector may itself reconcile one retained review.
+    ///
+    /// True only when all hold: the saved settings select the automatic mode
+    /// (`review_departed_owner_reconciliation` = 1, v55; absence is manual);
+    /// the job is permitted with its permission; it is enrolled in the
+    /// progress register in state `ready` or `publication_committed`, so a
+    /// complete original is recorded; and the existing guard confirms its
+    /// owner departed and its child absent. False for the manual mode, a
+    /// historical job, an awaiting or terminal register, or a live or
+    /// unconfirmed owner. Settings and register read errors are returned.
+    /// Nothing is written here; the reconciliation itself re-checks ownership
+    /// and applies the recorded original without any reviewer call.
+    fn departed_owner_reconcilable(&self,job:&store::Job)->Result<bool,E>{
+        if !self.read_settings()?.values.review_departed_owner_reconciliation_automatic().map_err(E::Settings)?{return Ok(false);}
+        if job.phase!=store::Phase::Permitted || job.permission!=1{return Ok(false);}
+        let progress::Membership::Enrolled(row)=progress::membership(&self.db,&job.id).map_err(|e|E::Launch(Box::new(e)))? else{return Ok(false)};
+        if !matches!(row.state,progress::State::Ready|progress::State::PublicationCommitted){return Ok(false);}
+        Ok(publication::quiescent(job,publication::OwnerBoundary::ConfirmedDeparted).is_ok())
+    }
     /// Select one fresh automatic review after real current controls. Requires
     /// the actual owning mission lease and an active caller-maintained cycle
     /// heartbeat. Saved reviewer/budget/provider/source guards remain authoritative;
@@ -579,17 +598,28 @@ impl RootStore {
     /// producer's mission journal (`selector-pass` Info, `selector-hold` Warn);
     /// a failed journal write never changes the decision and is reported with
     /// the later review's diagnostic failures when one runs.
+    /// When the saved settings select the automatic mode (v55) and a retained
+    /// review's owner is confirmed departed with a recorded original, the
+    /// selector reconciles that review itself through the existing
+    /// reconciliation, records one `selector-reconcile` journal event and
+    /// returns its outcome; no reviewer is called. In the manual mode, the
+    /// default, the behaviour above is unchanged.
     /// In a managed Work no new review is opened while another task holds a
     /// favourable opinion awaiting its publication (`task publish`): that
     /// publication makes the other candidates stale, so the review would have
     /// to be repeated and its call would be spent for nothing. The pass then
-    /// returns None; mission status shows the awaited task as
-    /// `review_awaiting_publication`. Retained running reviews are still
-    /// examined first, in task order.
+    /// refuses with `review-awaits-managed-publication`, a normal wait whose
+    /// recovery is to publish the reviewed task; it is recorded once in the
+    /// awaited review's mission journal (`selector-await`, Warn) and mission
+    /// status shows that task as `review_awaiting_publication`. Only an opinion that can still
+    /// be published counts: one made on a candidate whose parent is no longer
+    /// the repository's current candidate is stale and blocks nothing.
+    /// Retained running reviews are still examined first, in task order.
     /// Runs foreground; no task acceptance or whole-mission completion follows.
     /// Errors preserve actual claim/result Work and original cleanup/IO causes.
     pub fn run_next_mission_review(&self,lease:&crate::MissionLease)->Result<Option<TaskReviewOutcome>,E>{
         const HOLD:&str="review-running-state-requires-reconciliation";
+        const AWAITED:&str="review-awaits-managed-publication";
         let id=crate::root_store::mission_supervision_store::bound_mission_work(self,lease)
             .map_err(|e|caused("mission-review-lease",e))?.to_owned();
         let work=self.read_work(&id)?;
@@ -603,7 +633,30 @@ impl RootStore {
                 if review.state=="running"{
                     // Without a ledger row there is no verified producer scope:
                     // the refusal stands and no journal event can be attributed.
-                    let job=store::job(&self.db,&review.id).map_err(|e|E::Launch(Box::new(e)))?.ok_or(E::Refused(HOLD))?;
+                    // A running review without its ledger row is an anomaly, not a
+                    // wait: the refusal carries that cause so no caller can treat
+                    // it as the normal hold.
+                    let job=store::job(&self.db,&review.id).map_err(|e|E::Launch(Box::new(e)))?
+                        .ok_or_else(||E::Cleanup{primary:Some(Box::new(E::Refused(HOLD))),cleanup:Box::new(E::Refused("review-running-job-ledger-missing"))})?;
+                    // Saved automatic mode: reconcile the departed owner's review
+                    // here instead of passing it over or waiting for an operator.
+                    match self.departed_owner_reconcilable(&job){
+                        Ok(true)=>{
+                            diagnostics::selector_reconcile(self,&job,&observed);
+                            let observed=observed.into_inner();
+                            return match self.reconcile_task_review(&review.id){
+                                Ok(mut outcome)=>{
+                                    outcome.review_diagnostic_failures.extend(observed);
+                                    outcome.review_diagnostic_failures.sort_unstable();
+                                    outcome.review_diagnostic_failures.dedup();
+                                    Ok(Some(outcome))
+                                }
+                                Err(error)=>Err(selector_observed(error,observed)),
+                            };
+                        }
+                        Ok(false)=>{}
+                        Err(cause)=>return Err(selector_observed(E::Cleanup{primary:Some(Box::new(E::Refused(HOLD))),cleanup:Box::new(cause)},observed.into_inner())),
+                    }
                     let decision=self.ready_departed_review(&job);
                     diagnostics::selector(self,&job,if matches!(decision,Ok(true)){None}else{Some(HOLD)},&observed);
                     match decision{
@@ -616,9 +669,16 @@ impl RootStore {
             }
             // Managed candidates are cumulative: publishing a favourable opinion
             // makes every other candidate stale, so a review opened before that
-            // publication has to be done again. Open none while one is awaited.
-            if work.tasks.iter().flatten().any(|other|crate::planning_scope_context::task_awaits_managed_publication(&work,other)){
-                return Ok(None);
+            // publication has to be done again. Open none while a still
+            // publishable one is awaited; a stale opinion awaits nothing.
+            if let Some(awaited)=work.tasks.iter().flatten().find(|other|crate::planning_scope_context::task_awaits_publishable_managed_review(&work,other)){
+                // Journal the wait in the scope of the awaited review when its
+                // ledger row exists; without it the refusal stands unjournaled.
+                if let Some(job)=awaited.independent_review.as_deref()
+                    .map(|review|store::job(&self.db,&review.id)).transpose().map_err(|e|E::Launch(Box::new(e)))?.flatten(){
+                    diagnostics::selector_await(self,&job,AWAITED,&observed);
+                }
+                return Err(selector_observed(E::Refused(AWAITED),observed.into_inner()));
             }
             let request=task_validation::Request{schema_version:1,event_id:crate::generate_identifier("mission-review-").map_err(E::Runtime)?,expected_revision:work.revision,task_id:task.id.clone()};
             let raw=serde_json::to_vec(&request).map_err(|e|caused("mission-review-request",e))?;

@@ -2053,6 +2053,14 @@
       {
         "fr": "Conducteur : une revérification de contrôles ou une demande de revue devenue périmée parce qu’un autre rôle a écrit entre-temps est reprise au passage suivant. Une revue en attente de réconciliation met le rôle de revue en attente, annoncée une fois, au lieu d’arrêter le conducteur.",
         "en": "Conductor: a controls recheck or a review request made stale because another role wrote meanwhile is taken up again on the next pass. A review awaiting reconciliation puts the review role on hold, announced once, instead of stopping the conductor."
+      },
+      {
+        "fr": "Conducteur : dans un travail géré, aucune nouvelle revue n’est ouverte tant qu’un avis favorable encore publiable attend sa publication ; cette attente est annoncée une fois et inscrite au journal de mission. Un avis devenu périmé ne bloque rien.",
+        "en": "Conductor: in a managed work, no new review is opened while a still publishable favourable opinion awaits its publication; that wait is announced once and recorded in the mission journal. An opinion that has become stale blocks nothing."
+      },
+      {
+        "fr": "Réglages : nouveau choix « Revue — réconciliation quand le propriétaire est parti », manuelle par défaut. En mode automatique, le conducteur applique lui-même l’original déjà enregistré d’une revue dont le propriétaire est parti, sans nouvel appel au vérificateur. Schéma des réglages 55.",
+        "en": "Settings: new choice “Review — reconciliation when the owner has left”, manual by default. In automatic mode the conductor itself applies the already recorded original of a review whose owner has left, without any new call to the reviewer. Settings schema 55."
       }
     ]
   },
