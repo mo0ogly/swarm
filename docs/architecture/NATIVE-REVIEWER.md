@@ -1694,7 +1694,8 @@ transition « retrait sans original » n'est couverte que par les tests unitaire
 | --- | --- | --- | --- |
 | Inscription | `claim.rs`, dans la transaction de la claim | Le job et sa ligne existent ou n'existent pas ensemble | Un job créé par un binaire antérieur après la création du registre n'a pas de ligne : il est refusé `review-progress-enrollment-missing`, sans repli vers le chemin historique |
 | Prêt | `runtime.rs::original_ready`, après écriture de l'original | L'empreinte de l'original est liée à la ligne | Ne dit pas que le propriétaire s'est arrêté |
-| Intention | `publication.rs::engage`, transaction propre, avant la garde du candidat et tout fichier | Un job engagé ne redevient jamais prêt ; reprise seulement dans le même mode | Le retrait de claim de `unstarted.rs` ne passe pas par ce chemin et ne finalise pas la ligne |
+| Intention | `publication.rs::engage`, transaction propre, avant la garde du candidat et tout fichier | Un job engagé ne redevient jamais prêt ; reprise seulement dans le même mode | Le retrait de claim de `unstarted.rs` ne passe pas par ce chemin : voir la ligne suivante |
+| Retrait de claim | `unstarted.rs::retire_unstarted_task_review`, dans la transaction du retrait (commit `190a427b75`) | La ligne passe de `awaiting_original` à `final`, intention = événement de retrait, mode `claim-retired` ; tout autre état refuse `review-unstarted-progress-conflict` | Code compilé, tests du module verts ; **parcours public non exercé** (banc `claim-retired` écrit, non exécuté : disque de preuves absent le 10 décembre) |
 | Final | `publication.rs::record_mode`, avec la phase terminale | Même intention, même transaction | — |
 
 Une époque sépare les jobs antérieurs au registre (historiques : chemin de
@@ -1712,6 +1713,19 @@ n'est ni modifiée, ni réconciliée, ni remboursée. La claim de la tâche suiv
 recontrôle, dans sa transaction et sur le chemin automatique seulement, que
 toute autre revue `running` du Work est encore prête et non engagée. La demande
 directe `task review` par identifiant garde son comportement.
+
+Journal (commit `190a427b75`, `diagnostics.rs::selector`) : chaque décision du
+sélecteur sur une revue `running` est écrite une fois dans le journal de mission
+de son producteur, par l'émetteur restreint des phases de revue, corrélée à
+cette revue. `selector-pass` (Info) quand elle est dépassée ; `selector-hold`
+(Warn, reprise `reconcile-current-review`) quand le sélecteur s'arrête dessus.
+L'émetteur dédoublonne : un événement par décision, pas par cycle du watch. Un
+échec d'écriture ne change jamais la décision ; son code rejoint les
+`review_diagnostic_failures` de la revue suivante ou enveloppe l'erreur
+renvoyée, et l'écriture est retentée à la sélection suivante. Sans ligne de job
+(aucun producteur vérifié), aucun événement n'est attribué. **Non exercé sur le
+parcours public** : contrôles ajoutés au banc, non exécutés. Consultation dans
+l'écran Admin non vérifiée.
 
 ### Preuves
 
@@ -1734,8 +1748,21 @@ n'est pas modifié.
   échec ordinaire de publication laisse le job engagé, donc non dépassable. Le
   banc atteint cet état avec un débogueur ; sa fréquence réelle n'est pas mesurée.
 - Le refus du recontrôle dans la claim (lot A qui change entre la sélection et
-  la claim du lot B) n'est pas exercé.
-- Aucun événement de journal structuré n'est émis quand une revue est dépassée.
+  la claim du lot B) n'est pas exercé. Un cas de banc `claim-recheck` est écrit
+  (watch arrêté sous `gdb` avant la claim de B, lot A engagé entre-temps) ;
+  il n'a pas encore tourné.
+- Les changements du commit `190a427b75` (journal du sélecteur, finalisation au
+  retrait de claim) et la recette `s01a-candidate-v2.json` (six cas, binaire
+  `e4c9338d…`) ne sont **pas exercés** : le disque externe de preuves a disparu
+  le 10 décembre avant le lancement, et la garde de stockage refuse à juste
+  titre un build local (`recipe-storage-mount-unavailable`). Les preuves du
+  tableau ci-dessus valent pour le binaire `7ddc295f…`, avant ces changements.
+- Sortie du watch avec `native-validation-source-changed` dans tous les bancs,
+  y compris sur l'image 510 : le code est produit par
+  `task_validation/source_origin.rs`. Hypothèse issue de la lecture, non
+  prouvée par une trace : le rôle « contrôles » du watch
+  (`run_next_mission_validation`) revérifie une tâche managed contrôlée et en
+  attente de revue avec la source ordinaire. Indépendant de ce candidat.
 - Régression, recette `native-managed-reviewer.json` contre le candidat : étapes
   `managed-pass`, `managed-partial`, `managed-publish-refusal` et
   `managed-output-check` PASS. Les étapes `ordinary-reviewer` et `managed-source`
