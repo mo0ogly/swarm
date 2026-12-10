@@ -605,11 +605,6 @@ identifiant d’événement et les mêmes paramètres après vérification du re
 
 ### Clore un agent dont le superviseur a disparu au redémarrage
 
-L’aperçu vérifie le journal et la preuve du propriétaire ; il ne confirme pas
-que la clôture aboutira. Les contrôles du dépôt géré restent effectués au
-point d’effet et peuvent refuser la clôture. Leur résultat n’est pas établi
-par cet aperçu.
-
 Après un redémarrage de la machine, un agent peut rester noté actif alors que
 son superviseur n’existe plus. `agent reconcile` rejoue uniquement un journal
 de fin complet, observé sur le même démarrage. Il refuse donc ces agents avec
@@ -619,13 +614,36 @@ Tant qu’un agent reste actif, le moteur refuse d’attacher un contrôle aux
 tâches de la mission (`task-active-agents`).
 
 La clôture opérateur termine un tel agent en conservant son échec d’origine.
-Elle se fait en deux commandes.
+Elle se fait en trois commandes, dont la première est facultative.
 
-1. `swarm-rust agent closure-preview AGENT --root RACINE --json` ouvre la
+1. `swarm-rust agent closure-candidates --root RACINE --json` ouvre la racine
+   en lecture seule et liste chaque agent noté `starting`, `running` ou
+   `stopping`, avec le résultat de son aperçu : `eligible` et son empreinte, ou
+   `refused` et le code du refus. À lancer après un redémarrage, sans attendre
+   un refus `task-active-agents`. Un agent dont le superviseur est vivant y
+   figure comme refusé (`agent-closure-owner-same-boot`) : c’est attendu.
+2. `swarm-rust agent closure-preview AGENT --root RACINE --json` ouvre la
    racine en lecture seule et affiche l’empreinte `receipt_sha256` du journal
    de fin d’origine, l’issue prévue et la preuve retenue. Rien n’est écrit.
-2. `swarm-rust agent close-abandoned AGENT --root RACINE --input DEMANDE.json --json`
+3. `swarm-rust agent close-abandoned AGENT --root RACINE --input DEMANDE.json --json`
    applique la demande `{"schema_version":1,"agent_id":"AGENT","receipt_sha256":"…"}`.
+
+L’aperçu exécute les contrôles de la clôture qui se font sans écriture.
+
+- Le journal et la preuve du propriétaire.
+- La provenance de mission et la lecture de la mission enregistrée.
+- Pour une mission à dépôt géré, le contrôle du worker après exécution :
+  attribution d’origine de la copie et ligne `managed_attempts`. La copie
+  modifiable n’est pas relue. Le champ `repository_check` vaut `verified`, ou
+  `not-managed` pour une mission sans dépôt géré. Ce contrôle prend un verrou
+  partagé, non bloquant, sur la voie gérée le temps de la lecture.
+- Le calcul de la transition de la tâche vers `blocked`, ensuite abandonné.
+
+Un refus de l’un d’eux est renvoyé avec son code d’origine à la place de
+l’aperçu (`managed-worker-…`, `managed-operation-busy`,
+`agent-execution-task-transition`). L’aperçu reste une observation : il ne
+compare pas la réservation de budget, et l’état peut changer avant la clôture,
+qui refait chaque contrôle dans sa propre transaction.
 
 Le moteur clôt seulement si toutes ces conditions sont réunies.
 
@@ -676,5 +694,10 @@ cette commande. La commande existe en ligne de commande ; l’interface web ne
 l’expose pas encore.
 
 La [recette](../../tools/verification/recipes/agent-operator-closure.json)
-exerce le témoin valide, la quarantaine, le rejeu et chaque refus sur une
-racine de fixture.
+exerce le témoin valide, la quarantaine, le rejeu, la liste des candidats et
+chaque refus sur une racine de fixture. Pour le dépôt géré, la fixture porte
+l’attribution d’origine d’un worker sans copie ni dépôt Git : elle prouve que
+l’aperçu et la clôture refusent pour la même cause quand cette attribution
+est altérée, et que le contrôle passe quand elle est intacte. Une clôture
+aboutie sur une mission à dépôt géré complète n’est pas couverte par cette
+fixture.

@@ -583,16 +583,36 @@ While an agent stays active, the engine refuses to attach a control to the
 mission's tasks (`task-active-agents`).
 
 The operator closure ends such an agent and keeps its original failure. It
-takes two commands.
+takes three commands, the first one optional.
 
-1. `swarm-rust agent closure-preview AGENT --root ROOT --json` opens the Root
+1. `swarm-rust agent closure-candidates --root ROOT --json` opens the Root
+   read-only and lists every agent recorded `starting`, `running` or
+   `stopping` with the result of its preview: `eligible` and its digest, or
+   `refused` and the refusal code. Run it after a reboot rather than waiting
+   for a `task-active-agents` refusal. An agent whose supervisor is alive is
+   listed as refused (`agent-closure-owner-same-boot`); that is expected.
+2. `swarm-rust agent closure-preview AGENT --root ROOT --json` opens the Root
    read-only and prints the `receipt_sha256` digest of the original completion
    journal, the expected outcome and the proof retained. Nothing is written.
-   This is a journal-and-owner preview, not confirmation that closure will
-   succeed. Managed-repository checks still run at settlement and can refuse
-   closure; their outcome is not established by this preview.
-2. `swarm-rust agent close-abandoned AGENT --root ROOT --input REQUEST.json --json`
+3. `swarm-rust agent close-abandoned AGENT --root ROOT --input REQUEST.json --json`
    applies the request `{"schema_version":1,"agent_id":"AGENT","receipt_sha256":"…"}`.
+
+The preview runs the closure checks that need no write.
+
+- The journal and the owner proof.
+- Mission provenance and the recorded Work.
+- For a Work with a managed repository, the after-execution worker check:
+  original copy attribution and the `managed_attempts` row. The mutable copy is
+  not read. `repository_check` is `verified`, or `not-managed` for a Work
+  without a managed repository. This check holds a shared, nonblocking lock on
+  the managed lane while it reads.
+- The computation of the task transition to `blocked`, then discarded.
+
+A refusal of any of them is returned with its original code instead of a
+preview (`managed-worker-…`, `managed-operation-busy`,
+`agent-execution-task-transition`). The preview remains an observation: it
+does not compare the budget reservation, and the state may change before the
+closure, which repeats every check in its own transaction.
 
 The engine closes only when all of these hold.
 
@@ -641,5 +661,10 @@ an earlier boot stay outside this command. The command exists on the command
 line; the web interface does not expose it yet.
 
 The [recipe](../../tools/verification/recipes/agent-operator-closure.json)
-exercises the valid witness, the quarantine, the replay and every refusal on a
-fixture Root.
+exercises the valid witness, the quarantine, the replay, the candidate listing
+and every refusal on a fixture Root. For the managed repository, the fixture
+carries a worker's original attribution without a copy or Git repository: it
+proves that preview and closure refuse for the same cause when that
+attribution is altered, and that the check passes when it is intact. A
+successful closure on a complete managed-repository Work is not covered by
+this fixture.

@@ -1795,12 +1795,54 @@ impl RootStore {
 
     /// Show what an operator closure of this Agent would bind to; see
     /// [`crate::AgentClosurePreview`]. Runs the journal and owner checks of the
-    /// closure in one read transaction and writes nothing. Refusals keep their
-    /// stable code. The observation can be stale by the time a closure runs;
+    /// closure in one read transaction and writes nothing. For a Work with a
+    /// managed repository it also runs the after-execution worker check the
+    /// closure will run, and reports it as `repository_check`. Refusals keep
+    /// their stable code. The observation can be stale by the time a closure runs;
     /// the closure repeats every check.
     #[cfg(target_os = "linux")]
     pub fn preview_agent_closure(&mut self, id: &str) -> Result<crate::AgentClosurePreview, RootStoreError> {
-        crate::agent_completion_journal::preview_operator_closure(&mut self.db, &self.directory, id)
+        crate::agent_completion_journal::preview_operator_closure(&mut self.db, &self.root, &self.directory, id)
+    }
+    /// List every Agent recorded `starting`, `running` or `stopping` in this
+    /// Root with the result of its closure preview. Purpose: after a reboot,
+    /// show the operator which recorded-active Agents lost their supervisor
+    /// and can be closed, instead of discovering them through a later
+    /// `task-active-agents` refusal. Output: one entry per Agent, ordered by
+    /// id; see [`crate::AgentClosureCandidate`]. Errors: only a failure to
+    /// list or read the Agent rows; each preview refusal is reported in its
+    /// entry with its stable code, never dropped and never turned into
+    /// eligibility. Effects: those of [`Self::preview_agent_closure`] per
+    /// Agent; nothing is written. Limits: entries are observed one after the
+    /// other, not in one snapshot, and can be stale; an Agent whose supervisor
+    /// is alive is listed as refused, which is expected.
+    #[cfg(target_os = "linux")]
+    pub fn list_closure_candidates(&mut self) -> Result<Vec<crate::AgentClosureCandidate>, RootStoreError> {
+        let ids: Vec<String> = {
+            let mut statement = self.db
+                .prepare("SELECT id FROM main.agents WHERE status IN ('starting','running','stopping') ORDER BY id")
+                .map_err(RootStoreError::Sql)?;
+            let rows = statement
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(RootStoreError::Sql)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(RootStoreError::Sql)?;
+            rows
+        };
+        let mut candidates = Vec::with_capacity(ids.len());
+        for id in ids {
+            let agent = crate::read_agent(&self.db, &id).map_err(RootStoreError::Agent)?;
+            let preview = crate::agent_completion_journal::preview_operator_closure(&mut self.db, &self.root, &self.directory, &id);
+            let (closure, refusal, receipt_sha256, repository_check) = match preview {
+                Ok(preview) => ("eligible", None, Some(preview.receipt_sha256), Some(preview.repository_check)),
+                Err(error) => ("refused", Some(error.code()), None, None),
+            };
+            candidates.push(crate::AgentClosureCandidate {
+                agent_id: agent.id, work_id: agent.work_id, task_id: agent.task_id, status: agent.status,
+                closure, refusal, receipt_sha256, repository_check,
+            });
+        }
+        Ok(candidates)
     }
     /// Close, by explicit operator request, a failed Agent whose supervisor
     /// belonged to an earlier boot of this host. `raw` is the strict version 1

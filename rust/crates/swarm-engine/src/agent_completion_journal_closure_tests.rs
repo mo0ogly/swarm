@@ -30,6 +30,13 @@ impl Fixture {
     /// manual worker whose supervisor host follows `boot`, and publish its
     /// original completion journal. `origin` is the recorded Agent origin.
     fn new(boot: Boot, original: Original, origin: &str) -> Self {
+        Self::build(boot, original, origin, false)
+    }
+    /// Same seed; with `managed`, the Work also carries a managed repository
+    /// and the worker its original copy attribution (proof file, SQL row,
+    /// canonical request, copy path as workspace). No copy or Git state
+    /// exists: only attribution and SQL checks can pass, as after execution.
+    fn build(boot: Boot, original: Original, origin: &str, managed: bool) -> Self {
         let root = crate::fixture_root("closure-fixture-");
         let mut store = RootStore::initialize(&root, &mut SystemEnvironment).unwrap();
         let work = store.execute_external("", "work.create", br#"{"schema_version":1,"event_id":"create","expected_revision":0,"title":"Closure","objective":"Storage contract","scope":"Fixture","criteria":["Proof"]}"#, &mut SystemEnvironment).unwrap().result.work.id;
@@ -47,6 +54,15 @@ impl Fixture {
             started: "2026-11-29T00:00:00Z".into(),
             ended: String::new(),
         }]);
+        let storage = crate::canonical_project_root(&root).unwrap().join(".swarm/managed").join(&work);
+        let (request, proof, copy, base) = crate::managed_repository::fixture_manual_worker(&work, storage.to_str().unwrap(), "task", "session");
+        if managed {
+            recorded.planning = Some(Box::new(crate::PlanningState {
+                repository: Some(Box::new(crate::ManagedRepository { storage: storage.to_str().unwrap().into(), ..Default::default() })),
+                ..Default::default()
+            }));
+        }
+        let (workspace, request) = if managed { (copy.clone(), request) } else { (root.to_str().unwrap().to_owned(), b"{}".to_vec()) };
         db.execute("UPDATE works SET body=? WHERE id=?", rusqlite::params![crate::encode_model(&recorded).unwrap(), work]).unwrap();
         let current = crate::SupervisorIdentity::current().unwrap();
         let (name, now, namespace) = host_parts(current.host()).unwrap();
@@ -57,7 +73,7 @@ impl Fixture {
         };
         let prompt = "Controlled closure fixture";
         let agent = crate::decode_agent(&serde_json::to_vec(&serde_json::json!({
-            "id":"session","work_id":work,"task_id":"task","attempt_id":"attempt","workspace":root,
+            "id":"session","work_id":work,"task_id":"task","attempt_id":"attempt","workspace":workspace,
             "status":"running","role":"worker","origin":origin,
             "supervisor_pid":4242,"supervisor_identity":"1000","child_pid":4243,"child_identity":"1001",
             "host":host,"started":"2026-11-29T00:00:00Z","heartbeat":"2026-11-29T00:01:00Z","prompt":prompt,
@@ -66,7 +82,17 @@ impl Fixture {
                 "phase":"permission_recorded","policy":settings.values.agent_execution_policy().unwrap()}
         })).unwrap()).unwrap();
         db.execute("INSERT INTO agents(id,work_id,task_id,cwd,status,body,request) VALUES('session',?,'task',?,'running',?,?)",
-            rusqlite::params![work, root.to_str().unwrap(), crate::encode_model(&agent).unwrap(), b"{}".as_slice()]).unwrap();
+            rusqlite::params![work, workspace, crate::encode_model(&agent).unwrap(), request]).unwrap();
+        if managed {
+            use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+            db.execute("INSERT INTO managed_attempts(agent_id,work_id,task_id,base_commit,path,state) VALUES('session',?,'task',?,?,'ready')",
+                rusqlite::params![work, base, copy]).unwrap();
+            std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&storage).unwrap();
+            for (name, bytes) in [("operation.lock", &b""[..]), ("native-worker-session.json", &proof[..])] {
+                use std::io::Write;
+                std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(storage.join(name)).unwrap().write_all(bytes).unwrap();
+            }
+        }
         db.close().unwrap();
         let details = crate::model_wire::persisted_raw(&serde_json::json!({
             "schema_version":1,"kernel_reaped":original.reaped,"workspace_release_confirmed":!original.incomplete,
@@ -249,4 +275,79 @@ fn operator_closure_refusals_have_no_effect() {
     // The valid witness still works on a pristine fixture with these inputs.
     let witness = Fixture::new(Boot::Previous, FAILED_INCOMPLETE, "operateur");
     assert!(!witness.close(&witness.request("session", &witness.digest())).unwrap().replayed);
+}
+
+/// Managed repository: the preview runs the closure's after-execution worker
+/// check. Witness first (the check passes on intact attribution), then each
+/// fault refuses preview and closure with the same producer code and no effect,
+/// and the witness passes again once the fault is undone.
+#[test]
+fn operator_closure_preview_runs_managed_worker_check() {
+    let f = Fixture::build(Boot::Previous, FAILED_INCOMPLETE, "operateur", true);
+    let storage = f.root.join(".swarm/managed").join(&f.work);
+    let witness = || {
+        let root = RootStore::open(&f.root, false).unwrap();
+        let settings = root.settings().unwrap();
+        root.close().unwrap();
+        let db = f.db();
+        let agent = crate::read_agent(&db, "session").unwrap();
+        let result = store::settlement_inputs(&f.root, &db, &agent, &settings).map(|(provenance, work)| {
+            assert!(provenance.is_none());
+            work.planning.as_deref().is_some_and(|p| p.repository.is_some())
+        });
+        db.close().unwrap();
+        result
+    };
+    assert!(witness().unwrap(), "managed check passes on intact attribution");
+    let before = f.state();
+    let refused = |code: &str| {
+        assert_eq!(witness().err().unwrap().code(), code);
+        assert_eq!(f.preview().unwrap_err().code(), code, "preview predicts the closure refusal");
+        assert_eq!(f.close(&f.request("session", &f.digest())).err().unwrap().code(), code);
+        assert_eq!(f.state(), before, "{code}");
+    };
+    // SQL attribution no longer the original.
+    let db = f.db();
+    db.execute("UPDATE managed_attempts SET base_commit=? WHERE agent_id='session'", ["b".repeat(40)]).unwrap();
+    db.close().unwrap();
+    refused("managed-worker-row-mismatch");
+    let db = f.db();
+    db.execute("UPDATE managed_attempts SET base_commit=? WHERE agent_id='session'", ["a".repeat(40)]).unwrap();
+    db.close().unwrap();
+    assert!(witness().unwrap());
+    // Private attribution file missing.
+    std::fs::rename(storage.join("native-worker-session.json"), storage.join("moved.json")).unwrap();
+    refused("managed-worker-proof-read");
+    std::fs::rename(storage.join("moved.json"), storage.join("native-worker-session.json")).unwrap();
+    assert!(witness().unwrap());
+    assert_eq!(f.state(), before);
+}
+
+/// The listing reports each recorded-active Agent with its preview result:
+/// eligible with the digest for a previous-boot failed original, refused with
+/// the producer code for a same-boot owner, and nothing once the Agent is
+/// terminal. It writes nothing.
+#[test]
+fn operator_closure_candidates_list_active_agents() {
+    let list = |f: &Fixture| {
+        let mut store = RootStore::open(&f.root, false).unwrap();
+        let result = store.list_closure_candidates().unwrap();
+        store.close().unwrap();
+        result
+    };
+    let f = Fixture::new(Boot::Previous, FAILED_INCOMPLETE, "operateur");
+    let before = f.state();
+    assert_eq!(list(&f), vec![crate::AgentClosureCandidate {
+        agent_id: "session".into(), work_id: f.work.clone(), task_id: "task".into(), status: "running".into(),
+        closure: "eligible", refusal: None, receipt_sha256: Some(f.digest()), repository_check: Some("not-managed"),
+    }]);
+    assert_eq!(f.state(), before, "listing writes nothing");
+    f.close(&f.request("session", &f.digest())).unwrap();
+    assert!(list(&f).is_empty(), "a terminal Agent is not a candidate");
+    let live = Fixture::new(Boot::Same, FAILED_INCOMPLETE, "operateur");
+    let before = live.state();
+    let listed = list(&live);
+    assert_eq!(listed.len(), 1);
+    assert_eq!((listed[0].closure, listed[0].refusal, listed[0].receipt_sha256.as_deref()), ("refused", Some("agent-closure-owner-same-boot"), None));
+    assert_eq!(live.state(), before);
 }

@@ -39,7 +39,7 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
         return super::agent_history::execute(a, out);
     }
     #[cfg(target_os = "linux")]
-    if a.pos.get(1).is_some_and(|v| matches!(v.as_str(), "closure-preview" | "close-abandoned")) {
+    if a.pos.get(1).is_some_and(|v| matches!(v.as_str(), "closure-candidates" | "closure-preview" | "close-abandoned")) {
         return closure(a, out);
     }
     if a.pos.get(1).is_some_and(|v| v == "list") {
@@ -176,12 +176,57 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
     })
 }
 
+/// `agent closure-candidates`: list every Agent recorded active in the Root
+/// with the result of its closure preview. Opens the Root read-only, takes no
+/// ID, input or output file. JSON prints `{schema_version, candidates}`; text
+/// prints one line per Agent in the selected language, or a single line when
+/// none is recorded active. A refused entry carries the engine's stable code
+/// and is expected for an Agent whose supervisor is alive. Root open, listing,
+/// close and output failures are returned with their cause; nothing is written.
+#[cfg(target_os = "linux")]
+fn closure_candidates(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
+    if a.pos.len() != 2 || !a.input.is_empty() || !a.output.is_empty()
+        || a.server || !a.task.is_empty() || a.phase != "delivery" {
+        return Err(CliError::Usage);
+    }
+    let english = a.language == "en";
+    let root_error = |e| CliError::Root(Box::new(e));
+    let mut store = swarm_engine::RootStore::open(Path::new(&a.root), false).map_err(root_error)?;
+    let result = store.list_closure_candidates().map_err(root_error).and_then(|candidates| {
+        if a.json {
+            return json_bytes(&serde_json::json!({"schema_version":1,"candidates":candidates})).map_err(CliError::Output);
+        }
+        if candidates.is_empty() {
+            return Ok(if english { "No agent is recorded active.\n" } else { "Aucun agent n’est noté actif.\n" }.as_bytes().to_vec());
+        }
+        let mut text = String::new();
+        for c in &candidates {
+            text.push_str(&match (c.refusal, english) {
+                (None, true) => format!("{} ({}, task {}): closable by the operator; receipt {}\n", c.agent_id, c.status, c.task_id, c.receipt_sha256.as_deref().unwrap_or("")),
+                (None, false) => format!("{} ({}, tâche {}) : clôture opérateur possible ; empreinte {}\n", c.agent_id, c.status, c.task_id, c.receipt_sha256.as_deref().unwrap_or("")),
+                (Some(code), true) => format!("{} ({}, task {}): not closable, {}\n", c.agent_id, c.status, c.task_id, code),
+                (Some(code), false) => format!("{} ({}, tâche {}) : clôture impossible, {}\n", c.agent_id, c.status, c.task_id, code),
+            });
+        }
+        text.push_str(if english { "Listing only. Nothing was changed.\n" } else { "Liste uniquement. Rien n’a été modifié.\n" });
+        Ok(text.into_bytes())
+    });
+    match (result, store.close()) {
+        (Ok(bytes), Ok(())) => write_output(out, &bytes).map(|()| 0),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(_), Err(error)) => Err(root_error(error)),
+        (Err(primary), Err(cleanup)) => Err(CliError::RootCleanup { primary: Box::new(primary), cleanup: Box::new(cleanup) }),
+    }
+}
 /// Preview or apply the explicit operator closure of a failed Agent whose
 /// supervisor belonged to an earlier boot of this host.
 /// `agent closure-preview ID` opens the Root read-only and prints what a
-/// closure would bind to, including the receipt digest to copy. This checks
-/// the journal and owner only; managed-repository verification still runs at
-/// settlement, so a successful preview does not authorize or guarantee closure.
+/// closure would bind to, including the receipt digest to copy. It checks the
+/// journal, the owner and, for a managed repository, the after-execution
+/// worker check the closure will repeat; a refusal of that check is returned
+/// with its code. A successful preview is an observation: it does not
+/// authorize or guarantee closure. The task transition is computed and
+/// discarded; the reservation comparison is not previewed.
 /// `agent close-abandoned ID --input FILE` applies the strict version 1 request
 /// `{schema_version, agent_id, receipt_sha256}`. Both need an exact ID; the
 /// closure needs an input and the preview refuses one. Engine refusals keep
@@ -192,6 +237,9 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
 /// accepted by this command.
 #[cfg(target_os = "linux")]
 fn closure(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
+    if a.pos[1] == "closure-candidates" {
+        return closure_candidates(a, out);
+    }
     let apply = a.pos[1] == "close-abandoned";
     if a.pos.len() != 3 || apply == a.input.is_empty() || !a.output.is_empty()
         || a.server || !a.task.is_empty() || a.phase != "delivery" {
@@ -214,11 +262,13 @@ fn closure(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
             return if a.json {
                 json_bytes(&preview).map_err(CliError::Output)
             } else if english {
-                Ok(format!("Agent {} ({}) has a closure journal and owner proof: outcome {}, proof {}.\nReceipt digest to copy into the request: {}\nPreview only: managed-repository checks still run at closure and may refuse it. Nothing was changed.\n",
-                    preview.agent_id, preview.status, preview.outcome, preview.owner_proof, preview.receipt_sha256).into_bytes())
+                Ok(format!("Agent {} ({}) has a closure journal and owner proof: outcome {}, proof {}.\nReceipt digest to copy into the request: {}\nManaged-repository check: {}.\nPreview only: closure repeats every check and may still refuse. Nothing was changed.\n",
+                    preview.agent_id, preview.status, preview.outcome, preview.owner_proof, preview.receipt_sha256,
+                    if preview.repository_check == "verified" { "passed" } else { "not applicable (no managed repository)" }).into_bytes())
             } else {
-                Ok(format!("L’agent {} ({}) dispose d’un journal de clôture et d’une preuve de propriétaire : issue {}, preuve {}.\nEmpreinte du journal à recopier dans la demande : {}\nAperçu uniquement : les contrôles du dépôt géré restent à effectuer à la clôture et peuvent la refuser. Rien n’a été modifié.\n",
-                    preview.agent_id, preview.status, preview.outcome, preview.owner_proof, preview.receipt_sha256).into_bytes())
+                Ok(format!("L’agent {} ({}) dispose d’un journal de clôture et d’une preuve de propriétaire : issue {}, preuve {}.\nEmpreinte du journal à recopier dans la demande : {}\nContrôle du dépôt géré : {}.\nAperçu uniquement : la clôture refait chaque contrôle et peut encore refuser. Rien n’a été modifié.\n",
+                    preview.agent_id, preview.status, preview.outcome, preview.owner_proof, preview.receipt_sha256,
+                    if preview.repository_check == "verified" { "réussi" } else { "sans objet (pas de dépôt géré)" }).into_bytes())
             };
         };
         let outcome = store

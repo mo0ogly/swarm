@@ -59,8 +59,11 @@ pub fn decode_agent_closure_request(raw: &[u8]) -> Result<AgentClosureRequest, E
 /// What a closure would bind to, read without any write. `receipt_sha256` is
 /// the value the operator copies into the request. `outcome` is the terminal
 /// status the closure would record; it is never `completed`. `owner_proof`
-/// names the absence proof the engine established. Identifiers only: no
-/// prompt, capture, host tuple or process stamp is projected.
+/// names the absence proof the engine established. `repository_check` is
+/// `verified` when the Work has a managed repository and its after-execution
+/// worker check passed in this preview, `not-managed` when the Work has none;
+/// a failed check refuses the preview instead. Identifiers only: no prompt,
+/// capture, host tuple or process stamp is projected.
 #[derive(Debug, Serialize, PartialEq, Eq)]
 pub struct AgentClosurePreview {
     pub schema_version: i64,
@@ -73,6 +76,27 @@ pub struct AgentClosurePreview {
     pub incomplete_output: bool,
     pub owner_proof: &'static str,
     pub outcome: &'static str,
+    pub repository_check: &'static str,
+}
+/// One Agent recorded active, with what an operator closure of it would meet.
+/// `closure` is `eligible` when the full preview passed (then `receipt_sha256`
+/// and `repository_check` are set) and `refused` otherwise, with the stable
+/// producer code in `refusal`. A refusal is the normal answer for an Agent
+/// whose supervisor is alive (`agent-closure-owner-same-boot`) or that has no
+/// original journal; it is not a defect. Identifiers and codes only.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct AgentClosureCandidate {
+    pub agent_id: String,
+    pub work_id: String,
+    pub task_id: String,
+    pub status: String,
+    pub closure: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub receipt_sha256: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repository_check: Option<&'static str>,
 }
 /// Result of a closure. `replayed` is true when the Agent already carried this
 /// exact closure and nothing was written. The Agent is terminal and its task is

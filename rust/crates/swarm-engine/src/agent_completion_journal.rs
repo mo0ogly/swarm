@@ -616,14 +616,26 @@ fn closure_receipt(journal: &Journal) -> store::Completion<'_> {
 /// same journal and owner checks as the closure itself. Inputs: the Root
 /// connection and private directory, the Agent id. Output: identifiers, digest,
 /// proof and outcome. Errors: every journal and owner refusal, unchanged.
-/// Effects: one explicit read transaction, rolled back; nothing is written.
+/// The preview also runs the settlement inputs of the closure
+/// ([`store::settlement_inputs`]): mission provenance, recorded Work and, for a
+/// managed repository, the after-execution worker check, under the saved
+/// settings read as one atomic snapshot. `repository_check` reports `verified`
+/// for a managed Work and `not-managed` otherwise; a refusal of that check is
+/// returned with its producer code instead of a preview.
+/// Effects: one explicit read transaction, rolled back, and for a managed Work
+/// one shared nonblocking lane lock; nothing is written.
 /// Limits: an observation only; the state may change before the closure runs,
-/// which repeats every check in its own transaction.
+/// which repeats every check in its own transaction. The task transition to
+/// `blocked` is computed with the closure's own producer
+/// ([`store::settlement_transition`]) and discarded, so its refusals surface
+/// here; the reservation comparison of the settlement is not previewed.
 pub(crate) fn preview_operator_closure(
     db: &mut rusqlite::Connection,
+    root: &Path,
     directory: &LocalDirectory,
     id: &str,
 ) -> Result<crate::AgentClosurePreview, RootStoreError> {
+    let settings = crate::RootStore::read_settings_from(directory)?;
     let (journal, receipt_sha256) = closure_original(directory, id)?;
     let receipt = closure_receipt(&journal);
     let mut tx = db
@@ -631,8 +643,16 @@ pub(crate) fn preview_operator_closure(
         .map_err(RootStoreError::Sql)?;
     tx.set_drop_behavior(rusqlite::DropBehavior::Ignore);
     let observed = closure_owner(&tx, &journal.expected, &receipt)
+        .and_then(|(current, _)| {
+            let (provenance, work) = store::settlement_inputs(root, &tx, &current, &settings)?;
+            let outcome = if journal.interrupted || current.desired == "stop" { "interrupted" } else { "failed" };
+            // Computed and discarded: the preview records no event.
+            store::settlement_transition(root, &work, &current, outcome, provenance.is_some(), &settings)?;
+            let managed = work.planning.as_deref().is_some_and(|p| p.repository.is_some());
+            Ok((current, managed))
+        })
         .map_err(|e| RootStoreError::Launch(Box::new(e)));
-    let (current, _) = crate::root_store::finished(observed, tx.rollback().map_err(RootStoreError::Sql))?;
+    let (current, managed) = crate::root_store::finished(observed, tx.rollback().map_err(RootStoreError::Sql))?;
     Ok(crate::AgentClosurePreview {
         schema_version: 1,
         outcome: if journal.interrupted || current.desired == "stop" { "interrupted" } else { "failed" },
@@ -644,6 +664,7 @@ pub(crate) fn preview_operator_closure(
         receipt_sha256,
         incomplete_output: journal.incomplete_output,
         owner_proof: PREVIOUS_BOOT,
+        repository_check: if managed { "verified" } else { "not-managed" },
     })
 }
 /// Close a failed Agent by explicit operator decision. Purpose: settle an Agent

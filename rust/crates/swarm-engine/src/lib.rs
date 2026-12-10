@@ -51,7 +51,8 @@ pub use graph_batch::{decode_graph_batch, GraphBatchRequest, GraphBatchPreview, 
 mod task_report;
 mod agent_operator_closure;
 pub use agent_operator_closure::{
-    decode_agent_closure_request, AgentClosureOutcome, AgentClosurePreview, AgentClosureRequest,
+    decode_agent_closure_request, AgentClosureCandidate, AgentClosureOutcome, AgentClosurePreview,
+    AgentClosureRequest,
 };
 mod task_report_journal;
 pub use task_model::{decode_task_model_request, TaskModelPreview, TaskModelRequest};
