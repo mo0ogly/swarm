@@ -1645,8 +1645,14 @@ is not modified.
 - The refusal of the claim recheck (lot A changing between selection and lot B's
   claim) is not exercised.
 - No structured log event is emitted when a review is passed over.
-- The module's 16 ignored SDK tests were not replayed, nor were the existing
-  native review recipes.
+- Regression, recipe `native-managed-reviewer.json` against the candidate: steps
+  `managed-pass`, `managed-partial`, `managed-publish-refusal` and
+  `managed-output-check` PASS. Steps `ordinary-reviewer` and `managed-source`
+  fail, and fail identically on a witness binary built from `main` without this
+  code (`16db9e53…`): they were already broken and are not regressions of the
+  candidate. Consequence: publication of an ordinary (non-managed) review is not
+  exercised with the register. The module's 16 ignored SDK tests and the other
+  native review recipes are not replayed.
 - Local inert reviewer: remote providers, escaped descendants and several active
   reviewers are not covered.
 - No version-history entry; nothing installed.

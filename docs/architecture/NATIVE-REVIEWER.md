@@ -1736,8 +1736,14 @@ n'est pas modifié.
 - Le refus du recontrôle dans la claim (lot A qui change entre la sélection et
   la claim du lot B) n'est pas exercé.
 - Aucun événement de journal structuré n'est émis quand une revue est dépassée.
-- Les 16 tests SDK ignorés du module n'ont pas été rejoués ; les recettes
-  natives existantes de revue non plus.
+- Régression, recette `native-managed-reviewer.json` contre le candidat : étapes
+  `managed-pass`, `managed-partial`, `managed-publish-refusal` et
+  `managed-output-check` PASS. Les étapes `ordinary-reviewer` et `managed-source`
+  échouent, et échouent à l'identique sur un binaire témoin de `main` sans ce
+  code (`16db9e53…`) : elles étaient déjà cassées, ce ne sont pas des
+  régressions du candidat. Conséquence : la publication d'une revue ordinaire
+  (non managed) n'est pas exercée avec le registre. Les 16 tests SDK ignorés du
+  module et les autres recettes natives de revue ne sont pas rejoués.
 - Reviewer inerte local : fournisseurs distants, descendants échappés et
   plusieurs reviewers actifs ne sont pas couverts.
 - Pas d'entrée dans l'historique des versions ; rien d'installé.

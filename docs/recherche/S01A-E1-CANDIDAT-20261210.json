@@ -41,8 +41,36 @@
   "limits": [
     "same-session review",
     "claim recheck refusal not exercised",
-    "16 ignored SDK tests and existing native review recipes not replayed",
     "no structured log event",
-    "nothing installed"
-  ]
+    "nothing installed",
+    "ordinary review publication not exercised (its fixture step fails on main too)",
+    "16 ignored SDK tests and other native review recipes not replayed"
+  ],
+  "regression": {
+    "recipe": "tools/verification/recipes/native-managed-reviewer.json",
+    "candidate_binary": "7ddc295f0be71696f69cbbe48ad11b1a09ca7e1b80c0e64fe4ff09edf49edcae",
+    "witness_binary_sha256": "16db9e53c9ca26a792127dc962332814bd0865d8629117af6f3e3bf8d7fee7c9",
+    "witness_revision": "bb3a3caa16 (origin/main, no candidate code)",
+    "witness_profile": "/run/media/fpizzi/SWARM2/swarm-evidence/main-baseline-profile-01",
+    "candidate": {
+      "managed-pass": "PASS",
+      "managed-partial": "PASS",
+      "managed-publish-refusal": "PASS",
+      "managed-output-check": "PASS",
+      "ordinary-reviewer": "FAIL planning-decision-input-not-delivered",
+      "managed-source": "FAIL fixture assertion source unchanged"
+    },
+    "witness": {
+      "ordinary-reviewer": "FAIL identical",
+      "managed-source": "FAIL identical"
+    },
+    "attribution": "the two failing steps are pre-existing on main; ordinary review publication with the register is therefore not exercised",
+    "evidence": [
+      "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-regression/native-managed-reviewer-01",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-regression/managed-steps-01",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-regression/candidate-output-check-01",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-regression/baseline-ordinary-reviewer-01",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-regression/baseline-managed-source-01"
+    ]
+  }
 }
