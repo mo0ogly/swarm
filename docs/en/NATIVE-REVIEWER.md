@@ -1886,18 +1886,42 @@ refused `review-progress-mode-changed` and the reconciliation refused
 review out of that state. Manual reconciliation went through the same path.
 Fix (`publication.rs`, `verdict_guards`): for a verdict whose register is not
 engaged yet, every guard of the publication (original, owner, capture policy,
-frame, settings revision, held inputs) is first read without effect, under the
-borrowed candidate custody; a refusal known beforehand leaves the register as
+frame, settings revision, held inputs) is first read under the borrowed
+candidate custody (a reinspection; whether it writes anything is not
+established here), with no SQL mutation and without writing the managed public
+context, which is only created in the publication transaction, after the
+intention (finding C6: the first version of this read wrote that file before
+the intention); a refusal known beforehand leaves the register as
 found (`ready`) and the stale retirement stays available. The publication
 transaction then repeats the same guards. Bench case: `settings-changed-ready`.
 
-Unresolved limit: a "verdict" intention already engaged whose dependency then
-changes (or a root inherited from binary `74b1f5bf…`) still has no public way
-out; the selector stops on it and announces the recovery
-`reconcile-current-review`, which will refuse. Lifting it requires letting the
-stale retirement complete a "verdict" intention: that changes the E1
-publication protocol (rule ET-07), is submitted for decision and is not coded.
-Bench case retained red: `settings-changed-engaged`.
+**An engaged "verdict" intention can be completed by the stale retirement**
+(rule ET-07 amended, decision of 10 December 2026). Without it, an engaged
+intention whose dependency then changed had no public way out. One way only:
+verdict → stale; stale → verdict and every other pair still refuse
+`review-progress-mode-changed`. Conditions: the owner is confirmed departed (a
+publisher still alive never loses its intention); the retirement itself
+proves, in its transaction, an actual dependency change, otherwise it refuses
+`review-stale-original-still-applicable` without effect and the verdict stays
+resumable. Nothing is rewritten: the same intention is finalized. Trace: the
+final register keeps the `verdict` mode beside a `refused` job, both written
+by that one transaction. That pair has no other origin: a published verdict
+ends `recorded`, and only the verdict mode and this retirement may continue a
+verdict intention (rule tested over every pair). The journal is not the
+trace: a journal event `intent-completed-stale` (Warn, cause
+`review-verdict-intention-retired-stale`, review, task and intention
+identifiers) is written after that transaction and does not change its
+outcome. Possible partial effect of the unpublished verdict: its public
+certificate and, for a managed review, its public context, both create-only,
+named from their content or original and not referenced by the Work; they
+stay on disk. With the legacy certificate format (name derived from the review
+identifier) the retirement refuses
+`review-publication-public-artifact-changed` when that file already exists:
+not handled. The recovery announced by `selector-hold` remains
+`reconcile-current-review`; when it refuses for a changed dependency, the
+recovery is `task review-retire-stale`. Bench cases:
+`settings-changed-engaged`, and in `engaged` the refusal of the retirement
+while the original is still applicable.
 
 Residual risks raised by a read-only pass from another session:
 

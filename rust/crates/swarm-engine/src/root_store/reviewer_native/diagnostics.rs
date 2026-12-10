@@ -302,7 +302,7 @@ impl Attempt<'_> {
         };
         let (level, outcome) = match (severity_phase, cause) {
             (_, None) => ("info", "observed"),
-            ("preflight" | "reservation" | "reply" | SELECTOR_HOLD | SELECTOR_AWAIT, Some(_)) => ("warn", "refused"),
+            ("preflight" | "reservation" | "reply" | SELECTOR_HOLD | SELECTOR_AWAIT | INTENT_COMPLETED_STALE, Some(_)) => ("warn", "refused"),
             (_, Some(_)) => ("error", "failed"),
         };
         let event = Event {
@@ -432,6 +432,26 @@ pub(super) fn selector_await(root: &RootStore, job: &Job, cause: &'static str, f
     selector_event(root, job, SELECTOR_AWAIT, Some(cause), serde_json::json!({
         "review_id": job.id, "task_id": job.task_id,
         "passed_over": false, "reconciliation_required": false, "publication_awaited": true,
+    }), failures);
+}
+
+/// Phase of the one event recording that a committed verdict intention was
+/// completed by the stale retirement instead of its verdict.
+const INTENT_COMPLETED_STALE: &str = "intent-completed-stale";
+/// Stable cause of that event: the verdict it had engaged was not published.
+const VERDICT_NOT_PUBLISHED: &str = "review-verdict-intention-retired-stale";
+
+/// Record, once, that the stale retirement of `job` finalized a publication
+/// intention committed for a verdict: Warn, stable cause, facts limited to the
+/// engine review, task and intention identifiers. Written after the
+/// retirement's transaction committed, through the same restricted emitter,
+/// scope and deduplication as the selector events; a failed write is pushed to
+/// `failures` and changes nothing. The durable trace does not depend on it:
+/// the final register row keeps the verdict mode beside a refused job.
+pub(super) fn intent_completed_stale(root: &RootStore, job: &Job, intent: &str, failures: &Failures) {
+    selector_event(root, job, INTENT_COMPLETED_STALE, Some(VERDICT_NOT_PUBLISHED), serde_json::json!({
+        "review_id": job.id, "task_id": job.task_id, "intent_id": intent,
+        "intent_mode": "verdict", "completed_as": "stale-original", "verdict_published": false,
     }), failures);
 }
 

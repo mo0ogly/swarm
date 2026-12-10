@@ -1983,19 +1983,42 @@ sortait la revue de cet état. La réconciliation manuelle passait par le même
 chemin. Correction (`publication.rs`, `verdict_guards`) : pour un verdict dont
 le registre n'est pas encore engagé, toutes les gardes de la publication
 (original, propriétaire, politique de capture, cadre, révision des réglages,
-entrées retenues) sont lues une première fois sans effet, sous la garde
-empruntée du candidat ; un refus connu d'avance laisse le registre tel quel
+entrées retenues) sont lues une première fois, sous la garde empruntée du
+candidat (réinspection ; ses écritures éventuelles ne sont pas établies ici),
+sans mutation SQL et sans écrire le contexte public managed, qui n'est créé
+que dans la transaction de publication, après l'intention (constat C6 : la
+première version de cette lecture écrivait ce fichier avant l'intention) ; un refus connu d'avance laisse le registre tel quel
 (`ready`) et le retrait de revue périmée reste possible. La transaction de
 publication rejoue ensuite les mêmes gardes. Cas de banc :
 `settings-changed-ready`.
 
-Limite non résolue : une intention « verdict » déjà engagée dont une dépendance
-change ensuite (ou une racine héritée du binaire `74b1f5bf…`) reste sans sortie
-publique ; le sélecteur s'y arrête et annonce la reprise
-`reconcile-current-review`, qui refusera. La lever demande de permettre au
-retrait périmé d'achever une intention « verdict » : c'est un changement du
-protocole de publication E1 (règle ET-07), soumis à décision, non codé. Cas de
-banc conservé rouge : `settings-changed-engaged`.
+**Une intention « verdict » engagée peut être achevée par le retrait périmé**
+(règle ET-07 amendée, décision du 10 décembre 2026). Sans cela, une intention
+engagée dont une dépendance change ensuite restait sans sortie publique. Sens
+unique : verdict → périmé seulement ; périmé → verdict et toute autre paire
+refusent toujours `review-progress-mode-changed`. Conditions : le propriétaire
+est confirmé parti (un publieur encore vivant ne perd jamais son intention) ;
+le retrait prouve lui-même, dans sa transaction, un changement réel de
+dépendance, sinon il refuse `review-stale-original-still-applicable` sans
+effet et le verdict reste reprenable. Rien n'est réécrit : la même intention
+est finalisée. Trace : le registre final garde le mode `verdict` à côté d'un
+job `refused`, écrits par la même transaction. Cette paire n'a pas d'autre
+origine : un verdict publié finit `recorded`, et seuls le mode verdict et ce
+retrait peuvent poursuivre une intention verdict (règle testée sur toutes les
+paires). Le journal n'est pas la trace : un événement de journal
+`intent-completed-stale` (Warn, cause
+`review-verdict-intention-retired-stale`, identifiants de revue, tâche et
+intention) est écrit après cette transaction, sans en changer l'issue. Effet
+partiel possible du verdict non publié : son certificat public et, pour une
+revue managed, son contexte public, créés en création seule, nommés par leur
+contenu ou leur original et non référencés par le Work ; ils restent sur
+disque. Au format de certificat hérité (nom dérivé de l'identifiant de revue),
+le retrait refuse `review-publication-public-artifact-changed` si ce fichier
+existe déjà : cas non traité. La reprise annoncée par `selector-hold` reste
+`reconcile-current-review` ; si elle refuse pour dépendance changée, la
+reprise est `task review-retire-stale`. Cas de banc :
+`settings-changed-engaged`, et dans `engaged` le refus du retrait tant que
+l'original reste applicable.
 
 Risques résiduels relevés en relecture (lecture seule, autre session) :
 

@@ -64,7 +64,20 @@ require exactly one such event, a clean stop and exit 0.
   identifier and recorded mode unchanged. On images up to ``fe03a699bf`` the
   retirement refused ``review-progress-mode-changed`` and the review could not
   be left by any public operation (first observed on the retained root of
-  ``s01-e1-bench-v8/auto-ready``).
+  ``s01-e1-bench-v8/auto-ready``). The engaged variant also requires the one
+  ``intent-completed-stale`` journal event.
+- ``guards-no-effect``: as ``ready-departed``; a public reconciliation of lot A
+  is killed under gdb entering the register write of its intention, so every
+  guard has passed and nothing is committed. Expected: register still
+  ``ready``, job unchanged and no new file under ``.swarm/`` (SQLite side
+  files aside); the difference over the whole root is retained as an
+  observation. Witness: the complete reconciliation then does create files
+  under ``.swarm/``. On image ``52c862a8`` the guards wrote the managed public
+  context before the intention.
+
+In ``engaged`` the stale retirement is first tried while nothing changed: it
+must refuse ``review-stale-original-still-applicable`` and leave the register
+as found, and the verdict must still reconcile afterwards.
 
 Since the wait-for-publication rule, once lot A is reconciled to a favourable
 opinion the watch waits for its publication and does not review lot B
@@ -115,6 +128,9 @@ BREAKPOINT = 'swarm_engine::root_store::review_preview::reviewer_candidate::publ
 # intention is committed, nothing else is. (Before the verdict guards ran ahead
 # of the intention, the stop was the candidate custody, ``sources::job``.)
 ENGAGED = 'reviewer_candidate::publication::public_file$'
+# Entering the register write of the intention: the verdict's guards have all
+# passed and the intention is not committed yet.
+COMMITTING = 'reviewer_candidate::progress::commit_publication$'
 # That earlier call: the job is claimed and the reviewer has not produced an original.
 AWAITING = 'reviewer_candidate::sources::job::<core::option::Option<swarm_engine::root_store::review_preview::reviewer_candidate::material::Material>'
 REFUSAL = 'review-running-state-requires-reconciliation'
@@ -218,7 +234,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ['binary', 'sources', 'source-inventory', 'previous', 'output']:
         p.add_argument('--' + name, type=Path, required=True)
-    p.add_argument('--case', choices=['ready-departed', 'engaged', 'live-owner', 'awaiting-original', 'claim-retired', 'claim-recheck', 'controls-altered', 'auto-ready', 'auto-engaged', 'auto-changed-settings', 'settings-changed-ready', 'settings-changed-engaged'], default='ready-departed')
+    p.add_argument('--case', choices=['ready-departed', 'engaged', 'live-owner', 'awaiting-original', 'claim-retired', 'claim-recheck', 'controls-altered', 'auto-ready', 'auto-engaged', 'auto-changed-settings', 'settings-changed-ready', 'settings-changed-engaged', 'guards-no-effect'], default='ready-departed')
     a = p.parse_args()
     binary = a.binary.resolve(strict=True); previous = a.previous.resolve(strict=True); out = a.output.resolve()
     out.mkdir(mode=0o700, exist_ok=False)
@@ -535,8 +551,16 @@ def main():
             # verdict keeps its identifier and recorded mode, nothing is rewritten.
             expected_mode = 'verdict' if a.case == 'settings-changed-engaged' else 'stale-original'
             assert final_register[0][0] == 'final' and final_register[0][1] == 4 and final_register[0][4] == expected_mode, final_register
+            completed = [json.loads(m) for (m,) in rows(owned, "SELECT message FROM agent_logs WHERE kind LIKE 'review-%' ORDER BY seq", ())]
+            completed = [e for e in completed if e.get('phase') == 'intent-completed-stale' and e['facts'].get('review_id') == a_review['id']]
+            fixture.publish(out / 'a-intent-completed.json', completed)
             if a.case == 'settings-changed-engaged':
                 assert final_register[0][3] == a_register[0][3], (final_register, a_register)
+                assert len(completed) == 1 and completed[0]['level'] == 'warn' and completed[0]['cause'] == 'review-verdict-intention-retired-stale' \
+                    and completed[0]['facts']['intent_id'] == a_register[0][3] and completed[0]['facts']['verdict_published'] is False, completed
+                assert not retired.get('review_diagnostic_failures'), retired
+            else:
+                assert completed == [], completed
             retired_job = rows(owned, job_sql, (a_review['id'],))
             assert retired_job[0][0] == 'refused' and retired_job[0][2] and retired_job[0][3], retired_job
             assert task(show('after-retire'), lots['a'])['independent_review']['state'] not in ('running', 'passed')
@@ -544,6 +568,32 @@ def main():
             # The retirement replays without a second effect.
             replay = call('a-retire-replay', ['task', 'review-retire-stale', a_review['id']])
             assert replay['replayed'] and not replay['verdict_applicable'] and register(a_review['id']) == final_register, replay
+        elif a.case == 'guards-no-effect':
+            def tree():
+                """Digest every file of the fixture root; evidence only."""
+                return {str(p.relative_to(root)): fixture.digest(p.read_bytes()) for p in sorted(root.rglob('*')) if p.is_file() and not p.is_symlink()}
+            sidecar = lambda name: name.endswith(('-wal', '-shm', '-journal'))
+            before_tree = tree(); install(ack)
+            argv = ['gdb', '-q', '-batch', '-ex', 'set confirm off', '-ex', 'set pagination off',
+                    '-ex', 'set follow-fork-mode parent', '-ex', 'set detach-on-fork on', '-ex', 'rbreak ' + COMMITTING,
+                    '-ex', 'run', '-ex', 'kill', '--args', str(binary), 'task', 'review-reconcile', a_review['id'], '--root', str(root), '--json']
+            fixture.publish(out / 'guards-only.command.json', dict(argv=argv, global_watchdog=None))
+            done = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL, env=environment)
+            fixture.publish(out / 'guards-only.gdb.stdout', done.stdout); fixture.publish(out / 'guards-only.gdb.stderr', done.stderr)
+            text = done.stdout.decode(errors='replace')
+            assert len(re.findall(r'Breakpoint \d+, ', text)) == 1 and 'killed' in text, 'the reconciliation must stop once entering its intention'
+            guarded_tree = tree()
+            difference = dict(added=sorted(set(guarded_tree) - set(before_tree)), removed=sorted(set(before_tree) - set(guarded_tree)),
+                changed=sorted(n for n in set(before_tree) & set(guarded_tree) if before_tree[n] != guarded_tree[n]))
+            fixture.publish(out / 'guards-only-difference.json', difference)
+            assert register(a_review['id']) == a_register and rows(owned, job_sql, (a_review['id'],)) == job_before
+            written = [n for n in difference['added'] + difference['changed'] if n.startswith('.swarm/') and not sidecar(n) and not n.endswith(('.db', '.sqlite', '.sqlite3'))]
+            assert written == [], written
+            # Witness: the complete publication does write under .swarm/.
+            final_register = reconcile(); published_tree = tree()
+            published = sorted(n for n in set(published_tree) - set(guarded_tree) if n.startswith('.swarm/') and not sidecar(n))
+            fixture.publish(out / 'published-files.json', published)
+            assert published, 'the complete reconciliation must create its public files'
         elif a.case == 'ready-departed':
             reviewed(watch('watch'), a_register)
             assert watches[-1]['a_state'] == 'running' and watches[-1]['a_job'] == job_before and watches[-1]['a_review_record_unchanged']
@@ -552,6 +602,10 @@ def main():
         elif a.case == 'engaged':
             # Publication intention committed, owner gone: never passed over.
             refused(watch('watch-engaged'))
+            # Nothing changed: the stale retirement may not take this verdict.
+            still = call('a-retire-still-applicable', ['task', 'review-retire-stale', a_review['id']], success=False)
+            assert still['error'] == 'review-stale-original-still-applicable', still
+            assert register(a_review['id']) == a_register and rows(owned, job_sql, (a_review['id'],)) == job_before
             final_register = reconcile()
             # Lot A now holds a favourable opinion awaiting publication: the watch
             # waits for it and opens no review of lot B (cumulative candidates).
@@ -673,6 +727,9 @@ def main():
             b_register = None
             assert b_id is None and final['planning']['reviewer']['calls'] == 1
             assert task(final, lots['a'])['independent_review']['state'] == 'passed'
+        elif a.case == 'guards-no-effect':
+            b_register = None
+            assert b_id is None and final['planning']['reviewer']['calls'] == 1
         elif a.case in ('settings-changed-ready', 'settings-changed-engaged'):
             # No watch ran: lot A retired as stale, lot B never reviewed.
             b_register = None

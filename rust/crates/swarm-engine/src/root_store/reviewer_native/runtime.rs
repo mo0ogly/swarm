@@ -94,6 +94,9 @@ fn recover(root: &RootStore, id: &str, action: Recovery) -> Result<TaskReviewOut
         return publication::record(root, id).map(Into::into);
     }
     let boundary = owner(&job)?;
+    // A stale retirement may complete a committed verdict intention (ET-07
+    // exception, departed owner only); observed here to report it afterwards.
+    let completes_verdict = matches!(action, Recovery::RetireStale) && publication::verdict_engaged(root, id)?;
     let (original, _) = journal::read(root, id)?;
     let mode = match action {
         Recovery::RetireStale => publication::Mode::StaleOriginal,
@@ -107,14 +110,26 @@ fn recover(root: &RootStore, id: &str, action: Recovery) -> Result<TaskReviewOut
             }
         }
     };
-    publication::record_mode(
+    let mut outcome: TaskReviewOutcome = publication::record_mode(
         root,
         id,
         mode,
         boundary,
         crate::root_store::native_review_context::CertificateFormat::ContentV2,
-    )
-    .map(Into::into)
+    )?
+    .into();
+    if completes_verdict && !outcome.replayed {
+        let failures = diagnostics::Failures::default();
+        let intent = match progress::membership(&root.db, id) {
+            Ok(progress::Membership::Enrolled(row)) => row.intent_id.unwrap_or_default(),
+            _ => String::new(),
+        };
+        diagnostics::intent_completed_stale(root, &job, &intent, &failures);
+        outcome.review_diagnostic_failures.extend(failures.into_inner());
+        outcome.review_diagnostic_failures.sort_unstable();
+        outcome.review_diagnostic_failures.dedup();
+    }
+    Ok(outcome)
 }
 /// Collect runtime/decode failures only after their original observations were
 /// projected into a receipt. No status0/EOF/empty response is made successful.

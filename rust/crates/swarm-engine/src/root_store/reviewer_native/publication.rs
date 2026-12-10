@@ -79,11 +79,23 @@ fn prepare(
     id: &str,
     owner: OwnerBoundary,
 ) -> Result<Ready, E> {
-    prepare_using(root,tx,settings,id,owner,None)
+    prepare_using(root,tx,settings,id,owner,None,ContextEffect::Withheld)
+}
+/// Whether the verdict preparation may write the managed public context, its
+/// only effect outside SQL. Lifecycle contract, not an operator setting.
+#[derive(Clone, Copy)]
+enum ContextEffect {
+    /// Guards only: nothing is created under `.swarm/`.
+    Withheld,
+    /// Publication transaction, after the intention is committed (ET-03).
+    Published,
 }
 /// Revalidate a waited original against current complete inputs under borrowed
 /// candidate custody. All ledger/policy/owner/source checks remain mandatory.
-fn prepare_using(root:&RootStore,tx:&Transaction<'_>,settings:&crate::EngineSettingsDocument,id:&str,owner:OwnerBoundary,source:Option<&crate::root_store::task_validation::ReviewCandidate>)->Result<Ready,E>{
+/// For a managed review the public context file is created (create-only, name
+/// derived from the original) only with `ContextEffect::Published`; with
+/// `Withheld` the same checks run and no file is written.
+fn prepare_using(root:&RootStore,tx:&Transaction<'_>,settings:&crate::EngineSettingsDocument,id:&str,owner:OwnerBoundary,source:Option<&crate::root_store::task_validation::ReviewCandidate>,context:ContextEffect)->Result<Ready,E>{
     let (r, hash) = journal::read(root, id)?;
     let job = store::job(tx, id)
         .map_err(|e| E::Launch(Box::new(e)))?
@@ -149,7 +161,7 @@ fn prepare_using(root:&RootStore,tx:&Transaction<'_>,settings:&crate::EngineSett
             current.apply(reply,&mut review,&job.task_id).map_err(|e|E::Launch(Box::new(e)))?;
             if !original.matches(reply,&review,&job.task_id).map_err(|e|E::Launch(Box::new(e)))? {return Err(E::Refused("review-managed-original-reply-changed"));}
             let (name,bytes)=original.context().map_err(|e|E::Launch(Box::new(e)))?;
-            public_file(root,&name,&bytes)?;
+            if matches!(context,ContextEffect::Published){public_file(root,&name,&bytes)?;}
         }
         (None,None)=>{
     let decoded = crate::review_output::decode_retained_review(
@@ -510,6 +522,73 @@ pub(super) enum Mode {
     StaleOriginal,
     Unstarted,
 }
+/// Register label of the verdict mode; protocol vocabulary, not a setting.
+const VERDICT: &str = "verdict";
+/// Whether this job's register holds a committed, not yet finalized verdict
+/// intention. Read-only observation for the caller that reports a stale
+/// retirement completing it; absence, another state or mode is `false`.
+pub(super) fn verdict_engaged(root: &RootStore, id: &str) -> Result<bool, E> {
+    Ok(matches!(
+        progress::membership(&root.db, id).map_err(|e| E::Launch(Box::new(e)))?,
+        progress::Membership::Enrolled(row)
+            if row.state == progress::State::PublicationCommitted && row.intent_mode.as_deref() == Some(VERDICT)
+    ))
+}
+/// Register label of one publication mode; protocol vocabulary.
+fn label(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Verdict => VERDICT,
+        Mode::FailedOriginal => "failed-original",
+        Mode::StaleOriginal => "stale-original",
+        Mode::Unstarted => "unstarted",
+    }
+}
+/// ET-07: whether a publisher in `mode` may continue an intention already
+/// committed with the recorded mode `committed`. The same mode always may.
+/// The single other pair is the stale retirement completing a verdict
+/// intention, and only under the confirmed-departed owner boundary: a live
+/// verdict publisher never has its intention taken. Decides nothing about
+/// staleness itself, which the retirement proves in its own transaction.
+fn resumes(committed: Option<&str>, mode: Mode, owner: OwnerBoundary) -> bool {
+    committed == Some(label(mode))
+        || (matches!(mode, Mode::StaleOriginal)
+            && matches!(owner, OwnerBoundary::ConfirmedDeparted)
+            && committed == Some(VERDICT))
+}
+#[cfg(test)]
+mod intention_tests {
+    use super::*;
+    /// Every pair of recorded and requested mode under both owner boundaries:
+    /// same mode resumes, verdict to stale only when the owner departed, and
+    /// nothing else, in particular never stale to verdict.
+    #[test]
+    fn committed_intention_resumes_only_as_specified() {
+        let modes = [Mode::Verdict, Mode::FailedOriginal, Mode::StaleOriginal, Mode::Unstarted];
+        let mut allowed = Vec::new();
+        for committed in modes {
+            for requested in modes {
+                for (owner, departed) in [(OwnerBoundary::CurrentOriginal, false), (OwnerBoundary::ConfirmedDeparted, true)] {
+                    if resumes(Some(label(committed)), requested, owner) {
+                        allowed.push((label(committed), label(requested), departed));
+                    }
+                }
+            }
+        }
+        let mut expected = Vec::new();
+        for mode in modes {
+            expected.push((label(mode), label(mode), false));
+            expected.push((label(mode), label(mode), true));
+            if matches!(mode, Mode::Verdict) {
+                expected.push((VERDICT, "stale-original", true));
+            }
+        }
+        allowed.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(allowed, expected);
+        assert!(!resumes(None, Mode::Verdict, OwnerBoundary::ConfirmedDeparted));
+        assert!(!resumes(Some("unknown"), Mode::StaleOriginal, OwnerBoundary::ConfirmedDeparted));
+    }
+}
 /// E1 ET-03: commit this publisher's intention before any publication effect.
 ///
 /// Runs in its own committed transaction, before any file is written. A
@@ -519,17 +598,24 @@ pub(super) enum Mode {
 /// terminal (replay publishes nothing new). An enrolled job awaiting its
 /// original is first marked ready from the verified stored original, except
 /// in unstarted mode where no original exists. A job already engaged is
-/// resumed only in the same mode (ET-07); another mode refuses with
-/// `review-progress-mode-changed`, never a silent switch. After this returns
-/// `Some`, the register stays engaged whatever happens next: an error does not
-/// return the job to ready. Grants no publication right by itself.
-fn engage(root: &RootStore, id: &str, mode: Mode) -> Result<Option<progress::Progress>, E> {
-    let label = match mode {
-        Mode::Verdict => "verdict",
-        Mode::FailedOriginal => "failed-original",
-        Mode::StaleOriginal => "stale-original",
-        Mode::Unstarted => "unstarted",
-    };
+/// resumed in the same mode (ET-07); another mode refuses with
+/// `review-progress-mode-changed`, with one exception decided on 10 December
+/// 2026: a committed verdict intention may be completed by the stale
+/// retirement, one way only, and only under the confirmed-departed owner
+/// boundary. That exception rewrites nothing here: the same row, intention
+/// identifier and recorded mode are returned, and only the retirement's own
+/// publication transaction, which proves an actual dependency change
+/// (`stale::prepare`) or refuses without effect, finalizes it. A verdict
+/// refused in that state therefore keeps a public way out, and a retirement
+/// refused as still applicable leaves the verdict resumable. The reverse
+/// (stale to verdict) and every other pair still refuse. The completion is
+/// reported by the caller (`intent-completed-stale` journal event); the durable
+/// trace is the final register row in verdict mode beside a refused job, both
+/// written by that one transaction. After this returns `Some`, the register
+/// stays engaged whatever happens next: an error does not return the job to
+/// ready. Grants no publication right by itself.
+fn engage(root: &RootStore, id: &str, mode: Mode, owner: OwnerBoundary) -> Result<Option<progress::Progress>, E> {
+    let label = label(mode);
     crate::agent_storage_retry::execute_borrowed(&root.db, &root.directory, false, |_, _| {
         transaction::apply(root, |tx| {
             let job = store::job(tx, id)
@@ -544,7 +630,7 @@ fn engage(root: &RootStore, id: &str, mode: Mode) -> Result<Option<progress::Pro
             };
             match current.state {
                 progress::State::PublicationCommitted => {
-                    if current.intent_mode.as_deref() != Some(label) {
+                    if !resumes(current.intent_mode.as_deref(), mode, owner) {
                         return Err(E::Refused("review-progress-mode-changed"));
                     }
                     Ok(Change::Observe(Some(current)))
@@ -573,7 +659,10 @@ fn engage(root: &RootStore, id: &str, mode: Mode) -> Result<Option<progress::Pro
 /// and an engaged one is resumed by the caller exactly as before. The guards
 /// are the publication's own (`prepare_using`: original, owner boundary,
 /// capture policy, frame, settings revision, held inputs), read in an observed
-/// transaction that mutates nothing. A refusal known beforehand therefore
+/// transaction with the managed public context withheld
+/// (`ContextEffect::Withheld`): no SQL mutation and no file under `.swarm/`.
+/// The candidate custody it runs under is the caller's borrowed reinspection
+/// (`sources::job`), acquired before the intention. A refusal known beforehand therefore
 /// leaves the register as found, so the explicit stale retirement stays
 /// available; before this check such a refusal came after `engage` and left a
 /// committed verdict intention that no public operation could leave (observed
@@ -600,7 +689,7 @@ fn verdict_guards(
                     if matches!(row.state, progress::State::AwaitingOriginal | progress::State::Ready) => {}
                 _ => return Ok(Change::Observe(())),
             }
-            prepare_using(root, tx, settings, id, owner, source).map(|_| Change::Observe(()))
+            prepare_using(root, tx, settings, id, owner, source, ContextEffect::Withheld).map(|_| Change::Observe(()))
         })
     })
 }
@@ -630,7 +719,7 @@ pub(super) fn record_mode(
     if verdict {
         verdict_guards(root, id, owner, source)?;
     }
-    let intent = engage(root, id, mode)?;
+    let intent = engage(root, id, mode, owner)?;
     crate::agent_storage_retry::execute_borrowed(
         &root.db,
         &root.directory,
@@ -658,7 +747,7 @@ pub(super) fn record_mode(
                     }));
                 }
                 let mut ready = match mode {
-                    Mode::Verdict => prepare_using(root, tx, settings, id, owner,source)?,
+                    Mode::Verdict => prepare_using(root, tx, settings, id, owner,source,ContextEffect::Published)?,
                     Mode::FailedOriginal => super::failure::prepare(root, tx, id, owner)?,
                     Mode::StaleOriginal => super::stale::prepare(root, tx, settings, id, owner)?,
                     Mode::Unstarted => super::failure::prepare_unstarted(root, tx, id, owner)?,

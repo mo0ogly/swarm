@@ -2065,6 +2065,10 @@
       {
         "fr": "Revue : une revue reste liée aux réglages de son départ. Si un réglage a changé, sa réconciliation est refusée avant d’engager la publication, et la revue peut être retirée comme périmée ; le mode automatique ne s’applique qu’aux revues commencées après son activation.",
         "en": "Review: a review stays bound to the settings of its start. If a setting has changed, its reconciliation is refused before the publication is engaged, and the review can be retired as stale; the automatic mode only applies to reviews started after it was enabled."
+      },
+      {
+        "fr": "Revue : une revue dont la publication était engagée et qui ne peut plus aboutir parce qu’une dépendance a changé peut être retirée comme périmée, une fois son propriétaire parti. Ce retrait est tracé au journal de mission ; il refuse tant que l’avis reste applicable.",
+        "en": "Review: a review whose publication was engaged and can no longer complete because a dependency changed can be retired as stale once its owner has left. That retirement is recorded in the mission journal; it refuses while the opinion is still applicable."
       }
     ]
   },
