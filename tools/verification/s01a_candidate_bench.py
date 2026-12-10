@@ -297,13 +297,16 @@ def main():
             """Run one real watch under gdb, stop it entering lot B's claim, run ``script``, resume.
 
             The stop is after the selector's decision and before the claim opens
-            its transaction. All watch threads are stopped meanwhile, including
-            its lease heartbeat; the observation records what the watch then
-            did, without judging it. gdb chatter shares the retained streams;
+            its transaction. gdb runs in non-stop mode: only the reviewer thread
+            is held, so the watch's other threads (lease heartbeat, controls,
+            planner) keep running and release their SQL locks. An all-stop run
+            on 2026-12-10 froze a thread inside a transaction and lot A's
+            engagement was refused with SQLITE_BUSY; that attempt is retained.
+            The observation records what the watch then did, without judging it. gdb chatter shares the retained streams;
             only complete JSON lines are read as watch records.
             """
             install(program); target = out / label; target.mkdir(mode=0o700)
-            argv = ['gdb', '-q', '-batch', '-ex', 'set confirm off', '-ex', 'set pagination off',
+            argv = ['gdb', '-q', '-batch', '-ex', 'set confirm off', '-ex', 'set pagination off', '-ex', 'set non-stop on',
                     '-ex', 'set follow-fork-mode parent', '-ex', 'set detach-on-fork on',
                     '-ex', 'rbreak ' + CLAIMING, '-ex', 'run', '-ex', "shell sh '" + str(script) + "'", '-ex', 'continue',
                     '--args', str(binary), 'mission', 'watch', work, '--root', str(root), '--json']

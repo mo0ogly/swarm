@@ -67,7 +67,7 @@
         "--source-inventory",
         "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-02/after.json",
         "--output",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v2/prep-claim-recheck-02",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v2/prep-claim-recheck-03",
         "--stop-after-controls"
       ],
       "expected_exit": 0,
@@ -89,9 +89,9 @@
         "--source-inventory",
         "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-02/after.json",
         "--previous",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v2/prep-claim-recheck-02",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v2/prep-claim-recheck-03",
         "--output",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v2/claim-recheck",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v2/claim-recheck-02",
         "--case",
         "claim-recheck"
       ],
