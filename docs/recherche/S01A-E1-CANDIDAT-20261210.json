@@ -226,12 +226,29 @@
       "s01-e1-bench-v5/recipe-01 (judged by watch exit; reviewer role ends it too)"
     ],
     "open": [
-      "reviewer role stale request on a moved Work still ends the watch (design decision: existing test forbids deferral for controls and reviewer)",
       "first controls run on a stale revision",
-      "ordinary Work public preview",
-      "five S01-A cases not replayed on this binary"
+      "ordinary Work public preview"
     ],
     "unit_tests": "filters task_validation reviewer_candidate planning: 115 passed, 17 ignored",
+    "independent_review": false,
+    "installed": false,
+    "replay": "s01a-candidate-v5-rest PASS VERIFIED (s01-e1-bench-v5/recipe-rest-01): all seven cases pass on this binary"
+  },
+  "sixth_candidate": {
+    "commit": "3de8d5cfe6",
+    "binary_sha256": "76e306bb86e889d5c5d5b7cc56151194bd494e3faba5bcf47ef3a938a10f2843",
+    "profile": "swarm-evidence/s01-e1-profile-06",
+    "decision": "Fabrice, 2026-12-10: extend the stale-observation treatment to the reviewer",
+    "change": "watch defers a reviewer request refused only by a moved Work (finding P-09, reviewer half)",
+    "red": "image 913596a9: s01-e1-bench-v5/recipe-01 and diag-01 (reviewer thread refuses, watch exits)",
+    "green": "p09-reviewer-deferred PASS VERIFIED (s01-e1-bench-v6/recipe-01, 8 steps): two reviewer stale events, no exit, real review reaches publication; recheck, ready-departed, engaged PASS",
+    "unit_tests": "role_job: 9 passed",
+    "open": [
+      "first controls run on a stale revision",
+      "ordinary Work public preview",
+      "Admin rendering of the stale event",
+      "five S01-A cases not replayed on this binary"
+    ],
     "independent_review": false,
     "installed": false
   }

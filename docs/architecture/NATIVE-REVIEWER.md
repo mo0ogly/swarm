@@ -1826,16 +1826,41 @@ d'attente de publication, `ready-departed` et `controls-altered`).
 115 tests du moteur passants (filtres `task_validation`, `reviewer_candidate`,
 `planning`), 17 ignorés.
 
-**Non corrigé, constaté par trace de fils sur l'image corrigée** : le rôle
-reviewer a le même défaut. Sa demande de revue porte la révision lue par le
-sélecteur ; si le planificateur écrit entre-temps, elle refuse avec le même
-code et le watch sort. Le planificateur a déjà un traitement « observation
-périmée » non fatal (`mission-role-observation-stale`) ; un test existant
-(`preclaim_revision_observation_defers_without_provider_retry`) exige
-explicitement que ce traitement ne s'applique ni aux contrôles ni au reviewer.
-L'étendre est une décision de conception, non prise. Restent aussi hors
-correctif : un premier lancement de contrôles sur révision périmée et l'aperçu
-public des Works ordinaires.
+**Rôle reviewer, même défaut, corrigé ensuite** (décision de Fabrice du
+10 décembre 2026). Sa demande de revue porte la révision lue par le sélecteur ;
+si un autre rôle écrit avant la claim, le moteur refuse cette demande périmée.
+Depuis le commit `3de8d5cfe6`, le watch (`role_job::deferred_review_request`)
+émet `mission-role-observation-stale` pour la phase `reviewer` et passe au cycle
+suivant, au lieu de sortir. Conditions, toutes requises : rôle reviewer ; aucun
+Work enregistré par ce passage et aucune sortie déjà écrite ; aucune révision
+enregistrée dans toute la chaîne d'erreur (toute erreur après une claim est
+`WorkRecorded`) ; erreur exactement égale au refus de révision du moteur,
+`task-validation-revision-conflict` (observation de la source) ou
+`review-revision-conflict` (épinglage du candidat). Toute autre erreur, tout
+enrobage de nettoyage ou de diagnostic, tout autre rôle arrête encore le watch.
+Rien n'est relancé ni remboursé : le cycle suivant relit le Work et repasse
+toutes les gardes, budgets et décisions du sélecteur. L'événement porte les
+causes et les faits `claim_recorded: false`, `provider_attempted: false`,
+`provider_retry_authorized: false`.
+
+Le test existant `preclaim_revision_observation_defers_without_provider_retry`
+est inchangé : il garde non différée, pour contrôles et reviewer, l'erreur de
+garde de mutation du planificateur, qui est une autre forme d'erreur.
+
+Preuve : binaire qualifié `76e306bb86e889d5c5d5b7cc56151194bd494e3faba5bcf47ef3a938a10f2843`, recette `p09-reviewer-deferred.json` PASS
+vérifiée, huit étapes (`swarm-evidence/s01-e1-bench-v6/recipe-01`). Mode
+`reviewer-deferred` du reproducteur : le watch ne sort pas, émet deux
+événements `mission-role-observation-stale` de phase `reviewer` (le second sans
+retenue du banc, pendant un pas du planificateur), puis mène une vraie revue
+jusqu'à l'entrée de sa publication. Sur l'image précédente `913596a9…`, le même
+parcours sortait avec le refus (`swarm-evidence/s01-e1-bench-v5/recipe-01` et
+`diag-01`, conservés). Le mode `recheck`, `ready-departed` et `engaged` sont
+rejoués PASS sur ce binaire ; les sept cas du banc passent sur `913596a9…`
+(`s01a-candidate-v5-rest`). Neuf tests unitaires `role_job` passants.
+
+Restent hors correctif : un premier lancement de contrôles sur révision périmée
+et l'aperçu public des Works ordinaires ; le rendu de cet événement dans
+l'écran Administration n'est pas vérifié.
 
 ### Avis favorable en attente de publication : le planificateur attend
 
@@ -1905,8 +1930,8 @@ superviseur réel.
   `s01a-candidate-v3-altered.json` (PASS). Les échecs sont conservés.
 - Tout refus d'un rôle termine encore le watch, y compris le refus normal du
   sélecteur sur une revue retenue : le watch ne reste en service que si aucun
-  rôle ne refuse. Le cas « contrôles sur Work déplacé » est corrigé (voir
-  ci-dessus) ; le cas équivalent du reviewer ne l'est pas.
+  rôle ne refuse. Les cas « contrôles » et « reviewer » sur Work déplacé sont corrigés
+  (voir ci-dessus).
 - Constat P-08, corrigé (voir « Avis favorable en attente de publication ») ; description d'origine : quand les deux lots managed ont une revue `passed` sans
   acceptation, le rôle planificateur refuse
   `planning-native-review-current-evidence` → `review-evidence-invalid` →

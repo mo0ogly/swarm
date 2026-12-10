@@ -1734,15 +1734,41 @@ awaiting-publication journey, `ready-departed` and `controls-altered`).
 115 engine tests pass (filters `task_validation`, `reviewer_candidate`,
 `planning`), 17 ignored.
 
-**Not fixed, observed by a thread trace on the fixed image**: the reviewer role
-has the same defect. Its review request carries the revision read by the
-selector; if the planner writes in between, it refuses with the same code and
-the watch exits. The planner already has a non-fatal "stale observation"
-treatment (`mission-role-observation-stale`); an existing test
-(`preclaim_revision_observation_defers_without_provider_retry`) explicitly
-requires that this treatment applies neither to controls nor to the reviewer.
-Extending it is a design decision, not taken. Also outside the fix: a first
-controls run on a stale revision and the public preview of ordinary Works.
+**Reviewer role, same defect, fixed next** (Fabrice's decision of
+10 December 2026). Its review request carries the revision read by the
+selector; if another role writes before the claim, the engine refuses that
+stale request. Since commit `3de8d5cfe6` the watch
+(`role_job::deferred_review_request`) emits `mission-role-observation-stale`
+for phase `reviewer` and goes on to its next pass instead of exiting.
+Conditions, all required: reviewer role; no Work recorded by this pass and no
+output already written; no recorded revision anywhere in the error chain
+(every error after a claim is `WorkRecorded`); error exactly equal to the
+engine's revision refusal, `task-validation-revision-conflict` (source
+observation) or `review-revision-conflict` (candidate pin). Any other error,
+any cleanup or diagnostic envelope, any other role still ends the watch.
+Nothing is retried or refunded: the next pass re-reads the Work and every
+guard, budget and selector decision applies again. The event carries the
+causes and the facts `claim_recorded: false`, `provider_attempted: false`,
+`provider_retry_authorized: false`.
+
+The existing test `preclaim_revision_observation_defers_without_provider_retry`
+is unchanged: it keeps undeferred, for controls and reviewer, the planner's
+mutation guard error, which is a different error shape.
+
+Evidence: qualified binary `76e306bb86e889d5c5d5b7cc56151194bd494e3faba5bcf47ef3a938a10f2843`, recipe `p09-reviewer-deferred.json` PASS
+verified, eight steps (`swarm-evidence/s01-e1-bench-v6/recipe-01`). Mode
+`reviewer-deferred` of the reproducer: the watch does not exit, emits two
+`mission-role-observation-stale` events for phase `reviewer` (the second with
+no hold from the bench, during a planner step), then runs a real review up to
+its publication entry. On the previous image `913596a9…` the same journey
+exited with the refusal (`swarm-evidence/s01-e1-bench-v5/recipe-01` and
+`diag-01`, retained). Mode `recheck`, `ready-departed` and `engaged` are
+replayed PASS on this binary; the seven bench cases pass on `913596a9…`
+(`s01a-candidate-v5-rest`). Nine `role_job` unit tests pass.
+
+Still outside the fix: a first controls run on a stale revision and the public
+preview of ordinary Works; rendering of this event in the Administration
+screen is not verified.
 
 ### Favourable opinion awaiting publication: the planner waits
 
@@ -1810,8 +1836,8 @@ supervisor.
   The failures are retained.
 - Any role refusal still ends the watch, including the selector's normal
   refusal on a retained review: the watch stays in service only while no role
-  refuses. The "controls on a moved Work" case is fixed (see above); the
-  reviewer's equivalent case is not.
+  refuses. The "controls" and "reviewer" cases on a moved Work are fixed
+  (see above).
 - Finding P-08, fixed (see "Favourable opinion awaiting publication"); original description: when both managed lots hold a `passed` review without
   acceptance, the planner role refuses
   `planning-native-review-current-evidence` → `review-evidence-invalid` →
