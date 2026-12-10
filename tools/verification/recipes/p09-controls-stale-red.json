@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "id": "p09-controls-stale-red-03",
+  "id": "p09-controls-stale-red-04",
   "inputs": [
     "benchmarks/billing/bench/check_lot.py",
     "rust/crates/swarm-engine/config/engine-settings.json",
@@ -54,7 +54,7 @@
   },
   "steps": [
     {
-      "id": "prepare-controls-stale-red-03",
+      "id": "prepare-controls-stale-red-04",
       "command": [
         "python3",
         "-B",
@@ -68,7 +68,7 @@
         "--source-inventory",
         "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-04/after.json",
         "--output",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v4/prep-controls-stale-red-03",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v4/prep-controls-stale-red-04",
         "--stop-after-controls"
       ],
       "expected_exit": 0,
@@ -78,7 +78,7 @@
       "required_stderr": []
     },
     {
-      "id": "case-controls-stale-red-03",
+      "id": "case-controls-stale-red-04",
       "command": [
         "python3",
         "-B",
@@ -90,9 +90,9 @@
         "--source-inventory",
         "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-04/after.json",
         "--previous",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v4/prep-controls-stale-red-03",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v4/prep-controls-stale-red-04",
         "--output",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v4/controls-stale-red-03",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v4/controls-stale-red-04",
         "--expect",
         "conflict"
       ],

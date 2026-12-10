@@ -9,22 +9,26 @@ non-stop mode with the unchanged qualified image:
 1. Its controls thread is stopped entering ``managed_execution::acquire_job``:
    it has read the Work and is about to recheck a lot's recorded controls. No
    SQL transaction is open at that point.
-2. While it is held, one real ``planning step`` is run from outside on the
-   pending planner inputs, with the inert fixture provider: the Work's public
-   revision really moves. (A first design waited for the watch's own roles to
-   move it; gdb does not service their fork events while its helper runs, so
-   they froze and nothing moved. That run is retained.)
-3. The controls thread is resumed with a breakpoint, for that thread only, on
+2. While it is held, the Work's public revision is read, then every thread
+   is resumed with a breakpoint, for the controls thread only, on
    ``review_evidence::recorded_evidence`` (reached only once the source was
-   recomputed without refusal).
+   recomputed without refusal). The hold lets the watch's other roles reach
+   their own next write first: on resume the planner records a new revision
+   while the controls thread is still pinning its candidate.
+3. The revision is read again at the outcome. A run in which the Work did not
+   move between the two reads proves nothing and fails as inconclusive.
+
+Two earlier designs are retained as failed runs: waiting inside gdb for the
+other roles to move the Work (gdb does not service their fork events while
+its helper runs, so they froze), and moving it with an external
+``planning step`` (refused ``root-storage-busy`` while the watch was held).
 
 ``--expect conflict`` (image before the fix): the watch must exit by itself
 with ``task-validation-revision-conflict``. ``--expect recheck`` (fixed
 image): the controls thread must reach the evidence check, the watch is then
 killed, and that refusal must appear nowhere.
 
-Step 2 is one public command, not a wait: a Work that did not move fails the
-run with that command's retained reply. No SQL write, SDK, engine
+No wait loop and no timeout. No SQL write, SDK, engine
 test hook, paid model or global watchdog. Covers the recheck of already
 recorded managed controls only: a first controls run claimed on a stale
 revision, ordinary Works and other roles' refusals are not covered.
@@ -66,12 +70,13 @@ if len(stopped) != 1:
 else:
     held = stopped[0]; held.switch()
     print('P09-MARK held thread=%%d' %% held.num)
-    done = subprocess.run(['sh', %(wait)r])
-    print('P09-MARK moved exit=%%d' %% done.returncode)
+    done = subprocess.run(['sh', %(wait)r, 'revision-held'])
+    print('P09-MARK read exit=%%d' %% done.returncode)
     gdb.execute('break %(reached)s thread %%d' %% held.num)
     gdb.execute('continue -a')
     if gdb.selected_inferior().pid:
-        print('P09-MARK reached-evidence'); gdb.execute('kill')
+        done = subprocess.run(['sh', %(wait)r, 'revision-reached'])
+        print('P09-MARK reached-evidence read=%%d' %% done.returncode); gdb.execute('kill')
     else:
         print('P09-MARK exited')
 '''
@@ -116,11 +121,8 @@ def main():
         show = [str(binary), 'work', 'show', work, '--root', str(root), '--json']
         wait = out / 'wait-moved.sh'
         reader = "python3 -c 'import json,sys; print(json.load(sys.stdin)[\"work\"][\"revision\"])'"
-        fixture.publish(wait, ("set -eu\nshow() { " + " ".join("'" + part + "'" for part in show) + " | " + reader + "; }\n"
-            "first=$(show)\necho \"$first\" > '" + str(out / 'revision-held') + "'\n"
-            + " ".join("'" + part + "'" for part in [str(binary), 'planning', 'step', work, '--root', str(root), '--json'])
-            + " > '" + str(out / 'external-step.stdout') + "' 2> '" + str(out / 'external-step.stderr') + "' </dev/null || true\n"
-            "now=$(show)\necho \"$now\" > '" + str(out / 'revision-moved') + "'\n").encode())
+        fixture.publish(wait, ("set -eu\n" + " ".join("'" + part + "'" for part in show) + " | " + reader
+            + " > '" + str(out) + "/'\"$1\"\n").encode())
         driver = out / 'driver.py'
         fixture.publish(driver, (DRIVER % dict(held=HELD, reached=REACHED, wait=str(wait))).encode())
         argv = ['gdb', '-q', '-batch', '-x', str(driver), '--args', str(binary), 'mission', 'watch', work, '--root', str(root), '--json']
@@ -129,16 +131,19 @@ def main():
         fixture.publish(out / 'watch.stdout', done.stdout); fixture.publish(out / 'watch.stderr', done.stderr)
         text = done.stdout.decode(errors='replace'); stderr = done.stderr.decode(errors='replace')
         marks = re.findall(r'^P09-MARK (.*)$', text, re.M)
-        held = int((out / 'revision-held').read_text()); moved = int((out / 'revision-moved').read_text())
-        observed = dict(expect=a.expect, marks=marks, revision_held=held, revision_moved=moved,
+        held = int((out / 'revision-held').read_text())
+        final = call('final', ['work', 'show', work])['work']['revision']
+        reached = int((out / 'revision-reached').read_text()) if (out / 'revision-reached').exists() else None
+        observed = dict(expect=a.expect, marks=marks, revision_held=held, revision_at_evidence=reached, revision_final=final,
             conflict_seen=CONFLICT in stderr or CONFLICT in text, exit=re.findall(r'exited with code (\d+)', text))
         fixture.publish(out / 'observed.json', observed)
-        external = (out / 'external-step.stdout').read_bytes().decode(errors='replace')[-600:] + (out / 'external-step.stderr').read_bytes().decode(errors='replace')[-600:]
-        assert marks[0].startswith('held thread=') and marks[1] == 'moved exit=0' and moved > held, (observed, external)
+        assert marks[0].startswith('held thread=') and marks[1] == 'read exit=0', observed
         if a.expect == 'conflict':
             assert marks[2:] == ['exited'] and observed['conflict_seen'] and observed['exit'] == ['02'], observed
+            assert final > held, ('inconclusive: the Work did not move', observed)
         else:
-            assert marks[2:] == ['reached-evidence'] and not observed['conflict_seen'], observed
+            assert marks[2:] == ['reached-evidence read=0'] and not observed['conflict_seen'], observed
+            assert reached is not None and reached > held, ('inconclusive: the Work did not move before the evidence check', observed)
         fixture.publish(out / 'result.json', dict(status='PASS_P09_CONTROLS_' + a.expect.upper(), root=str(root), work=work,
             binary_sha256=saved['binary_sha256'], pending_planner_inputs=waiting, paid_provider=False, sdk_used=False,
             global_watchdog=None, **observed))
