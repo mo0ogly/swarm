@@ -1884,7 +1884,7 @@ was committed and the verdict then refused, the explicit stale retirement
 refused `review-progress-mode-changed` and the reconciliation refused
 `review-guard-generation-changed` again; no public operation could take the
 review out of that state. Manual reconciliation went through the same path.
-Fix (`publication.rs`, `verdict_guards`): for a verdict whose register is not
+Fix (`publication.rs`, `mode_guards`): for a verdict whose register is not
 engaged yet, every guard of the publication (original, owner, capture policy,
 frame, settings revision, held inputs) is first read under the borrowed
 candidate custody (a reinspection; whether it writes anything is not
@@ -1893,7 +1893,25 @@ context, which is only created in the publication transaction, after the
 intention (finding C6: the first version of this read wrote that file before
 the intention); a refusal known beforehand leaves the register as
 found (`ready`) and the stale retirement stays available. The publication
-transaction then repeats the same guards. Bench case: `settings-changed-ready`.
+transaction then repeats the same guards. Bench cases:
+`settings-changed-ready`, `guards-no-effect`.
+
+The same preliminary read applies to the stale retirement and to the archival
+of a failed original (`mode_guards`). Finding C7: a stale retirement run on a
+sound review was refused (`review-stale-original-still-applicable`) but had
+first committed its intention, and the legitimate verdict was then refused
+`review-progress-mode-changed`. A refused retirement now leaves nothing. Bench
+case: `retire-refused-ready`. The retirement of a never started review keeps
+the former order: its preparation writes its retirement journal.
+
+Limit observed in a managed Work (binary `52c862a8…`,
+`s01-e1-bench-v10/red-retire-refused-ready`): when no setting changed, the
+stale retirement does not conclude "still applicable"; it refuses
+`task-validation-managed-repository-unported`, because its comparison of the
+sources is not ported for a managed repository. That refusal has no effect.
+The stale retirement of a managed review is therefore only established for
+the causes found before that comparison (changed settings revision, paused or
+failed planning, modified report).
 
 **An engaged "verdict" intention can be completed by the stale retirement**
 (rule ET-07 amended, decision of 10 December 2026). Without it, an engaged

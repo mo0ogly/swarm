@@ -591,10 +591,10 @@ mod intention_tests {
 }
 /// E1 ET-03: commit this publisher's intention before any publication effect.
 ///
-/// Runs in its own committed transaction, before any file is written. A
-/// verdict is engaged under its borrowed candidate custody, after its guards
-/// passed once unengaged (`verdict_guards`); other modes engage before
-/// anything else. Returns `None` for a historical job or a job already
+/// Runs in its own committed transaction, before any file is written. Except
+/// in unstarted mode, the caller first ran the mode's guards once unengaged
+/// (`mode_guards`); a verdict is engaged under its borrowed candidate
+/// custody. Returns `None` for a historical job or a job already
 /// terminal (replay publishes nothing new). An enrolled job awaiting its
 /// original is first marked ready from the verified stored original, except
 /// in unstarted mode where no original exists. A job already engaged is
@@ -651,28 +651,33 @@ fn engage(root: &RootStore, id: &str, mode: Mode, owner: OwnerBoundary) -> Resul
         })
     })
 }
-/// Run every guard of a verdict once, without effect, before its intention.
+/// Run the guards of the requested publication once before its intention.
 ///
 /// Only for an enrolled job whose register is not engaged yet
 /// (`awaiting_original` or `ready`) and whose ledger phase is not terminal;
 /// otherwise returns without reading anything else: a terminal job is replayed
 /// and an engaged one is resumed by the caller exactly as before. The guards
-/// are the publication's own (`prepare_using`: original, owner boundary,
-/// capture policy, frame, settings revision, held inputs), read in an observed
-/// transaction with the managed public context withheld
-/// (`ContextEffect::Withheld`): no SQL mutation and no file under `.swarm/`.
-/// The candidate custody it runs under is the caller's borrowed reinspection
-/// (`sources::job`), acquired before the intention. A refusal known beforehand therefore
-/// leaves the register as found, so the explicit stale retirement stays
-/// available; before this check such a refusal came after `engage` and left a
-/// committed verdict intention that no public operation could leave (observed
-/// on image `74b1f5bf…`, `review-guard-generation-changed` then
-/// `review-progress-mode-changed`). Passing grants nothing: the publication
-/// transaction repeats every guard, and a dependency may still change between
-/// this check and that transaction; that residual case is not solved here.
-fn verdict_guards(
+/// are the mode's own preparation, read in an observed transaction: for a
+/// verdict `prepare_using` with the managed public context withheld
+/// (`ContextEffect::Withheld`, no file under `.swarm/`), for a stale
+/// retirement `stale::prepare`, for a failed original `failure::prepare`. No
+/// SQL mutation; those two preparations document a refusal without mutation
+/// and contain no file write. The unstarted mode is excluded: its preparation
+/// writes the retirement journal, so it still engages first. A verdict runs
+/// under the caller's borrowed candidate custody (`sources::job`, a
+/// reinspection acquired before the intention).
+///
+/// A refusal known beforehand therefore leaves the register as found. Before
+/// this check it came after `engage` and left an intention no other mode could
+/// continue: a refused verdict blocked the stale retirement (finding C5,
+/// observed on image `74b1f5bf…`), and a stale retirement refused as still
+/// applicable blocked the verdict (finding C7). Passing grants nothing: the
+/// publication transaction repeats every guard, and a dependency may still
+/// change between this check and that transaction.
+fn mode_guards(
     root: &RootStore,
     id: &str,
+    mode: Mode,
     owner: OwnerBoundary,
     source: Option<&crate::root_store::task_validation::ReviewCandidate>,
 ) -> Result<(), E> {
@@ -689,15 +694,23 @@ fn verdict_guards(
                     if matches!(row.state, progress::State::AwaitingOriginal | progress::State::Ready) => {}
                 _ => return Ok(Change::Observe(())),
             }
-            prepare_using(root, tx, settings, id, owner, source, ContextEffect::Withheld).map(|_| Change::Observe(()))
+            match mode {
+                Mode::Verdict => prepare_using(root, tx, settings, id, owner, source, ContextEffect::Withheld)?,
+                Mode::StaleOriginal => super::stale::prepare(root, tx, settings, id, owner)?,
+                Mode::FailedOriginal => super::failure::prepare(root, tx, id, owner)?,
+                // Its preparation writes the retirement journal: never run unengaged.
+                Mode::Unstarted => return Err(E::Refused("review-publication-guard-mode-unsupported")),
+            };
+            Ok(Change::Observe(()))
         })
     })
 }
 /// Share the exact atomic publication/replay path for explicit lifecycle modes.
 /// For an enrolled job the publication intention is committed first (`engage`)
-/// and finalized in the same transaction as the terminal job transition. A
-/// verdict passes its guards once before that intention (`verdict_guards`),
-/// under the same borrowed candidate custody as its publication.
+/// and finalized in the same transaction as the terminal job transition.
+/// Verdict, stale and failed modes pass their guards once before that
+/// intention (`mode_guards`); a verdict does so under the same borrowed
+/// candidate custody as its publication.
 /// Mode selection cannot change the original outcome: a stale non-verdict
 /// requires a successful original, while failed-call mode requires a failed one;
 /// original terminal phase/receipt/certificate govern historical replay.
@@ -716,8 +729,8 @@ pub(super) fn record_mode(
         .ok_or(E::Refused("review-publication-job-required"))?;
     let verdict = matches!(mode, Mode::Verdict);
     let mut operation=|source:Option<&crate::root_store::task_validation::ReviewCandidate>|{
-    if verdict {
-        verdict_guards(root, id, owner, source)?;
+    if !matches!(mode, Mode::Unstarted) {
+        mode_guards(root, id, mode, owner, source)?;
     }
     let intent = engage(root, id, mode, owner)?;
     crate::agent_storage_retry::execute_borrowed(

@@ -75,8 +75,16 @@ require exactly one such event, a clean stop and exit 0.
   under ``.swarm/``. On image ``52c862a8`` the guards wrote the managed public
   context before the intention.
 
+- ``retire-refused-ready``: as ``ready-departed``; the public stale retirement
+  is tried while nothing changed. Expected: it refuses (in this managed Work
+  with ``task-validation-managed-repository-unported``), the register stays
+  ``ready``, and
+  the public reconciliation then records the verdict. On images up to
+  ``a308f5d9eb`` that refused retirement committed a stale intention and the
+  verdict was then refused ``review-progress-mode-changed`` (finding C7).
+
 In ``engaged`` the stale retirement is first tried while nothing changed: it
-must refuse ``review-stale-original-still-applicable`` and leave the register
+must refuse (same managed refusal) and leave the register
 as found, and the verdict must still reconcile afterwards.
 
 Since the wait-for-publication rule, once lot A is reconciled to a favourable
@@ -131,6 +139,11 @@ ENGAGED = 'reviewer_candidate::publication::public_file$'
 # Entering the register write of the intention: the verdict's guards have all
 # passed and the intention is not committed yet.
 COMMITTING = 'reviewer_candidate::progress::commit_publication$'
+# Refusal of a stale retirement when no setting changed, in a managed Work:
+# its check of the sources is not ported for a managed repository, so the
+# engine refuses there instead of concluding "still applicable" (observed on
+# image 52c862a8, s01-e1-bench-v10/red-retire-refused-ready).
+STALE_UNPORTED = 'task-validation-managed-repository-unported'
 # That earlier call: the job is claimed and the reviewer has not produced an original.
 AWAITING = 'reviewer_candidate::sources::job::<core::option::Option<swarm_engine::root_store::review_preview::reviewer_candidate::material::Material>'
 REFUSAL = 'review-running-state-requires-reconciliation'
@@ -234,7 +247,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ['binary', 'sources', 'source-inventory', 'previous', 'output']:
         p.add_argument('--' + name, type=Path, required=True)
-    p.add_argument('--case', choices=['ready-departed', 'engaged', 'live-owner', 'awaiting-original', 'claim-retired', 'claim-recheck', 'controls-altered', 'auto-ready', 'auto-engaged', 'auto-changed-settings', 'settings-changed-ready', 'settings-changed-engaged', 'guards-no-effect'], default='ready-departed')
+    p.add_argument('--case', choices=['ready-departed', 'engaged', 'live-owner', 'awaiting-original', 'claim-retired', 'claim-recheck', 'controls-altered', 'auto-ready', 'auto-engaged', 'auto-changed-settings', 'settings-changed-ready', 'settings-changed-engaged', 'guards-no-effect', 'retire-refused-ready'], default='ready-departed')
     a = p.parse_args()
     binary = a.binary.resolve(strict=True); previous = a.previous.resolve(strict=True); out = a.output.resolve()
     out.mkdir(mode=0o700, exist_ok=False)
@@ -568,6 +581,16 @@ def main():
             # The retirement replays without a second effect.
             replay = call('a-retire-replay', ['task', 'review-retire-stale', a_review['id']])
             assert replay['replayed'] and not replay['verdict_applicable'] and register(a_review['id']) == final_register, replay
+        elif a.case == 'retire-refused-ready':
+            install(ack)
+            still = call('a-retire-still-applicable', ['task', 'review-retire-stale', a_review['id']], success=False)
+            assert still['error'] == STALE_UNPORTED, still
+            after_refusal = register(a_review['id'])
+            fixture.publish(out / 'a-after-refusal.json', dict(register=after_refusal, job=rows(owned, job_sql, (a_review['id'],))))
+            # A refused retirement commits no intention: the verdict stays possible.
+            assert after_refusal == a_register and rows(owned, job_sql, (a_review['id'],)) == job_before, after_refusal
+            assert task(show('after-refusal'), lots['a'])['independent_review'] == a_review
+            final_register = reconcile()
         elif a.case == 'guards-no-effect':
             def tree():
                 """Digest every file of the fixture root; evidence only."""
@@ -604,7 +627,7 @@ def main():
             refused(watch('watch-engaged'))
             # Nothing changed: the stale retirement may not take this verdict.
             still = call('a-retire-still-applicable', ['task', 'review-retire-stale', a_review['id']], success=False)
-            assert still['error'] == 'review-stale-original-still-applicable', still
+            assert still['error'] == STALE_UNPORTED, still
             assert register(a_review['id']) == a_register and rows(owned, job_sql, (a_review['id'],)) == job_before
             final_register = reconcile()
             # Lot A now holds a favourable opinion awaiting publication: the watch
@@ -727,7 +750,7 @@ def main():
             b_register = None
             assert b_id is None and final['planning']['reviewer']['calls'] == 1
             assert task(final, lots['a'])['independent_review']['state'] == 'passed'
-        elif a.case == 'guards-no-effect':
+        elif a.case in ('guards-no-effect', 'retire-refused-ready'):
             b_register = None
             assert b_id is None and final['planning']['reviewer']['calls'] == 1
         elif a.case in ('settings-changed-ready', 'settings-changed-engaged'):

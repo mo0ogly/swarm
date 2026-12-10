@@ -1980,7 +1980,7 @@ Constat C5 du 10 décembre 2026, observé sur la racine conservée de cet échec
 périmée refusait `review-progress-mode-changed` et la réconciliation refusait
 de nouveau `review-guard-generation-changed` ; aucune opération publique ne
 sortait la revue de cet état. La réconciliation manuelle passait par le même
-chemin. Correction (`publication.rs`, `verdict_guards`) : pour un verdict dont
+chemin. Correction (`publication.rs`, `mode_guards`) : pour un verdict dont
 le registre n'est pas encore engagé, toutes les gardes de la publication
 (original, propriétaire, politique de capture, cadre, révision des réglages,
 entrées retenues) sont lues une première fois, sous la garde empruntée du
@@ -1990,7 +1990,25 @@ que dans la transaction de publication, après l'intention (constat C6 : la
 première version de cette lecture écrivait ce fichier avant l'intention) ; un refus connu d'avance laisse le registre tel quel
 (`ready`) et le retrait de revue périmée reste possible. La transaction de
 publication rejoue ensuite les mêmes gardes. Cas de banc :
-`settings-changed-ready`.
+`settings-changed-ready`, `guards-no-effect`.
+
+La même lecture préalable vaut pour le retrait de revue périmée et pour
+l'archivage d'un original en échec (`mode_guards`). Constat C7 : un retrait
+périmé lancé sur une revue saine était refusé
+(`review-stale-original-still-applicable`) mais inscrivait d'abord son
+intention, et le verdict légitime était ensuite refusé
+`review-progress-mode-changed`. Un retrait refusé ne laisse plus rien. Cas de
+banc : `retire-refused-ready`. Le retrait d'une revue jamais démarrée garde
+l'ancien ordre : sa préparation écrit son journal de retrait.
+
+Limite observée en Work managed (binaire `52c862a8…`,
+`s01-e1-bench-v10/red-retire-refused-ready`) : quand aucun réglage n'a changé,
+le retrait périmé ne conclut pas « encore applicable » ; il refuse
+`task-validation-managed-repository-unported`, car sa comparaison des sources
+n'est pas portée pour un dépôt managed. Ce refus est sans effet. Le retrait
+périmé d'une revue managed n'est donc établi que pour les causes constatées
+avant cette comparaison (révision des réglages changée, planification en
+pause ou en échec, rapport modifié).
 
 **Une intention « verdict » engagée peut être achevée par le retrait périmé**
 (règle ET-07 amendée, décision du 10 décembre 2026). Sans cela, une intention

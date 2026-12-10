@@ -302,7 +302,10 @@ impl Attempt<'_> {
         };
         let (level, outcome) = match (severity_phase, cause) {
             (_, None) => ("info", "observed"),
-            ("preflight" | "reservation" | "reply" | SELECTOR_HOLD | SELECTOR_AWAIT | INTENT_COMPLETED_STALE, Some(_)) => ("warn", "refused"),
+            ("preflight" | "reservation" | "reply" | SELECTOR_HOLD | SELECTOR_AWAIT, Some(_)) => ("warn", "refused"),
+            // A completed retirement, not a refusal: Warn because a verdict
+            // intention ended without its verdict.
+            (INTENT_COMPLETED_STALE, Some(_)) => ("warn", "observed"),
             (_, Some(_)) => ("error", "failed"),
         };
         let event = Event {
@@ -447,7 +450,11 @@ const VERDICT_NOT_PUBLISHED: &str = "review-verdict-intention-retired-stale";
 /// retirement's transaction committed, through the same restricted emitter,
 /// scope and deduplication as the selector events; a failed write is pushed to
 /// `failures` and changes nothing. The durable trace does not depend on it:
-/// the final register row keeps the verdict mode beside a refused job.
+/// the final register row keeps the verdict mode beside a refused job. The
+/// caller observes the engaged verdict before the retirement and outside its
+/// transaction, so under a concurrent change this event may be missing or
+/// superfluous; it is a diagnostic, never the record. Outcome `observed`: the
+/// retirement succeeded, the cause names what did not happen.
 pub(super) fn intent_completed_stale(root: &RootStore, job: &Job, intent: &str, failures: &Failures) {
     selector_event(root, job, INTENT_COMPLETED_STALE, Some(VERDICT_NOT_PUBLISHED), serde_json::json!({
         "review_id": job.id, "task_id": job.task_id, "intent_id": intent,
