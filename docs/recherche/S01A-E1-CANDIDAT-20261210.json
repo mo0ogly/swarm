@@ -162,7 +162,12 @@
         "planning step still refuses",
         "task publish lot B refused managed-candidate-directory os-errno:2"
       ],
-      "note": "the retained fixture Root of case engaged was mutated by this probe (lot A accepted)"
+      "note": "the retained fixture Root of case engaged was mutated by this probe (lot A accepted)",
+      "single_lot": {
+        "evidence": "swarm-evidence/s01-e1-bench-v3/p08-probe-single",
+        "observed": "planning step refuses with one passed and one error review (claim-retired-02 Root); idle with none passed (awaiting-original Root)",
+        "conclusion": "independent of the S01-A selector"
+      }
     },
     "selector_api_probe": {
       "evidence": "swarm-evidence/s01-e1-bench-v3/selector-api-probe-01",

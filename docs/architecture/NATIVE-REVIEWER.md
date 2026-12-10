@@ -1831,9 +1831,13 @@ remonte déjà avec son code stable par l'erreur du watch.
   rôle du watch n'appelle. `task publish` du lot A réussit (tâche acceptée) ;
   le planificateur refuse encore à cause du lot B ; `task publish` du lot B est
   alors refusé `managed-candidate-directory` (son candidat est périmé par la
-  publication de A, comportement cumulatif déjà connu). Deux lots managed revus
-  avant publication laissent donc le planificateur bloqué. Décision de
-  conception ouverte ; rien n'est modifié.
+  publication de A, comportement cumulatif déjà connu). Un seul lot
+  suffit : sur une racine où un lot est `passed` et l'autre `error`,
+  `planning step` refuse de même (`p08-probe-single`). Le constat ne dépend
+  donc pas du sélecteur S01-A ; le watch de base entame d'ailleurs le lot
+  suivant après une revue `passed` (cas `claim-retired`). Toute revue managed
+  `passed` non publiée bloque le planificateur ; décision de conception
+  ouverte, rien n'est modifié.
 - Journal du sélecteur : les deux événements sont rendus par la route protégée
   `/api/v1/agent-logs` (lecture anonyme refusée 403), preuve
   `swarm-evidence/s01-e1-bench-v3/selector-api-probe-01`. Le rendu dans l'écran

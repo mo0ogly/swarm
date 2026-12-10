@@ -1739,9 +1739,13 @@ with its stable code through the watch error.
   calls. `task publish` of lot A succeeds (task accepted); the planner still
   refuses because of lot B; `task publish` of lot B is then refused with
   `managed-candidate-directory` (its candidate is stale after lot A's
-  publication, the known cumulative behaviour). Two managed lots reviewed
-  before publication therefore leave the planner blocked. Open design
-  decision; nothing is changed.
+  publication, the known cumulative behaviour). One lot is
+  enough: on a Root where one lot is `passed` and the other `error`,
+  `planning step` refuses the same way (`p08-probe-single`). The finding
+  therefore does not depend on the S01-A selector; the base watch itself
+  starts the next lot after a `passed` review (case `claim-retired`). Any
+  unpublished `passed` managed review blocks the planner; open design
+  decision, nothing is changed.
 - Selector journal: both events are returned by the protected route
   `/api/v1/agent-logs` (anonymous read refused 403), evidence
   `swarm-evidence/s01-e1-bench-v3/selector-api-probe-01`. Rendering in the
