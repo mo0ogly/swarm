@@ -308,7 +308,7 @@ def main():
             install(program); target = out / label; target.mkdir(mode=0o700)
             argv = ['gdb', '-q', '-batch', '-ex', 'set confirm off', '-ex', 'set pagination off', '-ex', 'set non-stop on',
                     '-ex', 'set follow-fork-mode parent', '-ex', 'set detach-on-fork on',
-                    '-ex', 'rbreak ' + CLAIMING, '-ex', 'run', '-ex', "shell sh '" + str(script) + "'", '-ex', 'continue',
+                    '-ex', 'rbreak ' + CLAIMING, '-ex', 'run', '-ex', "shell sh '" + str(script) + "'", '-ex', 'continue -a',
                     '--args', str(binary), 'mission', 'watch', work, '--root', str(root), '--json']
             fixture.publish(target / 'command.json', dict(argv=argv, global_watchdog=None))
             done = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL, env=environment)
