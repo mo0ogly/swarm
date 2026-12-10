@@ -605,6 +605,11 @@ identifiant d’événement et les mêmes paramètres après vérification du re
 
 ### Clore un agent dont le superviseur a disparu au redémarrage
 
+L’aperçu vérifie le journal et la preuve du propriétaire ; il ne confirme pas
+que la clôture aboutira. Les contrôles du dépôt géré restent effectués au
+point d’effet et peuvent refuser la clôture. Leur résultat n’est pas établi
+par cet aperçu.
+
 Après un redémarrage de la machine, un agent peut rester noté actif alors que
 son superviseur n’existe plus. `agent reconcile` rejoue uniquement un journal
 de fin complet, observé sur le même démarrage. Il refuse donc ces agents avec

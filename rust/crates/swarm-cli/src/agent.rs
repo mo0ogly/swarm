@@ -179,7 +179,9 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
 /// Preview or apply the explicit operator closure of a failed Agent whose
 /// supervisor belonged to an earlier boot of this host.
 /// `agent closure-preview ID` opens the Root read-only and prints what a
-/// closure would bind to, including the receipt digest to copy.
+/// closure would bind to, including the receipt digest to copy. This checks
+/// the journal and owner only; managed-repository verification still runs at
+/// settlement, so a successful preview does not authorize or guarantee closure.
 /// `agent close-abandoned ID --input FILE` applies the strict version 1 request
 /// `{schema_version, agent_id, receipt_sha256}`. Both need an exact ID; the
 /// closure needs an input and the preview refuses one. Engine refusals keep
@@ -212,10 +214,10 @@ fn closure(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
             return if a.json {
                 json_bytes(&preview).map_err(CliError::Output)
             } else if english {
-                Ok(format!("Agent {} ({}) can be closed by the operator: outcome {}, proof {}.\nReceipt digest to copy into the request: {}\nNothing was changed.\n",
+                Ok(format!("Agent {} ({}) has a closure journal and owner proof: outcome {}, proof {}.\nReceipt digest to copy into the request: {}\nPreview only: managed-repository checks still run at closure and may refuse it. Nothing was changed.\n",
                     preview.agent_id, preview.status, preview.outcome, preview.owner_proof, preview.receipt_sha256).into_bytes())
             } else {
-                Ok(format!("L’agent {} ({}) peut être clos par l’opérateur : issue {}, preuve {}.\nEmpreinte du journal à recopier dans la demande : {}\nRien n’a été modifié.\n",
+                Ok(format!("L’agent {} ({}) dispose d’un journal de clôture et d’une preuve de propriétaire : issue {}, preuve {}.\nEmpreinte du journal à recopier dans la demande : {}\nAperçu uniquement : les contrôles du dépôt géré restent à effectuer à la clôture et peuvent la refuser. Rien n’a été modifié.\n",
                     preview.agent_id, preview.status, preview.outcome, preview.owner_proof, preview.receipt_sha256).into_bytes())
             };
         };

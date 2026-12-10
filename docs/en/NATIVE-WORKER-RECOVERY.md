@@ -588,6 +588,9 @@ takes two commands.
 1. `swarm-rust agent closure-preview AGENT --root ROOT --json` opens the Root
    read-only and prints the `receipt_sha256` digest of the original completion
    journal, the expected outcome and the proof retained. Nothing is written.
+   This is a journal-and-owner preview, not confirmation that closure will
+   succeed. Managed-repository checks still run at settlement and can refuse
+   closure; their outcome is not established by this preview.
 2. `swarm-rust agent close-abandoned AGENT --root ROOT --input REQUEST.json --json`
    applies the request `{"schema_version":1,"agent_id":"AGENT","receipt_sha256":"…"}`.
 
