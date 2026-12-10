@@ -66,7 +66,7 @@
         "--source-inventory",
         "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-03/after.json",
         "--output",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-b-measure/prep-01",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-b-measure/prep-02",
         "--stop-after-controls"
       ],
       "expected_exit": 0,
@@ -84,13 +84,13 @@
         "--binary",
         "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-03/swarm-rust-db5f453ac3dede27585277ea4114821fa8ea190ddd45a94ea8968fa3be2e35d5",
         "--previous",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-b-measure/prep-01",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-b-measure/prep-02",
         "--lot",
         "a",
         "--samples",
         "30",
         "--output",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-b-measure/lot-a-01"
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-b-measure/lot-a-02"
       ],
       "expected_exit": 0,
       "required_stdout": [
@@ -107,13 +107,13 @@
         "--binary",
         "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-03/swarm-rust-db5f453ac3dede27585277ea4114821fa8ea190ddd45a94ea8968fa3be2e35d5",
         "--previous",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-b-measure/prep-01",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-b-measure/prep-02",
         "--lot",
         "b",
         "--samples",
         "30",
         "--output",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-b-measure/lot-b-01"
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-b-measure/lot-b-02"
       ],
       "expected_exit": 0,
       "required_stdout": [

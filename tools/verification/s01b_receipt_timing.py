@@ -40,6 +40,7 @@ REPOSITORY = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPOSITORY / 'tests'))
 import rust_agent_model_route as fixture
 import rust_native_http_cli as native
+from rust_native_task_validation import invoke
 
 
 def main():
@@ -70,7 +71,12 @@ def main():
             """One authenticated GET on the owned server; a non-200 reply fails."""
             return server.request(path, observe=False)
 
-        state = api('/api/v1/planning?' + urlencode(dict(work=a.work)))
+        # The Work's own revision, read by its normal CLI. The planning route's
+        # ``revision`` is not that number: the first recipe run used it and the
+        # timed read refused with review-revision-conflict (retained).
+        code, shown = invoke(binary, root, out, 'work', ['work', 'show', a.work], environment=environment)
+        assert code == 0, shown
+        state = shown['work']
         base = '/api/v1/agent-logs/task-review-files?' + urlencode(dict(work=a.work, task=a.task, revision=state['revision']))
         listing = api(base)
         fixture.publish(out / 'listing.json', listing)
