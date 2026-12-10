@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""S01-A positive case on a candidate binary: a ready, departed review is passed over.
+
+Continues a Work prepared by ``runtime510_two_lots --stop-after-controls`` with
+the same candidate binary: two managed lots really controlled, no review yet.
+
+1. Drain pending planner events (exact acknowledgement of delivered events).
+2. Start lot A's real review under ``gdb`` with one breakpoint at the entry of
+   the publication function, and kill the process there. The controller has
+   then written and synchronized its complete original and recorded the job as
+   ready; no publication intention exists and the owner is gone. The binary is
+   the unchanged qualified image: the debugger only chooses where it dies.
+3. Check that state through public reads plus one read-only register query.
+4. Run the real ``mission watch``. Expected with the candidate selector: lot A
+   is passed over untouched and lot B is really reviewed.
+5. Reconcile lot A through the existing public operation, to show that being
+   passed over left it recoverable.
+
+No SQL write, SDK, engine test hook, paid model, acceptance or global watchdog.
+PASS covers this one fixture journey with an inert local reviewer; it does not
+cover a live owner, an engaged publication, remote providers or parallel
+reviewers.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+import traceback
+from types import SimpleNamespace
+
+REPOSITORY = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPOSITORY / 'tests'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rust_agent_model_route as fixture
+from rust_mission_report_relay import rows
+from rust_planning_worker_public_flow import pending
+from rust_native_task_validation import invoke
+from rust_native_managed_reviewer import provider_program
+from rust_native_reviewer import finance
+import runtime510_masked_baseline as base
+
+BREAKPOINT = 'swarm_engine::root_store::review_preview::reviewer_candidate::publication::record_mode'
+# First call made by a verdict publication after its intention is committed.
+ENGAGED = 'reviewer_candidate::sources::job'
+REFUSAL = 'review-running-state-requires-reconciliation'
+
+
+def watch_program(prefixes, reviewer_prompt, review_program):
+    """Build the inert provider used during the watch cycle.
+
+    Planner and subplanner frames are acknowledged exactly as in the baseline.
+    A reviewer frame runs ``review_program`` (this revision's maintained inert
+    managed reviewer, which decodes the real prompt document) on the same
+    stdin bytes. The baseline's
+    refuse-on-review branch is replaced, and the replacement is checked to have
+    happened exactly once so a changed baseline program cannot pass silently.
+    """
+    text = base.ack_program(prefixes, reviewer_prompt).decode()
+    head = "if raw.startswith(REVIEWER.encode()):\n"
+    start = text.index(head); end = text.index("matches=[")
+    read = b"raw=sys.stdin.buffer.read()"
+    assert text.count(head) == 1 and review_program.count(read) == 1
+    embedded = review_program.replace(read, b"raw=RAW")
+    body = ("REVIEW_PROGRAM=" + repr(embedded) + "\n" + head +
+            " exec(compile(REVIEW_PROGRAM,'<owned-reviewer>','exec'),{'__name__':'__main__','RAW':raw})\n"
+            " sys.exit(0)\n")
+    program = text[:start] + body + text[end:]
+    compile(program, '<owned-watch-provider>', 'exec')
+    return program.encode()
+
+
+def stopped_under_debugger(binary, root, work, request, environment, out, location, hold=None):
+    """Run one real ``task review`` under gdb and stop it at ``location``.
+
+    ``location`` is ``('break', symbol)`` or ``('rbreak', regex)``. Without
+    ``hold`` the process is killed at the stop and the retained gdb output is
+    returned. With ``hold`` (a path), gdb touches ``<hold>.reached`` and keeps
+    the stopped process alive until ``hold`` exists, then kills it; the running
+    gdb process is returned once the stop is reached. The stop must be reported
+    by gdb; a run that completes or dies elsewhere raises. gdb follows the
+    parent only, so the reviewer child runs untraced. No timeout: the hold
+    loop is a fixture rendezvous ended by this helper.
+    """
+    path = out / 'a-review.input.json'; fixture.publish(path, request)
+    argv = ['gdb', '-q', '-batch', '-ex', 'set confirm off', '-ex', 'set pagination off',
+            '-ex', 'set follow-fork-mode parent', '-ex', 'set detach-on-fork on',
+            '-ex', location[0] + ' ' + location[1], '-ex', 'run']
+    if hold is not None:
+        argv += ['-ex', "shell touch '" + str(hold) + ".reached'; while [ ! -e '" + str(hold) + "' ]; do sleep 0.2; done"]
+    argv += ['-ex', 'kill', '--args', str(binary), 'task', 'review', work, '--root', str(root), '--json', '--input', str(path)]
+    fixture.publish(out / 'a-review.gdb-command.json', dict(argv=argv, global_watchdog=None))
+    if hold is None:
+        done = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL, env=environment)
+        fixture.publish(out / 'a-review.gdb.stdout', done.stdout); fixture.publish(out / 'a-review.gdb.stderr', done.stderr)
+        text = done.stdout.decode(errors='replace')
+        assert re.search(r'Breakpoint \d+, ', text), 'debugger stop was not reached'
+        assert 'exited normally' not in text and 'exited with code' not in text and 'killed' in text
+        return text
+    streams = [open(out / name, 'wb') for name in ('a-review.gdb.stdout', 'a-review.gdb.stderr')]
+    process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=streams[0], stderr=streams[1], env=environment)
+    for stream in streams:
+        stream.close()
+    while not Path(str(hold) + '.reached').exists():
+        if process.poll() is not None:
+            raise RuntimeError('debugger ended before the stop was reached')
+        time.sleep(0.2)
+    return process
+
+
+def main():
+    """Run the positive journey on the prepared Work and retain every observation.
+
+    Inputs: the qualified candidate image, its restored effective sources and
+    inventory (exact reviewer and planner framing), the evidence directory of
+    the prepared two-lot run, and a fresh output directory. Any required
+    success that refuses, or a state other than the announced one, stops with
+    ``failure.json``. Lot A is reconciled at the end; no task is accepted.
+    """
+    p = argparse.ArgumentParser(description=__doc__)
+    for name in ['binary', 'sources', 'source-inventory', 'previous', 'output']:
+        p.add_argument('--' + name, type=Path, required=True)
+    p.add_argument('--case', choices=['ready-departed', 'engaged', 'live-owner'], default='ready-departed')
+    a = p.parse_args()
+    binary = a.binary.resolve(strict=True); previous = a.previous.resolve(strict=True); out = a.output.resolve()
+    out.mkdir(mode=0o700, exist_ok=False)
+    saved = json.loads((previous / 'result.json').read_bytes())
+    assert saved['status'] == 'PREPARED_TWO_LOTS_CONTROLLED_UNREVIEWED' and saved['binary_sha256'] == fixture.digest(binary.read_bytes())
+    root = Path(saved['root']); work = saved['work']; lots = saved['lots']
+    environment = dict(os.environ, CODEX_HOME=str(root / 'codex-home')); environment.pop('SWARM_TRUST_TOKEN', None)
+    owned = SimpleNamespace(root=root, work=work)
+    try:
+        def call(label, args, value=None, success=True):
+            """Retain one public call and require the announced success or refusal."""
+            code, reply = invoke(binary, root, out, label, args, value, environment=environment)
+            assert (code == 0) == success, (label, code, reply)
+            return reply
+
+        def show(label):
+            """Read the real Work through its normal CLI."""
+            return call(label, ['work', 'show', work])['work']
+
+        def task(state, name):
+            """Select one task of a public Work reply by its exact ID."""
+            return next(t for t in state['tasks'] if t['id'] == name)
+
+        def intent(event, name):
+            """Bind a new intent for one task to the current public revision."""
+            return dict(schema_version=1, event_id=event, expected_revision=show(event + '-work')['revision'], task_id=name)
+
+        def install(program):
+            """Publish the owned inert provider program used by the next role call."""
+            fixture.publish(root / 'codex', program); (root / 'codex').chmod(0o700)
+
+        def register(job):
+            """Read one register row read-only; evidence, never authority."""
+            return rows(owned, 'SELECT state,sequence,receipt_sha256,intent_id,intent_mode FROM native_review_progress WHERE job_id=?', (job,))
+
+        start = show('start')
+        assert all(task(start, n)['status'] == 'submitted' and not task(start, n).get('independent_review') for n in lots.values())
+        assert not start['planning'].get('paused') and start['planning']['reviewer'].get('calls', 0) == 0
+        journal = (root / '.swarm/trust-actions.json').read_bytes()
+        workflow = call('reviewer-workflow', ['agent-workflow', 'reviewer'])
+        prefixes = base.planner_prefixes(a.sources, a.source_inventory, call)
+        ack = base.ack_program(prefixes, workflow['prompt']); install(ack)
+        drained = []
+        while True:
+            current = show('drain-before-' + str(len(drained)))
+            waiting = sum(len(pending(current, s['id'])) for s in current['planning']['scopes'])
+            if not waiting:
+                break
+            step = call('drain-' + str(len(drained)), ['planning', 'step', work])['run']
+            assert step['decision_applied'], step
+            left = sum(len(pending(x, s['id'])) for x in [show('drain-after-' + str(len(drained)))] for s in x['planning']['scopes'])
+            assert left < waiting, ('planner drain made no progress', waiting, left)
+            drained.append(dict(claim=step['claim_id'], pending_before=waiting, pending_after=left))
+
+        a_intent = intent('candidate-review-a', lots['a'])
+        call('a-inputs', ['task', 'review-inputs', work], a_intent)
+        install(provider_program(dict(case='pass', source='', marker_event=a_intent['event_id'])))
+        a_intent['expected_revision'] = show('a-pre-admission')['revision']
+        hold = out / 'release-owner' if a.case == 'live-owner' else None
+        location = ('rbreak', ENGAGED) if a.case == 'engaged' else ('break', BREAKPOINT)
+        debugger = stopped_under_debugger(binary, root, work, a_intent, environment, out, location, hold)
+        stopped_state = show('a-stopped'); a_review = task(stopped_state, lots['a'])['independent_review']
+        assert a_review['state'] == 'running' and stopped_state['planning']['reviewer']['calls'] == 1
+        private = root / '.swarm' / ('native-review-' + fixture.digest(a_review['id'].encode()) + '.receipt'); frame = private.read_bytes()
+        magic, length, digest, body = frame.split(b'\n', 3); original = json.loads(body)
+        assert magic == b'SR1' and int(length) == len(body) and fixture.digest(body).encode() == digest
+        assert original['waited'] and original['output_complete'] and not original['failed'] and original['exit_code'] == 0
+        job_sql = 'SELECT phase,permission,receipt_sha256,published_revision FROM native_review_jobs WHERE id=?'
+        a_register = register(a_review['id']); job_before = rows(owned, job_sql, (a_review['id'],))
+        assert job_before == [('permitted', 1, None, None)], job_before
+        assert len(a_register) == 1 and a_register[0][2] == fixture.digest(body), a_register
+        if a.case == 'engaged':
+            assert a_register[0][0] == 'publication_committed' and a_register[0][1] == 3 and a_register[0][3] and a_register[0][4] == 'verdict', a_register
+        else:
+            assert a_register[0][0] == 'ready' and a_register[0][1] == 2 and a_register[0][3] is None, a_register
+        fixture.publish(out / 'a-stopped.json', dict(case=a.case, review_id=a_review['id'], register=a_register, job=job_before))
+
+        b_probe = intent('candidate-b-witness', lots['b'])
+        b_protocol = call('b-inputs-witness', ['task', 'review-inputs', work], b_probe)['managed_protocol']
+        assert [t['task'] for t in b_protocol['context']['tasks']] == [lots['b']]
+        program = watch_program(prefixes, workflow['prompt'], provider_program(dict(case='pass', source='', marker_event='candidate-watch-review-b')))
+        fixture.publish(out / 'watch-program.py', program)
+        watches = []
+
+        def watch(label):
+            """Run one real watch cycle and return what it left, without judging it."""
+            install(program)
+            code, records, stopped = base.watch_once(binary, root, work, environment, out / label)
+            stderr = (out / label / 'watch.stderr').read_bytes().decode(errors='replace')
+            after = show('after-' + label); b_review = task(after, lots['b']).get('independent_review') or {}
+            observed = dict(label=label, exit=code, stopped_by_helper=stopped, events=[r.get('event') for r in records],
+                selector_refusal_seen=REFUSAL in stderr or any(REFUSAL in json.dumps(r) for r in records),
+                b_state=b_review.get('state'), b_review_id=b_review.get('id'),
+                a_state=task(after, lots['a'])['independent_review']['state'],
+                review_calls=after['planning']['reviewer']['calls'], a_register=register(a_review['id']),
+                a_job=rows(owned, job_sql, (a_review['id'],)), a_original_unchanged=private.read_bytes() == frame,
+                a_review_record_unchanged=task(after, lots['a'])['independent_review'] == a_review,
+                planning_failure=after['planning'].get('failure') or '', stderr_tail=stderr[-500:])
+            watches.append(observed); fixture.publish(out / 'watches-observed.json', watches)
+            return observed
+
+        def refused(observed):
+            """Require the selector refusal with lot B unreviewed and lot A untouched."""
+            assert observed['selector_refusal_seen'] and observed['b_state'] is None and observed['review_calls'] == 1, observed
+            assert observed['a_state'] == 'running' and observed['a_register'] == a_register and observed['a_job'] == job_before, observed
+            assert observed['a_original_unchanged'] and observed['a_review_record_unchanged'], observed
+
+        def reviewed(observed, expected_register):
+            """Require lot B really reviewed by the watch and lot A's register as given."""
+            assert observed['b_state'] == 'passed' and observed['review_calls'] == 2, observed
+            assert observed['a_register'] == expected_register and observed['a_original_unchanged'], observed
+
+        def reconcile():
+            """Recover lot A through the existing public operation; return its final register."""
+            install(ack)
+            recovered = call('a-reconcile', ['task', 'review-reconcile', a_review['id']])
+            assert recovered['review_recorded'] and not recovered['replayed'] and not recovered['task_accepted'], recovered
+            state = show('after-reconcile'); final_register = register(a_review['id'])
+            assert task(state, lots['a'])['independent_review']['state'] == 'passed'
+            assert final_register[0][0] == 'final' and final_register[0][1] == 4 and final_register[0][4] == 'verdict', final_register
+            return final_register
+
+        if a.case == 'ready-departed':
+            reviewed(watch('watch'), a_register)
+            assert watches[-1]['a_state'] == 'running' and watches[-1]['a_job'] == job_before and watches[-1]['a_review_record_unchanged']
+            final_register = reconcile()
+        elif a.case == 'engaged':
+            # Publication intention committed, owner gone: never passed over.
+            refused(watch('watch-engaged'))
+            final_register = reconcile()
+            reviewed(watch('watch-after-reconcile'), final_register)
+        else:
+            # Ready and unengaged, but the owner is still alive at its stop.
+            refused(watch('watch-live-owner'))
+            fixture.publish(hold, b'release\n')
+            assert debugger.wait() is not None
+            assert 'killed' in (out / 'a-review.gdb.stdout').read_bytes().decode(errors='replace')
+            reviewed(watch('watch-after-departure'), a_register)
+            final_register = reconcile()
+        final = show('final'); b_id = watches[-1]['b_review_id']
+        b_register = register(b_id)
+        assert b_register and b_register[0][0] == 'final', b_register
+        assert final['planning']['reviewer']['calls'] == 2 and all(task(final, n)['status'] == 'submitted' for n in lots.values())
+        assert (root / '.swarm/trust-actions.json').read_bytes() == journal
+        fixture.publish(out / 'result.json', dict(status='PASS_S01A_' + a.case.upper().replace('-', '_'), case=a.case, root=str(root), work=work,
+            binary_sha256=saved['binary_sha256'], planner_drain=drained, a_review_id=a_review['id'], b_review_id=b_id,
+            a_stopped_register=a_register, watches=watches, a_register_after_reconcile=final_register, b_register=b_register,
+            task_accepted=False, debugger_location=list(location), paid_provider=False, sdk_used=False, global_watchdog=None))
+        print('PASS candidate case ' + a.case + ': selector behaved as specified; lot A untouched until reconciled; no acceptance')
+    except BaseException:
+        fixture.publish(out / 'failure.json', dict(status='FAIL', cause=traceback.format_exc()))
+        raise
+
+
+if __name__ == '__main__':
+    main()
