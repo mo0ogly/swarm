@@ -94,8 +94,10 @@ CLAIMING = 'reviewer_candidate::sources::request::<swarm_engine::root_store::rev
 # watch of the 2026-12-10 six-case run (binary e4c9338d) although no input had
 # changed; retained there as the failing baseline of this guard.
 STALE_CONTROLS = 'native-validation-source-changed'
-# Refusal expected once a retained input was really altered.
-ALTERED_INPUT = 'managed-input-inventory-changed'
+# Refusal observed once a retained input was really altered: the pinned
+# candidate's own raw-source check fires before the input inventory is re-read
+# (``managed-input-inventory-changed`` was first assumed here; that run is retained).
+ALTERED_INPUT = 'managed-candidate-raw-source-changed'
 HOLD_EVENT = ('review-warn', 'selector-hold', REFUSAL, 'warn', 'refused', 'reconcile-current-review')
 PASS_EVENT = ('review-info', 'selector-pass', None, 'info', 'observed', None)
 
