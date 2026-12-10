@@ -1745,7 +1745,15 @@ with its stable code through the watch error.
   therefore does not depend on the S01-A selector; the base watch itself
   starts the next lot after a `passed` review (case `claim-retired`). Any
   unpublished `passed` managed review blocks the planner; open design
-  decision, nothing is changed.
+  decision, nothing is changed. Diagnosis: the planner context builder
+  (`planning_scope_context.rs`) requires, for any current `passed` verdict,
+  the acceptance evidence (`check_current_review_evidence`), which for managed
+  goes through `managed_publication::verify_published_current`. Planner
+  operations (`delegate`, `task`, `revise-*`, `retry`, `review-retry`) neither
+  publish nor accept. Yet the mission status reader names this very state
+  `review_awaiting_publication`: two engine readers disagree on an expected
+  state. Verified: after `task publish` of the only `passed` lot,
+  `planning step` applies (`status: applied`).
 - Selector journal: both events are returned by the protected route
   `/api/v1/agent-logs` (anonymous read refused 403), evidence
   `swarm-evidence/s01-e1-bench-v3/selector-api-probe-01`. Rendering in the

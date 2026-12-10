@@ -1837,7 +1837,16 @@ remonte déjà avec son code stable par l'erreur du watch.
   donc pas du sélecteur S01-A ; le watch de base entame d'ailleurs le lot
   suivant après une revue `passed` (cas `claim-retired`). Toute revue managed
   `passed` non publiée bloque le planificateur ; décision de conception
-  ouverte, rien n'est modifié.
+  ouverte, rien n'est modifié. Diagnostic : le constructeur de contexte du
+  planificateur (`planning_scope_context.rs`) exige, pour tout verdict `passed`
+  courant, la preuve d'acceptation (`check_current_review_evidence`), qui en
+  managed passe par `managed_publication::verify_published_current`. Les
+  opérations du planificateur (`delegate`, `task`, `revise-*`, `retry`,
+  `review-retry`) ne publient ni n'acceptent. Le lecteur de statut de mission
+  nomme pourtant ce même état `review_awaiting_publication` (« Publication non
+  confirmée ») : deux lecteurs du moteur divergent sur un état prévu. Vérifié :
+  après `task publish` du seul lot `passed`, `planning step` s'applique
+  (`status: applied`).
 - Journal du sélecteur : les deux événements sont rendus par la route protégée
   `/api/v1/agent-logs` (lecture anonyme refusée 403), preuve
   `swarm-evidence/s01-e1-bench-v3/selector-api-probe-01`. Le rendu dans l'écran

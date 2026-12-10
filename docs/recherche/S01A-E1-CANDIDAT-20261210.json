@@ -167,6 +167,20 @@
         "evidence": "swarm-evidence/s01-e1-bench-v3/p08-probe-single",
         "observed": "planning step refuses with one passed and one error review (claim-retired-02 Root); idle with none passed (awaiting-original Root)",
         "conclusion": "independent of the S01-A selector"
+      },
+      "diagnosis": {
+        "producer": "planning_scope_context.rs current_verdict -> check_current_review_evidence(Acceptance) -> native_review_context.rs verify_current_native_review -> managed_publication::verify_published_current",
+        "planner_operations": [
+          "delegate",
+          "task",
+          "revise-instructions",
+          "revise-dependencies",
+          "retry",
+          "review-retry"
+        ],
+        "status_reader_state": "review_awaiting_publication (mission_status_review.rs)",
+        "after_publish": "planning step status applied on claim-retired-02 Root (p08-probe-single/cr-step-after.stdout)",
+        "fix_applied": false
       }
     },
     "selector_api_probe": {
