@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""P-09: a controls recheck must not end the watch because another role moved the Work.
+
+Continues a Work prepared by ``runtime510_two_lots --stop-after-controls`` with
+the same candidate binary: two managed lots really controlled, no review yet,
+planner inputs still pending. The real ``mission watch`` runs under ``gdb`` in
+non-stop mode with the unchanged qualified image:
+
+1. Its controls thread is stopped entering ``managed_execution::acquire_job``:
+   it has read the Work and is about to recheck a lot's recorded controls. No
+   SQL transaction is open at that point.
+2. While it is held, the watch's own other roles (planner, reviewer) keep
+   running; a helper waits until the Work's public revision has really moved.
+3. The controls thread is resumed with a breakpoint, for that thread only, on
+   ``review_evidence::recorded_evidence`` (reached only once the source was
+   recomputed without refusal).
+
+``--expect conflict`` (image before the fix): the watch must exit by itself
+with ``task-validation-revision-conflict``. ``--expect recheck`` (fixed
+image): the controls thread must reach the evidence check, the watch is then
+killed, and that refusal must appear nowhere.
+
+The wait in step 2 is a fixture rendezvous on an observed revision change,
+not a timeout; it ends only when the Work moved. No SQL write, SDK, engine
+test hook, paid model or global watchdog. Covers the recheck of already
+recorded managed controls only: a first controls run claimed on a stale
+revision, ordinary Works and other roles' refusals are not covered.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import traceback
+
+REPOSITORY = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPOSITORY / 'tests'))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rust_agent_model_route as fixture
+from rust_planning_worker_public_flow import pending
+from rust_native_task_validation import invoke
+from rust_native_managed_reviewer import provider_program
+import runtime510_masked_baseline as base
+from s01a_candidate_bench import watch_program
+
+HELD = 'swarm_engine::root_store::task_validation::managed_execution::acquire_job'
+REACHED = 'swarm_engine::root_store::task_validation::review_evidence::recorded_evidence'
+CONFLICT = 'task-validation-revision-conflict'
+
+DRIVER = r'''
+import gdb, subprocess
+for command in ('set confirm off', 'set pagination off', 'set non-stop on', 'set follow-fork-mode parent', 'set detach-on-fork on'):
+    gdb.execute(command)
+gdb.execute('tbreak %(held)s')
+gdb.execute('run')
+held = gdb.selected_thread()
+if held is None or not held.is_valid() or not held.is_stopped():
+    print('P09-MARK not-held'); gdb.execute('kill') if gdb.selected_inferior().pid else None
+else:
+    print('P09-MARK held thread=%%d' %% held.num)
+    done = subprocess.run(['sh', %(wait)r])
+    print('P09-MARK moved exit=%%d' %% done.returncode)
+    gdb.execute('break %(reached)s thread %%d' %% held.num)
+    gdb.execute('continue -a')
+    if gdb.selected_inferior().pid:
+        print('P09-MARK reached-evidence'); gdb.execute('kill')
+    else:
+        print('P09-MARK exited')
+'''
+
+
+def main():
+    """Run the held-controls journey and retain every observation.
+
+    Inputs: the qualified binary, its restored sources and inventory (planner
+    framing), the prepared two-lot evidence directory, a fresh output
+    directory and the expected outcome. A different outcome stops with
+    ``failure.json``. The fixture Work is left as the stopped watch left it.
+    """
+    p = argparse.ArgumentParser(description=__doc__)
+    for name in ['binary', 'sources', 'source-inventory', 'previous', 'output']:
+        p.add_argument('--' + name, type=Path, required=True)
+    p.add_argument('--expect', choices=['conflict', 'recheck'], required=True)
+    a = p.parse_args()
+    binary = a.binary.resolve(strict=True); previous = a.previous.resolve(strict=True); out = a.output.resolve()
+    out.mkdir(mode=0o700, exist_ok=False)
+    saved = json.loads((previous / 'result.json').read_bytes())
+    assert saved['status'] == 'PREPARED_TWO_LOTS_CONTROLLED_UNREVIEWED' and saved['binary_sha256'] == fixture.digest(binary.read_bytes())
+    root = Path(saved['root']); work = saved['work']; lots = saved['lots']
+    environment = dict(os.environ, CODEX_HOME=str(root / 'codex-home')); environment.pop('SWARM_TRUST_TOKEN', None)
+    try:
+        def call(label, args):
+            """Retain one successful public call."""
+            code, reply = invoke(binary, root, out, label, args, None, environment=environment)
+            assert code == 0, (label, code, reply)
+            return reply
+
+        start = call('start', ['work', 'show', work])['work']
+        assert all(next(t for t in start['tasks'] if t['id'] == n)['status'] == 'submitted' for n in lots.values())
+        waiting = sum(len(pending(start, s['id'])) for s in start['planning']['scopes'])
+        # Precondition of the rendezvous: another role has something to record.
+        assert waiting > 0 and not start['planning'].get('paused'), ('no pending planner input', waiting)
+        workflow = call('reviewer-workflow', ['agent-workflow', 'reviewer'])
+        prefixes = base.planner_prefixes(a.sources, a.source_inventory, call)
+        program = watch_program(prefixes, workflow['prompt'], provider_program(dict(case='pass', source='', marker_event='p09-watch-review')))
+        fixture.publish(root / 'codex', program); (root / 'codex').chmod(0o700)
+
+        show = [str(binary), 'work', 'show', work, '--root', str(root), '--json']
+        wait = out / 'wait-moved.sh'
+        reader = "python3 -c 'import json,sys; print(json.load(sys.stdin)[\"work\"][\"revision\"])'"
+        fixture.publish(wait, ("set -eu\nshow() { " + " ".join("'" + part + "'" for part in show) + " | " + reader + "; }\n"
+            "first=$(show)\necho \"$first\" > '" + str(out / 'revision-held') + "'\n"
+            "while :; do now=$(show); [ \"$now\" != \"$first\" ] && break; done\n"
+            "echo \"$now\" > '" + str(out / 'revision-moved') + "'\n").encode())
+        driver = out / 'driver.py'
+        fixture.publish(driver, (DRIVER % dict(held=HELD, reached=REACHED, wait=str(wait))).encode())
+        argv = ['gdb', '-q', '-batch', '-x', str(driver), '--args', str(binary), 'mission', 'watch', work, '--root', str(root), '--json']
+        fixture.publish(out / 'command.json', dict(argv=argv, global_watchdog=None))
+        done = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL, env=environment)
+        fixture.publish(out / 'watch.stdout', done.stdout); fixture.publish(out / 'watch.stderr', done.stderr)
+        text = done.stdout.decode(errors='replace'); stderr = done.stderr.decode(errors='replace')
+        marks = re.findall(r'^P09-MARK (.*)$', text, re.M)
+        held = int((out / 'revision-held').read_text()); moved = int((out / 'revision-moved').read_text())
+        observed = dict(expect=a.expect, marks=marks, revision_held=held, revision_moved=moved,
+            conflict_seen=CONFLICT in stderr or CONFLICT in text, exit=re.findall(r'exited with code (\d+)', text))
+        fixture.publish(out / 'observed.json', observed)
+        assert marks[0].startswith('held thread=') and marks[1] == 'moved exit=0' and moved > held, observed
+        if a.expect == 'conflict':
+            assert marks[2:] == ['exited'] and observed['conflict_seen'] and observed['exit'] == ['02'], observed
+        else:
+            assert marks[2:] == ['reached-evidence'] and not observed['conflict_seen'], observed
+        fixture.publish(out / 'result.json', dict(status='PASS_P09_CONTROLS_' + a.expect.upper(), root=str(root), work=work,
+            binary_sha256=saved['binary_sha256'], pending_planner_inputs=waiting, paid_provider=False, sdk_used=False,
+            global_watchdog=None, **observed))
+        print('PASS controls held over a moved Work: ' + a.expect)
+    except BaseException:
+        fixture.publish(out / 'failure.json', dict(status='FAIL', cause=traceback.format_exc()))
+        raise
+
+
+if __name__ == '__main__':
+    main()
