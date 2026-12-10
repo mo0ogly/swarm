@@ -698,7 +698,11 @@ journal d’origine, la ligne terminale de clôture, la réservation et la prés
 d’une seule ligne `incident` liée à l’empreinte du journal. Elle rapporte une
 sortie complète seulement si le journal d’origine l’affirmait. La ligne
 `incident` est donc la trace durable de la clôture : la clôture refuse
-(`agent-closure-log-cap-insufficient`) plutôt que de l’écrire tronquée.
+(`agent-closure-log-cap-insufficient`) plutôt que de l’écrire tronquée. La
+clôture exécute elle-même cette relecture avant de valider sa transaction : si
+l’agent clos n’était pas relisible, elle est annulée avec
+`agent-closure-observation` et sa cause. La répétition exerce donc aussi ce
+contrôle sur les lignes réelles.
 
 | Refus | Cause |
 | --- | --- |

@@ -663,7 +663,10 @@ journal, the closure terminal row, the reservation and the presence of exactly
 one `incident` row bound to the journal digest. It reports complete output only
 if the original journal said so. The `incident` row is therefore the durable
 record of the closure: the closure refuses
-(`agent-closure-log-cap-insufficient`) rather than write it truncated.
+(`agent-closure-log-cap-insufficient`) rather than write it truncated. The
+closure runs this read itself before committing its transaction: if the closed
+agent were not readable, it is rolled back with `agent-closure-observation` and
+its cause. The rehearsal therefore exercises this check on the real rows too.
 
 | Refusal | Cause |
 | --- | --- |

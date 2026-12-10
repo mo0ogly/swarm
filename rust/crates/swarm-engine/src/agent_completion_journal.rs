@@ -379,6 +379,31 @@ pub(crate) fn observe_terminal(db: &rusqlite::Connection, directory: &LocalDirec
         output_complete: facts.output_complete.ok_or(RootStoreError::Refused("agent-completion-output-observation-required"))?,
         provider_may_have_started: journal.may_have_started })
 }
+/// Postcondition of an operator closure, run inside its transaction: the
+/// terminal Agent just written must be readable by [`observe_terminal`], the
+/// reader behind planner context, retry input and planning attachment, and
+/// that reader must return exactly this Agent. Purpose: a closure that later
+/// flows cannot read would leave its task with no supported way forward, so
+/// it is refused instead of recorded; the rehearsal exercises the same check
+/// on the real rows. Inputs: the closure transaction, the project root, the
+/// settled Agent. Errors: `agent-closure-observation-directory`,
+/// `agent-closure-observation` with the reader's cause, and
+/// `agent-closure-observation-changed`. Effects: reads only. Limits: it does
+/// not build a planner context; task, attempt and end-event consistency are
+/// the settlement's own shared producers.
+pub(crate) fn verify_closure_observable(tx: &rusqlite::Connection, root: &Path, agent: &Agent) -> Result<(), AgentLaunchError> {
+    let directory = LocalDirectory::open(&root.join(".swarm"))
+        .map_err(|e| AgentLaunchError::caused("agent-closure-observation-directory", e))?;
+    let observed = match observe_terminal(tx, &directory, &agent.id) {
+        Ok(observation) if observation.agent == *agent => Ok(()),
+        Ok(_) => Err(AgentLaunchError::Refused("agent-closure-observation-changed")),
+        Err(cause) => Err(AgentLaunchError::caused("agent-closure-observation", cause)),
+    };
+    crate::agent_launch_error::finish(
+        observed,
+        directory.close().map_err(|e| AgentLaunchError::caused("agent-closure-observation-directory", e)),
+    )
+}
 /// Replay an owned durable complete-output receipt under current saved SQLite
 /// settings. Missing/foreign/stale/incomplete receipts refuse, with no relaunch,
 /// refund or task acceptance. Original causes remain available. Already recorded

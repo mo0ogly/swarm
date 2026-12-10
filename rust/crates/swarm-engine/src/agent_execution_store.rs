@@ -1008,6 +1008,12 @@ fn complete_with_owner(
         if work.planning.as_deref().is_some_and(|p|p.repository.is_some()) {
             crate::managed_repository::verify_worker(root,tx,&work,&a,settings,crate::managed_repository::WorkerCheck::AfterExecution)?;
         }
+        if matches!(owner, Owner::OperatorClosure(_)) {
+            // Postcondition of a closure: planner context, retry and attachment
+            // must be able to read the Agent it leaves. Checked on the rows of
+            // this transaction; a refusal rolls the closure back.
+            crate::agent_completion_journal::verify_closure_observable(tx, root, &a)?;
+        }
         Ok(a)
     })
 }
