@@ -23,7 +23,9 @@ min/median/max per phase.
 
 Limits: this is the reader path, outside the writer transaction; it measures
 the phase costs of the shared code, not the writer's hold time nor a
-neighbour's wait. One machine, one receipt size, warm page cache after the
+neighbour's wait. Starting the owned server lets its runtime run one
+planning step on the prepared Work with the inert fixture provider; reads
+that collide with that movement are repeated and counted. One machine, one receipt size, warm page cache after the
 first sample (the first sample is kept and reported separately). It proves
 no gain and sets no threshold.
 """
@@ -71,30 +73,55 @@ def main():
             """One authenticated GET on the owned server; a non-200 reply fails."""
             return server.request(path, observe=False)
 
-        # The Work's own revision, read by its normal CLI. The planning route's
-        # ``revision`` is not that number: the first recipe run used it and the
-        # timed read refused with review-revision-conflict (retained).
-        code, shown = invoke(binary, root, out, 'work', ['work', 'show', a.work], environment=environment)
-        assert code == 0, shown
-        state = shown['work']
-        base = '/api/v1/agent-logs/task-review-files?' + urlencode(dict(work=a.work, task=a.task, revision=state['revision']))
-        listing = api(base)
+        moved = []; reads = [0]
+
+        def revision():
+            """Read the Work's own revision by its normal CLI (not the planning route's)."""
+            reads[0] += 1
+            code, shown = invoke(binary, root, out, 'work-%04d' % reads[0], ['work', 'show', a.work], None, environment=environment)
+            assert code == 0, shown
+            return shown['work']['revision']
+
+        def read(**query):
+            """One protected read bound to the revision read just before it.
+
+            Starting the web server lets its runtime run a planning step on the
+            prepared Work (observed: planning.claim then planning.rejected with
+            the inert fixture provider, two revisions). A read that refuses with
+            review-revision-conflict is repeated only when the revision really
+            moved meanwhile; each such move is retained. Any other refusal, or a
+            conflict on an unmoved revision, fails. No retry count or delay.
+            """
+            while True:
+                before = revision()
+                path = '/api/v1/agent-logs/task-review-files?' + urlencode(dict(work=a.work, task=a.task, revision=before, **query))
+                try:
+                    return api(path), before
+                except AssertionError as error:
+                    refused = error.args[0]
+                    assert refused[1] == 409 and refused[2]['error'] == 'review-revision-conflict', refused
+                    after = revision()
+                    assert after != before, ('conflict on an unmoved revision', refused)
+                    moved.append(dict(before=before, after=after, query=sorted(query)))
+
+        listing, _ = read()
         fixture.publish(out / 'listing.json', listing)
         names = [entry['id'] for entry in listing['data']['files'] if entry['readable'] and entry['id'] != 'report']
         assert names, listing
         samples = []
         for index in range(a.samples):
-            reply = api(base + '&' + urlencode(dict(file=names[0], timing=1)))
+            reply, at = read(file=names[0], timing=1)
             timing = reply['timing_ms']; phases = timing['receipt_phases']
-            samples.append(dict(index=index, engine=timing['engine'], work_snapshot=timing['work_snapshot'], receipt=timing['receipt'],
+            samples.append(dict(index=index, revision=at, engine=timing['engine'], work_snapshot=timing['work_snapshot'], receipt=timing['receipt'],
                 submission=timing['submission'], git=timing['git'], **phases))
         fixture.publish(out / 'samples.json', samples)
         sizes = sorted((path.name, path.stat().st_size) for path in (root / '.swarm').glob('native-validation-*'))
         warm = samples[1:]
         summary = {key: dict(first=samples[0][key], min=min(s[key] for s in warm), median=statistics.median(s[key] for s in warm),
-            max=max(s[key] for s in warm)) for key in samples[0] if key != 'index'}
+            max=max(s[key] for s in warm)) for key in samples[0] if key not in ('index', 'revision')}
         fixture.publish(out / 'result.json', dict(status='MEASURED_S01B_RECEIPT_PHASES', binary_sha256=fixture.digest(binary.read_bytes()),
-            root=str(root), work=a.work, task=a.task, revision=state['revision'], file=names[0], samples=a.samples,
+            root=str(root), work=a.work, task=a.task, revisions=sorted({s['revision'] for s in samples}), work_moved_during_run=moved,
+            file=names[0], samples=a.samples,
             unit='milliseconds', summary=summary, receipt_files=sizes,
             writer_hold_measured=False, neighbour_wait_measured=False, gain_claimed=False, global_watchdog=None))
         print('MEASURED receipt phases over %d samples; no gain claimed' % a.samples)
