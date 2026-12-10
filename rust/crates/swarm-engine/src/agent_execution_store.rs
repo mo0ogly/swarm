@@ -78,7 +78,9 @@ fn append_log(
 /// that has a snapshot keeps its frozen cap unchanged. Inputs: the owning
 /// transaction, the settled Agent, the family, engine-authored text and saved
 /// settings. Errors: an unconfigured supervision policy with its settings
-/// reason, and every [`append_log`] error. Effects: one verified log row.
+/// reason, `agent-closure-log-cap-insufficient` when the applicable cap would
+/// truncate the row, and every [`append_log`] error. Effects: one verified,
+/// untruncated log row.
 /// Limits: closure messages are fixed engine text; this is not a path for
 /// provider output, and no other caller may use the current-settings cap.
 fn append_closure_log(
@@ -88,14 +90,28 @@ fn append_closure_log(
     message: &str,
     settings: &EngineSettingsDocument,
 ) -> Result<(), AgentLaunchError> {
-    if agent.native_execution.is_some() {
-        return append_log(tx, agent, family, message);
+    let cap = match agent.native_execution.as_ref() {
+        Some(raw) => crate::decode_agent_execution_snapshot(raw.0.get().as_bytes())
+            .map_err(|e| AgentLaunchError::caused(e.code(), e))?
+            .policy
+            .log_message_max_bytes,
+        None => settings
+            .values
+            .agent_execution_policy()
+            .map_err(|e| AgentLaunchError::caused(e.reason(), e))?
+            .log_message_max_bytes,
+    };
+    // The incident row is the durable record binding this closure to its
+    // journal and operator; later observations of the closed Agent require it
+    // whole. A cap that would cut it refuses the closure instead of recording
+    // a closure nothing can verify.
+    if let Some(limit) = cap.0 {
+        let limit = usize::try_from(limit.0)
+            .map_err(|e| AgentLaunchError::caused("agent-execution-log-representation", e))?;
+        if crate::agent_terminal_text::terminal_text(message).len() > limit {
+            return Err(AgentLaunchError::Refused("agent-closure-log-cap-insufficient"));
+        }
     }
-    let cap = settings
-        .values
-        .agent_execution_policy()
-        .map_err(|e| AgentLaunchError::caused(e.reason(), e))?
-        .log_message_max_bytes;
     append_capped(tx, agent, family, message, cap)
 }
 /// Sanitize, cap and insert one row; the caller chose the cap and its source.

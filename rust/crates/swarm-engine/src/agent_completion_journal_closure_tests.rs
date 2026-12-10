@@ -109,7 +109,7 @@ impl Fixture {
         let process_error = if original.registered { "process-control" } else { "process-registration" };
         let details = crate::model_wire::persisted_raw(&serde_json::json!({
             "schema_version":1,"kernel_reaped":original.reaped,"workspace_release_confirmed":!original.incomplete,
-            "recovery_required":original.incomplete,"output_complete":!original.incomplete,
+            "recovery_required":original.incomplete,"output_complete":!original.incomplete && original.registered,
             "gate_release_attempted":true,"provider_may_have_started":true,"private_gate_eof":true,
             "private_gate_invalid":false,"pre_exec_failure":null,"process_error":process_error
         })).unwrap();
@@ -422,4 +422,39 @@ fn operator_closure_rehearsal_runs_everything_and_persists_nothing() {
     let mut store = RootStore::open(&f.root, false).unwrap();
     assert_eq!(store.rehearse_abandoned_agent_closure("session", &f.request("session", &f.digest()), &mut SystemEnvironment).err().unwrap().code(), "root-read-only");
     store.close().unwrap();
+}
+
+/// Regression for the independent review of 2026-12-10: an operator-closed
+/// Agent must be readable as a failed terminal attempt by the planner context,
+/// retry and attachment readers, which all go through `observe_terminal`.
+/// Before the closure the reader refuses; after it, it returns the closed
+/// Agent with incomplete output; without the bound incident row it refuses.
+#[test]
+fn operator_closure_leaves_agent_observable_as_failed_attempt() {
+    let observe = |f: &Fixture| {
+        let db = f.db();
+        let directory = LocalDirectory::open(&f.root.join(".swarm")).unwrap();
+        let tx = db.unchecked_transaction().unwrap();
+        let result = observe_terminal(&tx, &directory, "session")
+            .map(|o| (o.agent, o.receipt_sha256, o.output_complete, o.provider_may_have_started));
+        tx.rollback().unwrap();
+        directory.close().unwrap();
+        db.close().unwrap();
+        result
+    };
+    for original in [FAILED_INCOMPLETE, FAILED_UNREGISTERED] {
+        let f = Fixture::new(Boot::Previous, original, "operateur");
+        assert!(observe(&f).is_err(), "an active Agent is not a terminal attempt");
+        let closed = f.close(&f.request("session", &f.digest())).unwrap();
+        let (agent, digest, complete, started) = observe(&f).unwrap();
+        assert_eq!(agent, closed.agent);
+        assert_eq!(digest, f.digest());
+        assert!(!complete, "an operator closure never reports complete output here");
+        assert!(started);
+        // The bound incident row is the durable closure record.
+        let db = f.db();
+        db.execute("UPDATE agent_logs SET message='closure=operator proof=previous-boot receipt_sha256=0 operator=x' WHERE agent_id='session' AND kind='incident'", []).unwrap();
+        db.close().unwrap();
+        assert_eq!(observe(&f).err().unwrap().code(), "agent-closure-record-required");
+    }
 }

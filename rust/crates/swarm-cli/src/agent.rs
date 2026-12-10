@@ -284,10 +284,13 @@ fn closure(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
                     "task_id":outcome.agent.task_id,"status":outcome.agent.status,"replayed":outcome.replayed,
                     "receipt_sha256":outcome.receipt_sha256,"owner_proof":outcome.owner_proof,"rehearsal":true,"applied":false}))
                     .map_err(CliError::Output)
-            } else if english {
-                Ok(format!("Rehearsal: closing agent {} would record {}. Every closure step ran and was rolled back; nothing was changed.\n", outcome.agent.id, outcome.agent.status).into_bytes())
             } else {
-                Ok(format!("Répétition : la clôture de l’agent {} enregistrerait {}. Toutes les étapes de la clôture ont été exécutées puis annulées ; rien n’a été modifié.\n", outcome.agent.id, outcome.agent.status).into_bytes())
+                Ok(match (outcome.replayed, english) {
+                    (false, true) => format!("Rehearsal: closing agent {} would record {}. Every closure step ran and was rolled back; nothing was changed.\n", outcome.agent.id, outcome.agent.status),
+                    (true, true) => format!("Rehearsal: agent {} is already closed as {}; no closure step ran and nothing was changed.\n", outcome.agent.id, outcome.agent.status),
+                    (false, false) => format!("Répétition : la clôture de l’agent {} enregistrerait {}. Toutes les étapes de la clôture ont été exécutées puis annulées ; rien n’a été modifié.\n", outcome.agent.id, outcome.agent.status),
+                    (true, false) => format!("Répétition : l’agent {} est déjà clos en {} ; aucune étape de clôture n’a été exécutée et rien n’a été modifié.\n", outcome.agent.id, outcome.agent.status),
+                }.into_bytes())
             };
         }
         let outcome = store

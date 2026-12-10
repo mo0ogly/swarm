@@ -621,8 +621,12 @@ facultatives.
    en lecture seule et liste chaque agent noté `starting`, `running` ou
    `stopping`, avec le résultat de son aperçu : `eligible` et son empreinte, ou
    `refused` et le code du refus. À lancer après un redémarrage, sans attendre
-   un refus `task-active-agents`. Un agent dont le superviseur est vivant y
-   figure comme refusé (`agent-closure-owner-same-boot`) : c’est attendu.
+   un refus `task-active-agents`. Un agent sans journal de fin y figure comme
+   refusé avec `agent-completion-journal-missing`, qu’il soit en cours
+   d’exécution ou orphelin : la liste ne distingue pas ces deux cas. Un agent
+   qui a un journal et dont le superviseur est vivant figure avec
+   `agent-closure-owner-same-boot`. Une erreur de lecture pendant un aperçu
+   apparaît aussi comme un refus, avec son code.
 2. `swarm-rust agent closure-preview AGENT --root RACINE --json` ouvre la
    racine en lecture seule et affiche l’empreinte `receipt_sha256` du journal
    de fin d’origine, l’issue prévue et la preuve retenue. Rien n’est écrit.
@@ -688,6 +692,14 @@ journal d’agent sont écrits dans une seule transaction.
 
 Une demande identique rejouée renvoie `replayed: true` sans écriture.
 
+Après la clôture, le planificateur, la reprise et le rattachement relisent
+l’agent clos comme une tentative en échec. Cette relecture vérifie les faits du
+journal d’origine, la ligne terminale de clôture, la réservation et la présence
+d’une seule ligne `incident` liée à l’empreinte du journal. Elle rapporte une
+sortie complète seulement si le journal d’origine l’affirmait. La ligne
+`incident` est donc la trace durable de la clôture : la clôture refuse
+(`agent-closure-log-cap-insufficient`) plutôt que de l’écrire tronquée.
+
 | Refus | Cause |
 | --- | --- |
 | `agent-closure-request-invalid` | Demande mal formée ou champ inconnu |
@@ -701,6 +713,8 @@ Une demande identique rejouée renvoie `replayed: true` sans écriture.
 | `agent-closure-active-agent-required` | Agent déjà terminé par une autre voie |
 | `agent-completion-current-state-changed` | La ligne de l’agent a changé depuis le journal |
 | `agent-completion-journal-missing` | Aucun journal de fin : cas non couvert |
+| `agent-closure-log-cap-insufficient` | La limite de taille des lignes de journal couperait la trace de clôture |
+| `agent-closure-record-required` | À la relecture d’un agent clos : trace de clôture absente ou liée à un autre journal |
 
 Chaque refus laisse l’agent, la mission, les journaux et les événements
 inchangés. Le journal d’agent garde une ligne `lifecycle` avec le texte fixe de

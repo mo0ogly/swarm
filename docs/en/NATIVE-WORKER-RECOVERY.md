@@ -589,8 +589,12 @@ takes four commands; the first and the third are optional.
    read-only and lists every agent recorded `starting`, `running` or
    `stopping` with the result of its preview: `eligible` and its digest, or
    `refused` and the refusal code. Run it after a reboot rather than waiting
-   for a `task-active-agents` refusal. An agent whose supervisor is alive is
-   listed as refused (`agent-closure-owner-same-boot`); that is expected.
+   for a `task-active-agents` refusal. An agent with no completion journal is
+   listed as refused with `agent-completion-journal-missing`, whether it is
+   running or orphaned: the listing does not tell these two apart. An agent
+   that has a journal and a live supervisor is listed with
+   `agent-closure-owner-same-boot`. A read error during a preview also shows
+   as a refusal, with its code.
 2. `swarm-rust agent closure-preview AGENT --root ROOT --json` opens the Root
    read-only and prints the `receipt_sha256` digest of the original completion
    journal, the expected outcome and the proof retained. Nothing is written.
@@ -653,6 +657,14 @@ agent log rows are written in one transaction.
 
 Replaying an identical request returns `replayed: true` without a write.
 
+After the closure, the planner, the retry and the attachment read the closed
+agent back as a failed attempt. That read verifies the facts of the original
+journal, the closure terminal row, the reservation and the presence of exactly
+one `incident` row bound to the journal digest. It reports complete output only
+if the original journal said so. The `incident` row is therefore the durable
+record of the closure: the closure refuses
+(`agent-closure-log-cap-insufficient`) rather than write it truncated.
+
 | Refusal | Cause |
 | --- | --- |
 | `agent-closure-request-invalid` | Malformed request or unknown field |
@@ -666,6 +678,8 @@ Replaying an identical request returns `replayed: true` without a write.
 | `agent-closure-active-agent-required` | Agent already ended through another path |
 | `agent-completion-current-state-changed` | The agent row changed since the journal |
 | `agent-completion-journal-missing` | No completion journal: case not covered |
+| `agent-closure-log-cap-insufficient` | The log row size cap would cut the closure record |
+| `agent-closure-record-required` | When a closed agent is read back: closure record absent or bound to another journal |
 
 Every refusal leaves the agent, the mission, the logs and the events
 unchanged. The agent log keeps one `lifecycle` row with the fixed closure text

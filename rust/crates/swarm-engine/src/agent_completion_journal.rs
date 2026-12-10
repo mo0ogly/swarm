@@ -218,6 +218,14 @@ fn read_journal(directory: &LocalDirectory, id: &str) -> Result<(Journal, Vec<u8
 /// All causes survive, no current consent is required and no write, new ownership,
 /// expiry, process start or task acceptance follows from this observation.
 fn verify_terminal(db: &rusqlite::Connection, journal: &Journal, current: &Agent) -> Result<(), RootStoreError> {
+    verify_terminal_shape(db, journal, current, false)
+}
+/// [`verify_terminal`] for either settlement shape. With `operator_closure`
+/// the expected row is the one an operator closure records: never `completed`
+/// (an incomplete original is a failure even when the leader exit was lost)
+/// and the fixed closure activity. Every other field, the ownership, the
+/// reservation projection and the workspace release are checked identically.
+fn verify_terminal_shape(db: &rusqlite::Connection, journal: &Journal, current: &Agent, operator_closure: bool) -> Result<(), RootStoreError> {
     if !matches!(current.status.as_str(), "completed" | "failed" | "interrupted") {
         return Err(RootStoreError::Refused("agent-completion-terminal-state-required"));
     }
@@ -225,7 +233,7 @@ fn verify_terminal(db: &rusqlite::Connection, journal: &Journal, current: &Agent
     expected.desired = current.desired.clone();
     expected.status = if journal.interrupted || current.desired == "stop" {
         "interrupted"
-    } else if journal.failed {
+    } else if journal.failed || operator_closure {
         "failed"
     } else {
         "completed"
@@ -241,7 +249,12 @@ fn verify_terminal(db: &rusqlite::Connection, journal: &Journal, current: &Agent
     // remains in the original and is not valid on a terminal Agent.
     expected.native_task_actions = None;
     journal.facts.apply(&mut expected);
-    expected.activity = "Processus récolté ; tâche non acceptée, validation requise".into();
+    expected.activity = if operator_closure {
+        store::OPERATOR_CLOSURE_ACTIVITY
+    } else {
+        "Processus récolté ; tâche non acceptée, validation requise"
+    }
+    .into();
     if expected.status == "interrupted" {
         expected.stop_kind = if current.desired == "stop" {
             "operateur".into()
@@ -339,13 +352,28 @@ fn verify_original_facts(journal: &Journal) -> Result<WaitFacts, RootStoreError>
 /// disposition, matching full Agent/ownership/reservation and native snapshot.
 /// Explicit logical output failure can be observed for correction, never quality
 /// acceptance; unknown wait/drain/owner remains refusal regardless of PID/lease.
+/// A terminal Agent carrying the operator-closure activity is verified by
+/// [`verify_operator_closed`] instead: a failed attempt closed by the operator,
+/// whose original need not have complete output, gate disposition or snapshot.
 /// Reads the complete original under the existing store contract; no aggregate
 /// memory bound or hostile same-UID writer protection is established.
 pub(crate) fn observe_terminal(db: &rusqlite::Connection, directory: &LocalDirectory, id: &str) -> Result<TerminalObservation, RootStoreError> {
     if db.is_autocommit() { return Err(RootStoreError::Refused("agent-completion-observation-transaction-required")); }
     let (journal, bytes) = read_journal(directory, id)?;
+    let current = crate::read_agent(db, id);
+    // An operator closure is its own terminal shape: its original may lack
+    // complete output, gate disposition or an execution snapshot.
+    if let Ok(closed) = current.as_ref().map(|agent| agent.activity == store::OPERATOR_CLOSURE_ACTIVITY) {
+        if closed {
+            let current = current.map_err(RootStoreError::Agent)?;
+            let receipt_sha256 = format!("{:x}", Sha256::digest(&bytes));
+            let output_complete = verify_operator_closed(db, &journal, &current, &receipt_sha256)?;
+            return Ok(TerminalObservation { agent: current, receipt_sha256, output_complete,
+                provider_may_have_started: journal.may_have_started });
+        }
+    }
     let facts = verify_original_facts(&journal)?;
-    let current = crate::read_agent(db, id).map_err(RootStoreError::Agent)?;
+    let current = current.map_err(RootStoreError::Agent)?;
     verify_terminal(db, &journal, &current)?;
     Ok(TerminalObservation { agent: current, receipt_sha256: format!("{:x}", Sha256::digest(&bytes)),
         output_complete: facts.output_complete.ok_or(RootStoreError::Refused("agent-completion-output-observation-required"))?,
@@ -587,6 +615,15 @@ pub(crate) fn closure_owner(
 /// (`agent-closure-reap-not-confirmed`). Returns the journal and its digest.
 fn closure_original(directory: &LocalDirectory, id: &str) -> Result<(Journal, String), RootStoreError> {
     let (journal, bytes) = read_journal(directory, id)?;
+    closure_facts(&journal)?;
+    Ok((journal, format!("{:x}", Sha256::digest(&bytes))))
+}
+/// What the journal alone must establish for an operator closure, before the
+/// closure and again when its terminal Agent is observed: a recorded failure
+/// and a confirmed kernel reap. Unlike [`verify_original_facts`] it does not
+/// require released workspace, complete output, gate disposition, a child or
+/// an execution snapshot: their absence is exactly what the closure settles.
+fn closure_facts(journal: &Journal) -> Result<WaitFacts, RootStoreError> {
     if !journal.failed && !journal.incomplete_output {
         return Err(RootStoreError::Refused("agent-closure-failed-original-required"));
     }
@@ -595,7 +632,40 @@ fn closure_original(directory: &LocalDirectory, id: &str) -> Result<(Journal, St
     if facts.schema_version != 1 || facts.kernel_reaped != Some(true) {
         return Err(RootStoreError::Refused("agent-closure-reap-not-confirmed"));
     }
-    Ok((journal, format!("{:x}", Sha256::digest(&bytes))))
+    Ok(facts)
+}
+/// Verify a terminal Agent recorded by an operator closure and return whether
+/// its original output was complete. Purpose: let planner context, retry and
+/// attachment read an operator-closed attempt as the failed attempt it is,
+/// instead of refusing it for lacking an ordinary completion. Requires: the
+/// closure facts of the original, a manual worker without mission binding,
+/// the exact closure terminal projection with ownership, reservation and
+/// workspace release, and exactly one untruncated `incident` log row binding
+/// this closure to the digest of the journal read now. Errors: closure fact
+/// refusals, `agent-closure-manual-worker-required`,
+/// `agent-completion-current-state-changed`, reservation and workspace codes,
+/// and `agent-closure-record-required` when the bound log row is absent,
+/// duplicated or for another journal. Effects: reads only. Limits: the output
+/// is reported complete only when the original said so and was not flagged
+/// incomplete; nothing here accepts the task or authorizes a retry.
+fn verify_operator_closed(db: &rusqlite::Connection, journal: &Journal, current: &Agent, receipt_sha256: &str) -> Result<bool, RootStoreError> {
+    let facts = closure_facts(journal)?;
+    if current.role != "worker" || current.native_mission.is_some() || !matches!(current.origin.as_str(), "" | "operateur") {
+        return Err(RootStoreError::Refused("agent-closure-manual-worker-required"));
+    }
+    verify_terminal_shape(db, journal, current, true)?;
+    let bound = format!("closure=operator proof={PREVIOUS_BOOT} receipt_sha256={receipt_sha256} operator=");
+    let records: i64 = db
+        .query_row(
+            "SELECT count(*) FROM main.agent_logs WHERE agent_id=? AND kind='incident' AND substr(message,1,?)=?",
+            rusqlite::params![current.id, bound.chars().count() as i64, bound],
+            |row| row.get(0),
+        )
+        .map_err(RootStoreError::Sql)?;
+    if records != 1 {
+        return Err(RootStoreError::Refused("agent-closure-record-required"));
+    }
+    Ok(facts.output_complete == Some(true) && !journal.incomplete_output)
 }
 /// Borrow the journal as the settlement receipt of a closure. `failed` is
 /// forced: incomplete output is a failure even when the leader exit was lost.
@@ -715,8 +785,11 @@ pub(crate) fn close_by_operator(
                 crate::agent_store::verify_agent_ownership(&tx, &current)
                     .map_err(RootStoreError::Agent)?;
                 let original = &journal.expected;
+                // Ended by another path: not a closure subject, as the preview says.
+                if current.activity != store::OPERATOR_CLOSURE_ACTIVITY {
+                    return Err(RootStoreError::Refused("agent-closure-active-agent-required"));
+                }
                 if !matches!(current.status.as_str(), "failed" | "interrupted")
-                    || current.activity != store::OPERATOR_CLOSURE_ACTIVITY
                     || current.native_execution_result.as_ref() != Some(&journal.details)
                     || current.ended.is_empty()
                     || current.attempt_id != original.attempt_id
