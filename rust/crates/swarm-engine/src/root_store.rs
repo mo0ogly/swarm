@@ -1862,6 +1862,37 @@ impl RootStore {
         raw: &[u8],
         environment: &mut E,
     ) -> Result<crate::AgentClosureOutcome, RootStoreError> {
+        self.settle_abandoned_agent(id, raw, environment, false)
+    }
+    /// Rehearse [`Self::close_abandoned_agent`]: same request, same checks,
+    /// the same settlement writes and in-transaction verification under the
+    /// write lock, then a rollback. Purpose: know that a closure will settle,
+    /// including the steps no read-only preview repeats (log rows, row
+    /// replacement, reservation and final verification). Output: the Agent the
+    /// closure would record, `replayed` when this closure is already recorded.
+    /// Errors: exactly those of the closure, plus `agent-execution-rollback`
+    /// if the rollback itself fails. Effects: nothing persists logically; the
+    /// Root must be writable and the rolled-back transaction can leave
+    /// different bytes in SQLite free pages. Limits: an observation that can
+    /// be stale by the time the closure runs; commit failures are not rehearsed.
+    #[cfg(target_os = "linux")]
+    pub fn rehearse_abandoned_agent_closure<E: WorkEnvironment>(
+        &mut self,
+        id: &str,
+        raw: &[u8],
+        environment: &mut E,
+    ) -> Result<crate::AgentClosureOutcome, RootStoreError> {
+        self.settle_abandoned_agent(id, raw, environment, true)
+    }
+    /// Shared entry of the closure and its rehearsal; see both callers.
+    #[cfg(target_os = "linux")]
+    fn settle_abandoned_agent<E: WorkEnvironment>(
+        &mut self,
+        id: &str,
+        raw: &[u8],
+        environment: &mut E,
+        rehearsal: bool,
+    ) -> Result<crate::AgentClosureOutcome, RootStoreError> {
         if !self.writable {
             return Err(RootStoreError::Refused("root-read-only"));
         }
@@ -1873,7 +1904,7 @@ impl RootStore {
         }
         let operator = environment.operator().map_err(RootStoreError::Runtime)?;
         crate::agent_completion_journal::close_by_operator(
-            &mut self.db, &self.root, &self.directory, id, &request.receipt_sha256, operator,
+            &mut self.db, &self.root, &self.directory, id, &request.receipt_sha256, operator, rehearsal,
         )
     }
 

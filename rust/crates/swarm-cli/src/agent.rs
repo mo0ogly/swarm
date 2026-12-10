@@ -39,7 +39,7 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
         return super::agent_history::execute(a, out);
     }
     #[cfg(target_os = "linux")]
-    if a.pos.get(1).is_some_and(|v| matches!(v.as_str(), "closure-candidates" | "closure-preview" | "close-abandoned")) {
+    if a.pos.get(1).is_some_and(|v| matches!(v.as_str(), "closure-candidates" | "closure-preview" | "closure-rehearse" | "close-abandoned")) {
         return closure(a, out);
     }
     if a.pos.get(1).is_some_and(|v| v == "list") {
@@ -227,6 +227,9 @@ fn closure_candidates(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
 /// with its code. A successful preview is an observation: it does not
 /// authorize or guarantee closure. The task transition is computed and
 /// discarded; the reservation comparison is not previewed.
+/// `agent closure-rehearse ID --input FILE` runs the whole closure for the same
+/// request under the write lock and rolls it back: it reports the status the
+/// closure would record, or the closure's own refusal, and persists nothing.
 /// `agent close-abandoned ID --input FILE` applies the strict version 1 request
 /// `{schema_version, agent_id, receipt_sha256}`. Both need an exact ID; the
 /// closure needs an input and the preview refuses one. Engine refusals keep
@@ -240,7 +243,8 @@ fn closure(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
     if a.pos[1] == "closure-candidates" {
         return closure_candidates(a, out);
     }
-    let apply = a.pos[1] == "close-abandoned";
+    let rehearse = a.pos[1] == "closure-rehearse";
+    let apply = rehearse || a.pos[1] == "close-abandoned";
     if a.pos.len() != 3 || apply == a.input.is_empty() || !a.output.is_empty()
         || a.server || !a.task.is_empty() || a.phase != "delivery" {
         return Err(CliError::Usage);
@@ -271,6 +275,21 @@ fn closure(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
                     if preview.repository_check == "verified" { "réussi" } else { "sans objet (pas de dépôt géré)" }).into_bytes())
             };
         };
+        if rehearse {
+            let outcome = store
+                .rehearse_abandoned_agent_closure(&a.pos[2], raw, &mut swarm_engine::SystemEnvironment)
+                .map_err(root_error)?;
+            return if a.json {
+                json_bytes(&serde_json::json!({"schema_version":1,"agent_id":outcome.agent.id,"work_id":outcome.agent.work_id,
+                    "task_id":outcome.agent.task_id,"status":outcome.agent.status,"replayed":outcome.replayed,
+                    "receipt_sha256":outcome.receipt_sha256,"owner_proof":outcome.owner_proof,"rehearsal":true,"applied":false}))
+                    .map_err(CliError::Output)
+            } else if english {
+                Ok(format!("Rehearsal: closing agent {} would record {}. Every closure step ran and was rolled back; nothing was changed.\n", outcome.agent.id, outcome.agent.status).into_bytes())
+            } else {
+                Ok(format!("Répétition : la clôture de l’agent {} enregistrerait {}. Toutes les étapes de la clôture ont été exécutées puis annulées ; rien n’a été modifié.\n", outcome.agent.id, outcome.agent.status).into_bytes())
+            };
+        }
         let outcome = store
             .close_abandoned_agent(&a.pos[2], raw, &mut swarm_engine::SystemEnvironment)
             .map_err(root_error)?;

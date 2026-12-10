@@ -109,7 +109,9 @@ l’agent. Producteur : le moteur. Consommateur : Suivi → Journaux,
 Les deux lignes n’existent qu’après le commit. Un refus de clôture n’écrit
 aucune ligne : son code stable est renvoyé par la commande, et l’aperçu
 (`agent closure-preview`) ou la liste (`agent closure-candidates`) le
-redonnent sans écriture. Un rejeu identique n’ajoute aucune ligne. Les
+redonnent sans écriture. La répétition (`agent closure-rehearse`) écrit ces
+lignes dans sa transaction puis les annule : elles n’apparaissent jamais. Un
+rejeu identique n’ajoute aucune ligne. Les
 messages excluent le prompt, les captures, le chemin de la copie et le
 tuple d’hôte du superviseur.
 

@@ -457,6 +457,8 @@ pub(crate) const PREVIOUS_BOOT: &str = "previous-boot";
 pub(crate) struct OperatorClosure {
     pub receipt_sha256: String,
     pub operator: String,
+    /// True runs the whole settlement and rolls it back: nothing persists.
+    pub rehearsal: bool,
 }
 impl OperatorClosure {
     /// Incident log detail. Stable fields only: proof kind, receipt digest and
@@ -680,6 +682,11 @@ pub(crate) fn preview_operator_closure(
 /// Work event, reservation per the original, lifecycle and incident log rows.
 /// A replay writes nothing. Limits: nothing is relaunched, refunded, signalled
 /// or accepted; the original journal file is never modified.
+/// With `rehearsal` true the same settlement, including every write and its
+/// in-transaction verification, runs under the write lock and is rolled back:
+/// the returned Agent is what the closure would record and nothing persists.
+/// It is the exhaustive form of the preview; it needs a writable Root and
+/// rewrites then restores pages, so SQLite free pages may differ afterwards.
 pub(crate) fn close_by_operator(
     db: &mut rusqlite::Connection,
     root: &Path,
@@ -687,14 +694,15 @@ pub(crate) fn close_by_operator(
     id: &str,
     receipt_sha256: &str,
     operator: String,
+    rehearsal: bool,
 ) -> Result<crate::AgentClosureOutcome, RootStoreError> {
     let (journal, actual) = closure_original(directory, id)?;
     if actual != receipt_sha256 {
         return Err(RootStoreError::Refused("agent-closure-receipt-mismatch"));
     }
     let receipt = closure_receipt(&journal);
-    let closure = OperatorClosure { receipt_sha256: actual.clone(), operator };
-    let (agent, replayed) = crate::agent_storage_retry::execute(db, directory, true, |db, settings| {
+    let closure = OperatorClosure { receipt_sha256: actual.clone(), operator, rehearsal };
+    let (agent, replayed) = crate::agent_storage_retry::execute(db, directory, !rehearsal, |db, settings| {
         let current = crate::read_agent(db, id).map_err(RootStoreError::Agent)?;
         if matches!(current.status.as_str(), "completed" | "failed" | "interrupted") {
             // Idempotent replay: one explicit read snapshot, no write.

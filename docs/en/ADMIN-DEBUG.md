@@ -100,8 +100,9 @@ agent. Producer: the engine. Consumer: Monitoring → Logs,
 
 Both rows exist only after commit. A refused closure writes no row: its stable
 code is returned by the command, and the preview (`agent closure-preview`) or
-the listing (`agent closure-candidates`) returns it again without a write. An
-identical replay adds no row. Messages exclude the prompt, captures, the copy
+the listing (`agent closure-candidates`) returns it again without a write. The
+rehearsal (`agent closure-rehearse`) writes these rows in its transaction and
+rolls them back: they never appear. An identical replay adds no row. Messages exclude the prompt, captures, the copy
 path and the supervisor host tuple.
 
 Limits. These rows do not go through the levelled structured emitter: their

@@ -583,7 +583,7 @@ While an agent stays active, the engine refuses to attach a control to the
 mission's tasks (`task-active-agents`).
 
 The operator closure ends such an agent and keeps its original failure. It
-takes three commands, the first one optional.
+takes four commands; the first and the third are optional.
 
 1. `swarm-rust agent closure-candidates --root ROOT --json` opens the Root
    read-only and lists every agent recorded `starting`, `running` or
@@ -594,7 +594,13 @@ takes three commands, the first one optional.
 2. `swarm-rust agent closure-preview AGENT --root ROOT --json` opens the Root
    read-only and prints the `receipt_sha256` digest of the original completion
    journal, the expected outcome and the proof retained. Nothing is written.
-3. `swarm-rust agent close-abandoned AGENT --root ROOT --input REQUEST.json --json`
+3. `swarm-rust agent closure-rehearse AGENT --root ROOT --input REQUEST.json --json`
+   rehearses the closure for the same request: every step runs under the write
+   lock, including the writes and their verification, then the transaction is
+   rolled back. The output gives the status the closure would record
+   (`"rehearsal":true,"applied":false`), or the closure's refusal with its
+   code. Nothing is kept.
+4. `swarm-rust agent close-abandoned AGENT --root ROOT --input REQUEST.json --json`
    applies the request `{"schema_version":1,"agent_id":"AGENT","receipt_sha256":"…"}`.
 
 The preview runs the closure checks that need no write.
@@ -611,8 +617,21 @@ The preview runs the closure checks that need no write.
 A refusal of any of them is returned with its original code instead of a
 preview (`managed-worker-…`, `managed-operation-busy`,
 `agent-execution-task-transition`). The preview remains an observation: it
-does not compare the budget reservation, and the state may change before the
-closure, which repeats every check in its own transaction.
+does not compare the budget reservation and writes no row, and the state may
+change before the closure, which repeats every check in its own transaction.
+
+The rehearsal (`closure-rehearse`) is the exhaustive form of the preview: it
+runs the closure code itself, so no check can be missing from it. It needs a
+Root opened for writing and holds the write lock for the transaction. It
+changes no data; the bytes of the SQLite file may still differ afterwards,
+because a rolled-back transaction leaves other content in free pages. To
+establish that nothing changed, compare table content, not the file digest. A
+commit failure is not rehearsed.
+
+An agent that failed while registering its process stays `starting`, with no
+execution snapshot. It therefore has no frozen cap for log row size: the
+closure then uses the cap of the current saved settings. An agent that has a
+snapshot keeps its frozen cap.
 
 The engine closes only when all of these hold.
 
@@ -661,8 +680,9 @@ an earlier boot stay outside this command. The command exists on the command
 line; the web interface does not expose it yet.
 
 The [recipe](../../tools/verification/recipes/agent-operator-closure.json)
-exercises the valid witness, the quarantine, the replay, the candidate listing
-and every refusal on a fixture Root. For the managed repository, the fixture
+exercises the valid witness, the quarantine, the `starting` agent without a
+snapshot, the replay, the rehearsal, the candidate listing and every refusal
+on a fixture Root. For the managed repository, the fixture
 carries a worker's original attribution without a copy or Git repository: it
 proves that preview and closure refuse for the same cause when that
 attribution is altered, and that the check passes when it is intact. A

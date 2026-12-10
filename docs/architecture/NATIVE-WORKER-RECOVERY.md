@@ -614,7 +614,8 @@ Tant qu’un agent reste actif, le moteur refuse d’attacher un contrôle aux
 tâches de la mission (`task-active-agents`).
 
 La clôture opérateur termine un tel agent en conservant son échec d’origine.
-Elle se fait en trois commandes, dont la première est facultative.
+Elle se fait en quatre commandes ; la première et la troisième sont
+facultatives.
 
 1. `swarm-rust agent closure-candidates --root RACINE --json` ouvre la racine
    en lecture seule et liste chaque agent noté `starting`, `running` ou
@@ -625,7 +626,13 @@ Elle se fait en trois commandes, dont la première est facultative.
 2. `swarm-rust agent closure-preview AGENT --root RACINE --json` ouvre la
    racine en lecture seule et affiche l’empreinte `receipt_sha256` du journal
    de fin d’origine, l’issue prévue et la preuve retenue. Rien n’est écrit.
-3. `swarm-rust agent close-abandoned AGENT --root RACINE --input DEMANDE.json --json`
+3. `swarm-rust agent closure-rehearse AGENT --root RACINE --input DEMANDE.json --json`
+   répète la clôture pour la même demande : toutes ses étapes s’exécutent sous
+   le verrou d’écriture, y compris les écritures et leur vérification, puis la
+   transaction est annulée. La sortie donne le statut que la clôture
+   enregistrerait (`"rehearsal":true,"applied":false`), ou le refus de la
+   clôture avec son code. Rien n’est conservé.
+4. `swarm-rust agent close-abandoned AGENT --root RACINE --input DEMANDE.json --json`
    applique la demande `{"schema_version":1,"agent_id":"AGENT","receipt_sha256":"…"}`.
 
 L’aperçu exécute les contrôles de la clôture qui se font sans écriture.
@@ -642,8 +649,23 @@ L’aperçu exécute les contrôles de la clôture qui se font sans écriture.
 Un refus de l’un d’eux est renvoyé avec son code d’origine à la place de
 l’aperçu (`managed-worker-…`, `managed-operation-busy`,
 `agent-execution-task-transition`). L’aperçu reste une observation : il ne
-compare pas la réservation de budget, et l’état peut changer avant la clôture,
-qui refait chaque contrôle dans sa propre transaction.
+compare pas la réservation de budget et n’écrit aucune ligne, et l’état peut
+changer avant la clôture, qui refait chaque contrôle dans sa propre
+transaction.
+
+La répétition (`closure-rehearse`) est la forme exhaustive de l’aperçu : elle
+exécute le code de la clôture lui-même, donc aucun contrôle ne peut y manquer.
+Elle exige une racine ouverte en écriture et prend le verrou d’écriture le
+temps de la transaction. Elle ne change aucune donnée ; les octets du fichier
+SQLite peuvent toutefois différer ensuite, parce qu’une transaction annulée
+laisse un autre contenu dans les pages libres. Pour constater l’absence de
+changement, comparer le contenu des tables et non l’empreinte du fichier. Un
+échec de validation (`commit`) n’est pas répété.
+
+Un agent qui a échoué à l’enregistrement de son processus reste `starting`,
+sans instantané d’exécution. Il n’a donc pas de limite figée pour la taille des
+lignes de journal : la clôture utilise alors la limite des réglages
+enregistrés courants. Un agent qui a un instantané garde sa limite figée.
 
 Le moteur clôt seulement si toutes ces conditions sont réunies.
 
@@ -694,8 +716,9 @@ cette commande. La commande existe en ligne de commande ; l’interface web ne
 l’expose pas encore.
 
 La [recette](../../tools/verification/recipes/agent-operator-closure.json)
-exerce le témoin valide, la quarantaine, le rejeu, la liste des candidats et
-chaque refus sur une racine de fixture. Pour le dépôt géré, la fixture porte
+exerce le témoin valide, la quarantaine, l’agent `starting` sans instantané,
+le rejeu, la répétition, la liste des candidats et chaque refus sur une racine
+de fixture. Pour le dépôt géré, la fixture porte
 l’attribution d’origine d’un worker sans copie ni dépôt Git : elle prouve que
 l’aperçu et la clôture refusent pour la même cause quand cette attribution
 est altérée, et que le contrôle passe quand elle est intacte. Une clôture

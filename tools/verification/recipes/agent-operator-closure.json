@@ -33,9 +33,11 @@
         "test agent_completion_journal::closure_tests::operator_closure_refusals_have_no_effect ... ok",
         "test agent_completion_journal::closure_tests::operator_closure_preview_runs_managed_worker_check ... ok",
         "test agent_completion_journal::closure_tests::operator_closure_candidates_list_active_agents ... ok",
+        "test agent_completion_journal::closure_tests::operator_closure_settles_unregistered_starting_agent ... ok",
+        "test agent_completion_journal::closure_tests::operator_closure_rehearsal_runs_everything_and_persists_nothing ... ok",
         "test agent_operator_closure::tests::closure_request_is_strict ... ok",
         "test agent_completion_journal::tests::durable_recovery_refuses_live_or_foreign_supervisor ... ok",
-        "7 passed; 0 failed"
+        "9 passed; 0 failed"
       ],
       "required_stderr": []
     }

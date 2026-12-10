@@ -68,6 +68,44 @@ fn append_log(
     .map_err(|e| AgentLaunchError::caused(e.code(), e))?
     .policy
     .log_message_max_bytes;
+    append_capped(tx, agent, family, message, cap)
+}
+/// Append one log row for an operator closure. An Agent that failed before its
+/// execution snapshot was recorded (still `starting`, registration failure) has
+/// no frozen detail cap, so [`append_log`] would refuse it with
+/// `agent-execution-snapshot-missing` and the closure could never settle. For
+/// that case only, the cap is the current saved supervision policy; an Agent
+/// that has a snapshot keeps its frozen cap unchanged. Inputs: the owning
+/// transaction, the settled Agent, the family, engine-authored text and saved
+/// settings. Errors: an unconfigured supervision policy with its settings
+/// reason, and every [`append_log`] error. Effects: one verified log row.
+/// Limits: closure messages are fixed engine text; this is not a path for
+/// provider output, and no other caller may use the current-settings cap.
+fn append_closure_log(
+    tx: &Transaction<'_>,
+    agent: &Agent,
+    family: LogFamily,
+    message: &str,
+    settings: &EngineSettingsDocument,
+) -> Result<(), AgentLaunchError> {
+    if agent.native_execution.is_some() {
+        return append_log(tx, agent, family, message);
+    }
+    let cap = settings
+        .values
+        .agent_execution_policy()
+        .map_err(|e| AgentLaunchError::caused(e.reason(), e))?
+        .log_message_max_bytes;
+    append_capped(tx, agent, family, message, cap)
+}
+/// Sanitize, cap and insert one row; the caller chose the cap and its source.
+fn append_capped(
+    tx: &Transaction<'_>,
+    agent: &Agent,
+    family: LogFamily,
+    message: &str,
+    cap: crate::SettingCap,
+) -> Result<(), AgentLaunchError> {
     let mut detail = crate::agent_terminal_text::terminal_text(message);
     let mut truncated = false;
     if let Some(cap) = cap.0 {
@@ -136,6 +174,19 @@ pub(crate) fn transaction<T>(
     db: &mut Connection,
     operation: impl FnOnce(&mut Transaction<'_>) -> Result<T, AgentLaunchError>,
 ) -> Result<T, AgentLaunchError> {
+    transaction_mode(db, true, operation)
+}
+/// [`transaction`] with an explicit ending. With `commit` false the operation
+/// runs under the same immediate write lock, every statement and verification
+/// executes, and the transaction is then rolled back even on success: the
+/// value describes what would have been recorded and nothing persists. A
+/// failed rollback is returned as `agent-execution-rollback` instead of the
+/// value. Only the operator-closure rehearsal passes false.
+fn transaction_mode<T>(
+    db: &mut Connection,
+    commit: bool,
+    operation: impl FnOnce(&mut Transaction<'_>) -> Result<T, AgentLaunchError>,
+) -> Result<T, AgentLaunchError> {
     let mut tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let result = operation(&mut tx);
     tx.set_drop_behavior(rusqlite::DropBehavior::Ignore);
@@ -145,6 +196,10 @@ pub(crate) fn transaction<T>(
             tx.rollback()
                 .map_err(|e| AgentLaunchError::caused("agent-execution-rollback", e)),
         ),
+        Ok(value) if !commit => tx
+            .rollback()
+            .map(|()| value)
+            .map_err(|e| AgentLaunchError::caused("agent-execution-rollback", e)),
         Ok(value) => match tx.commit() {
             Ok(()) => Ok(value),
             Err(cause) => {
@@ -737,7 +792,8 @@ fn complete_with_owner(
     owner: Owner<'_>,
     fence: Option<&dyn crate::work_engine::MutationFence>,
 ) -> Result<Agent, AgentLaunchError> {
-    transaction(db, |tx| {
+    let commit = !matches!(owner, Owner::OperatorClosure(closure) if closure.rehearsal);
+    transaction_mode(db, commit, |tx| {
         if let Some(fence)=fence {
             let now=crate::system_timestamp().map_err(|e|AgentLaunchError::caused("agent-recovery-clock",e))?;
             fence.check(tx,&expected.work_id,&now)
@@ -875,10 +931,12 @@ fn complete_with_owner(
         }
         crate::root_store::mission_agent::release_workspace(tx, &a, provenance.as_ref(), &at)?;
         replace(tx, &before, &raw, &a)?;
-        append_log(tx, &a, LogFamily::Lifecycle, &a.activity)?;
         if let Owner::OperatorClosure(closure) = owner {
+            append_closure_log(tx, &a, LogFamily::Lifecycle, &a.activity, settings)?;
             // Stable fields only: proof kind, bound receipt digest, operator.
-            append_log(tx, &a, LogFamily::Incident, &closure.log_message())?;
+            append_closure_log(tx, &a, LogFamily::Incident, &closure.log_message(), settings)?;
+        } else {
+            append_log(tx, &a, LogFamily::Lifecycle, &a.activity)?;
         }
         let final_res = query(
             tx,

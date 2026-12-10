@@ -17,8 +17,12 @@ struct Original {
     failed: bool,
     incomplete: bool,
     reaped: bool,
+    /// False models a registration failure: the Agent is still `starting`,
+    /// has no child and no execution snapshot.
+    registered: bool,
 }
-const FAILED_INCOMPLETE: Original = Original { failed: true, incomplete: true, reaped: true };
+const FAILED_INCOMPLETE: Original = Original { failed: true, incomplete: true, reaped: true, registered: true };
+const FAILED_UNREGISTERED: Original = Original { failed: true, incomplete: false, reaped: true, registered: false };
 
 struct Fixture {
     root: PathBuf,
@@ -72,7 +76,7 @@ impl Fixture {
             Boot::ForeignHost => format!("{name}-elsewhere:boot-before-restart:{namespace}"),
         };
         let prompt = "Controlled closure fixture";
-        let agent = crate::decode_agent(&serde_json::to_vec(&serde_json::json!({
+        let mut seed = serde_json::json!({
             "id":"session","work_id":work,"task_id":"task","attempt_id":"attempt","workspace":workspace,
             "status":"running","role":"worker","origin":origin,
             "supervisor_pid":4242,"supervisor_identity":"1000","child_pid":4243,"child_identity":"1001",
@@ -80,9 +84,17 @@ impl Fixture {
             "native_execution":{"schema_version":1,"settings_revision":settings.revision,"work_revision":2,
                 "context_sha256":crate::provider_configuration::configuration_digest(prompt.as_bytes()),
                 "phase":"permission_recorded","policy":settings.values.agent_execution_policy().unwrap()}
-        })).unwrap()).unwrap();
-        db.execute("INSERT INTO agents(id,work_id,task_id,cwd,status,body,request) VALUES('session',?,'task',?,'running',?,?)",
-            rusqlite::params![work, workspace, crate::encode_model(&agent).unwrap(), request]).unwrap();
+        });
+        if !original.registered {
+            let fields = seed.as_object_mut().unwrap();
+            fields.insert("status".into(), "starting".into());
+            for absent in ["native_execution", "child_pid", "child_identity"] {
+                fields.remove(absent);
+            }
+        }
+        let agent = crate::decode_agent(&serde_json::to_vec(&seed).unwrap()).unwrap();
+        db.execute("INSERT INTO agents(id,work_id,task_id,cwd,status,body,request) VALUES('session',?,'task',?,?,?,?)",
+            rusqlite::params![work, workspace, agent.status, crate::encode_model(&agent).unwrap(), request]).unwrap();
         if managed {
             use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
             db.execute("INSERT INTO managed_attempts(agent_id,work_id,task_id,base_commit,path,state) VALUES('session',?,'task',?,?,'ready')",
@@ -94,11 +106,12 @@ impl Fixture {
             }
         }
         db.close().unwrap();
+        let process_error = if original.registered { "process-control" } else { "process-registration" };
         let details = crate::model_wire::persisted_raw(&serde_json::json!({
             "schema_version":1,"kernel_reaped":original.reaped,"workspace_release_confirmed":!original.incomplete,
             "recovery_required":original.incomplete,"output_complete":!original.incomplete,
             "gate_release_attempted":true,"provider_may_have_started":true,"private_gate_eof":true,
-            "private_gate_invalid":false,"pre_exec_failure":null,"process_error":"process-control"
+            "private_gate_invalid":false,"pre_exec_failure":null,"process_error":process_error
         })).unwrap();
         let facts = CompletionFacts { usage: None, reported_model: None, raw: crate::model_wire::persisted_raw(&serde_json::json!({"schema_version":1})).unwrap() };
         let directory = LocalDirectory::open(&root.join(".swarm")).unwrap();
@@ -139,6 +152,12 @@ impl Fixture {
     fn close(&self, raw: &[u8]) -> Result<crate::AgentClosureOutcome, RootStoreError> {
         let mut store = RootStore::open(&self.root, true).unwrap();
         let result = store.close_abandoned_agent("session", raw, &mut SystemEnvironment);
+        store.close().unwrap();
+        result
+    }
+    fn rehearse(&self, raw: &[u8]) -> Result<crate::AgentClosureOutcome, RootStoreError> {
+        let mut store = RootStore::open(&self.root, true).unwrap();
+        let result = store.rehearse_abandoned_agent_closure("session", raw, &mut SystemEnvironment);
         store.close().unwrap();
         result
     }
@@ -236,8 +255,8 @@ fn operator_closure_binds_exact_quarantine_projection() {
 /// Each refusal keeps Agent, Work, logs and events exactly as they were.
 #[test]
 fn operator_closure_refusals_have_no_effect() {
-    let success = Original { failed: false, incomplete: false, reaped: true };
-    let unreaped = Original { failed: true, incomplete: true, reaped: false };
+    let success = Original { failed: false, incomplete: false, reaped: true, registered: true };
+    let unreaped = Original { failed: true, incomplete: true, reaped: false, registered: true };
     for (boot, original, origin, code) in [
         (Boot::Same, FAILED_INCOMPLETE, "operateur", "agent-closure-owner-same-boot"),
         (Boot::ForeignHost, FAILED_INCOMPLETE, "operateur", "agent-closure-owner-host-foreign"),
@@ -350,4 +369,57 @@ fn operator_closure_candidates_list_active_agents() {
     assert_eq!(listed.len(), 1);
     assert_eq!((listed[0].closure, listed[0].refusal, listed[0].receipt_sha256.as_deref()), ("refused", Some("agent-closure-owner-same-boot"), None));
     assert_eq!(live.state(), before);
+}
+
+/// Reproducer of the refused live closure of 2026-12-10: an Agent that failed
+/// at registration is still `starting` and has no execution snapshot, hence no
+/// frozen log cap. Its closure must settle like any other failed original, and
+/// write its two log rows under the current saved cap.
+#[test]
+fn operator_closure_settles_unregistered_starting_agent() {
+    let f = Fixture::new(Boot::Previous, FAILED_UNREGISTERED, "operateur");
+    let before = f.state();
+    assert_eq!(before.0.status, "starting");
+    assert!(before.0.native_execution.is_none());
+    let preview = f.preview().unwrap();
+    assert_eq!((preview.status.as_str(), preview.outcome), ("starting", "failed"));
+    let outcome = f.close(&f.request("session", &preview.receipt_sha256)).unwrap();
+    assert!(!outcome.replayed);
+    assert_eq!(outcome.agent.status, "failed");
+    assert_eq!(outcome.agent.native_execution_result.as_ref(), Some(&f.journal.details));
+    let after = f.state();
+    assert_eq!(after.1.tasks.as_ref().unwrap()[0].status, "blocked");
+    assert_eq!(after.2, before.2 + 2, "lifecycle and incident rows");
+    assert!(f.close(&f.request("session", &preview.receipt_sha256)).unwrap().replayed);
+    assert_eq!(f.state(), after);
+}
+
+/// The rehearsal runs the whole closure and rolls it back: it returns the
+/// terminal Agent the closure would record and leaves Agent, Work, logs and
+/// events untouched, for every seeded shape. It refuses with the closure's own
+/// code, and the real closure still settles afterwards.
+#[test]
+fn operator_closure_rehearsal_runs_everything_and_persists_nothing() {
+    for original in [FAILED_INCOMPLETE, FAILED_UNREGISTERED] {
+        let f = Fixture::new(Boot::Previous, original, "operateur");
+        let before = f.state();
+        let request = f.request("session", &f.digest());
+        let rehearsed = f.rehearse(&request).unwrap();
+        assert!(!rehearsed.replayed);
+        assert_eq!(rehearsed.agent.status, "failed");
+        assert_eq!(rehearsed.agent.activity, store::OPERATOR_CLOSURE_ACTIVITY);
+        assert_eq!(f.state(), before, "rehearsal persists nothing");
+        assert_eq!(f.rehearse(&f.request("session", &"0".repeat(64))).err().unwrap().code(), "agent-closure-receipt-mismatch");
+        assert_eq!(f.state(), before);
+        let closed = f.close(&request).unwrap();
+        assert_eq!(closed.agent.status, rehearsed.agent.status);
+        let after = f.state();
+        assert!(f.rehearse(&request).unwrap().replayed, "a recorded closure rehearses as a replay");
+        assert_eq!(f.state(), after);
+    }
+    // A read-only Root cannot rehearse: the rehearsal takes the write lock.
+    let f = Fixture::new(Boot::Previous, FAILED_INCOMPLETE, "operateur");
+    let mut store = RootStore::open(&f.root, false).unwrap();
+    assert_eq!(store.rehearse_abandoned_agent_closure("session", &f.request("session", &f.digest()), &mut SystemEnvironment).err().unwrap().code(), "root-read-only");
+    store.close().unwrap();
 }
