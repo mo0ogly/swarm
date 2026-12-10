@@ -1824,8 +1824,20 @@ remonte déjà avec son code stable par l'erreur du watch.
   acceptation, le rôle planificateur refuse
   `planning-native-review-current-evidence` → `review-evidence-invalid` →
   `managed-publication-record-required` (cas `engaged` et `claim-recheck`,
-  second watch). Non instruit : défaut du produit ou état propre au banc, qui
-  s'arrête avant toute acceptation.
+  second watch). Instruit le 10 décembre sur une racine de banc
+  (`swarm-evidence/s01-e1-bench-v3/p08-probe`) : `planning step` seul refuse de
+  même ; la preuve « courante » d'une revue managed `passed` exige
+  l'enregistrement de publication, que seul `task publish` crée et qu'aucun
+  rôle du watch n'appelle. `task publish` du lot A réussit (tâche acceptée) ;
+  le planificateur refuse encore à cause du lot B ; `task publish` du lot B est
+  alors refusé `managed-candidate-directory` (son candidat est périmé par la
+  publication de A, comportement cumulatif déjà connu). Deux lots managed revus
+  avant publication laissent donc le planificateur bloqué. Décision de
+  conception ouverte ; rien n'est modifié.
+- Journal du sélecteur : les deux événements sont rendus par la route protégée
+  `/api/v1/agent-logs` (lecture anonyme refusée 403), preuve
+  `swarm-evidence/s01-e1-bench-v3/selector-api-probe-01`. Le rendu dans l'écran
+  Administration n'est pas vérifié.
 - Régression, recette `native-managed-reviewer.json` contre le candidat : étapes
   `managed-pass`, `managed-partial`, `managed-publish-refusal` et
   `managed-output-check` PASS. Les étapes `ordinary-reviewer` et `managed-source`

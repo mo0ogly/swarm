@@ -1732,8 +1732,20 @@ with its stable code through the watch error.
   acceptance, the planner role refuses
   `planning-native-review-current-evidence` → `review-evidence-invalid` →
   `managed-publication-record-required` (cases `engaged` and `claim-recheck`,
-  second watch). Not investigated: product defect or a state specific to the
-  bench, which stops before any acceptance.
+  second watch). Investigated on 10 December on a bench Root
+  (`swarm-evidence/s01-e1-bench-v3/p08-probe`): `planning step` alone refuses
+  the same way; the "current" evidence of a `passed` managed review requires
+  the publication record, which only `task publish` creates and no watch role
+  calls. `task publish` of lot A succeeds (task accepted); the planner still
+  refuses because of lot B; `task publish` of lot B is then refused with
+  `managed-candidate-directory` (its candidate is stale after lot A's
+  publication, the known cumulative behaviour). Two managed lots reviewed
+  before publication therefore leave the planner blocked. Open design
+  decision; nothing is changed.
+- Selector journal: both events are returned by the protected route
+  `/api/v1/agent-logs` (anonymous read refused 403), evidence
+  `swarm-evidence/s01-e1-bench-v3/selector-api-probe-01`. Rendering in the
+  Administration screen is not verified.
 - Regression, recipe `native-managed-reviewer.json` against the candidate: steps
   `managed-pass`, `managed-partial`, `managed-publish-refusal` and
   `managed-output-check` PASS. Steps `ordinary-reviewer` and `managed-source`

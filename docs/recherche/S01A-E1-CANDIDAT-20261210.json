@@ -153,6 +153,22 @@
       "decision": "B0/T5 not started: no measurable value at 26 KB receipts"
     },
     "independent_review": false,
-    "installed": false
+    "installed": false,
+    "p08_probe": {
+      "evidence": "swarm-evidence/s01-e1-bench-v3/p08-probe",
+      "observed": [
+        "planning step refuses managed-publication-record-required with both reviews passed",
+        "task publish lot A accepted",
+        "planning step still refuses",
+        "task publish lot B refused managed-candidate-directory os-errno:2"
+      ],
+      "note": "the retained fixture Root of case engaged was mutated by this probe (lot A accepted)"
+    },
+    "selector_api_probe": {
+      "evidence": "swarm-evidence/s01-e1-bench-v3/selector-api-probe-01",
+      "observed": "selector-hold and selector-pass returned by /api/v1/agent-logs; anonymous 403",
+      "admin_screen_rendering_verified": false,
+      "note": "planning of the live-owner fixture Root was paused by this probe"
+    }
   }
 }
