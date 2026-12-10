@@ -690,16 +690,29 @@ impl RootStore {
     /// settings, SQL, reservation or close failures. Reads only: no control is
     /// started, no task, event or receipt is written, and the returned preview
     /// is neither an execution permit nor a freshness lease; the caller still
-    /// owes `recorded_evidence` on it.
-    fn recorded_validation_source(&self,work:&crate::Work,request:&Request,raw:&[u8])->Result<TaskValidationPreview,RootStoreError>{
+    /// owes `recorded_evidence` on it, against the Work returned with it.
+    ///
+    /// Revision: `work` is the caller's earlier snapshot and another role may
+    /// have recorded a newer revision since. The managed recheck therefore
+    /// re-reads the Work inside its own short transaction and binds the source
+    /// to that revision, instead of refusing its own stale request with
+    /// `task-validation-revision-conflict` (finding P-09). It returns that
+    /// Work, or `None` when the task there no longer awaits this recheck (not
+    /// `submitted`, a review now exists, or its recorded controls changed):
+    /// nothing is verified then and the next cycle decides afresh. The
+    /// unchanged public preview used for ordinary Works keeps the caller's
+    /// revision and can still refuse on a moved Work.
+    fn recorded_validation_source(&self,work:&crate::Work,request:&Request,raw:&[u8])->Result<Option<(crate::Work,TaskValidationPreview)>,RootStoreError>{
         let launch=|e|RootStoreError::Launch(Box::new(e));
-        let recorded=work.tasks.iter().flatten().find(|t|t.id==request.task_id)
-            .and_then(|t|t.automatic_validation.as_deref())
+        let public=|store:&Self|store.preview_task_validation(&work.id,raw).map(|preview|Some((work.clone(),preview)));
+        let validation=work.tasks.iter().flatten().find(|t|t.id==request.task_id)
+            .and_then(|t|t.automatic_validation.as_deref());
+        let recorded=validation
             .map(|v|store::recorded_id_for_receipt(&self.db,&work.id,&request.task_id,&v.receipt))
             .transpose().map_err(launch)?.flatten();
-        let Some(id)=recorded else { return self.preview_task_validation(&work.id,raw); };
+        let (Some(id),Some(validation))=(recorded,validation) else { return public(self); };
         let (receipt,hash):(runtime::Receipt,String)=journal::read(self,&journal::name("job",&id))?;
-        let Some(candidate)=receipt.managed_candidate.as_ref() else { return self.preview_task_validation(&work.id,raw); };
+        let Some(candidate)=receipt.managed_candidate.as_ref() else { return public(self); };
         let job=publication::recorded_original(self,&receipt,&hash)?;
         let session=managed_execution::acquire_job(self,&job,candidate)?;
         let result=match self.directory.reserve(false,false).map_err(RootStoreError::Storage) {
@@ -707,8 +720,17 @@ impl RootStore {
                 let result=(||{
                     let settings=self.read_settings()?;
                     let tx=self.db.unchecked_transaction().map_err(RootStoreError::Sql)?;
-                    let result=managed_execution::prepare(&tx,&self.directory,&self.root,&settings,&work.id,request,&session.data)
-                        .map(|p|p.preview).map_err(launch);
+                    let result=(||{
+                        let current=crate::read_recorded_work(&tx,&work.id)
+                            .map_err(|e|launch(E::caused("mission-validation-work",e)))?;
+                        let awaiting=current.tasks.iter().flatten().find(|t|t.id==request.task_id).is_some_and(|t|
+                            t.status=="submitted" && t.independent_review.is_none()
+                            && t.automatic_validation.as_deref().is_some_and(|v|v.receipt==validation.receipt));
+                        if !awaiting { return Ok(None); }
+                        let bound=Request{expected_revision:current.revision,..request.clone()};
+                        managed_execution::prepare(&tx,&self.directory,&self.root,&settings,&work.id,&bound,&session.data)
+                            .map(|p|p.preview).map_err(launch).map(|preview|Some((current,preview)))
+                    })();
                     finished(result,tx.rollback().map_err(RootStoreError::Sql))
                 })();
                 finished(result,reservation.close().map_err(RootStoreError::Storage))
@@ -745,8 +767,9 @@ impl RootStore {
             if task.automatic_validation.is_some() {
                 // Verify actual current private/native receipt; no stale success
                 // or implicit rerun when a reviewer is merely still pending.
-                let preview=self.recorded_validation_source(&work,&request,&raw)?;
-                review_evidence::recorded_evidence(self,&work,&preview)?;
+                if let Some((current,preview))=self.recorded_validation_source(&work,&request,&raw)? {
+                    review_evidence::recorded_evidence(self,&current,&preview)?;
+                }
                 continue;
             }
             return runtime::run_using(self,&id,&raw,Some(lease)).map(Some);
