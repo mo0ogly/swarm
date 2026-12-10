@@ -22,6 +22,9 @@ pub(super) struct Report {
     pub(super) result: Result<(), RootError>,
     pub(super) output: Vec<u8>,
     pub(super) recorded: Option<(String, i64)>,
+    /// Stable code of a normal wait this pass ended on, instead of an error.
+    /// The conductor publishes it once per change, never once per pass.
+    pub(super) waiting: Option<&'static str>,
 }
 /// Opaque original panic payload; formatting never renders its private value.
 struct Panic {
@@ -103,7 +106,8 @@ pub(super) fn start<'scope, 'env>(
             let result = deferred_scope_change(role, &work, result, &mut recorded, &mut output);
             let result = deferred_selection(role, &work, result, recorded.as_ref(), &mut output);
             let result = deferred_review_request(role, &work, result, recorded.as_ref(), &mut output);
-            Report { result, output, recorded }
+            let (result, waiting) = review_hold(role, result, recorded.as_ref(), &output);
+            Report { result, output, recorded, waiting }
         })
         .map_err(|error| phase("mission-watch-role-thread", error))
 }
@@ -233,9 +237,50 @@ fn deferred_review_request(
         }
     }
 }
+/// Code of the selector's normal refusal on a retained review.
+pub(super) const REVIEW_HOLD: &str = "review-running-state-requires-reconciliation";
+/// Turn the reviewer's normal refusal on a retained review into a wait.
+///
+/// The automatic selector refuses while a running review must be reconciled
+/// first, and a claim refuses the same way when that review was engaged after
+/// the selection. Neither is a failure of the watch: the review belongs to
+/// its owner or to an explicit reconciliation, and the engine has already
+/// recorded the decision once in the producer's mission journal
+/// (`selector-hold`, with its recovery). Ending the watch on it stopped every
+/// other role until an operator restarted it.
+///
+/// Qualifies only when all hold: the role is the reviewer; this pass recorded
+/// no Work and wrote no output; the error carries no recorded Work anywhere
+/// in its chain; and the error is exactly that refusal, bare or as a launch
+/// refusal. A diagnostic envelope (the journal write itself failed), a
+/// cleanup envelope, any other code or role keeps the original error and
+/// still ends the watch.
+///
+/// Returns `Ok` with the wait code; nothing is written here. The conductor
+/// publishes one `mission-review-waiting` event when the wait starts and stays
+/// silent on the following passes, each of which asks the engine again: a
+/// departed owner with a complete, unengaged original is then passed over as
+/// before, and a reconciled review frees the role. No review, reconciliation,
+/// retry or budget change is made by this adapter.
+fn review_hold(
+    role: Role,
+    result: Result<(), RootError>,
+    recorded: Option<&(String, i64)>,
+    output: &[u8],
+) -> (Result<(), RootError>, Option<&'static str>) {
+    let Err(error) = result else { return (result, None); };
+    let hold = role == Role::Reviewer && recorded.is_none() && output.is_empty()
+        && error.recorded_work().is_none()
+        && match &error {
+            RootError::Refused(code) => *code == REVIEW_HOLD,
+            RootError::Launch(cause) => matches!(**cause, swarm_engine::AgentLaunchError::Refused(REVIEW_HOLD)),
+            _ => false,
+        };
+    if hold { (Ok(()), Some(REVIEW_HOLD)) } else { (Err(error), None) }
+}
 /// Join only our actual handle. An unexpected unwind is an error, never completion.
 pub(super) fn joined(handle: ScopedJoinHandle<'_, Report>) -> Report {
-    handle.join().unwrap_or_else(|payload| Report {
+    handle.join().unwrap_or_else(|payload| Report { waiting: None,
         result: Err(panicked(payload)),
         output: Vec::new(),
         recorded: None,
@@ -362,7 +407,7 @@ mod tests {
                     } else {
                         "fixture-peer"
                     });
-                    Report {
+                    Report { waiting: None,
                         result: Err(RootError::WorkRecorded {
                             primary: Box::new(primary),
                             work: "work".into(),
@@ -421,7 +466,7 @@ mod tests {
                 Err(std::io::ErrorKind::BrokenPipe.into())
             }
         }
-        let report = || Report {
+        let report = || Report { waiting: None,
             result: Err(RootError::WorkRecorded {
                 primary: Box::new(RootError::Refused("fixture-planner")),
                 work: "work".into(),
@@ -432,7 +477,7 @@ mod tests {
         };
         let mut known = None;
         assert!(publish(
-            Report {
+            Report { waiting: None,
                 result: Ok(()),
                 output: b"{}\n".to_vec(),
                 recorded: Some(("work".into(), 1))
@@ -464,7 +509,7 @@ mod tests {
                 let barrier = barrier.clone();
                 scope.spawn(move || {
                     barrier.wait();
-                    Report { result: Ok(()), output: format!("{{\"peer\":{i}}}\n").into_bytes(), recorded: Some(("work".into(), i as i64 + 1)) }
+                    Report { waiting: None, result: Ok(()), output: format!("{{\"peer\":{i}}}\n").into_bytes(), recorded: Some(("work".into(), i as i64 + 1)) }
                 })
             }).collect();
             finish(handles, Ok(Stop::ControllerShutdown), "work", &mut signals, &mut recorded, &mut output).unwrap()
@@ -484,8 +529,8 @@ mod tests {
         let mut output = Vec::new();
         let error = std::thread::scope(|scope| {
             let panic = scope.spawn(|| -> Report { std::panic::panic_any(7_u32) });
-            let failed = scope.spawn(|| Report { result: Err(RootError::Refused("fixture-review")), output: b"review\n".to_vec(), recorded: Some(("work".into(), 3)) });
-            let later = scope.spawn(|| Report { result: Err(RootError::WorkRecorded { primary: Box::new(RootError::Refused("fixture-planner")), work: "work".into(), revision: 6 }), output: b"planner\n".to_vec(), recorded: Some(("work".into(), 4)) });
+            let failed = scope.spawn(|| Report { waiting: None, result: Err(RootError::Refused("fixture-review")), output: b"review\n".to_vec(), recorded: Some(("work".into(), 3)) });
+            let later = scope.spawn(|| Report { waiting: None, result: Err(RootError::WorkRecorded { primary: Box::new(RootError::Refused("fixture-planner")), work: "work".into(), revision: 6 }), output: b"planner\n".to_vec(), recorded: Some(("work".into(), 4)) });
             finish(vec![panic, failed, later], Err(RootError::Refused("fixture-main")), "work", &mut signals, &mut recorded, &mut output).unwrap_err()
         });
         assert_eq!(output, b"review\nplanner\n");
@@ -507,7 +552,7 @@ mod tests {
         let mut recorded = None;
         let mut output = Vec::new();
         let stop = std::thread::scope(|scope| {
-            let handles = [2_i64, 5_i64].into_iter().map(|revision| scope.spawn(move || Report {
+            let handles = [2_i64, 5_i64].into_iter().map(|revision| scope.spawn(move || Report { waiting: None,
                 result: Err(RootError::WorkRecorded { primary: Box::new(RootError::Refused("planning-execution-interrupted")), work: "work".into(), revision }),
                 output: Vec::new(), recorded: None,
             })).collect();
@@ -550,6 +595,37 @@ mod tests {
         for error in [RootError::Refused("revision_conflict"), RootError::WorkRecorded{primary:Box::new(conflict(2,Some(3))),work:"work".into(),revision:2}, RootError::Cleanup{primary:Some(Box::new(conflict(2,Some(3)))),cleanup:Box::new(RootError::Refused("fixture-close"))}] {
             assert!(deferred_selection(Role::Planner, "work", Err(error), None, &mut Vec::new()).is_err());
         }
+    }
+
+    /// Only the reviewer's exact unrecorded refusal on a retained review waits.
+    /// Other roles, codes, envelopes, recorded state or prior output stay errors.
+    #[test]
+    fn reviewer_hold_on_a_retained_review_waits_instead_of_failing() {
+        fn launch() -> RootError { RootError::Launch(Box::new(swarm_engine::AgentLaunchError::Refused(REVIEW_HOLD))) }
+        for error in [RootError::Refused(REVIEW_HOLD), launch()] {
+            let (result, waiting) = review_hold(Role::Reviewer, Err(error), None, b"");
+            assert!(result.is_ok());
+            assert_eq!(waiting, Some(REVIEW_HOLD));
+        }
+        for role in [Role::Controls, Role::Planner] {
+            let (result, waiting) = review_hold(role, Err(RootError::Refused(REVIEW_HOLD)), None, b"");
+            assert!(result.is_err() && waiting.is_none());
+        }
+        let (result, waiting) = review_hold(Role::Reviewer, Err(RootError::Refused(REVIEW_HOLD)), Some(&("work".into(), 2)), b"");
+        assert!(result.is_err() && waiting.is_none());
+        let (result, waiting) = review_hold(Role::Reviewer, Err(RootError::Refused(REVIEW_HOLD)), None, b"existing output");
+        assert!(result.is_err() && waiting.is_none());
+        for error in [
+            RootError::Refused("review-job-active"),
+            RootError::Refused("task-validation-revision-conflict"),
+            RootError::WorkRecorded { primary: Box::new(RootError::Refused(REVIEW_HOLD)), work: "work".into(), revision: 2 },
+            RootError::Cleanup { primary: Some(Box::new(RootError::Refused(REVIEW_HOLD))), cleanup: Box::new(RootError::Refused("fixture-close")) },
+        ] {
+            let (result, waiting) = review_hold(Role::Reviewer, Err(error), None, b"");
+            assert!(result.is_err() && waiting.is_none());
+        }
+        let (result, waiting) = review_hold(Role::Reviewer, Ok(()), None, b"");
+        assert!(result.is_ok() && waiting.is_none());
     }
 
     /// Only the reviewer's exact unrecorded stale-revision refusal is deferred.

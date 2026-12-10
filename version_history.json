@@ -2037,6 +2037,22 @@
       {
         "fr": "Journal de soumission task.submit : le refus d'un agent réclamé inexistant n'écrit pas de ligne — la clé étrangère partagée agent_logs→agents (foreign_keys=ON) l'interdit, y compris pour un identifiant vide. La trace vit au point d'appel (code stable dans la réponse CLI/API, registre d'attribution du démon pour un appel relayé). Garde de non-régression sur un schéma avec FK activée ; doc Admin-Debug FR/EN.",
         "en": "task.submit submission journal: a refusal carrying a nonexistent claimed agent writes no row — the shared agent_logs→agents foreign key (foreign_keys=ON) forbids it, including for an empty id. The trace lives at the call site (stable code in the CLI/API response, the daemon attribution ledger for a relayed call). Regression guard on an FK-enabled schema; Admin-Debug FR/EN doc."
+      },
+      {
+        "fr": "Revue native : une revue interrompue dont l’original est complet, la publication non engagée et le propriétaire parti ne bloque plus la revue des autres tâches. Les décisions du sélecteur de revue sont inscrites une fois au journal de mission.",
+        "en": "Native review: an interrupted review whose original is complete, whose publication is not engaged and whose owner has left no longer blocks the review of other tasks. The review selector's decisions are recorded once in the mission journal."
+      },
+      {
+        "fr": "Conducteur : la revérification de contrôles déjà enregistrés d’une tâche gérée ne compte plus les fichiers écrits par ces contrôles comme une modification de la source ; une entrée réellement modifiée reste refusée.",
+        "en": "Conductor: rechecking already recorded controls of a managed task no longer counts the files those controls wrote as a source change; a really modified input is still refused."
+      },
+      {
+        "fr": "Conducteur : un avis favorable sur une tâche gérée attend sa publication sans arrêter la planification ; il est remis au planificateur après la publication.",
+        "en": "Conductor: a favourable opinion on a managed task waits for its publication without stopping planning; it is delivered to the planner after publication."
+      },
+      {
+        "fr": "Conducteur : une revérification de contrôles ou une demande de revue devenue périmée parce qu’un autre rôle a écrit entre-temps est reprise au passage suivant. Une revue en attente de réconciliation met le rôle de revue en attente, annoncée une fois, au lieu d’arrêter le conducteur.",
+        "en": "Conductor: a controls recheck or a review request made stale because another role wrote meanwhile is taken up again on the next pass. A review awaiting reconciliation puts the review role on hold, announced once, instead of stopping the conductor."
       }
     ]
   },

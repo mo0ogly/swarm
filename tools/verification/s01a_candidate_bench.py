@@ -38,6 +38,11 @@ Cases (``--case``), each on its own prepared Work:
   after it the same role refuses with the input cause, no control is rerun,
   lot B's public validation is unchanged and lot B is not reviewed.
 
+Since the reviewer hold became a wait (2026-12-10), a watch whose selector
+stops on lot A no longer exits: it emits one ``mission-review-waiting`` event
+and stays in service. The helper stops it at that event; the refusal cases
+require exactly one such event, a clean stop and exit 0.
+
 Every watch observation also records whether the controls role refused the
 recorded controls of an unchanged candidate (``native-validation-source-changed``,
 finding P-07): a control's own generated output in the candidate workspace is
@@ -98,6 +103,9 @@ STALE_CONTROLS = 'native-validation-source-changed'
 # candidate's own raw-source check fires before the input inventory is re-read
 # (``managed-input-inventory-changed`` was first assumed here; that run is retained).
 ALTERED_INPUT = 'managed-candidate-raw-source-changed'
+# Emitted once by the watch when its reviewer role ends on the selector's normal
+# refusal; the watch stays in service.
+WAITING = 'mission-review-waiting'
 HOLD_EVENT = ('review-warn', 'selector-hold', REFUSAL, 'warn', 'refused', 'reconcile-current-review')
 PASS_EVENT = ('review-info', 'selector-pass', None, 'info', 'observed', None)
 
@@ -296,14 +304,32 @@ def main():
         fixture.publish(out / 'watch-program.py', program)
         watches = []
 
-        def watch(label):
-            """Run one real watch cycle and return what it left, without judging it."""
+        def watch(label, until_exit=False):
+            """Run one real watch and return what it left, without judging it.
+
+            By default the helper stops the watch at its first review event:
+            a recorded review, or ``mission-review-waiting`` when the reviewer
+            role ended on the selector's normal refusal (the watch then stays
+            in service; until 2026-12-10 it exited by itself on that refusal).
+            With ``until_exit`` nothing is signalled and the watch's own exit is
+            awaited: for a pass that must fail on another role. No timeout.
+            """
             install(program)
-            code, records, stopped = base.watch_once(binary, root, work, environment, out / label)
+            if until_exit:
+                target = out / label; target.mkdir(mode=0o700)
+                argv = [str(binary), 'mission', 'watch', work, '--root', str(root), '--json']
+                fixture.publish(target / 'command.json', dict(argv=argv, global_watchdog=None))
+                with open(target / 'watch.stdout', 'xb') as stdout, open(target / 'watch.stderr', 'xb') as errors:
+                    code = subprocess.run(argv, env=environment, stdin=subprocess.DEVNULL, stdout=stdout, stderr=errors).returncode
+                records = [json.loads(line) for line in (target / 'watch.stdout').read_bytes().splitlines() if line.startswith(b'{')]
+                stopped = False
+            else:
+                code, records, stopped = base.watch_once(binary, root, work, environment, out / label)
             stderr = (out / label / 'watch.stderr').read_bytes().decode(errors='replace')
             after = show('after-' + label); b_review = task(after, lots['b']).get('independent_review') or {}
             observed = dict(label=label, exit=code, stopped_by_helper=stopped, events=[r.get('event') for r in records],
                 selector_refusal_seen=REFUSAL in stderr or any(REFUSAL in json.dumps(r) for r in records),
+                waiting=[r for r in records if r.get('event') == WAITING],
                 b_state=b_review.get('state'), b_review_id=b_review.get('id'),
                 a_state=task(after, lots['a'])['independent_review']['state'],
                 review_calls=after['planning']['reviewer']['calls'], a_register=register(a_review['id']),
@@ -328,20 +354,32 @@ def main():
             only complete JSON lines are read as watch records.
             """
             install(program); target = out / label; target.mkdir(mode=0o700)
+            # Lot B's claim refusal is now a wait and the watch stays in service:
+            # its own JSONL goes to a file, and a detached helper sends it SIGINT
+            # once the waiting event is there (a rendezvous on an observed event,
+            # not a timeout). gdb passes that signal through without stopping.
+            produced = target / 'watch.jsonl'; stopper = target / 'stop-at-waiting.sh'
+            fixture.publish(stopper, ("pid=$(cat '" + str(target / 'watch.pid') + "')\n"
+                "while ! grep -q '" + WAITING + "' '" + str(produced) + "' 2>/dev/null; do kill -0 \"$pid\" 2>/dev/null || exit 0; sleep 0.2; done\n"
+                "kill -INT \"$pid\"\n").encode())
             argv = ['gdb', '-q', '-batch', '-ex', 'set confirm off', '-ex', 'set pagination off', '-ex', 'set non-stop on',
-                    '-ex', 'set follow-fork-mode parent', '-ex', 'set detach-on-fork on',
-                    '-ex', 'rbreak ' + CLAIMING, '-ex', 'run', '-ex', "shell sh '" + str(script) + "'", '-ex', 'continue -a',
+                    '-ex', 'set follow-fork-mode parent', '-ex', 'set detach-on-fork on', '-ex', 'handle SIGINT nostop noprint pass',
+                    '-ex', 'rbreak ' + CLAIMING, '-ex', "run > '" + str(produced) + "'",
+                    '-ex', "python open(" + repr(str(target / 'watch.pid')) + ", 'w').write(str(gdb.selected_inferior().pid))",
+                    '-ex', "shell sh '" + str(script) + "'", '-ex', "shell sh '" + str(stopper) + "' >/dev/null 2>&1 </dev/null &",
+                    '-ex', 'continue -a',
                     '--args', str(binary), 'mission', 'watch', work, '--root', str(root), '--json']
             fixture.publish(target / 'command.json', dict(argv=argv, global_watchdog=None))
             done = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL, env=environment)
             fixture.publish(target / 'watch.stdout', done.stdout); fixture.publish(target / 'watch.stderr', done.stderr)
             text = done.stdout.decode(errors='replace'); stderr = done.stderr.decode(errors='replace')
             assert len(re.findall(r'Breakpoint \d+, ', text)) == 1, 'the watch must stop exactly once entering the claim'
-            records = [json.loads(line) for line in text.splitlines() if line.startswith('{')]
+            records = [json.loads(line) for line in produced.read_bytes().splitlines() if line.startswith(b'{')]
             after = show('after-' + label); b_review = task(after, lots['b']).get('independent_review') or {}
             observed = dict(label=label, exit=re.findall(r'exited with code (\d+)', text) or re.findall(r'exited normally', text),
                 stopped_by_helper=False, events=[r.get('event') for r in records],
-                selector_refusal_seen=REFUSAL in stderr or REFUSAL in text,
+                selector_refusal_seen=REFUSAL in stderr or REFUSAL in text or any(REFUSAL in json.dumps(r) for r in records),
+                waiting=[r for r in records if r.get('event') == WAITING],
                 b_state=b_review.get('state'), b_review_id=b_review.get('id'),
                 a_state=task(after, lots['a'])['independent_review']['state'],
                 review_calls=after['planning']['reviewer']['calls'], a_register=register(a_review['id']),
@@ -361,6 +399,11 @@ def main():
             assert observed['a_original_unchanged'] and observed['a_review_record_unchanged'], observed
             assert observed['a_selector_events'][-1] == HOLD_EVENT and observed['a_selector_events'].count(HOLD_EVENT) == 1, observed
             assert not observed['controls_refused_unchanged_source'], observed
+            # The refusal is a wait, announced once; the watch did not end on it.
+            assert len(observed['waiting']) == 1 and observed['stopped_by_helper'] and observed['exit'] == 0, observed
+            wait = observed['waiting'][0]
+            assert wait['reason'] == REFUSAL and wait['phase'] == 'reviewer' and wait['recovery'] == 'reconcile-current-review' \
+                and wait['review_started'] is False and wait['provider_attempted'] is False and wait['watch_continues'] is True, observed
 
         def reviewed(observed, expected_register):
             """Require lot B really reviewed by the watch and lot A's register as given."""
@@ -404,6 +447,7 @@ def main():
             engaged_register = observed['a_register']
             assert engaged_register[0][0] == 'publication_committed' and engaged_register[0][1] == 3 and engaged_register[0][4] == 'verdict', observed
             assert observed['selector_refusal_seen'] and observed['b_state'] is None and observed['review_calls'] == 1, observed
+            assert len(observed['waiting']) == 1 and observed['waiting'][0]['reason'] == REFUSAL, observed
             assert observed['a_state'] == 'running' and observed['a_job'] == job_before and observed['a_original_unchanged'], observed
             # The selector passed lot A over; the refusal came from lot B's claim.
             assert observed['a_selector_events'] == [PASS_EVENT], observed
@@ -479,7 +523,9 @@ def main():
             assert fixture.digest(original_bytes) == preview['artifacts'][names[0]]
             with open(target, 'ab') as stream:
                 stream.write(b' '); stream.flush(); os.fsync(stream.fileno())
-            altered = watch('watch-altered')
+            # The reviewer role waits on lot A; the controls role must still fail the watch.
+            altered = watch('watch-altered', until_exit=True)
+            assert altered['exit'] == 2 and len(altered['waiting']) <= 1, altered
             assert altered['altered_input_refused'] and altered['b_state'] is None and altered['review_calls'] == 1, altered
             assert altered['a_state'] == 'running' and altered['a_register'] == a_register and altered['a_review_record_unchanged'], altered
             after_alteration = show('b-validation-after')
