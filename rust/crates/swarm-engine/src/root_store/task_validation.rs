@@ -666,12 +666,65 @@ mod tests {
 }
 
 impl RootStore {
+    /// Recompute the current source of a submitted task whose native controls
+    /// are already recorded, to verify that record and nothing else.
+    ///
+    /// A managed job recorded its source over the candidate files observed
+    /// before its controls ran; the files those controls generated in the same
+    /// workspace are outputs, not source. The current source is therefore
+    /// recomputed over the job's retained initial selection, exactly as the
+    /// publication and the reviewer reobserve it, never over a fresh inventory
+    /// of the workspace (which would count generated outputs and refuse an
+    /// unchanged candidate with `native-validation-source-changed`).
+    ///
+    /// Inputs: the Work as read by the caller, a request bound to its current
+    /// revision and the same request encoded. The job is located through the
+    /// task's public receipt and its private original is verified before its
+    /// candidate is pinned outside Root locks. An ordinary Work, a task without
+    /// a recorded job, or a recorded job without a managed candidate keeps the
+    /// unchanged public preview.
+    ///
+    /// Errors keep their causes: a missing, altered or substituted original, a
+    /// retained input that is missing or changed, a changed candidate,
+    /// repository, producer or Root instance, a paused or stopped mission, and
+    /// settings, SQL, reservation or close failures. Reads only: no control is
+    /// started, no task, event or receipt is written, and the returned preview
+    /// is neither an execution permit nor a freshness lease; the caller still
+    /// owes `recorded_evidence` on it.
+    fn recorded_validation_source(&self,work:&crate::Work,request:&Request,raw:&[u8])->Result<TaskValidationPreview,RootStoreError>{
+        let launch=|e|RootStoreError::Launch(Box::new(e));
+        let recorded=work.tasks.iter().flatten().find(|t|t.id==request.task_id)
+            .and_then(|t|t.automatic_validation.as_deref())
+            .map(|v|store::recorded_id_for_receipt(&self.db,&work.id,&request.task_id,&v.receipt))
+            .transpose().map_err(launch)?.flatten();
+        let Some(id)=recorded else { return self.preview_task_validation(&work.id,raw); };
+        let (receipt,hash):(runtime::Receipt,String)=journal::read(self,&journal::name("job",&id))?;
+        let Some(candidate)=receipt.managed_candidate.as_ref() else { return self.preview_task_validation(&work.id,raw); };
+        let job=publication::recorded_original(self,&receipt,&hash)?;
+        let session=managed_execution::acquire_job(self,&job,candidate)?;
+        let result=match self.directory.reserve(false,false).map_err(RootStoreError::Storage) {
+            Ok(reservation)=>{
+                let result=(||{
+                    let settings=self.read_settings()?;
+                    let tx=self.db.unchecked_transaction().map_err(RootStoreError::Sql)?;
+                    let result=managed_execution::prepare(&tx,&self.directory,&self.root,&settings,&work.id,request,&session.data)
+                        .map(|p|p.preview).map_err(launch);
+                    finished(result,tx.rollback().map_err(RootStoreError::Sql))
+                })();
+                finished(result,reservation.close().map_err(RootStoreError::Storage))
+            }
+            Err(error)=>Err(error),
+        };
+        finished(result,session.close())
+    }
     /// Execute the next submitted automatic worker's saved covering controls.
     /// Requires an actual owning lease for this opened Root/process; canonical
     /// current producer/consent/lease/source are rechecked by the claim and gate.
     /// Returns None when planning is explicitly paused or no submitted task with a saved control policy needs
-    /// a first batch. Existing controls before first review are verified, never
-    /// automatically retried; reviewer-owned tasks use review reconciliation.
+    /// a first batch. Existing controls before first review are verified against
+    /// the source their job recorded (managed: its retained initial selection,
+    /// see `recorded_validation_source`), never automatically retried;
+    /// reviewer-owned tasks use review reconciliation.
     /// Caller must maintain the owning mission cycle heartbeat while this runs;
     /// mission watch uses run_mission_cycle's independent heartbeat thread.
     /// Controls execute foreground under existing persisted execution policies;
@@ -692,7 +745,7 @@ impl RootStore {
             if task.automatic_validation.is_some() {
                 // Verify actual current private/native receipt; no stale success
                 // or implicit rerun when a reviewer is merely still pending.
-                let preview=self.preview_task_validation(&id,&raw)?;
+                let preview=self.recorded_validation_source(&work,&request,&raw)?;
                 review_evidence::recorded_evidence(self,&work,&preview)?;
                 continue;
             }

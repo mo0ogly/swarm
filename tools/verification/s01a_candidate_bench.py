@@ -30,6 +30,17 @@ Cases (``--case``), each on its own prepared Work:
   intention. Expected: lot B's claim refuses inside its own transaction, lot B
   not reviewed; after lot A is reconciled a second watch reviews lot B.
 
+- ``controls-altered``: as ``awaiting-original``, then one retained input of
+  lot B's own candidate copy is really altered on disk. Expected: before the
+  alteration the watch's controls role accepts lot B's recorded controls;
+  after it the same role refuses with the input cause, no control is rerun,
+  lot B's public validation is unchanged and lot B is not reviewed.
+
+Every watch observation also records whether the controls role refused the
+recorded controls of an unchanged candidate (``native-validation-source-changed``,
+finding P-07): a control's own generated output in the candidate workspace is
+not source, so this must never be seen while no input was altered.
+
 Every watch observation also reads the selector's journal events for lot A:
 one ``selector-pass`` (Info) when it was passed over, one ``selector-hold``
 (Warn, with its recovery) when the selector stopped on it, never one per cycle.
@@ -77,6 +88,12 @@ CLAIMED = 'swarm_engine::root_store::review_preview::reviewer_candidate::runtime
 # lock is held at this stop. The claim function itself is inlined in the
 # qualified image, so this exact generic instantiation is named instead.
 CLAIMING = 'reviewer_candidate::sources::request::<swarm_engine::root_store::review_preview::reviewer_candidate::runtime::TaskReviewOutcome'
+# P-07: refusal of recorded controls by the watch's controls role. Seen in every
+# watch of the 2026-12-10 six-case run (binary e4c9338d) although no input had
+# changed; retained there as the failing baseline of this guard.
+STALE_CONTROLS = 'native-validation-source-changed'
+# Refusal expected once a retained input was really altered.
+ALTERED_INPUT = 'managed-input-inventory-changed'
 HOLD_EVENT = ('review-warn', 'selector-hold', REFUSAL, 'warn', 'refused', 'reconcile-current-review')
 PASS_EVENT = ('review-info', 'selector-pass', None, 'info', 'observed', None)
 
@@ -155,7 +172,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ['binary', 'sources', 'source-inventory', 'previous', 'output']:
         p.add_argument('--' + name, type=Path, required=True)
-    p.add_argument('--case', choices=['ready-departed', 'engaged', 'live-owner', 'awaiting-original', 'claim-retired', 'claim-recheck'], default='ready-departed')
+    p.add_argument('--case', choices=['ready-departed', 'engaged', 'live-owner', 'awaiting-original', 'claim-retired', 'claim-recheck', 'controls-altered'], default='ready-departed')
     a = p.parse_args()
     binary = a.binary.resolve(strict=True); previous = a.previous.resolve(strict=True); out = a.output.resolve()
     out.mkdir(mode=0o700, exist_ok=False)
@@ -231,7 +248,7 @@ def main():
         install(provider_program(dict(case='pass', source='', marker_event=a_intent['event_id'])))
         a_intent['expected_revision'] = show('a-pre-admission')['revision']
         hold = out / 'release-owner' if a.case == 'live-owner' else None
-        location = {'engaged': ('rbreak', ENGAGED), 'awaiting-original': ('rbreak', AWAITING),
+        location = {'engaged': ('rbreak', ENGAGED), 'awaiting-original': ('rbreak', AWAITING), 'controls-altered': ('rbreak', AWAITING),
                     'claim-retired': ('break', CLAIMED)}.get(a.case, ('break', BREAKPOINT))
         debugger = stopped_under_debugger(binary, root, work, a_intent, environment, out, location, hold)
         stopped_state = show('a-stopped'); a_review = task(stopped_state, lots['a'])['independent_review']
@@ -246,7 +263,7 @@ def main():
             assert not private.exists() and a_register == [('awaiting_original', 1, None, None, None)], a_register
             assert job_before == [('claimed', 0, None, None)], job_before
             frame = None
-        elif a.case == 'awaiting-original':
+        elif a.case in ('awaiting-original', 'controls-altered'):
             # Killed before the reviewer ran: no original, nothing to compare later.
             assert not private.exists() and a_register == [('awaiting_original', 1, None, None, None)], a_register
             # Observed on the first run: the permission is already committed at this
@@ -260,7 +277,7 @@ def main():
             assert original['waited'] and original['output_complete'] and not original['failed'] and original['exit_code'] == 0
             assert job_before == [('permitted', 1, None, None)], job_before
             assert a_register[0][2] == fixture.digest(body), a_register
-        if a.case in ('awaiting-original', 'claim-retired'):
+        if a.case in ('awaiting-original', 'claim-retired', 'controls-altered'):
             pass
         elif a.case == 'engaged':
             assert a_register[0][0] == 'publication_committed' and a_register[0][1] == 3 and a_register[0][3] and a_register[0][4] == 'verdict', a_register
@@ -289,6 +306,7 @@ def main():
                 a_job=rows(owned, job_sql, (a_review['id'],)), a_original_unchanged=(private.read_bytes() if private.exists() else None) == frame,
                 a_review_record_unchanged=task(after, lots['a'])['independent_review'] == a_review,
                 a_selector_events=selector_events(a_review['id']),
+                controls_refused_unchanged_source=STALE_CONTROLS in stderr, altered_input_refused=ALTERED_INPUT in stderr,
                 planning_failure=after['planning'].get('failure') or '', stderr_tail=stderr[-500:])
             watches.append(observed); fixture.publish(out / 'watches-observed.json', watches)
             return observed
@@ -326,6 +344,8 @@ def main():
                 a_job=rows(owned, job_sql, (a_review['id'],)), a_original_unchanged=(private.read_bytes() if private.exists() else None) == frame,
                 a_review_record_unchanged=task(after, lots['a'])['independent_review'] == a_review,
                 a_selector_events=selector_events(a_review['id']),
+                controls_refused_unchanged_source=STALE_CONTROLS in stderr or STALE_CONTROLS in text,
+                altered_input_refused=ALTERED_INPUT in stderr or ALTERED_INPUT in text,
                 planning_failure=after['planning'].get('failure') or '', stderr_tail=stderr[-500:])
             watches.append(observed); fixture.publish(out / 'watches-observed.json', watches)
             return observed
@@ -336,11 +356,13 @@ def main():
             assert observed['a_state'] == 'running' and observed['a_register'] == a_register and observed['a_job'] == job_before, observed
             assert observed['a_original_unchanged'] and observed['a_review_record_unchanged'], observed
             assert observed['a_selector_events'][-1] == HOLD_EVENT and observed['a_selector_events'].count(HOLD_EVENT) == 1, observed
+            assert not observed['controls_refused_unchanged_source'], observed
 
         def reviewed(observed, expected_register):
             """Require lot B really reviewed by the watch and lot A's register as given."""
             assert observed['b_state'] == 'passed' and observed['review_calls'] == 2, observed
             assert observed['a_register'] == expected_register and observed['a_original_unchanged'], observed
+            assert not observed['controls_refused_unchanged_source'], observed
 
         def reconcile():
             """Recover lot A through the existing public operation; return its final register."""
@@ -381,6 +403,7 @@ def main():
             assert observed['a_state'] == 'running' and observed['a_job'] == job_before and observed['a_original_unchanged'], observed
             # The selector passed lot A over; the refusal came from lot B's claim.
             assert observed['a_selector_events'] == [PASS_EVENT], observed
+            assert not observed['controls_refused_unchanged_source'], observed
             final_register = reconcile()
             reviewed(watch('watch-after-reconcile'), final_register)
         elif a.case == 'claim-retired':
@@ -407,7 +430,10 @@ def main():
             install(program)
             code, records, stopped = base.watch_once(binary, root, work, environment, out / 'watch-after-retire')
             after = show('after-watch-after-retire'); fresh = task(after, lots['a']).get('independent_review') or {}
+            retire_stderr = (out / 'watch-after-retire' / 'watch.stderr').read_bytes().decode(errors='replace')
+            assert STALE_CONTROLS not in retire_stderr, retire_stderr[-500:]
             watches.append(dict(label='watch-after-retire', exit=code, stopped_by_helper=stopped, events=[r.get('event') for r in records],
+                controls_refused_unchanged_source=False,
                 a_state=fresh.get('state'), a_review_id=fresh.get('id'), b_review_id=None, review_calls=after['planning']['reviewer']['calls'],
                 a_register=register(a_review['id']), a_selector_events=selector_events(a_review['id'])))
             fixture.publish(out / 'watches-observed.json', watches)
@@ -417,6 +443,30 @@ def main():
         elif a.case == 'awaiting-original':
             # Owner gone before any original: nothing proves lot A's call ended well.
             refused(watch('watch-awaiting-original'))
+            final_register = a_register
+        elif a.case == 'controls-altered':
+            validation_sql = 'SELECT id,phase,receipt_sha256,published_revision FROM native_validation_jobs ORDER BY id'
+            jobs_before = rows(owned, validation_sql, ()); b_validation = task(show('b-validation-before'), lots['b'])['automatic_validation']
+            # Witness with the same preconditions: nothing altered, recorded controls accepted.
+            witness = watch('watch-unaltered'); refused(witness)
+            assert not witness['altered_input_refused'], witness
+            # The public fresh preview names lot B's own candidate copy; one of its
+            # retained inputs is then really altered on disk (same inode, one byte more).
+            preview = call('b-validation-preview', ['task', 'validation-preview', work], intent('candidate-b-controls-preview', lots['b']))
+            names = [n for n in preview['artifacts'] if n.endswith('/copy/docs/facturation/b/lot.json')]
+            assert len(names) == 1, names
+            target = root / names[0]; original_bytes = target.read_bytes()
+            assert fixture.digest(original_bytes) == preview['artifacts'][names[0]]
+            with open(target, 'ab') as stream:
+                stream.write(b' '); stream.flush(); os.fsync(stream.fileno())
+            altered = watch('watch-altered')
+            assert altered['altered_input_refused'] and altered['b_state'] is None and altered['review_calls'] == 1, altered
+            assert altered['a_state'] == 'running' and altered['a_register'] == a_register and altered['a_review_record_unchanged'], altered
+            after_alteration = show('b-validation-after')
+            assert task(after_alteration, lots['b'])['automatic_validation'] == b_validation and task(after_alteration, lots['b'])['status'] == 'submitted'
+            assert rows(owned, validation_sql, ()) == jobs_before, 'no control may be rerun or rewritten by the recheck'
+            fixture.publish(out / 'b-altered.json', dict(path=names[0], before_sha256=fixture.digest(original_bytes),
+                after_sha256=fixture.digest(target.read_bytes()), validation_jobs=jobs_before))
             final_register = a_register
         else:
             # Ready and unengaged, but the owner is still alive at its stop.
@@ -428,7 +478,7 @@ def main():
             assert watches[-1]['a_selector_events'] == [HOLD_EVENT, PASS_EVENT], watches[-1]
             final_register = reconcile()
         final = show('final'); b_id = watches[-1]['b_review_id']
-        if a.case == 'awaiting-original':
+        if a.case in ('awaiting-original', 'controls-altered'):
             # Lot A is left as found for its owner's recovery path; lot B stays unreviewed.
             b_register = None
             assert b_id is None and final['planning']['reviewer']['calls'] == 1
