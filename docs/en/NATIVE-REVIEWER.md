@@ -1857,8 +1857,31 @@ keeps the role waiting forever in both modes; an owner that is still alive is
 never reconciled; if the automatic reconciliation fails, the error ends the
 watch with its cause and the `selector-reconcile` event stays alone in the
 journal (it says "started", not "done"). The bench has two lots only: the
-three-lot case with a stale opinion is covered by a unit test only. Evidence on
-a qualified binary for this section is listed in the index
+three-lot case with a stale opinion is covered by a unit test only.
+
+**Evidence status on 10 December 2026, binary `74b1f5bf…`: automatic
+reconciliation is NOT proven and its first run failed.** Bench case
+`auto-ready`: the selector writes `selector-reconcile`, the reconciliation
+engages the publication, then the guard refuses with
+`review-guard-generation-changed`; the watch exits with an error and the
+review stays `publication_committed`. The bench had changed the setting after
+the review started; the exact cause is not yet established in the code. Until
+this is investigated the automatic mode must not be enabled: keep the setting
+at `0`. The publication wait (T5) is proven red/green
+(`s01-e1-bench-v7/recipe-t5-red-01`, `s01-e1-bench-v8/t5-waits`).
+
+Residual risks raised by a read-only pass from another session:
+
+- If the journal write fails (unreadable log policy, message size cap
+  reached), the wait refusal comes out inside a diagnostics envelope and the
+  watch ends on every pass instead of waiting. That was true for
+  `selector-hold`; it now also applies to the publication wait, a much more
+  frequent state. The message cap is an operator setting: too low a value
+  would end the watch as soon as a favourable opinion waits.
+- In automatic mode the settings are re-read for every retained review; a read
+  error ends the watch, where the manual mode waited.
+
+Evidence on a qualified binary for this section is listed in the index
 `docs/recherche/S01A-E1-CANDIDAT-20261210.json`.
 
 ### Known limits

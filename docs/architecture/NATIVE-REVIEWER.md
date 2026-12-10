@@ -1952,7 +1952,32 @@ vivant n'est jamais réconcilié ; si la réconciliation automatique échoue,
 l'erreur arrête le watch avec sa cause et l'événement `selector-reconcile` reste
 seul au journal (il dit « commencée », pas « faite »). Le banc n'a que deux
 lots : le cas à trois lots avec avis périmé est couvert par test unitaire
-seulement. Les preuves sur binaire qualifié de cette section sont données dans
+seulement.
+
+**État de preuve au 10 décembre 2026, binaire `74b1f5bf…` : la réconciliation
+automatique n'est PAS prouvée et son premier essai a échoué.** Cas `auto-ready`
+du banc : le sélecteur écrit `selector-reconcile`, la réconciliation engage la
+publication, puis la garde refuse `review-guard-generation-changed` ; le watch
+sort en erreur et la revue reste `publication_committed`. Le banc avait changé
+le réglage après le départ de la revue ; cause exacte non encore établie dans
+le code. Tant que ce n'est pas instruit, le mode automatique ne doit pas être
+activé : laisser le réglage à `0`. L'attente de publication (T5) est, elle,
+prouvée rouge/vert (`s01-e1-bench-v7/recipe-t5-red-01`,
+`s01-e1-bench-v8/t5-waits`).
+
+Risques résiduels relevés en relecture (lecture seule, autre session) :
+
+- Si l'écriture du journal échoue (politique de journal illisible, plafond de
+  taille du message atteint), le refus d'attente sort dans une enveloppe de
+  diagnostics et le watch s'arrête à chaque passe, au lieu d'attendre. C'était
+  vrai pour `selector-hold` ; cela vaut maintenant aussi pour l'attente de
+  publication, état bien plus fréquent. Le plafond de message est un réglage
+  opérateur : une valeur trop basse arrêterait le watch dès qu'un avis
+  favorable attend.
+- En mode automatique, les réglages sont relus à chaque revue retenue ; une
+  erreur de lecture arrête le watch, là où le mode manuel attendait.
+
+Les preuves sur binaire qualifié de cette section sont données dans
 l'index `docs/recherche/S01A-E1-CANDIDAT-20261210.json`.
 
 ### Limites connues
