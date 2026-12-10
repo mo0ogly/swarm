@@ -7,26 +7,34 @@ planner inputs still pending. The real ``mission watch`` runs under ``gdb`` in
 non-stop mode with the unchanged qualified image:
 
 1. Its controls thread is stopped entering ``managed_execution::acquire_job``:
-   it has read the Work and is about to recheck a lot's recorded controls. No
-   SQL transaction is open at that point.
-2. While it is held, the Work's public revision is read, then every thread
-   is resumed with a breakpoint, for the controls thread only, on
-   ``review_evidence::recorded_evidence`` (reached only once the source was
-   recomputed without refusal). The hold lets the watch's other roles reach
-   their own next write first: on resume the planner records a new revision
-   while the controls thread is still pinning its candidate.
-3. The revision is read again at the outcome. A run in which the Work did not
-   move between the two reads proves nothing and fails as inconclusive.
+   it has read the Work and is about to recheck lot A's recorded controls. No
+   SQL transaction is open at that point. The Work's public revision is read.
+2. Every thread is resumed, with a breakpoint for the controls thread only on
+   ``managed_execution::prepare_for_review``, where the source is recomputed
+   and the revision is checked. The first hold lets the watch's other roles
+   reach their own next write: the planner records a new revision while the
+   controls thread is pinning its candidate. At this second stop the revision
+   is read again; a Work that did not move proves nothing and fails the run
+   as inconclusive.
+3. Every thread is resumed again with a one-shot breakpoint, same thread, on
+   the next ``acquire_job``: the controls thread reaches it only if lot A's
+   recheck was not refused and it went on to lot B.
 
-Two earlier designs are retained as failed runs: waiting inside gdb for the
-other roles to move the Work (gdb does not service their fork events while
-its helper runs, so they froze), and moving it with an external
-``planning step`` (refused ``root-storage-busy`` while the watch was held).
+``--expect conflict`` (image before the fix): the controls thread never
+reaches lot B and the watch exits with ``task-validation-revision-conflict``.
+``--expect recheck`` (fixed image): the controls thread reaches lot B; the
+watch is then killed.
 
-``--expect conflict`` (image before the fix): the watch must exit by itself
-with ``task-validation-revision-conflict``. ``--expect recheck`` (fixed
-image): the controls thread must reach the evidence check, the watch is then
-killed, and that refusal must appear nowhere.
+Only the controls thread is judged. The reviewer role has the same stale
+request on a moved Work and still ends the watch with that code on both
+images (observed by a thread trace on 2026-12-10); it is outside this fix.
+
+Earlier designs are retained as failed runs: waiting inside gdb for the other
+roles to move the Work (gdb does not service their fork events while its
+helper runs), moving it with an external ``planning step`` (refused
+``root-storage-busy``), and judging by ``review_evidence::recorded_evidence``
+(not called as a separate function on the fixed image) or by the watch's exit
+alone (the reviewer role ends it too).
 
 No wait loop and no timeout. No SQL write, SDK, engine
 test hook, paid model or global watchdog. Covers the recheck of already
@@ -53,7 +61,7 @@ import runtime510_masked_baseline as base
 from s01a_candidate_bench import watch_program
 
 HELD = 'swarm_engine::root_store::task_validation::managed_execution::acquire_job'
-REACHED = 'swarm_engine::root_store::task_validation::review_evidence::recorded_evidence'
+CHECK = 'swarm_engine::root_store::task_validation::managed_execution::prepare_for_review'
 CONFLICT = 'task-validation-revision-conflict'
 
 DRIVER = r'''
@@ -72,13 +80,19 @@ else:
     print('P09-MARK held thread=%%d' %% held.num)
     done = subprocess.run(['sh', %(wait)r, 'revision-held'])
     print('P09-MARK read exit=%%d' %% done.returncode)
-    gdb.execute('break %(reached)s thread %%d' %% held.num)
+    gdb.execute('tbreak %(check)s thread %%d' %% held.num)
     gdb.execute('continue -a')
-    if gdb.selected_inferior().pid:
-        done = subprocess.run(['sh', %(wait)r, 'revision-reached'])
-        print('P09-MARK reached-evidence read=%%d' %% done.returncode); gdb.execute('kill')
+    if not gdb.selected_inferior().pid:
+        print('P09-MARK exited-before-check')
     else:
-        print('P09-MARK exited')
+        done = subprocess.run(['sh', %(wait)r, 'revision-at-check'])
+        print('P09-MARK at-check read=%%d' %% done.returncode)
+        gdb.execute('tbreak %(held)s thread %%d' %% held.num)
+        gdb.execute('continue -a')
+        if gdb.selected_inferior().pid:
+            print('P09-MARK reached-next-lot'); gdb.execute('kill')
+        else:
+            print('P09-MARK exited')
 '''
 
 
@@ -124,7 +138,7 @@ def main():
         fixture.publish(wait, ("set -eu\n" + " ".join("'" + part + "'" for part in show) + " | " + reader
             + " > '" + str(out) + "/'\"$1\"\n").encode())
         driver = out / 'driver.py'
-        fixture.publish(driver, (DRIVER % dict(held=HELD, reached=REACHED, wait=str(wait))).encode())
+        fixture.publish(driver, (DRIVER % dict(held=HELD, check=CHECK, wait=str(wait))).encode())
         argv = ['gdb', '-q', '-batch', '-x', str(driver), '--args', str(binary), 'mission', 'watch', work, '--root', str(root), '--json']
         fixture.publish(out / 'command.json', dict(argv=argv, global_watchdog=None))
         done = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL, env=environment)
@@ -133,17 +147,16 @@ def main():
         marks = re.findall(r'^P09-MARK (.*)$', text, re.M)
         held = int((out / 'revision-held').read_text())
         final = call('final', ['work', 'show', work])['work']['revision']
-        reached = int((out / 'revision-reached').read_text()) if (out / 'revision-reached').exists() else None
-        observed = dict(expect=a.expect, marks=marks, revision_held=held, revision_at_evidence=reached, revision_final=final,
+        checked = int((out / 'revision-at-check').read_text()) if (out / 'revision-at-check').exists() else None
+        observed = dict(expect=a.expect, marks=marks, revision_held=held, revision_at_check=checked, revision_final=final,
             conflict_seen=CONFLICT in stderr or CONFLICT in text, exit=re.findall(r'exited with code (\d+)', text))
         fixture.publish(out / 'observed.json', observed)
-        assert marks[0].startswith('held thread=') and marks[1] == 'read exit=0', observed
+        assert marks[0].startswith('held thread=') and marks[1:3] == ['read exit=0', 'at-check read=0'], observed
+        assert checked is not None and checked > held, ('inconclusive: the Work did not move before the revision check', observed)
         if a.expect == 'conflict':
-            assert marks[2:] == ['exited'] and observed['conflict_seen'] and observed['exit'] == ['02'], observed
-            assert final > held, ('inconclusive: the Work did not move', observed)
+            assert marks[3:] == ['exited'] and observed['conflict_seen'] and observed['exit'] == ['02'], observed
         else:
-            assert marks[2:] == ['reached-evidence read=0'] and not observed['conflict_seen'], observed
-            assert reached is not None and reached > held, ('inconclusive: the Work did not move before the evidence check', observed)
+            assert marks[3:] == ['reached-next-lot'], observed
         fixture.publish(out / 'result.json', dict(status='PASS_P09_CONTROLS_' + a.expect.upper(), root=str(root), work=work,
             binary_sha256=saved['binary_sha256'], pending_planner_inputs=waiting, paid_provider=False, sdk_used=False,
             global_watchdog=None, **observed))

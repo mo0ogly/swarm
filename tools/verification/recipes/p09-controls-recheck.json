@@ -69,7 +69,7 @@
         "--source-inventory",
         "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-05/after.json",
         "--output",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v5/prep-controls-stale",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v5/prep-controls-stale-02",
         "--stop-after-controls"
       ],
       "expected_exit": 0,
@@ -91,9 +91,9 @@
         "--source-inventory",
         "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-05/after.json",
         "--previous",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v5/prep-controls-stale",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v5/prep-controls-stale-02",
         "--output",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v5/controls-stale",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v5/controls-stale-02",
         "--expect",
         "recheck"
       ],
@@ -118,7 +118,7 @@
         "--source-inventory",
         "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-05/after.json",
         "--output",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v5/prep-planner-wait",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v5/prep-planner-wait-02",
         "--stop-after-controls"
       ],
       "expected_exit": 0,
@@ -140,9 +140,9 @@
         "--source-inventory",
         "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-05/after.json",
         "--previous",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v5/prep-planner-wait",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v5/prep-planner-wait-02",
         "--output",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v5/planner-wait"
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v5/planner-wait-02"
       ],
       "expected_exit": 0,
       "required_stdout": [
@@ -165,7 +165,7 @@
         "--source-inventory",
         "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-05/after.json",
         "--output",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v5/prep-ready-departed",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v5/prep-ready-departed-02",
         "--stop-after-controls"
       ],
       "expected_exit": 0,
@@ -187,9 +187,9 @@
         "--source-inventory",
         "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-05/after.json",
         "--previous",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v5/prep-ready-departed",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v5/prep-ready-departed-02",
         "--output",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v5/ready-departed",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v5/ready-departed-02",
         "--case",
         "ready-departed"
       ],
@@ -214,7 +214,7 @@
         "--source-inventory",
         "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-05/after.json",
         "--output",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v5/prep-controls-altered",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v5/prep-controls-altered-02",
         "--stop-after-controls"
       ],
       "expected_exit": 0,
@@ -236,9 +236,9 @@
         "--source-inventory",
         "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-05/after.json",
         "--previous",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v5/prep-controls-altered",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v5/prep-controls-altered-02",
         "--output",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v5/controls-altered",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v5/controls-altered-02",
         "--case",
         "controls-altered"
       ],
