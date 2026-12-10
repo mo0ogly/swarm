@@ -1954,15 +1954,23 @@ seul au journal (il dit « commencée », pas « faite »). Le banc n'a que deux
 lots : le cas à trois lots avec avis périmé est couvert par test unitaire
 seulement.
 
-**État de preuve au 10 décembre 2026, binaire `74b1f5bf…` : la réconciliation
-automatique n'est PAS prouvée et son premier essai a échoué.** Cas `auto-ready`
-du banc : le sélecteur écrit `selector-reconcile`, la réconciliation engage la
-publication, puis la garde refuse `review-guard-generation-changed` ; le watch
-sort en erreur et la revue reste `publication_committed`. Le banc avait changé
-le réglage après le départ de la revue ; cause exacte non encore établie dans
-le code. Tant que ce n'est pas instruit, le mode automatique ne doit pas être
-activé : laisser le réglage à `0`. L'attente de publication (T5) est, elle,
-prouvée rouge/vert (`s01-e1-bench-v7/recipe-t5-red-01`,
+**Une revue reste liée aux réglages de son départ.** Chaque revue enregistre la
+révision des réglages sous laquelle elle a été prise en charge, et sa
+publication est refusée sous toute autre révision
+(`review-guard-generation-changed`, `reviewer_native/guard.rs`). Activer le
+mode automatique est un changement de réglages : une revue déjà commencée à ce
+moment n'est donc **jamais** réconciliée automatiquement ; le sélecteur ne le
+tente pas et applique le comportement manuel. Sa reprise est le retrait
+explicite de la revue périmée. Le mode automatique ne vaut que pour les revues
+commencées après son activation.
+
+Ce garde-fou vient d'un échec observé : sur le binaire `74b1f5bf…`, le cas de
+banc activait le réglage après le départ de la revue ; le sélecteur a tenté la
+réconciliation, la publication a été engagée puis refusée, le watch est sorti
+et la revue est restée `publication_committed` alors qu'elle était `ready`
+(`s01-e1-bench-v8/auto-ready`, conservé). Le cas `auto-changed-settings` du
+banc reproduit cet ordre et exige maintenant le comportement manuel. L'attente
+de publication (T5) est prouvée rouge/vert (`s01-e1-bench-v7/recipe-t5-red-01`,
 `s01-e1-bench-v8/t5-waits`).
 
 Risques résiduels relevés en relecture (lecture seule, autre session) :

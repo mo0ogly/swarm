@@ -570,6 +570,10 @@ impl RootStore {
     ///
     /// True only when all hold: the saved settings select the automatic mode
     /// (`review_departed_owner_reconciliation` = 1, v55; absence is manual);
+    /// the saved settings revision is still the one the review was claimed
+    /// under (otherwise its publication would be refused as stale, as on
+    /// image 74b1f5bf where a settings change made after the claim left the
+    /// review engaged and ended the watch);
     /// the job is permitted with its permission; it is enrolled in the
     /// progress register in state `ready` or `publication_committed`, so a
     /// complete original is recorded; and the existing guard confirms its
@@ -579,7 +583,13 @@ impl RootStore {
     /// Nothing is written here; the reconciliation itself re-checks ownership
     /// and applies the recorded original without any reviewer call.
     fn departed_owner_reconcilable(&self,job:&store::Job)->Result<bool,E>{
-        if !self.read_settings()?.values.review_departed_owner_reconciliation_automatic().map_err(E::Settings)?{return Ok(false);}
+        let settings=self.read_settings()?;
+        if !settings.values.review_departed_owner_reconciliation_automatic().map_err(E::Settings)?{return Ok(false);}
+        // A review is bound to the settings revision of its claim and its
+        // publication refuses under any other (`review-guard-generation-changed`).
+        // Reconciling it would engage a publication that cannot complete: leave
+        // it to the manual path (pass-over, hold, or an explicit stale retirement).
+        if settings.revision.0!=job.settings_revision{return Ok(false);}
         if job.phase!=store::Phase::Permitted || job.permission!=1{return Ok(false);}
         let progress::Membership::Enrolled(row)=progress::membership(&self.db,&job.id).map_err(|e|E::Launch(Box::new(e)))? else{return Ok(false)};
         if !matches!(row.state,progress::State::Ready|progress::State::PublicationCommitted){return Ok(false);}

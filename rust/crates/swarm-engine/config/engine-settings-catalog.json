@@ -1520,7 +1520,7 @@
    "label": "Revue — réconciliation quand le propriétaire est parti",
    "unit": "choice",
    "nullable": false,
-   "help": "Décide qui réconcilie une revue restée en cours alors que son processus propriétaire est parti : 0 l’opérateur, par une commande explicite ; 1 le conducteur lui-même, qui applique l’original déjà enregistré sans aucun nouvel appel au vérificateur. Le mode automatique exige toujours la preuve locale du départ du propriétaire et un original enregistré ; il n’accepte aucune tâche, ne rembourse rien et ne s’applique ni à un propriétaire encore vivant ni à une revue sans original. Aucun repli caché : une installation ancienne sans ce réglage reste en mode manuel jusqu’à son adoption explicite.",
+   "help": "Décide qui réconcilie une revue restée en cours alors que son processus propriétaire est parti : 0 l’opérateur, par une commande explicite ; 1 le conducteur lui-même, qui applique l’original déjà enregistré sans aucun nouvel appel au vérificateur. Le mode automatique exige toujours la preuve locale du départ du propriétaire et un original enregistré ; il n’accepte aucune tâche, ne rembourse rien et ne s’applique ni à un propriétaire encore vivant ni à une revue sans original. Une revue déjà commencée quand un réglage change reste liée aux réglages précédents : elle n’est jamais réconciliée automatiquement et demande son retrait explicite comme revue périmée. Aucun repli caché : une installation ancienne sans ce réglage reste en mode manuel jusqu’à son adoption explicite.",
    "introduced_schema_version": 55,
    "choices": [
     {

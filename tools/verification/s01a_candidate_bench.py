@@ -49,6 +49,14 @@ require exactly one such event, a clean stop and exit 0.
   (one recorded review, lot A's, no reviewer call, register final), records one
   ``selector-reconcile`` journal event, and does not review lot B while lot A
   awaits publication.
+- ``auto-changed-settings``: as ``ready-departed``, but the setting is
+  switched to 1 after lot A's review was claimed. Expected: no automatic
+  reconciliation (the review is bound to the earlier settings revision), the
+  manual behaviour applies: lot A passed over, lot B reviewed, lot A untouched.
+
+Since the wait-for-publication rule, once lot A is reconciled to a favourable
+opinion the watch waits for its publication and does not review lot B
+(``engaged``, ``claim-recheck``).
 
 Every watch observation also records whether the controls role refused the
 recorded controls of an unchanged candidate (``native-validation-source-changed``,
@@ -115,6 +123,8 @@ ALTERED_INPUT = 'managed-candidate-raw-source-changed'
 WAITING = 'mission-review-waiting'
 HOLD_EVENT = ('review-warn', 'selector-hold', REFUSAL, 'warn', 'refused', 'reconcile-current-review')
 PASS_EVENT = ('review-info', 'selector-pass', None, 'info', 'observed', None)
+AWAITED = 'review-awaits-managed-publication'
+AWAIT_EVENT = ('review-warn', 'selector-await', AWAITED, 'warn', 'refused', 'publish-reviewed-task')
 RECONCILE_EVENT = ('review-info', 'selector-reconcile', None, 'info', 'observed', None)
 AUTOMATIC = 'review_departed_owner_reconciliation'
 
@@ -193,7 +203,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ['binary', 'sources', 'source-inventory', 'previous', 'output']:
         p.add_argument('--' + name, type=Path, required=True)
-    p.add_argument('--case', choices=['ready-departed', 'engaged', 'live-owner', 'awaiting-original', 'claim-retired', 'claim-recheck', 'controls-altered', 'auto-ready', 'auto-engaged'], default='ready-departed')
+    p.add_argument('--case', choices=['ready-departed', 'engaged', 'live-owner', 'awaiting-original', 'claim-retired', 'claim-recheck', 'controls-altered', 'auto-ready', 'auto-engaged', 'auto-changed-settings'], default='ready-departed')
     a = p.parse_args()
     binary = a.binary.resolve(strict=True); previous = a.previous.resolve(strict=True); out = a.output.resolve()
     out.mkdir(mode=0o700, exist_ok=False)
@@ -243,6 +253,8 @@ def main():
                 assert event['component'] == 'swarm-engine' and event['family'] == 'review' and event['operation'] == 'task-review', event
                 if event['phase'] == 'selector-reconcile':
                     assert event['cause'] is None and event['facts']['passed_over'] is False and event['facts']['reconciliation_started'] is True, event
+                elif event['phase'] == 'selector-await':
+                    assert event['cause'] == AWAITED and event['facts']['publication_awaited'] is True and event['facts']['passed_over'] is False, event
                 else:
                     assert event['facts']['reconciliation_required'] is True and event['facts']['passed_over'] == (event['cause'] is None), event
                 found.append((kind, event['phase'], event['cause'], event['level'], event['outcome'], event.get('resume')))
@@ -267,6 +279,22 @@ def main():
             assert left < waiting, ('planner drain made no progress', waiting, left)
             drained.append(dict(claim=step['claim_id'], pending_before=waiting, pending_after=left))
 
+        def select_automatic(event):
+            """Switch the saved reconciliation mode to automatic through the public
+            settings operations (preview, then apply with its token)."""
+            saved_settings = call(event + '-before', ['engine-settings', 'show'])
+            assert saved_settings['values'][AUTOMATIC] == '0', saved_settings['values'].get(AUTOMATIC)
+            change = dict(schema_version=saved_settings['schema_version'], event_id=event,
+                expected_revision=saved_settings['revision'], reason='Let the conductor reconcile a departed owner review',
+                values={**saved_settings['values'], AUTOMATIC: '1'}, preview_token='')
+            change['preview_token'] = call(event + '-preview', ['engine-settings', 'preview'], change)['preview_token']
+            call(event + '-apply', ['engine-settings', 'apply'], change)
+            assert call(event + '-after', ['engine-settings', 'show'])['values'][AUTOMATIC] == '1'
+
+        if a.case in ('auto-ready', 'auto-engaged'):
+            # Before lot A's review starts: a review is bound to the settings
+            # revision of its claim and cannot be published under another one.
+            select_automatic('candidate-automatic-reconciliation')
         a_intent = intent('candidate-review-a', lots['a'])
         call('a-inputs', ['task', 'review-inputs', work], a_intent)
         install(provider_program(dict(case='pass', source='', marker_event=a_intent['event_id'])))
@@ -426,6 +454,14 @@ def main():
             assert observed['a_register'] == expected_register and observed['a_original_unchanged'], observed
             assert not observed['controls_refused_unchanged_source'], observed
 
+        def awaited(observed, expected_register, expected_events):
+            """Require the watch to wait for lot A's publication: lot B not reviewed."""
+            assert observed['b_state'] is None and observed['review_calls'] == 1 and observed['a_state'] == 'passed', observed
+            assert observed['a_register'] == expected_register and observed['a_original_unchanged'], observed
+            assert len(observed['waiting']) == 1 and observed['waiting'][0]['reason'] == AWAITED \
+                and observed['waiting'][0]['recovery'] == 'publish-reviewed-task' and observed['exit'] == 0, observed
+            assert observed['a_selector_events'] == expected_events and not observed['controls_refused_unchanged_source'], observed
+
         def reconcile():
             """Recover lot A through the existing public operation; return its final register."""
             install(ack)
@@ -437,18 +473,8 @@ def main():
             return final_register
 
         if a.case in ('auto-ready', 'auto-engaged'):
-            # The operator selects the automatic mode through the public settings
-            # operations (preview, then apply with its token); nothing else differs
-            # from ``ready-departed`` / ``engaged`` until the watch runs.
-            saved_settings = call('settings-before', ['engine-settings', 'show'])
-            assert saved_settings['values'][AUTOMATIC] == '0', saved_settings['values'].get(AUTOMATIC)
-            change = dict(schema_version=saved_settings['schema_version'], event_id='candidate-automatic-reconciliation',
-                expected_revision=saved_settings['revision'], reason='Let the conductor reconcile a departed owner review',
-                values={**saved_settings['values'], AUTOMATIC: '1'}, preview_token='')
-            preview = call('settings-preview', ['engine-settings', 'preview'], change)
-            change['preview_token'] = preview['preview_token']
-            call('settings-apply', ['engine-settings', 'apply'], change)
-            assert call('settings-after', ['engine-settings', 'show'])['values'][AUTOMATIC] == '1'
+            # Automatic mode was selected before lot A's review; nothing else
+            # differs from ``ready-departed`` / ``engaged`` until the watch runs.
             observed = watch('watch-automatic')
             # The watch reconciled lot A itself: one recorded review, lot A's own,
             # without a reviewer call; lot B is not reviewed while lot A awaits publication.
@@ -463,6 +489,16 @@ def main():
             assert all(w['reason'] == 'review-awaits-managed-publication' for w in observed['waiting']) and len(observed['waiting']) <= 1, observed
             final_register = observed['a_register']
             assert final_register[0][0] == 'final' and final_register[0][1] == 4 and final_register[0][4] == 'verdict', final_register
+        elif a.case == 'auto-changed-settings':
+            # The mode is switched after lot A's review was claimed: that review is
+            # bound to the earlier settings revision, so the selector must not try
+            # to reconcile it (on image 74b1f5bf it did, engaged the publication and
+            # was refused review-guard-generation-changed). Manual behaviour applies.
+            select_automatic('candidate-automatic-after-claim')
+            reviewed(watch('watch'), a_register)
+            assert watches[-1]['a_state'] == 'running' and watches[-1]['a_job'] == job_before and watches[-1]['a_review_record_unchanged']
+            assert watches[-1]['a_selector_events'] == [PASS_EVENT], watches[-1]
+            final_register = a_register
         elif a.case == 'ready-departed':
             reviewed(watch('watch'), a_register)
             assert watches[-1]['a_state'] == 'running' and watches[-1]['a_job'] == job_before and watches[-1]['a_review_record_unchanged']
@@ -472,8 +508,9 @@ def main():
             # Publication intention committed, owner gone: never passed over.
             refused(watch('watch-engaged'))
             final_register = reconcile()
-            reviewed(watch('watch-after-reconcile'), final_register)
-            assert watches[-1]['a_selector_events'] == [HOLD_EVENT], watches[-1]
+            # Lot A now holds a favourable opinion awaiting publication: the watch
+            # waits for it and opens no review of lot B (cumulative candidates).
+            awaited(watch('watch-after-reconcile'), final_register, [HOLD_EVENT, AWAIT_EVENT])
         elif a.case == 'claim-recheck':
             # Lot A becomes engaged after the selector passed it over and before
             # lot B's claim: a real reconciliation killed right after its intention.
@@ -495,7 +532,7 @@ def main():
             assert observed['a_selector_events'] == [PASS_EVENT], observed
             assert not observed['controls_refused_unchanged_source'], observed
             final_register = reconcile()
-            reviewed(watch('watch-after-reconcile'), final_register)
+            awaited(watch('watch-after-reconcile'), final_register, [PASS_EVENT, AWAIT_EVENT])
         elif a.case == 'claim-retired':
             refused(watch('watch-claimed'))
             # Contract wait: retirement requires the claim's own recorded preflight
@@ -586,8 +623,8 @@ def main():
             assert watches[-1]['a_selector_events'] == [HOLD_EVENT, PASS_EVENT], watches[-1]
             final_register = reconcile()
         final = show('final'); b_id = watches[-1]['b_review_id']
-        if a.case in ('auto-ready', 'auto-engaged'):
-            # Lot A was reconciled by the watch; lot B waits for lot A's publication.
+        if a.case in ('auto-ready', 'auto-engaged', 'engaged', 'claim-recheck'):
+            # Lot A was reconciled; lot B waits for lot A's publication.
             b_register = None
             assert b_id is None and final['planning']['reviewer']['calls'] == 1
             assert task(final, lots['a'])['independent_review']['state'] == 'passed'

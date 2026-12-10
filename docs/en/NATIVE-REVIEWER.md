@@ -1859,16 +1859,23 @@ watch with its cause and the `selector-reconcile` event stays alone in the
 journal (it says "started", not "done"). The bench has two lots only: the
 three-lot case with a stale opinion is covered by a unit test only.
 
-**Evidence status on 10 December 2026, binary `74b1f5bf…`: automatic
-reconciliation is NOT proven and its first run failed.** Bench case
-`auto-ready`: the selector writes `selector-reconcile`, the reconciliation
-engages the publication, then the guard refuses with
-`review-guard-generation-changed`; the watch exits with an error and the
-review stays `publication_committed`. The bench had changed the setting after
-the review started; the exact cause is not yet established in the code. Until
-this is investigated the automatic mode must not be enabled: keep the setting
-at `0`. The publication wait (T5) is proven red/green
-(`s01-e1-bench-v7/recipe-t5-red-01`, `s01-e1-bench-v8/t5-waits`).
+**A review stays bound to the settings of its start.** Every review records the
+settings revision under which it was claimed, and its publication is refused
+under any other revision (`review-guard-generation-changed`,
+`reviewer_native/guard.rs`). Enabling the automatic mode is a settings change:
+a review already started at that moment is therefore **never** reconciled
+automatically; the selector does not attempt it and applies the manual
+behaviour. Its recovery is the explicit retirement of the stale review. The
+automatic mode only applies to reviews started after it was enabled.
+
+This safeguard comes from an observed failure: on binary `74b1f5bf…` the bench
+case enabled the setting after the review had started; the selector attempted
+the reconciliation, the publication was engaged then refused, the watch exited
+and the review stayed `publication_committed` although it had been `ready`
+(`s01-e1-bench-v8/auto-ready`, retained). Bench case `auto-changed-settings`
+reproduces that order and now requires the manual behaviour. The publication
+wait (T5) is proven red/green (`s01-e1-bench-v7/recipe-t5-red-01`,
+`s01-e1-bench-v8/t5-waits`).
 
 Residual risks raised by a read-only pass from another session:
 
