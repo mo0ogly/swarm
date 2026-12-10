@@ -246,10 +246,16 @@
     "open": [
       "first controls run on a stale revision",
       "ordinary Work public preview",
-      "Admin rendering of the stale event",
-      "five S01-A cases not replayed on this binary"
+      "Admin rendering of the stale event"
     ],
     "independent_review": false,
-    "installed": false
+    "installed": false,
+    "replay": "all seven cases pass on this binary: ready-departed, engaged (recipe-01); live-owner, awaiting-original, claim-retired, claim-recheck (recipe-rest-01, overall FAIL at its ninth step, a fixture preparation: database is locked); controls-altered (recipe-altered-01 PASS VERIFIED)"
+  },
+  "shared_fixture_finding": {
+    "file": "tests/rust_mission_report_relay.py::rows",
+    "cause": "read-only probe opened with timeout=0 by design; a concurrent engine write makes it fail with database is locked",
+    "occurrences": "2 of about 35 preparations on 2026-12-10 (s01-b-measure/prep-03, s01-e1-bench-v6/prep-controls-altered)",
+    "owner": "fixture owner; not changed on this branch"
   }
 }

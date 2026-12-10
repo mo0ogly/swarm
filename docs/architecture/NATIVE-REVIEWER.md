@@ -1856,7 +1856,11 @@ jusqu'à l'entrée de sa publication. Sur l'image précédente `913596a9…`, le
 parcours sortait avec le refus (`swarm-evidence/s01-e1-bench-v5/recipe-01` et
 `diag-01`, conservés). Le mode `recheck`, `ready-departed` et `engaged` sont
 rejoués PASS sur ce binaire ; les sept cas du banc passent sur `913596a9…`
-(`s01a-candidate-v5-rest`). Neuf tests unitaires `role_job` passants.
+(`s01a-candidate-v5-rest`) et sur ce binaire `76e306bb…` : deux dans la
+recette ci-dessus, quatre dans `s01a-candidate-v6-rest` (FAIL global, sa
+neuvième étape étant une préparation de fixture échouée sur `database is
+locked`, conservée), le septième dans `s01a-candidate-v6-altered` (PASS
+vérifiée). Neuf tests unitaires `role_job` passants.
 
 Restent hors correctif : un premier lancement de contrôles sur révision périmée
 et l'aperçu public des Works ordinaires ; le rendu de cet événement dans

@@ -1764,7 +1764,11 @@ its publication entry. On the previous image `913596a9…` the same journey
 exited with the refusal (`swarm-evidence/s01-e1-bench-v5/recipe-01` and
 `diag-01`, retained). Mode `recheck`, `ready-departed` and `engaged` are
 replayed PASS on this binary; the seven bench cases pass on `913596a9…`
-(`s01a-candidate-v5-rest`). Nine `role_job` unit tests pass.
+(`s01a-candidate-v5-rest`) and on this binary `76e306bb…`: two in the recipe
+above, four in `s01a-candidate-v6-rest` (overall FAIL, its ninth step being a
+fixture preparation that failed on `database is locked`, retained), the
+seventh in `s01a-candidate-v6-altered` (PASS verified). Nine `role_job` unit
+tests pass.
 
 Still outside the fix: a first controls run on a stale revision and the public
 preview of ordinary Works; rendering of this event in the Administration
