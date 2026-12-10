@@ -1650,8 +1650,13 @@ is not modified.
   `managed-output-check` PASS. Steps `ordinary-reviewer` and `managed-source`
   fail, and fail identically on a witness binary built from `main` without this
   code (`16db9e53…`): they were already broken and are not regressions of the
-  candidate. Consequence: publication of an ordinary (non-managed) review is not
-  exercised with the register. The module's 16 ignored SDK tests and the other
+  candidate. For `ordinary-reviewer`, the first cause is an incomplete fixture
+  migration (second planning step), fixed on this branch in
+  `tests/rust_planning_worker_public_flow.py`; the step then stops, on both
+  binaries, at `task-validation-private-gate-refused` when controlling the
+  ordinary task: an ordinary command control cannot execute without a managed
+  context. Consequence: publication of an ordinary (non-managed) review cannot
+  be reached through this fixture and is not exercised with the register. The module's 16 ignored SDK tests and the other
   native review recipes are not replayed.
 - Local inert reviewer: remote providers, escaped descendants and several active
   reviewers are not covered.

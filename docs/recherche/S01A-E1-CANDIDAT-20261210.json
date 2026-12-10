@@ -71,6 +71,19 @@
       "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-regression/candidate-output-check-01",
       "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-regression/baseline-ordinary-reviewer-01",
       "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-regression/baseline-managed-source-01"
-    ]
+    ],
+    "ordinary_fixture_fix": {
+      "file": "tests/rust_planning_worker_public_flow.py",
+      "cause": "second planning step wrote planning-proposal.json while the frozen root-step program stayed installed",
+      "after_fix": {
+        "witness": "planning passes; then task-validation-private-gate-refused",
+        "candidate": "identical"
+      },
+      "evidence": [
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-regression/ordinary-fixed-witness-01",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-regression/ordinary-fixed-candidate-01"
+      ],
+      "meaning": "ordinary command controls do not execute without a managed context on main; ordinary review is unreachable through this fixture"
+    }
   }
 }

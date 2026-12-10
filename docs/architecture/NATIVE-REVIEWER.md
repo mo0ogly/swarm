@@ -1741,8 +1741,14 @@ n'est pas modifié.
   `managed-output-check` PASS. Les étapes `ordinary-reviewer` et `managed-source`
   échouent, et échouent à l'identique sur un binaire témoin de `main` sans ce
   code (`16db9e53…`) : elles étaient déjà cassées, ce ne sont pas des
-  régressions du candidat. Conséquence : la publication d'une revue ordinaire
-  (non managed) n'est pas exercée avec le registre. Les 16 tests SDK ignorés du
+  régressions du candidat. Pour `ordinary-reviewer`, la première cause est
+  une migration de fixture incomplète (seconde étape de planning), corrigée sur
+  cette branche dans `tests/rust_planning_worker_public_flow.py` ; l'étape bute
+  alors, sur les deux binaires, sur `task-validation-private-gate-refused` au
+  contrôle de la tâche ordinaire : un contrôle commande ordinaire n'est pas
+  exécutable sans contexte managed. Conséquence : la publication d'une revue
+  ordinaire (non managed) n'est pas atteignable par cette fixture et n'est pas
+  exercée avec le registre. Les 16 tests SDK ignorés du
   module et les autres recettes natives de revue ne sont pas rejoués.
 - Reviewer inerte local : fournisseurs distants, descendants échappés et
   plusieurs reviewers actifs ne sont pas couverts.
