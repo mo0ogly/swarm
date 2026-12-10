@@ -1662,6 +1662,44 @@ stops, never twice for the same decision. Two cases added:
 | `claim-retired` | `claimed`, permission 0, owner killed right after the claim | Selector refusal; after the claim's recorded expiry, `task review-retire-unstarted` succeeds, row `final` sequence 3 mode `claim-retired`; exact replay without change; the watch then reviews lot A |
 | `claim-recheck` | `ready` at selection, engaged while the watch's reviewer thread is held before B's claim | The selector passed A over (`selector-pass`), B's claim refuses `review-running-state-requires-reconciliation`, B not reviewed, one call; after A is reconciled the watch reviews B |
 
+Third qualified binary `db5f453ac3dede27585277ea4114821fa8ea190ddd45a94ea8968fa3be2e35d5`
+(commit `1cb0627d2c`), evidence `swarm-evidence/s01-e1-bench-v3/`. The six
+cases are replayed PASS and a seventh is added. Change observed in every case:
+the watch no longer exits with `native-validation-source-changed` (see
+"Recheck of recorded controls" below). In `ready-departed` and `live-owner` the
+watch stops cleanly (exit 0, `mission-watch-stopped`) after reviewing lot B; it
+used to exit with code 2.
+
+| Case | Preparation | Observed |
+| --- | --- | --- |
+| `controls-altered` | As `awaiting-original`, then one retained input of lot B's candidate copy is really modified on disk | Before the change: lot B's recorded controls accepted by the controls role. After: refusal `managed-candidate-raw-source-changed`, no control rerun (`native_validation_jobs` rows unchanged), lot B's public validation unchanged, lot B not reviewed |
+
+### Recheck of recorded controls by the watch
+
+The watch's controls role (`run_next_mission_validation`) never reruns a
+control that is already recorded: it verifies that its receipt still matches
+the current source. For a managed task, the source recorded by the job covers
+the candidate files observed **before** the controls ran; files the controls
+then write in the same workspace are outputs. The current source is therefore
+recomputed over the initial selection retained by the job
+(`recorded_validation_source`, the same reobservation as publication and
+review), not over a new inventory of the workspace.
+
+Until commit `1cb0627d2c` this role used the public "fresh" preview, which
+inventories the whole workspace: a control's output counted as source and an
+unchanged candidate was refused with `native-validation-source-changed`, ending
+the watch on every cycle (finding P-07, also present on the 510 image). Direct
+proof of the cause: on a bench Root, lot B's fresh preview holds one more file
+than the job receipt, the control's own output, and its source digest differs
+from the recorded one.
+
+An ordinary Work, a task without a recorded job, or a job without a managed
+candidate keep the unchanged public preview. Refusals keep their causes: missing
+or altered original, missing or changed retained input, changed candidate,
+repository, producer or Root instance, paused mission. No journal event is
+added: a success would repeat on every cycle, and a refusal already surfaces
+with its stable code through the watch error.
+
 ### Known limits
 
 - **Narrow practical scope.** The "ready, unengaged, owner departed" state exists
@@ -1675,12 +1713,27 @@ stops, never twice for the same decision. Two cases added:
 - The v2 recipe was interrupted while preparing the sixth case; its first ten
   steps are PASS but it has no overall `result.json`. The sixth case has its
   own verified recipe.
-- The watch exits with `native-validation-source-changed` in every bench,
-  including on the 510 image: the code is produced by
-  `task_validation/source_origin.rs`. Hypothesis from reading, not proven by a
-  trace: the watch's controls role (`run_next_mission_validation`) re-verifies
-  a controlled managed task awaiting review with the ordinary source.
-  Independent of this candidate.
+- P-07 (watch exiting with `native-validation-source-changed`): fixed, see
+  "Recheck of recorded controls". The hypothesis previously noted here
+  (recheck with the ordinary source) was wrong: the managed path was used, but
+  with a fresh inventory.
+- Recipe `s01a-candidate-v3.json` is an overall FAIL: its first nine steps are
+  PASS, the tenth (`claim-retired`) failed on a bench assertion that assumed
+  exactly two reviewer calls. As the watch stays in service it starts lot B
+  before the bench's stop; that call ends as a recorded interrupted call
+  (`mission-review-interrupted`, review `error`). The three remaining cases run
+  in `s01a-candidate-v3-rest.json` (two PASS, overall FAIL on a refusal code
+  wrongly assumed by the bench) then `s01a-candidate-v3-altered.json` (PASS).
+  The failures are retained.
+- Any role refusal still ends the watch, including the selector's normal
+  refusal on a retained review: the watch stays in service only while no role
+  refuses.
+- Open finding P-08: when both managed lots hold a `passed` review without
+  acceptance, the planner role refuses
+  `planning-native-review-current-evidence` → `review-evidence-invalid` →
+  `managed-publication-record-required` (cases `engaged` and `claim-recheck`,
+  second watch). Not investigated: product defect or a state specific to the
+  bench, which stops before any acceptance.
 - Regression, recipe `native-managed-reviewer.json` against the candidate: steps
   `managed-pass`, `managed-partial`, `managed-publish-refusal` and
   `managed-output-check` PASS. Steps `ordinary-reviewer` and `managed-source`

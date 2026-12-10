@@ -1754,6 +1754,44 @@ sélecteur s'arrête, jamais deux fois pour la même décision. Deux cas ajouté
 | `claim-retired` | `claimed`, permission 0, propriétaire tué juste après la claim | Refus du sélecteur ; après l'échéance enregistrée de la claim, `task review-retire-unstarted` réussit, ligne `final` séquence 3 mode `claim-retired` ; rejeu exact sans changement ; le watch revoit ensuite le lot A |
 | `claim-recheck` | `ready` à la sélection, engagé pendant que le thread reviewer du watch est retenu avant la claim de B | Le sélecteur a dépassé A (`selector-pass`), la claim de B refuse `review-running-state-requires-reconciliation`, B non revu, un seul appel ; après réconciliation de A, le watch revoit B |
 
+Troisième binaire qualifié `db5f453ac3dede27585277ea4114821fa8ea190ddd45a94ea8968fa3be2e35d5`
+(commit `1cb0627d2c`), preuves `swarm-evidence/s01-e1-bench-v3/`. Les six cas
+sont rejoués PASS et un septième est ajouté. Changement observé dans tous les
+cas : le watch ne sort plus avec `native-validation-source-changed` (voir
+« Revérification des contrôles enregistrés » ci-dessous). Dans `ready-departed`
+et `live-owner`, le watch s'arrête proprement (code 0, `mission-watch-stopped`)
+après la revue du lot B ; il sortait auparavant en code 2.
+
+| Cas | Préparation | Observé |
+| --- | --- | --- |
+| `controls-altered` | Comme `awaiting-original`, puis une entrée retenue de la copie candidate du lot B est réellement modifiée sur disque | Avant modification : contrôles enregistrés de B acceptés par le rôle « contrôles ». Après : refus `managed-candidate-raw-source-changed`, aucun contrôle relancé (lignes `native_validation_jobs` inchangées), validation publique de B inchangée, B non revu |
+
+### Revérification des contrôles enregistrés par le watch
+
+Le rôle « contrôles » du watch (`run_next_mission_validation`) ne relance jamais
+un contrôle déjà enregistré : il vérifie que son reçu correspond encore à la
+source courante. Pour une tâche managed, la source enregistrée par le job couvre
+les fichiers du candidat observés **avant** l'exécution des contrôles ; les
+fichiers que les contrôles écrivent ensuite dans le même espace sont des
+sorties. La source courante est donc recalculée sur la sélection initiale
+retenue par le job (`recorded_validation_source`, même réobservation que la
+publication et la revue), pas sur un nouvel inventaire de l'espace.
+
+Jusqu'au commit `1cb0627d2c`, ce rôle utilisait l'aperçu public « frais », qui
+réinventorie tout l'espace : la sortie d'un contrôle comptait comme source et un
+candidat inchangé était refusé `native-validation-source-changed`, ce qui
+terminait le watch à chaque cycle (constat P-07, présent aussi sur l'image
+510). Preuve directe de la cause : sur une racine de banc, l'aperçu frais du
+lot B contient un fichier de plus que le reçu du job, la sortie du contrôle
+lui-même, et son empreinte source diffère de celle enregistrée.
+
+Un Work ordinaire, une tâche sans job enregistré ou un job sans candidat managed
+gardent l'aperçu public inchangé. Les refus conservent leurs causes : original
+absent ou altéré, entrée retenue absente ou modifiée, candidat, dépôt,
+producteur ou instance de racine changés, mission en pause. Aucun événement de
+journal n'est ajouté : un succès se répéterait à chaque cycle, et un refus
+remonte déjà avec son code stable par l'erreur du watch.
+
 ### Limites connues
 
 - **Portée pratique étroite.** L'état « prêt, non engagé, propriétaire parti »
@@ -1767,12 +1805,27 @@ sélecteur s'arrête, jamais deux fois pour la même décision. Deux cas ajouté
 - La recette v2 a été interrompue pendant la préparation du sixième cas ; ses
   dix premières étapes sont PASS mais elle n'a pas de `result.json` global. Le
   sixième cas a sa propre recette, vérifiée.
-- Sortie du watch avec `native-validation-source-changed` dans tous les bancs,
-  y compris sur l'image 510 : le code est produit par
-  `task_validation/source_origin.rs`. Hypothèse issue de la lecture, non
-  prouvée par une trace : le rôle « contrôles » du watch
-  (`run_next_mission_validation`) revérifie une tâche managed contrôlée et en
-  attente de revue avec la source ordinaire. Indépendant de ce candidat.
+- P-07 (sortie du watch avec `native-validation-source-changed`) : corrigé, voir
+  « Revérification des contrôles enregistrés ». L'hypothèse notée ici
+  auparavant (revérification avec la source ordinaire) était fausse : le chemin
+  managed était bien utilisé, mais avec un inventaire frais.
+- La recette `s01a-candidate-v3.json` est en FAIL global : ses neuf premières
+  étapes sont PASS, la dixième (`claim-retired`) a échoué sur une assertion du
+  banc qui supposait exactement deux appels reviewer. Le watch restant en
+  service, il entame le lot B avant l'arrêt du banc ; cet appel finit en appel
+  interrompu enregistré (`mission-review-interrupted`, revue `error`). Les trois
+  cas restants passent dans `s01a-candidate-v3-rest.json` (deux PASS, FAIL
+  global sur un code de refus mal supposé par le banc) puis
+  `s01a-candidate-v3-altered.json` (PASS). Les échecs sont conservés.
+- Tout refus d'un rôle termine encore le watch, y compris le refus normal du
+  sélecteur sur une revue retenue : le watch ne reste en service que si aucun
+  rôle ne refuse.
+- Constat ouvert P-08 : quand les deux lots managed ont une revue `passed` sans
+  acceptation, le rôle planificateur refuse
+  `planning-native-review-current-evidence` → `review-evidence-invalid` →
+  `managed-publication-record-required` (cas `engaged` et `claim-recheck`,
+  second watch). Non instruit : défaut du produit ou état propre au banc, qui
+  s'arrête avant toute acceptation.
 - Régression, recette `native-managed-reviewer.json` contre le candidat : étapes
   `managed-pass`, `managed-partial`, `managed-publish-refusal` et
   `managed-output-check` PASS. Les étapes `ordinary-reviewer` et `managed-source`

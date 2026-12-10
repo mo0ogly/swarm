@@ -117,5 +117,42 @@
     "independent_review": false,
     "merged": false,
     "installed": false
+  },
+  "third_candidate": {
+    "commit": "1cb0627d2c",
+    "binary_sha256": "db5f453ac3dede27585277ea4114821fa8ea190ddd45a94ea8968fa3be2e35d5",
+    "profile": "swarm-evidence/s01-e1-profile-03",
+    "change": "controls role rechecks recorded managed controls over the job's retained inputs (finding P-07)",
+    "cause_proof": "swarm-evidence/s01-e1-bench-v3/p07-cause-probe (fresh preview of lot B holds the control's own output file; source digest differs from the recorded origin)",
+    "cases": {
+      "ready-departed": "PASS s01-e1-bench-v3/ready-departed",
+      "engaged": "PASS s01-e1-bench-v3/engaged",
+      "live-owner": "PASS s01-e1-bench-v3/live-owner",
+      "awaiting-original": "PASS s01-e1-bench-v3/awaiting-original",
+      "claim-retired": "PASS s01-e1-bench-v3/claim-retired-02",
+      "claim-recheck": "PASS s01-e1-bench-v3/claim-recheck-02",
+      "controls-altered": "PASS s01-e1-bench-v3/controls-altered-03"
+    },
+    "recipes": {
+      "s01a-candidate-v3": "FAIL overall, steps 1-9 PASS (recipe-01)",
+      "s01a-candidate-v3-rest": "FAIL overall, steps 1-5 PASS (recipe-rest-01)",
+      "s01a-candidate-v3-altered": "PASS VERIFIED (recipe-altered-01)"
+    },
+    "retained_failures": [
+      "claim-retired: bench assumed exactly two reviewer calls",
+      "controls-altered-02: bench assumed managed-input-inventory-changed, observed managed-candidate-raw-source-changed"
+    ],
+    "bench_bytes_note": "cases 1-4 ran with the bench at commit 5a1294b49c, claim-retired-02 and claim-recheck-02 at f89e4effc4, controls-altered-03 at 1b29e269ac; the later edits touch only the claim-retired branch and one refusal constant",
+    "open_findings": [
+      "P-08 managed-publication-record-required in planner context after both reviews passed",
+      "P-09 any role refusal ends the watch/web conductor, including a controls recheck meeting a newer revision"
+    ],
+    "s01b": {
+      "note": "docs/recherche/S01B-MESURE-RECU-20261210.md",
+      "recipe": "s01b-receipt-phases PASS VERIFIED (s01-b-measure/recipe-06)",
+      "decision": "B0/T5 not started: no measurable value at 26 KB receipts"
+    },
+    "independent_review": false,
+    "installed": false
   }
 }
