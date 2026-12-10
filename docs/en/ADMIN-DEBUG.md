@@ -118,7 +118,9 @@ journal continues to use its own permissions and rotation.
 Above the exact log, the **guided reading** lists the structured review events
 of the displayed rows. Each entry gives the row number, the level in words
 (Detail, Info, Warning, Error, Critical), the phase, the outcome, the cause and
-the recovery when the producer supplies them, then the duration. The
+the recovery when the producer supplies them, then the duration. The row
+number is a button: it scrolls the exact log to that row, selects it and
+moves focus there, without changing its content. The
 producer's stable code stays next to its label. The title gives the number of
 entries and, when there are any, the number of warnings and errors, including
 those further down the list. The list follows the page's search and type

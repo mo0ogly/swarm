@@ -39,3 +39,4 @@
 .journal-guided-seq,.journal-guided-code,.journal-guided-duration {font-family:ui-monospace,monospace;font-size:.9em}
 .journal-guided-phase {font-weight:600}
 .journal-guided-code,.journal-guided-duration {color:var(--wattson-texte-discret)}
+button.journal-guided-seq {padding:0 4px;border:0;background:none;color:var(--wattson-lien);cursor:pointer;text-decoration:underline}

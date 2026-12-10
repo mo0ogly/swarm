@@ -129,6 +129,8 @@ Au-dessus du journal exact, la **lecture guidée** liste les événements de rev
 structurés des lignes affichées. Chaque entrée donne le numéro de ligne, le
 niveau en toutes lettres (Détail, Info, Attention, Erreur, Critique), l’étape,
 l’issue, la cause et la reprise quand le producteur les fournit, puis la durée.
+Le numéro de ligne est un bouton : il fait défiler le journal exact jusqu’à
+cette ligne, la sélectionne et y place le focus, sans modifier son contenu.
 Le code stable du producteur reste affiché à côté de son libellé. Le titre
 indique le nombre d’entrées et, s’il y en a, le nombre d’avertissements et
 d’erreurs, y compris ceux situés plus bas dans la liste. La liste suit la

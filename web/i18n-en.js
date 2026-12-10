@@ -7442,5 +7442,7 @@ globalThis.SwarmEnglish = {
   "Réconcilier la revue en cours": "Reconcile the current review",
   "Publier la tâche revue": "Publish the reviewed task",
   "Lecture guidée des événements de revue": "Guided reading of review events",
-  "Cause": "Cause"
+  "Cause": "Cause",
+  "Intention de verdict achevée par retrait périmé": "Verdict intention completed by the stale retirement",
+  "Voir la ligne dans le journal exact": "Show the row in the exact log"
 };
