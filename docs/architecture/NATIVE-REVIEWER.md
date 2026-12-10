@@ -1792,6 +1792,51 @@ producteur ou instance de racine changés, mission en pause. Aucun événement d
 journal n'est ajouté : un succès se répéterait à chaque cycle, et un refus
 remonte déjà avec son code stable par l'erreur du watch.
 
+### Revérification des contrôles sur un Work déplacé par un autre rôle
+
+Le rôle « contrôles » lit le Work, puis épingle le candidat (Git, hors verrous)
+avant de recalculer la source. Si un autre rôle enregistre une révision entre
+les deux, la demande construite sur l'ancien instantané était refusée
+`task-validation-revision-conflict`, et tout refus d'un rôle termine le watch
+(constat P-09, vu aussi dans le conducteur embarqué du serveur web).
+
+Depuis le commit `83b3af2a7e`, la revérification managed
+(`recorded_validation_source`) relit le Work dans sa propre transaction courte,
+lie la source à cette révision et vérifie la preuve contre ce Work. Si la tâche
+n'y attend plus cette revérification (plus `submitted`, revue apparue, contrôles
+enregistrés différents), rien n'est vérifié et le cycle suivant décide. Aucun
+refus n'est transformé en succès : la source et la preuve sont toujours
+recalculées et comparées, seulement sur la révision réellement courante.
+
+Preuve : `tools/verification/p09_controls_stale.py` retient le fil « contrôles »
+du watch sous `gdb` (mode non-stop, image inchangée) à l'entrée de
+`acquire_job`, lit la révision, le relâche jusqu'à son contrôle de révision,
+exige que le Work ait réellement bougé, puis regarde s'il entame le lot suivant.
+
+| Image | Révision à la retenue → au contrôle | Fil « contrôles » | Watch |
+| --- | --- | --- | --- |
+| `9039154e…` (avant) | 28 → 29 | N'atteint pas le lot B | Sort, `task-validation-revision-conflict` |
+| `913596a9…` (après) | 28 → 29 | Entame le lot B | Tué par le banc à ce point |
+
+Recettes `p09-controls-stale-red.json` (PASS vérifiée,
+`swarm-evidence/s01-e1-bench-v4/recipe-p09-red-05`) et
+`p09-controls-recheck.json` (PASS vérifiée, huit étapes,
+`swarm-evidence/s01-e1-bench-v5/recipe-02` : ce reproducteur, le parcours
+d'attente de publication, `ready-departed` et `controls-altered`).
+115 tests du moteur passants (filtres `task_validation`, `reviewer_candidate`,
+`planning`), 17 ignorés.
+
+**Non corrigé, constaté par trace de fils sur l'image corrigée** : le rôle
+reviewer a le même défaut. Sa demande de revue porte la révision lue par le
+sélecteur ; si le planificateur écrit entre-temps, elle refuse avec le même
+code et le watch sort. Le planificateur a déjà un traitement « observation
+périmée » non fatal (`mission-role-observation-stale`) ; un test existant
+(`preclaim_revision_observation_defers_without_provider_retry`) exige
+explicitement que ce traitement ne s'applique ni aux contrôles ni au reviewer.
+L'étendre est une décision de conception, non prise. Restent aussi hors
+correctif : un premier lancement de contrôles sur révision périmée et l'aperçu
+public des Works ordinaires.
+
 ### Avis favorable en attente de publication : le planificateur attend
 
 Dans un Work managed, une revue native `passed` laisse la tâche `submitted`
@@ -1860,7 +1905,8 @@ superviseur réel.
   `s01a-candidate-v3-altered.json` (PASS). Les échecs sont conservés.
 - Tout refus d'un rôle termine encore le watch, y compris le refus normal du
   sélecteur sur une revue retenue : le watch ne reste en service que si aucun
-  rôle ne refuse.
+  rôle ne refuse. Le cas « contrôles sur Work déplacé » est corrigé (voir
+  ci-dessus) ; le cas équivalent du reviewer ne l'est pas.
 - Constat P-08, corrigé (voir « Avis favorable en attente de publication ») ; description d'origine : quand les deux lots managed ont une revue `passed` sans
   acceptation, le rôle planificateur refuse
   `planning-native-review-current-evidence` → `review-evidence-invalid` →

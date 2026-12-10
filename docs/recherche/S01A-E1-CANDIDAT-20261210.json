@@ -205,9 +205,33 @@
     "not_covered": [
       "two favourable reviews at once",
       "managed changes_requested path",
-      "real supervisor",
-      "cases live-owner, awaiting-original, claim-retired, claim-recheck, controls-altered not replayed on this binary"
+      "real supervisor"
     ],
+    "independent_review": false,
+    "installed": false,
+    "replay": "s01a-candidate-v4-rest PASS VERIFIED (s01-e1-bench-v4/recipe-rest-01): live-owner, awaiting-original, claim-retired, claim-recheck, controls-altered; all seven cases pass on this binary"
+  },
+  "fifth_candidate": {
+    "commit": "83b3af2a7e",
+    "binary_sha256": "913596a94d1d88565f9d7eee6d025de060e0267b676851910719687bb8d06cec",
+    "profile": "swarm-evidence/s01-e1-profile-05",
+    "change": "managed controls recheck binds to the revision read in its own transaction (finding P-09, controls half)",
+    "red": "p09-controls-stale-red PASS VERIFIED on 9039154e (s01-e1-bench-v4/recipe-p09-red-05): held 28, at check 29, controls thread never reaches lot B, watch exits with task-validation-revision-conflict",
+    "green": "p09-controls-recheck PASS VERIFIED (s01-e1-bench-v5/recipe-02, 8 steps): held 28, at check 29, controls thread goes on to lot B; planner-wait, ready-departed, controls-altered PASS",
+    "thread_trace": "s01-e1-bench-v5/diag-01: controls thread rechecks both lots; reviewer thread refuses and ends the watch",
+    "retained_failures": [
+      "recipe-p09-red-01 (driver read the running main thread)",
+      "recipe-p09-red-02 (gdb helper wait froze other roles at fork; stopped by hand)",
+      "recipe-p09-red-03 (external planning step refused root-storage-busy)",
+      "s01-e1-bench-v5/recipe-01 (judged by watch exit; reviewer role ends it too)"
+    ],
+    "open": [
+      "reviewer role stale request on a moved Work still ends the watch (design decision: existing test forbids deferral for controls and reviewer)",
+      "first controls run on a stale revision",
+      "ordinary Work public preview",
+      "five S01-A cases not replayed on this binary"
+    ],
+    "unit_tests": "filters task_validation reviewer_candidate planning: 115 passed, 17 ignored",
     "independent_review": false,
     "installed": false
   }

@@ -1700,6 +1700,50 @@ repository, producer or Root instance, paused mission. No journal event is
 added: a success would repeat on every cycle, and a refusal already surfaces
 with its stable code through the watch error.
 
+### Recheck of controls on a Work moved by another role
+
+The controls role reads the Work, then pins the candidate (Git, outside locks)
+before recomputing the source. If another role records a revision in between,
+the request built on the older snapshot was refused with
+`task-validation-revision-conflict`, and any role refusal ends the watch
+(finding P-09, also seen in the web server's embedded conductor).
+
+Since commit `83b3af2a7e` the managed recheck (`recorded_validation_source`)
+re-reads the Work inside its own short transaction, binds the source to that
+revision and verifies the evidence against that Work. If the task no longer
+awaits this recheck there (no longer `submitted`, a review appeared, different
+recorded controls), nothing is verified and the next cycle decides. No refusal
+is turned into a success: source and evidence are still recomputed and
+compared, only on the revision that is really current.
+
+Evidence: `tools/verification/p09_controls_stale.py` holds the watch's controls
+thread under `gdb` (non-stop mode, unchanged image) entering `acquire_job`,
+reads the revision, releases it up to its revision check, requires that the
+Work really moved, then observes whether it goes on to the next lot.
+
+| Image | Revision at hold → at check | Controls thread | Watch |
+| --- | --- | --- | --- |
+| `9039154e…` (before) | 28 → 29 | Never reaches lot B | Exits, `task-validation-revision-conflict` |
+| `913596a9…` (after) | 28 → 29 | Goes on to lot B | Killed by the bench at that point |
+
+Recipes `p09-controls-stale-red.json` (PASS verified,
+`swarm-evidence/s01-e1-bench-v4/recipe-p09-red-05`) and
+`p09-controls-recheck.json` (PASS verified, eight steps,
+`swarm-evidence/s01-e1-bench-v5/recipe-02`: this reproducer, the
+awaiting-publication journey, `ready-departed` and `controls-altered`).
+115 engine tests pass (filters `task_validation`, `reviewer_candidate`,
+`planning`), 17 ignored.
+
+**Not fixed, observed by a thread trace on the fixed image**: the reviewer role
+has the same defect. Its review request carries the revision read by the
+selector; if the planner writes in between, it refuses with the same code and
+the watch exits. The planner already has a non-fatal "stale observation"
+treatment (`mission-role-observation-stale`); an existing test
+(`preclaim_revision_observation_defers_without_provider_retry`) explicitly
+requires that this treatment applies neither to controls nor to the reviewer.
+Extending it is a design decision, not taken. Also outside the fix: a first
+controls run on a stale revision and the public preview of ordinary Works.
+
 ### Favourable opinion awaiting publication: the planner waits
 
 In a managed Work a native `passed` review leaves the task `submitted` until
@@ -1766,7 +1810,8 @@ supervisor.
   The failures are retained.
 - Any role refusal still ends the watch, including the selector's normal
   refusal on a retained review: the watch stays in service only while no role
-  refuses.
+  refuses. The "controls on a moved Work" case is fixed (see above); the
+  reviewer's equivalent case is not.
 - Finding P-08, fixed (see "Favourable opinion awaiting publication"); original description: when both managed lots hold a `passed` review without
   acceptance, the planner role refuses
   `planning-native-review-current-evidence` → `review-evidence-invalid` →
