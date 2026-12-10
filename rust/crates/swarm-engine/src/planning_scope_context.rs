@@ -589,6 +589,21 @@ pub(crate) fn awaiting_managed_publication(work: &Work, event: &PlanningEvent) -
         })
 }
 
+/// Recognize a managed task whose favourable opinion awaits its publication.
+///
+/// Task-level form of [`awaiting_managed_publication`], for readers that have
+/// no planner event at hand: the Work is managed, the task is still
+/// `submitted`, and its current review is `passed` for its latest attempt.
+/// Same reading of saved Work data only; it grants nothing and performs no
+/// evidence check.
+pub(crate) fn task_awaits_managed_publication(work: &Work, task: &crate::Task) -> bool {
+    work.planning.as_deref().is_some_and(|p| p.repository.is_some())
+        && task.status == "submitted"
+        && task.independent_review.as_deref().is_some_and(|r| {
+            r.state == "passed" && task.attempts.iter().flatten().last().is_some_and(|a| a.id == r.attempt)
+        })
+}
+
 /// Recognize only a native certificate reference in the owning task's current
 /// or archived review. This is classification, not validation; selected events
 /// still require the actual ledger/private/event/certificate proof below.
@@ -984,5 +999,26 @@ mod awaiting_publication_tests {
         let mut other = event("independent_review", "review", "attempt");
         other.task = "absent".into();
         assert!(!awaiting_managed_publication(&managed, &other));
+    }
+
+    /// The task-level reading agrees with the event-level one on every state,
+    /// and additionally requires the review to belong to the latest attempt.
+    #[test]
+    fn task_level_reading_matches_the_same_states() {
+        let first = |w: &Work| w.tasks.as_ref().unwrap()[0].clone();
+        for (managed, status, state, expected) in [
+            (true, "submitted", "passed", true), (false, "submitted", "passed", false), (true, "accepted", "passed", false),
+            (true, "submitted", "changes_requested", false), (true, "submitted", "error", false), (true, "submitted", "running", false),
+        ] {
+            let mut w = work(managed, status, state);
+            w.tasks.as_mut().unwrap()[0].independent_review.as_mut().unwrap().attempt = "attempt".into();
+            assert_eq!(task_awaits_managed_publication(&w, &first(&w)), expected, "{managed} {status} {state}");
+        }
+        let mut older = work(true, "submitted", "passed");
+        older.tasks.as_mut().unwrap()[0].independent_review.as_mut().unwrap().attempt = "older-attempt".into();
+        assert!(!task_awaits_managed_publication(&older, &first(&older)));
+        let mut unreviewed = work(true, "submitted", "passed");
+        unreviewed.tasks.as_mut().unwrap()[0].independent_review = None;
+        assert!(!task_awaits_managed_publication(&unreviewed, &first(&unreviewed)));
     }
 }

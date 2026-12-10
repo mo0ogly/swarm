@@ -579,6 +579,13 @@ impl RootStore {
     /// producer's mission journal (`selector-pass` Info, `selector-hold` Warn);
     /// a failed journal write never changes the decision and is reported with
     /// the later review's diagnostic failures when one runs.
+    /// In a managed Work no new review is opened while another task holds a
+    /// favourable opinion awaiting its publication (`task publish`): that
+    /// publication makes the other candidates stale, so the review would have
+    /// to be repeated and its call would be spent for nothing. The pass then
+    /// returns None; mission status shows the awaited task as
+    /// `review_awaiting_publication`. Retained running reviews are still
+    /// examined first, in task order.
     /// Runs foreground; no task acceptance or whole-mission completion follows.
     /// Errors preserve actual claim/result Work and original cleanup/IO causes.
     pub fn run_next_mission_review(&self,lease:&crate::MissionLease)->Result<Option<TaskReviewOutcome>,E>{
@@ -606,6 +613,12 @@ impl RootStore {
                     }
                 }
                 continue;
+            }
+            // Managed candidates are cumulative: publishing a favourable opinion
+            // makes every other candidate stale, so a review opened before that
+            // publication has to be done again. Open none while one is awaited.
+            if work.tasks.iter().flatten().any(|other|crate::planning_scope_context::task_awaits_managed_publication(&work,other)){
+                return Ok(None);
             }
             let request=task_validation::Request{schema_version:1,event_id:crate::generate_identifier("mission-review-").map_err(E::Runtime)?,expected_revision:work.revision,task_id:task.id.clone()};
             let raw=serde_json::to_vec(&request).map_err(|e|caused("mission-review-request",e))?;
