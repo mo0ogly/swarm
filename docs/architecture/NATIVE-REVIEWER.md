@@ -1688,14 +1688,16 @@ stateDiagram-v2
 ```
 
 Comportement implémenté et exercé par les bancs du 10 décembre 2026 ; la
-transition « retrait sans original » n'est couverte que par les tests unitaires.
+transition « retrait sans original » est exercée par le cas `claim-retired`
+(retrait de claim) ; le mode non démarré du publieur n'est couvert que par les
+tests unitaires.
 
 | Transition | Producteur | Garantie | Limite |
 | --- | --- | --- | --- |
 | Inscription | `claim.rs`, dans la transaction de la claim | Le job et sa ligne existent ou n'existent pas ensemble | Un job créé par un binaire antérieur après la création du registre n'a pas de ligne : il est refusé `review-progress-enrollment-missing`, sans repli vers le chemin historique |
 | Prêt | `runtime.rs::original_ready`, après écriture de l'original | L'empreinte de l'original est liée à la ligne | Ne dit pas que le propriétaire s'est arrêté |
 | Intention | `publication.rs::engage`, transaction propre, avant la garde du candidat et tout fichier | Un job engagé ne redevient jamais prêt ; reprise seulement dans le même mode | Le retrait de claim de `unstarted.rs` ne passe pas par ce chemin : voir la ligne suivante |
-| Retrait de claim | `unstarted.rs::retire_unstarted_task_review`, dans la transaction du retrait (commit `190a427b75`) | La ligne passe de `awaiting_original` à `final`, intention = événement de retrait, mode `claim-retired` ; tout autre état refuse `review-unstarted-progress-conflict` | Code compilé, tests du module verts ; **parcours public non exercé** (banc `claim-retired` écrit, non exécuté : disque de preuves absent le 10 décembre) |
+| Retrait de claim | `unstarted.rs::retire_unstarted_task_review`, dans la transaction du retrait (commit `190a427b75`) | La ligne passe de `awaiting_original` à `final`, intention = événement de retrait, mode `claim-retired` ; tout autre état refuse `review-unstarted-progress-conflict` | Exercé par le cas `claim-retired` : ligne `final`, séquence 3, rejeu exact sans changement |
 | Final | `publication.rs::record_mode`, avec la phase terminale | Même intention, même transaction | — |
 
 Une époque sépare les jobs antérieurs au registre (historiques : chemin de
@@ -1723,9 +1725,8 @@ L'émetteur dédoublonne : un événement par décision, pas par cycle du watch.
 échec d'écriture ne change jamais la décision ; son code rejoint les
 `review_diagnostic_failures` de la revue suivante ou enveloppe l'erreur
 renvoyée, et l'écriture est retentée à la sélection suivante. Sans ligne de job
-(aucun producteur vérifié), aucun événement n'est attribué. **Non exercé sur le
-parcours public** : contrôles ajoutés au banc, non exécutés. Consultation dans
-l'écran Admin non vérifiée.
+(aucun producteur vérifié), aucun événement n'est attribué. Exercé par les six cas du banc v2 (lecture
+SQL du journal). Consultation dans l'écran Admin non vérifiée.
 
 ### Preuves
 
@@ -1741,22 +1742,31 @@ n'est pas modifié.
 | `live-owner` | `ready`, propriétaire retenu vivant | Refus du sélecteur, B non revu ; après la mort du propriétaire, le watch revoit B |
 | `awaiting-original` | `awaiting_original`, propriétaire tué avant le reviewer | Refus du sélecteur, B non revu |
 
+Second binaire qualifié `e4c9338dd52d7d22ae18e69f8f1a1cd961b8b65e87100047b01b57c8dcdb0055`
+(commit `190a427b75`), recettes `s01a-candidate-v2.json` et
+`s01a-candidate-v2-recheck.json`, preuves `swarm-evidence/s01-e1-bench-v2/`.
+Les quatre cas ci-dessus sont rejoués PASS, avec en plus le journal du
+sélecteur : un `selector-pass` quand A est dépassé, un `selector-hold` quand le
+sélecteur s'arrête, jamais deux fois pour la même décision. Deux cas ajoutés :
+
+| Cas | État du lot A | Observé |
+| --- | --- | --- |
+| `claim-retired` | `claimed`, permission 0, propriétaire tué juste après la claim | Refus du sélecteur ; après l'échéance enregistrée de la claim, `task review-retire-unstarted` réussit, ligne `final` séquence 3 mode `claim-retired` ; rejeu exact sans changement ; le watch revoit ensuite le lot A |
+| `claim-recheck` | `ready` à la sélection, engagé pendant que le thread reviewer du watch est retenu avant la claim de B | Le sélecteur a dépassé A (`selector-pass`), la claim de B refuse `review-running-state-requires-reconciliation`, B non revu, un seul appel ; après réconciliation de A, le watch revoit B |
+
 ### Limites connues
 
 - **Portée pratique étroite.** L'état « prêt, non engagé, propriétaire parti »
   n'existe qu'entre l'écriture de l'original et le début de la publication. Tout
   échec ordinaire de publication laisse le job engagé, donc non dépassable. Le
   banc atteint cet état avec un débogueur ; sa fréquence réelle n'est pas mesurée.
-- Le refus du recontrôle dans la claim (lot A qui change entre la sélection et
-  la claim du lot B) n'est pas exercé. Un cas de banc `claim-recheck` est écrit
-  (watch arrêté sous `gdb` avant la claim de B, lot A engagé entre-temps) ;
-  il n'a pas encore tourné.
-- Les changements du commit `190a427b75` (journal du sélecteur, finalisation au
-  retrait de claim) et la recette `s01a-candidate-v2.json` (six cas, binaire
-  `e4c9338d…`) ne sont **pas exercés** : le disque externe de preuves a disparu
-  le 10 décembre avant le lancement, et la garde de stockage refuse à juste
-  titre un build local (`recipe-storage-mount-unavailable`). Les preuves du
-  tableau ci-dessus valent pour le binaire `7ddc295f…`, avant ces changements.
+- Le cas `claim-recheck` arrête un seul thread du watch sous `gdb` (mode
+  non-stop). Deux essais antérieurs, conservés, ont échoué par défaut du banc :
+  arrêt de tous les threads (un verrou SQLite gelé a fait refuser l'engagement
+  du lot A, `sqlite-code:5`), puis reprise d'un seul thread.
+- La recette v2 a été interrompue pendant la préparation du sixième cas ; ses
+  dix premières étapes sont PASS mais elle n'a pas de `result.json` global. Le
+  sixième cas a sa propre recette, vérifiée.
 - Sortie du watch avec `native-validation-source-changed` dans tous les bancs,
   y compris sur l'image 510 : le code est produit par
   `task_validation/source_origin.rs`. Hypothèse issue de la lecture, non

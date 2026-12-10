@@ -85,5 +85,37 @@
       ],
       "meaning": "ordinary command controls do not execute without a managed context on main; ordinary review is unreachable through this fixture"
     }
+  },
+  "second_candidate": {
+    "commit": "190a427b75",
+    "binary_sha256": "e4c9338dd52d7d22ae18e69f8f1a1cd961b8b65e87100047b01b57c8dcdb0055",
+    "profile": "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-02",
+    "evidence": "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v2",
+    "cases": {
+      "ready-departed": "PASS",
+      "engaged": "PASS",
+      "live-owner": "PASS",
+      "awaiting-original": "PASS",
+      "claim-retired": "PASS",
+      "claim-recheck": "PASS (claim-recheck-03)"
+    },
+    "recipes": {
+      "v2": "recipe-01: steps 1-10 exit 0, interrupted during step 11, no overall result.json",
+      "recheck": "recipe-recheck-03: PASS, integrity VERIFIED"
+    },
+    "retained_failures": [
+      "claim-recheck (all-stop gdb froze a SQLite lock; engagement refused sqlite-code:5; bench defect)",
+      "claim-recheck-02 (continue resumed no thread in non-stop mode; bench defect)",
+      "prep-claim-recheck (interrupted preparation)",
+      "local-fallback profile-02b in the worktree fixtures (storage guard refused local build while the disk was absent)"
+    ],
+    "incident": "External disk SWARM2 disappeared between the build and the first recipe launch on 2026-12-10; remounted by the operator, same UUID, hashes of binary and source archive reread equal",
+    "open_observations": [
+      "watch exit cause native-validation-source-changed: producer located by reading, not proven by trace",
+      "watch exit cause managed-publication-record-required after both lots reviewed (claim-recheck-03, second watch): not investigated"
+    ],
+    "independent_review": false,
+    "merged": false,
+    "installed": false
   }
 }

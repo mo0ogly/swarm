@@ -1597,14 +1597,15 @@ stateDiagram-v2
 ```
 
 Implemented behavior, exercised by the benches of 10 December 2026; the
-"retirement without an original" transition is covered by unit tests only.
+"retirement without an original" transition is exercised by the `claim-retired`
+case (claim retirement); the publisher's unstarted mode is covered by unit tests only.
 
 | Transition | Producer | Guarantee | Limit |
 | --- | --- | --- | --- |
 | Enrollment | `claim.rs`, in the claim transaction | The job and its row exist together or not at all | A job created by an earlier binary after the register exists has no row: it is refused `review-progress-enrollment-missing`, with no fallback to the historical path |
 | Ready | `runtime.rs::original_ready`, after the original is written | The original's hash is bound to the row | Does not say that the owner has stopped |
 | Intention | `publication.rs::engage`, own transaction, before candidate custody and any file | An engaged job never returns to ready; resumption only in the same mode | The claim retirement in `unstarted.rs` does not go through this path: see the next row |
-| Claim retirement | `unstarted.rs::retire_unstarted_task_review`, in the retirement transaction (commit `190a427b75`) | The row goes from `awaiting_original` to `final`, intention = retirement event, mode `claim-retired`; any other state refuses `review-unstarted-progress-conflict` | Compiled, module tests green; **public path not exercised** (bench case `claim-retired` written, not run: evidence disk absent on 10 December) |
+| Claim retirement | `unstarted.rs::retire_unstarted_task_review`, in the retirement transaction (commit `190a427b75`) | The row goes from `awaiting_original` to `final`, intention = retirement event, mode `claim-retired`; any other state refuses `review-unstarted-progress-conflict` | Exercised by the `claim-retired` case: row `final`, sequence 3, exact replay without change |
 | Final | `publication.rs::record_mode`, with the terminal phase | Same intention, same transaction | — |
 
 An epoch separates jobs older than the register (historical: reconciliation path
@@ -1632,8 +1633,8 @@ deduplicates: one event per decision, not per watch cycle. A failed write never
 changes the decision; its code joins the next review's
 `review_diagnostic_failures` or wraps the returned error, and the write is
 attempted again at the next selection. Without a job row (no verified
-producer) no event is attributed. **Not exercised on the public path**: checks
-added to the bench, not run. Display in the Admin screen not verified.
+producer) no event is attributed. Exercised by the six cases of the v2 bench (SQL read
+of the journal). Display in the Admin screen not verified.
 
 ### Evidence
 
@@ -1649,22 +1650,31 @@ is not modified.
 | `live-owner` | `ready`, owner held alive | Selector refusal, B not reviewed; after the owner dies, the watch reviews B |
 | `awaiting-original` | `awaiting_original`, owner killed before the reviewer | Selector refusal, B not reviewed |
 
+Second qualified binary `e4c9338dd52d7d22ae18e69f8f1a1cd961b8b65e87100047b01b57c8dcdb0055`
+(commit `190a427b75`), recipes `s01a-candidate-v2.json` and
+`s01a-candidate-v2-recheck.json`, evidence `swarm-evidence/s01-e1-bench-v2/`.
+The four cases above are replayed PASS, now with the selector journal: one
+`selector-pass` when A is passed over, one `selector-hold` when the selector
+stops, never twice for the same decision. Two cases added:
+
+| Case | Lot A state | Observed |
+| --- | --- | --- |
+| `claim-retired` | `claimed`, permission 0, owner killed right after the claim | Selector refusal; after the claim's recorded expiry, `task review-retire-unstarted` succeeds, row `final` sequence 3 mode `claim-retired`; exact replay without change; the watch then reviews lot A |
+| `claim-recheck` | `ready` at selection, engaged while the watch's reviewer thread is held before B's claim | The selector passed A over (`selector-pass`), B's claim refuses `review-running-state-requires-reconciliation`, B not reviewed, one call; after A is reconciled the watch reviews B |
+
 ### Known limits
 
 - **Narrow practical scope.** The "ready, unengaged, owner departed" state exists
   only between writing the original and starting publication. Any ordinary
   publication failure leaves the job engaged, hence not passed over. The bench
   reaches that state with a debugger; its real frequency is not measured.
-- The refusal of the claim recheck (lot A changing between selection and lot B's
-  claim) is not exercised.
-- A bench case `claim-recheck` is written for that refusal (watch stopped under
-  `gdb` before lot B's claim, lot A engaged meanwhile); it has not run yet.
-- The changes of commit `190a427b75` (selector journal, finalization on claim
-  retirement) and the recipe `s01a-candidate-v2.json` (six cases, binary
-  `e4c9338d…`) are **not exercised**: the external evidence disk disappeared on
-  10 December before the launch, and the storage guard rightly refuses a local
-  build (`recipe-storage-mount-unavailable`). The evidence table above holds
-  for binary `7ddc295f…`, before these changes.
+- The `claim-recheck` case holds a single watch thread under `gdb` (non-stop
+  mode). Two earlier attempts, retained, failed through bench defects: an
+  all-thread stop (a frozen SQLite lock made lot A's engagement refuse,
+  `sqlite-code:5`), then resuming a single thread.
+- The v2 recipe was interrupted while preparing the sixth case; its first ten
+  steps are PASS but it has no overall `result.json`. The sixth case has its
+  own verified recipe.
 - The watch exits with `native-validation-source-changed` in every bench,
   including on the 510 image: the code is produced by
   `task_validation/source_origin.rs`. Hypothesis from reading, not proven by a
