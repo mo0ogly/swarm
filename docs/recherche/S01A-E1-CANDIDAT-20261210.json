@@ -180,7 +180,7 @@
         ],
         "status_reader_state": "review_awaiting_publication (mission_status_review.rs)",
         "after_publish": "planning step status applied on claim-retired-02 Root (p08-probe-single/cr-step-after.stdout)",
-        "fix_applied": false
+        "fix_applied": "34f813e617"
       }
     },
     "selector_api_probe": {
@@ -189,5 +189,26 @@
       "admin_screen_rendering_verified": false,
       "note": "planning of the live-owner fixture Root was paused by this probe"
     }
+  },
+  "fourth_candidate": {
+    "commit": "34f813e617",
+    "binary_sha256": "9039154ee62f00234eae70d1a3be54790c03e1ce89ded13c1a7496a7a4a0dad8",
+    "profile": "swarm-evidence/s01-e1-profile-04",
+    "change": "planner skips a passed managed review awaiting publication (finding P-08)",
+    "recipe": "p08-planner-wait PASS VERIFIED (s01-e1-bench-v4/recipe-01)",
+    "cases": {
+      "planner-wait": "PASS",
+      "ready-departed": "PASS",
+      "engaged": "PASS (second watch exit 0, was 2)"
+    },
+    "unit_tests": "awaiting_publication 1 passed; filter planning 50 passed",
+    "not_covered": [
+      "two favourable reviews at once",
+      "managed changes_requested path",
+      "real supervisor",
+      "cases live-owner, awaiting-original, claim-retired, claim-recheck, controls-altered not replayed on this binary"
+    ],
+    "independent_review": false,
+    "installed": false
   }
 }

@@ -1700,6 +1700,45 @@ repository, producer or Root instance, paused mission. No journal event is
 added: a success would repeat on every cycle, and a refusal already surfaces
 with its stable code through the watch error.
 
+### Favourable opinion awaiting publication: the planner waits
+
+In a managed Work a native `passed` review leaves the task `submitted` until
+`task publish`, which publishes the candidate and accepts the task in one
+transaction. In between, that task's `independent_review` input is not an input
+the planner can act on: its current evidence is the publication record, which
+does not exist yet, and no planner operation publishes or accepts.
+
+Since commit `34f813e617`, scope choice (`planning_step::choose`) and context
+selection (`planning_scope_context::observe`) skip that input and leave it
+undecided (`awaiting_managed_publication`). `planning step` then answers `idle`
+without an error and without changing the Work; mission status presents the
+same state as `review_awaiting_publication`. After `task publish` the input is
+delivered to the planner and verified by the unchanged strict check. A scope
+closure still refuses while that input is pending.
+
+The classification reads the recorded Work only: managed, task `submitted`,
+the event's current review in state `passed`, latest attempt. It applies
+neither to an ordinary Work, nor to an accepted task, nor to the
+`changes_requested`, `error` or `running` states, nor to an archived review. It
+grants no acceptance, publication or planner call. No journal event is added:
+the read repeats on every cycle and the state is already presented by mission
+status.
+
+Evidence: qualified binary `9039154ee62f00234eae70d1a3be54790c03e1ce89ded13c1a7496a7a4a0dad8`, recipe `p08-planner-wait.json` PASS verified
+(`swarm-evidence/s01-e1-bench-v4/recipe-01`). Tool
+`tools/verification/p08_planner_wait.py`: real review of lot A, `planning step`
+→ `idle` at an unchanged revision (previously refused with
+`managed-publication-record-required`, retained under `p08-probe*`), `task
+publish`, then `planning step` → `applied` on lot A's review input. Cases
+`ready-departed` and `engaged` are replayed PASS; in `engaged` the second watch
+stops with exit 0 instead of exiting with code 2. Unit test of the
+classification and 50 engine `planning` tests pass.
+
+Not covered: two favourable opinions at once (publishing one makes the other's
+candidate stale; it must be controlled and reviewed again), the managed
+`changes_requested` path (`native-managed-current-review-unported`), a real
+supervisor.
+
 ### Known limits
 
 - **Narrow practical scope.** The "ready, unengaged, owner departed" state exists
@@ -1728,7 +1767,7 @@ with its stable code through the watch error.
 - Any role refusal still ends the watch, including the selector's normal
   refusal on a retained review: the watch stays in service only while no role
   refuses.
-- Open finding P-08: when both managed lots hold a `passed` review without
+- Finding P-08, fixed (see "Favourable opinion awaiting publication"); original description: when both managed lots hold a `passed` review without
   acceptance, the planner role refuses
   `planning-native-review-current-evidence` → `review-evidence-invalid` →
   `managed-publication-record-required` (cases `engaged` and `claim-recheck`,

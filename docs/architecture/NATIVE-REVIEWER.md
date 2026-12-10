@@ -1792,6 +1792,47 @@ producteur ou instance de racine changés, mission en pause. Aucun événement d
 journal n'est ajouté : un succès se répéterait à chaque cycle, et un refus
 remonte déjà avec son code stable par l'erreur du watch.
 
+### Avis favorable en attente de publication : le planificateur attend
+
+Dans un Work managed, une revue native `passed` laisse la tâche `submitted`
+jusqu'à `task publish`, qui publie le candidat et accepte la tâche dans une même
+transaction. Entre les deux, l'entrée `independent_review` de cette tâche n'est
+pas une entrée exploitable par le planificateur : sa preuve courante est
+l'enregistrement de publication, qui n'existe pas encore, et aucune opération du
+planificateur ne publie ni n'accepte.
+
+Depuis le commit `34f813e617`, le choix du périmètre (`planning_step::choose`) et
+la sélection du contexte (`planning_scope_context::observe`) ignorent cette
+entrée et la laissent non décidée (`awaiting_managed_publication`). `planning
+step` répond alors `idle` sans erreur et sans modifier le Work ; le statut de
+mission présente le même état `review_awaiting_publication`. Après
+`task publish`, l'entrée est remise au planificateur et vérifiée par le
+contrôle strict inchangé. Une clôture de périmètre reste refusée tant que cette
+entrée est en attente.
+
+Le classement lit seulement le Work enregistré : managed, tâche `submitted`,
+revue courante de l'événement à l'état `passed`, dernière tentative. Il ne
+s'applique ni à un Work ordinaire, ni à une tâche acceptée, ni aux états
+`changes_requested`, `error` ou `running`, ni à une revue archivée. Il n'accorde
+ni acceptation, ni publication, ni appel au planificateur. Aucun événement de
+journal n'est ajouté : la lecture se répète à chaque cycle et l'état est déjà
+présenté par le statut de mission.
+
+Preuve : binaire qualifié `9039154ee62f00234eae70d1a3be54790c03e1ce89ded13c1a7496a7a4a0dad8`, recette `p08-planner-wait.json` PASS vérifiée
+(`swarm-evidence/s01-e1-bench-v4/recipe-01`). Outil
+`tools/verification/p08_planner_wait.py` : revue réelle du lot A, `planning
+step` → `idle` à révision inchangée (auparavant refus
+`managed-publication-record-required`, conservé sous `p08-probe*`), `task
+publish`, puis `planning step` → `applied` sur l'entrée de revue du lot A. Les
+cas `ready-departed` et `engaged` sont rejoués PASS ; dans `engaged`, le second
+watch s'arrête en code 0 au lieu de sortir en code 2. Test unitaire du
+classement et 50 tests `planning` du moteur passants.
+
+Non couvert : deux avis favorables simultanés (publier l'un périme le candidat
+de l'autre, qui doit repasser contrôles et revue), le chemin
+`changes_requested` managed (`native-managed-current-review-unported`), un
+superviseur réel.
+
 ### Limites connues
 
 - **Portée pratique étroite.** L'état « prêt, non engagé, propriétaire parti »
@@ -1820,7 +1861,7 @@ remonte déjà avec son code stable par l'erreur du watch.
 - Tout refus d'un rôle termine encore le watch, y compris le refus normal du
   sélecteur sur une revue retenue : le watch ne reste en service que si aucun
   rôle ne refuse.
-- Constat ouvert P-08 : quand les deux lots managed ont une revue `passed` sans
+- Constat P-08, corrigé (voir « Avis favorable en attente de publication ») ; description d'origine : quand les deux lots managed ont une revue `passed` sans
   acceptation, le rôle planificateur refuse
   `planning-native-review-current-evidence` → `review-evidence-invalid` →
   `managed-publication-record-required` (cas `engaged` et `claim-recheck`,
