@@ -72,9 +72,11 @@ AWAITING = 'reviewer_candidate::sources::job::<core::option::Option<swarm_engine
 REFUSAL = 'review-running-state-requires-reconciliation'
 # Entered with the committed claim, before any helper process or permission.
 CLAIMED = 'swarm_engine::root_store::review_preview::reviewer_candidate::runtime::execute_using'
-# Entered by a fresh review after the selector chose its task and before the
-# claim transaction is opened: no SQL lock is held at this stop.
-CLAIMING = 'swarm_engine::root_store::review_preview::reviewer_candidate::claim::record_using_candidate'
+# Entered by a fresh review after the selector chose its task, before its
+# candidate is acquired and before the claim transaction is opened: no SQL
+# lock is held at this stop. The claim function itself is inlined in the
+# qualified image, so this exact generic instantiation is named instead.
+CLAIMING = 'reviewer_candidate::sources::request::<swarm_engine::root_store::review_preview::reviewer_candidate::runtime::TaskReviewOutcome'
 HOLD_EVENT = ('review-warn', 'selector-hold', REFUSAL, 'warn', 'refused', 'reconcile-current-review')
 PASS_EVENT = ('review-info', 'selector-pass', None, 'info', 'observed', None)
 
@@ -303,7 +305,7 @@ def main():
             install(program); target = out / label; target.mkdir(mode=0o700)
             argv = ['gdb', '-q', '-batch', '-ex', 'set confirm off', '-ex', 'set pagination off',
                     '-ex', 'set follow-fork-mode parent', '-ex', 'set detach-on-fork on',
-                    '-ex', 'break ' + CLAIMING, '-ex', 'run', '-ex', "shell sh '" + str(script) + "'", '-ex', 'continue',
+                    '-ex', 'rbreak ' + CLAIMING, '-ex', 'run', '-ex', "shell sh '" + str(script) + "'", '-ex', 'continue',
                     '--args', str(binary), 'mission', 'watch', work, '--root', str(root), '--json']
             fixture.publish(target / 'command.json', dict(argv=argv, global_watchdog=None))
             done = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL, env=environment)
