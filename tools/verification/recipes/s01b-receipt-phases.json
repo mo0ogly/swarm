@@ -1,0 +1,125 @@
+{
+  "schema_version": 1,
+  "id": "s01b-receipt-phases",
+  "inputs": [
+    "benchmarks/billing/bench/check_lot.py",
+    "rust/crates/swarm-engine/config/engine-settings.json",
+    "tests/fixture_area.py",
+    "tests/rust_agent_model_route.py",
+    "tests/rust_managed_auto_worker.py",
+    "tests/rust_managed_file_provider.py",
+    "tests/rust_managed_planning.py",
+    "tests/rust_managed_repository_bootstrap.py",
+    "tests/rust_managed_result_recovery.py",
+    "tests/rust_manual_mission.py",
+    "tests/rust_mission_report_relay.py",
+    "tests/rust_mission_task_order.py",
+    "tests/rust_mission_watch_planning.py",
+    "tests/rust_mission_watch_public.py",
+    "tests/rust_mission_watch_worker.py",
+    "tests/rust_native_http_cli.py",
+    "tests/rust_native_http_mission.py",
+    "tests/rust_native_managed_candidate.py",
+    "tests/rust_native_managed_review_inputs.py",
+    "tests/rust_native_managed_reviewer.py",
+    "tests/rust_native_managed_validation.py",
+    "tests/rust_native_parent_death.py",
+    "tests/rust_native_review_inputs.py",
+    "tests/rust_native_review_preview.py",
+    "tests/rust_native_reviewer.py",
+    "tests/rust_native_task_validation.py",
+    "tests/rust_native_task_validation_failures.py",
+    "tests/rust_planning_activation.py",
+    "tests/rust_planning_bootstrap.py",
+    "tests/rust_planning_budget.py",
+    "tests/rust_planning_call_inputs.py",
+    "tests/rust_planning_call_preview.py",
+    "tests/rust_planning_decision.py",
+    "tests/rust_planning_failure_recovery.py",
+    "tests/rust_planning_native_run.py",
+    "tests/rust_planning_rejection_recovery.py",
+    "tests/rust_planning_worker_public_flow.py",
+    "tests/rust_workspace_fifo_completion.py",
+    "tools/verification/delivery_storage.py",
+    "tools/verification/recipe.py",
+    "tools/verification/runtime510_managed_nominal.py",
+    "tools/verification/runtime510_two_lots.py",
+    "tools/verification/s01b_receipt_timing.py"
+  ],
+  "environment": {
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "SWARM_TRUST_TOKEN": ""
+  },
+  "steps": [
+    {
+      "id": "prepare-measure",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/runtime510_two_lots.py",
+        "--binary",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-03/swarm-rust-db5f453ac3dede27585277ea4114821fa8ea190ddd45a94ea8968fa3be2e35d5",
+        "--profile",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-03/result.json",
+        "--sources",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-03/restored-sources",
+        "--source-inventory",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-03/after.json",
+        "--output",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-b-measure/prep-03",
+        "--stop-after-controls"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS two managed lots prepared and controlled; no review call"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "measure-lot-a",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/s01b_receipt_timing.py",
+        "--binary",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-03/swarm-rust-db5f453ac3dede27585277ea4114821fa8ea190ddd45a94ea8968fa3be2e35d5",
+        "--previous",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-b-measure/prep-03",
+        "--lot",
+        "a",
+        "--samples",
+        "30",
+        "--output",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-b-measure/lot-a-03"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "MEASURED receipt phases over 30 samples; no gain claimed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "measure-lot-b",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/s01b_receipt_timing.py",
+        "--binary",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-03/swarm-rust-db5f453ac3dede27585277ea4114821fa8ea190ddd45a94ea8968fa3be2e35d5",
+        "--previous",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-b-measure/prep-03",
+        "--lot",
+        "b",
+        "--samples",
+        "30",
+        "--output",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-b-measure/lot-b-03"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "MEASURED receipt phases over 30 samples; no gain claimed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}
