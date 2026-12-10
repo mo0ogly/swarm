@@ -1572,3 +1572,81 @@ The focused managed control uses request version 2 for control preview,
 execution and reconciliation. Review, claim retirement and other shared
 request consumers keep version 1. Both formats reject caller-supplied actor,
 origin, command and producer fields.
+
+## Publication-progress register and review selector (E1, S01-A)
+
+Candidate on branch `claude/s01-e1-progress`. Not merged, not installed, no
+independent review. Fabrice's decision of 9 December 2026: E1 before the
+selector, on the managed path.
+
+### What the register adds
+
+The job ledger cannot tell a `permitted` job whose publication never started
+from one whose publication started and failed. The `native_review_progress`
+register (module `reviewer_native/progress.rs`) records that progress, one row
+per job, with a sequence used as the compare-and-swap key.
+
+```mermaid
+stateDiagram-v2
+    [*] --> awaiting_original: claim (same transaction)
+    awaiting_original --> ready: original written and synchronized
+    awaiting_original --> publication_committed: retirement without an original (unstarted)
+    ready --> publication_committed: intention committed before any effect
+    publication_committed --> final: terminal job phase (same transaction)
+    publication_committed --> publication_committed: failure or resumption in the same mode
+```
+
+Implemented behavior, exercised by the benches of 10 December 2026; the
+"retirement without an original" transition is covered by unit tests only.
+
+| Transition | Producer | Guarantee | Limit |
+| --- | --- | --- | --- |
+| Enrollment | `claim.rs`, in the claim transaction | The job and its row exist together or not at all | A job created by an earlier binary after the register exists has no row: it is refused `review-progress-enrollment-missing`, with no fallback to the historical path |
+| Ready | `runtime.rs::original_ready`, after the original is written | The original's hash is bound to the row | Does not say that the owner has stopped |
+| Intention | `publication.rs::engage`, own transaction, before candidate custody and any file | An engaged job never returns to ready; resumption only in the same mode | The claim retirement in `unstarted.rs` does not go through this path and does not finalize the row |
+| Final | `publication.rs::record_mode`, with the terminal phase | Same intention, same transaction | — |
+
+An epoch separates jobs older than the register (historical: reconciliation path
+unchanged, no proof of non-publication) from enrolled jobs.
+
+### Automatic selector
+
+`run_next_mission_review` passes over a `running` review only when
+`ready_departed_review` establishes, for that exact job: phase `permitted` with
+its permission; row enrolled, `ready`, with no intention; original reread, equal
+to the recorded hash, complete, waited, not failed, with a reply; owner confirmed
+departed and child absent by the existing guards. Otherwise the refusal
+`review-running-state-requires-reconciliation` is kept. The passed-over review
+is neither modified, reconciled nor refunded. The next task's claim rechecks, in
+its own transaction and on the automatic path only, that every other `running`
+review of the Work is still ready and unengaged. A direct `task review` by task
+ID keeps its behavior.
+
+### Evidence
+
+Qualified binary `7ddc295f0be71696f69cbbe48ad11b1a09ca7e1b80c0e64fe4ff09edf49edcae`
+(normal profile, no fixture feature), bench `tools/verification/s01a_candidate_bench.py`.
+Lot A's review is started under `gdb` and stopped at a chosen point; the binary
+is not modified.
+
+| Case | Lot A state | Observed |
+| --- | --- | --- |
+| `ready-departed` | `ready`, no intention, owner killed | The watch reviews lot B; A unchanged; A then reconciled → `final` |
+| `engaged` | `publication_committed`, owner killed | Selector refusal, B not reviewed; after A is reconciled, the watch reviews B |
+| `live-owner` | `ready`, owner held alive | Selector refusal, B not reviewed; after the owner dies, the watch reviews B |
+| `awaiting-original` | `awaiting_original`, owner killed before the reviewer | Selector refusal, B not reviewed |
+
+### Known limits
+
+- **Narrow practical scope.** The "ready, unengaged, owner departed" state exists
+  only between writing the original and starting publication. Any ordinary
+  publication failure leaves the job engaged, hence not passed over. The bench
+  reaches that state with a debugger; its real frequency is not measured.
+- The refusal of the claim recheck (lot A changing between selection and lot B's
+  claim) is not exercised.
+- No structured log event is emitted when a review is passed over.
+- The module's 16 ignored SDK tests were not replayed, nor were the existing
+  native review recipes.
+- Local inert reviewer: remote providers, escaped descendants and several active
+  reviewers are not covered.
+- No version-history entry; nothing installed.

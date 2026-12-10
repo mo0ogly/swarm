@@ -1,25 +1,29 @@
 #!/usr/bin/env python3
-"""S01-A positive case on a candidate binary: a ready, departed review is passed over.
+"""S01-A on a candidate binary: which running review the selector may pass over.
 
 Continues a Work prepared by ``runtime510_two_lots --stop-after-controls`` with
 the same candidate binary: two managed lots really controlled, no review yet.
+Lot A's real review is started under ``gdb`` and stopped at one chosen point.
+The binary is the unchanged qualified image; the debugger only chooses where
+the owning process stops or dies. Then the real ``mission watch`` runs.
 
-1. Drain pending planner events (exact acknowledgement of delivered events).
-2. Start lot A's real review under ``gdb`` with one breakpoint at the entry of
-   the publication function, and kill the process there. The controller has
-   then written and synchronized its complete original and recorded the job as
-   ready; no publication intention exists and the owner is gone. The binary is
-   the unchanged qualified image: the debugger only chooses where it dies.
-3. Check that state through public reads plus one read-only register query.
-4. Run the real ``mission watch``. Expected with the candidate selector: lot A
-   is passed over untouched and lot B is really reviewed.
-5. Reconcile lot A through the existing public operation, to show that being
-   passed over left it recoverable.
+Cases (``--case``), each on its own prepared Work:
+
+- ``ready-departed``: killed entering publication. Original complete, register
+  ready, no intention, owner gone. Expected: lot B reviewed by the watch, lot A
+  untouched, then lot A reconciled by the existing public operation.
+- ``engaged``: killed right after the publication intention is committed.
+  Expected: selector refusal, lot B not reviewed; after lot A is reconciled
+  (same intention mode resumed) a second watch reviews lot B.
+- ``live-owner``: held alive at the publication entry. Expected: selector
+  refusal while the owner lives; after it is killed, lot B is reviewed.
+- ``awaiting-original``: killed before the reviewer ran. Expected: selector
+  refusal, lot B not reviewed; lot A is left for its own recovery path.
 
 No SQL write, SDK, engine test hook, paid model, acceptance or global watchdog.
-PASS covers this one fixture journey with an inert local reviewer; it does not
-cover a live owner, an engaged publication, remote providers or parallel
-reviewers.
+One read-only register query per observation is evidence, never authority.
+PASS covers these fixture journeys with an inert local reviewer; remote
+providers, escaped descendants and parallel reviewers are not covered.
 """
 import argparse
 import json
@@ -44,8 +48,12 @@ from rust_native_reviewer import finance
 import runtime510_masked_baseline as base
 
 BREAKPOINT = 'swarm_engine::root_store::review_preview::reviewer_candidate::publication::record_mode'
-# First call made by a verdict publication after its intention is committed.
-ENGAGED = 'reviewer_candidate::sources::job'
+# Candidate custody acquired by a verdict publication right after its intention
+# is committed. The instantiation is named exactly: the same generic function
+# is also called earlier, while observing the reviewer process.
+ENGAGED = 'reviewer_candidate::sources::job::<swarm_engine::root_store::review_preview::reviewer_candidate::publication::Outcome'
+# That earlier call: the job is claimed and the reviewer has not produced an original.
+AWAITING = 'reviewer_candidate::sources::job::<core::option::Option<swarm_engine::root_store::review_preview::reviewer_candidate::material::Material>'
 REFUSAL = 'review-running-state-requires-reconciliation'
 
 
@@ -123,7 +131,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ['binary', 'sources', 'source-inventory', 'previous', 'output']:
         p.add_argument('--' + name, type=Path, required=True)
-    p.add_argument('--case', choices=['ready-departed', 'engaged', 'live-owner'], default='ready-departed')
+    p.add_argument('--case', choices=['ready-departed', 'engaged', 'live-owner', 'awaiting-original'], default='ready-departed')
     a = p.parse_args()
     binary = a.binary.resolve(strict=True); previous = a.previous.resolve(strict=True); out = a.output.resolve()
     out.mkdir(mode=0o700, exist_ok=False)
@@ -183,19 +191,31 @@ def main():
         install(provider_program(dict(case='pass', source='', marker_event=a_intent['event_id'])))
         a_intent['expected_revision'] = show('a-pre-admission')['revision']
         hold = out / 'release-owner' if a.case == 'live-owner' else None
-        location = ('rbreak', ENGAGED) if a.case == 'engaged' else ('break', BREAKPOINT)
+        location = {'engaged': ('rbreak', ENGAGED), 'awaiting-original': ('rbreak', AWAITING)}.get(a.case, ('break', BREAKPOINT))
         debugger = stopped_under_debugger(binary, root, work, a_intent, environment, out, location, hold)
         stopped_state = show('a-stopped'); a_review = task(stopped_state, lots['a'])['independent_review']
         assert a_review['state'] == 'running' and stopped_state['planning']['reviewer']['calls'] == 1
-        private = root / '.swarm' / ('native-review-' + fixture.digest(a_review['id'].encode()) + '.receipt'); frame = private.read_bytes()
-        magic, length, digest, body = frame.split(b'\n', 3); original = json.loads(body)
-        assert magic == b'SR1' and int(length) == len(body) and fixture.digest(body).encode() == digest
-        assert original['waited'] and original['output_complete'] and not original['failed'] and original['exit_code'] == 0
+        private = root / '.swarm' / ('native-review-' + fixture.digest(a_review['id'].encode()) + '.receipt')
         job_sql = 'SELECT phase,permission,receipt_sha256,published_revision FROM native_review_jobs WHERE id=?'
         a_register = register(a_review['id']); job_before = rows(owned, job_sql, (a_review['id'],))
-        assert job_before == [('permitted', 1, None, None)], job_before
-        assert len(a_register) == 1 and a_register[0][2] == fixture.digest(body), a_register
-        if a.case == 'engaged':
+        assert len(a_register) == 1 and len(job_before) == 1, (a_register, job_before)
+        if a.case == 'awaiting-original':
+            # Killed before the reviewer ran: no original, nothing to compare later.
+            assert not private.exists() and a_register == [('awaiting_original', 1, None, None, None)], a_register
+            # Observed on the first run: the permission is already committed at this
+            # stop (phase permitted); what matters is that no original or result exists.
+            assert job_before[0][0] in ('claimed', 'registered', 'permitted') and job_before[0][2:] == (None, None), job_before
+            frame = None
+        else:
+            frame = private.read_bytes()
+            magic, length, digest, body = frame.split(b'\n', 3); original = json.loads(body)
+            assert magic == b'SR1' and int(length) == len(body) and fixture.digest(body).encode() == digest
+            assert original['waited'] and original['output_complete'] and not original['failed'] and original['exit_code'] == 0
+            assert job_before == [('permitted', 1, None, None)], job_before
+            assert a_register[0][2] == fixture.digest(body), a_register
+        if a.case == 'awaiting-original':
+            pass
+        elif a.case == 'engaged':
             assert a_register[0][0] == 'publication_committed' and a_register[0][1] == 3 and a_register[0][3] and a_register[0][4] == 'verdict', a_register
         else:
             assert a_register[0][0] == 'ready' and a_register[0][1] == 2 and a_register[0][3] is None, a_register
@@ -219,7 +239,7 @@ def main():
                 b_state=b_review.get('state'), b_review_id=b_review.get('id'),
                 a_state=task(after, lots['a'])['independent_review']['state'],
                 review_calls=after['planning']['reviewer']['calls'], a_register=register(a_review['id']),
-                a_job=rows(owned, job_sql, (a_review['id'],)), a_original_unchanged=private.read_bytes() == frame,
+                a_job=rows(owned, job_sql, (a_review['id'],)), a_original_unchanged=(private.read_bytes() if private.exists() else None) == frame,
                 a_review_record_unchanged=task(after, lots['a'])['independent_review'] == a_review,
                 planning_failure=after['planning'].get('failure') or '', stderr_tail=stderr[-500:])
             watches.append(observed); fixture.publish(out / 'watches-observed.json', watches)
@@ -255,6 +275,10 @@ def main():
             refused(watch('watch-engaged'))
             final_register = reconcile()
             reviewed(watch('watch-after-reconcile'), final_register)
+        elif a.case == 'awaiting-original':
+            # Owner gone before any original: nothing proves lot A's call ended well.
+            refused(watch('watch-awaiting-original'))
+            final_register = a_register
         else:
             # Ready and unengaged, but the owner is still alive at its stop.
             refused(watch('watch-live-owner'))
@@ -264,9 +288,15 @@ def main():
             reviewed(watch('watch-after-departure'), a_register)
             final_register = reconcile()
         final = show('final'); b_id = watches[-1]['b_review_id']
-        b_register = register(b_id)
-        assert b_register and b_register[0][0] == 'final', b_register
-        assert final['planning']['reviewer']['calls'] == 2 and all(task(final, n)['status'] == 'submitted' for n in lots.values())
+        if a.case == 'awaiting-original':
+            # Lot A is left as found for its owner's recovery path; lot B stays unreviewed.
+            b_register = None
+            assert b_id is None and final['planning']['reviewer']['calls'] == 1
+        else:
+            b_register = register(b_id)
+            assert b_register and b_register[0][0] == 'final', b_register
+            assert final['planning']['reviewer']['calls'] == 2
+        assert all(task(final, n)['status'] == 'submitted' for n in lots.values())
         assert (root / '.swarm/trust-actions.json').read_bytes() == journal
         fixture.publish(out / 'result.json', dict(status='PASS_S01A_' + a.case.upper().replace('-', '_'), case=a.case, root=str(root), work=work,
             binary_sha256=saved['binary_sha256'], planner_drain=drained, a_review_id=a_review['id'], b_review_id=b_id,

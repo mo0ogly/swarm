@@ -67,7 +67,7 @@
         "--source-inventory",
         "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-01/after.json",
         "--output",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/prep-03",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/prep-05",
         "--stop-after-controls"
       ],
       "expected_exit": 0,
@@ -89,9 +89,9 @@
         "--source-inventory",
         "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-01/after.json",
         "--previous",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/prep-03",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/prep-05",
         "--output",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/engaged-01",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/engaged-02",
         "--case",
         "engaged"
       ],
@@ -116,7 +116,7 @@
         "--source-inventory",
         "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-01/after.json",
         "--output",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/prep-04",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/prep-06",
         "--stop-after-controls"
       ],
       "expected_exit": 0,
@@ -138,7 +138,7 @@
         "--source-inventory",
         "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-01/after.json",
         "--previous",
-        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/prep-04",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/prep-06",
         "--output",
         "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/live-owner-01",
         "--case",
@@ -147,6 +147,55 @@
       "expected_exit": 0,
       "required_stdout": [
         "PASS candidate case live-owner: selector behaved as specified; lot A untouched until reconciled; no acceptance"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "prepare-awaiting-original",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/runtime510_two_lots.py",
+        "--binary",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-01/swarm-rust-7ddc295f0be71696f69cbbe48ad11b1a09ca7e1b80c0e64fe4ff09edf49edcae",
+        "--profile",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-01/result.json",
+        "--sources",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-01/restored-sources",
+        "--source-inventory",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-01/after.json",
+        "--output",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/prep-07",
+        "--stop-after-controls"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS two managed lots prepared and controlled; no review call"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "case-awaiting-original",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/s01a_candidate_bench.py",
+        "--binary",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-01/swarm-rust-7ddc295f0be71696f69cbbe48ad11b1a09ca7e1b80c0e64fe4ff09edf49edcae",
+        "--sources",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-01/restored-sources",
+        "--source-inventory",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-01/after.json",
+        "--previous",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/prep-07",
+        "--output",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/awaiting-original-01",
+        "--case",
+        "awaiting-original"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS candidate case awaiting-original: selector behaved as specified; lot A untouched until reconciled; no acceptance"
       ],
       "required_stderr": []
     }

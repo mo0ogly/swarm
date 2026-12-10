@@ -1662,3 +1662,82 @@ la prévisualisation, l’exécution et la réconciliation. La revue, le retrait
 des réservations et les autres consommateurs de cette enveloppe gardent la
 version 1. Les deux formats refusent les champs d’acteur, d’origine, de
 commande et de producteur fournis par l’appelant.
+
+## Registre de progression de publication et sélecteur de revue (E1, S01-A)
+
+Candidat de la branche `claude/s01-e1-progress`. Non fusionné, non installé, sans
+revue indépendante. Décision de Fabrice du 9 décembre 2026 : E1 avant le
+sélecteur, sur le chemin managed.
+
+### Ce que le registre ajoute
+
+Le registre des jobs ne distingue pas un job `permitted` dont la publication n'a
+jamais commencé d'un job dont la publication a commencé puis échoué. Le registre
+`native_review_progress` (module `reviewer_native/progress.rs`) enregistre cette
+progression, une ligne par job, avec une séquence qui sert de clé de
+comparaison-échange.
+
+```mermaid
+stateDiagram-v2
+    [*] --> awaiting_original: claim (même transaction)
+    awaiting_original --> ready: original écrit et synchronisé
+    awaiting_original --> publication_committed: retrait sans original (non démarré)
+    ready --> publication_committed: intention inscrite avant tout effet
+    publication_committed --> final: phase terminale du job (même transaction)
+    publication_committed --> publication_committed: échec ou reprise dans le même mode
+```
+
+Comportement implémenté et exercé par les bancs du 10 décembre 2026 ; la
+transition « retrait sans original » n'est couverte que par les tests unitaires.
+
+| Transition | Producteur | Garantie | Limite |
+| --- | --- | --- | --- |
+| Inscription | `claim.rs`, dans la transaction de la claim | Le job et sa ligne existent ou n'existent pas ensemble | Un job créé par un binaire antérieur après la création du registre n'a pas de ligne : il est refusé `review-progress-enrollment-missing`, sans repli vers le chemin historique |
+| Prêt | `runtime.rs::original_ready`, après écriture de l'original | L'empreinte de l'original est liée à la ligne | Ne dit pas que le propriétaire s'est arrêté |
+| Intention | `publication.rs::engage`, transaction propre, avant la garde du candidat et tout fichier | Un job engagé ne redevient jamais prêt ; reprise seulement dans le même mode | Le retrait de claim de `unstarted.rs` ne passe pas par ce chemin et ne finalise pas la ligne |
+| Final | `publication.rs::record_mode`, avec la phase terminale | Même intention, même transaction | — |
+
+Une époque sépare les jobs antérieurs au registre (historiques : chemin de
+réconciliation inchangé, aucune preuve de non-publication) des jobs inscrits.
+
+### Sélecteur automatique
+
+`run_next_mission_review` ne dépasse une revue `running` que si
+`ready_departed_review` établit, pour ce job exact : phase `permitted` avec sa
+permission ; ligne inscrite, `ready`, sans intention ; original relu, égal à
+l'empreinte enregistrée, complet, attendu, non échoué, avec réponse ; propriétaire
+confirmé parti et enfant absent par les gardes existantes. Sinon le refus
+`review-running-state-requires-reconciliation` est conservé. La revue dépassée
+n'est ni modifiée, ni réconciliée, ni remboursée. La claim de la tâche suivante
+recontrôle, dans sa transaction et sur le chemin automatique seulement, que
+toute autre revue `running` du Work est encore prête et non engagée. La demande
+directe `task review` par identifiant garde son comportement.
+
+### Preuves
+
+Binaire qualifié `7ddc295f0be71696f69cbbe48ad11b1a09ca7e1b80c0e64fe4ff09edf49edcae`
+(profil normal, sans feature de fixture), banc `tools/verification/s01a_candidate_bench.py`.
+La revue du lot A est lancée sous `gdb` et arrêtée à un point choisi ; le binaire
+n'est pas modifié.
+
+| Cas | État du lot A | Observé |
+| --- | --- | --- |
+| `ready-departed` | `ready`, sans intention, propriétaire tué | Le watch revoit le lot B ; A inchangé ; A réconcilié ensuite → `final` |
+| `engaged` | `publication_committed`, propriétaire tué | Refus du sélecteur, B non revu ; après réconciliation de A, le watch revoit B |
+| `live-owner` | `ready`, propriétaire retenu vivant | Refus du sélecteur, B non revu ; après la mort du propriétaire, le watch revoit B |
+| `awaiting-original` | `awaiting_original`, propriétaire tué avant le reviewer | Refus du sélecteur, B non revu |
+
+### Limites connues
+
+- **Portée pratique étroite.** L'état « prêt, non engagé, propriétaire parti »
+  n'existe qu'entre l'écriture de l'original et le début de la publication. Tout
+  échec ordinaire de publication laisse le job engagé, donc non dépassable. Le
+  banc atteint cet état avec un débogueur ; sa fréquence réelle n'est pas mesurée.
+- Le refus du recontrôle dans la claim (lot A qui change entre la sélection et
+  la claim du lot B) n'est pas exercé.
+- Aucun événement de journal structuré n'est émis quand une revue est dépassée.
+- Les 16 tests SDK ignorés du module n'ont pas été rejoués ; les recettes
+  natives existantes de revue non plus.
+- Reviewer inerte local : fournisseurs distants, descendants échappés et
+  plusieurs reviewers actifs ne sont pas couverts.
+- Pas d'entrée dans l'historique des versions ; rien d'installé.

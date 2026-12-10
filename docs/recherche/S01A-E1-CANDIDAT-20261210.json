@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-10",
+  "branch": "claude/s01-e1-progress",
+  "binary_sha256": "7ddc295f0be71696f69cbbe48ad11b1a09ca7e1b80c0e64fe4ff09edf49edcae",
+  "profile": "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-01",
+  "cases": {
+    "ready-departed": {
+      "evidence": "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/positive-02",
+      "recipe": "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/positive-recipe-02",
+      "status": "PASS"
+    },
+    "engaged": {
+      "evidence": "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/engaged-02",
+      "recipe": "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/negatives-recipe-02",
+      "status": "step PASS inside a recipe recorded FAIL"
+    },
+    "live-owner": {
+      "evidence": "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/live-owner-01",
+      "recipe": "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/negatives-recipe-02",
+      "status": "step PASS inside a recipe recorded FAIL"
+    },
+    "awaiting-original": {
+      "evidence": "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/awaiting-original-02",
+      "recipe": "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/awaiting-recipe-01",
+      "status": "PASS"
+    }
+  },
+  "retained_failures": [
+    "prep-recipe-01: untracked data pack",
+    "positive-recipe-01: 510 reviewer framing does not apply to main",
+    "negatives-recipe-01: engaged stop point matched an earlier call",
+    "negatives-recipe-02 step 6: wrong expected job phase"
+  ],
+  "archive": "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-proof-20261210.tar.gz",
+  "archive_sha256": "75bd65f53e517c4dedf93bfb9314d9184e12675ba8bb1fd3578add752c72b98a",
+  "archive_files": 2332,
+  "archive_check": "every member reread from the archive and compared with its original by SHA-256",
+  "restore": "mkdir -m 700 NEW && tar -xzpf /run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-proof-20261210.tar.gz -C NEW",
+  "originals_kept": true,
+  "limits": [
+    "same-session review",
+    "claim recheck refusal not exercised",
+    "16 ignored SDK tests and existing native review recipes not replayed",
+    "no structured log event",
+    "nothing installed"
+  ]
+}
