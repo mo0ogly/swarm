@@ -2061,6 +2061,10 @@
       {
         "fr": "Réglages : nouveau choix « Revue — réconciliation quand le propriétaire est parti », manuelle par défaut. En mode automatique, le conducteur applique lui-même l’original déjà enregistré d’une revue dont le propriétaire est parti, sans nouvel appel au vérificateur. Schéma des réglages 55.",
         "en": "Settings: new choice “Review — reconciliation when the owner has left”, manual by default. In automatic mode the conductor itself applies the already recorded original of a review whose owner has left, without any new call to the reviewer. Settings schema 55."
+      },
+      {
+        "fr": "Revue : une revue reste liée aux réglages de son départ. Si un réglage a changé, sa réconciliation est refusée avant d’engager la publication, et la revue peut être retirée comme périmée ; le mode automatique ne s’applique qu’aux revues commencées après son activation.",
+        "en": "Review: a review stays bound to the settings of its start. If a setting has changed, its reconciliation is refused before the publication is engaged, and the review can be retired as stale; the automatic mode only applies to reviews started after it was enabled."
       }
     ]
   },

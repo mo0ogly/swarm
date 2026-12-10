@@ -1973,6 +1973,30 @@ banc reproduit cet ordre et exige maintenant le comportement manuel. L'attente
 de publication (T5) est prouvée rouge/vert (`s01-e1-bench-v7/recipe-t5-red-01`,
 `s01-e1-bench-v8/t5-waits`).
 
+**Les gardes du verdict passent une fois avant l'intention de publication.**
+Constat C5 du 10 décembre 2026, observé sur la racine conservée de cet échec
+(`s01-e1-bench-v8/c5-probe`, binaire `74b1f5bf…`) : une fois l'intention
+« verdict » inscrite puis le verdict refusé, le retrait explicite de la revue
+périmée refusait `review-progress-mode-changed` et la réconciliation refusait
+de nouveau `review-guard-generation-changed` ; aucune opération publique ne
+sortait la revue de cet état. La réconciliation manuelle passait par le même
+chemin. Correction (`publication.rs`, `verdict_guards`) : pour un verdict dont
+le registre n'est pas encore engagé, toutes les gardes de la publication
+(original, propriétaire, politique de capture, cadre, révision des réglages,
+entrées retenues) sont lues une première fois sans effet, sous la garde
+empruntée du candidat ; un refus connu d'avance laisse le registre tel quel
+(`ready`) et le retrait de revue périmée reste possible. La transaction de
+publication rejoue ensuite les mêmes gardes. Cas de banc :
+`settings-changed-ready`.
+
+Limite non résolue : une intention « verdict » déjà engagée dont une dépendance
+change ensuite (ou une racine héritée du binaire `74b1f5bf…`) reste sans sortie
+publique ; le sélecteur s'y arrête et annonce la reprise
+`reconcile-current-review`, qui refusera. La lever demande de permettre au
+retrait périmé d'achever une intention « verdict » : c'est un changement du
+protocole de publication E1 (règle ET-07), soumis à décision, non codé. Cas de
+banc conservé rouge : `settings-changed-engaged`.
+
 Risques résiduels relevés en relecture (lecture seule, autre session) :
 
 - Si l'écriture du journal échoue (politique de journal illisible, plafond de

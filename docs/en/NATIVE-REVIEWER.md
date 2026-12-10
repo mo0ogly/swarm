@@ -1877,6 +1877,28 @@ reproduces that order and now requires the manual behaviour. The publication
 wait (T5) is proven red/green (`s01-e1-bench-v7/recipe-t5-red-01`,
 `s01-e1-bench-v8/t5-waits`).
 
+**A verdict's guards pass once before the publication intention.** Finding C5
+of 10 December 2026, observed on the retained root of that failure
+(`s01-e1-bench-v8/c5-probe`, binary `74b1f5bf…`): once the "verdict" intention
+was committed and the verdict then refused, the explicit stale retirement
+refused `review-progress-mode-changed` and the reconciliation refused
+`review-guard-generation-changed` again; no public operation could take the
+review out of that state. Manual reconciliation went through the same path.
+Fix (`publication.rs`, `verdict_guards`): for a verdict whose register is not
+engaged yet, every guard of the publication (original, owner, capture policy,
+frame, settings revision, held inputs) is first read without effect, under the
+borrowed candidate custody; a refusal known beforehand leaves the register as
+found (`ready`) and the stale retirement stays available. The publication
+transaction then repeats the same guards. Bench case: `settings-changed-ready`.
+
+Unresolved limit: a "verdict" intention already engaged whose dependency then
+changes (or a root inherited from binary `74b1f5bf…`) still has no public way
+out; the selector stops on it and announces the recovery
+`reconcile-current-review`, which will refuse. Lifting it requires letting the
+stale retirement complete a "verdict" intention: that changes the E1
+publication protocol (rule ET-07), is submitted for decision and is not coded.
+Bench case retained red: `settings-changed-engaged`.
+
 Residual risks raised by a read-only pass from another session:
 
 - If the journal write fails (unreadable log policy, message size cap
