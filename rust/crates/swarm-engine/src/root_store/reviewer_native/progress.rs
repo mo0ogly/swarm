@@ -1,8 +1,11 @@
 //! Durable publication-progress register for native review jobs (protocol E1).
 //!
-//! NOT WIRED: no claim, controller, publisher or selector calls this module yet.
-//! Its own unit tests pass; that qualifies the register's transitions and
-//! refusals in isolation, not any engine behavior.
+//! Wired into the native reviewer: enrollment at claim, original-ready after
+//! the journal write, publication intention before custody, finalization with
+//! the terminal job phase (publication and claim retirement), and the
+//! selector/claim observation of "ready and never engaged". The unit tests
+//! here qualify transitions and refusals in isolation; engine behavior is
+//! evidenced separately by the S01-A candidate benches.
 //!
 //! The register answers one question the job ledger cannot: for a nonterminal
 //! review, has any publication been committed to start? A job row in phase

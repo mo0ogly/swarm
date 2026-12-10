@@ -545,20 +545,9 @@ fn original_ready(root: &RootStore, id: &str, original_sha256: &str) -> Result<(
 }
 
 impl RootStore {
-    /// Select one fresh automatic review after real current controls. Requires
-    /// the actual owning mission lease and an active caller-maintained cycle
-    /// heartbeat. Saved reviewer/budget/provider/source guards remain authoritative;
-    /// no public request can supply automatic rights or reset consumption.
-    /// Returns None for explicitly paused/unconfigured planning or no new task;
-    /// an existing same-attempt result is not automatically retried or declared
-    /// fresh. A retained running review requires explicit reconciliation, except
-    /// in the one locally proven case of [`Self::ready_departed_review`], which is
-    /// passed over without touching it so that a later task can be examined.
-    /// Runs foreground; no task acceptance or whole-mission completion follows.
-    /// Errors preserve actual claim/result Work and original cleanup/IO causes.
     /// Decide whether one running review may be passed over by the selector.
     ///
-    /// `true` only when all hold for this exact job: phase permitted with its
+    /// `passable` is true only when all hold for `job`: phase permitted with its
     /// permission; enrolled, ready and with no publication intention (E1); the
     /// stored original matches the recorded hash and is a complete, waited,
     /// non-failed call with a reply; and the existing guards confirm the
@@ -569,38 +558,90 @@ impl RootStore {
     /// Nothing is written, reconciled, refunded or restarted; the claim of the
     /// later task rechecks the register in its own transaction. Remote
     /// providers and escaped descendants are outside this proof.
-    fn ready_departed_review(&self,id:&str)->Result<bool,E>{
-        let job=store::job(&self.db,id).map_err(|e|E::Launch(Box::new(e)))?.ok_or(E::Refused("review-job-missing"))?;
+    fn ready_departed_review(&self,job:&store::Job)->Result<bool,E>{
         if job.phase!=store::Phase::Permitted || job.permission!=1{return Ok(false);}
-        let Some(row)=progress::ready_unengaged(&self.db,id).map_err(|e|E::Launch(Box::new(e)))? else{return Ok(false)};
-        let (original,hash)=journal::read(self,id)?;
+        let Some(row)=progress::ready_unengaged(&self.db,&job.id).map_err(|e|E::Launch(Box::new(e)))? else{return Ok(false)};
+        let (original,hash)=journal::read(self,&job.id)?;
         if row.receipt_sha256.as_deref()!=Some(hash.as_str()) || original.failed || !original.waited
             || !original.output_complete || original.original_reply.is_none(){return Ok(false);}
-        Ok(publication::quiescent(&job,publication::OwnerBoundary::ConfirmedDeparted).is_ok())
+        Ok(publication::quiescent(job,publication::OwnerBoundary::ConfirmedDeparted).is_ok())
     }
+    /// Select one fresh automatic review after real current controls. Requires
+    /// the actual owning mission lease and an active caller-maintained cycle
+    /// heartbeat. Saved reviewer/budget/provider/source guards remain authoritative;
+    /// no public request can supply automatic rights or reset consumption.
+    /// Returns None for explicitly paused/unconfigured planning or no new task;
+    /// an existing same-attempt result is not automatically retried or declared
+    /// fresh. A retained running review requires explicit reconciliation, except
+    /// in the one locally proven case of [`Self::ready_departed_review`], which is
+    /// passed over without touching it so that a later task can be examined.
+    /// Either decision about a retained running review is recorded once in its
+    /// producer's mission journal (`selector-pass` Info, `selector-hold` Warn);
+    /// a failed journal write never changes the decision and is reported with
+    /// the later review's diagnostic failures when one runs.
+    /// Runs foreground; no task acceptance or whole-mission completion follows.
+    /// Errors preserve actual claim/result Work and original cleanup/IO causes.
     pub fn run_next_mission_review(&self,lease:&crate::MissionLease)->Result<Option<TaskReviewOutcome>,E>{
+        const HOLD:&str="review-running-state-requires-reconciliation";
         let id=crate::root_store::mission_supervision_store::bound_mission_work(self,lease)
             .map_err(|e|caused("mission-review-lease",e))?.to_owned();
         let work=self.read_work(&id)?;
         let Some(planning)=work.planning.as_ref() else{return Ok(None)};
         if planning.paused || !planning.failure.is_empty() || planning.reviewer.is_none(){return Ok(None)}
+        let observed=diagnostics::Failures::default();
         for task in work.tasks.iter().flatten().filter(|t|t.status=="submitted" && t.automatic_validation.is_some()){
             let Some(attempt)=task.attempts.as_ref().and_then(|a|a.last()) else{continue};
             if attempt.status!="completed"{continue;}
             if let Some(review)=task.independent_review.as_ref().filter(|r|r.attempt==attempt.id){
                 if review.state=="running"{
-                    match self.ready_departed_review(&review.id){
+                    // Without a ledger row there is no verified producer scope:
+                    // the refusal stands and no journal event can be attributed.
+                    let job=store::job(&self.db,&review.id).map_err(|e|E::Launch(Box::new(e)))?.ok_or(E::Refused(HOLD))?;
+                    let decision=self.ready_departed_review(&job);
+                    diagnostics::selector(self,&job,if matches!(decision,Ok(true)){None}else{Some(HOLD)},&observed);
+                    match decision{
                         Ok(true)=>continue,
-                        Ok(false)=>return Err(E::Refused("review-running-state-requires-reconciliation")),
-                        Err(cause)=>return Err(E::Cleanup{primary:Some(Box::new(E::Refused("review-running-state-requires-reconciliation"))),cleanup:Box::new(cause)}),
+                        Ok(false)=>return Err(selector_observed(E::Refused(HOLD),observed.into_inner())),
+                        Err(cause)=>return Err(selector_observed(E::Cleanup{primary:Some(Box::new(E::Refused(HOLD))),cleanup:Box::new(cause)},observed.into_inner())),
                     }
                 }
                 continue;
             }
             let request=task_validation::Request{schema_version:1,event_id:crate::generate_identifier("mission-review-").map_err(E::Runtime)?,expected_revision:work.revision,task_id:task.id.clone()};
             let raw=serde_json::to_vec(&request).map_err(|e|caused("mission-review-request",e))?;
-            return self.run_task_review_using(&id,&raw,Some(lease)).map(Some);
+            let observed=observed.into_inner();
+            return match self.run_task_review_using(&id,&raw,Some(lease)){
+                Ok(mut outcome)=>{
+                    outcome.review_diagnostic_failures.extend(observed);
+                    outcome.review_diagnostic_failures.sort_unstable();
+                    outcome.review_diagnostic_failures.dedup();
+                    Ok(Some(outcome))
+                }
+                Err(error)=>Err(selector_observed(error,observed)),
+            };
         }
         Ok(None)
+    }
+}
+
+/// Attach the selector's own journal failures to an error without replacing
+/// it. No failure returns the error unchanged; an error that already carries
+/// review diagnostic failures receives the additional codes, sorted and
+/// deduplicated; any other error becomes the primary of a diagnostics wrapper,
+/// whose stable code and recorded-Work projection remain those of the primary.
+fn selector_observed(error:E,mut observed:Vec<&'static str>)->E{
+    if observed.is_empty(){return error;}
+    match error{
+        E::ReviewDiagnostics{primary,mut failures}=>{
+            failures.append(&mut observed);
+            failures.sort_unstable();
+            failures.dedup();
+            E::ReviewDiagnostics{primary,failures}
+        }
+        primary=>{
+            observed.sort_unstable();
+            observed.dedup();
+            E::ReviewDiagnostics{primary:Box::new(primary),failures:observed}
+        }
     }
 }

@@ -19,6 +19,20 @@ Cases (``--case``), each on its own prepared Work:
   refusal while the owner lives; after it is killed, lot B is reviewed.
 - ``awaiting-original``: killed before the reviewer ran. Expected: selector
   refusal, lot B not reviewed; lot A is left for its own recovery path.
+- ``claim-retired``: killed right after the claim, before any helper or
+  permission. Expected: selector refusal; once the claim's own recorded
+  preflight validity has passed, the existing public retirement ends it and
+  its register row is final with the retirement event as intention; exact
+  replay changes nothing; the next watch reviews a task again.
+- ``claim-recheck``: as ``ready-departed``, but the watch itself is stopped
+  under ``gdb`` between its selector decision and lot B's claim, and lot A's
+  publication is engaged meanwhile by a real reconciliation killed after its
+  intention. Expected: lot B's claim refuses inside its own transaction, lot B
+  not reviewed; after lot A is reconciled a second watch reviews lot B.
+
+Every watch observation also reads the selector's journal events for lot A:
+one ``selector-pass`` (Info) when it was passed over, one ``selector-hold``
+(Warn, with its recovery) when the selector stopped on it, never one per cycle.
 
 No SQL write, SDK, engine test hook, paid model, acceptance or global watchdog.
 One read-only register query per observation is evidence, never authority.
@@ -26,6 +40,7 @@ PASS covers these fixture journeys with an inert local reviewer; remote
 providers, escaped descendants and parallel reviewers are not covered.
 """
 import argparse
+import datetime
 import json
 import os
 from pathlib import Path
@@ -55,6 +70,13 @@ ENGAGED = 'reviewer_candidate::sources::job::<swarm_engine::root_store::review_p
 # That earlier call: the job is claimed and the reviewer has not produced an original.
 AWAITING = 'reviewer_candidate::sources::job::<core::option::Option<swarm_engine::root_store::review_preview::reviewer_candidate::material::Material>'
 REFUSAL = 'review-running-state-requires-reconciliation'
+# Entered with the committed claim, before any helper process or permission.
+CLAIMED = 'swarm_engine::root_store::review_preview::reviewer_candidate::runtime::execute_using'
+# Entered by a fresh review after the selector chose its task and before the
+# claim transaction is opened: no SQL lock is held at this stop.
+CLAIMING = 'swarm_engine::root_store::review_preview::reviewer_candidate::claim::record_using_candidate'
+HOLD_EVENT = ('review-warn', 'selector-hold', REFUSAL, 'warn', 'refused', 'reconcile-current-review')
+PASS_EVENT = ('review-info', 'selector-pass', None, 'info', 'observed', None)
 
 
 def watch_program(prefixes, reviewer_prompt, review_program):
@@ -131,7 +153,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ['binary', 'sources', 'source-inventory', 'previous', 'output']:
         p.add_argument('--' + name, type=Path, required=True)
-    p.add_argument('--case', choices=['ready-departed', 'engaged', 'live-owner', 'awaiting-original'], default='ready-departed')
+    p.add_argument('--case', choices=['ready-departed', 'engaged', 'live-owner', 'awaiting-original', 'claim-retired', 'claim-recheck'], default='ready-departed')
     a = p.parse_args()
     binary = a.binary.resolve(strict=True); previous = a.previous.resolve(strict=True); out = a.output.resolve()
     out.mkdir(mode=0o700, exist_ok=False)
@@ -167,6 +189,22 @@ def main():
             """Read one register row read-only; evidence, never authority."""
             return rows(owned, 'SELECT state,sequence,receipt_sha256,intent_id,intent_mode FROM native_review_progress WHERE job_id=?', (job,))
 
+        def selector_events(review_id):
+            """Read the selector's journal events about one review, in order.
+
+            Read-only evidence from the producer's mission journal. Each item is
+            (kind, phase, cause, level, outcome, resume); facts are checked here.
+            """
+            found = []
+            for kind, message in rows(owned, "SELECT kind,message FROM agent_logs WHERE kind LIKE 'review-%' ORDER BY seq", ()):
+                event = json.loads(message)
+                if not str(event.get('phase', '')).startswith('selector-') or event['facts'].get('review_id') != review_id:
+                    continue
+                assert event['component'] == 'swarm-engine' and event['family'] == 'review' and event['operation'] == 'task-review', event
+                assert event['facts']['reconciliation_required'] is True and event['facts']['passed_over'] == (event['cause'] is None), event
+                found.append((kind, event['phase'], event['cause'], event['level'], event['outcome'], event.get('resume')))
+            return found
+
         start = show('start')
         assert all(task(start, n)['status'] == 'submitted' and not task(start, n).get('independent_review') for n in lots.values())
         assert not start['planning'].get('paused') and start['planning']['reviewer'].get('calls', 0) == 0
@@ -191,7 +229,8 @@ def main():
         install(provider_program(dict(case='pass', source='', marker_event=a_intent['event_id'])))
         a_intent['expected_revision'] = show('a-pre-admission')['revision']
         hold = out / 'release-owner' if a.case == 'live-owner' else None
-        location = {'engaged': ('rbreak', ENGAGED), 'awaiting-original': ('rbreak', AWAITING)}.get(a.case, ('break', BREAKPOINT))
+        location = {'engaged': ('rbreak', ENGAGED), 'awaiting-original': ('rbreak', AWAITING),
+                    'claim-retired': ('break', CLAIMED)}.get(a.case, ('break', BREAKPOINT))
         debugger = stopped_under_debugger(binary, root, work, a_intent, environment, out, location, hold)
         stopped_state = show('a-stopped'); a_review = task(stopped_state, lots['a'])['independent_review']
         assert a_review['state'] == 'running' and stopped_state['planning']['reviewer']['calls'] == 1
@@ -199,7 +238,13 @@ def main():
         job_sql = 'SELECT phase,permission,receipt_sha256,published_revision FROM native_review_jobs WHERE id=?'
         a_register = register(a_review['id']); job_before = rows(owned, job_sql, (a_review['id'],))
         assert len(a_register) == 1 and len(job_before) == 1, (a_register, job_before)
-        if a.case == 'awaiting-original':
+        assert selector_events(a_review['id']) == []
+        if a.case == 'claim-retired':
+            # Killed with the claim committed and nothing else: no helper, no permission.
+            assert not private.exists() and a_register == [('awaiting_original', 1, None, None, None)], a_register
+            assert job_before == [('claimed', 0, None, None)], job_before
+            frame = None
+        elif a.case == 'awaiting-original':
             # Killed before the reviewer ran: no original, nothing to compare later.
             assert not private.exists() and a_register == [('awaiting_original', 1, None, None, None)], a_register
             # Observed on the first run: the permission is already committed at this
@@ -213,7 +258,7 @@ def main():
             assert original['waited'] and original['output_complete'] and not original['failed'] and original['exit_code'] == 0
             assert job_before == [('permitted', 1, None, None)], job_before
             assert a_register[0][2] == fixture.digest(body), a_register
-        if a.case == 'awaiting-original':
+        if a.case in ('awaiting-original', 'claim-retired'):
             pass
         elif a.case == 'engaged':
             assert a_register[0][0] == 'publication_committed' and a_register[0][1] == 3 and a_register[0][3] and a_register[0][4] == 'verdict', a_register
@@ -241,6 +286,41 @@ def main():
                 review_calls=after['planning']['reviewer']['calls'], a_register=register(a_review['id']),
                 a_job=rows(owned, job_sql, (a_review['id'],)), a_original_unchanged=(private.read_bytes() if private.exists() else None) == frame,
                 a_review_record_unchanged=task(after, lots['a'])['independent_review'] == a_review,
+                a_selector_events=selector_events(a_review['id']),
+                planning_failure=after['planning'].get('failure') or '', stderr_tail=stderr[-500:])
+            watches.append(observed); fixture.publish(out / 'watches-observed.json', watches)
+            return observed
+
+        def watch_stopped_before_claim(label, script):
+            """Run one real watch under gdb, stop it entering lot B's claim, run ``script``, resume.
+
+            The stop is after the selector's decision and before the claim opens
+            its transaction. All watch threads are stopped meanwhile, including
+            its lease heartbeat; the observation records what the watch then
+            did, without judging it. gdb chatter shares the retained streams;
+            only complete JSON lines are read as watch records.
+            """
+            install(program); target = out / label; target.mkdir(mode=0o700)
+            argv = ['gdb', '-q', '-batch', '-ex', 'set confirm off', '-ex', 'set pagination off',
+                    '-ex', 'set follow-fork-mode parent', '-ex', 'set detach-on-fork on',
+                    '-ex', 'break ' + CLAIMING, '-ex', 'run', '-ex', "shell sh '" + str(script) + "'", '-ex', 'continue',
+                    '--args', str(binary), 'mission', 'watch', work, '--root', str(root), '--json']
+            fixture.publish(target / 'command.json', dict(argv=argv, global_watchdog=None))
+            done = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL, env=environment)
+            fixture.publish(target / 'watch.stdout', done.stdout); fixture.publish(target / 'watch.stderr', done.stderr)
+            text = done.stdout.decode(errors='replace'); stderr = done.stderr.decode(errors='replace')
+            assert len(re.findall(r'Breakpoint \d+, ', text)) == 1, 'the watch must stop exactly once entering the claim'
+            records = [json.loads(line) for line in text.splitlines() if line.startswith('{')]
+            after = show('after-' + label); b_review = task(after, lots['b']).get('independent_review') or {}
+            observed = dict(label=label, exit=re.findall(r'exited with code (\d+)', text) or re.findall(r'exited normally', text),
+                stopped_by_helper=False, events=[r.get('event') for r in records],
+                selector_refusal_seen=REFUSAL in stderr or REFUSAL in text,
+                b_state=b_review.get('state'), b_review_id=b_review.get('id'),
+                a_state=task(after, lots['a'])['independent_review']['state'],
+                review_calls=after['planning']['reviewer']['calls'], a_register=register(a_review['id']),
+                a_job=rows(owned, job_sql, (a_review['id'],)), a_original_unchanged=(private.read_bytes() if private.exists() else None) == frame,
+                a_review_record_unchanged=task(after, lots['a'])['independent_review'] == a_review,
+                a_selector_events=selector_events(a_review['id']),
                 planning_failure=after['planning'].get('failure') or '', stderr_tail=stderr[-500:])
             watches.append(observed); fixture.publish(out / 'watches-observed.json', watches)
             return observed
@@ -250,6 +330,7 @@ def main():
             assert observed['selector_refusal_seen'] and observed['b_state'] is None and observed['review_calls'] == 1, observed
             assert observed['a_state'] == 'running' and observed['a_register'] == a_register and observed['a_job'] == job_before, observed
             assert observed['a_original_unchanged'] and observed['a_review_record_unchanged'], observed
+            assert observed['a_selector_events'][-1] == HOLD_EVENT and observed['a_selector_events'].count(HOLD_EVENT) == 1, observed
 
         def reviewed(observed, expected_register):
             """Require lot B really reviewed by the watch and lot A's register as given."""
@@ -269,12 +350,65 @@ def main():
         if a.case == 'ready-departed':
             reviewed(watch('watch'), a_register)
             assert watches[-1]['a_state'] == 'running' and watches[-1]['a_job'] == job_before and watches[-1]['a_review_record_unchanged']
+            assert watches[-1]['a_selector_events'] == [PASS_EVENT], watches[-1]
             final_register = reconcile()
         elif a.case == 'engaged':
             # Publication intention committed, owner gone: never passed over.
             refused(watch('watch-engaged'))
             final_register = reconcile()
             reviewed(watch('watch-after-reconcile'), final_register)
+            assert watches[-1]['a_selector_events'] == [HOLD_EVENT], watches[-1]
+        elif a.case == 'claim-recheck':
+            # Lot A becomes engaged after the selector passed it over and before
+            # lot B's claim: a real reconciliation killed right after its intention.
+            inner = ['gdb', '-q', '-batch', '-ex', 'set confirm off', '-ex', 'set pagination off',
+                     '-ex', 'set follow-fork-mode parent', '-ex', 'set detach-on-fork on', '-ex', 'rbreak ' + ENGAGED,
+                     '-ex', 'run', '-ex', 'kill', '--args', str(binary), 'task', 'review-reconcile', a_review['id'], '--root', str(root), '--json']
+            script = out / 'engage-a.sh'
+            fixture.publish(script, ("exec " + " ".join("'" + part + "'" for part in inner)
+                + " >'" + str(out / 'engage-a.gdb.stdout') + "' 2>'" + str(out / 'engage-a.gdb.stderr') + "' </dev/null\n").encode())
+            observed = watch_stopped_before_claim('watch-recheck', script)
+            engaged_text = (out / 'engage-a.gdb.stdout').read_bytes().decode(errors='replace')
+            assert re.search(r'Breakpoint \d+, ', engaged_text) and 'killed' in engaged_text, 'lot A was not engaged at the stop'
+            engaged_register = observed['a_register']
+            assert engaged_register[0][0] == 'publication_committed' and engaged_register[0][1] == 3 and engaged_register[0][4] == 'verdict', observed
+            assert observed['selector_refusal_seen'] and observed['b_state'] is None and observed['review_calls'] == 1, observed
+            assert observed['a_state'] == 'running' and observed['a_job'] == job_before and observed['a_original_unchanged'], observed
+            # The selector passed lot A over; the refusal came from lot B's claim.
+            assert observed['a_selector_events'] == [PASS_EVENT], observed
+            final_register = reconcile()
+            reviewed(watch('watch-after-reconcile'), final_register)
+        elif a.case == 'claim-retired':
+            refused(watch('watch-claimed'))
+            # Contract wait: retirement requires the claim's own recorded preflight
+            # validity to have passed. The instant is read from the job row; this
+            # is not a watchdog and nothing is shortened or rewritten.
+            until = rows(owned, 'SELECT preflight_until FROM native_review_jobs WHERE id=?', (a_review['id'],))[0][0]
+            stamp = datetime.datetime.fromisoformat(until[:26].rstrip('Z') + '+00:00')
+            waited = max(0.0, (stamp - datetime.datetime.now(datetime.timezone.utc)).total_seconds())
+            time.sleep(waited + 1.0)
+            retire = dict(schema_version=1, event_id='candidate-retire-a', expected_revision=show('retire-work')['revision'], task_id=lots['a'])
+            retired = call('a-retire', ['task', 'review-retire-unstarted', a_review['id']], retire)
+            assert not retired['review_recorded'] and not retired['verdict_applicable'] and not retired['task_accepted'] and not retired['replayed'], retired
+            final_register = register(a_review['id'])
+            assert final_register == [('final', 3, None, 'candidate-retire-a', 'claim-retired')], final_register
+            assert rows(owned, job_sql, (a_review['id'],))[0][:2] == ('refused', 0)
+            replayed = call('a-retire-replay', ['task', 'review-retire-unstarted', a_review['id']], retire)
+            assert replayed['replayed'] and register(a_review['id']) == final_register, replayed
+            retired_state = show('after-retire')
+            assert not task(retired_state, lots['a']).get('independent_review') and retired_state['planning']['reviewer']['calls'] == 1
+            fixture.publish(out / 'a-retired.json', dict(preflight_until=until, waited_seconds=waited, register=final_register, outcome=retired))
+            # Lot A is free again: the watch reviews the first eligible task afresh.
+            install(program)
+            code, records, stopped = base.watch_once(binary, root, work, environment, out / 'watch-after-retire')
+            after = show('after-watch-after-retire'); fresh = task(after, lots['a']).get('independent_review') or {}
+            watches.append(dict(label='watch-after-retire', exit=code, stopped_by_helper=stopped, events=[r.get('event') for r in records],
+                a_state=fresh.get('state'), a_review_id=fresh.get('id'), b_review_id=None, review_calls=after['planning']['reviewer']['calls'],
+                a_register=register(a_review['id']), a_selector_events=selector_events(a_review['id'])))
+            fixture.publish(out / 'watches-observed.json', watches)
+            assert fresh.get('state') == 'passed' and fresh['id'] != a_review['id'] and after['planning']['reviewer']['calls'] == 2, watches[-1]
+            assert register(fresh['id'])[0][0] == 'final' and register(a_review['id']) == final_register
+            assert watches[-1]['a_selector_events'] == [HOLD_EVENT], watches[-1]
         elif a.case == 'awaiting-original':
             # Owner gone before any original: nothing proves lot A's call ended well.
             refused(watch('watch-awaiting-original'))
@@ -286,12 +420,17 @@ def main():
             assert debugger.wait() is not None
             assert 'killed' in (out / 'a-review.gdb.stdout').read_bytes().decode(errors='replace')
             reviewed(watch('watch-after-departure'), a_register)
+            assert watches[-1]['a_selector_events'] == [HOLD_EVENT, PASS_EVENT], watches[-1]
             final_register = reconcile()
         final = show('final'); b_id = watches[-1]['b_review_id']
         if a.case == 'awaiting-original':
             # Lot A is left as found for its owner's recovery path; lot B stays unreviewed.
             b_register = None
             assert b_id is None and final['planning']['reviewer']['calls'] == 1
+        elif a.case == 'claim-retired':
+            # The fresh review went to lot A; lot B was not reached by this single cycle.
+            b_register = None
+            assert b_id is None and final['planning']['reviewer']['calls'] == 2
         else:
             b_register = register(b_id)
             assert b_register and b_register[0][0] == 'final', b_register

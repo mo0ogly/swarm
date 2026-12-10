@@ -301,7 +301,7 @@ impl Attempt<'_> {
         };
         let (level, outcome) = match (severity_phase, cause) {
             (_, None) => ("info", "observed"),
-            ("preflight" | "reservation" | "reply", Some(_)) => ("warn", "refused"),
+            ("preflight" | "reservation" | "reply" | SELECTOR_HOLD, Some(_)) => ("warn", "refused"),
             (_, Some(_)) => ("error", "failed"),
         };
         let event = Event {
@@ -369,6 +369,56 @@ impl Attempt<'_> {
             self.failures.borrow_mut().push(error.code());
         }
     }
+}
+
+/// Phase of the one event recording that the automatic selector passed over
+/// a retained running review. Event vocabulary, not operator policy.
+const SELECTOR_PASS: &str = "selector-pass";
+/// Phase of the one event recording that the automatic selector stopped on a
+/// retained running review that requires explicit reconciliation.
+const SELECTOR_HOLD: &str = "selector-hold";
+
+/// Record the automatic selector's decision about one retained running review
+/// in its producer's mission journal, through the same restricted emitter as
+/// the review's own phases.
+///
+/// `job` is the retained review's ledger row: its producer agent, Work,
+/// revision and attempt form the scope, and its request digest is the
+/// correlation, so the event joins that review's earlier events. `cause` is
+/// `None` when the review was passed over (Info) and the stable refusal code
+/// when the selector stopped on it (Warn, with the known recovery). Facts name
+/// only the engine review id and task id. The emitter deduplicates on
+/// (correlation, phase, cause): a watch that meets the same review at every
+/// cycle writes one event per decision, not one per cycle.
+///
+/// Never changes the decision. An unreadable log policy, a changed agent
+/// scope, the size cap or any sink error is pushed to `failures` as a stable
+/// code and nothing is written; a failed write is attempted again at the next
+/// selection because no event marks it as seen.
+pub(super) fn selector(root: &RootStore, job: &Job, cause: Option<&'static str>, failures: &Failures) {
+    let cap = match root.settings().and_then(|settings| {
+        settings.values.agent_execution_policy().map_err(|_| E::Refused("review-diagnostic-policy-unavailable"))
+    }) {
+        Ok(policy) => policy.log_message_max_bytes.0.map(|v| v.0),
+        Err(_) => {
+            failures.borrow_mut().push("review-diagnostic-policy-unavailable");
+            return;
+        }
+    };
+    let scope = Scope {
+        agent: job.producer_id.clone(),
+        work: job.work_id.clone(),
+        revision: job.work_revision,
+        producer_attempt: job.attempt_id.clone(),
+        cap,
+    };
+    let last_phase = Cell::new(None);
+    let attempt = Attempt { scope: &scope, last_phase: &last_phase, correlation: &job.request_sha256, failures };
+    let phase = if cause.is_none() { SELECTOR_PASS } else { SELECTOR_HOLD };
+    attempt.emit_elapsed(root, phase, 0, cause, serde_json::json!({
+        "review_id": job.id, "task_id": job.task_id,
+        "passed_over": cause.is_none(), "reconciliation_required": true,
+    }));
 }
 
 /// Reservation fields from the committed Work and job, with no provider or
