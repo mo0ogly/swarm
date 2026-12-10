@@ -23,7 +23,9 @@ Cases (``--case``), each on its own prepared Work:
   permission. Expected: selector refusal; once the claim's own recorded
   preflight validity has passed, the existing public retirement ends it and
   its register row is final with the retirement event as intention; exact
-  replay changes nothing; the next watch reviews a task again.
+  replay changes nothing; the next watch reviews lot A again and, staying in
+  service, may start lot B before the helper's stop (then a recorded
+  interrupted call).
 - ``claim-recheck``: as ``ready-departed``, but the watch itself is stopped
   under ``gdb`` between its selector decision and lot B's claim, and lot A's
   publication is engaged meanwhile by a real reconciliation killed after its
@@ -432,12 +434,28 @@ def main():
             after = show('after-watch-after-retire'); fresh = task(after, lots['a']).get('independent_review') or {}
             retire_stderr = (out / 'watch-after-retire' / 'watch.stderr').read_bytes().decode(errors='replace')
             assert STALE_CONTROLS not in retire_stderr, retire_stderr[-500:]
+            # A watch that stays in service goes on to lot B after lot A. The helper's
+            # SIGINT follows the first review event, so lot B's call may have started:
+            # it then ends as a recorded interrupted call, never as a silent loss.
+            # (Until the controls recheck fix the watch died after lot A and exactly
+            # two calls were seen; that first v3 run is retained as a bench failure.)
+            later = task(after, lots['b']).get('independent_review') or {}
+            interrupted = [r for r in records if r.get('event') == 'mission-review-interrupted']
             watches.append(dict(label='watch-after-retire', exit=code, stopped_by_helper=stopped, events=[r.get('event') for r in records],
                 controls_refused_unchanged_source=False,
                 a_state=fresh.get('state'), a_review_id=fresh.get('id'), b_review_id=None, review_calls=after['planning']['reviewer']['calls'],
+                b_started_state=later.get('state'), b_started_review_id=later.get('id'), interrupted=interrupted,
                 a_register=register(a_review['id']), a_selector_events=selector_events(a_review['id'])))
             fixture.publish(out / 'watches-observed.json', watches)
-            assert fresh.get('state') == 'passed' and fresh['id'] != a_review['id'] and after['planning']['reviewer']['calls'] == 2, watches[-1]
+            assert fresh.get('state') == 'passed' and fresh['id'] != a_review['id'], watches[-1]
+            assert after['planning']['reviewer']['calls'] == (3 if later else 2), watches[-1]
+            if later:
+                assert later['state'] in ('passed', 'error'), watches[-1]
+                if later['state'] == 'error':
+                    assert len(interrupted) == 1 and interrupted[0]['reason'] == 'sigint' and interrupted[0]['failed_call_recorded'] is True \
+                        and interrupted[0]['decision_applied'] is False and interrupted[0]['task_accepted'] is False, watches[-1]
+            else:
+                assert not interrupted, watches[-1]
             assert register(fresh['id'])[0][0] == 'final' and register(a_review['id']) == final_register
             assert watches[-1]['a_selector_events'] == [HOLD_EVENT], watches[-1]
         elif a.case == 'awaiting-original':
@@ -483,9 +501,10 @@ def main():
             b_register = None
             assert b_id is None and final['planning']['reviewer']['calls'] == 1
         elif a.case == 'claim-retired':
-            # The fresh review went to lot A; lot B was not reached by this single cycle.
+            # The fresh review went to lot A; lot B's own call, if the watch reached
+            # it before the stop, is recorded in the watch observation above.
             b_register = None
-            assert b_id is None and final['planning']['reviewer']['calls'] == 2
+            assert b_id is None and final['planning']['reviewer']['calls'] == watches[-1]['review_calls']
         else:
             b_register = register(b_id)
             assert b_register and b_register[0][0] == 'final', b_register
