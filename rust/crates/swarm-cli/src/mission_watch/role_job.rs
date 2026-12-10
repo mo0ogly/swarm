@@ -102,6 +102,7 @@ pub(super) fn start<'scope, 'env>(
             .unwrap_or_else(|payload| Err(panicked(payload)));
             let result = deferred_scope_change(role, &work, result, &mut recorded, &mut output);
             let result = deferred_selection(role, &work, result, recorded.as_ref(), &mut output);
+            let result = deferred_review_request(role, &work, result, recorded.as_ref(), &mut output);
             Report { result, output, recorded }
         })
         .map_err(|error| phase("mission-watch-role-thread", error))
@@ -166,6 +167,61 @@ fn deferred_selection(
     let publication = emit(output, &json!({"schema_version":1,"event":"mission-role-observation-stale",
         "phase":"planner","work":work,"expected_revision":expected,"observed_revision":observed,
         "causes":causes,"claim_attempted":true,"claim_recorded":false,
+        "provider_attempted":false,"fresh_observation_required":true,
+        "provider_retry_authorized":false,"mission_complete":false,
+        "observation_is_permission":false}));
+    match publication {
+        Ok(()) => Ok(()),
+        Err(publication) => {
+            let CliError::Root(original) = wrapped else { unreachable!("constructed Root wrapper"); };
+            Err(join(Some(*original), publication))
+        }
+    }
+}
+/// Reobserve a reviewer request refused only because the Work moved under it.
+///
+/// The reviewer role builds its review request on the revision its selector
+/// read; when another role records a newer revision before the claim, the
+/// engine refuses that stale request. That refusal is a changed precondition,
+/// not a failure of the review: without this adapter it ended the watch
+/// (finding P-09, observed by a thread trace on image 913596a9).
+///
+/// Qualifies only when all hold: the role is the reviewer; this job recorded
+/// no Work and wrote no output; the error carries no recorded Work anywhere
+/// in its chain (in this producer every error after a recorded claim is
+/// `WorkRecorded`); and the error is exactly the engine's stale-revision
+/// refusal, either `task-validation-revision-conflict` from the review
+/// source observation or `review-revision-conflict` from the candidate pin.
+/// A cleanup or diagnostic envelope, any other code, role or recorded state
+/// keeps the original error and still ends the watch.
+///
+/// Effect: one `mission-role-observation-stale` event with the retained
+/// causes and explicit no-claim/no-provider facts, then `Ok`. Nothing is
+/// retried here: the next saved-cadence pass re-reads the Work and every real
+/// guard, budget and selector decision applies again. An output failure
+/// preserves both causes. The controls role and the planner's mutation guard
+/// keep their own existing treatment.
+fn deferred_review_request(
+    role: Role,
+    work: &str,
+    result: Result<(), RootError>,
+    recorded: Option<&(String, i64)>,
+    output: &mut Vec<u8>,
+) -> Result<(), RootError> {
+    let Err(error) = result else { return result; };
+    let stale = role == Role::Reviewer && recorded.is_none() && output.is_empty()
+        && error.recorded_work().is_none()
+        && match &error {
+            RootError::Launch(cause) => matches!(**cause,
+                swarm_engine::AgentLaunchError::Refused("task-validation-revision-conflict")),
+            RootError::Refused(code) => *code == "review-revision-conflict",
+            _ => false,
+        };
+    if !stale { return Err(error); }
+    let wrapped = CliError::Root(Box::new(error));
+    let causes = crate::safe_causes(&wrapped);
+    let publication = emit(output, &json!({"schema_version":1,"event":"mission-role-observation-stale",
+        "phase":"reviewer","work":work,"causes":causes,"claim_recorded":false,
         "provider_attempted":false,"fresh_observation_required":true,
         "provider_retry_authorized":false,"mission_complete":false,
         "observation_is_permission":false}));
@@ -494,6 +550,51 @@ mod tests {
         for error in [RootError::Refused("revision_conflict"), RootError::WorkRecorded{primary:Box::new(conflict(2,Some(3))),work:"work".into(),revision:2}, RootError::Cleanup{primary:Some(Box::new(conflict(2,Some(3)))),cleanup:Box::new(RootError::Refused("fixture-close"))}] {
             assert!(deferred_selection(Role::Planner, "work", Err(error), None, &mut Vec::new()).is_err());
         }
+    }
+
+    /// Only the reviewer's exact unrecorded stale-revision refusal is deferred.
+    /// Other roles, codes, envelopes, recorded state or prior output keep the
+    /// original error; the planner's mutation guard stays with its own adapter.
+    #[test]
+    fn reviewer_stale_request_defers_without_claim() {
+        fn source() -> RootError {
+            RootError::Launch(Box::new(swarm_engine::AgentLaunchError::Refused("task-validation-revision-conflict")))
+        }
+        for error in [source(), RootError::Refused("review-revision-conflict")] {
+            let mut output = Vec::new();
+            deferred_review_request(Role::Reviewer, "work", Err(error), None, &mut output).unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&output).unwrap();
+            assert_eq!(value["event"], "mission-role-observation-stale");
+            assert_eq!(value["phase"], "reviewer");
+            assert_eq!(value["work"], "work");
+            assert_eq!(value["claim_recorded"], false);
+            assert_eq!(value["provider_attempted"], false);
+            assert_eq!(value["provider_retry_authorized"], false);
+            assert_eq!(value["fresh_observation_required"], true);
+            assert!(value["causes"].as_array().unwrap().iter().any(|v| v.as_str().is_some_and(|code| code.ends_with("revision-conflict"))));
+        }
+        for role in [Role::Controls, Role::Planner] {
+            let mut output = Vec::new();
+            assert!(deferred_review_request(role, "work", Err(source()), None, &mut output).is_err());
+            assert!(output.is_empty());
+        }
+        assert!(deferred_review_request(Role::Reviewer, "work", Err(source()), Some(&("work".into(), 2)), &mut Vec::new()).is_err());
+        let mut existing = b"existing output".to_vec();
+        assert!(deferred_review_request(Role::Reviewer, "work", Err(source()), None, &mut existing).is_err());
+        assert_eq!(existing, b"existing output");
+        for error in [
+            RootError::Refused("task-validation-revision-conflict"),
+            RootError::Refused("review-running-state-requires-reconciliation"),
+            RootError::Launch(Box::new(swarm_engine::AgentLaunchError::Refused("review-revision-conflict"))),
+            RootError::Launch(Box::new(swarm_engine::AgentLaunchError::Refused("managed-review-inputs-stale"))),
+            RootError::WorkRecorded { primary: Box::new(source()), work: "work".into(), revision: 2 },
+            RootError::Cleanup { primary: Some(Box::new(source())), cleanup: Box::new(RootError::Refused("fixture-close")) },
+            RootError::Cleanup { primary: Some(Box::new(RootError::Refused("fixture-primary"))),
+                cleanup: Box::new(RootError::WorkRecorded { primary: Box::new(source()), work: "work".into(), revision: 2 }) },
+        ] {
+            assert!(deferred_review_request(Role::Reviewer, "work", Err(error), None, &mut Vec::new()).is_err());
+        }
+        assert!(deferred_review_request(Role::Reviewer, "work", Ok(()), None, &mut Vec::new()).is_ok());
     }
 
     /// Printed refusal text/recorded revision is insufficient to create the

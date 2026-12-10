@@ -25,9 +25,17 @@ reaches lot B and the watch exits with ``task-validation-revision-conflict``.
 ``--expect recheck`` (fixed image): the controls thread reaches lot B; the
 watch is then killed.
 
-Only the controls thread is judged. The reviewer role has the same stale
-request on a moved Work and still ends the watch with that code on both
-images (observed by a thread trace on 2026-12-10); it is outside this fix.
+Those two modes judge the controls thread only. The reviewer role has the same
+stale request on a moved Work; on image 913596a9 it still ended the watch
+with that code (thread trace and run ``s01-e1-bench-v5/recipe-01``, retained).
+
+``--expect reviewer-deferred`` (image with the reviewer adapter): after the
+same first hold, every thread is resumed with a one-shot breakpoint, any
+thread, on the reviewer's publication entry. The watch must not exit: it must
+emit ``mission-role-observation-stale`` for phase ``reviewer`` with no claim
+and no provider attempt, then really review a lot on a later pass and reach
+that publication entry, where it is killed. A run without that event proves
+nothing and fails as inconclusive.
 
 Earlier designs are retained as failed runs: waiting inside gdb for the other
 roles to move the Work (gdb does not service their fork events while its
@@ -63,6 +71,7 @@ from s01a_candidate_bench import watch_program
 HELD = 'swarm_engine::root_store::task_validation::managed_execution::acquire_job'
 CHECK = 'swarm_engine::root_store::task_validation::managed_execution::prepare_for_review'
 CONFLICT = 'task-validation-revision-conflict'
+PUBLICATION = 'swarm_engine::root_store::review_preview::reviewer_candidate::publication::record_mode'
 
 DRIVER = r'''
 import gdb, subprocess
@@ -80,19 +89,27 @@ else:
     print('P09-MARK held thread=%%d' %% held.num)
     done = subprocess.run(['sh', %(wait)r, 'revision-held'])
     print('P09-MARK read exit=%%d' %% done.returncode)
-    gdb.execute('tbreak %(check)s thread %%d' %% held.num)
-    gdb.execute('continue -a')
-    if not gdb.selected_inferior().pid:
-        print('P09-MARK exited-before-check')
-    else:
-        done = subprocess.run(['sh', %(wait)r, 'revision-at-check'])
-        print('P09-MARK at-check read=%%d' %% done.returncode)
-        gdb.execute('tbreak %(held)s thread %%d' %% held.num)
+    if %(reviewer)r:
+        gdb.execute('tbreak %(publication)s')
         gdb.execute('continue -a')
         if gdb.selected_inferior().pid:
-            print('P09-MARK reached-next-lot'); gdb.execute('kill')
+            print('P09-MARK reached-publication'); gdb.execute('kill')
         else:
             print('P09-MARK exited')
+    else:
+        gdb.execute('tbreak %(check)s thread %%d' %% held.num)
+        gdb.execute('continue -a')
+        if not gdb.selected_inferior().pid:
+            print('P09-MARK exited-before-check')
+        else:
+            done = subprocess.run(['sh', %(wait)r, 'revision-at-check'])
+            print('P09-MARK at-check read=%%d' %% done.returncode)
+            gdb.execute('tbreak %(held)s thread %%d' %% held.num)
+            gdb.execute('continue -a')
+            if gdb.selected_inferior().pid:
+                print('P09-MARK reached-next-lot'); gdb.execute('kill')
+            else:
+                print('P09-MARK exited')
 '''
 
 
@@ -107,7 +124,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ['binary', 'sources', 'source-inventory', 'previous', 'output']:
         p.add_argument('--' + name, type=Path, required=True)
-    p.add_argument('--expect', choices=['conflict', 'recheck'], required=True)
+    p.add_argument('--expect', choices=['conflict', 'recheck', 'reviewer-deferred'], required=True)
     a = p.parse_args()
     binary = a.binary.resolve(strict=True); previous = a.previous.resolve(strict=True); out = a.output.resolve()
     out.mkdir(mode=0o700, exist_ok=False)
@@ -121,6 +138,10 @@ def main():
             code, reply = invoke(binary, root, out, label, args, None, environment=environment)
             assert code == 0, (label, code, reply)
             return reply
+
+        def task_reviews(state):
+            """Count tasks of a public Work reply that carry a review record."""
+            return sum(1 for t in state['tasks'] if t.get('independent_review'))
 
         start = call('start', ['work', 'show', work])['work']
         assert all(next(t for t in start['tasks'] if t['id'] == n)['status'] == 'submitted' for n in lots.values())
@@ -138,7 +159,7 @@ def main():
         fixture.publish(wait, ("set -eu\n" + " ".join("'" + part + "'" for part in show) + " | " + reader
             + " > '" + str(out) + "/'\"$1\"\n").encode())
         driver = out / 'driver.py'
-        fixture.publish(driver, (DRIVER % dict(held=HELD, check=CHECK, wait=str(wait))).encode())
+        fixture.publish(driver, (DRIVER % dict(held=HELD, check=CHECK, wait=str(wait), publication=PUBLICATION, reviewer=a.expect == 'reviewer-deferred')).encode())
         argv = ['gdb', '-q', '-batch', '-x', str(driver), '--args', str(binary), 'mission', 'watch', work, '--root', str(root), '--json']
         fixture.publish(out / 'command.json', dict(argv=argv, global_watchdog=None))
         done = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL, env=environment)
@@ -151,16 +172,30 @@ def main():
         observed = dict(expect=a.expect, marks=marks, revision_held=held, revision_at_check=checked, revision_final=final,
             conflict_seen=CONFLICT in stderr or CONFLICT in text, exit=re.findall(r'exited with code (\d+)', text))
         fixture.publish(out / 'observed.json', observed)
-        assert marks[0].startswith('held thread=') and marks[1:3] == ['read exit=0', 'at-check read=0'], observed
-        assert checked is not None and checked > held, ('inconclusive: the Work did not move before the revision check', observed)
-        if a.expect == 'conflict':
+        if a.expect == 'reviewer-deferred':
+            records = [json.loads(line) for line in text.splitlines() if line.startswith('{')]
+            stale = [r for r in records if r.get('event') == 'mission-role-observation-stale' and r.get('phase') == 'reviewer']
+            observed['reviewer_stale_events'] = stale; observed['events'] = [r.get('event') for r in records]
+            fixture.publish(out / 'observed.json', observed)
+            assert marks[0].startswith('held thread=') and marks[1] == 'read exit=0', observed
+            assert stale, ('inconclusive: the reviewer met no moved Work', observed)
+            assert all(r['claim_recorded'] is False and r['provider_attempted'] is False and r['provider_retry_authorized'] is False
+                and r['fresh_observation_required'] is True and CONFLICT in r['causes'] for r in stale), observed
+            assert marks[2:] == ['reached-publication'] and not observed['exit'] and final > held, observed
+            assert task_reviews(call('final-work', ['work', 'show', work])['work']) >= 1, observed
+        else:
+            assert marks[0].startswith('held thread=') and marks[1:3] == ['read exit=0', 'at-check read=0'], observed
+            assert checked is not None and checked > held, ('inconclusive: the Work did not move before the revision check', observed)
+        if a.expect == 'reviewer-deferred':
+            pass
+        elif a.expect == 'conflict':
             assert marks[3:] == ['exited'] and observed['conflict_seen'] and observed['exit'] == ['02'], observed
         else:
             assert marks[3:] == ['reached-next-lot'], observed
         fixture.publish(out / 'result.json', dict(status='PASS_P09_CONTROLS_' + a.expect.upper(), root=str(root), work=work,
             binary_sha256=saved['binary_sha256'], pending_planner_inputs=waiting, paid_provider=False, sdk_used=False,
             global_watchdog=None, **observed))
-        print('PASS controls held over a moved Work: ' + a.expect)
+        print('PASS controls held over a moved Work: ' + a.expect)  # 'reviewer-deferred' judges the reviewer role
     except BaseException:
         fixture.publish(out / 'failure.json', dict(status='FAIL', cause=traceback.format_exc()))
         raise
