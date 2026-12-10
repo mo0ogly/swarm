@@ -23,9 +23,9 @@ min/median/max per phase.
 
 Limits: this is the reader path, outside the writer transaction; it measures
 the phase costs of the shared code, not the writer's hold time nor a
-neighbour's wait. Starting the owned server lets its runtime run one
-planning step on the prepared Work with the inert fixture provider; reads
-that collide with that movement are repeated and counted. One machine, one receipt size, warm page cache after the
+neighbour's wait. Planning is paused first by the public operation because
+the owned server embeds a conductor that otherwise moves the Work; a read
+that still collides with a moved revision is repeated and counted. One machine, one receipt size, warm page cache after the
 first sample (the first sample is kept and reported separately). It proves
 no gain and sets no threshold.
 """
@@ -65,6 +65,18 @@ def main():
     assert saved['status'] == 'PREPARED_TWO_LOTS_CONTROLLED_UNREVIEWED' and saved['binary_sha256'] == fixture.digest(binary.read_bytes())
     root = Path(saved['root']); a.work = saved['work']; a.task = saved['lots'][a.lot]
     environment = dict(os.environ, CODEX_HOME=str(root / 'codex-home')); environment.pop('SWARM_TRUST_TOKEN', None)
+    # The web server embeds a conductor. On the prepared Work its planner and
+    # controls roles ran concurrently, a controls recheck met the planner's new
+    # revision (task-validation-revision-conflict) and the server stopped
+    # (web-conductor-after-http; that run is retained). Planning is therefore
+    # paused first through the normal public operation, so the Work is at rest.
+    code, shown = invoke(binary, root, out, 'work-before-pause', ['work', 'show', a.work], None, environment=environment)
+    assert code == 0, shown
+    if not shown['work']['planning'].get('paused'):
+        code, paused = invoke(binary, root, out, 'planning-pause', ['planning', 'pause', a.work], dict(schema_version=1,
+            event_id='s01b-measure-pause-' + a.lot, expected_revision=shown['work']['revision'],
+            reason='Keep the Work at rest while its recorded receipt is read'), environment=environment)
+        assert code == 0, paused
     server = native.Server(binary, root, out, 'timing', environment=environment); primary = None
     try:
         server.capture_async(out / 'web.stdout')
