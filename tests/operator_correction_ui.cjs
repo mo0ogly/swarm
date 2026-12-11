@@ -2,13 +2,29 @@
 /** Real protected cockpit regression, private provider-free fixture. No global
  * or page watchdog. Credentials arrive on stdin and are never reported. */
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),assert=require('node:assert/strict'),puppeteer=require('puppeteer');
-const cfg=JSON.parse(fs.readFileSync(0,'utf8')),checks=[],errors=[];
+const cfg=JSON.parse(fs.readFileSync(0,'utf8')),checks=[],errors=[],consoleErrors=[];
 function check(name,ok){assert(ok,name);checks.push(name);console.log('PASS '+name)}
+/** Observe error events without retaining console text, arguments, URLs or
+ * credentials. The witness runs on a blank page before any product request;
+ * later console errors belong to the normal path and fail the recipe. */
+function observeConsole(page,label){
+ let phase='normal';
+ page.on('console',message=>{if(message.type()==='error')consoleErrors.push({label,phase,kind:'console-error'})});
+ return async()=>{
+  phase='witness';const before=consoleErrors.length;
+  const seen=new Promise(resolve=>page.once('console',message=>resolve(message.type())));
+  await page.evaluate(()=>console.error('operator-correction-console-witness'));
+  const kind=await seen;
+  check(label+'-console-error-witness',kind==='error'&&consoleErrors.length===before+1&&consoleErrors.at(-1).phase==='witness');
+  phase='normal';
+ };
+}
 (async()=>{let browser;try{
  browser=await puppeteer.launch({headless:true,executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',timeout:0,protocolTimeout:0,userDataDir:path.join(cfg.root,'browser-corrections'),args:['--no-sandbox']});
  for(const lang of ['fr','en'])for(const theme of ['etat','sombre']){
   const label=lang+'-'+theme,context=await browser.createBrowserContext(),page=await context.newPage(),base='http://'+cfg.address;
-  page.setDefaultTimeout(0);page.setDefaultNavigationTimeout(0);page.on('pageerror',e=>errors.push(e.message));page.on('requestfailed',r=>errors.push(new URL(r.url()).pathname));
+  page.setDefaultTimeout(0);page.setDefaultNavigationTimeout(0);page.on('pageerror',()=>errors.push({label,kind:'page-error'}));page.on('requestfailed',()=>errors.push({label,kind:'request-failed'}));
+  await observeConsole(page,label)();
   await context.setCookie({name:'swarm_session_'+crypto.createHash('sha256').update(cfg.address).digest('hex').slice(0,12),value:cfg.key,url:base,httpOnly:true,sameSite:'Strict'});
   await page.setViewport({width:390,height:900});
   console.log('RUN '+label+' page');await page.goto(base+'/?'+new URLSearchParams({lang,theme,work:cfg.work}));
@@ -46,7 +62,8 @@ function check(name,ok){assert(ok,name);checks.push(name);console.log('PASS '+na
  // never change server policy or retry mutations; successful requests still
  // traverse the actual route and Root.
  const context=await browser.createBrowserContext(),page=await context.newPage(),base='http://'+cfg.address;
- page.setDefaultTimeout(0);page.setDefaultNavigationTimeout(0);page.on('pageerror',e=>errors.push(e.message));
+ page.setDefaultTimeout(0);page.setDefaultNavigationTimeout(0);page.on('pageerror',()=>errors.push({label:'client-faults',kind:'page-error'}));
+ await observeConsole(page,'client-faults')();
  await context.setCookie({name:'swarm_session_'+crypto.createHash('sha256').update(cfg.address).digest('hex').slice(0,12),value:cfg.key,url:base,httpOnly:true,sameSite:'Strict'});
  async function openFaultDialog(){
   await page.goto(base+'/?'+new URLSearchParams({lang:'en',theme:'etat',work:cfg.work}));
@@ -81,6 +98,8 @@ function check(name,ok){assert(ok,name);checks.push(name);console.log('PASS '+na
  check('closed-dialog-no-late-post',await page.evaluate(()=>window.__posts===0));
  await context.close();
 
- check('no-console-or-request-errors',errors.length===0);
- fs.writeFileSync(path.join(cfg.output,'result.json'),JSON.stringify({status:'PASS',checks,errors,scope:'protected fixture; no provider, deployment or global acceptance'},null,2)+'\n');
+ check('no-page-or-request-errors',errors.length===0);
+ check('console-observer-witnesses-present',consoleErrors.filter(e=>e.phase==='witness').length===5);
+ check('no-unexpected-console-errors',consoleErrors.every(e=>e.phase==='witness'));
+ fs.writeFileSync(path.join(cfg.output,'result.json'),JSON.stringify({status:'PASS',checks,errors,console_errors:consoleErrors,scope:'protected fixture; no provider, deployment or global acceptance'},null,2)+'\n');
 }finally{await browser?.close()}})().catch(e=>{console.error(e.stack);process.exitCode=1});
