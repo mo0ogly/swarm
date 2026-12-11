@@ -2147,10 +2147,21 @@ combinaisons :
 | avis favorable publiable non publié | `publish-reviewed-task` |
 | propriétaire présent ou non confirmé parti | `wait-for-review-owner` |
 | aucun original (`awaiting_original`) | `retire-unstarted-review` |
-| original en échec | `reconcile-current-review` |
-| original complet, réglages inchangés | `reconcile-current-review` |
-| original complet, réglages changés | `retire-stale-review` |
+| original en échec, ou échec avant toute autorisation | `reconcile-current-review` |
+| original applicable, réglages inchangés | `reconcile-current-review` |
+| original applicable, réglages changés | `retire-stale-review` |
+| original illisible ou inapplicable à ce job | `no-public-recovery` |
 | intention engagée dans un autre mode | continuer dans ce mode |
+
+« Applicable » est le test même de la préparation du verdict
+(`publication::original_applicable`) : aucune réconciliation n'est conseillée
+pour un original qu'elle refuserait. Limite : la reprise est calculée sur le
+registre, le propriétaire, l'original et la révision des réglages seulement ;
+une autre dépendance changée (entrées retenues, rapport, planification) n'est
+pas observée et l'opération conseillée peut encore refuser — en Work managed,
+le retrait périmé refuse alors aussi `task-validation-managed-repository-unported`.
+Un propriétaire `unknown` et un original `unavailable` couvrent aussi une
+lecture en échec dont la cause n'est pas conservée.
 
 Consommateurs, tous sur cette même lecture : l'événement `selector-hold` du
 journal (sa reprise n'est plus toujours `reconcile-current-review`),

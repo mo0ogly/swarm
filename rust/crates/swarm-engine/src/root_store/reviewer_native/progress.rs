@@ -387,7 +387,9 @@ mod tests {
 
     /// Guard of the epoch invariant documented on [`create`]: no source of this
     /// crate deletes a review job row, drops that table or vacuums a Root.
-    /// A textual scan of `src/`, not a proof about other programs on the file.
+    /// A textual scan of `src/`, not a proof: it misses a statement built at
+    /// run time, ignores other programs on the file, and also forbids
+    /// `VACUUM INTO`, which writes a copy and renumbers nothing here.
     #[test]
     fn review_job_rows_are_never_deleted() {
         fn walk(dir: &std::path::Path, found: &mut Vec<String>, files: &mut usize) {

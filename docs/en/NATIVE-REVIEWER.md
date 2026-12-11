@@ -2046,10 +2046,20 @@ single table, tested over every combination:
 | publishable favourable opinion not published | `publish-reviewed-task` |
 | owner present or not confirmed gone | `wait-for-review-owner` |
 | no original (`awaiting_original`) | `retire-unstarted-review` |
-| failed original | `reconcile-current-review` |
-| complete original, settings unchanged | `reconcile-current-review` |
-| complete original, settings changed | `retire-stale-review` |
+| failed original, or failure before any grant | `reconcile-current-review` |
+| applicable original, settings unchanged | `reconcile-current-review` |
+| applicable original, settings changed | `retire-stale-review` |
+| original unreadable or not applicable to this job | `no-public-recovery` |
 | intention engaged in another mode | continue in that mode |
+
+"Applicable" is the verdict preparation's own test
+(`publication::original_applicable`): no reconciliation is advised for an
+original it would refuse. Limit: the recovery is computed from the register,
+owner, original and settings revision only; another changed dependency (held
+inputs, report, planning) is not observed and the advised operation may still
+refuse — in a managed Work the stale retirement then refuses
+`task-validation-managed-repository-unported` as well. An `unknown` owner and
+an `unavailable` original also cover a failed read whose cause is not kept.
 
 Consumers, all on this same read: the `selector-hold` journal event (its
 recovery is no longer always `reconcile-current-review`), the watch's

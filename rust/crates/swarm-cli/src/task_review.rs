@@ -5,16 +5,21 @@ use std::io::{self, Write};
 /// from the engine (`REVIEW_WAIT_RECOVERIES`); an unknown code is shown as is.
 fn recovery_text(code: &str, review: &str, work: &str, english: bool) -> String {
     let (fr, en, command) = match code {
-        "publish-reviewed-task" => ("publier la tâche revue", "publish the reviewed task",
+        "publish-reviewed-task" => ("publier la tâche revue (contenu de REQUEST.json : voir swarm-rust --help)",
+            "publish the reviewed task (REQUEST.json content: see swarm-rust --help)",
             format!("swarm-rust task publish {work} --root ROOT --input REQUEST.json")),
-        "reconcile-current-review" => ("appliquer l’original enregistré", "apply the recorded original",
+        "reconcile-current-review" => ("réconcilier la revue à partir de son original enregistré",
+            "reconcile the review from its recorded original",
             format!("swarm-rust task review-reconcile {review} --root ROOT")),
         "retire-stale-review" => ("retirer la revue comme périmée", "retire the review as stale",
             format!("swarm-rust task review-retire-stale {review} --root ROOT")),
-        "retire-unstarted-review" => ("retirer la revue jamais démarrée", "retire the review that never started",
+        "retire-unstarted-review" => ("retirer la revue jamais démarrée (contenu de REQUEST.json : voir swarm-rust --help)",
+            "retire the review that never started (REQUEST.json content: see swarm-rust --help)",
             format!("swarm-rust task review-retire-unstarted {review} --root ROOT --input REQUEST.json")),
         "wait-for-review-owner" => ("attendre : le propriétaire de la revue n’est pas confirmé parti",
             "wait: the review’s owner is not confirmed gone", String::new()),
+        "no-public-recovery" => ("aucune reprise publique connue : original illisible ou inapplicable, examen requis",
+            "no known public recovery: original unreadable or not applicable, examination required", String::new()),
         other => return other.to_owned(),
     };
     let text = if english { en } else { fr };
@@ -50,8 +55,14 @@ pub(super) fn status(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError>
             text.push_str(if english { "The review role waits for nothing.\n" } else { "Le rôle de revue n’attend rien.\n" });
         }
         for wait in &waits {
-            let state = match (wait.register, wait.owner) {
-                (Some(register), Some(owner)) => format!(" [{register}, {owner}]"),
+            // `unknown` also covers a failed observation whose cause is not kept.
+            let owner = |owner: &str| match (owner, english) {
+                ("unknown", false) => "propriétaire inconnu (observation impossible)".to_owned(),
+                ("unknown", true) => "owner unknown (observation failed)".to_owned(),
+                (other, _) => other.to_owned(),
+            };
+            let state = match (wait.register, wait.owner, wait.original) {
+                (Some(register), Some(o), Some(original)) => format!(" [{register}, {}, {original}]", owner(o)),
                 _ => String::new(),
             };
             text.push_str(&format!("{} {}{} : {} → {}\n", wait.task_id, wait.review_id, state, wait.cause,

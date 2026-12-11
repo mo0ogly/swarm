@@ -52,7 +52,7 @@ check('every phase written by the producer has a French label',()=>{
  for(const phase of ['preflight','reservation','execution','grant','process','reply','receipt','publication','summary','selector-hold','selector-pass','selector-await','selector-reconcile','intent-completed-stale'])
   assert.notEqual(fr(row(event({phase}))).phaseLabel,'',phase);
  for(const resume of ['resolve-effective-review-limit','review-call-budget-availability','reconcile-current-review','publish-reviewed-task',
-   'retire-stale-review','retire-unstarted-review','wait-for-review-owner'])
+   'retire-stale-review','retire-unstarted-review','wait-for-review-owner','no-public-recovery'])
   assert.notEqual(fr(row(event({resume}))).resumeLabel,'',resume);
 });
 check('labels go through the loaded catalogue',()=>{

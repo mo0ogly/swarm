@@ -125,6 +125,8 @@
     if(wait.owner==='unknown')facts.push(t('Le départ de son propriétaire n’est pas confirmé.'));
     if(wait.register==='historical')facts.push(t('Revue antérieure au registre de publication.'));
     if(wait.register==='publication_committed')facts.push(t('Sa publication était engagée.'));
+    if(wait.original==='not-applicable')facts.push(t('Son original enregistré ne peut pas être appliqué.'));
+    if(wait.original==='unavailable')facts.push(t('Son original enregistré est illisible ou absent.'));
     if(wait.settings_current===false)facts.push(t('Un réglage a changé depuis son départ : son avis ne peut plus être publié.'));
     if(wait.automatic)facts.push(t('Le conducteur la réconciliera lui-même.'));
    }

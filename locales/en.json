@@ -7460,5 +7460,8 @@
   "La lecture de l’attente de revue est indisponible.": "The review wait cannot be read.",
   "Retirer la revue comme périmée": "Retire the review as stale",
   "Retirer la revue jamais démarrée": "Retire the review that never started",
-  "Attendre le propriétaire de la revue": "Wait for the review’s owner"
+  "Attendre le propriétaire de la revue": "Wait for the review’s owner",
+  "Aucune reprise publique : examen requis": "No public recovery: examination required",
+  "Son original enregistré ne peut pas être appliqué.": "Its recorded original cannot be applied.",
+  "Son original enregistré est illisible ou absent.": "Its recorded original is unreadable or missing."
 }

@@ -90,6 +90,19 @@ enum ContextEffect {
     /// Publication transaction, after the intention is committed (ET-03).
     Published,
 }
+/// Whether a stored original can be applied as a verdict to this ledger job:
+/// same job, permitted with its permission, receipt schema 2, not failed,
+/// complete output. Pure; shared by the verdict preparation and by the
+/// operator's wait description (`wait_status`), so the advice "reconcile" is
+/// never given for an original the verdict path would refuse.
+pub(super) fn original_applicable(job: &Job, r: &journal::Receipt) -> bool {
+    *job == r.job
+        && job.phase == Phase::Permitted
+        && job.permission == 1
+        && r.schema_version == 2
+        && !r.failed
+        && r.output_complete
+}
 /// Revalidate a waited original against current complete inputs under borrowed
 /// candidate custody. All ledger/policy/owner/source checks remain mandatory.
 /// For a managed review the public context file is created (create-only, name
@@ -100,13 +113,7 @@ fn prepare_using(root:&RootStore,tx:&Transaction<'_>,settings:&crate::EngineSett
     let job = store::job(tx, id)
         .map_err(|e| E::Launch(Box::new(e)))?
         .ok_or(E::Refused("review-publication-job-required"))?;
-    if job != r.job
-        || job.phase != Phase::Permitted
-        || job.permission != 1
-        || r.schema_version != 2
-        || r.failed
-        || !r.output_complete
-    {
+    if !original_applicable(&job, &r) {
         return Err(E::Refused("review-publication-original-not-applicable"));
     }
     quiescent(&job, owner)?;

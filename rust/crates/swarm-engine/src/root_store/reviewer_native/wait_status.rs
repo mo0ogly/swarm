@@ -24,13 +24,18 @@ pub const RECOVERY_RETIRE_STALE: &str = "retire-stale-review";
 pub const RECOVERY_RETIRE_UNSTARTED: &str = "retire-unstarted-review";
 /// Recovery: none for the operator yet; the review's owner is not confirmed gone.
 pub const RECOVERY_WAIT_OWNER: &str = "wait-for-review-owner";
+/// No public operation is known to succeed: the stored original is unreadable
+/// or cannot be applied to this job. Said as such rather than advising an
+/// operation that would refuse; an operator must examine the review.
+pub const RECOVERY_NONE: &str = "no-public-recovery";
 /// Every recovery code this module can announce, for label coverage tests.
-pub const RECOVERIES: [&str; 5] = [
+pub const RECOVERIES: [&str; 6] = [
     RECOVERY_PUBLISH,
     RECOVERY_RECONCILE,
     RECOVERY_RETIRE_STALE,
     RECOVERY_RETIRE_UNSTARTED,
     RECOVERY_WAIT_OWNER,
+    RECOVERY_NONE,
 ];
 
 /// Progress register of a retained review, as an operator fact.
@@ -65,10 +70,31 @@ pub(super) enum Owner {
 /// The stored original of the review, as far as it can be read.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Original {
-    /// Absent or unreadable; the two are not told apart here.
+    /// Absent or unreadable; the two are not told apart here and the read
+    /// error is not kept (display only).
     Unavailable,
+    /// A terminal failure recorded before any grant: the reconciliation
+    /// retires it in unstarted mode.
+    NoGrant,
     Failed,
-    Complete,
+    /// Readable and successful but not applicable to this job as a verdict
+    /// (`publication::original_applicable` false): no public operation is
+    /// known to succeed.
+    NotApplicable,
+    /// Applicable as a verdict by `publication::original_applicable`, the
+    /// same test the verdict preparation applies.
+    Applicable,
+}
+impl Original {
+    fn text(self) -> &'static str {
+        match self {
+            Original::Unavailable => "unavailable",
+            Original::NoGrant => "no-grant",
+            Original::Failed => "failed",
+            Original::NotApplicable => "not-applicable",
+            Original::Applicable => "applicable",
+        }
+    }
 }
 
 /// Choose the recovery that can succeed for one retained running review.
@@ -76,10 +102,18 @@ pub(super) enum Original {
 /// Pure decision over observed facts. While the owner is not confirmed
 /// departed nothing may be applied or retired. A committed intention is
 /// continued in its own mode. Without an original only the unstarted
-/// retirement applies. A failed original is archived by the reconciliation
-/// whatever the settings. A complete original is a verdict only under the
-/// settings revision of its claim; under another revision the verdict would
-/// be refused and the stale retirement is the way out.
+/// retirement applies. A failed or no-grant original is finished by the
+/// reconciliation whatever the settings. An applicable original is a verdict
+/// only under the settings revision of its claim; under another revision the
+/// verdict would be refused and the stale retirement is the way out. An
+/// original that is unreadable after the claim, or not applicable, has no
+/// known public way out (`no-public-recovery`).
+///
+/// Limit: computed from the register, owner, original and settings revision
+/// only. Another dependency (held inputs, report, planning state) is not
+/// observed here, so the advised operation may still refuse; in a managed
+/// Work the stale retirement then refuses
+/// `task-validation-managed-repository-unported` as well.
 pub(super) fn recovery(
     register: Register,
     intent_mode: Option<&str>,
@@ -100,9 +134,10 @@ pub(super) fn recovery(
     }
     match original {
         Original::Unavailable if register == Register::AwaitingOriginal => RECOVERY_RETIRE_UNSTARTED,
-        Original::Unavailable | Original::Failed => RECOVERY_RECONCILE,
-        Original::Complete if settings_current => RECOVERY_RECONCILE,
-        Original::Complete => RECOVERY_RETIRE_STALE,
+        Original::Unavailable | Original::NotApplicable => RECOVERY_NONE,
+        Original::NoGrant | Original::Failed => RECOVERY_RECONCILE,
+        Original::Applicable if settings_current => RECOVERY_RECONCILE,
+        Original::Applicable => RECOVERY_RETIRE_STALE,
     }
 }
 
@@ -122,8 +157,14 @@ pub struct ReviewWait {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub intent_mode: Option<String>,
     /// `departed`, `present` or `unknown`; absent for a publication wait.
+    /// `unknown` also covers a failed observation, whose cause is not kept.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner: Option<&'static str>,
+    /// Stored original: `applicable`, `failed`, `no-grant`, `not-applicable`
+    /// or `unavailable` (absent or unreadable, cause not kept); absent for a
+    /// publication wait.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original: Option<&'static str>,
     /// Whether the saved settings revision is still the one of the claim.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub settings_current: Option<bool>,
@@ -154,8 +195,10 @@ fn observe(root: &RootStore, job: &store::Job, settings_revision: i64) -> Result
         Err(_) => Owner::Unknown,
     };
     let original = match journal::read(root, &job.id) {
+        Ok((receipt, _)) if journal::no_grant_original(&receipt) => Original::NoGrant,
         Ok((receipt, _)) if receipt.failed => Original::Failed,
-        Ok(_) => Original::Complete,
+        Ok((receipt, _)) if super::publication::original_applicable(job, &receipt) => Original::Applicable,
+        Ok(_) => Original::NotApplicable,
         Err(_) => Original::Unavailable,
     };
     Ok((register, intent_mode, owner, original, settings_revision == job.settings_revision))
@@ -207,8 +250,9 @@ impl RootStore {
                         Owner::Present => "present",
                         Owner::Unknown => "unknown",
                     }),
+                    original: Some(original.text()),
                     settings_current: Some(current),
-                    automatic: self.departed_owner_reconcilable(&job).unwrap_or(false),
+                    automatic: self.departed_owner_reconcilable(&job)?,
                     cause: REVIEW_HOLD,
                 });
             } else if crate::planning_scope_context::task_awaits_publishable_managed_review(&work, task) {
@@ -220,6 +264,7 @@ impl RootStore {
                     register: None,
                     intent_mode: None,
                     owner: None,
+                    original: None,
                     settings_current: None,
                     automatic: false,
                     cause: REVIEW_AWAITED,
@@ -235,7 +280,7 @@ impl RootStore {
 mod tests {
     use super::*;
     const REGISTERS: [Register; 5] = [Register::Historical, Register::AwaitingOriginal, Register::Ready, Register::Committed, Register::Final];
-    const ORIGINALS: [Original; 3] = [Original::Unavailable, Original::Failed, Original::Complete];
+    const ORIGINALS: [Original; 5] = [Original::Unavailable, Original::NoGrant, Original::Failed, Original::NotApplicable, Original::Applicable];
     const MODES: [Option<&str>; 5] = [None, Some("verdict"), Some("stale-original"), Some("failed-original"), Some("unstarted")];
 
     /// Whatever else holds, nothing is announced as applicable while the
@@ -258,14 +303,21 @@ mod tests {
     #[test]
     fn departed_owner_recovery_follows_register_original_and_settings() {
         let d = Owner::Departed;
-        // A complete original is a verdict only under the settings of its claim.
+        // An applicable original is a verdict only under the settings of its claim.
         for register in [Register::Historical, Register::Ready] {
-            assert_eq!(recovery(register, None, d, Original::Complete, true), RECOVERY_RECONCILE);
-            assert_eq!(recovery(register, None, d, Original::Complete, false), RECOVERY_RETIRE_STALE);
+            assert_eq!(recovery(register, None, d, Original::Applicable, true), RECOVERY_RECONCILE);
+            assert_eq!(recovery(register, None, d, Original::Applicable, false), RECOVERY_RETIRE_STALE);
+            // Never advise an operation the verdict path would refuse.
+            for current in [false, true] {
+                assert_eq!(recovery(register, None, d, Original::NotApplicable, current), RECOVERY_NONE);
+                assert_eq!(recovery(register, None, d, Original::Unavailable, current), RECOVERY_NONE);
+                assert_eq!(recovery(register, None, d, Original::NoGrant, current), RECOVERY_RECONCILE);
+            }
         }
         // An engaged verdict follows the same rule (ET-07: the stale retirement may complete it).
-        assert_eq!(recovery(Register::Committed, Some("verdict"), d, Original::Complete, true), RECOVERY_RECONCILE);
-        assert_eq!(recovery(Register::Committed, Some("verdict"), d, Original::Complete, false), RECOVERY_RETIRE_STALE);
+        assert_eq!(recovery(Register::Committed, Some("verdict"), d, Original::Applicable, true), RECOVERY_RECONCILE);
+        assert_eq!(recovery(Register::Committed, Some("verdict"), d, Original::Applicable, false), RECOVERY_RETIRE_STALE);
+        assert_eq!(recovery(Register::Committed, Some("verdict"), d, Original::NotApplicable, true), RECOVERY_NONE);
         // Any other committed intention is continued in its own mode, whatever the settings.
         for current in [false, true] {
             for original in ORIGINALS {
