@@ -897,6 +897,8 @@ fn execute(
         return execute_control(a, out);
     }
     #[cfg(target_os = "linux")]
+    if a.pos[0]=="task" && a.pos.get(1).is_some_and(|v|v=="review-status") {return task_review::status(a,out);}
+    #[cfg(target_os = "linux")]
     if a.pos[0]=="task" && a.pos.get(1).is_some_and(|v|matches!(v.as_str(),"review"|"review-reconcile"|"review-retire-stale"|"review-retire-unstarted"|"review-archive-failure")) {return task_review::execute(a,out);}
     if a.pos[0] == "task" && a.pos.get(1).is_some_and(|v| v == "validation-diagnostics") {
         return task_validation::diagnostics(a, out);

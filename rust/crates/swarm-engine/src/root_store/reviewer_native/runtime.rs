@@ -575,6 +575,10 @@ impl RootStore {
     /// providers and escaped descendants are outside this proof.
     fn ready_departed_review(&self,job:&store::Job)->Result<bool,E>{
         if job.phase!=store::Phase::Permitted || job.permission!=1{return Ok(false);}
+        // A job older than the register proves nothing about its publication:
+        // never passed over, and a normal hold rather than a failure (a Root
+        // upgraded while a review was running must not end its watch).
+        if matches!(progress::membership(&self.db,&job.id).map_err(|e|E::Launch(Box::new(e)))?,progress::Membership::Historical){return Ok(false);}
         let Some(row)=progress::ready_unengaged(&self.db,&job.id).map_err(|e|E::Launch(Box::new(e)))? else{return Ok(false)};
         let (original,hash)=journal::read(self,&job.id)?;
         if row.receipt_sha256.as_deref()!=Some(hash.as_str()) || original.failed || !original.waited
@@ -597,7 +601,7 @@ impl RootStore {
     /// unconfirmed owner. Settings and register read errors are returned.
     /// Nothing is written here; the reconciliation itself re-checks ownership
     /// and applies the recorded original without any reviewer call.
-    fn departed_owner_reconcilable(&self,job:&store::Job)->Result<bool,E>{
+    pub(super) fn departed_owner_reconcilable(&self,job:&store::Job)->Result<bool,E>{
         let settings=self.read_settings()?;
         if !settings.values.review_departed_owner_reconciliation_automatic().map_err(E::Settings)?{return Ok(false);}
         // A review is bound to the settings revision of its claim and its
@@ -643,8 +647,8 @@ impl RootStore {
     /// Runs foreground; no task acceptance or whole-mission completion follows.
     /// Errors preserve actual claim/result Work and original cleanup/IO causes.
     pub fn run_next_mission_review(&self,lease:&crate::MissionLease)->Result<Option<TaskReviewOutcome>,E>{
-        const HOLD:&str="review-running-state-requires-reconciliation";
-        const AWAITED:&str="review-awaits-managed-publication";
+        const HOLD:&str=super::wait_status::REVIEW_HOLD;
+        const AWAITED:&str=super::wait_status::REVIEW_AWAITED;
         let id=crate::root_store::mission_supervision_store::bound_mission_work(self,lease)
             .map_err(|e|caused("mission-review-lease",e))?.to_owned();
         let work=self.read_work(&id)?;
@@ -683,7 +687,10 @@ impl RootStore {
                         Err(cause)=>return Err(selector_observed(E::Cleanup{primary:Some(Box::new(E::Refused(HOLD))),cleanup:Box::new(cause)},observed.into_inner())),
                     }
                     let decision=self.ready_departed_review(&job);
-                    diagnostics::selector(self,&job,if matches!(decision,Ok(true)){None}else{Some(HOLD)},&observed);
+                    // The announced recovery is computed from the same facts the
+                    // operator reads (`review_waits`); unreadable facts keep the default.
+                    let held=!matches!(decision,Ok(true));
+                    diagnostics::selector(self,&job,held.then_some(HOLD),if held{super::wait_status::hold_recovery(self,&job).ok()}else{None},&observed);
                     match decision{
                         Ok(true)=>continue,
                         Ok(false)=>return Err(selector_observed(E::Refused(HOLD),observed.into_inner())),

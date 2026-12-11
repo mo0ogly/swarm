@@ -125,6 +125,7 @@ impl Preflight {
             last_phase: &self.last_phase,
             correlation,
             failures,
+            resume: None,
         })
     }
 
@@ -223,6 +224,9 @@ pub(super) struct Attempt<'a> {
     last_phase: &'a Cell<Option<&'static str>>,
     correlation: &'a str,
     failures: &'a Failures,
+    /// Recovery computed by the caller for this event; otherwise the table
+    /// of known causes ([`recovery`]) applies.
+    resume: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -320,7 +324,7 @@ impl Attempt<'_> {
             work_revision: self.scope.revision,
             producer_attempt: &self.scope.producer_attempt,
             elapsed_ms,
-            resume: cause.and_then(recovery),
+            resume: self.resume.or_else(|| cause.and_then(recovery)),
             facts,
         };
         let result = (|| {
@@ -405,9 +409,13 @@ const SELECTOR_AWAIT: &str = "selector-await";
 /// scope, the size cap or any sink error is pushed to `failures` as a stable
 /// code and nothing is written; a failed write is attempted again at the next
 /// selection because no event marks it as seen.
-pub(super) fn selector(root: &RootStore, job: &Job, cause: Option<&'static str>, failures: &Failures) {
+///
+/// `resume` is the recovery computed for this review by `wait_status`; `None`
+/// keeps the table's default. The deduplication ignores it: a review already
+/// journaled as held is not journaled again when only its recovery changes.
+pub(super) fn selector(root: &RootStore, job: &Job, cause: Option<&'static str>, resume: Option<&'static str>, failures: &Failures) {
     let phase = if cause.is_none() { SELECTOR_PASS } else { SELECTOR_HOLD };
-    selector_event(root, job, phase, cause, serde_json::json!({
+    selector_event(root, job, phase, cause, resume, serde_json::json!({
         "review_id": job.id, "task_id": job.task_id,
         "passed_over": cause.is_none(), "reconciliation_required": true,
     }), failures);
@@ -419,7 +427,7 @@ pub(super) fn selector(root: &RootStore, job: &Job, cause: Option<&'static str>,
 /// [`selector`]; Info, no cause. The reconciliation's own outcome is reported
 /// by its publication events, not by this one.
 pub(super) fn selector_reconcile(root: &RootStore, job: &Job, failures: &Failures) {
-    selector_event(root, job, SELECTOR_RECONCILE, None, serde_json::json!({
+    selector_event(root, job, SELECTOR_RECONCILE, None, None, serde_json::json!({
         "review_id": job.id, "task_id": job.task_id,
         "passed_over": false, "reconciliation_required": true, "reconciliation_started": true,
     }), failures);
@@ -432,7 +440,7 @@ pub(super) fn selector_reconcile(root: &RootStore, job: &Job, failures: &Failure
 /// earlier events. Same deduplication and failure handling as [`selector`]:
 /// one event per decision, never one per pass; it changes no decision.
 pub(super) fn selector_await(root: &RootStore, job: &Job, cause: &'static str, failures: &Failures) {
-    selector_event(root, job, SELECTOR_AWAIT, Some(cause), serde_json::json!({
+    selector_event(root, job, SELECTOR_AWAIT, Some(cause), None, serde_json::json!({
         "review_id": job.id, "task_id": job.task_id,
         "passed_over": false, "reconciliation_required": false, "publication_awaited": true,
     }), failures);
@@ -456,14 +464,14 @@ const VERDICT_NOT_PUBLISHED: &str = "review-verdict-intention-retired-stale";
 /// superfluous; it is a diagnostic, never the record. Outcome `observed`: the
 /// retirement succeeded, the cause names what did not happen.
 pub(super) fn intent_completed_stale(root: &RootStore, job: &Job, intent: &str, failures: &Failures) {
-    selector_event(root, job, INTENT_COMPLETED_STALE, Some(VERDICT_NOT_PUBLISHED), serde_json::json!({
+    selector_event(root, job, INTENT_COMPLETED_STALE, Some(VERDICT_NOT_PUBLISHED), None, serde_json::json!({
         "review_id": job.id, "task_id": job.task_id, "intent_id": intent,
         "intent_mode": "verdict", "completed_as": "stale-original", "verdict_published": false,
     }), failures);
 }
 
 /// Shared emitter of the selector's events about one retained review.
-fn selector_event(root: &RootStore, job: &Job, phase: &'static str, cause: Option<&'static str>, facts: serde_json::Value, failures: &Failures) {
+fn selector_event(root: &RootStore, job: &Job, phase: &'static str, cause: Option<&'static str>, resume: Option<&'static str>, facts: serde_json::Value, failures: &Failures) {
     let cap = match root.settings().and_then(|settings| {
         settings.values.agent_execution_policy().map_err(|_| E::Refused("review-diagnostic-policy-unavailable"))
     }) {
@@ -481,7 +489,7 @@ fn selector_event(root: &RootStore, job: &Job, phase: &'static str, cause: Optio
         cap,
     };
     let last_phase = Cell::new(None);
-    let attempt = Attempt { scope: &scope, last_phase: &last_phase, correlation: &job.request_sha256, failures };
+    let attempt = Attempt { scope: &scope, last_phase: &last_phase, correlation: &job.request_sha256, failures, resume };
     attempt.emit_elapsed(root, phase, 0, cause, facts);
 }
 

@@ -85,7 +85,7 @@ fn stage_using(root_store:&RootStore,tx:&mut Transaction<'_>,settings:crate::Eng
         .ok_or(E::Refused("review-task-missing"))?;
     if let Some(old) = task.independent_review.as_deref() {
         if old.state == "running" {
-            return Err(E::Refused("review-running-state-requires-reconciliation"));
+            return Err(E::Refused(super::wait_status::REVIEW_HOLD));
         }
         if old.attempt == preview.attempt_id && material.recovery.as_ref().is_none_or(|r| &r.previous != old) {
             return Err(E::Refused("review-attempt-already-reviewed"));
@@ -97,8 +97,14 @@ fn stage_using(root_store:&RootStore,tx:&mut Transaction<'_>,settings:crate::Eng
     if lease.is_some() {
         for other in candidate.tasks.iter().flatten().filter(|t| t.id != preview.task_id) {
             if let Some(review) = other.independent_review.as_deref().filter(|r| r.state == "running") {
-                if super::progress::ready_unengaged(tx, &review.id).map_err(|e| E::Launch(Box::new(e)))?.is_none() {
-                    return Err(E::Refused("review-running-state-requires-reconciliation"));
+                // A review older than the register is never passable; like an
+                // engaged one it is the normal hold, not a launch failure.
+                let historical = matches!(
+                    super::progress::membership(tx, &review.id).map_err(|e| E::Launch(Box::new(e)))?,
+                    super::progress::Membership::Historical
+                );
+                if historical || super::progress::ready_unengaged(tx, &review.id).map_err(|e| E::Launch(Box::new(e)))?.is_none() {
+                    return Err(E::Refused(super::wait_status::REVIEW_HOLD));
                 }
             }
         }
