@@ -436,9 +436,12 @@ mod instruction;
 // withdrawn through `task.correct` / `task.correct-withdraw` (CR-T4), delivered
 // in the launch transaction (CR-T3). `history` awaits the receipt read (CR-T5),
 // hence the dead-code allowance. Depends on Linux-only launch helpers.
+#[cfg(target_os = "linux")]
 #[allow(dead_code)]
 mod operator_correction;
-pub use operator_correction::{decode_task_correction_request, TaskCorrectionRequest};
+// Portable request type and decoder; the register above is Linux only.
+mod operator_correction_request;
+pub use operator_correction_request::{decode_task_correction_request, TaskCorrectionRequest};
 mod instruction_learning;
 pub mod agent_identity_kernel;
 mod memory_catalog;
