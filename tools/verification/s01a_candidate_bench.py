@@ -166,6 +166,13 @@ ALTERED_INPUT = 'managed-candidate-raw-source-changed'
 # refusal; the watch stays in service.
 WAITING = 'mission-review-waiting'
 HOLD_EVENT = ('review-warn', 'selector-hold', REFUSAL, 'warn', 'refused', 'reconcile-current-review')
+
+
+def hold_event(recovery):
+    """The selector's hold event with the recovery the engine computed for the
+    held review (since S01-X the journal no longer carries a fixed recovery:
+    observed on image 5bad5c7d, s01-e1-bench-v12/live-owner and three others)."""
+    return HOLD_EVENT[:5] + (recovery,)
 PASS_EVENT = ('review-info', 'selector-pass', None, 'info', 'observed', None)
 AWAITED = 'review-awaits-managed-publication'
 AWAIT_EVENT = ('review-warn', 'selector-await', AWAITED, 'warn', 'refused', 'publish-reviewed-task')
@@ -491,7 +498,8 @@ def main():
             assert observed['selector_refusal_seen'] and observed['b_state'] is None and observed['review_calls'] == 1, observed
             assert observed['a_state'] == 'running' and observed['a_register'] == a_register and observed['a_job'] == job_before, observed
             assert observed['a_original_unchanged'] and observed['a_review_record_unchanged'], observed
-            assert observed['a_selector_events'][-1] == HOLD_EVENT and observed['a_selector_events'].count(HOLD_EVENT) == 1, observed
+            held = hold_event(recovery)
+            assert observed['a_selector_events'][-1] == held and observed['a_selector_events'].count(held) == 1, observed
             assert not observed['controls_refused_unchanged_source'], observed
             # The refusal is a wait, announced once; the watch did not end on it.
             assert len(observed['waiting']) == 1 and observed['stopped_by_helper'] and observed['exit'] == 0, observed
@@ -719,7 +727,7 @@ def main():
             else:
                 assert not interrupted, watches[-1]
             assert register(fresh['id'])[0][0] == 'final' and register(a_review['id']) == final_register
-            assert watches[-1]['a_selector_events'] == [HOLD_EVENT], watches[-1]
+            assert watches[-1]['a_selector_events'] == [hold_event(unstarted_recovery())], watches[-1]
         elif a.case == 'awaiting-original':
             # Owner gone before any original: nothing proves lot A's call ended well.
             refused(watch('watch-awaiting-original'), unstarted_recovery())
@@ -757,7 +765,7 @@ def main():
             assert debugger.wait() is not None
             assert 'killed' in (out / 'a-review.gdb.stdout').read_bytes().decode(errors='replace')
             reviewed(watch('watch-after-departure'), a_register)
-            assert watches[-1]['a_selector_events'] == [HOLD_EVENT, PASS_EVENT], watches[-1]
+            assert watches[-1]['a_selector_events'] == [hold_event('wait-for-review-owner'), PASS_EVENT], watches[-1]
             final_register = reconcile()
         final = show('final'); b_id = watches[-1]['b_review_id'] if watches else None
         if a.case in ('auto-ready', 'auto-engaged', 'engaged', 'claim-recheck'):
