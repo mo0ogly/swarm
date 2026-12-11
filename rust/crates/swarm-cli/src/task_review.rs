@@ -43,7 +43,7 @@ pub(super) fn status(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError>
         (Ok(waits), Ok(())) => waits,
         (Err(e), Ok(())) | (Ok(_), Err(e)) => return Err(root_error(e)),
         (Err(primary), Err(cleanup)) => {
-            return Err(CliError::RootCleanup { primary: Box::new(root_error(primary)), cleanup: Box::new(root_error(cleanup)) })
+            return Err(CliError::RootCleanup { primary: Box::new(root_error(primary)), cleanup: Box::new(cleanup) })
         }
     };
     let bytes = if a.json {
