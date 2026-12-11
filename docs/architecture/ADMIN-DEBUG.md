@@ -125,6 +125,28 @@ relais Authority, cette lecture et `GET /api/v1/agent-logs` exigent les droits
 de lecture et de vue Journaux. Le flux Agents en direct omet ces lignes. Le
 journal applicatif du relais conserve ses propres droits et sa rotation.
 
+Au-dessus du journal exact, la **lecture guidée** liste les événements de revue
+structurés des lignes affichées. Chaque entrée donne le numéro de ligne, le
+niveau en toutes lettres (Détail, Info, Attention, Erreur, Critique), l’étape,
+l’issue, la cause et la reprise quand le producteur les fournit, puis la durée.
+Le numéro de ligne est un bouton : il fait défiler le journal exact jusqu’à
+cette ligne, la sélectionne et y place le focus, sans modifier son contenu.
+Le code stable du producteur reste affiché à côté de son libellé. Le titre
+indique le nombre d’entrées et, s’il y en a, le nombre d’avertissements et
+d’erreurs, y compris ceux situés plus bas dans la liste. La liste suit la
+recherche et le filtre de type de la page. Elle est absente quand aucune ligne
+affichée n’est un événement structuré.
+
+Une ligne est reconnue quand son message est un objet JSON portant une étape
+`phase` et un niveau `level` du vocabulaire de journalisation, avec `cause`,
+`outcome` et `resume` absents ou textuels. Toute autre ligne reste dans le
+journal exact seulement. Une étape, une issue ou une reprise inconnue de
+l’interface s’affiche avec son code tel qu’il a été écrit. Les libellés sont
+tenus dans `web/cockpit-native-logs.js` ; un nouveau code du moteur y est
+ajouté avec sa traduction dans `locales/en.json`. Le journal exact, l’export et
+les droits de lecture sont inchangés. Les événements que le conducteur écrit
+seulement sur sa sortie n’apparaissent pas dans cette page.
+
 Le moteur produit les événements pour l’exécution de `task review`, y compris
 l’entrée de mission qui réutilise ce chemin. Il associe le prévol à une tentative
 productrice vérifiée avant l’assemblage. Les inspections `review-preview` et

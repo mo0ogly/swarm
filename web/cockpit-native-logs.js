@@ -3,6 +3,33 @@
  * No polling, execution, provenance inference or mutation. Text is never HTML. */
 globalThis.SwarmNativeLogs=(()=>{
  const $=id=>document.getElementById(id),tr=s=>globalThis.SwarmI18n?.t(s)??s;
+ /** Closed vocabularies of the engine's structured review events
+  * (reviewer_native/diagnostics.rs). Client copies used only to label a code;
+  * a code missing here is displayed as written by the producer. LEVELS maps a
+  * level to the existing journal tone class and its French label. */
+ const LEVELS={debug:['neutral','Détail'],info:['activity','Info'],warn:['warning','Attention'],error:['error','Erreur'],critical:['error','Critique']};
+ const PHASES={preflight:'Prévol',reservation:'Réservation de l’appel',execution:'Exécution',grant:'Autorisation de départ',process:'Processus du vérificateur',reply:'Réponse du vérificateur',receipt:'Conservation du reçu',publication:'Publication du résultat',summary:'Synthèse de la tentative','selector-hold':'Sélecteur arrêté sur une revue à réconcilier','selector-pass':'Revue retenue dépassée par le sélecteur','selector-await':'Publication attendue avant toute nouvelle revue','selector-reconcile':'Réconciliation automatique commencée','intent-completed-stale':'Intention de verdict achevée par retrait périmé'};
+ const OUTCOMES={observed:'Observé',refused:'Refusé',failed:'Échec'};
+ const RESUMES={'resolve-effective-review-limit':'Ajuster la limite de revue effective','review-call-budget-availability':'Attendre ou rétablir le budget d’appels de revue','reconcile-current-review':'Réconcilier la revue en cours','publish-reviewed-task':'Publier la tâche revue'};
+ const known=(map,code)=>Object.hasOwn(map,code)?tr(map[code]):'';
+ /** Describe one journal row for the guided reading, or return null.
+  * Input: a row of /api/v1/agent-logs ({seq, message, …}). A description is
+  * produced only when the message is one JSON object with a non-empty string
+  * `phase`, a `level` of the logging vocabulary, and `cause`, `outcome`,
+  * `resume` each absent, null or a string. Anything else returns null and the
+  * row stays in the literal reader only: no event is inferred from free text.
+  * Output: stable codes as written plus translated labels; a label is '' when
+  * the code is unknown here. `elapsedMs` is null unless a non-negative safe
+  * integer. Pure: no DOM, network or state; values are data, never markup. */
+ function describe(row){
+  if(!row||typeof row!=='object'||!Number.isSafeInteger(row.seq)||row.seq<0||typeof row.message!=='string')return null;
+  let v;try{v=JSON.parse(row.message)}catch{return null}
+  if(!v||typeof v!=='object'||Array.isArray(v)||typeof v.phase!=='string'||!v.phase||typeof v.level!=='string'||!Object.hasOwn(LEVELS,v.level))return null;
+  const [cause,outcome,resume]=['cause','outcome','resume'].map(k=>v[k]===undefined||v[k]===null?'':v[k]);
+  if(![cause,outcome,resume].every(x=>typeof x==='string'))return null;
+  const [tone,label]=LEVELS[v.level];
+  return{seq:row.seq,level:v.level,tone,levelLabel:tr(label),phase:v.phase,phaseLabel:known(PHASES,v.phase),outcome,outcomeLabel:known(OUTCOMES,outcome),cause,resume,resumeLabel:known(RESUMES,resume),elapsedMs:Number.isSafeInteger(v.elapsed_ms)&&v.elapsed_ms>=0?v.elapsed_ms:null};
+ }
  /** Keep original transport/JSON/HTTP causes; publish only stable diagnostic codes. */
  function failure(code,cause){const e=new Error(code,{cause});e.code=code;return e}
  /** Same-origin protected read; no retry, local deadline or hidden page ceiling. */
@@ -48,14 +75,48 @@ globalThis.SwarmNativeLogs=(()=>{
   async function loadTranscript(){if(!work||!agent)return;const ticket=++transcriptGeneration,chosenWork=work,chosenAgent=agent;transcriptText.textContent='';transcriptState.className='notice info';transcriptState.textContent=tr('Lecture du transcript…');transcriptRead.disabled=true;details.setAttribute('aria-busy','true');try{const value=await read('/api/v1/agent-transcript?'+new URLSearchParams({work:chosenWork,agent:chosenAgent}));if(ticket!==transcriptGeneration)return;const view=transcriptContent(value,chosenWork,chosenAgent);transcriptText.textContent=view.text;transcriptState.textContent=view.status;transcriptState.className=view.partial?'notice attention':'notice info';}catch(cause){if(ticket!==transcriptGeneration)return;transcriptState.className='notice alert';transcriptState.textContent=tr('Lecture impossible. Actualisez pour reprendre.')+' ('+(cause.code||'agent-transcript-read-refused')+')';}finally{if(ticket===transcriptGeneration){details.removeAttribute('aria-busy');transcriptRead.disabled=false;}}}
   transcriptRead.addEventListener('click',loadTranscript);resetTranscript();
   lines.tabIndex=0;lines.setAttribute('aria-label',tr('Journaux enregistrés de l’agent'));
+  const guided=document.createElement('section');guided.id='log-guided';guided.hidden=true;guided.tabIndex=0;guided.setAttribute('aria-label',tr('Lecture guidée des événements de revue'));
+  const guidedTitle=document.createElement('h3');guidedTitle.id='log-guided-title';const guidedList=document.createElement('ol');guidedList.id='log-guided-list';
+  guided.append(guidedTitle,guidedList);$('journal-console-wrap').before(guided);
+  /** Exact character span of each visible row inside the literal reader's one
+   * text node, keyed by row number; rebuilt with every rendering. */
+  let offsets=new Map();
+  /** Show one row of the literal reader: scroll it into view, select exactly
+   * its text and move focus to the reader. Uses a DOM range over the existing
+   * text node; the reader's content is not modified and gains no element.
+   * Does nothing when the row is not on the displayed page. */
+  function reveal(seq){const span=offsets.get(seq),node=lines.firstChild;if(!span||!node||node.nodeType!==3||span[1]>node.data.length)return;
+   const range=document.createRange();range.setStart(node,span[0]);range.setEnd(node,span[1]);
+   lines.scrollTop+=range.getBoundingClientRect().top-lines.getBoundingClientRect().top-8;
+   const selection=getSelection();selection.removeAllRanges();selection.addRange(range);lines.focus({preventScroll:true});lines.scrollIntoView({block:'nearest'})}
+  /** Present the structured review events of the visible rows above the
+   * literal reader, which stays the exact record and the export source.
+   * One item per described row, in row order: line number, level as a word
+   * with the journal tone class, phase, outcome, cause, recovery, duration.
+   * The line number is a button that shows that row in the literal reader.
+   * The title counts the items and, when present, those of error and warning
+   * tone, so a refusal below the visible part of the list is announced.
+   * Text nodes only. No described row hides the section; nothing is read,
+   * retried or inferred here. */
+  function renderGuided(){const items=visibleRows.map(describe).filter(Boolean);guidedList.replaceChildren();guided.hidden=items.length===0;const count=tone=>items.filter(d=>d.tone===tone).length,alerts=[['error','Erreur'],['warning','Attention']].filter(([tone])=>count(tone)).map(([tone,label])=>tr(label)+' : '+count(tone));
+   guidedTitle.textContent=tr('Lecture guidée des événements de revue')+' : '+items.length+(alerts.length?' — '+alerts.join(' · '):'');
+   for(const d of items){const li=document.createElement('li');li.className='journal-guided-row'+(d.tone==='warning'||d.tone==='error'?' journal-row-'+d.tone:'');li.dataset.seq=String(d.seq);li.dataset.level=d.level;
+    const add=(text,className,tag)=>{const e=document.createElement(tag||'span');if(className)e.className=className;e.textContent=text;li.append(e)};
+    const go=document.createElement('button');go.type='button';go.className='journal-guided-seq';go.textContent='#'+d.seq;go.setAttribute('aria-label',tr('Voir la ligne dans le journal exact')+' #'+d.seq);go.addEventListener('click',()=>reveal(d.seq));li.append(go);add(d.levelLabel,'journal-guided-level journal-level-'+d.tone);
+    add(d.phaseLabel||d.phase,'journal-guided-phase');if(d.phaseLabel)add(d.phase,'journal-guided-code','code');
+    if(d.outcome)add(d.outcomeLabel||d.outcome,'journal-guided-outcome');
+    if(d.cause){add(tr('Cause')+' : ','journal-guided-label');add(d.cause,'journal-guided-code','code')}
+    if(d.resume){add(tr('Reprise')+' : '+d.resumeLabel,'journal-guided-label');add(d.resume,'journal-guided-code','code')}
+    if(d.elapsedMs!==null)add(d.elapsedMs+' ms','journal-guided-duration');
+    guidedList.append(li)}}
   $('log-prev').textContent=tr('Depuis le début');$('log-next').textContent=tr('Page suivante');$('log-form').querySelector('button').textContent=tr('Filtrer cette page');$('log-form').querySelector('button').disabled=false;
   $('journal-console-mode').textContent=tr('Historique enregistré · filtres sur la page chargée · aucun suivi automatique.');
   for(const id of ['log-search','log-kind'])$(id).disabled=false;
   /** Publish only validated rows as literal text and derive local filter/export
    * state. No regex evaluation or successful placeholder for a failed read. */
-  function render(){const text=$('log-search').value,kind=$('log-kind').value;visibleRows=rows.filter(r=>(!text||r.message.includes(text))&&(!kind||r.kind===kind));lines.textContent=visibleRows.map(r=>'#'+r.seq+' '+r.at+' ['+r.kind+'] '+r.message).join('\n')||tr('Aucune ligne correspondante.');$('log-export').disabled=visibleRows.length===0;$('log-position').textContent=tr('Lignes affichées')+' : '+visibleRows.length+' / '+rows.length;}
+  function render(){const text=$('log-search').value,kind=$('log-kind').value;visibleRows=rows.filter(r=>(!text||r.message.includes(text))&&(!kind||r.kind===kind));const texts=visibleRows.map(r=>'#'+r.seq+' '+r.at+' ['+r.kind+'] '+r.message);offsets=new Map();let at=0;for(const [i,t] of texts.entries()){offsets.set(visibleRows[i].seq,[at,at+t.length]);at+=t.length+1}lines.textContent=texts.join('\n')||tr('Aucune ligne correspondante.');$('log-export').disabled=visibleRows.length===0;$('log-position').textContent=tr('Lignes affichées')+' : '+visibleRows.length+' / '+rows.length;renderGuided();}
   /** Clear previous bytes before any pending/failing read or Work switch. */
-  function clear(message){rows=[];visibleRows=[];lines.textContent='';$('log-position').textContent='';for(const id of ['log-prev','log-next','log-export'])$(id).disabled=true;state.className='notice info';state.textContent=message;}
+  function clear(message){rows=[];visibleRows=[];offsets=new Map();lines.textContent='';renderGuided();$('log-position').textContent='';for(const id of ['log-prev','log-next','log-export'])$(id).disabled=true;state.className='notice info';state.textContent=message;}
   /** Read one exact cursor and reject malformed, cross-agent or reordered rows.
    * A failed response never advances the cursor or keeps stale export content. */
   async function load(after){const ticket=++generation,chosenWork=work,chosenAgent=agent;clear(tr('Lecture des journaux…'));section.setAttribute('aria-busy','true');try{const v=await read('/api/v1/agent-logs?'+new URLSearchParams({work:chosenWork,agent:chosenAgent,after:String(after)}));if(ticket!==generation)return;
@@ -73,5 +134,5 @@ globalThis.SwarmNativeLogs=(()=>{
   $('log-export').addEventListener('click',()=>{if(!visibleRows.length)return;const href=URL.createObjectURL(new Blob([visibleRows.map(r=>JSON.stringify(r)).join('\n')+'\n'],{type:'application/x-ndjson'}));try{const a=document.createElement('a');a.href=href;a.download='agent-logs.ndjson';a.click()}finally{URL.revokeObjectURL(href)}});
   return{setWork(id){work=id;refresh()},refresh};
  }
- return{mount};
+ return{mount,describe};
 })();
