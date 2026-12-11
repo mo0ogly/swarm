@@ -646,3 +646,47 @@ fn operator_correction_http_records_replays_withdraws_and_refuses_without_effect
     assert!(!refused.response.status().is_success());assert_eq!(f.snapshot(),settled);
     service.close().unwrap();
 }
+
+/// Citation is a same-task/current-attempt/hash observation, never agent
+/// acceptance or application. Fixture report input is explicitly seeded before
+/// observation; foreign/absent handoffs never cause arbitrary document reads.
+#[test]
+fn operator_correction_report_citation_binds_attempt_hash_and_read_errors() {
+    use sha2_csrf::Digest as _;
+    let f=Fixture::new();
+    let mut work=f.snapshot().0;
+    work.tasks.as_mut().unwrap()[0].attempts=Some(vec![swarm_engine::Attempt {id:"a-previous".into(),status:"interrupted".into(),..Default::default()}]);
+    let db=rusqlite::Connection::open(f.root.join(".swarm/state.db")).unwrap();
+    db.execute("UPDATE works SET body=? WHERE id=?",rusqlite::params![swarm_engine::encode_model(&work).unwrap(),f.work]).unwrap();db.close().unwrap();
+    let mut store=RootStore::open(&f.root,true).unwrap();
+    let raw=serde_json::to_vec(&serde_json::json!({"schema_version":1,"event_id":"citation-record","expected_revision":work.revision,"task_id":"task","text":"Use approved staging only"})).unwrap();
+    store.execute_external(&f.work,"task.correct",&raw,&mut SystemEnvironment).unwrap();
+    let id=store.operator_corrections(&f.work,"task").unwrap()[0].id.clone();
+    work=store.read_work(&f.work).unwrap();store.close().unwrap();
+    let at="2026-12-11T21:00:00Z";
+    let report=format!("I considered correction {id}. This is a report claim only.");
+    fs::write(f.root.join("citation-report.md"),&report).unwrap();
+    let sha=format!("{:x}",sha2_csrf::Sha256::digest(report.as_bytes()));
+    work.tasks.as_mut().unwrap()[0].attempts.as_mut().unwrap().push(swarm_engine::Attempt {id:"a-delivered".into(),status:"completed".into(),ended:at.into(),..Default::default()});
+    work.planning=Some(Box::new(swarm_engine::PlanningState {inbox:Some(vec![swarm_engine::PlanningEvent {kind:"handoff".into(),task:"task".into(),attempt:"a-delivered".into(),at:at.into(),handoff:Some(Box::new(swarm_engine::ExchangeArtifact {path:"citation-report.md".into(),sha256:sha.clone()})),..Default::default()}]),..Default::default()}));
+    let db=rusqlite::Connection::open(f.root.join(".swarm/state.db")).unwrap();
+    db.execute("UPDATE works SET body=? WHERE id=?",rusqlite::params![swarm_engine::encode_model(&work).unwrap(),f.work]).unwrap();
+    db.execute("UPDATE operator_corrections SET state='delivered',sequence=2,delivered_attempt='a-delivered',closed_at=? WHERE id=?",rusqlite::params![at,id]).unwrap();
+    let store=RootStore::open(&f.root,false).unwrap();
+    let rows=store.operator_corrections(&f.work,"task").unwrap();
+    assert_eq!(rows[0].effect,"cited-in-report");assert_eq!(rows[0].agent_decision,"not-established");
+    assert_eq!(rows[0].report_sha256.as_deref(),Some(sha.as_str()));assert_eq!(rows[0].effect_at.as_deref(),Some(at));
+    fs::write(f.root.join("citation-report.md"),"tampered").unwrap();
+    let error=store.operator_corrections(&f.work,"task").err().expect("changed report must refuse");
+    assert_eq!(error.code(),"operator-correction-report-hash-changed");
+    fs::remove_file(f.root.join("citation-report.md")).unwrap();
+    assert!(store.operator_corrections(&f.work,"task").is_err(),"missing file became empty success");
+    work.planning.as_mut().unwrap().inbox.as_mut().unwrap()[0].attempt="foreign-attempt".into();
+    db.execute("UPDATE works SET body=? WHERE id=?",rusqlite::params![swarm_engine::encode_model(&work).unwrap(),f.work]).unwrap();
+    let foreign=store.operator_corrections(&f.work,"task").unwrap();
+    assert_eq!(foreign[0].report_status,"report-for-another-attempt");assert_eq!(foreign[0].effect,"not-established");
+    work.planning.as_mut().unwrap().inbox=Some(vec![]);
+    db.execute("UPDATE works SET body=? WHERE id=?",rusqlite::params![swarm_engine::encode_model(&work).unwrap(),f.work]).unwrap();
+    assert_eq!(store.operator_corrections(&f.work,"task").unwrap()[0].report_status,"absent");
+    db.close().unwrap();store.close().unwrap();
+}

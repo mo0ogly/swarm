@@ -409,11 +409,16 @@
   });
   void taskReview.read('/api/v1/task-corrections?'+new URLSearchParams({work:work.id,task:task.id}),true).then(rows=>{
    if(!live())return;
-   if(!Array.isArray(rows)||!rows.every(r=>r.task_id===task.id&&typeof r.id==='string'&&typeof r.text==='string'&&Object.hasOwn(names,r.state)&&Number.isSafeInteger(r.sequence)&&r.sequence>=1))throw Error('task-correction-response-invalid');
+   if(!Array.isArray(rows)||!rows.every(r=>r.task_id===task.id&&typeof r.id==='string'&&typeof r.text==='string'&&Object.hasOwn(names,r.state)&&Number.isSafeInteger(r.sequence)&&r.sequence>=1&&r.engine_decision===r.state&&typeof r.engine_decision_at==='string'&&r.agent_decision==='not-established'&&['not-established','cited-in-report'].includes(r.effect)&&(r.effect!=='cited-in-report'||typeof r.effect_at==='string'&&/^[0-9a-f]{64}$/.test(r.report_sha256))))throw Error('task-correction-response-invalid');
    status.textContent=rows.length?t('La remise ne prouve pas l’application. Effet : non établi.'):t('Aucune correction enregistrée.');
    for(const row of rows){
     const item=el('article'),title=el('h4',t(names[row.state]));
     item.append(title,el('p',[row.recorded_at,row.actor,row.attempt_id].filter(Boolean).join(' · ')),el('pre',row.text));
+    item.append(el('p',t('Décision moteur :')+' '+t(names[row.state])+' · '+(row.engine_decision_at||row.recorded_at)),el('p',t('Décision de l’agent : non établie.')));
+    item.append(el('p',row.effect==='cited-in-report'
+     ?t('Consigne citée dans le rapport de cette tentative ; application non établie.')+' '+row.effect_at+' · '+row.report_sha256
+     :t('Effet : non établi.')+' '+t(({absent:'Rapport non disponible.', 'attempt-not-current':'La correction concerne une tentative précédente.', 'report-for-another-attempt':'Le rapport concerne une autre tentative.', 'not-cited':'La consigne n’est pas citée dans le rapport vérifié.'})[row.report_status]||'Rapport non vérifié.')));
+
     if(row.closed_at)item.append(el('p',[row.closed_at,row.delivered_attempt].filter(Boolean).join(' · ')));
     if(row.state==='recorded'){const remove=el('button',t('Retirer la correction'));remove.type='button';remove.addEventListener('click',()=>void withdraw(row,remove));item.append(remove)}
     list.append(item);

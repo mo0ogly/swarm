@@ -149,7 +149,7 @@ fn valid(row: &Correction) -> Result<(), E> {
         || !named(&row.attempt_id)
         || row.work_revision < 0
         || row.sequence < 1
-        || row.text.is_empty()
+        || row.text.trim().is_empty()
     {
         return Err(E::Refused("operator-correction-row-invalid"));
     }
@@ -275,9 +275,34 @@ pub(crate) fn record(db: &Connection, new: &NewCorrection<'_>, max_bytes: Option
         return Err(E::Refused("operator-correction-insert"));
     }
     match get(db, new.id)? {
-        Some(stored) if stored == fresh => Ok(fresh),
+        Some(stored) if stored == fresh => { event(db, &fresh)?; Ok(fresh) },
         _ => Err(E::Refused("operator-correction-insert-readback")),
     }
+}
+
+/// Append one content-free structured transition to the existing activity log.
+/// Caller owns the mutation transaction. Exact readback precedes success;
+/// failure propagates and requires rollback, so no successful state lacks its
+/// event. Preview rollback and command replay cannot publish a duplicate.
+fn event(db: &Connection, row: &Correction) -> Result<(), E> {
+    transaction(db)?;
+    let value = crate::operator_correction_request::CorrectionTransition {
+        schema_version: 1, correction_id: row.id.clone(), task_id: row.task_id.clone(),
+        attempt_id: row.attempt_id.clone(), delivered_attempt: row.delivered_attempt.clone(),
+        state: row.state.text().into(), sequence: row.sequence,
+        at: row.closed_at.as_ref().unwrap_or(&row.recorded_at).clone(),
+    };
+    value.validate()?;
+    let message = serde_json::to_string(&value).map_err(|e| E::caused("operator-correction-event-encoding", e))?;
+    let seq: i64 = query(db, "INSERT INTO main.cockpit_events(work_id,at,kind,message) VALUES(?,?,'operator-correction',?) RETURNING seq",
+        params![row.work_id,value.at,message], |rows| Ok(rows.next()?.ok_or(E::Refused("operator-correction-event-not-recorded"))?.get(0)?))?;
+    let actual: (String,String,String,String) = query(db,
+        "SELECT work_id,at,kind,message FROM main.cockpit_events WHERE seq=?", [seq],
+        |rows| { let r=rows.next()?.ok_or(E::Refused("operator-correction-event-readback"))?; Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)) })?;
+    if actual != (row.work_id.clone(),value.at,"operator-correction".into(),message) {
+        return Err(E::Refused("operator-correction-event-readback"));
+    }
+    Ok(())
 }
 
 /// Close an open correction by compare-and-swap on its observed sequence.
@@ -301,7 +326,7 @@ fn close(db: &Connection, old: &Correction, to: State, delivered: Option<&str>, 
         return Err(E::Refused("operator-correction-state-changed"));
     }
     match get(db, &old.id)? {
-        Some(stored) if stored == new => Ok(new),
+        Some(stored) if stored == new => { event(db, &new)?; Ok(new) },
         _ => Err(E::Refused("operator-correction-update-readback")),
     }
 }
@@ -369,6 +394,16 @@ pub struct OperatorCorrectionView {
     pub sequence: i64,
     pub delivered_attempt: Option<String>,
     pub closed_at: Option<String>,
+    /// Decision observed in the engine register; never agent acceptance.
+    pub engine_decision: &'static str,
+    pub engine_decision_at: String,
+    /// No Route-B acknowledgement protocol is implemented by this Route-A view.
+    pub agent_decision: &'static str,
+    pub effect: &'static str,
+    pub effect_at: Option<String>,
+    pub report_sha256: Option<String>,
+    pub report_status: &'static str,
+
 }
 
 /// Every correction of one task as receipt lines, oldest first; `[]` before
@@ -382,11 +417,16 @@ pub(crate) fn views(db: &Connection, work_id: &str, task_id: &str) -> Result<Vec
             attempt_id: c.attempt_id,
             work_revision: c.work_revision,
             actor: c.actor,
-            recorded_at: c.recorded_at,
+            recorded_at: c.recorded_at.clone(),
             text: c.text,
             state: c.state.text(),
             sequence: c.sequence,
             delivered_attempt: c.delivered_attempt,
+            engine_decision: c.state.text(),
+            engine_decision_at: c.closed_at.as_ref().unwrap_or(&c.recorded_at).clone(),
+            agent_decision: "not-established",
+            effect: "not-established", effect_at: None, report_sha256: None,
+            report_status: "absent",
             closed_at: c.closed_at,
         })
         .collect())
@@ -459,7 +499,7 @@ mod tests {
     /// Not the production schema.
     fn database() -> Connection {
         let db = Connection::open_in_memory().unwrap();
-        db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE works(id TEXT PRIMARY KEY); INSERT INTO works(id) VALUES('work');").unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE works(id TEXT PRIMARY KEY); INSERT INTO works(id) VALUES('work'); CREATE TABLE cockpit_events(seq INTEGER PRIMARY KEY AUTOINCREMENT,work_id TEXT NOT NULL,at TEXT NOT NULL,kind TEXT NOT NULL,message TEXT NOT NULL);").unwrap();
         db.execute_batch("BEGIN IMMEDIATE").unwrap();
         db
     }
@@ -577,4 +617,38 @@ mod tests {
         assert_eq!(code(pending(&db, "work", "task")), "operator-correction-schema-invalid");
         assert_eq!(code(record(&db, &new("c-1", "a-1", "Text"), None)), "operator-correction-schema-invalid");
     }
+
+    /// A valid transition produces one structured content-free event; replay
+    /// produces none, all four states project safely, and rollback removes the
+    /// register changes and events together.
+    #[test]
+    fn structured_events_follow_transitions_without_text_and_rollback() {
+        let db=database();
+        record(&db,&new("c-1","a-1","PRIVATE-CORRECTION-TEXT"),None).unwrap();
+        deliver(&db,"work","task","a-1","a-2",AT).unwrap();
+        deliver(&db,"work","task","a-2","a-3",AT).unwrap();
+        record(&db,&new("c-2","a-1","PRIVATE-CORRECTION-TEXT"),None).unwrap();
+        deliver(&db,"work","task","a-2","a-3",AT).unwrap();
+        record(&db,&new("c-3","a-2","PRIVATE-CORRECTION-TEXT"),None).unwrap();
+        withdraw(&db,"c-3",1,AT).unwrap();
+        let mut stmt=db.prepare("SELECT seq,at,kind,message FROM cockpit_events ORDER BY seq").unwrap();
+        let rows:Vec<(i64,String,String,String)>=stmt.query_map([],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap().map(Result::unwrap).collect();
+        drop(stmt);
+        assert_eq!(rows.len(),6,"no second delivery event on replay");
+        let states:Vec<String>=rows.iter().map(|(_,_,_,m)|serde_json::from_str::<serde_json::Value>(m).unwrap()["state"].as_str().unwrap().into()).collect();
+        assert_eq!(states,["recorded","delivered","recorded","stale","recorded","withdrawn"]);
+        for (seq,at,kind,message) in rows {
+            assert!(!message.contains("PRIVATE-CORRECTION-TEXT"));
+            let view=crate::activity_entry::control(seq,at,kind,message).unwrap();
+            assert_eq!(view.task_id,"task");assert_eq!(view.label,"Correction opérateur");
+        }
+        assert!(crate::activity_entry::control(1,AT.into(),"operator-correction".into(),"{}".into()).is_err());
+        let bad=serde_json::json!({"schema_version":1,"correction_id":"c-1","task_id":"task","attempt_id":"a-1","delivered_attempt":null,"state":"accepted","sequence":1,"at":AT});
+        assert!(crate::activity_entry::control(1,AT.into(),"operator-correction".into(),bad.to_string()).is_err());
+        db.execute_batch("ROLLBACK").unwrap();
+        let count:i64=db.query_row("SELECT count(*) FROM cockpit_events",[],|r|r.get(0)).unwrap();
+        assert_eq!(count,0,"rolled-back transitions published events");
+        assert!(!schema(&db).unwrap(),"rolled-back register survived");
+    }
+
 }

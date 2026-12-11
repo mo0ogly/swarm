@@ -58,3 +58,32 @@ pub fn decode_task_correction_request(raw: &[u8], withdraw: bool) -> Result<Task
     }
     Ok(r)
 }
+
+/// Content-free lifecycle event shared by the register and activity reader.
+/// Stored data is not authority. Unknown fields, names, states, sequences or
+/// timestamps refuse; the correction text never belongs in this structure.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CorrectionTransition {
+    pub schema_version: i64,
+    pub correction_id: String,
+    pub task_id: String,
+    pub attempt_id: String,
+    pub delivered_attempt: Option<String>,
+    pub state: String,
+    pub sequence: i64,
+    pub at: String,
+}
+impl CorrectionTransition {
+    /// Validate the protocol envelope without IO or policy changes.
+    pub(crate) fn validate(&self) -> Result<(), AgentLaunchError> {
+        if self.schema_version != 1 || self.sequence < 1
+            || ![&self.correction_id,&self.task_id,&self.attempt_id].into_iter().all(|v| named(v))
+            || !matches!(self.state.as_str(), "recorded"|"delivered"|"stale"|"withdrawn")
+            || (self.state == "delivered") != self.delivered_attempt.is_some()
+            || self.delivered_attempt.as_deref().is_some_and(|v| !named(v))
+            || swarm_wire_json::go_rfc3339::parse(&self.at).is_err()
+        { return Err(AgentLaunchError::Refused("operator-correction-event-invalid")); }
+        Ok(())
+    }
+}

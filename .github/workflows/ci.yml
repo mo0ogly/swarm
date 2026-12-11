@@ -248,6 +248,19 @@ jobs:
           python3 tests/rust_trust_governance.py --binary bin/swarm --output "$output/flow"
       - name: Check configured worker admission and extractive summary scope
         run: TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test agent_launch
+      - name: Check operator correction CLI, API and access policy
+        run: |
+          TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-cli --test task_correct -- --nocapture
+          TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-web --test service operator_correction_ -- --nocapture
+          TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-authority --test policy operator_correction_route_uses_existing_mission_permission -- --exact --nocapture
+      - name: Check operator correction in the served cockpit
+        run: |
+          export SWARM_STATUS_CONTRACT_BINARY="$PWD/bin/swarm"
+          export SWARM_CORRECTION_EVIDENCE_PARENT="$SWARM_RUNNER_TMPDIR"
+          python3 tools/verification/recipe.py run --recipe tools/verification/recipes/operator-correction-public.json --output .cache/ci-operator-correction
+          python3 tools/verification/recipe.py verify --evidence .cache/ci-operator-correction
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
       - name: Check admitted settlement fixture placement
         shell: bash
         run: |
@@ -347,6 +360,10 @@ jobs:
         with:
           name: cockpit-recipe-diagnostics
           path: |
+            .cache/ci-operator-correction/
+            ${{ env.SWARM_RUNNER_TMPDIR }}/correction-public-*/journey/browser/
+            ${{ env.SWARM_RUNNER_TMPDIR }}/correction-public-*/journey/browser.stdout
+            ${{ env.SWARM_RUNNER_TMPDIR }}/correction-public-*/journey/browser.stderr
             .cache/ci-exchange-navigation/result.json
             .cache/ci-exchange-navigation/failure.txt
             .cache/ci-exchange-navigation/browser.stderr

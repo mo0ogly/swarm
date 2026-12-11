@@ -7478,5 +7478,15 @@ globalThis.SwarmEnglish = {
   "La remise ne prouve pas l’application. Effet : non établi.": "Delivery does not prove application. Effect: not established.",
   "Aucune correction enregistrée.": "No correction recorded.",
   "Retirer la correction": "Withdraw correction",
-  "Une tentative est nécessaire avant une correction.": "An attempt is required before a correction."
+  "Une tentative est nécessaire avant une correction.": "An attempt is required before a correction.",
+  "Correction opérateur": "Operator correction",
+  "Décision moteur :": "Engine decision:",
+  "Décision de l’agent : non établie.": "Agent decision: not established.",
+  "Consigne citée dans le rapport de cette tentative ; application non établie.": "Instruction cited in this attempt’s report; application not established.",
+  "Effet : non établi.": "Effect: not established.",
+  "Rapport non disponible.": "Report not available.",
+  "La correction concerne une tentative précédente.": "The correction concerns a previous attempt.",
+  "Le rapport concerne une autre tentative.": "The report concerns another attempt.",
+  "La consigne n’est pas citée dans le rapport vérifié.": "The instruction is not cited in the verified report.",
+  "Rapport non vérifié.": "Report not verified."
 };

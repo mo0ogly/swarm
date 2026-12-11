@@ -19,7 +19,8 @@
     "web/swarm-workbench.css",
     "web/i18n-en.js",
     "locales/en.json",
-    "tools/verification/recipes/operator-correction-public.json"
+    "tools/verification/recipes/operator-correction-public.json",
+    "rust/crates/swarm-engine/src/activity_entry.rs"
   ],
   "environment": {},
   "steps": [

@@ -2107,3 +2107,27 @@ fn operator_correction_public_record_replay_refusals_and_withdraw() {
         .unwrap();
     assert_eq!(state, "withdrawn");
 }
+
+/// Two actual public launch admissions race on the same recorded revision and
+/// event. One creates the next attempt; a peer either replays or receives the
+/// ordinary busy/refusal. The correction reaches exactly one attempt/event.
+#[test]
+fn operator_correction_concurrent_launches_deliver_only_once() {
+    let f=Fixture::new();
+    let db=f.db();
+    let raw:Vec<u8>=db.query_row("SELECT body FROM works WHERE id=?",[&f.work],|r|r.get(0)).unwrap();
+    let mut work=swarm_engine::decode_work(&raw).unwrap();
+    work.tasks.as_mut().unwrap()[0].attempts=Some(vec![swarm_engine::Attempt {id:"a-previous".into(),status:"interrupted".into(),..Default::default()}]);
+    db.execute("UPDATE works SET body=? WHERE id=?",rusqlite::params![swarm_engine::encode_model(&work).unwrap(),f.work]).unwrap();
+    seed_correction(&db,&f.work,"a-previous","CONCURRENT-CORRECTION");db.close().unwrap();
+    let preview=f.run(true).unwrap();let mut request=f.request();request.context_hash=preview.agent.context.as_ref().unwrap().sha256.clone();
+    let barrier=std::sync::Barrier::new(2);
+    let results=std::thread::scope(|scope|{
+        let run=||{barrier.wait();f.run_with(request.clone(),false).map(|o|o.created).unwrap_or(false)};
+        let a=scope.spawn(run);let b=scope.spawn(run);[a.join().unwrap(),b.join().unwrap()]
+    });
+    assert_eq!(results.into_iter().filter(|created|*created).count(),1);
+    let db=f.db();let state=correction_state(&db);assert_eq!(state.0,"delivered");assert!(state.1.is_some());
+    let delivered:i64=db.query_row("SELECT count(*) FROM cockpit_events WHERE kind='operator-correction' AND json_extract(message,'$.state')='delivered'",[],|r|r.get(0)).unwrap();
+    assert_eq!(delivered,1,"concurrent launch duplicated a delivery event");
+}
