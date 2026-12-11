@@ -1,0 +1,350 @@
+{
+  "schema_version": 1,
+  "id": "s01-candidate-v7-rest",
+  "inputs": [
+    "benchmarks/billing/bench/check_lot.py",
+    "rust/crates/swarm-engine/config/engine-settings.json",
+    "tests/fixture_area.py",
+    "tests/rust_agent_model_route.py",
+    "tests/rust_managed_auto_worker.py",
+    "tests/rust_managed_file_provider.py",
+    "tests/rust_managed_planning.py",
+    "tests/rust_managed_repository_bootstrap.py",
+    "tests/rust_managed_result_recovery.py",
+    "tests/rust_manual_mission.py",
+    "tests/rust_mission_report_relay.py",
+    "tests/rust_mission_task_order.py",
+    "tests/rust_mission_watch_planning.py",
+    "tests/rust_mission_watch_public.py",
+    "tests/rust_mission_watch_worker.py",
+    "tests/rust_native_http_cli.py",
+    "tests/rust_native_http_mission.py",
+    "tests/rust_native_managed_candidate.py",
+    "tests/rust_native_managed_review_inputs.py",
+    "tests/rust_native_managed_reviewer.py",
+    "tests/rust_native_managed_validation.py",
+    "tests/rust_native_parent_death.py",
+    "tests/rust_native_review_inputs.py",
+    "tests/rust_native_review_preview.py",
+    "tests/rust_native_reviewer.py",
+    "tests/rust_native_task_validation.py",
+    "tests/rust_native_task_validation_failures.py",
+    "tests/rust_planning_activation.py",
+    "tests/rust_planning_bootstrap.py",
+    "tests/rust_planning_budget.py",
+    "tests/rust_planning_call_inputs.py",
+    "tests/rust_planning_call_preview.py",
+    "tests/rust_planning_decision.py",
+    "tests/rust_planning_failure_recovery.py",
+    "tests/rust_planning_native_run.py",
+    "tests/rust_planning_rejection_recovery.py",
+    "tests/rust_planning_worker_public_flow.py",
+    "tests/rust_workspace_fifo_completion.py",
+    "tools/verification/delivery_storage.py",
+    "tools/verification/p08_planner_wait.py",
+    "tools/verification/p09_controls_stale.py",
+    "tools/verification/recipe.py",
+    "tools/verification/runtime510_managed_nominal.py",
+    "tools/verification/runtime510_masked_baseline.py",
+    "tools/verification/runtime510_two_lots.py",
+    "tools/verification/s01a_candidate_bench.py"
+  ],
+  "environment": {
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "SWARM_TRUST_TOKEN": ""
+  },
+  "steps": [
+    {
+      "id": "prepare-ready-departed",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/runtime510_two_lots.py",
+        "--binary",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/swarm-rust-5c0d2a7b2ac52074744a01c9dd060356076f3ad6ab7c7b3a22d328efe74c4cfe",
+        "--profile",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/result.json",
+        "--sources",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/restored-sources",
+        "--source-inventory",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/after.json",
+        "--output",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v7/prep-ready-departed",
+        "--stop-after-controls"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS two managed lots prepared and controlled; no review call"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "case-ready-departed",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/s01a_candidate_bench.py",
+        "--binary",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/swarm-rust-5c0d2a7b2ac52074744a01c9dd060356076f3ad6ab7c7b3a22d328efe74c4cfe",
+        "--sources",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/restored-sources",
+        "--source-inventory",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/after.json",
+        "--previous",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v7/prep-ready-departed",
+        "--output",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v7/ready-departed",
+        "--case",
+        "ready-departed"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS candidate case ready-departed: selector behaved as specified; lot A untouched until reconciled; no acceptance"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "prepare-live-owner",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/runtime510_two_lots.py",
+        "--binary",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/swarm-rust-5c0d2a7b2ac52074744a01c9dd060356076f3ad6ab7c7b3a22d328efe74c4cfe",
+        "--profile",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/result.json",
+        "--sources",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/restored-sources",
+        "--source-inventory",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/after.json",
+        "--output",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v7/prep-live-owner",
+        "--stop-after-controls"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS two managed lots prepared and controlled; no review call"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "case-live-owner",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/s01a_candidate_bench.py",
+        "--binary",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/swarm-rust-5c0d2a7b2ac52074744a01c9dd060356076f3ad6ab7c7b3a22d328efe74c4cfe",
+        "--sources",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/restored-sources",
+        "--source-inventory",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/after.json",
+        "--previous",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v7/prep-live-owner",
+        "--output",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v7/live-owner",
+        "--case",
+        "live-owner"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS candidate case live-owner: selector behaved as specified; lot A untouched until reconciled; no acceptance"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "prepare-claim-retired",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/runtime510_two_lots.py",
+        "--binary",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/swarm-rust-5c0d2a7b2ac52074744a01c9dd060356076f3ad6ab7c7b3a22d328efe74c4cfe",
+        "--profile",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/result.json",
+        "--sources",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/restored-sources",
+        "--source-inventory",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/after.json",
+        "--output",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v7/prep-claim-retired",
+        "--stop-after-controls"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS two managed lots prepared and controlled; no review call"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "case-claim-retired",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/s01a_candidate_bench.py",
+        "--binary",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/swarm-rust-5c0d2a7b2ac52074744a01c9dd060356076f3ad6ab7c7b3a22d328efe74c4cfe",
+        "--sources",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/restored-sources",
+        "--source-inventory",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/after.json",
+        "--previous",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v7/prep-claim-retired",
+        "--output",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v7/claim-retired",
+        "--case",
+        "claim-retired"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS candidate case claim-retired: selector behaved as specified; lot A untouched until reconciled; no acceptance"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "prepare-planner-wait",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/runtime510_two_lots.py",
+        "--binary",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/swarm-rust-5c0d2a7b2ac52074744a01c9dd060356076f3ad6ab7c7b3a22d328efe74c4cfe",
+        "--profile",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/result.json",
+        "--sources",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/restored-sources",
+        "--source-inventory",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/after.json",
+        "--output",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v7/prep-planner-wait",
+        "--stop-after-controls"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS two managed lots prepared and controlled; no review call"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "case-planner-wait",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/p08_planner_wait.py",
+        "--binary",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/swarm-rust-5c0d2a7b2ac52074744a01c9dd060356076f3ad6ab7c7b3a22d328efe74c4cfe",
+        "--sources",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/restored-sources",
+        "--source-inventory",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/after.json",
+        "--previous",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v7/prep-planner-wait",
+        "--output",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v7/planner-wait"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS planner idle while a favourable managed review awaits publication; applied after task publish"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "prepare-controls-recheck",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/runtime510_two_lots.py",
+        "--binary",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/swarm-rust-5c0d2a7b2ac52074744a01c9dd060356076f3ad6ab7c7b3a22d328efe74c4cfe",
+        "--profile",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/result.json",
+        "--sources",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/restored-sources",
+        "--source-inventory",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/after.json",
+        "--output",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v7/prep-controls-recheck",
+        "--stop-after-controls"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS two managed lots prepared and controlled; no review call"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "case-controls-recheck",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/p09_controls_stale.py",
+        "--binary",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/swarm-rust-5c0d2a7b2ac52074744a01c9dd060356076f3ad6ab7c7b3a22d328efe74c4cfe",
+        "--sources",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/restored-sources",
+        "--source-inventory",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/after.json",
+        "--previous",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v7/prep-controls-recheck",
+        "--output",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v7/controls-recheck",
+        "--expect",
+        "recheck"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS controls held over a moved Work: recheck"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "prepare-reviewer-deferred",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/runtime510_two_lots.py",
+        "--binary",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/swarm-rust-5c0d2a7b2ac52074744a01c9dd060356076f3ad6ab7c7b3a22d328efe74c4cfe",
+        "--profile",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/result.json",
+        "--sources",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/restored-sources",
+        "--source-inventory",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/after.json",
+        "--output",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v7/prep-reviewer-deferred",
+        "--stop-after-controls"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS two managed lots prepared and controlled; no review call"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "case-reviewer-deferred",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/p09_controls_stale.py",
+        "--binary",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/swarm-rust-5c0d2a7b2ac52074744a01c9dd060356076f3ad6ab7c7b3a22d328efe74c4cfe",
+        "--sources",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/restored-sources",
+        "--source-inventory",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-07/after.json",
+        "--previous",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v7/prep-reviewer-deferred",
+        "--output",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v7/reviewer-deferred",
+        "--expect",
+        "reviewer-deferred"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS controls held over a moved Work: reviewer-deferred"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

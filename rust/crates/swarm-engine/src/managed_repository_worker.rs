@@ -765,6 +765,34 @@ pub(crate) fn verify_worker(
     })
 }
 
+/// Test seed for consumers of the after-execution worker check: the canonical
+/// launch request bytes and private attribution bytes of a first manual worker
+/// `agent` on `task`, plus its copy path and base. Inputs are identifiers and
+/// the Work storage path; nothing is written and no copy or Git state exists,
+/// so only checks that read attribution and SQL (never the physical copy) can
+/// pass on it. Confers no runtime grant.
+#[cfg(test)]
+pub(crate) fn fixture_manual_worker(work: &str, storage: &str, task: &str, agent: &str) -> (Vec<u8>, Vec<u8>, String, String) {
+    let request = Launch { event_id: agent.into(), task_id: task.into(), ..Default::default() };
+    let raw = crate::encode_model(&request).unwrap();
+    let path = format!("{storage}/copies/{task}-1");
+    let base = "a".repeat(40);
+    let proof = Proof {
+        schema_version: 1,
+        work: work.into(),
+        task: task.into(),
+        agent: agent.into(),
+        base: base.clone(),
+        path: path.clone(),
+        staging: "prepare-fixture".into(),
+        request_sha256: hash(&raw),
+        request_contract_sha256: Some(contract_digest(&raw).unwrap()),
+        workspace_identity: (1, 2),
+        git_identity: (3, 4),
+    };
+    (raw, crate::encode_model(&proof).unwrap(), path, base)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

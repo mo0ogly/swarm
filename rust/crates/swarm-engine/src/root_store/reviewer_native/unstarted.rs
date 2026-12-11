@@ -1,6 +1,6 @@
 //! Terminal engine decision for an expired claim with no execution permission.
 //! Decision events are not provider originals and cannot establish a verdict.
-use super::{guard, journal, runtime::TaskReviewOutcome, store::{self, Job, Phase}};
+use super::{guard, journal, progress, runtime::TaskReviewOutcome, store::{self, Job, Phase}};
 use crate::{
     root_store::{native_transaction::{self, Change}, RootStore, RootStoreError as E},
     AgentLaunchError as A,
@@ -9,6 +9,9 @@ use rusqlite::{params, Transaction};
 use serde::{Deserialize, Serialize};
 
 const KIND: &str = "review.claim-retired";
+/// Register intention label of a claim retirement. Protocol vocabulary of
+/// the E1 register, distinct from the publisher modes; not operator policy.
+const RETIRED_MODE: &str = "claim-retired";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -174,6 +177,10 @@ impl RootStore {
     /// original, changed Root or malformed input. Exact replay observes only the
     /// old decision, including when a newer claim exists. Late errors report
     /// already recorded Work and retain causes. No provider receipt is produced.
+    /// An enrolled job's E1 register row goes from awaiting its original to
+    /// final in the same transaction, with the retirement event as intention;
+    /// a row in any other state refuses with `review-unstarted-progress-conflict`.
+    /// A job older than the register is left without a row.
     pub fn retire_unstarted_task_review(&self, id: &str, raw: &[u8]) -> Result<TaskReviewOutcome, E> {
         if !self.writable { return Err(E::Refused("root-read-only")); }
         if !swarm_identity_contract::name(id.as_bytes()) {
@@ -242,6 +249,14 @@ impl RootStore {
                 let body = crate::encode_model(&decision).map_err(E::Encode)?;
                 let hash = crate::provider_configuration::configuration_digest(&body);
                 let done = terminal(&job, hash, work.revision);
+                // E1: a retired claim never had an original, so an enrolled row
+                // can only be awaiting it. Any other state contradicts the
+                // prelaunch checks above and refuses instead of being repaired.
+                let enrolled = match progress::membership(tx, &job.id).map_err(|e| E::Launch(Box::new(e)))? {
+                    progress::Membership::Historical => None,
+                    progress::Membership::Enrolled(row) if row.state == progress::State::AwaitingOriginal => Some(row),
+                    progress::Membership::Enrolled(_) => return Err(E::Refused("review-unstarted-progress-conflict")),
+                };
                 // Reobserve owner, absence and actual connected Root immediately
                 // before SQL publication; no helper ever received a permission.
                 guard::departed(&job)?;
@@ -251,8 +266,19 @@ impl RootStore {
                 no_original(self, &job)?;
                 let staged = crate::stage_recorded_change_with_hook(tx, crate::RecordedChange {
                     work: &work, expected_revision: revision, event: &request.event_id, kind: KIND, request: &body,
-                }, |db, _| store::change(db, &job, &done)
-                    .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>))
+                }, |db, _| {
+                    store::change(db, &job, &done)
+                        .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)?;
+                    // Same transaction as the terminal phase: the retirement event
+                    // is both the intention and its completion, so no engaged row
+                    // can outlive a rollback and no terminal job keeps an open row.
+                    if let Some(row) = enrolled.as_ref() {
+                        progress::commit_publication(db, row, &request.event_id, RETIRED_MODE)
+                            .and_then(|engaged| progress::finalize(db, &engaged, &request.event_id))
+                            .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)?;
+                    }
+                    Ok(())
+                })
                     .map_err(|error| caused("review-unstarted-stage", error))?;
                 if !matches!(staged, crate::RecordedChangeOutcome::Staged) {
                     return Err(E::Refused("review-unstarted-stage-conflict"));

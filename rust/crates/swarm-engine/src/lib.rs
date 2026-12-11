@@ -49,6 +49,11 @@ mod task_model;
 mod graph_batch;
 pub use graph_batch::{decode_graph_batch, GraphBatchRequest, GraphBatchPreview, GraphTaskChange, GraphTaskDefinition};
 mod task_report;
+mod agent_operator_closure;
+pub use agent_operator_closure::{
+    decode_agent_closure_request, AgentClosureCandidate, AgentClosureOutcome, AgentClosurePreview,
+    AgentClosureRequest,
+};
 mod task_report_journal;
 pub use task_model::{decode_task_model_request, TaskModelPreview, TaskModelRequest};
 pub use task_report::{decode_task_report_request, TaskReportRequest};
@@ -787,7 +792,7 @@ pub use planning_proposal::{decode_planning_proposal, PlanningProposal};
 mod planning_scope_context;
 
 #[cfg(target_os = "linux")]
-pub use root_store::{execute_planning_gate, PlanningRunOutcome, execute_review_gate, TaskReviewOutcome};
+pub use root_store::{execute_planning_gate, PlanningRunOutcome, execute_review_gate, TaskReviewOutcome, ReviewWait, REVIEW_WAIT_RECOVERIES, REVIEW_AWAITED, REVIEW_HOLD};
 pub use root_store::TaskReviewFileReader;
 
 #[cfg(target_os = "linux")]

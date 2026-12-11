@@ -93,6 +93,34 @@ notamment) figure dans la réponse CLI/API et, pour un appel relayé
 authentifié, une ligne `outcome` du registre d’attribution du démon corrèle la
 requête.
 
+### Clôture opérateur d’un agent `closure=operator`
+
+La clôture opérateur (`agent close-abandoned`, voir
+[reprise des workers natifs](NATIVE-WORKER-RECOVERY.md)) écrit deux lignes dans
+le journal conservé d’agent (`main.agent_logs`), dans la transaction qui clôt
+l’agent. Producteur : le moteur. Consommateur : Suivi → Journaux,
+`/api/v1/agent-logs` et la console Debug sur la tentative concernée.
+
+| Kind | Message | Sens |
+| --- | --- | --- |
+| `lifecycle` | Texte fixe de clôture opérateur | L’agent est terminé, son échec d’origine est conservé, la tâche n’est pas acceptée |
+| `incident` | `closure=operator proof=previous-boot receipt_sha256=… operator=…` | Preuve retenue, empreinte du journal de fin d’origine, opérateur observé par le moteur |
+
+Les deux lignes n’existent qu’après le commit. Un refus de clôture n’écrit
+aucune ligne : son code stable est renvoyé par la commande, et l’aperçu
+(`agent closure-preview`) ou la liste (`agent closure-candidates`) le
+redonnent sans écriture. La répétition (`agent closure-rehearse`) écrit ces
+lignes dans sa transaction puis les annule : elles n’apparaissent jamais. Un
+rejeu identique n’ajoute aucune ligne. Les
+messages excluent le prompt, les captures, le chemin de la copie et le
+tuple d’hôte du superviseur.
+
+Limites. Ces lignes ne passent pas par l’émetteur structuré à niveaux : leur
+niveau dans la console découle du `kind`. L’affichage dans la console Debug
+n’a pas été vérifié sur un serveur ; la présence et le contenu des lignes sont
+vérifiés par la [recette](../../tools/verification/recipes/agent-operator-closure.json)
+sur une racine de fixture. L’interface web ne lance pas la clôture.
+
 ### Échec d’une revue dans Conduite
 
 La fiche d’une tâche soumise peut relire l’incident de sa revue courante avec
@@ -125,6 +153,28 @@ relais Authority, cette lecture et `GET /api/v1/agent-logs` exigent les droits
 de lecture et de vue Journaux. Le flux Agents en direct omet ces lignes. Le
 journal applicatif du relais conserve ses propres droits et sa rotation.
 
+Au-dessus du journal exact, la **lecture guidée** liste les événements de revue
+structurés des lignes affichées. Chaque entrée donne le numéro de ligne, le
+niveau en toutes lettres (Détail, Info, Attention, Erreur, Critique), l’étape,
+l’issue, la cause et la reprise quand le producteur les fournit, puis la durée.
+Le numéro de ligne est un bouton : il fait défiler le journal exact jusqu’à
+cette ligne, la sélectionne et y place le focus, sans modifier son contenu.
+Le code stable du producteur reste affiché à côté de son libellé. Le titre
+indique le nombre d’entrées et, s’il y en a, le nombre d’avertissements et
+d’erreurs, y compris ceux situés plus bas dans la liste. La liste suit la
+recherche et le filtre de type de la page. Elle est absente quand aucune ligne
+affichée n’est un événement structuré.
+
+Une ligne est reconnue quand son message est un objet JSON portant une étape
+`phase` et un niveau `level` du vocabulaire de journalisation, avec `cause`,
+`outcome` et `resume` absents ou textuels. Toute autre ligne reste dans le
+journal exact seulement. Une étape, une issue ou une reprise inconnue de
+l’interface s’affiche avec son code tel qu’il a été écrit. Les libellés sont
+tenus dans `web/cockpit-native-logs.js` ; un nouveau code du moteur y est
+ajouté avec sa traduction dans `locales/en.json`. Le journal exact, l’export et
+les droits de lecture sont inchangés. Les événements que le conducteur écrit
+seulement sur sa sortie n’apparaissent pas dans cette page.
+
 Le moteur produit les événements pour l’exécution de `task review`, y compris
 l’entrée de mission qui réutilise ce chemin. Il associe le prévol à une tentative
 productrice vérifiée avant l’assemblage. Les inspections `review-preview` et
@@ -144,6 +194,21 @@ L’issue métier reste celle de l’opération d’origine.
 | `grant` et `process` | Enregistrement du helper, autorisation de porte, envoi du grant, état du canal et refus sûrs, dont les codes d’identité et Biba connus. L’envoi du grant laisse l’exécution du fournisseur indéterminée. |
 | `reply` et `receipt` | Issue du décodage, avis agrégé, code de sortie, compteurs et troncature observés. Un échec de conservation du reçu a sa propre phase. |
 | `publication` | Avis enregistré, applicabilité et état de la tâche lorsque le moteur les connaît. |
+| `selector-pass` | Le sélecteur automatique du conducteur a dépassé une revue en cours dont le propriétaire est parti et dont la publication n’est pas engagée ; le lot suivant est revu. Info. |
+| `selector-hold` | Le sélecteur s’arrête sur une revue en cours qui demande une réconciliation : attente du conducteur, pas un échec. Warn, code `review-running-state-requires-reconciliation`, reprise `reconcile-current-review`. |
+| `selector-reconcile` | En mode de réconciliation automatique, le conducteur commence lui-même la réconciliation d’une revue dont le propriétaire est parti. Info ; l’issue est portée par `publication`. |
+| `selector-await` | Aucune nouvelle revue n’est ouverte tant qu’un avis favorable encore publiable attend sa publication. Warn, code `review-awaits-managed-publication`, reprise `publish-reviewed-task`. |
+| `intent-completed-stale` | Un retrait de revue périmée a achevé une intention de publication inscrite pour un verdict. Warn, issue `observed`, code `review-verdict-intention-retired-stale`, identifiants de revue, de tâche et d’intention. |
+
+Les quatre phases `selector-*` sont écrites par la sélection automatique du
+rôle de revue de `mission watch`, dans le périmètre de l’agent producteur de
+la revue concernée, une seule fois par décision et non à chaque cycle. Leurs
+faits nomment seulement la revue et la tâche. Un échec d’écriture ne change pas
+la décision ; il rejoint les causes de la réponse. `intent-completed-stale` est
+écrit après la transaction du retrait : c’est un diagnostic, la trace durable
+est le registre de progression de la revue. Le rendu de ces phases dans
+l’écran Administration n’est pas vérifié dans ce lot : un code sans libellé
+s’affiche tel quel.
 
 La corrélation est l’empreinte de l’intention structurée, visible dans le
 périmètre du producteur. Une tentative peut avoir plusieurs issues distinctes

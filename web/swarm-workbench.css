@@ -205,6 +205,11 @@
 .workbench-review .task-detail-approve {background:var(--wattson-action-fond);color:var(--wattson-action-encre);border-color:var(--wattson-action-bordure);font-weight:700;min-width:9rem}
 .workbench-review .task-detail-approve:disabled {background:var(--wattson-champ);color:var(--wattson-texte-discret);opacity:1;border-color:var(--wattson-ligne)}
 .task-detail-diagnostic code {overflow-wrap:anywhere}
+/* A 22rem basis, not 100%: the title column keeps its natural width beside it. */
+.workbench-review-wait {flex:1 1 22rem;min-width:min(16rem,100%);margin:0;padding:8px 12px;border:1px solid var(--wattson-ligne);border-inline-start:4px solid var(--wattson-attention);border-radius:6px;background:var(--wattson-attention-fond);color:var(--wattson-attention-encre)}
+.workbench-review-wait h4 {margin:0 0 4px;color:var(--wattson-titre)}
+.workbench-review-wait p {margin:4px 0}
+.workbench-review-wait code {display:block;overflow-wrap:anywhere;padding:4px 6px;background:var(--wattson-carte);color:var(--wattson-texte);border:1px solid var(--wattson-ligne);border-radius:4px}
 .task-detail-files {flex:1;min-height:0;overflow:auto;padding:12px clamp(12px,2.3vw,28px) 16px}
 .task-detail-files .swarm-files {height:100%;display:grid}
 .task-detail-file-layout {display:grid;grid-template-columns:minmax(12rem,26%) minmax(0,1fr);gap:12px;min-height:min(55dvh,38rem)}
@@ -241,6 +246,8 @@
   .workbench-task-dialog {width:calc(100vw - 16px);height:calc(100dvh - 16px);max-height:calc(100dvh - 16px)}
   .task-detail-titlebar,.task-detail-header {padding-block:8px}
   .task-detail-header {flex-direction:column;gap:8px}
+  /* Column header: no basis (it would set a height), full width. */
+  .workbench-review-wait {flex:none;width:100%;box-sizing:border-box}
   .workbench-review {flex:initial;display:flex;align-items:center;flex-wrap:wrap;gap:8px;justify-items:start;text-align:start}
   .workbench-review p {flex:1 1 12rem;margin:0}
   .workbench-review .task-detail-approve {min-width:0}

@@ -1,5 +1,5 @@
 //! Normal reviewer orchestration: one private gated process, original, result.
-use super::{archive, capture, claim, diagnostics, gate, guard, journal, process, publication, store};
+use super::{archive, capture, claim, diagnostics, gate, guard, journal, process, progress, publication, store, transaction::{self, Change}};
 use std::time::Instant;
 use crate::{
     root_store::{finished, task_validation, RootStore, RootStoreError as E},
@@ -94,6 +94,9 @@ fn recover(root: &RootStore, id: &str, action: Recovery) -> Result<TaskReviewOut
         return publication::record(root, id).map(Into::into);
     }
     let boundary = owner(&job)?;
+    // A stale retirement may complete a committed verdict intention (ET-07
+    // exception, departed owner only); observed here to report it afterwards.
+    let completes_verdict = matches!(action, Recovery::RetireStale) && publication::verdict_engaged(root, id)?;
     let (original, _) = journal::read(root, id)?;
     let mode = match action {
         Recovery::RetireStale => publication::Mode::StaleOriginal,
@@ -107,14 +110,26 @@ fn recover(root: &RootStore, id: &str, action: Recovery) -> Result<TaskReviewOut
             }
         }
     };
-    publication::record_mode(
+    let mut outcome: TaskReviewOutcome = publication::record_mode(
         root,
         id,
         mode,
         boundary,
         crate::root_store::native_review_context::CertificateFormat::ContentV2,
-    )
-    .map(Into::into)
+    )?
+    .into();
+    if completes_verdict && !outcome.replayed {
+        let failures = diagnostics::Failures::default();
+        let intent = match progress::membership(&root.db, id) {
+            Ok(progress::Membership::Enrolled(row)) => row.intent_id.unwrap_or_default(),
+            _ => String::new(),
+        };
+        diagnostics::intent_completed_stale(root, &job, &intent, &failures);
+        outcome.review_diagnostic_failures.extend(failures.into_inner());
+        outcome.review_diagnostic_failures.sort_unstable();
+        outcome.review_diagnostic_failures.dedup();
+    }
+    Ok(outcome)
 }
 /// Collect runtime/decode failures only after their original observations were
 /// projected into a receipt. No status0/EOF/empty response is made successful.
@@ -294,7 +309,9 @@ fn execute_using(root:&RootStore,staged:claim::Staged,helper:std::path::PathBuf,
     let local_stop_complete=local_stop_transport_complete && receipt.original_reply.is_none() && receipt.raw_capture.as_ref().is_some_and(|raw|!raw.failed) && facts_error.is_none();
     let mut error = invocation_errors(observed, reply, facts_error);
     let receipt_start = Instant::now();
-    if let Err(persist) = journal::persist(root, &receipt) {
+    let persisted = journal::persist(root, &receipt)
+        .and_then(|original_sha256| original_ready(root, &receipt.job.id, &original_sha256));
+    if let Err(persist) = persisted {
         if let Some(diag) = diag {
             diag.emit(root, "receipt", receipt_start, Some(persist.code()), ());
         }
@@ -517,33 +534,219 @@ pub fn execute_review_gate(root: &Path, id: &str) -> Result<Infallible, E> {
     gate::execute_reported(root, id, channel)
 }
 
+/// E1 ET-01: record that this enrolled job's complete original is durable.
+///
+/// Runs after the original was written and synchronized, in its own committed
+/// transaction, before any publication. `original_sha256` is the hash returned
+/// by that write. A historical job is left untouched. An enrolled job that is
+/// not awaiting its original refuses: one original per job. Failure is returned
+/// to the caller like a failed original write; the job then stays without a
+/// ready witness, which only ever prevents a later local selection. This
+/// records a fact about the original, not that its owner has stopped.
+fn original_ready(root: &RootStore, id: &str, original_sha256: &str) -> Result<(), E> {
+    crate::agent_storage_retry::execute_borrowed(&root.db, &root.directory, false, |_, _| {
+        transaction::apply(root, |tx| {
+            match progress::membership(tx, id).map_err(|e| E::Launch(Box::new(e)))? {
+                progress::Membership::Historical => Ok(Change::Observe(())),
+                progress::Membership::Enrolled(current) if current.state == progress::State::AwaitingOriginal => {
+                    progress::ready(tx, &current, original_sha256)
+                        .map(|_| Change::Mutate(()))
+                        .map_err(|e| E::Launch(Box::new(e)))
+                }
+                progress::Membership::Enrolled(_) => Err(E::Refused("review-progress-original-already-recorded")),
+            }
+        })
+    })
+}
+
 impl RootStore {
+    /// Decide whether one running review may be passed over by the selector.
+    ///
+    /// `passable` is true only when all hold for `job`: phase permitted with its
+    /// permission; enrolled, ready and with no publication intention (E1); the
+    /// stored original matches the recorded hash and is a complete, waited,
+    /// non-failed call with a reply; and the existing guards confirm the
+    /// original owner departed and its child absent. `false` for a live or
+    /// unconfirmed owner, an engaged, awaiting or terminal register, or an
+    /// incomplete original. Errors (unreadable original, historical or missing
+    /// enrollment) are returned for the caller to attach to its refusal.
+    /// Nothing is written, reconciled, refunded or restarted; the claim of the
+    /// later task rechecks the register in its own transaction. Remote
+    /// providers and escaped descendants are outside this proof.
+    fn ready_departed_review(&self,job:&store::Job)->Result<bool,E>{
+        if job.phase!=store::Phase::Permitted || job.permission!=1{return Ok(false);}
+        // A job older than the register proves nothing about its publication:
+        // never passed over, and a normal hold rather than a failure (a Root
+        // upgraded while a review was running must not end its watch).
+        if matches!(progress::membership(&self.db,&job.id).map_err(|e|E::Launch(Box::new(e)))?,progress::Membership::Historical){return Ok(false);}
+        let Some(row)=progress::ready_unengaged(&self.db,&job.id).map_err(|e|E::Launch(Box::new(e)))? else{return Ok(false)};
+        let (original,hash)=journal::read(self,&job.id)?;
+        if row.receipt_sha256.as_deref()!=Some(hash.as_str()) || original.failed || !original.waited
+            || !original.output_complete || original.original_reply.is_none(){return Ok(false);}
+        Ok(publication::quiescent(job,publication::OwnerBoundary::ConfirmedDeparted).is_ok())
+    }
+    /// Decide whether the selector may itself reconcile one retained review.
+    ///
+    /// True only when all hold: the saved settings select the automatic mode
+    /// (`review_departed_owner_reconciliation` = 1, v55; absence is manual);
+    /// the saved settings revision is still the one the review was claimed
+    /// under (otherwise its publication would be refused as stale, as on
+    /// image 74b1f5bf where a settings change made after the claim left the
+    /// review engaged and ended the watch);
+    /// the job is permitted with its permission; it is enrolled in the
+    /// progress register in state `ready` or `publication_committed`, so a
+    /// complete original is recorded; and the existing guard confirms its
+    /// owner departed and its child absent. False for the manual mode, a
+    /// historical job, an awaiting or terminal register, or a live or
+    /// unconfirmed owner. Settings and register read errors are returned.
+    /// Nothing is written here; the reconciliation itself re-checks ownership
+    /// and applies the recorded original without any reviewer call.
+    pub(super) fn departed_owner_reconcilable(&self,job:&store::Job)->Result<bool,E>{
+        let settings=self.read_settings()?;
+        if !settings.values.review_departed_owner_reconciliation_automatic().map_err(E::Settings)?{return Ok(false);}
+        // A review is bound to the settings revision of its claim and its
+        // publication refuses under any other (`review-guard-generation-changed`).
+        // Reconciling it would engage a publication that cannot complete: leave
+        // it to the manual path (pass-over, hold, or an explicit stale retirement).
+        if settings.revision.0!=job.settings_revision{return Ok(false);}
+        if job.phase!=store::Phase::Permitted || job.permission!=1{return Ok(false);}
+        let progress::Membership::Enrolled(row)=progress::membership(&self.db,&job.id).map_err(|e|E::Launch(Box::new(e)))? else{return Ok(false)};
+        if !matches!(row.state,progress::State::Ready|progress::State::PublicationCommitted){return Ok(false);}
+        Ok(publication::quiescent(job,publication::OwnerBoundary::ConfirmedDeparted).is_ok())
+    }
     /// Select one fresh automatic review after real current controls. Requires
     /// the actual owning mission lease and an active caller-maintained cycle
     /// heartbeat. Saved reviewer/budget/provider/source guards remain authoritative;
     /// no public request can supply automatic rights or reset consumption.
     /// Returns None for explicitly paused/unconfigured planning or no new task;
     /// an existing same-attempt result is not automatically retried or declared
-    /// fresh. A retained running review requires explicit reconciliation.
+    /// fresh. A retained running review requires explicit reconciliation, except
+    /// in the one locally proven case of [`Self::ready_departed_review`], which is
+    /// passed over without touching it so that a later task can be examined.
+    /// Either decision about a retained running review is recorded once in its
+    /// producer's mission journal (`selector-pass` Info, `selector-hold` Warn);
+    /// a failed journal write never changes the decision and is reported with
+    /// the later review's diagnostic failures when one runs.
+    /// When the saved settings select the automatic mode (v55) and a retained
+    /// review's owner is confirmed departed with a recorded original, the
+    /// selector reconciles that review itself through the existing
+    /// reconciliation, records one `selector-reconcile` journal event and
+    /// returns its outcome; no reviewer is called. In the manual mode, the
+    /// default, the behaviour above is unchanged.
+    /// In a managed Work no new review is opened while another task holds a
+    /// favourable opinion awaiting its publication (`task publish`): that
+    /// publication makes the other candidates stale, so the review would have
+    /// to be repeated and its call would be spent for nothing. The pass then
+    /// refuses with `review-awaits-managed-publication`, a normal wait whose
+    /// recovery is to publish the reviewed task; it is recorded once in the
+    /// awaited review's mission journal (`selector-await`, Warn) and mission
+    /// status shows that task as `review_awaiting_publication`. Only an opinion that can still
+    /// be published counts: one made on a candidate whose parent is no longer
+    /// the repository's current candidate is stale and blocks nothing.
+    /// Retained running reviews are still examined first, in task order.
     /// Runs foreground; no task acceptance or whole-mission completion follows.
     /// Errors preserve actual claim/result Work and original cleanup/IO causes.
     pub fn run_next_mission_review(&self,lease:&crate::MissionLease)->Result<Option<TaskReviewOutcome>,E>{
+        const HOLD:&str=super::wait_status::REVIEW_HOLD;
+        const AWAITED:&str=super::wait_status::REVIEW_AWAITED;
         let id=crate::root_store::mission_supervision_store::bound_mission_work(self,lease)
             .map_err(|e|caused("mission-review-lease",e))?.to_owned();
         let work=self.read_work(&id)?;
         let Some(planning)=work.planning.as_ref() else{return Ok(None)};
         if planning.paused || !planning.failure.is_empty() || planning.reviewer.is_none(){return Ok(None)}
+        let observed=diagnostics::Failures::default();
         for task in work.tasks.iter().flatten().filter(|t|t.status=="submitted" && t.automatic_validation.is_some()){
             let Some(attempt)=task.attempts.as_ref().and_then(|a|a.last()) else{continue};
             if attempt.status!="completed"{continue;}
             if let Some(review)=task.independent_review.as_ref().filter(|r|r.attempt==attempt.id){
-                if review.state=="running"{return Err(E::Refused("review-running-state-requires-reconciliation"));}
+                if review.state=="running"{
+                    // Without a ledger row there is no verified producer scope:
+                    // the refusal stands and no journal event can be attributed.
+                    // A running review without its ledger row is an anomaly, not a
+                    // wait: the refusal carries that cause so no caller can treat
+                    // it as the normal hold.
+                    let job=store::job(&self.db,&review.id).map_err(|e|E::Launch(Box::new(e)))?
+                        .ok_or_else(||E::Cleanup{primary:Some(Box::new(E::Refused(HOLD))),cleanup:Box::new(E::Refused("review-running-job-ledger-missing"))})?;
+                    // Saved automatic mode: reconcile the departed owner's review
+                    // here instead of passing it over or waiting for an operator.
+                    match self.departed_owner_reconcilable(&job){
+                        Ok(true)=>{
+                            diagnostics::selector_reconcile(self,&job,&observed);
+                            let observed=observed.into_inner();
+                            return match self.reconcile_task_review(&review.id){
+                                Ok(mut outcome)=>{
+                                    outcome.review_diagnostic_failures.extend(observed);
+                                    outcome.review_diagnostic_failures.sort_unstable();
+                                    outcome.review_diagnostic_failures.dedup();
+                                    Ok(Some(outcome))
+                                }
+                                Err(error)=>Err(selector_observed(error,observed)),
+                            };
+                        }
+                        Ok(false)=>{}
+                        Err(cause)=>return Err(selector_observed(E::Cleanup{primary:Some(Box::new(E::Refused(HOLD))),cleanup:Box::new(cause)},observed.into_inner())),
+                    }
+                    let decision=self.ready_departed_review(&job);
+                    // The announced recovery is computed from the same facts the
+                    // operator reads (`review_waits`); unreadable facts keep the default.
+                    let held=!matches!(decision,Ok(true));
+                    diagnostics::selector(self,&job,held.then_some(HOLD),if held{super::wait_status::hold_recovery(self,&job).ok()}else{None},&observed);
+                    match decision{
+                        Ok(true)=>continue,
+                        Ok(false)=>return Err(selector_observed(E::Refused(HOLD),observed.into_inner())),
+                        Err(cause)=>return Err(selector_observed(E::Cleanup{primary:Some(Box::new(E::Refused(HOLD))),cleanup:Box::new(cause)},observed.into_inner())),
+                    }
+                }
                 continue;
+            }
+            // Managed candidates are cumulative: publishing a favourable opinion
+            // makes every other candidate stale, so a review opened before that
+            // publication has to be done again. Open none while a still
+            // publishable one is awaited; a stale opinion awaits nothing.
+            if let Some(awaited)=work.tasks.iter().flatten().find(|other|crate::planning_scope_context::task_awaits_publishable_managed_review(&work,other)){
+                // Journal the wait in the scope of the awaited review when its
+                // ledger row exists; without it the refusal stands unjournaled.
+                if let Some(job)=awaited.independent_review.as_deref()
+                    .map(|review|store::job(&self.db,&review.id)).transpose().map_err(|e|E::Launch(Box::new(e)))?.flatten(){
+                    diagnostics::selector_await(self,&job,AWAITED,&observed);
+                }
+                return Err(selector_observed(E::Refused(AWAITED),observed.into_inner()));
             }
             let request=task_validation::Request{schema_version:1,event_id:crate::generate_identifier("mission-review-").map_err(E::Runtime)?,expected_revision:work.revision,task_id:task.id.clone()};
             let raw=serde_json::to_vec(&request).map_err(|e|caused("mission-review-request",e))?;
-            return self.run_task_review_using(&id,&raw,Some(lease)).map(Some);
+            let observed=observed.into_inner();
+            return match self.run_task_review_using(&id,&raw,Some(lease)){
+                Ok(mut outcome)=>{
+                    outcome.review_diagnostic_failures.extend(observed);
+                    outcome.review_diagnostic_failures.sort_unstable();
+                    outcome.review_diagnostic_failures.dedup();
+                    Ok(Some(outcome))
+                }
+                Err(error)=>Err(selector_observed(error,observed)),
+            };
         }
         Ok(None)
+    }
+}
+
+/// Attach the selector's own journal failures to an error without replacing
+/// it. No failure returns the error unchanged; an error that already carries
+/// review diagnostic failures receives the additional codes, sorted and
+/// deduplicated; any other error becomes the primary of a diagnostics wrapper,
+/// whose stable code and recorded-Work projection remain those of the primary.
+fn selector_observed(error:E,mut observed:Vec<&'static str>)->E{
+    if observed.is_empty(){return error;}
+    match error{
+        E::ReviewDiagnostics{primary,mut failures}=>{
+            failures.append(&mut observed);
+            failures.sort_unstable();
+            failures.dedup();
+            E::ReviewDiagnostics{primary,failures}
+        }
+        primary=>{
+            observed.sort_unstable();
+            observed.dedup();
+            E::ReviewDiagnostics{primary:Box::new(primary),failures:observed}
+        }
     }
 }

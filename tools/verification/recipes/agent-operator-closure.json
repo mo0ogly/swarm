@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "id": "agent-operator-closure",
+  "inputs": [
+    "rust/crates/swarm-engine/src/lib.rs",
+    "rust/crates/swarm-engine/src/agent_operator_closure.rs",
+    "rust/crates/swarm-engine/src/agent_completion_journal.rs",
+    "rust/crates/swarm-engine/src/agent_completion_journal_closure_tests.rs",
+    "rust/crates/swarm-engine/src/agent_execution_store.rs",
+    "rust/crates/swarm-engine/src/root_store.rs",
+    "rust/crates/swarm-engine/src/managed_repository.rs",
+    "rust/crates/swarm-engine/src/managed_repository_worker.rs",
+    "rust/crates/swarm-cli/src/agent.rs",
+    "tools/verification/recipes/agent-operator-closure.json"
+  ],
+  "environment": {
+    "CARGO_TARGET_DIR": "/run/media/fpizzi/SWARM2/cargo-targets/agent-operator-closure",
+    "CARGO_INCREMENTAL": "0"
+  },
+  "steps": [
+    {
+      "id": "closure-journeys",
+      "command": [
+        "cargo", "test", "--offline", "--locked",
+        "--manifest-path", "rust/Cargo.toml",
+        "-p", "swarm-engine", "--lib", "--", "operator_closure", "closure_request", "durable_recovery",
+        "--test-threads=1"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test agent_completion_journal::closure_tests::operator_closure_settles_failed_original_once ... ok",
+        "test agent_completion_journal::closure_tests::operator_closure_binds_exact_quarantine_projection ... ok",
+        "test agent_completion_journal::closure_tests::operator_closure_refusals_have_no_effect ... ok",
+        "test agent_completion_journal::closure_tests::operator_closure_preview_runs_managed_worker_check ... ok",
+        "test agent_completion_journal::closure_tests::operator_closure_candidates_list_active_agents ... ok",
+        "test agent_completion_journal::closure_tests::operator_closure_settles_unregistered_starting_agent ... ok",
+        "test agent_completion_journal::closure_tests::operator_closure_rehearsal_runs_everything_and_persists_nothing ... ok",
+        "test agent_completion_journal::closure_tests::operator_closure_leaves_agent_observable_as_failed_attempt ... ok",
+        "test agent_operator_closure::tests::closure_request_is_strict ... ok",
+        "test agent_completion_journal::tests::durable_recovery_refuses_live_or_foreign_supervisor ... ok",
+        "10 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}
