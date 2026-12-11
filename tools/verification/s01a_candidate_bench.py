@@ -479,7 +479,14 @@ def main():
             watches.append(observed); fixture.publish(out / 'watches-observed.json', watches)
             return observed
 
-        def refused(observed):
+        def unstarted_recovery():
+            """Recovery the engine computes for lot A stopped before any original:
+            the unstarted retirement only while no grant exists (claimed or
+            registered without permission), otherwise none is public."""
+            phase, permission = job_before[0][0], job_before[0][1]
+            return 'retire-unstarted-review' if phase in ('claimed', 'registered') and permission == 0 else 'no-public-recovery'
+
+        def refused(observed, recovery):
             """Require the selector refusal with lot B unreviewed and lot A untouched."""
             assert observed['selector_refusal_seen'] and observed['b_state'] is None and observed['review_calls'] == 1, observed
             assert observed['a_state'] == 'running' and observed['a_register'] == a_register and observed['a_job'] == job_before, observed
@@ -489,7 +496,11 @@ def main():
             # The refusal is a wait, announced once; the watch did not end on it.
             assert len(observed['waiting']) == 1 and observed['stopped_by_helper'] and observed['exit'] == 0, observed
             wait = observed['waiting'][0]
-            assert wait['reason'] == REFUSAL and wait['phase'] == 'reviewer' and wait['recovery'] == 'reconcile-current-review' \
+            # The recovery is computed by the engine for lot A (review_waits); the
+            # announcement names lot A's review and that same recovery.
+            assert wait['reviews'] == [dict(task_id=lots['a'], review_id=a_review['id'], recovery=recovery)], wait
+            assert 'wait_read_error' not in wait, wait
+            assert wait['reason'] == REFUSAL and wait['phase'] == 'reviewer' and wait['recovery'] == recovery \
                 and wait['review_started'] is False and wait['provider_attempted'] is False and wait['watch_continues'] is True, observed
 
         def reviewed(observed, expected_register):
@@ -504,6 +515,7 @@ def main():
             assert observed['a_register'] == expected_register and observed['a_original_unchanged'], observed
             assert len(observed['waiting']) == 1 and observed['waiting'][0]['reason'] == AWAITED \
                 and observed['waiting'][0]['recovery'] == 'publish-reviewed-task' and observed['exit'] == 0, observed
+            assert observed['waiting'][0]['reviews'] == [dict(task_id=lots['a'], review_id=a_review['id'], recovery='publish-reviewed-task')], observed
             assert observed['a_selector_events'] == expected_events and not observed['controls_refused_unchanged_source'], observed
 
         def reconcile():
@@ -624,7 +636,7 @@ def main():
             final_register = reconcile()
         elif a.case == 'engaged':
             # Publication intention committed, owner gone: never passed over.
-            refused(watch('watch-engaged'))
+            refused(watch('watch-engaged'), 'reconcile-current-review')
             # Nothing changed: the stale retirement may not take this verdict.
             still = call('a-retire-still-applicable', ['task', 'review-retire-stale', a_review['id']], success=False)
             assert still['error'] == STALE_UNPORTED, still
@@ -659,7 +671,7 @@ def main():
             final_register = reconcile()
             awaited(watch('watch-after-reconcile'), final_register, prior + [AWAIT_EVENT])
         elif a.case == 'claim-retired':
-            refused(watch('watch-claimed'))
+            refused(watch('watch-claimed'), unstarted_recovery())
             # Contract wait: retirement requires the claim's own recorded preflight
             # validity to have passed. The instant is read from the job row; this
             # is not a watchdog and nothing is shortened or rewritten.
@@ -710,13 +722,13 @@ def main():
             assert watches[-1]['a_selector_events'] == [HOLD_EVENT], watches[-1]
         elif a.case == 'awaiting-original':
             # Owner gone before any original: nothing proves lot A's call ended well.
-            refused(watch('watch-awaiting-original'))
+            refused(watch('watch-awaiting-original'), unstarted_recovery())
             final_register = a_register
         elif a.case == 'controls-altered':
             validation_sql = 'SELECT id,phase,receipt_sha256,published_revision FROM native_validation_jobs ORDER BY id'
             jobs_before = rows(owned, validation_sql, ()); b_validation = task(show('b-validation-before'), lots['b'])['automatic_validation']
             # Witness with the same preconditions: nothing altered, recorded controls accepted.
-            witness = watch('watch-unaltered'); refused(witness)
+            witness = watch('watch-unaltered'); refused(witness, unstarted_recovery())
             assert not witness['altered_input_refused'], witness
             # The public fresh preview names lot B's own candidate copy; one of its
             # retained inputs is then really altered on disk (same inode, one byte more).
@@ -740,7 +752,7 @@ def main():
             final_register = a_register
         else:
             # Ready and unengaged, but the owner is still alive at its stop.
-            refused(watch('watch-live-owner'))
+            refused(watch('watch-live-owner'), 'wait-for-review-owner')
             fixture.publish(hold, b'release\n')
             assert debugger.wait() is not None
             assert 'killed' in (out / 'a-review.gdb.stdout').read_bytes().decode(errors='replace')

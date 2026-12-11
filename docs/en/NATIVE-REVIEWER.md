@@ -2045,7 +2045,8 @@ single table, tested over every combination:
 | --- | --- |
 | publishable favourable opinion not published | `publish-reviewed-task` |
 | owner present or not confirmed gone | `wait-for-review-owner` |
-| no original (`awaiting_original`) | `retire-unstarted-review` |
+| no original, job never granted (`unstarted`) | `retire-unstarted-review` |
+| no original, job already granted | `no-public-recovery` |
 | archivable failed original, or failure before any grant | `reconcile-current-review` |
 | applicable original, settings unchanged | `reconcile-current-review` |
 | applicable original, settings changed, stale retirement applicable | `retire-stale-review` |
@@ -2071,7 +2072,16 @@ recovery is no longer always `reconcile-current-review`), the watch's
 of the protected route `/api/v1/agent-logs/task-actions?review_revision=…`,
 shown on the Conduite task card ("Review waiting" block, no action button).
 The recovery is advice: the operation it names repeats all its guards and may
-still refuse. A failed read refuses the reply; it is never shown as "no wait".
+still refuse. A failed read is never shown as "no wait": the task card route
+returns `wait: null` with `wait_error` (stable code) without refusing the
+card, and the watch announcement carries `wait_read_error` with no recovery.
+
+The `mission-review-waiting` announcement names every review of the cause in
+`reviews` (task, review, recovery): the conductor does not know which one its
+refusal named, so it names them all instead of guessing. `recovery` is set
+only when they all share one recovery; otherwise, or when the list is empty
+(state changed since the refusal), it is `null`. Findings G1 to G3 of the
+independent reviewer, 11 December 2026.
 
 A review older than the publication register (`historical`) is the normal
 "reconciliation required" wait, in the selector and in the claim; it no

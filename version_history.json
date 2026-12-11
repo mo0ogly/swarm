@@ -2077,6 +2077,10 @@
       {
         "fr": "Revue : la commande « swarm-rust task review-status » et la fiche de tâche de Conduite indiquent ce que le rôle de revue attend, pourquoi, et la reprise à lancer. Une revue antérieure au registre de publication fait attendre le conducteur au lieu de l’arrêter.",
         "en": "Review: the “swarm-rust task review-status” command and the Conduite task card show what the review role waits for, why, and the recovery to run. A review older than the publication register makes the conductor wait instead of stopping it."
+      },
+      {
+        "fr": "Revue : l’annonce d’attente du conducteur nomme chaque revue concernée avec sa propre reprise, et n’annonce plus de reprise par défaut quand la lecture échoue. Une lecture d’attente en échec n’empêche plus d’ouvrir la fiche de tâche.",
+        "en": "Review: the conductor’s wait announcement names each review concerned with its own recovery and no longer announces a default recovery when the read fails. A failed wait read no longer prevents opening the task card."
       }
     ]
   },
