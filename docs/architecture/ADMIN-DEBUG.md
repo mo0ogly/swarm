@@ -144,6 +144,21 @@ L’issue métier reste celle de l’opération d’origine.
 | `grant` et `process` | Enregistrement du helper, autorisation de porte, envoi du grant, état du canal et refus sûrs, dont les codes d’identité et Biba connus. L’envoi du grant laisse l’exécution du fournisseur indéterminée. |
 | `reply` et `receipt` | Issue du décodage, avis agrégé, code de sortie, compteurs et troncature observés. Un échec de conservation du reçu a sa propre phase. |
 | `publication` | Avis enregistré, applicabilité et état de la tâche lorsque le moteur les connaît. |
+| `selector-pass` | Le sélecteur automatique du conducteur a dépassé une revue en cours dont le propriétaire est parti et dont la publication n’est pas engagée ; le lot suivant est revu. Info. |
+| `selector-hold` | Le sélecteur s’arrête sur une revue en cours qui demande une réconciliation : attente du conducteur, pas un échec. Warn, code `review-running-state-requires-reconciliation`, reprise `reconcile-current-review`. |
+| `selector-reconcile` | En mode de réconciliation automatique, le conducteur commence lui-même la réconciliation d’une revue dont le propriétaire est parti. Info ; l’issue est portée par `publication`. |
+| `selector-await` | Aucune nouvelle revue n’est ouverte tant qu’un avis favorable encore publiable attend sa publication. Warn, code `review-awaits-managed-publication`, reprise `publish-reviewed-task`. |
+| `intent-completed-stale` | Un retrait de revue périmée a achevé une intention de publication inscrite pour un verdict. Warn, issue `observed`, code `review-verdict-intention-retired-stale`, identifiants de revue, de tâche et d’intention. |
+
+Les quatre phases `selector-*` sont écrites par la sélection automatique du
+rôle de revue de `mission watch`, dans le périmètre de l’agent producteur de
+la revue concernée, une seule fois par décision et non à chaque cycle. Leurs
+faits nomment seulement la revue et la tâche. Un échec d’écriture ne change pas
+la décision ; il rejoint les causes de la réponse. `intent-completed-stale` est
+écrit après la transaction du retrait : c’est un diagnostic, la trace durable
+est le registre de progression de la revue. Le rendu de ces phases dans
+l’écran Administration n’est pas vérifié dans ce lot : un code sans libellé
+s’affiche tel quel.
 
 La corrélation est l’empreinte de l’intention structurée, visible dans le
 périmètre du producteur. Une tentative peut avoir plusieurs issues distinctes

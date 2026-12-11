@@ -133,6 +133,21 @@ supplies the business outcome.
 | `grant` and `process` | Helper registration, gate permission, grant delivery, channel state and safe refusals, including known identity and Biba codes. Grant delivery leaves provider execution undetermined. |
 | `reply` and `receipt` | Decode result, aggregate opinion, observed exit code, byte counts and truncation. Receipt retention failure has its own phase. |
 | `publication` | Recorded opinion, applicability and task state where known. |
+| `selector-pass` | The conductor's automatic selector passed over a running review whose owner has left and whose publication is not engaged; the next lot is reviewed. Info. |
+| `selector-hold` | The selector stops on a running review that requires reconciliation: a wait of the conductor, not a failure. Warn, code `review-running-state-requires-reconciliation`, recovery `reconcile-current-review`. |
+| `selector-reconcile` | In automatic reconciliation mode the conductor itself starts reconciling a review whose owner has left. Info; the outcome is carried by `publication`. |
+| `selector-await` | No new review is opened while a still publishable favourable opinion awaits its publication. Warn, code `review-awaits-managed-publication`, recovery `publish-reviewed-task`. |
+| `intent-completed-stale` | A stale retirement completed a publication intention committed for a verdict. Warn, outcome `observed`, code `review-verdict-intention-retired-stale`, review, task and intention identifiers. |
+
+The four `selector-*` phases are written by the automatic selection of the
+review role of `mission watch`, in the scope of the producing agent of the
+review concerned, once per decision and not at every cycle. Their facts name
+only the review and the task. A failed write does not change the decision; it
+joins the causes of the reply. `intent-completed-stale` is written after the
+retirement's transaction: it is a diagnostic, the durable trace is the
+review's progress register. The rendering of these phases in the
+Administration screen is not verified in this lot: a code without a label is
+displayed as is.
 
 The correlation digest identifies the structured request intent in the
 producer’s scope. An attempt can have distinct results for a phase. The writer
