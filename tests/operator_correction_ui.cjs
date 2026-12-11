@@ -1,0 +1,46 @@
+'use strict';
+/** Real protected cockpit regression, private provider-free fixture. No global
+ * or page watchdog. Credentials arrive on stdin and are never reported. */
+const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),assert=require('node:assert/strict'),puppeteer=require('puppeteer');
+const cfg=JSON.parse(fs.readFileSync(0,'utf8')),checks=[],errors=[];
+function check(name,ok){assert(ok,name);checks.push(name);console.log('PASS '+name)}
+(async()=>{let browser;try{
+ browser=await puppeteer.launch({headless:true,executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',timeout:0,protocolTimeout:0,userDataDir:path.join(cfg.root,'browser-corrections'),args:['--no-sandbox']});
+ for(const lang of ['fr','en'])for(const theme of ['etat','sombre']){
+  const label=lang+'-'+theme,context=await browser.createBrowserContext(),page=await context.newPage(),base='http://'+cfg.address;
+  page.setDefaultTimeout(0);page.setDefaultNavigationTimeout(0);page.on('pageerror',e=>errors.push(e.message));page.on('requestfailed',r=>errors.push(new URL(r.url()).pathname));
+  await context.setCookie({name:'swarm_session_'+crypto.createHash('sha256').update(cfg.address).digest('hex').slice(0,12),value:cfg.key,url:base,httpOnly:true,sameSite:'Strict'});
+  await page.setViewport({width:390,height:900});
+  console.log('RUN '+label+' page');await page.goto(base+'/?'+new URLSearchParams({lang,theme,work:cfg.work}));
+  await page.waitForFunction(()=>!document.querySelector('#main-content').hasAttribute('aria-busy')&&document.querySelector('#tasks-body tr'));
+  await page.click('[data-summary="alert"] button');
+  await page.waitForFunction(()=>document.querySelector('[data-operator-corrections] > button')?.disabled===false);
+  check(label+'-translated-button',await page.$eval('[data-operator-corrections] > button',(e,en)=>e.textContent===(en?'Correct the agent':'Corriger l’agent'),lang==='en'));
+  await page.click('[data-operator-corrections] > button');
+  await page.waitForSelector('#operator-correction-text');
+  check(label+'-focus-input',await page.$eval('#operator-correction-text',e=>e===document.activeElement));
+  check(label+'-dialog-named',await page.$eval('.operator-correction-dialog',e=>e.getAttribute('aria-labelledby')==='operator-correction-title'));
+  check(label+'-mobile-no-overflow',await page.$eval('.operator-correction-dialog',e=>e.scrollWidth<=e.clientWidth));
+  await page.keyboard.press('Escape');
+  check(label+'-escape-focus-return',await page.$eval('[data-operator-corrections] > button',e=>e===document.activeElement));
+  await page.click('[data-operator-corrections] > button');await page.type('#operator-correction-text','<img src=x onerror=alert(1)> Use the approved fixture');
+  await page.click('.operator-correction-dialog button[type=submit]');
+  await page.waitForFunction(()=>!document.querySelector('.operator-correction-dialog')&&document.querySelector('[data-operator-corrections] pre')?.textContent.includes('<img'));
+  check(label+'-record-receipt-text-only',await page.$eval('[data-operator-corrections]',e=>!e.querySelector('img')&&e.querySelector('pre').textContent.includes('Use the approved fixture')));
+  check(label+'-pending-prevents-second-record',await page.$eval('[data-operator-corrections] > button',e=>e.disabled));
+  await page.screenshot({path:path.join(cfg.output,label+'-390.png'),fullPage:true});
+  await page.setViewport({width:1280,height:900});
+  await page.click('[data-operator-corrections] article button');
+  await page.waitForFunction(()=>document.querySelector('[data-operator-corrections] > button')?.disabled===false);
+  check(label+'-withdrawn-visible',await page.$eval('[data-operator-corrections]',(e,en)=>[...e.querySelectorAll('h4')].some(x=>x.textContent===(en?'Withdrawn':'Retirée')),lang==='en'));
+  check(label+'-effect-not-inferred',await page.$eval('[data-operator-corrections]',(e,en)=>e.textContent.includes(en?'Effect: not established.':'Effet : non établi.'),lang==='en'));
+  await page.screenshot({path:path.join(cfg.output,label+'-1280.png'),fullPage:true});
+  for(const name of ['swarm-workbench.js','cockpit-native.js','i18n-en.js']){
+   const bytes=await page.evaluate(async name=>{const r=await fetch('/'+name);if(!r.ok)throw Error('asset-refused');return r.text()},name);
+   check(label+'-served-'+name,bytes===fs.readFileSync(path.join(__dirname,'../web',name),'utf8'));
+  }
+  await context.close();
+ }
+ check('no-console-or-request-errors',errors.length===0);
+ fs.writeFileSync(path.join(cfg.output,'result.json'),JSON.stringify({status:'PASS',checks,errors,scope:'protected fixture; no provider, deployment or global acceptance'},null,2)+'\n');
+}finally{await browser?.close()}})().catch(e=>{console.error(e.stack);process.exitCode=1});

@@ -734,3 +734,5 @@ proves that preview and closure refuse for the same cause when that
 attribution is altered, and that the check passes when it is intact. A
 successful closure on a complete managed-repository Work is not covered by
 this fixture.
+
+The protected `GET /api/v1/task-corrections?work=W&task=T` route reads task receipts; `POST` with `action=record` or `action=withdraw` uses the CLI request body. Mutations require the ordinary `missions.write` permission, session and CSRF protection. In the Conduite task dialog, “Correct the agent” records an instruction for the next attempt and shows its receipts. Withdrawal requires the displayed sequence. After a lost reply or failed readback, refresh the mission before another action; there is no automatic retry. Text stays plain text, rights stay unchanged, and the effect stays “not established”. The register and route are Linux only; the request decoder is portable.

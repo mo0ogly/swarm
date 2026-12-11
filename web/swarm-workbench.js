@@ -357,6 +357,72 @@
  /** Paint the modal header and mount a revision-scoped, read-only file reader.
   * Recorded metadata is available immediately. Optional originals and Logs
   * loads use their own protected requests, so they cannot hide approval status. */
+ /** Show one task's correction receipts and explicit record/withdraw controls.
+  * Reads and writes use the protected adapter at the observed Work revision.
+  * Detached or superseded panels ignore late reads. Receipt states describe
+  * engine delivery only; agent acceptance and application stay unestablished. */
+ function appendOperatorCorrections(task){
+  const {work,taskReview}=model,dialog=taskDialog;
+  if(!taskReview?.correct||!dialog?.open)return;
+  const panel=el('section',undefined,'workbench-review operator-correction-panel');panel.dataset.operatorCorrections=task.id;
+  const heading=el('h3',t('Corrections de l’agent')),status=el('p',t('Lecture des corrections…'),'hint'),list=el('div');
+  status.setAttribute('role','status');
+  const button=el('button',t('Corriger l’agent'));button.type='button';button.disabled=true;
+  panel.append(heading,status,list,button);taskDialogHeader.append(panel);
+  const live=()=>dialog===taskDialog&&dialog.open&&panel.isConnected&&model?.work.id===work.id&&model.work.revision===work.revision;
+  const failureText=error=>t('Actualisez la mission avant de réessayer.')+' ('+(error.code||'web-native-correction-unavailable')+')';
+  const names={recorded:'Enregistrée',delivered:'Remise',stale:'Périmée',withdrawn:'Retirée'};
+  let busy=false;
+  /** Withdraw the exact still-pending receipt sequence. Never retry a write. */
+  async function withdraw(row,control){
+   if(busy||!live())return;busy=true;control.disabled=true;button.disabled=true;
+   try{await taskReview.correct(work.id,task.id,work.revision,'withdraw',{correction_id:row.id,expected_sequence:row.sequence},live)}
+   catch(error){if(live())status.textContent=failureText(error)}
+  }
+  button.addEventListener('click',()=>{
+   if(busy||!live())return;
+   const edit=el('dialog',undefined,'operator-correction-dialog'),form=el('form'),header=el('header'),title=el('h2',t('Corriger l’agent'));
+   title.id='operator-correction-title';edit.setAttribute('aria-labelledby',title.id);
+   const close=el('button',t('Fermer'));close.type='button';close.addEventListener('click',()=>edit.close());header.append(title,close);
+   const label=el('label',t('Consigne pour la prochaine tentative')),input=el('textarea');input.id='operator-correction-text';label.htmlFor=input.id;input.required=true;
+   const help=el('p',t('La consigne sera remise à la prochaine tentative. Elle n’accorde aucun droit supplémentaire.'),'hint');
+   const error=el('p',undefined,'notice alert');error.hidden=true;error.setAttribute('role','alert');
+   const submit=el('button',t('Enregistrer la correction'));submit.type='submit';
+   const cancel=el('button',t('Annuler'));cancel.type='button';cancel.addEventListener('click',()=>edit.close());
+   form.append(header,label,input,help,error,submit,cancel);edit.append(form);document.body.append(edit);
+   edit.addEventListener('close',()=>{edit.remove();if(button.isConnected)button.focus()},{once:true});
+   const cancelOnParent=()=>edit.close();dialog.addEventListener('close',cancelOnParent,{once:true});
+   edit.addEventListener('close',()=>dialog.removeEventListener('close',cancelOnParent),{once:true});
+   form.addEventListener('submit',async event=>{
+    event.preventDefault();if(busy||!live()||!input.value.trim())return;
+    busy=true;submit.disabled=true;error.hidden=true;
+    try{
+     await taskReview.correct(work.id,task.id,work.revision,'record',{text:input.value},()=>live()&&edit.open);
+     edit.close();
+    }catch(cause){
+     // Keep the text on every failure, including a lost commit response. The
+     // user must refresh rather than generate a second uncertain mutation.
+     error.textContent=failureText(cause);error.hidden=false;
+    }
+   });
+   edit.showModal();input.focus();
+  });
+  void taskReview.read('/api/v1/task-corrections?'+new URLSearchParams({work:work.id,task:task.id}),true).then(rows=>{
+   if(!live())return;
+   if(!Array.isArray(rows)||!rows.every(r=>r.task_id===task.id&&typeof r.id==='string'&&typeof r.text==='string'&&Object.hasOwn(names,r.state)&&Number.isSafeInteger(r.sequence)&&r.sequence>=1))throw Error('task-correction-response-invalid');
+   status.textContent=rows.length?t('La remise ne prouve pas l’application. Effet : non établi.'):t('Aucune correction enregistrée.');
+   for(const row of rows){
+    const item=el('article'),title=el('h4',t(names[row.state]));
+    item.append(title,el('p',[row.recorded_at,row.actor,row.attempt_id].filter(Boolean).join(' · ')),el('pre',row.text));
+    if(row.closed_at)item.append(el('p',[row.closed_at,row.delivered_attempt].filter(Boolean).join(' · ')));
+    if(row.state==='recorded'){const remove=el('button',t('Retirer la correction'));remove.type='button';remove.addEventListener('click',()=>void withdraw(row,remove));item.append(remove)}
+    list.append(item);
+   }
+   button.disabled=!task.attempts?.length||rows.some(r=>r.state==='recorded');
+   if(!task.attempts?.length)status.textContent=t('Une tentative est nécessaire avant une correction.');
+  }).catch(error=>{if(live())status.textContent=failureText(error)});
+ }
+
  function paintTaskDialog(task){
   if(!taskDialog?.open)return;
   const next=[model.work.id,model.work.revision,task.id];
@@ -373,6 +439,7 @@
   taskDialogHeader.append(top);
   appendTaskReview(task);
   appendReviewWait(task);
+  appendOperatorCorrections(task);
   if(!taskDialogHeader.querySelector('.workbench-review')){
    const message=task.status==='accepted'?'Validation enregistrée.':task.status!=='submitted'
     ?'La tâche doit être soumise avant validation.':task.validation_policy?.mode==='human'

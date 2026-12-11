@@ -14,12 +14,20 @@ use swarm_engine::{RootStore, RootStoreError, SystemEnvironment};
 /// Exactly the expected query keys, each once, with engine identifiers or the
 /// fixed action words; anything else refuses before the Root is opened.
 fn query(request: &Request<Vec<u8>>, second: &str) -> Result<(String, String), E> {
-    let invalid = E::Refused("task-correction-query-invalid");
-    let mut pairs = form_urlencoded::parse(request.uri().query().unwrap_or("").as_bytes()).into_owned();
-    let (k1, work) = pairs.next().ok_or(E::Refused("task-correction-query-invalid"))?;
-    let (k2, value) = pairs.next().ok_or(E::Refused("task-correction-query-invalid"))?;
-    if k1 != "work" || k2 != second || pairs.next().is_some() || !swarm_identity_contract::name(work.as_bytes()) {
-        return Err(invalid);
+    let mut work = None;
+    let mut value = None;
+    for (key, text) in form_urlencoded::parse(request.uri().query().unwrap_or("").as_bytes()) {
+        let slot = if key == "work" { &mut work } else if key == second { &mut value }
+            else { return Err(E::Refused("task-correction-query-invalid")); };
+        if slot.replace(text.into_owned()).is_some() {
+            return Err(E::Refused("task-correction-query-invalid"));
+        }
+    }
+    let (Some(work), Some(value)) = (work, value) else {
+        return Err(E::Refused("task-correction-query-invalid"));
+    };
+    if !swarm_identity_contract::name(work.as_bytes()) {
+        return Err(E::Refused("task-correction-query-invalid"));
     }
     let valid = if second == "action" {
         matches!(value.as_str(), "record" | "withdraw")
@@ -27,7 +35,7 @@ fn query(request: &Request<Vec<u8>>, second: &str) -> Result<(String, String), E
         swarm_identity_contract::name(value.as_bytes())
     };
     if !valid {
-        return Err(invalid);
+        return Err(E::Refused("task-correction-query-invalid"));
     }
     Ok((work, value))
 }
@@ -35,7 +43,7 @@ fn query(request: &Request<Vec<u8>>, second: &str) -> Result<(String, String), E
 /// Encode receipt lines as the route body; `recorded` carries a committed
 /// mutation so a later failure still reports it.
 fn body(lines: &[swarm_engine::OperatorCorrectionView], recorded: Option<(String, i64)>) -> Result<RouteBody, E> {
-    let bytes = serde_json::to_vec(lines).map_err(E::Json)?;
+    let bytes = serde_json::to_vec(lines).map_err(E::ResponseJson)?;
     Ok(RouteBody { task_review_timing: None, auxiliary_effects: Vec::new(), provider_probe: None,
         preparation_receipt: None, trust_publication: None, observation_causes: Vec::new(),
         bytes, recorded_work: recorded, configuration_recorded: false, recorded_configuration: None })
@@ -48,6 +56,7 @@ impl NativeHttpService {
     /// revision, never as a plain failure. No provider is started.
     pub(super) fn task_corrections(&self, request: &Request<Vec<u8>>) -> Result<RouteBody, E> {
         if matches!(*request.method(), Method::GET | Method::HEAD) {
+            if !request.body().is_empty() { return Err(E::Refused("task-correction-query-invalid")); }
             let (work, task) = query(request, "task")?;
             let store = RootStore::open(&self.root, false).map_err(|e| root("open", e))?;
             let result = self.check_binding(&store).and_then(|()| {

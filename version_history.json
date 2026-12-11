@@ -6,22 +6,22 @@
       "en": "Historical memory references and attributed instructions, with pre-launch checks and human rejection. Preparation prompt provenance. Bell-LaPadula reader frontier for the PAEA projections, startup statuses reduced to the boolean and consent projection purging. PAEA Git promotion: effect tracking, reconciliation and concurrent withdrawal. Local preparation: permission errors preserved. Shared version check before local replacement. Settings read through the owned current engine. Local build refused for a selected external binary. Qualification and cleanup causes retained. Owned image captures before and after local preparation."
     },
     "items": [
-   {
-    "fr": "Les nouvelles ancres de preuve de confiance portent une signature hybride Ed25519 et ML-DSA-65. Les ancres antérieures restent vérifiables et leur verdict indique « ed25519 » et « post_quantum » faux ; une ancre classique est refusée après un point de contrôle hybride.",
-    "en": "New trust evidence anchors carry a hybrid Ed25519 and ML-DSA-65 signature. Earlier anchors stay verifiable and their verdict states \"ed25519\" with \"post_quantum\" false; a classical anchor is refused after a hybrid checkpoint."
-   },
-   {
-    "fr": "Les assertions du démon d’autorité portent une signature hybride Ed25519 et ML-DSA-65 (protocole v3). Le moteur refuse les assertions v2 et une clé d’autorité Ed25519 seule : après mise à jour, réinstaller le démon puis relancer « ./swarm.sh authority enable » pour épingler la clé hybride.",
-    "en": "Authority daemon assertions carry a hybrid Ed25519 and ML-DSA-65 signature (protocol v3). The engine refuses v2 assertions and an Ed25519-only authority key: after updating, reinstall the daemon and run \"./swarm.sh authority enable\" again to pin the hybrid key."
-   },
-   {
-    "fr": "L’Admin peut épingler la clé publique hybride (Ed25519 et ML-DSA-65) de publication des définitions. Les paquets de définition portent toujours les deux signatures ; une clé ou une signature Ed25519 seule est refusée. Sans clé épinglée, aucun paquet n’est importable ; un paquet importé reste un plan prêt, ni converti ni libéré.",
-    "en": "Admin can pin the hybrid (Ed25519 and ML-DSA-65) definition publication public key. Definition packages always carry both signatures; an Ed25519 key or signature alone is refused. Without a pinned key no package can be imported; an imported package remains a ready plan, neither converted nor released."
-   },
-   {
-    "fr": "Le cockpit natif permet de mesurer et d’exporter les empreintes des scripts reçus dans la session, depuis Apparence et outils.",
-    "en": "The native cockpit can measure and export hashes of scripts received in the current session from Appearance and tools."
-   },
+      {
+        "fr": "Les nouvelles ancres de preuve de confiance portent une signature hybride Ed25519 et ML-DSA-65. Les ancres antérieures restent vérifiables et leur verdict indique « ed25519 » et « post_quantum » faux ; une ancre classique est refusée après un point de contrôle hybride.",
+        "en": "New trust evidence anchors carry a hybrid Ed25519 and ML-DSA-65 signature. Earlier anchors stay verifiable and their verdict states \"ed25519\" with \"post_quantum\" false; a classical anchor is refused after a hybrid checkpoint."
+      },
+      {
+        "fr": "Les assertions du démon d’autorité portent une signature hybride Ed25519 et ML-DSA-65 (protocole v3). Le moteur refuse les assertions v2 et une clé d’autorité Ed25519 seule : après mise à jour, réinstaller le démon puis relancer « ./swarm.sh authority enable » pour épingler la clé hybride.",
+        "en": "Authority daemon assertions carry a hybrid Ed25519 and ML-DSA-65 signature (protocol v3). The engine refuses v2 assertions and an Ed25519-only authority key: after updating, reinstall the daemon and run \"./swarm.sh authority enable\" again to pin the hybrid key."
+      },
+      {
+        "fr": "L’Admin peut épingler la clé publique hybride (Ed25519 et ML-DSA-65) de publication des définitions. Les paquets de définition portent toujours les deux signatures ; une clé ou une signature Ed25519 seule est refusée. Sans clé épinglée, aucun paquet n’est importable ; un paquet importé reste un plan prêt, ni converti ni libéré.",
+        "en": "Admin can pin the hybrid (Ed25519 and ML-DSA-65) definition publication public key. Definition packages always carry both signatures; an Ed25519 key or signature alone is refused. Without a pinned key no package can be imported; an imported package remains a ready plan, neither converted nor released."
+      },
+      {
+        "fr": "Le cockpit natif permet de mesurer et d’exporter les empreintes des scripts reçus dans la session, depuis Apparence et outils.",
+        "en": "The native cockpit can measure and export hashes of scripts received in the current session from Appearance and tools."
+      },
       {
         "fr": "L’Admin peut enregistrer les plafonds d’appels et d’octets et la durée de fenêtre de P01. La saisie prépare la politique sans autoriser une émission.",
         "en": "Admin can save P01 call and byte limits and the window duration. Saving prepares the policy without authorizing an emission."
@@ -2083,8 +2083,8 @@
         "en": "Review: the conductor’s wait announcement names each review concerned with its own recovery and no longer announces a default recovery when the read fails. A failed wait read no longer prevents opening the task card."
       },
       {
-        "fr": "Correction d’un agent en cours : « swarm-rust task correct » enregistre une consigne pour la dernière tentative d’une tâche ; elle est remise une seule fois, dans une section dédiée du prompt, à la tentative suivante créée par le moteur, ou close « périmée » si une autre tentative l’a remplacée. « task correct-withdraw » la retire tant qu’elle attend. La consigne n’accorde aucun droit et sa remise ne prouve pas qu’elle a été appliquée. Interface et reçu affiché : à venir.",
-        "en": "Correcting a running agent: “swarm-rust task correct” records an instruction for a task’s latest attempt; it is delivered once, in a dedicated prompt section, to the next attempt the engine creates, or closed “stale” if another attempt replaced it. “task correct-withdraw” withdraws it while it waits. The instruction grants no right and its delivery does not prove it was applied. Interface and displayed receipt: to come."
+        "fr": "Correction d’un agent en cours : « swarm-rust task correct » enregistre une consigne pour la dernière tentative d’une tâche ; elle est remise une seule fois, dans une section dédiée du prompt, à la tentative suivante créée par le moteur, ou close « périmée » si une autre tentative l’a remplacée. « task correct-withdraw » la retire tant qu’elle attend. La consigne n’accorde aucun droit et sa remise ne prouve pas qu’elle a été appliquée. La fiche de tâche propose une modale de correction et les reçus datés ; retrait possible tant que la consigne attend, sans déduire son application. API protégée et mapping CLI partagent le contrat moteur.",
+        "en": "Correcting a running agent: “swarm-rust task correct” records an instruction for a task’s latest attempt; it is delivered once, in a dedicated prompt section, to the next attempt the engine creates, or closed “stale” if another attempt replaced it. “task correct-withdraw” withdraws it while it waits. The instruction grants no right and its delivery does not prove it was applied. The task dialog provides correction entry and dated receipts; withdrawal remains possible while pending, without inferring application. Protected API and CLI mapping share the engine contract."
       },
       {
         "fr": "Clôture opérateur d'un agent en échec dont le superviseur a disparu au redémarrage : `agent closure-preview` affiche l'empreinte du journal de fin d'origine, `agent close-abandoned` clôt l'agent en `failed` en conservant cet échec, tâche bloquée pour revue, sans relance ni acceptation. Preuve exigée : même hôte, démarrage antérieur. Rejeu sans écriture ; chaque refus est sans effet. `agent closure-candidates` liste les agents notés actifs et dit lesquels sont clôturables. L'aperçu exécute aussi le contrôle du dépôt géré et calcule la transition de la tâche, sans écriture. `agent closure-rehearse` exécute toute la clôture puis l'annule, pour savoir si elle aboutira. Correction : un agent resté `starting` sans instantané d'exécution peut maintenant être clos.",

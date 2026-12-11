@@ -265,3 +265,6 @@
 .swarm-files-path {flex:1 1 12rem;min-width:0;overflow-wrap:anywhere}
 .swarm-files-dir-toggle {display:flex;gap:8px;align-items:center;min-height:44px;width:100%;text-align:left}
 .swarm-files-dir-toggle[aria-expanded=true] .swarm-files-caret {transform:rotate(90deg)}
+
+/* Correction controls use shared semantic tokens; width is presentation only. */
+.operator-correction-dialog{width:min(38rem,calc(100vw - 2rem));max-width:calc(100vw - 2rem);box-sizing:border-box}.operator-correction-dialog textarea{display:block;width:100%;min-height:8rem;box-sizing:border-box;background:var(--wattson-fond);color:var(--wattson-texte);border:1px solid var(--wattson-ligne)}.operator-correction-panel pre{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%}

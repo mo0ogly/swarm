@@ -588,3 +588,61 @@ fn persisted_session_bootstrap_authorizes_then_refuses_csrf_and_preserves_work()
         .unwrap();
     // Existing Fixture::drop checks owned cleanup after this scope.
 }
+
+/// Public correction HTTP flow: valid control precedes auth/input faults;
+/// history binds the task, record/replay/withdraw use the actual Root, and
+/// every rejected request preserves the committed Work and event history.
+#[test]
+fn operator_correction_http_records_replays_withdraws_and_refuses_without_effect() {
+    let f = Fixture::new();
+    let db = rusqlite::Connection::open(f.root.join(".swarm/state.db")).unwrap();
+    let mut work = f.snapshot().0;
+    work.tasks.as_mut().unwrap()[0].attempts = Some(vec![swarm_engine::Attempt {
+        id: "a-previous".into(), status: "interrupted".into(), ..Default::default()
+    }]);
+    db.execute("UPDATE works SET body=? WHERE id=?", rusqlite::params![swarm_engine::encode_model(&work).unwrap(), f.work]).unwrap();
+    db.close().unwrap();
+    let service = NativeHttpService::open(&f.root, f.authority()).unwrap();
+    let read = format!("/api/v1/task-corrections?task=task&work={}", f.work);
+    let record = format!("/api/v1/task-corrections?work={}&action=record", f.work);
+    let body = serde_json::json!({"schema_version":1,"event_id":"correct-http","expected_revision":work.revision,"task_id":"task","text":"Use the verified staging destination"});
+    let request = serde_json::to_vec(&body).unwrap();
+    let reply = service.handle(f.request("POST", &record, request.clone())).unwrap();
+    assert_eq!(reply.response.status(), StatusCode::OK);
+    assert_eq!(reply.recorded_work, Some((f.work.clone(), work.revision+1)));
+    let rows: serde_json::Value = serde_json::from_slice(reply.response.body()).unwrap();
+    assert_eq!(rows.as_array().unwrap().len(),1);
+    assert_eq!(rows[0]["state"], "recorded");
+    assert_eq!(rows[0]["attempt_id"], "a-previous");
+    assert_eq!(rows[0]["text"], body["text"]);
+    let before = f.snapshot();
+    let replay = service.handle(f.request("POST", &record, request.clone())).unwrap();
+    assert_eq!(replay.response.status(),StatusCode::OK);
+    assert_eq!(f.snapshot(),before);
+    let got = service.handle(f.request("GET", &read, vec![])).unwrap();
+    assert_eq!(got.response.status(),StatusCode::OK);
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(got.response.body()).unwrap(), rows);
+    for field in ["cookie", "origin", "x-swarm-csrf"] {
+        let mut r = f.request("POST", &record, request.clone());r.headers_mut().remove(field);
+        let refused=service.handle(r).unwrap();
+        assert_eq!(refused.response.status(),StatusCode::FORBIDDEN);
+        assert_eq!(f.snapshot(),before);
+    }
+    for path in [format!("{read}&work={}",f.work),format!("{read}&extra=x"),format!("/api/v1/task-corrections?work={}&task=missing",f.work)] {
+        let refused=service.handle(f.request("GET",&path,vec![])).unwrap();
+        assert!(!refused.response.status().is_success());assert_eq!(f.snapshot(),before);
+    }
+    let bad=service.handle(f.request("GET",&read,b"unexpected".to_vec())).unwrap();
+    assert!(!bad.response.status().is_success());assert_eq!(f.snapshot(),before);
+    let withdraw=format!("/api/v1/task-corrections?action=withdraw&work={}",f.work);
+    let payload=serde_json::json!({"schema_version":1,"event_id":"withdraw-http","expected_revision":before.0.revision,"task_id":"task","correction_id":rows[0]["id"],"expected_sequence":1});
+    let reply=service.handle(f.request("POST",&withdraw,serde_json::to_vec(&payload).unwrap())).unwrap();
+    assert_eq!(reply.response.status(),StatusCode::OK);
+    let closed:serde_json::Value=serde_json::from_slice(reply.response.body()).unwrap();
+    assert_eq!(closed[0]["state"],"withdrawn");assert_eq!(closed[0]["sequence"],2);
+    let settled=f.snapshot();
+    let mut stale=payload;stale["event_id"]="withdraw-again".into();stale["expected_revision"]=settled.0.revision.into();
+    let refused=service.handle(f.request("POST",&withdraw,serde_json::to_vec(&stale).unwrap())).unwrap();
+    assert!(!refused.response.status().is_success());assert_eq!(f.snapshot(),settled);
+    service.close().unwrap();
+}

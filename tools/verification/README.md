@@ -5766,3 +5766,10 @@ The runner refuses to start when a tracked file is modified or an untracked
 Rust or Cargo file exists. It refuses failed Git observations and reads NUL-delimited status to preserve paths with escapes. It records `HEAD`, its tree, the manifest base and
 its ancestry, reads that state again after the last Cargo process and fails
 when it changed (`sources.stable`). Git-ignored files are outside this control.
+
+
+## Operator correction public recipe / Recette publique de correction
+
+`recipes/operator-correction-public.json` exercises an isolated provider-free Root through the actual CLI, protected HTTP and served cockpit. Set `SWARM_STATUS_CONTRACT_BINARY` to the frozen normal candidate and `SWARM_CORRECTION_EVIDENCE_PARENT` to an admitted external evidence directory. The fixture loader uses the checkout’s saved `runtime_temporary_directory`; keep fixtures and Cargo outputs on the admitted volume. The browser checks FR/EN, both themes, 390/1280 widths, Escape/focus, literal text, pending/withdrawn receipts, and actual served asset bytes. CLI/API refusal/replay tests are retained in `swarm-cli/tests/task_correct.rs` and `swarm-web/tests/service.rs`; run these on the same candidate. No provider, live Root, local installation, P7 qualification or independent acceptance is performed by this recipe. Use the runner `verify` on the retained result.
+
+La recette utilise une racine isolée sans fournisseur et le binaire normal figé. Les variables ci-dessus pointent vers le candidat et les preuves sur volume admis ; les réglages de fixture du checkout conservent leur rôle. Les assertions portent sur le dialogue servi, les reçus et les octets des ressources. Les refus/rejeux CLI/API restent à exécuter sur le même candidat ; aucun succès de recette ne vaut installation, P7 ou acceptation indépendante.

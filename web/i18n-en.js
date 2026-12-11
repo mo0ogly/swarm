@@ -5123,7 +5123,7 @@ globalThis.SwarmEnglish = {
   "Retirer la clé enregistrée": "Remove the saved key",
   "Retirer la politique": "Remove policy",
   "Retirer une dépendance": "Remove a dependency",
-  "Retirée": "Retired",
+  "Retirée": "Withdrawn",
   "Retour aux connexions": "Back to connections",
   "Retour enregistré comme nouvelle révision ": "Rollback saved as new revision ",
   "Retour reçu · décision attendue": "Feedback received · decision pending",
@@ -7465,5 +7465,18 @@ globalThis.SwarmEnglish = {
   "Attendre le propriétaire de la revue": "Wait for the review’s owner",
   "Aucune reprise publique : examen requis": "No public recovery: examination required",
   "Son original enregistré ne peut pas être appliqué.": "Its recorded original cannot be applied.",
-  "Son original enregistré est illisible ou absent.": "Its recorded original is unreadable or missing."
+  "Son original enregistré est illisible ou absent.": "Its recorded original is unreadable or missing.",
+  "Corrections de l’agent": "Agent corrections",
+  "Lecture des corrections…": "Loading corrections…",
+  "Corriger l’agent": "Correct the agent",
+  "Enregistrée": "Recorded",
+  "Remise": "Delivered",
+  "Périmée": "Stale",
+  "Consigne pour la prochaine tentative": "Instruction for the next attempt",
+  "La consigne sera remise à la prochaine tentative. Elle n’accorde aucun droit supplémentaire.": "The instruction will be delivered to the next attempt. It grants no additional rights.",
+  "Enregistrer la correction": "Record correction",
+  "La remise ne prouve pas l’application. Effet : non établi.": "Delivery does not prove application. Effect: not established.",
+  "Aucune correction enregistrée.": "No correction recorded.",
+  "Retirer la correction": "Withdraw correction",
+  "Une tentative est nécessaire avant une correction.": "An attempt is required before a correction."
 };

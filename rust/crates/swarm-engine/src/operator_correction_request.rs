@@ -1,8 +1,8 @@
 //! Portable operator correction request: wire shape and strict decoding of
 //! `task.correct` and `task.correct-withdraw`. Kept apart from the register
 //! (`operator_correction`, Linux only, since it reuses the launch storage
-//! helpers) so the Work engine decodes and journals the request on every
-//! target; applying it is refused outside Linux by the engine.
+//! helpers) so the Work engine can decode the request on every target.
+//! Applying it is refused outside Linux before the mutation is recorded.
 use crate::AgentLaunchError;
 
 /// Engine identifiers only; free text is not an identifier.

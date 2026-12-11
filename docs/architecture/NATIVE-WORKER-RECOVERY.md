@@ -772,3 +772,5 @@ l’aperçu et la clôture refusent pour la même cause quand cette attribution
 est altérée, et que le contrôle passe quand elle est intacte. Une clôture
 aboutie sur une mission à dépôt géré complète n’est pas couverte par cette
 fixture.
+
+La route protégée `GET /api/v1/task-corrections?work=W&task=T` lit les reçus de la tâche ; `POST` avec `action=record` ou `action=withdraw` utilise le même corps que les commandes CLI. Les mutations exigent les droits `missions.write`, la session et la protection CSRF ordinaires. Dans Conduite, la fiche de tâche propose « Corriger l’agent », une consigne pour la prochaine tentative et le fil des reçus. Le retrait exige la séquence affichée. Après une réponse perdue ou une relecture impossible, actualiser la mission avant toute nouvelle action ; aucun rejeu automatique. Les textes sont affichés comme texte, les droits ne changent pas, et l’effet reste « non établi ». Le registre et cette route sont Linux uniquement ; le décodeur de requête reste portable.
