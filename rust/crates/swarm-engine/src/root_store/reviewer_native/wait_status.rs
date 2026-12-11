@@ -76,14 +76,18 @@ pub(super) enum Original {
     /// A terminal failure recorded before any grant: the reconciliation
     /// retires it in unstarted mode.
     NoGrant,
+    /// A waited failure archivable by the reconciliation
+    /// (`failure::failed_original_applicable`, the same test as its preparation).
     Failed,
     /// Readable and successful but not applicable to this job as a verdict
     /// (`publication::original_applicable` false): no public operation is
     /// known to succeed.
     NotApplicable,
     /// Applicable as a verdict by `publication::original_applicable`, the
-    /// same test the verdict preparation applies.
-    Applicable,
+    /// same test the verdict preparation applies; `stale` tells whether the
+    /// stale retirement's own test (`stale::stale_original_applicable`) also
+    /// passes, which a changed settings revision requires.
+    Applicable { stale: bool },
 }
 impl Original {
     fn text(self) -> &'static str {
@@ -92,7 +96,7 @@ impl Original {
             Original::NoGrant => "no-grant",
             Original::Failed => "failed",
             Original::NotApplicable => "not-applicable",
-            Original::Applicable => "applicable",
+            Original::Applicable { .. } => "applicable",
         }
     }
 }
@@ -102,10 +106,11 @@ impl Original {
 /// Pure decision over observed facts. While the owner is not confirmed
 /// departed nothing may be applied or retired. A committed intention is
 /// continued in its own mode. Without an original only the unstarted
-/// retirement applies. A failed or no-grant original is finished by the
-/// reconciliation whatever the settings. An applicable original is a verdict
+/// retirement applies. A failed (archivable) or no-grant original is finished
+/// by the reconciliation whatever the settings. An applicable original is a verdict
 /// only under the settings revision of its claim; under another revision the
-/// verdict would be refused and the stale retirement is the way out. An
+/// verdict would be refused and the stale retirement is the way out, provided
+/// its own test passes (`Applicable { stale: true }`). An
 /// original that is unreadable after the claim, or not applicable, has no
 /// known public way out (`no-public-recovery`).
 ///
@@ -136,8 +141,9 @@ pub(super) fn recovery(
         Original::Unavailable if register == Register::AwaitingOriginal => RECOVERY_RETIRE_UNSTARTED,
         Original::Unavailable | Original::NotApplicable => RECOVERY_NONE,
         Original::NoGrant | Original::Failed => RECOVERY_RECONCILE,
-        Original::Applicable if settings_current => RECOVERY_RECONCILE,
-        Original::Applicable => RECOVERY_RETIRE_STALE,
+        Original::Applicable { .. } if settings_current => RECOVERY_RECONCILE,
+        Original::Applicable { stale: true } => RECOVERY_RETIRE_STALE,
+        Original::Applicable { stale: false } => RECOVERY_NONE,
     }
 }
 
@@ -196,8 +202,12 @@ fn observe(root: &RootStore, job: &store::Job, settings_revision: i64) -> Result
     };
     let original = match journal::read(root, &job.id) {
         Ok((receipt, _)) if journal::no_grant_original(&receipt) => Original::NoGrant,
-        Ok((receipt, _)) if receipt.failed => Original::Failed,
-        Ok((receipt, _)) if super::publication::original_applicable(job, &receipt) => Original::Applicable,
+        Ok((receipt, _)) if receipt.failed => {
+            if super::failure::failed_original_applicable(job, &receipt) { Original::Failed } else { Original::NotApplicable }
+        }
+        Ok((receipt, _)) if super::publication::original_applicable(job, &receipt) => {
+            Original::Applicable { stale: super::stale::stale_original_applicable(job, &receipt) }
+        }
         Ok(_) => Original::NotApplicable,
         Err(_) => Original::Unavailable,
     };
@@ -280,7 +290,8 @@ impl RootStore {
 mod tests {
     use super::*;
     const REGISTERS: [Register; 5] = [Register::Historical, Register::AwaitingOriginal, Register::Ready, Register::Committed, Register::Final];
-    const ORIGINALS: [Original; 5] = [Original::Unavailable, Original::NoGrant, Original::Failed, Original::NotApplicable, Original::Applicable];
+    const ORIGINALS: [Original; 6] = [Original::Unavailable, Original::NoGrant, Original::Failed, Original::NotApplicable,
+        Original::Applicable { stale: true }, Original::Applicable { stale: false }];
     const MODES: [Option<&str>; 5] = [None, Some("verdict"), Some("stale-original"), Some("failed-original"), Some("unstarted")];
 
     /// Whatever else holds, nothing is announced as applicable while the
@@ -305,8 +316,12 @@ mod tests {
         let d = Owner::Departed;
         // An applicable original is a verdict only under the settings of its claim.
         for register in [Register::Historical, Register::Ready] {
-            assert_eq!(recovery(register, None, d, Original::Applicable, true), RECOVERY_RECONCILE);
-            assert_eq!(recovery(register, None, d, Original::Applicable, false), RECOVERY_RETIRE_STALE);
+            for stale in [true, false] {
+                assert_eq!(recovery(register, None, d, Original::Applicable { stale }, true), RECOVERY_RECONCILE);
+            }
+            assert_eq!(recovery(register, None, d, Original::Applicable { stale: true }, false), RECOVERY_RETIRE_STALE);
+            // Settings changed but the stale retirement's own test fails: no way out is advised.
+            assert_eq!(recovery(register, None, d, Original::Applicable { stale: false }, false), RECOVERY_NONE);
             // Never advise an operation the verdict path would refuse.
             for current in [false, true] {
                 assert_eq!(recovery(register, None, d, Original::NotApplicable, current), RECOVERY_NONE);
@@ -315,8 +330,9 @@ mod tests {
             }
         }
         // An engaged verdict follows the same rule (ET-07: the stale retirement may complete it).
-        assert_eq!(recovery(Register::Committed, Some("verdict"), d, Original::Applicable, true), RECOVERY_RECONCILE);
-        assert_eq!(recovery(Register::Committed, Some("verdict"), d, Original::Applicable, false), RECOVERY_RETIRE_STALE);
+        assert_eq!(recovery(Register::Committed, Some("verdict"), d, Original::Applicable { stale: true }, true), RECOVERY_RECONCILE);
+        assert_eq!(recovery(Register::Committed, Some("verdict"), d, Original::Applicable { stale: true }, false), RECOVERY_RETIRE_STALE);
+        assert_eq!(recovery(Register::Committed, Some("verdict"), d, Original::Applicable { stale: false }, false), RECOVERY_NONE);
         assert_eq!(recovery(Register::Committed, Some("verdict"), d, Original::NotApplicable, true), RECOVERY_NONE);
         // Any other committed intention is continued in its own mode, whatever the settings.
         for current in [false, true] {

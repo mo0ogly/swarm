@@ -2046,15 +2046,18 @@ single table, tested over every combination:
 | publishable favourable opinion not published | `publish-reviewed-task` |
 | owner present or not confirmed gone | `wait-for-review-owner` |
 | no original (`awaiting_original`) | `retire-unstarted-review` |
-| failed original, or failure before any grant | `reconcile-current-review` |
+| archivable failed original, or failure before any grant | `reconcile-current-review` |
 | applicable original, settings unchanged | `reconcile-current-review` |
-| applicable original, settings changed | `retire-stale-review` |
+| applicable original, settings changed, stale retirement applicable | `retire-stale-review` |
+| applicable original, settings changed, stale retirement not applicable | `no-public-recovery` |
 | original unreadable or not applicable to this job | `no-public-recovery` |
 | intention engaged in another mode | continue in that mode |
 
-"Applicable" is the verdict preparation's own test
-(`publication::original_applicable`): no reconciliation is advised for an
-original it would refuse. Limit: the recovery is computed from the register,
+"Applicable" and "archivable" are the preparations' own tests, shared as
+functions and not copied: `publication::original_applicable` (verdict),
+`failure::failed_original_applicable` (failed original),
+`stale::stale_original_applicable` (stale retirement). No operation is
+advised for an original its preparation would refuse. Limit: the recovery is computed from the register,
 owner, original and settings revision only; another changed dependency (held
 inputs, report, planning) is not observed and the advised operation may still
 refuse — in a managed Work the stale retirement then refuses

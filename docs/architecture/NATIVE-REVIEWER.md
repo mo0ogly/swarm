@@ -2147,15 +2147,19 @@ combinaisons :
 | avis favorable publiable non publié | `publish-reviewed-task` |
 | propriétaire présent ou non confirmé parti | `wait-for-review-owner` |
 | aucun original (`awaiting_original`) | `retire-unstarted-review` |
-| original en échec, ou échec avant toute autorisation | `reconcile-current-review` |
+| original en échec archivable, ou échec avant toute autorisation | `reconcile-current-review` |
 | original applicable, réglages inchangés | `reconcile-current-review` |
-| original applicable, réglages changés | `retire-stale-review` |
+| original applicable, réglages changés, retrait périmé applicable | `retire-stale-review` |
+| original applicable, réglages changés, retrait périmé inapplicable | `no-public-recovery` |
 | original illisible ou inapplicable à ce job | `no-public-recovery` |
 | intention engagée dans un autre mode | continuer dans ce mode |
 
-« Applicable » est le test même de la préparation du verdict
-(`publication::original_applicable`) : aucune réconciliation n'est conseillée
-pour un original qu'elle refuserait. Limite : la reprise est calculée sur le
+« Applicable » et « archivable » sont les tests mêmes des préparations
+concernées, partagés par fonction et non recopiés :
+`publication::original_applicable` (verdict),
+`failure::failed_original_applicable` (original en échec),
+`stale::stale_original_applicable` (retrait périmé). Aucune opération n'est
+conseillée pour un original que sa préparation refuserait. Limite : la reprise est calculée sur le
 registre, le propriétaire, l'original et la révision des réglages seulement ;
 une autre dépendance changée (entrées retenues, rapport, planification) n'est
 pas observée et l'opération conseillée peut encore refuser — en Work managed,
