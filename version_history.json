@@ -2073,6 +2073,10 @@
       {
         "fr": "Suivi → Journaux : une lecture guidée présente, au-dessus du journal exact, les événements de revue structurés de la page avec leur niveau en toutes lettres, leur étape, leur cause et leur reprise. Le titre annonce le nombre d’avertissements et d’erreurs ; le numéro d’une entrée conduit à sa ligne dans le journal exact. Le journal exact, les filtres et l’export sont inchangés ; un code inconnu est affiché tel quel.",
         "en": "Monitoring → Logs: a guided reading shows, above the exact log, the structured review events of the page with their level in words, their phase, cause and recovery. The title announces the number of warnings and errors; an entry's number leads to its row in the exact log. The exact log, the filters and the export are unchanged; an unknown code is displayed as written."
+      },
+      {
+        "fr": "Revue : la commande « swarm-rust task review-status » et la fiche de tâche de Conduite indiquent ce que le rôle de revue attend, pourquoi, et la reprise à lancer. Une revue antérieure au registre de publication fait attendre le conducteur au lieu de l’arrêter.",
+        "en": "Review: the “swarm-rust task review-status” command and the Conduite task card show what the review role waits for, why, and the recovery to run. A review older than the publication register makes the conductor wait instead of stopping it."
       }
     ]
   },

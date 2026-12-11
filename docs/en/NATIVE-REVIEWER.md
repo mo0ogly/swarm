@@ -2029,3 +2029,40 @@ Evidence on a qualified binary for this section is listed in the index
 - Local inert reviewer: remote providers, escaped descendants and several active
   reviewers are not covered.
 - No version-history entry; nothing installed.
+
+### Reading what the review role waits for (lot S01-X)
+
+`RootStore::review_waits(work)` (`reviewer_native/wait_status.rs`) describes,
+read-only, each wait of a Work's review role: a retained running review
+(`kind: reconciliation`) or a favourable managed opinion awaiting publication
+(`kind: publication`). For a retained review: register state (`historical`,
+`awaiting_original`, `ready`, `publication_committed`), intention mode, owner
+(`departed`, `present`, `unknown`), whether the settings are unchanged since
+the claim, whether automatic reconciliation applies. The recovery comes from a
+single table, tested over every combination:
+
+| Situation | Recovery |
+| --- | --- |
+| publishable favourable opinion not published | `publish-reviewed-task` |
+| owner present or not confirmed gone | `wait-for-review-owner` |
+| no original (`awaiting_original`) | `retire-unstarted-review` |
+| failed original | `reconcile-current-review` |
+| complete original, settings unchanged | `reconcile-current-review` |
+| complete original, settings changed | `retire-stale-review` |
+| intention engaged in another mode | continue in that mode |
+
+Consumers, all on this same read: the `selector-hold` journal event (its
+recovery is no longer always `reconcile-current-review`), the watch's
+`mission-review-waiting` announcement, the command
+`swarm-rust task review-status WORK --root ROOT [--json]` and the `wait` field
+of the protected route `/api/v1/agent-logs/task-actions?review_revision=…`,
+shown on the Conduite task card ("Review waiting" block, no action button).
+The recovery is advice: the operation it names repeats all its guards and may
+still refuse. A failed read refuses the reply; it is never shown as "no wait".
+
+A review older than the publication register (`historical`) is the normal
+"reconciliation required" wait, in the selector and in the claim; it no
+longer ends the watch (finding RV-1 of the independent review).
+
+**Status on 11 December 2026: written, not compiled, not tested** (external
+build disk offline).

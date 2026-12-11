@@ -651,10 +651,13 @@ def main():
             assert len(observed['waiting']) == 1 and observed['waiting'][0]['reason'] == REFUSAL, observed
             assert observed['a_state'] == 'running' and observed['a_job'] == job_before and observed['a_original_unchanged'], observed
             # The selector passed lot A over; the refusal came from lot B's claim.
-            assert observed['a_selector_events'] == [PASS_EVENT], observed
+            # A next pass may already have held on the now engaged lot A before the
+            # stop (observed on image 8b955bbe, s01-e1-bench-v11/claim-recheck).
+            assert observed['a_selector_events'] in ([PASS_EVENT], [PASS_EVENT, HOLD_EVENT]), observed
+            prior = observed['a_selector_events']
             assert not observed['controls_refused_unchanged_source'], observed
             final_register = reconcile()
-            awaited(watch('watch-after-reconcile'), final_register, [PASS_EVENT, AWAIT_EVENT])
+            awaited(watch('watch-after-reconcile'), final_register, prior + [AWAIT_EVENT])
         elif a.case == 'claim-retired':
             refused(watch('watch-claimed'))
             # Contract wait: retirement requires the claim's own recorded preflight

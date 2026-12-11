@@ -6,7 +6,11 @@ use swarm_engine::RootStore;
 impl NativeHttpService {
     /// Read a task action file under the opened Root and views policy.
     /// GET/HEAD require one Work and task key. A review_revision query reads
-    /// only the current verified review incident for that revision. Invalid queries, missing rows
+    /// only the current verified review incident for that revision, and the
+    /// task's current review wait (`wait`): the engine's `review_waits` entry
+    /// for this task, or `null` when its review role waits for nothing on it.
+    /// A failed wait read refuses the whole reply (`task-review-wait-read`);
+    /// it is never shown as "no wait". Invalid queries, missing rows
     /// and storage/serialization failures are distinct refusals. No visit,
     /// process, review, or file publication is performed.
     pub(super) fn task_actions(&self, request: &Request<Vec<u8>>) -> Result<RouteBody, E> {
@@ -45,8 +49,11 @@ impl NativeHttpService {
                     .ok_or(E::Refused("task-actions-query-invalid"))?;
                 let incident = store.task_review_incident(&work, &task, revision)
                     .map_err(|cause| root("task-actions-read", cause))?;
+                let wait = store.review_waits(&work)
+                    .map_err(|cause| root("task-review-wait-read", cause))?
+                    .into_iter().find(|wait| wait.task_id == task);
                 return serde_json::to_vec(&serde_json::json!({
-                    "work": work, "task": task, "revision": revision, "incident": incident
+                    "work": work, "task": task, "revision": revision, "incident": incident, "wait": wait
                 })).map(RouteBody::plain).map_err(E::ResponseJson);
             }
             #[cfg(not(target_os = "linux"))]

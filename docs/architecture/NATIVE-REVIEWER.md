@@ -2129,3 +2129,42 @@ l'index `docs/recherche/S01A-E1-CANDIDAT-20261210.json`.
 - Reviewer inerte local : fournisseurs distants, descendants échappés et
   plusieurs reviewers actifs ne sont pas couverts.
 - Pas d'entrée dans l'historique des versions ; rien d'installé.
+
+### Lire ce que le rôle de revue attend (lot S01-X)
+
+`RootStore::review_waits(work)` (`reviewer_native/wait_status.rs`) décrit, en
+lecture seule, chaque attente du rôle de revue d'un Work : revue en cours
+retenue (`kind: reconciliation`) ou avis favorable managed en attente de
+publication (`kind: publication`). Pour une revue retenue : état du registre
+(`historical`, `awaiting_original`, `ready`, `publication_committed`), mode
+d'intention, propriétaire (`departed`, `present`, `unknown`), réglages
+inchangés depuis la claim ou non, réconciliation automatique applicable ou
+non. La reprise est calculée par une seule table, testée sur toutes les
+combinaisons :
+
+| Situation | Reprise |
+| --- | --- |
+| avis favorable publiable non publié | `publish-reviewed-task` |
+| propriétaire présent ou non confirmé parti | `wait-for-review-owner` |
+| aucun original (`awaiting_original`) | `retire-unstarted-review` |
+| original en échec | `reconcile-current-review` |
+| original complet, réglages inchangés | `reconcile-current-review` |
+| original complet, réglages changés | `retire-stale-review` |
+| intention engagée dans un autre mode | continuer dans ce mode |
+
+Consommateurs, tous sur cette même lecture : l'événement `selector-hold` du
+journal (sa reprise n'est plus toujours `reconcile-current-review`),
+l'annonce `mission-review-waiting` du watch, la commande
+`swarm-rust task review-status WORK --root ROOT [--json]` et le champ `wait`
+de la route protégée `/api/v1/agent-logs/task-actions?review_revision=…`,
+affiché dans la fiche de tâche de Conduite (bloc « Revue en attente », sans
+bouton d'action). La reprise est un conseil : l'opération qu'elle nomme
+rejoue toutes ses gardes et peut encore refuser. Une lecture en échec refuse
+la réponse ; elle n'est jamais présentée comme « aucune attente ».
+
+Une revue antérieure au registre de publication (`historical`) est l'attente
+normale « réconciliation requise », dans le sélecteur comme dans la claim ;
+elle n'arrête plus le watch (constat RV-1 de la revue indépendante).
+
+**Statut au 11 décembre 2026 : écrit, non compilé, non testé** (disque de
+compilation externe hors ligne).

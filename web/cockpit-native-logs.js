@@ -10,7 +10,7 @@ globalThis.SwarmNativeLogs=(()=>{
  const LEVELS={debug:['neutral','Détail'],info:['activity','Info'],warn:['warning','Attention'],error:['error','Erreur'],critical:['error','Critique']};
  const PHASES={preflight:'Prévol',reservation:'Réservation de l’appel',execution:'Exécution',grant:'Autorisation de départ',process:'Processus du vérificateur',reply:'Réponse du vérificateur',receipt:'Conservation du reçu',publication:'Publication du résultat',summary:'Synthèse de la tentative','selector-hold':'Sélecteur arrêté sur une revue à réconcilier','selector-pass':'Revue retenue dépassée par le sélecteur','selector-await':'Publication attendue avant toute nouvelle revue','selector-reconcile':'Réconciliation automatique commencée','intent-completed-stale':'Intention de verdict achevée par retrait périmé'};
  const OUTCOMES={observed:'Observé',refused:'Refusé',failed:'Échec'};
- const RESUMES={'resolve-effective-review-limit':'Ajuster la limite de revue effective','review-call-budget-availability':'Attendre ou rétablir le budget d’appels de revue','reconcile-current-review':'Réconcilier la revue en cours','publish-reviewed-task':'Publier la tâche revue'};
+ const RESUMES={'resolve-effective-review-limit':'Ajuster la limite de revue effective','review-call-budget-availability':'Attendre ou rétablir le budget d’appels de revue','reconcile-current-review':'Réconcilier la revue en cours','publish-reviewed-task':'Publier la tâche revue','retire-stale-review':'Retirer la revue comme périmée','retire-unstarted-review':'Retirer la revue jamais démarrée','wait-for-review-owner':'Attendre le propriétaire de la revue'};
  const known=(map,code)=>Object.hasOwn(map,code)?tr(map[code]):'';
  /** Describe one journal row for the guided reading, or return null.
   * Input: a row of /api/v1/agent-logs ({seq, message, …}). A description is
@@ -134,5 +134,8 @@ globalThis.SwarmNativeLogs=(()=>{
   $('log-export').addEventListener('click',()=>{if(!visibleRows.length)return;const href=URL.createObjectURL(new Blob([visibleRows.map(r=>JSON.stringify(r)).join('\n')+'\n'],{type:'application/x-ndjson'}));try{const a=document.createElement('a');a.href=href;a.download='agent-logs.ndjson';a.click()}finally{URL.revokeObjectURL(href)}});
   return{setWork(id){work=id;refresh()},refresh};
  }
- return{mount,describe};
+ /** Label of one engine recovery code (`resume`), or '' when unknown. Shared
+  * with the task card so a recovery has one wording in the console. */
+ const recoveryLabel=code=>known(RESUMES,code);
+ return{mount,describe,recoveryLabel};
 })();

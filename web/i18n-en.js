@@ -7448,5 +7448,19 @@ globalThis.SwarmEnglish = {
   "Lecture guidée des événements de revue": "Guided reading of review events",
   "Cause": "Cause",
   "Intention de verdict achevée par retrait périmé": "Verdict intention completed by the stale retirement",
-  "Voir la ligne dans le journal exact": "Show the row in the exact log"
+  "Voir la ligne dans le journal exact": "Show the row in the exact log",
+  "Un avis favorable attend sa publication ; aucune autre revue n’est ouverte d’ici là.": "A favourable opinion awaits its publication; no other review is opened until then.",
+  "La revue en cours doit être réconciliée avant la revue suivante.": "The running review must be reconciled before the next review.",
+  "Son propriétaire est encore actif.": "Its owner is still active.",
+  "Le départ de son propriétaire n’est pas confirmé.": "Its owner’s departure is not confirmed.",
+  "Revue antérieure au registre de publication.": "Review older than the publication register.",
+  "Sa publication était engagée.": "Its publication was engaged.",
+  "Un réglage a changé depuis son départ : son avis ne peut plus être publié.": "A setting changed since it started: its opinion can no longer be published.",
+  "Le conducteur la réconciliera lui-même.": "The conductor will reconcile it itself.",
+  "Reprise : {action}": "Recovery: {action}",
+  "Revue en attente": "Review waiting",
+  "La lecture de l’attente de revue est indisponible.": "The review wait cannot be read.",
+  "Retirer la revue comme périmée": "Retire the review as stale",
+  "Retirer la revue jamais démarrée": "Retire the review that never started",
+  "Attendre le propriétaire de la revue": "Wait for the review’s owner"
 };
