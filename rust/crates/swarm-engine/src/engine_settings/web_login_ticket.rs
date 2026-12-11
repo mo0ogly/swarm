@@ -34,7 +34,7 @@ mod tests {
     fn installation_default_is_current_schema() {
         let s = EngineSettingsValues::installation_defaults().unwrap();
         s.validate().unwrap();
-        assert_eq!(s.schema_version(), 54);
+        assert_eq!(s.schema_version(), 55);
         assert_eq!(s.web_login_ticket_seconds().unwrap(), 60);
     }
 

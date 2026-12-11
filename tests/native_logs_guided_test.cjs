@@ -51,7 +51,8 @@ check('unknown phase, outcome and recovery are shown as their stable codes, neve
 check('every phase written by the producer has a French label',()=>{
  for(const phase of ['preflight','reservation','execution','grant','process','reply','receipt','publication','summary','selector-hold','selector-pass','selector-await','selector-reconcile','intent-completed-stale'])
   assert.notEqual(fr(row(event({phase}))).phaseLabel,'',phase);
- for(const resume of ['resolve-effective-review-limit','review-call-budget-availability','reconcile-current-review','publish-reviewed-task'])
+ for(const resume of ['resolve-effective-review-limit','review-call-budget-availability','reconcile-current-review','publish-reviewed-task',
+   'retire-stale-review','retire-unstarted-review','wait-for-review-owner','no-public-recovery'])
   assert.notEqual(fr(row(event({resume}))).resumeLabel,'',resume);
 });
 check('labels go through the loaded catalogue',()=>{
@@ -76,6 +77,18 @@ check('a malformed duration is dropped without dropping the event',()=>{
 check('markup in a code stays data',()=>{
  const d=fr(row(event({phase:'<img src=x onerror=alert(1)>',cause:'<b>x</b>'})));
  assert.equal(d.phase,'<img src=x onerror=alert(1)>');assert.equal(d.phaseLabel,'');assert.equal(d.cause,'<b>x</b>');
+});
+check('recoveryLabel names a known recovery and nothing else',()=>{
+ const context=vm.createContext({});vm.runInContext(source,context);
+ const label=context.SwarmNativeLogs.recoveryLabel;
+ assert.equal(typeof label,'function','SwarmNativeLogs.recoveryLabel is exported');
+ // Valid witness first, with the same function and context.
+ assert.equal(label('retire-stale-review'),'Retirer la revue comme périmée');
+ for(const bad of ['unknown-recovery','constructor','__proto__','toString','',undefined,null,7,{},['retire-stale-review']])
+  assert.equal(label(bad),'',String(bad));
+ const en=vm.createContext({SwarmI18n:{t:s=>s==='Retirer la revue comme périmée'?'Retire the review as stale':s}});
+ vm.runInContext(source,en);
+ assert.equal(en.SwarmNativeLogs.recoveryLabel('retire-stale-review'),'Retire the review as stale');
 });
 check('a row of the wrong shape is refused, not described',()=>{
  for(const bad of [null,undefined,'row',{},{seq:'18',message:event({})},{seq:18,message:7},{seq:-1,message:event({})}])assert.equal(fr(bad),null);

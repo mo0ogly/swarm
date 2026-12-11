@@ -20,6 +20,8 @@ mod sources;
 mod reply;
 mod mission_authority;
 mod process;
+// E1 publication-progress register, used by claim, runtime, publication and unstarted.
+mod progress;
 mod publication;
 #[cfg(test)]
 mod recovery_sdk;
@@ -28,12 +30,14 @@ mod root_identity_sdk;
 mod stale;
 #[cfg(target_os = "linux")]
 mod unstarted;
+mod wait_status;
 #[cfg(all(test, target_os = "linux"))]
 mod unstarted_sdk;
 #[cfg(test)]
 mod stale_sdk;
 mod runtime;
 pub use runtime::{execute_review_gate, TaskReviewOutcome};
+pub use wait_status::{ReviewWait, RECOVERIES as REVIEW_WAIT_RECOVERIES, REVIEW_AWAITED, REVIEW_HOLD};
 mod store;
 use crate::root_store::native_transaction as transaction;
 

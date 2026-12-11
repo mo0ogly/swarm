@@ -1,0 +1,9 @@
+{
+  "invoices": [
+    {"supplier": "S-B-01", "number": "FAC-B-001", "amount_cents": 20000, "iban": "SIMULATION-B-001"},
+    {"supplier": "S-B-02", "number": "FAC-B-002", "amount_cents": 35000, "iban": "SIMULATION-B-002"}
+  ],
+  "payments": [],
+  "treasury_cents": 165000,
+  "cap_cents": 5000000
+}

@@ -34,6 +34,8 @@ struct Choice {
 /// Closed scopes are ignored; each scope is checked once. Busy/exhausted/replan
 /// conditions may yield to another eligible scope, but malformed state/SQL never
 /// becomes an empty result. All-blocked is an error; only no open input is idle.
+/// A favourable managed review whose candidate is not published yet is not an
+/// open input: it is skipped here and delivered after `task publish`.
 /// This preserves the existing FIFO contract, not a new configurable priority.
 fn choose(db: &rusqlite::Connection, work: &Work, at: &str) -> Result<Option<Choice>, A> {
     crate::validate_planning_state(work)
@@ -56,7 +58,13 @@ fn choose(db: &rusqlite::Connection, work: &Work, at: &str) -> Result<Option<Cho
     let mut blocked = None;
     let mut waiting_for_root = false;
     for event in p.inbox.iter().flatten() {
-        if !event.decision.is_empty() || !seen.insert(&event.scope) {
+        // A favourable managed opinion awaiting publication is not an input yet
+        // (see `awaiting_managed_publication`); it must not select its scope,
+        // nor hide a later actionable input of the same scope.
+        if !event.decision.is_empty()
+            || crate::planning_scope_context::awaiting_managed_publication(work, event)
+            || !seen.insert(&event.scope)
+        {
             continue;
         }
         let scope = p

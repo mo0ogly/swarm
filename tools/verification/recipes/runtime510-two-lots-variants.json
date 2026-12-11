@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "id": "runtime510-t04-two-lots-variants",
+  "inputs": [
+    "benchmarks/billing/bench/check_lot.py",
+    "docs/recherche/s01-deux-lots-20261206/A.lot.json",
+    "docs/recherche/s01-deux-lots-20261206/A.snapshot.json",
+    "docs/recherche/s01-deux-lots-20261206/B.lot.json",
+    "docs/recherche/s01-deux-lots-20261206/B.snapshot.json",
+    "rust/crates/swarm-engine/config/engine-settings.json",
+    "tests/fixture_area.py",
+    "tests/rust_agent_model_route.py",
+    "tests/rust_managed_auto_worker.py",
+    "tests/rust_managed_file_provider.py",
+    "tests/rust_managed_planning.py",
+    "tests/rust_managed_repository_bootstrap.py",
+    "tests/rust_managed_result_recovery.py",
+    "tests/rust_manual_mission.py",
+    "tests/rust_mission_report_relay.py",
+    "tests/rust_mission_task_order.py",
+    "tests/rust_mission_watch_planning.py",
+    "tests/rust_mission_watch_public.py",
+    "tests/rust_mission_watch_worker.py",
+    "tests/rust_native_http_cli.py",
+    "tests/rust_native_http_mission.py",
+    "tests/rust_native_managed_candidate.py",
+    "tests/rust_native_managed_review_inputs.py",
+    "tests/rust_native_managed_reviewer.py",
+    "tests/rust_native_managed_validation.py",
+    "tests/rust_native_parent_death.py",
+    "tests/rust_native_review_inputs.py",
+    "tests/rust_native_review_preview.py",
+    "tests/rust_native_reviewer.py",
+    "tests/rust_native_task_validation.py",
+    "tests/rust_native_task_validation_failures.py",
+    "tests/rust_planning_activation.py",
+    "tests/rust_planning_bootstrap.py",
+    "tests/rust_planning_budget.py",
+    "tests/rust_planning_call_inputs.py",
+    "tests/rust_planning_call_preview.py",
+    "tests/rust_planning_decision.py",
+    "tests/rust_planning_failure_recovery.py",
+    "tests/rust_planning_native_run.py",
+    "tests/rust_planning_rejection_recovery.py",
+    "tests/rust_planning_worker_public_flow.py",
+    "tests/rust_workspace_fifo_completion.py",
+    "tools/verification/delivery_storage.py",
+    "tools/verification/recipe.py",
+    "tools/verification/runtime510_managed_nominal.py",
+    "tools/verification/runtime510_two_lots.py",
+    "tools/verification/runtime510_two_lots_variants.py"
+  ],
+  "environment": {
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "SWARM_TRUST_TOKEN": ""
+  },
+  "steps": [
+    {
+      "id": "altered-input-and-neighbour-acceptance",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/runtime510_two_lots_variants.py",
+        "--binary",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/restored/image/swarm-510",
+        "--previous",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/two-lots-02",
+        "--output",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/two-lots-variants-01"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS variants: altered input refuses lot A only and restores; lot B accepted; lot A publication refuses afterwards"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

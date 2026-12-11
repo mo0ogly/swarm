@@ -1,0 +1,261 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-10",
+  "branch": "claude/s01-e1-progress",
+  "binary_sha256": "7ddc295f0be71696f69cbbe48ad11b1a09ca7e1b80c0e64fe4ff09edf49edcae",
+  "profile": "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-01",
+  "cases": {
+    "ready-departed": {
+      "evidence": "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/positive-02",
+      "recipe": "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/positive-recipe-02",
+      "status": "PASS"
+    },
+    "engaged": {
+      "evidence": "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/engaged-02",
+      "recipe": "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/negatives-recipe-02",
+      "status": "step PASS inside a recipe recorded FAIL"
+    },
+    "live-owner": {
+      "evidence": "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/live-owner-01",
+      "recipe": "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/negatives-recipe-02",
+      "status": "step PASS inside a recipe recorded FAIL"
+    },
+    "awaiting-original": {
+      "evidence": "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/awaiting-original-02",
+      "recipe": "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench/awaiting-recipe-01",
+      "status": "PASS"
+    }
+  },
+  "retained_failures": [
+    "prep-recipe-01: untracked data pack",
+    "positive-recipe-01: 510 reviewer framing does not apply to main",
+    "negatives-recipe-01: engaged stop point matched an earlier call",
+    "negatives-recipe-02 step 6: wrong expected job phase"
+  ],
+  "archive": "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-proof-20261210.tar.gz",
+  "archive_sha256": "75bd65f53e517c4dedf93bfb9314d9184e12675ba8bb1fd3578add752c72b98a",
+  "archive_files": 2332,
+  "archive_check": "every member reread from the archive and compared with its original by SHA-256",
+  "restore": "mkdir -m 700 NEW && tar -xzpf /run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-proof-20261210.tar.gz -C NEW",
+  "originals_kept": true,
+  "limits": [
+    "same-session review",
+    "claim recheck refusal not exercised",
+    "no structured log event",
+    "nothing installed",
+    "ordinary review publication not exercised (its fixture step fails on main too)",
+    "16 ignored SDK tests and other native review recipes not replayed"
+  ],
+  "regression": {
+    "recipe": "tools/verification/recipes/native-managed-reviewer.json",
+    "candidate_binary": "7ddc295f0be71696f69cbbe48ad11b1a09ca7e1b80c0e64fe4ff09edf49edcae",
+    "witness_binary_sha256": "16db9e53c9ca26a792127dc962332814bd0865d8629117af6f3e3bf8d7fee7c9",
+    "witness_revision": "bb3a3caa16 (origin/main, no candidate code)",
+    "witness_profile": "/run/media/fpizzi/SWARM2/swarm-evidence/main-baseline-profile-01",
+    "candidate": {
+      "managed-pass": "PASS",
+      "managed-partial": "PASS",
+      "managed-publish-refusal": "PASS",
+      "managed-output-check": "PASS",
+      "ordinary-reviewer": "FAIL planning-decision-input-not-delivered",
+      "managed-source": "FAIL fixture assertion source unchanged"
+    },
+    "witness": {
+      "ordinary-reviewer": "FAIL identical",
+      "managed-source": "FAIL identical"
+    },
+    "attribution": "the two failing steps are pre-existing on main; ordinary review publication with the register is therefore not exercised",
+    "evidence": [
+      "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-regression/native-managed-reviewer-01",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-regression/managed-steps-01",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-regression/candidate-output-check-01",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-regression/baseline-ordinary-reviewer-01",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-regression/baseline-managed-source-01"
+    ],
+    "ordinary_fixture_fix": {
+      "file": "tests/rust_planning_worker_public_flow.py",
+      "cause": "second planning step wrote planning-proposal.json while the frozen root-step program stayed installed",
+      "after_fix": {
+        "witness": "planning passes; then task-validation-private-gate-refused",
+        "candidate": "identical"
+      },
+      "evidence": [
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-regression/ordinary-fixed-witness-01",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-regression/ordinary-fixed-candidate-01"
+      ],
+      "meaning": "ordinary command controls do not execute without a managed context on main; ordinary review is unreachable through this fixture"
+    }
+  },
+  "second_candidate": {
+    "commit": "190a427b75",
+    "binary_sha256": "e4c9338dd52d7d22ae18e69f8f1a1cd961b8b65e87100047b01b57c8dcdb0055",
+    "profile": "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-02",
+    "evidence": "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v2",
+    "cases": {
+      "ready-departed": "PASS",
+      "engaged": "PASS",
+      "live-owner": "PASS",
+      "awaiting-original": "PASS",
+      "claim-retired": "PASS",
+      "claim-recheck": "PASS (claim-recheck-03)"
+    },
+    "recipes": {
+      "v2": "recipe-01: steps 1-10 exit 0, interrupted during step 11, no overall result.json",
+      "recheck": "recipe-recheck-03: PASS, integrity VERIFIED"
+    },
+    "retained_failures": [
+      "claim-recheck (all-stop gdb froze a SQLite lock; engagement refused sqlite-code:5; bench defect)",
+      "claim-recheck-02 (continue resumed no thread in non-stop mode; bench defect)",
+      "prep-claim-recheck (interrupted preparation)",
+      "local-fallback profile-02b in the worktree fixtures (storage guard refused local build while the disk was absent)"
+    ],
+    "incident": "External disk SWARM2 disappeared between the build and the first recipe launch on 2026-12-10; remounted by the operator, same UUID, hashes of binary and source archive reread equal",
+    "open_observations": [
+      "watch exit cause native-validation-source-changed: producer located by reading, not proven by trace",
+      "watch exit cause managed-publication-record-required after both lots reviewed (claim-recheck-03, second watch): not investigated"
+    ],
+    "independent_review": false,
+    "merged": false,
+    "installed": false
+  },
+  "third_candidate": {
+    "commit": "1cb0627d2c",
+    "binary_sha256": "db5f453ac3dede27585277ea4114821fa8ea190ddd45a94ea8968fa3be2e35d5",
+    "profile": "swarm-evidence/s01-e1-profile-03",
+    "change": "controls role rechecks recorded managed controls over the job's retained inputs (finding P-07)",
+    "cause_proof": "swarm-evidence/s01-e1-bench-v3/p07-cause-probe (fresh preview of lot B holds the control's own output file; source digest differs from the recorded origin)",
+    "cases": {
+      "ready-departed": "PASS s01-e1-bench-v3/ready-departed",
+      "engaged": "PASS s01-e1-bench-v3/engaged",
+      "live-owner": "PASS s01-e1-bench-v3/live-owner",
+      "awaiting-original": "PASS s01-e1-bench-v3/awaiting-original",
+      "claim-retired": "PASS s01-e1-bench-v3/claim-retired-02",
+      "claim-recheck": "PASS s01-e1-bench-v3/claim-recheck-02",
+      "controls-altered": "PASS s01-e1-bench-v3/controls-altered-03"
+    },
+    "recipes": {
+      "s01a-candidate-v3": "FAIL overall, steps 1-9 PASS (recipe-01)",
+      "s01a-candidate-v3-rest": "FAIL overall, steps 1-5 PASS (recipe-rest-01)",
+      "s01a-candidate-v3-altered": "PASS VERIFIED (recipe-altered-01)"
+    },
+    "retained_failures": [
+      "claim-retired: bench assumed exactly two reviewer calls",
+      "controls-altered-02: bench assumed managed-input-inventory-changed, observed managed-candidate-raw-source-changed"
+    ],
+    "bench_bytes_note": "cases 1-4 ran with the bench at commit 5a1294b49c, claim-retired-02 and claim-recheck-02 at f89e4effc4, controls-altered-03 at 1b29e269ac; the later edits touch only the claim-retired branch and one refusal constant",
+    "open_findings": [
+      "P-08 managed-publication-record-required in planner context after both reviews passed",
+      "P-09 any role refusal ends the watch/web conductor, including a controls recheck meeting a newer revision"
+    ],
+    "s01b": {
+      "note": "docs/recherche/S01B-MESURE-RECU-20261210.md",
+      "recipe": "s01b-receipt-phases PASS VERIFIED (s01-b-measure/recipe-06)",
+      "decision": "B0/T5 not started: no measurable value at 26 KB receipts"
+    },
+    "independent_review": false,
+    "installed": false,
+    "p08_probe": {
+      "evidence": "swarm-evidence/s01-e1-bench-v3/p08-probe",
+      "observed": [
+        "planning step refuses managed-publication-record-required with both reviews passed",
+        "task publish lot A accepted",
+        "planning step still refuses",
+        "task publish lot B refused managed-candidate-directory os-errno:2"
+      ],
+      "note": "the retained fixture Root of case engaged was mutated by this probe (lot A accepted)",
+      "single_lot": {
+        "evidence": "swarm-evidence/s01-e1-bench-v3/p08-probe-single",
+        "observed": "planning step refuses with one passed and one error review (claim-retired-02 Root); idle with none passed (awaiting-original Root)",
+        "conclusion": "independent of the S01-A selector"
+      },
+      "diagnosis": {
+        "producer": "planning_scope_context.rs current_verdict -> check_current_review_evidence(Acceptance) -> native_review_context.rs verify_current_native_review -> managed_publication::verify_published_current",
+        "planner_operations": [
+          "delegate",
+          "task",
+          "revise-instructions",
+          "revise-dependencies",
+          "retry",
+          "review-retry"
+        ],
+        "status_reader_state": "review_awaiting_publication (mission_status_review.rs)",
+        "after_publish": "planning step status applied on claim-retired-02 Root (p08-probe-single/cr-step-after.stdout)",
+        "fix_applied": "34f813e617"
+      }
+    },
+    "selector_api_probe": {
+      "evidence": "swarm-evidence/s01-e1-bench-v3/selector-api-probe-01",
+      "observed": "selector-hold and selector-pass returned by /api/v1/agent-logs; anonymous 403",
+      "admin_screen_rendering_verified": false,
+      "note": "planning of the live-owner fixture Root was paused by this probe"
+    }
+  },
+  "fourth_candidate": {
+    "commit": "34f813e617",
+    "binary_sha256": "9039154ee62f00234eae70d1a3be54790c03e1ce89ded13c1a7496a7a4a0dad8",
+    "profile": "swarm-evidence/s01-e1-profile-04",
+    "change": "planner skips a passed managed review awaiting publication (finding P-08)",
+    "recipe": "p08-planner-wait PASS VERIFIED (s01-e1-bench-v4/recipe-01)",
+    "cases": {
+      "planner-wait": "PASS",
+      "ready-departed": "PASS",
+      "engaged": "PASS (second watch exit 0, was 2)"
+    },
+    "unit_tests": "awaiting_publication 1 passed; filter planning 50 passed",
+    "not_covered": [
+      "two favourable reviews at once",
+      "managed changes_requested path",
+      "real supervisor"
+    ],
+    "independent_review": false,
+    "installed": false,
+    "replay": "s01a-candidate-v4-rest PASS VERIFIED (s01-e1-bench-v4/recipe-rest-01): live-owner, awaiting-original, claim-retired, claim-recheck, controls-altered; all seven cases pass on this binary"
+  },
+  "fifth_candidate": {
+    "commit": "83b3af2a7e",
+    "binary_sha256": "913596a94d1d88565f9d7eee6d025de060e0267b676851910719687bb8d06cec",
+    "profile": "swarm-evidence/s01-e1-profile-05",
+    "change": "managed controls recheck binds to the revision read in its own transaction (finding P-09, controls half)",
+    "red": "p09-controls-stale-red PASS VERIFIED on 9039154e (s01-e1-bench-v4/recipe-p09-red-05): held 28, at check 29, controls thread never reaches lot B, watch exits with task-validation-revision-conflict",
+    "green": "p09-controls-recheck PASS VERIFIED (s01-e1-bench-v5/recipe-02, 8 steps): held 28, at check 29, controls thread goes on to lot B; planner-wait, ready-departed, controls-altered PASS",
+    "thread_trace": "s01-e1-bench-v5/diag-01: controls thread rechecks both lots; reviewer thread refuses and ends the watch",
+    "retained_failures": [
+      "recipe-p09-red-01 (driver read the running main thread)",
+      "recipe-p09-red-02 (gdb helper wait froze other roles at fork; stopped by hand)",
+      "recipe-p09-red-03 (external planning step refused root-storage-busy)",
+      "s01-e1-bench-v5/recipe-01 (judged by watch exit; reviewer role ends it too)"
+    ],
+    "open": [
+      "first controls run on a stale revision",
+      "ordinary Work public preview"
+    ],
+    "unit_tests": "filters task_validation reviewer_candidate planning: 115 passed, 17 ignored",
+    "independent_review": false,
+    "installed": false,
+    "replay": "s01a-candidate-v5-rest PASS VERIFIED (s01-e1-bench-v5/recipe-rest-01): all seven cases pass on this binary"
+  },
+  "sixth_candidate": {
+    "commit": "3de8d5cfe6",
+    "binary_sha256": "76e306bb86e889d5c5d5b7cc56151194bd494e3faba5bcf47ef3a938a10f2843",
+    "profile": "swarm-evidence/s01-e1-profile-06",
+    "decision": "Fabrice, 2026-12-10: extend the stale-observation treatment to the reviewer",
+    "change": "watch defers a reviewer request refused only by a moved Work (finding P-09, reviewer half)",
+    "red": "image 913596a9: s01-e1-bench-v5/recipe-01 and diag-01 (reviewer thread refuses, watch exits)",
+    "green": "p09-reviewer-deferred PASS VERIFIED (s01-e1-bench-v6/recipe-01, 8 steps): two reviewer stale events, no exit, real review reaches publication; recheck, ready-departed, engaged PASS",
+    "unit_tests": "role_job: 9 passed",
+    "open": [
+      "first controls run on a stale revision",
+      "ordinary Work public preview",
+      "Admin rendering of the stale event"
+    ],
+    "independent_review": false,
+    "installed": false,
+    "replay": "all seven cases pass on this binary: ready-departed, engaged (recipe-01); live-owner, awaiting-original, claim-retired, claim-recheck (recipe-rest-01, overall FAIL at its ninth step, a fixture preparation: database is locked); controls-altered (recipe-altered-01 PASS VERIFIED)"
+  },
+  "shared_fixture_finding": {
+    "file": "tests/rust_mission_report_relay.py::rows",
+    "cause": "read-only probe opened with timeout=0 by design; a concurrent engine write makes it fail with database is locked",
+    "occurrences": "2 of about 35 preparations on 2026-12-10 (s01-b-measure/prep-03, s01-e1-bench-v6/prep-controls-altered)",
+    "owner": "fixture owner; not changed on this branch"
+  }
+}

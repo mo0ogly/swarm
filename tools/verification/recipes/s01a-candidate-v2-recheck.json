@@ -1,0 +1,105 @@
+{
+  "schema_version": 1,
+  "id": "s01a-candidate-v2-recheck",
+  "inputs": [
+    "benchmarks/billing/bench/check_lot.py",
+    "rust/crates/swarm-engine/config/engine-settings.json",
+    "tests/fixture_area.py",
+    "tests/rust_agent_model_route.py",
+    "tests/rust_managed_auto_worker.py",
+    "tests/rust_managed_file_provider.py",
+    "tests/rust_managed_planning.py",
+    "tests/rust_managed_repository_bootstrap.py",
+    "tests/rust_managed_result_recovery.py",
+    "tests/rust_manual_mission.py",
+    "tests/rust_mission_report_relay.py",
+    "tests/rust_mission_task_order.py",
+    "tests/rust_mission_watch_planning.py",
+    "tests/rust_mission_watch_public.py",
+    "tests/rust_mission_watch_worker.py",
+    "tests/rust_native_http_cli.py",
+    "tests/rust_native_http_mission.py",
+    "tests/rust_native_managed_candidate.py",
+    "tests/rust_native_managed_review_inputs.py",
+    "tests/rust_native_managed_reviewer.py",
+    "tests/rust_native_managed_validation.py",
+    "tests/rust_native_parent_death.py",
+    "tests/rust_native_review_inputs.py",
+    "tests/rust_native_review_preview.py",
+    "tests/rust_native_reviewer.py",
+    "tests/rust_native_task_validation.py",
+    "tests/rust_native_task_validation_failures.py",
+    "tests/rust_planning_activation.py",
+    "tests/rust_planning_bootstrap.py",
+    "tests/rust_planning_budget.py",
+    "tests/rust_planning_call_inputs.py",
+    "tests/rust_planning_call_preview.py",
+    "tests/rust_planning_decision.py",
+    "tests/rust_planning_failure_recovery.py",
+    "tests/rust_planning_native_run.py",
+    "tests/rust_planning_rejection_recovery.py",
+    "tests/rust_planning_worker_public_flow.py",
+    "tests/rust_workspace_fifo_completion.py",
+    "tools/verification/delivery_storage.py",
+    "tools/verification/recipe.py",
+    "tools/verification/runtime510_managed_nominal.py",
+    "tools/verification/runtime510_masked_baseline.py",
+    "tools/verification/runtime510_two_lots.py",
+    "tools/verification/s01a_candidate_bench.py"
+  ],
+  "environment": {
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "SWARM_TRUST_TOKEN": ""
+  },
+  "steps": [
+    {
+      "id": "prepare-claim-recheck",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/runtime510_two_lots.py",
+        "--binary",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-02/swarm-rust-e4c9338dd52d7d22ae18e69f8f1a1cd961b8b65e87100047b01b57c8dcdb0055",
+        "--profile",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-02/result.json",
+        "--sources",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-02/restored-sources",
+        "--source-inventory",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-02/after.json",
+        "--output",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v2/prep-claim-recheck-04",
+        "--stop-after-controls"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS two managed lots prepared and controlled; no review call"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "case-claim-recheck",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/s01a_candidate_bench.py",
+        "--binary",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-02/swarm-rust-e4c9338dd52d7d22ae18e69f8f1a1cd961b8b65e87100047b01b57c8dcdb0055",
+        "--sources",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-02/restored-sources",
+        "--source-inventory",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-profile-02/after.json",
+        "--previous",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v2/prep-claim-recheck-04",
+        "--output",
+        "/run/media/fpizzi/SWARM2/swarm-evidence/s01-e1-bench-v2/claim-recheck-03",
+        "--case",
+        "claim-recheck"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS candidate case claim-recheck: selector behaved as specified; lot A untouched until reconciled; no acceptance"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

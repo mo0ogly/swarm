@@ -1662,3 +1662,524 @@ la prévisualisation, l’exécution et la réconciliation. La revue, le retrait
 des réservations et les autres consommateurs de cette enveloppe gardent la
 version 1. Les deux formats refusent les champs d’acteur, d’origine, de
 commande et de producteur fournis par l’appelant.
+
+## Registre de progression de publication et sélecteur de revue (E1, S01-A)
+
+Candidat de la branche `claude/s01-e1-progress`. Non fusionné, non installé, sans
+revue indépendante. Décision de Fabrice du 9 décembre 2026 : E1 avant le
+sélecteur, sur le chemin managed.
+
+### Ce que le registre ajoute
+
+Le registre des jobs ne distingue pas un job `permitted` dont la publication n'a
+jamais commencé d'un job dont la publication a commencé puis échoué. Le registre
+`native_review_progress` (module `reviewer_native/progress.rs`) enregistre cette
+progression, une ligne par job, avec une séquence qui sert de clé de
+comparaison-échange.
+
+```mermaid
+stateDiagram-v2
+    [*] --> awaiting_original: claim (même transaction)
+    awaiting_original --> ready: original écrit et synchronisé
+    awaiting_original --> publication_committed: retrait sans original (non démarré)
+    ready --> publication_committed: intention inscrite avant tout effet
+    publication_committed --> final: phase terminale du job (même transaction)
+    publication_committed --> publication_committed: échec ou reprise dans le même mode
+```
+
+Comportement implémenté et exercé par les bancs du 10 décembre 2026 ; la
+transition « retrait sans original » est exercée par le cas `claim-retired`
+(retrait de claim) ; le mode non démarré du publieur n'est couvert que par les
+tests unitaires.
+
+| Transition | Producteur | Garantie | Limite |
+| --- | --- | --- | --- |
+| Inscription | `claim.rs`, dans la transaction de la claim | Le job et sa ligne existent ou n'existent pas ensemble | Un job créé par un binaire antérieur après la création du registre n'a pas de ligne : il est refusé `review-progress-enrollment-missing`, sans repli vers le chemin historique |
+| Prêt | `runtime.rs::original_ready`, après écriture de l'original | L'empreinte de l'original est liée à la ligne | Ne dit pas que le propriétaire s'est arrêté |
+| Intention | `publication.rs::engage`, transaction propre, avant la garde du candidat et tout fichier | Un job engagé ne redevient jamais prêt ; reprise seulement dans le même mode | Le retrait de claim de `unstarted.rs` ne passe pas par ce chemin : voir la ligne suivante |
+| Retrait de claim | `unstarted.rs::retire_unstarted_task_review`, dans la transaction du retrait (commit `190a427b75`) | La ligne passe de `awaiting_original` à `final`, intention = événement de retrait, mode `claim-retired` ; tout autre état refuse `review-unstarted-progress-conflict` | Exercé par le cas `claim-retired` : ligne `final`, séquence 3, rejeu exact sans changement |
+| Final | `publication.rs::record_mode`, avec la phase terminale | Même intention, même transaction | — |
+
+Une époque sépare les jobs antérieurs au registre (historiques : chemin de
+réconciliation inchangé, aucune preuve de non-publication) des jobs inscrits.
+
+### Sélecteur automatique
+
+`run_next_mission_review` ne dépasse une revue `running` que si
+`ready_departed_review` établit, pour ce job exact : phase `permitted` avec sa
+permission ; ligne inscrite, `ready`, sans intention ; original relu, égal à
+l'empreinte enregistrée, complet, attendu, non échoué, avec réponse ; propriétaire
+confirmé parti et enfant absent par les gardes existantes. Sinon le refus
+`review-running-state-requires-reconciliation` est conservé. La revue dépassée
+n'est ni modifiée, ni réconciliée, ni remboursée. La claim de la tâche suivante
+recontrôle, dans sa transaction et sur le chemin automatique seulement, que
+toute autre revue `running` du Work est encore prête et non engagée. La demande
+directe `task review` par identifiant garde son comportement.
+
+Journal (commit `190a427b75`, `diagnostics.rs::selector`) : chaque décision du
+sélecteur sur une revue `running` est écrite une fois dans le journal de mission
+de son producteur, par l'émetteur restreint des phases de revue, corrélée à
+cette revue. `selector-pass` (Info) quand elle est dépassée ; `selector-hold`
+(Warn, reprise `reconcile-current-review`) quand le sélecteur s'arrête dessus.
+L'émetteur dédoublonne : un événement par décision, pas par cycle du watch. Un
+échec d'écriture ne change jamais la décision ; son code rejoint les
+`review_diagnostic_failures` de la revue suivante ou enveloppe l'erreur
+renvoyée, et l'écriture est retentée à la sélection suivante. Sans ligne de job
+(aucun producteur vérifié), aucun événement n'est attribué. Exercé par les six cas du banc v2 (lecture
+SQL du journal). Consultation dans l'écran Admin non vérifiée.
+
+### Preuves
+
+Binaire qualifié `7ddc295f0be71696f69cbbe48ad11b1a09ca7e1b80c0e64fe4ff09edf49edcae`
+(profil normal, sans feature de fixture), banc `tools/verification/s01a_candidate_bench.py`.
+La revue du lot A est lancée sous `gdb` et arrêtée à un point choisi ; le binaire
+n'est pas modifié.
+
+| Cas | État du lot A | Observé |
+| --- | --- | --- |
+| `ready-departed` | `ready`, sans intention, propriétaire tué | Le watch revoit le lot B ; A inchangé ; A réconcilié ensuite → `final` |
+| `engaged` | `publication_committed`, propriétaire tué | Refus du sélecteur, B non revu ; après réconciliation de A, le watch revoit B |
+| `live-owner` | `ready`, propriétaire retenu vivant | Refus du sélecteur, B non revu ; après la mort du propriétaire, le watch revoit B |
+| `awaiting-original` | `awaiting_original`, propriétaire tué avant le reviewer | Refus du sélecteur, B non revu |
+
+Second binaire qualifié `e4c9338dd52d7d22ae18e69f8f1a1cd961b8b65e87100047b01b57c8dcdb0055`
+(commit `190a427b75`), recettes `s01a-candidate-v2.json` et
+`s01a-candidate-v2-recheck.json`, preuves `swarm-evidence/s01-e1-bench-v2/`.
+Les quatre cas ci-dessus sont rejoués PASS, avec en plus le journal du
+sélecteur : un `selector-pass` quand A est dépassé, un `selector-hold` quand le
+sélecteur s'arrête, jamais deux fois pour la même décision. Deux cas ajoutés :
+
+| Cas | État du lot A | Observé |
+| --- | --- | --- |
+| `claim-retired` | `claimed`, permission 0, propriétaire tué juste après la claim | Refus du sélecteur ; après l'échéance enregistrée de la claim, `task review-retire-unstarted` réussit, ligne `final` séquence 3 mode `claim-retired` ; rejeu exact sans changement ; le watch revoit ensuite le lot A |
+| `claim-recheck` | `ready` à la sélection, engagé pendant que le thread reviewer du watch est retenu avant la claim de B | Le sélecteur a dépassé A (`selector-pass`), la claim de B refuse `review-running-state-requires-reconciliation`, B non revu, un seul appel ; après réconciliation de A, le watch revoit B |
+
+Troisième binaire qualifié `db5f453ac3dede27585277ea4114821fa8ea190ddd45a94ea8968fa3be2e35d5`
+(commit `1cb0627d2c`), preuves `swarm-evidence/s01-e1-bench-v3/`. Les six cas
+sont rejoués PASS et un septième est ajouté. Changement observé dans tous les
+cas : le watch ne sort plus avec `native-validation-source-changed` (voir
+« Revérification des contrôles enregistrés » ci-dessous). Dans `ready-departed`
+et `live-owner`, le watch s'arrête proprement (code 0, `mission-watch-stopped`)
+après la revue du lot B ; il sortait auparavant en code 2.
+
+| Cas | Préparation | Observé |
+| --- | --- | --- |
+| `controls-altered` | Comme `awaiting-original`, puis une entrée retenue de la copie candidate du lot B est réellement modifiée sur disque | Avant modification : contrôles enregistrés de B acceptés par le rôle « contrôles ». Après : refus `managed-candidate-raw-source-changed`, aucun contrôle relancé (lignes `native_validation_jobs` inchangées), validation publique de B inchangée, B non revu |
+
+### Revérification des contrôles enregistrés par le watch
+
+Le rôle « contrôles » du watch (`run_next_mission_validation`) ne relance jamais
+un contrôle déjà enregistré : il vérifie que son reçu correspond encore à la
+source courante. Pour une tâche managed, la source enregistrée par le job couvre
+les fichiers du candidat observés **avant** l'exécution des contrôles ; les
+fichiers que les contrôles écrivent ensuite dans le même espace sont des
+sorties. La source courante est donc recalculée sur la sélection initiale
+retenue par le job (`recorded_validation_source`, même réobservation que la
+publication et la revue), pas sur un nouvel inventaire de l'espace.
+
+Jusqu'au commit `1cb0627d2c`, ce rôle utilisait l'aperçu public « frais », qui
+réinventorie tout l'espace : la sortie d'un contrôle comptait comme source et un
+candidat inchangé était refusé `native-validation-source-changed`, ce qui
+terminait le watch à chaque cycle (constat P-07, présent aussi sur l'image
+510). Preuve directe de la cause : sur une racine de banc, l'aperçu frais du
+lot B contient un fichier de plus que le reçu du job, la sortie du contrôle
+lui-même, et son empreinte source diffère de celle enregistrée.
+
+Un Work ordinaire, une tâche sans job enregistré ou un job sans candidat managed
+gardent l'aperçu public inchangé. Les refus conservent leurs causes : original
+absent ou altéré, entrée retenue absente ou modifiée, candidat, dépôt,
+producteur ou instance de racine changés, mission en pause. Aucun événement de
+journal n'est ajouté : un succès se répéterait à chaque cycle, et un refus
+remonte déjà avec son code stable par l'erreur du watch.
+
+### Revérification des contrôles sur un Work déplacé par un autre rôle
+
+Le rôle « contrôles » lit le Work, puis épingle le candidat (Git, hors verrous)
+avant de recalculer la source. Si un autre rôle enregistre une révision entre
+les deux, la demande construite sur l'ancien instantané était refusée
+`task-validation-revision-conflict`, et tout refus d'un rôle termine le watch
+(constat P-09, vu aussi dans le conducteur embarqué du serveur web).
+
+Depuis le commit `83b3af2a7e`, la revérification managed
+(`recorded_validation_source`) relit le Work dans sa propre transaction courte,
+lie la source à cette révision et vérifie la preuve contre ce Work. Si la tâche
+n'y attend plus cette revérification (plus `submitted`, revue apparue, contrôles
+enregistrés différents), rien n'est vérifié et le cycle suivant décide. Aucun
+refus n'est transformé en succès : la source et la preuve sont toujours
+recalculées et comparées, seulement sur la révision réellement courante.
+
+Preuve : `tools/verification/p09_controls_stale.py` retient le fil « contrôles »
+du watch sous `gdb` (mode non-stop, image inchangée) à l'entrée de
+`acquire_job`, lit la révision, le relâche jusqu'à son contrôle de révision,
+exige que le Work ait réellement bougé, puis regarde s'il entame le lot suivant.
+
+| Image | Révision à la retenue → au contrôle | Fil « contrôles » | Watch |
+| --- | --- | --- | --- |
+| `9039154e…` (avant) | 28 → 29 | N'atteint pas le lot B | Sort, `task-validation-revision-conflict` |
+| `913596a9…` (après) | 28 → 29 | Entame le lot B | Tué par le banc à ce point |
+
+Recettes `p09-controls-stale-red.json` (PASS vérifiée,
+`swarm-evidence/s01-e1-bench-v4/recipe-p09-red-05`) et
+`p09-controls-recheck.json` (PASS vérifiée, huit étapes,
+`swarm-evidence/s01-e1-bench-v5/recipe-02` : ce reproducteur, le parcours
+d'attente de publication, `ready-departed` et `controls-altered`).
+115 tests du moteur passants (filtres `task_validation`, `reviewer_candidate`,
+`planning`), 17 ignorés.
+
+**Rôle reviewer, même défaut, corrigé ensuite** (décision de Fabrice du
+10 décembre 2026). Sa demande de revue porte la révision lue par le sélecteur ;
+si un autre rôle écrit avant la claim, le moteur refuse cette demande périmée.
+Depuis le commit `3de8d5cfe6`, le watch (`role_job::deferred_review_request`)
+émet `mission-role-observation-stale` pour la phase `reviewer` et passe au cycle
+suivant, au lieu de sortir. Conditions, toutes requises : rôle reviewer ; aucun
+Work enregistré par ce passage et aucune sortie déjà écrite ; aucune révision
+enregistrée dans toute la chaîne d'erreur (toute erreur après une claim est
+`WorkRecorded`) ; erreur exactement égale au refus de révision du moteur,
+`task-validation-revision-conflict` (observation de la source) ou
+`review-revision-conflict` (épinglage du candidat). Toute autre erreur, tout
+enrobage de nettoyage ou de diagnostic, tout autre rôle arrête encore le watch.
+Rien n'est relancé ni remboursé : le cycle suivant relit le Work et repasse
+toutes les gardes, budgets et décisions du sélecteur. L'événement porte les
+causes et les faits `claim_recorded: false`, `provider_attempted: false`,
+`provider_retry_authorized: false`.
+
+Le test existant `preclaim_revision_observation_defers_without_provider_retry`
+est inchangé : il garde non différée, pour contrôles et reviewer, l'erreur de
+garde de mutation du planificateur, qui est une autre forme d'erreur.
+
+Preuve : binaire qualifié `76e306bb86e889d5c5d5b7cc56151194bd494e3faba5bcf47ef3a938a10f2843`, recette `p09-reviewer-deferred.json` PASS
+vérifiée, huit étapes (`swarm-evidence/s01-e1-bench-v6/recipe-01`). Mode
+`reviewer-deferred` du reproducteur : le watch ne sort pas, émet deux
+événements `mission-role-observation-stale` de phase `reviewer` (le second sans
+retenue du banc, pendant un pas du planificateur), puis mène une vraie revue
+jusqu'à l'entrée de sa publication. Sur l'image précédente `913596a9…`, le même
+parcours sortait avec le refus (`swarm-evidence/s01-e1-bench-v5/recipe-01` et
+`diag-01`, conservés). Le mode `recheck`, `ready-departed` et `engaged` sont
+rejoués PASS sur ce binaire ; les sept cas du banc passent sur `913596a9…`
+(`s01a-candidate-v5-rest`) et sur ce binaire `76e306bb…` : deux dans la
+recette ci-dessus, quatre dans `s01a-candidate-v6-rest` (FAIL global, sa
+neuvième étape étant une préparation de fixture échouée sur `database is
+locked`, conservée), le septième dans `s01a-candidate-v6-altered` (PASS
+vérifiée). Neuf tests unitaires `role_job` passants.
+
+Restent hors correctif : un premier lancement de contrôles sur révision périmée
+et l'aperçu public des Works ordinaires ; le rendu de cet événement dans
+l'écran Administration n'est pas vérifié.
+
+### Avis favorable en attente de publication : le planificateur attend
+
+Dans un Work managed, une revue native `passed` laisse la tâche `submitted`
+jusqu'à `task publish`, qui publie le candidat et accepte la tâche dans une même
+transaction. Entre les deux, l'entrée `independent_review` de cette tâche n'est
+pas une entrée exploitable par le planificateur : sa preuve courante est
+l'enregistrement de publication, qui n'existe pas encore, et aucune opération du
+planificateur ne publie ni n'accepte.
+
+Depuis le commit `34f813e617`, le choix du périmètre (`planning_step::choose`) et
+la sélection du contexte (`planning_scope_context::observe`) ignorent cette
+entrée et la laissent non décidée (`awaiting_managed_publication`). `planning
+step` répond alors `idle` sans erreur et sans modifier le Work ; le statut de
+mission présente le même état `review_awaiting_publication`. Après
+`task publish`, l'entrée est remise au planificateur et vérifiée par le
+contrôle strict inchangé. Une clôture de périmètre reste refusée tant que cette
+entrée est en attente.
+
+Le classement lit seulement le Work enregistré : managed, tâche `submitted`,
+revue courante de l'événement à l'état `passed`, dernière tentative. Il ne
+s'applique ni à un Work ordinaire, ni à une tâche acceptée, ni aux états
+`changes_requested`, `error` ou `running`, ni à une revue archivée. Il n'accorde
+ni acceptation, ni publication, ni appel au planificateur. Aucun événement de
+journal n'est ajouté : la lecture se répète à chaque cycle et l'état est déjà
+présenté par le statut de mission.
+
+Preuve : binaire qualifié `9039154ee62f00234eae70d1a3be54790c03e1ce89ded13c1a7496a7a4a0dad8`, recette `p08-planner-wait.json` PASS vérifiée
+(`swarm-evidence/s01-e1-bench-v4/recipe-01`). Outil
+`tools/verification/p08_planner_wait.py` : revue réelle du lot A, `planning
+step` → `idle` à révision inchangée (auparavant refus
+`managed-publication-record-required`, conservé sous `p08-probe*`), `task
+publish`, puis `planning step` → `applied` sur l'entrée de revue du lot A. Les
+cas `ready-departed` et `engaged` sont rejoués PASS ; dans `engaged`, le second
+watch s'arrête en code 0 au lieu de sortir en code 2. Test unitaire du
+classement et 50 tests `planning` du moteur passants.
+
+Non couvert : deux avis favorables simultanés (publier l'un périme le candidat
+de l'autre, qui doit repasser contrôles et revue), le chemin
+`changes_requested` managed (`native-managed-current-review-unported`), un
+superviseur réel.
+
+### Attentes du rôle de revue et réconciliation automatique
+
+Trois situations normales ne terminent plus le watch. Dans chacune, le rôle de
+revue finit sa passe sur une attente, le conducteur l'annonce **une fois** par
+l'événement `mission-review-waiting` (raison, reprise, `watch_continues`), puis
+reste muet aux passes suivantes, qui reposent chacune la question au moteur.
+
+| Situation | Refus du moteur | Journal de mission | Reprise |
+| --- | --- | --- | --- |
+| Revue retenue à réconcilier | `review-running-state-requires-reconciliation` | `selector-hold` (Warn) | `reconcile-current-review` |
+| Même refus rendu par la claim d'une autre tâche | idem | `selector-pass` déjà écrit | `reconcile-current-review` |
+| Avis favorable managed en attente de publication | `review-awaits-managed-publication` | `selector-await` (Warn) | `publish-reviewed-task` |
+
+Le watch n'attend que pour ces refus exacts, sans Work enregistré dans la chaîne
+d'erreur et sans sortie déjà écrite (`role_job::review_hold`). Une revue
+`running` sans ligne au registre est refusée dans une enveloppe nommant
+`review-running-job-ledger-missing` : c'est une anomalie, elle arrête le watch.
+
+**Pas de revue vouée à être refaite.** Les candidats managed sont cumulatifs :
+publier un avis favorable périme les autres candidats. Le sélecteur n'ouvre donc
+aucune revue tant qu'une tâche porte un avis favorable **encore publiable** :
+tâche `submitted`, revue `passed` de sa dernière tentative, et
+`previous_candidate` égal au candidat courant du dépôt
+(`planning_scope_context::task_awaits_publishable_managed_review`). Un avis
+devenu périmé après la publication d'une autre tâche ne bloque rien ; il lui
+faut un renouvellement de revue, pas une publication.
+
+**Réconciliation automatique (réglage v55).** Le réglage
+`review_departed_owner_reconciliation`, visible dans les réglages du moteur,
+vaut `0` (manuelle, défaut) ou `1` (automatique). En mode automatique, quand une
+revue retenue est enrôlée au registre en `ready` ou `publication_committed` et
+que la garde existante confirme le départ de son propriétaire, le sélecteur
+écrit un événement `selector-reconcile` (Info, « réconciliation commencée »)
+puis applique la réconciliation existante (`reconcile_task_review`) : l'original
+enregistré est publié, sans aucun appel au vérificateur, acceptation,
+remboursement ni changement de budget. Ce mode remplace alors le dépassement de
+S01-A pour une revue prête : elle est réconciliée au lieu d'être dépassée. Une
+installation antérieure à v55 reste en mode manuel jusqu'à adoption explicite.
+
+Limites : une revue sans original (`awaiting_original`) dont le propriétaire est
+mort fait attendre le rôle sans fin dans les deux modes ; un propriétaire encore
+vivant n'est jamais réconcilié ; si la réconciliation automatique échoue,
+l'erreur arrête le watch avec sa cause et l'événement `selector-reconcile` reste
+seul au journal (il dit « commencée », pas « faite »). Le banc n'a que deux
+lots : le cas à trois lots avec avis périmé est couvert par test unitaire
+seulement.
+
+**Une revue reste liée aux réglages de son départ.** Chaque revue enregistre la
+révision des réglages sous laquelle elle a été prise en charge, et sa
+publication est refusée sous toute autre révision
+(`review-guard-generation-changed`, `reviewer_native/guard.rs`). Activer le
+mode automatique est un changement de réglages : une revue déjà commencée à ce
+moment n'est donc **jamais** réconciliée automatiquement ; le sélecteur ne le
+tente pas et applique le comportement manuel. Sa reprise est le retrait
+explicite de la revue périmée. Le mode automatique ne vaut que pour les revues
+commencées après son activation.
+
+Ce garde-fou vient d'un échec observé : sur le binaire `74b1f5bf…`, le cas de
+banc activait le réglage après le départ de la revue ; le sélecteur a tenté la
+réconciliation, la publication a été engagée puis refusée, le watch est sorti
+et la revue est restée `publication_committed` alors qu'elle était `ready`
+(`s01-e1-bench-v8/auto-ready`, conservé). Le cas `auto-changed-settings` du
+banc reproduit cet ordre et exige maintenant le comportement manuel. L'attente
+de publication (T5) est prouvée rouge/vert (`s01-e1-bench-v7/recipe-t5-red-01`,
+`s01-e1-bench-v8/t5-waits`).
+
+**Les gardes du verdict passent une fois avant l'intention de publication.**
+Constat C5 du 10 décembre 2026, observé sur la racine conservée de cet échec
+(`s01-e1-bench-v8/c5-probe`, binaire `74b1f5bf…`) : une fois l'intention
+« verdict » inscrite puis le verdict refusé, le retrait explicite de la revue
+périmée refusait `review-progress-mode-changed` et la réconciliation refusait
+de nouveau `review-guard-generation-changed` ; aucune opération publique ne
+sortait la revue de cet état. La réconciliation manuelle passait par le même
+chemin. Correction (`publication.rs`, `mode_guards`) : pour un verdict dont
+le registre n'est pas encore engagé, toutes les gardes de la publication
+(original, propriétaire, politique de capture, cadre, révision des réglages,
+entrées retenues) sont lues une première fois, sous la garde empruntée du
+candidat (réinspection ; ses écritures éventuelles ne sont pas établies ici),
+sans mutation SQL et sans écrire le contexte public managed, qui n'est créé
+que dans la transaction de publication, après l'intention (constat C6 : la
+première version de cette lecture écrivait ce fichier avant l'intention) ; un refus connu d'avance laisse le registre tel quel
+(`ready`) et le retrait de revue périmée reste possible. La transaction de
+publication rejoue ensuite les mêmes gardes. Cas de banc :
+`settings-changed-ready`, `guards-no-effect`.
+
+La même lecture préalable vaut pour le retrait de revue périmée et pour
+l'archivage d'un original en échec (`mode_guards`). Constat C7 : un retrait
+périmé lancé sur une revue saine était refusé
+(`review-stale-original-still-applicable`) mais inscrivait d'abord son
+intention, et le verdict légitime était ensuite refusé
+`review-progress-mode-changed`. Un retrait refusé ne laisse plus rien. Cas de
+banc : `retire-refused-ready`. Le retrait d'une revue jamais démarrée garde
+l'ancien ordre : sa préparation écrit son journal de retrait.
+
+Limite observée en Work managed (binaire `52c862a8…`,
+`s01-e1-bench-v10/red-retire-refused-ready`) : quand aucun réglage n'a changé,
+le retrait périmé ne conclut pas « encore applicable » ; il refuse
+`task-validation-managed-repository-unported`, car sa comparaison des sources
+n'est pas portée pour un dépôt managed. Ce refus est sans effet. Le retrait
+périmé d'une revue managed n'est donc établi que pour les causes constatées
+avant cette comparaison (révision des réglages changée, planification en
+pause ou en échec, rapport modifié).
+
+**Une intention « verdict » engagée peut être achevée par le retrait périmé**
+(règle ET-07 amendée, décision du 10 décembre 2026). Sans cela, une intention
+engagée dont une dépendance change ensuite restait sans sortie publique. Sens
+unique : verdict → périmé seulement ; périmé → verdict et toute autre paire
+refusent toujours `review-progress-mode-changed`. Conditions : le propriétaire
+est confirmé parti (un publieur encore vivant ne perd jamais son intention) ;
+le retrait prouve lui-même, dans sa transaction, un changement réel de
+dépendance, sinon il refuse `review-stale-original-still-applicable` sans
+effet et le verdict reste reprenable. Rien n'est réécrit : la même intention
+est finalisée. Trace : le registre final garde le mode `verdict` à côté d'un
+job `refused`, écrits par la même transaction. Cette paire n'a pas d'autre
+origine : un verdict publié finit `recorded`, et seuls le mode verdict et ce
+retrait peuvent poursuivre une intention verdict (règle testée sur toutes les
+paires). Le journal n'est pas la trace : un événement de journal
+`intent-completed-stale` (Warn, cause
+`review-verdict-intention-retired-stale`, identifiants de revue, tâche et
+intention) est écrit après cette transaction, sans en changer l'issue. Effet
+partiel possible du verdict non publié : son certificat public et, pour une
+revue managed, son contexte public, créés en création seule, nommés par leur
+contenu ou leur original et non référencés par le Work ; ils restent sur
+disque. Au format de certificat hérité (nom dérivé de l'identifiant de revue),
+le retrait refuse `review-publication-public-artifact-changed` si ce fichier
+existe déjà : cas non traité. La reprise annoncée par `selector-hold` reste
+`reconcile-current-review` ; si elle refuse pour dépendance changée, la
+reprise est `task review-retire-stale`. Cas de banc :
+`settings-changed-engaged`, et dans `engaged` le refus du retrait tant que
+l'original reste applicable.
+
+Risques résiduels relevés en relecture (lecture seule, autre session) :
+
+- Si l'écriture du journal échoue (politique de journal illisible, plafond de
+  taille du message atteint), le refus d'attente sort dans une enveloppe de
+  diagnostics et le watch s'arrête à chaque passe, au lieu d'attendre. C'était
+  vrai pour `selector-hold` ; cela vaut maintenant aussi pour l'attente de
+  publication, état bien plus fréquent. Le plafond de message est un réglage
+  opérateur : une valeur trop basse arrêterait le watch dès qu'un avis
+  favorable attend.
+- En mode automatique, les réglages sont relus à chaque revue retenue ; une
+  erreur de lecture arrête le watch, là où le mode manuel attendait.
+
+Les preuves sur binaire qualifié de cette section sont données dans
+l'index `docs/recherche/S01A-E1-CANDIDAT-20261210.json`.
+
+### Limites connues
+
+- **Portée pratique étroite.** L'état « prêt, non engagé, propriétaire parti »
+  n'existe qu'entre l'écriture de l'original et le début de la publication. Tout
+  échec ordinaire de publication laisse le job engagé, donc non dépassable. Le
+  banc atteint cet état avec un débogueur ; sa fréquence réelle n'est pas mesurée.
+- Le cas `claim-recheck` arrête un seul thread du watch sous `gdb` (mode
+  non-stop). Deux essais antérieurs, conservés, ont échoué par défaut du banc :
+  arrêt de tous les threads (un verrou SQLite gelé a fait refuser l'engagement
+  du lot A, `sqlite-code:5`), puis reprise d'un seul thread.
+- La recette v2 a été interrompue pendant la préparation du sixième cas ; ses
+  dix premières étapes sont PASS mais elle n'a pas de `result.json` global. Le
+  sixième cas a sa propre recette, vérifiée.
+- P-07 (sortie du watch avec `native-validation-source-changed`) : corrigé, voir
+  « Revérification des contrôles enregistrés ». L'hypothèse notée ici
+  auparavant (revérification avec la source ordinaire) était fausse : le chemin
+  managed était bien utilisé, mais avec un inventaire frais.
+- La recette `s01a-candidate-v3.json` est en FAIL global : ses neuf premières
+  étapes sont PASS, la dixième (`claim-retired`) a échoué sur une assertion du
+  banc qui supposait exactement deux appels reviewer. Le watch restant en
+  service, il entame le lot B avant l'arrêt du banc ; cet appel finit en appel
+  interrompu enregistré (`mission-review-interrupted`, revue `error`). Les trois
+  cas restants passent dans `s01a-candidate-v3-rest.json` (deux PASS, FAIL
+  global sur un code de refus mal supposé par le banc) puis
+  `s01a-candidate-v3-altered.json` (PASS). Les échecs sont conservés.
+- Un refus de rôle termine le watch, sauf les attentes nommées dans « Attentes
+  du rôle de revue » et les observations périmées décrites plus haut. Les cas « contrôles » et « reviewer » sur Work déplacé sont corrigés
+  (voir ci-dessus).
+- Constat P-08, corrigé (voir « Avis favorable en attente de publication ») ; description d'origine : quand les deux lots managed ont une revue `passed` sans
+  acceptation, le rôle planificateur refuse
+  `planning-native-review-current-evidence` → `review-evidence-invalid` →
+  `managed-publication-record-required` (cas `engaged` et `claim-recheck`,
+  second watch). Instruit le 10 décembre sur une racine de banc
+  (`swarm-evidence/s01-e1-bench-v3/p08-probe`) : `planning step` seul refuse de
+  même ; la preuve « courante » d'une revue managed `passed` exige
+  l'enregistrement de publication, que seul `task publish` crée et qu'aucun
+  rôle du watch n'appelle. `task publish` du lot A réussit (tâche acceptée) ;
+  le planificateur refuse encore à cause du lot B ; `task publish` du lot B est
+  alors refusé `managed-candidate-directory` (son candidat est périmé par la
+  publication de A, comportement cumulatif déjà connu). Un seul lot
+  suffit : sur une racine où un lot est `passed` et l'autre `error`,
+  `planning step` refuse de même (`p08-probe-single`). Le constat ne dépend
+  donc pas du sélecteur S01-A ; le watch de base entame d'ailleurs le lot
+  suivant après une revue `passed` (cas `claim-retired`). Toute revue managed
+  `passed` non publiée bloque le planificateur ; décision de conception
+  ouverte, rien n'est modifié. Diagnostic : le constructeur de contexte du
+  planificateur (`planning_scope_context.rs`) exige, pour tout verdict `passed`
+  courant, la preuve d'acceptation (`check_current_review_evidence`), qui en
+  managed passe par `managed_publication::verify_published_current`. Les
+  opérations du planificateur (`delegate`, `task`, `revise-*`, `retry`,
+  `review-retry`) ne publient ni n'acceptent. Le lecteur de statut de mission
+  nomme pourtant ce même état `review_awaiting_publication` (« Publication non
+  confirmée ») : deux lecteurs du moteur divergent sur un état prévu. Vérifié :
+  après `task publish` du seul lot `passed`, `planning step` s'applique
+  (`status: applied`).
+- Journal du sélecteur : les deux événements sont rendus par la route protégée
+  `/api/v1/agent-logs` (lecture anonyme refusée 403), preuve
+  `swarm-evidence/s01-e1-bench-v3/selector-api-probe-01`. Le rendu dans l'écran
+  Administration n'est pas vérifié.
+- Régression, recette `native-managed-reviewer.json` contre le candidat : étapes
+  `managed-pass`, `managed-partial`, `managed-publish-refusal` et
+  `managed-output-check` PASS. Les étapes `ordinary-reviewer` et `managed-source`
+  échouent, et échouent à l'identique sur un binaire témoin de `main` sans ce
+  code (`16db9e53…`) : elles étaient déjà cassées, ce ne sont pas des
+  régressions du candidat. Pour `ordinary-reviewer`, la première cause est
+  une migration de fixture incomplète (seconde étape de planning), corrigée sur
+  cette branche dans `tests/rust_planning_worker_public_flow.py` ; l'étape bute
+  alors, sur les deux binaires, sur `task-validation-private-gate-refused` au
+  contrôle de la tâche ordinaire : un contrôle commande ordinaire n'est pas
+  exécutable sans contexte managed. Conséquence : la publication d'une revue
+  ordinaire (non managed) n'est pas atteignable par cette fixture et n'est pas
+  exercée avec le registre. Les 16 tests SDK ignorés du
+  module et les autres recettes natives de revue ne sont pas rejoués.
+- Reviewer inerte local : fournisseurs distants, descendants échappés et
+  plusieurs reviewers actifs ne sont pas couverts.
+- Pas d'entrée dans l'historique des versions ; rien d'installé.
+
+### Lire ce que le rôle de revue attend (lot S01-X)
+
+`RootStore::review_waits(work)` (`reviewer_native/wait_status.rs`) décrit, en
+lecture seule, chaque attente du rôle de revue d'un Work : revue en cours
+retenue (`kind: reconciliation`) ou avis favorable managed en attente de
+publication (`kind: publication`). Pour une revue retenue : état du registre
+(`historical`, `awaiting_original`, `ready`, `publication_committed`), mode
+d'intention, propriétaire (`departed`, `present`, `unknown`), réglages
+inchangés depuis la claim ou non, réconciliation automatique applicable ou
+non. La reprise est calculée par une seule table, testée sur toutes les
+combinaisons :
+
+| Situation | Reprise |
+| --- | --- |
+| avis favorable publiable non publié | `publish-reviewed-task` |
+| propriétaire présent ou non confirmé parti | `wait-for-review-owner` |
+| aucun original (`awaiting_original`) | `retire-unstarted-review` |
+| original en échec archivable, ou échec avant toute autorisation | `reconcile-current-review` |
+| original applicable, réglages inchangés | `reconcile-current-review` |
+| original applicable, réglages changés, retrait périmé applicable | `retire-stale-review` |
+| original applicable, réglages changés, retrait périmé inapplicable | `no-public-recovery` |
+| original illisible ou inapplicable à ce job | `no-public-recovery` |
+| intention engagée dans un autre mode | continuer dans ce mode |
+
+« Applicable » et « archivable » sont les tests mêmes des préparations
+concernées, partagés par fonction et non recopiés :
+`publication::original_applicable` (verdict),
+`failure::failed_original_applicable` (original en échec),
+`stale::stale_original_applicable` (retrait périmé). Aucune opération n'est
+conseillée pour un original que sa préparation refuserait. Limite : la reprise est calculée sur le
+registre, le propriétaire, l'original et la révision des réglages seulement ;
+une autre dépendance changée (entrées retenues, rapport, planification) n'est
+pas observée et l'opération conseillée peut encore refuser — en Work managed,
+le retrait périmé refuse alors aussi `task-validation-managed-repository-unported`.
+Un propriétaire `unknown` et un original `unavailable` couvrent aussi une
+lecture en échec dont la cause n'est pas conservée.
+
+Consommateurs, tous sur cette même lecture : l'événement `selector-hold` du
+journal (sa reprise n'est plus toujours `reconcile-current-review`),
+l'annonce `mission-review-waiting` du watch, la commande
+`swarm-rust task review-status WORK --root ROOT [--json]` et le champ `wait`
+de la route protégée `/api/v1/agent-logs/task-actions?review_revision=…`,
+affiché dans la fiche de tâche de Conduite (bloc « Revue en attente », sans
+bouton d'action). La reprise est un conseil : l'opération qu'elle nomme
+rejoue toutes ses gardes et peut encore refuser. Une lecture en échec refuse
+la réponse ; elle n'est jamais présentée comme « aucune attente ».
+
+Une revue antérieure au registre de publication (`historical`) est l'attente
+normale « réconciliation requise », dans le sélecteur comme dans la claim ;
+elle n'arrête plus le watch (constat RV-1 de la revue indépendante).
+
+**Statut au 11 décembre 2026 : écrit, non compilé, non testé** (disque de
+compilation externe hors ligne).

@@ -1093,6 +1093,7 @@ fn drive(
     } = session;
     let cadence = cadence(lease.policy())?;
     let mut last_blocked = None;
+    let mut role_waiting: std::collections::BTreeMap<role_job::Role, &'static str> = std::collections::BTreeMap::new();
     let mut pending_dispatch: Option<swarm_engine::MissionWorkerDispatchRequest> = None;
     let mut waiting_reports = std::collections::BTreeMap::new();
     let mut recovery_waiting = std::collections::BTreeMap::new();
@@ -1109,8 +1110,22 @@ fn drive(
         for role in role_job::Role::ALL {
             if jobs.get(&role).is_some_and(std::thread::ScopedJoinHandle::is_finished) {
                 let report = role_job::joined(jobs.remove(&role).expect("checked owned role"));
+                let waiting = report.waiting;
                 if let Err(error) = role_job::publish(report,work,planning_recorded,out) {
                     return interrupted_phase(error,work,signals,planning_recorded,out);
+                }
+                // A role that ended on a normal wait is announced when that wait
+                // starts or changes, not on every pass; a pass without it clears it.
+                match waiting {
+                    Some(reason) if role_waiting.get(&role) != Some(&reason) => {
+                        emit(out, &json!({"schema_version":1,"event":"mission-review-waiting","work":work,
+                            "phase":"reviewer","reason":reason,"recovery":role_job::review_wait_recovery(store, work, reason),
+                            "review_started":false,"provider_attempted":false,
+                            "task_accepted":false,"mission_complete":false,"watch_continues":true}))?;
+                        role_waiting.insert(role, reason);
+                    }
+                    Some(_) => {}
+                    None => { role_waiting.remove(&role); }
                 }
             }
         }
