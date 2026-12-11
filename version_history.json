@@ -2077,6 +2077,10 @@
       {
         "fr": "Revue : la commande « swarm-rust task review-status » et la fiche de tâche de Conduite indiquent ce que le rôle de revue attend, pourquoi, et la reprise à lancer. Une revue antérieure au registre de publication fait attendre le conducteur au lieu de l’arrêter.",
         "en": "Review: the “swarm-rust task review-status” command and the Conduite task card show what the review role waits for, why, and the recovery to run. A review older than the publication register makes the conductor wait instead of stopping it."
+      },
+      {
+        "fr": "Correction d’un agent en cours : « swarm-rust task correct » enregistre une consigne pour la dernière tentative d’une tâche ; elle est remise une seule fois, dans une section dédiée du prompt, à la tentative suivante créée par le moteur, ou close « périmée » si une autre tentative l’a remplacée. « task correct-withdraw » la retire tant qu’elle attend. La consigne n’accorde aucun droit et sa remise ne prouve pas qu’elle a été appliquée. Interface et reçu affiché : à venir.",
+        "en": "Correcting a running agent: “swarm-rust task correct” records an instruction for a task’s latest attempt; it is delivered once, in a dedicated prompt section, to the next attempt the engine creates, or closed “stale” if another attempt replaced it. “task correct-withdraw” withdraws it while it waits. The instruction grants no right and its delivery does not prove it was applied. Interface and displayed receipt: to come."
       }
     ]
   },

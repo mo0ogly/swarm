@@ -82,6 +82,35 @@ after its first worker completes on the candidate binary. It compares the
 original journal with the terminal record. The historical comparison mode
 checks refusal on the previous binary in a separate run.
 
+### Correct a task's agent for its next attempt
+
+`swarm-rust task correct WORK --root ROOT --input FILE --json` records an
+operator instruction for the task's **latest attempt**
+(`{"schema_version":1,"event_id":…,"expected_revision":…,"task_id":…,"text":…}`).
+A task without an attempt refuses (`operator-correction-no-attempt`); only one
+instruction may wait per task (`operator-correction-already-pending`); the text
+may not exceed the saved `agent_launch_context_max_bytes` setting, since it will
+enter that prompt. Replaying the same `event_id` records nothing.
+
+When the next attempt is created, in the same transaction, the engine delivers
+the instruction **once** if it addressed the replaced attempt: it appears in an
+"operator correction for this attempt" section, before any summary attachment,
+and the row becomes `delivered` with the new attempt's identifier. If another
+attempt replaced it meanwhile, it becomes `stale` without delivery. A launch
+preview shows the section without consuming the instruction; an instruction
+recorded between preview and launch changes the prompt and the launch refuses
+`agent-launch-context-hash-changed` until a new preview.
+
+`swarm-rust task correct-withdraw` (`correction_id`, `expected_sequence`)
+withdraws an instruction that is still waiting; a stale sequence refuses
+(`operator-correction-state-changed`) without change.
+
+Limits: the instruction grants no right, scope, budget or provider; its delivery
+proves it was written into the prompt, not that it was read or applied. The text
+is kept in the `operator_corrections` register and in the recorded event request
+(`events`), not in the application log. The displayed receipt and the interface modal are not
+delivered yet. Linux engine only.
+
 ### Cost of candidate rechecks
 
 Before and after a managed control runs, Swarm verifies candidate inputs

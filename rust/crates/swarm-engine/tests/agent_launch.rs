@@ -2034,3 +2034,76 @@ fn operator_correction_for_another_attempt_is_closed_stale_not_delivered() {
     assert!(!actual.agent.prompt.contains("STALE-MARKER"));
     assert_eq!(correction_state(&f.db()), ("stale".into(), None));
 }
+/// Run one operator correction command through the public Root mutation path.
+fn correct(
+    f: &Fixture,
+    kind: &str,
+    body: serde_json::Value,
+) -> Result<swarm_engine::RootMutationOutcome, swarm_engine::RootStoreError> {
+    let mut store = RootStore::open(&f.root, true).unwrap();
+    let raw = serde_json::to_vec(&body).unwrap();
+    let result = store.execute_external(&f.work, kind, &raw, &mut SystemEnvironment);
+    store.close().unwrap();
+    result
+}
+/// CR-T4: `task.correct` refuses a task without attempt, records one open
+/// correction against the latest attempt (replay records nothing more), refuses
+/// a second open one, and `task.correct-withdraw` needs the observed sequence.
+#[test]
+fn operator_correction_public_record_replay_refusals_and_withdraw() {
+    let f = Fixture::new();
+    let revision = |f: &Fixture| {
+        let mut store = RootStore::open(&f.root, false).unwrap();
+        let v = store.read_work(&f.work).unwrap().revision;
+        store.close().unwrap();
+        v
+    };
+    let body = |event: &str, revision: i64, text: &str| {
+        serde_json::json!({"schema_version":1,"event_id":event,"expected_revision":revision,"task_id":"task","text":text})
+    };
+    let before = snapshot(&f.db());
+    let refused = correct(&f, "task.correct", body("c-none", f.revision, "FIX")).unwrap_err();
+    assert_eq!(refused.code(), "operator-correction-no-attempt");
+    assert_eq!(snapshot(&f.db()), before);
+    for invalid in [
+        body("c-empty", f.revision, "  "),
+        serde_json::json!({"schema_version":1,"event_id":"c-x","expected_revision":f.revision,"task_id":"task","text":"FIX","expected_sequence":1}),
+        serde_json::json!({"schema_version":1,"event_id":"c-x","expected_revision":f.revision,"task_id":"task","text":"FIX","extra":1}),
+    ] {
+        let error = correct(&f, "task.correct", invalid).unwrap_err();
+        assert_eq!(error.code(), "operator-correction-request-invalid");
+    }
+    let first = f.run(false).unwrap().agent;
+    let current = revision(&f);
+    let recorded = correct(&f, "task.correct", body("c-1", current, "FIX-ONE")).unwrap();
+    assert!(!recorded.result.replayed);
+    let row: (String, String, String, i64) = f
+        .db()
+        .query_row(
+            "SELECT id,attempt_id,state,sequence FROM operator_corrections WHERE task_id='task'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!((row.1.as_str(), row.2.as_str(), row.3), (first.attempt_id.as_str(), "recorded", 1));
+    let settled = snapshot(&f.db());
+    let replay = correct(&f, "task.correct", body("c-1", current, "FIX-ONE")).unwrap();
+    assert!(replay.result.replayed);
+    assert_eq!(snapshot(&f.db()), settled);
+    let next = revision(&f);
+    let second = correct(&f, "task.correct", body("c-2", next, "FIX-TWO")).unwrap_err();
+    assert_eq!(second.code(), "operator-correction-already-pending");
+    assert_eq!(snapshot(&f.db()), settled);
+    let withdraw = |event: &str, sequence: i64| {
+        serde_json::json!({"schema_version":1,"event_id":event,"expected_revision":next,"task_id":"task","correction_id":row.0,"expected_sequence":sequence})
+    };
+    let stale = correct(&f, "task.correct-withdraw", withdraw("w-1", 2)).unwrap_err();
+    assert_eq!(stale.code(), "operator-correction-state-changed");
+    assert_eq!(snapshot(&f.db()), settled);
+    correct(&f, "task.correct-withdraw", withdraw("w-2", 1)).unwrap();
+    let state: String = f
+        .db()
+        .query_row("SELECT state FROM operator_corrections WHERE id=?", [&row.0], |r| r.get(0))
+        .unwrap();
+    assert_eq!(state, "withdrawn");
+}

@@ -1404,6 +1404,10 @@ fn execute_work(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
                 "add" => "task.add",
                 "update" => "task.update",
                 "submit" => "task.submit",
+                // Operator correction for the task's latest attempt, delivered
+                // once to the next attempt; withdrawal while still waiting.
+                "correct" => "task.correct",
+                "correct-withdraw" => "task.correct-withdraw",
                 "graph-preview" => "graph.preview",
                 "graph-apply" => "graph.batch",
                 _ => return Err(CliError::Usage),

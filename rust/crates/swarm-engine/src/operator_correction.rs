@@ -351,6 +351,112 @@ pub(crate) fn deliver(
     }
 }
 
+/// Public operator request: `task.correct` records `text` for the task's latest
+/// attempt; `task.correct-withdraw` withdraws `correction_id` at the observed
+/// `expected_sequence`. The other kind's fields must stay at their zero value.
+/// Data only: it authenticates nobody and grants no right.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TaskCorrectionRequest {
+    pub schema_version: i64,
+    pub event_id: String,
+    pub expected_revision: i64,
+    pub task_id: String,
+    pub text: String,
+    pub correction_id: String,
+    pub expected_sequence: i64,
+}
+
+/// Wire fields of `TaskCorrectionRequest`; unknown fields refuse.
+fn request_shape() -> crate::model_wire::Fields {
+    use crate::model_wire::Kind;
+    &[
+        ("schema_version", Kind::Int64),
+        ("event_id", Kind::String),
+        ("expected_revision", Kind::Int64),
+        ("task_id", Kind::String),
+        ("text", Kind::String),
+        ("correction_id", Kind::String),
+        ("expected_sequence", Kind::Int64),
+    ]
+}
+
+/// Strict decoding for `task.correct` (`withdraw == false`) or
+/// `task.correct-withdraw`. Refuses with `operator-correction-request-invalid`
+/// (cause kept) on unknown fields, bad types, schema other than 1, revision
+/// below 1, invalid identifiers, an empty text when recording, or a field of
+/// the other kind. Size is checked later against the saved policy. No IO.
+pub fn decode_task_correction_request(raw: &[u8], withdraw: bool) -> Result<TaskCorrectionRequest, E> {
+    let r: TaskCorrectionRequest = crate::work::decode_mode(raw, request_shape(), true)
+        .map_err(|e| E::caused("operator-correction-request-invalid", e))?;
+    let shape = if withdraw {
+        r.text.is_empty() && named(&r.correction_id) && r.expected_sequence >= 1
+    } else {
+        !r.text.trim().is_empty() && r.correction_id.is_empty() && r.expected_sequence == 0
+    };
+    if r.schema_version != 1 || r.expected_revision < 1 || !named(&r.event_id) || !named(&r.task_id) || !shape {
+        return Err(E::Refused("operator-correction-request-invalid"));
+    }
+    Ok(r)
+}
+
+/// Apply one decoded operator request inside the Work mutation transaction.
+/// Recording addresses the task's latest attempt (refused with
+/// `operator-correction-no-attempt` when the task has none), derives the id
+/// from the Work and event, and caps the text at the saved launch context
+/// limit (`agent_launch_context_max_bytes`), since the delivered text must fit
+/// in that prompt. Withdrawal requires the correction to belong to this Work
+/// and task. Actor and time come from the engine environment and are
+/// observations, not authentication. Errors require caller rollback.
+pub(crate) fn apply_request<Ev: crate::WorkEnvironment>(
+    db: &Connection,
+    w: &crate::Work,
+    r: &TaskCorrectionRequest,
+    withdraw: bool,
+    settings: &crate::EngineSettingsDocument,
+    env: &mut Ev,
+) -> Result<Correction, E> {
+    let mut found = w.tasks.iter().flatten().filter(|t| t.id == r.task_id);
+    let task = found.next().ok_or(E::Refused("operator-correction-task-missing"))?;
+    if found.next().is_some() {
+        return Err(E::Refused("operator-correction-task-duplicate"));
+    }
+    let at = env.timestamp().map_err(|e| E::caused("operator-correction-time", e))?;
+    if withdraw {
+        let current = get(db, &r.correction_id)?.ok_or(E::Refused("operator-correction-unknown"))?;
+        if current.work_id != w.id || current.task_id != r.task_id {
+            return Err(E::Refused("operator-correction-unknown"));
+        }
+        return self::withdraw(db, &r.correction_id, r.expected_sequence, &at);
+    }
+    let attempt = task
+        .attempts
+        .as_deref()
+        .and_then(|v| v.last())
+        .map(|v| v.id.as_str())
+        .ok_or(E::Refused("operator-correction-no-attempt"))?;
+    let policy = settings.values.agent_launch_policy().map_err(|e| E::caused(e.reason(), e))?;
+    let actor = env.operator().map_err(|e| E::caused("operator-correction-operator", e))?;
+    let id = format!(
+        "oc-{}",
+        &crate::agent_launch_preflight::hash(format!("{}|{}", w.id, r.event_id).as_bytes())[..24]
+    );
+    record(
+        db,
+        &NewCorrection {
+            id: &id,
+            work_id: &w.id,
+            task_id: &r.task_id,
+            attempt_id: attempt,
+            work_revision: r.expected_revision,
+            actor: &actor,
+            at: &at,
+            text: &r.text,
+        },
+        policy.context_bytes,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

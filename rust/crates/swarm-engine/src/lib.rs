@@ -432,11 +432,13 @@ mod identity_plan;
 mod identity_plan_rules;
 mod identity_plan_upgrade;
 mod instruction;
-// Operator corrections delivered once to a task's next attempt. Delivery is
-// wired into the launch transaction (CR-T3); record/withdraw/history await
-// their public operations (CR-T4), hence the dead-code allowance.
+// Operator corrections delivered once to a task's next attempt: recorded and
+// withdrawn through `task.correct` / `task.correct-withdraw` (CR-T4), delivered
+// in the launch transaction (CR-T3). `history` awaits the receipt read (CR-T5),
+// hence the dead-code allowance. Depends on Linux-only launch helpers.
 #[allow(dead_code)]
 mod operator_correction;
+pub use operator_correction::{decode_task_correction_request, TaskCorrectionRequest};
 mod instruction_learning;
 pub mod agent_identity_kernel;
 mod memory_catalog;

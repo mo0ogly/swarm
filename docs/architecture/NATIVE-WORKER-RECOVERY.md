@@ -84,6 +84,36 @@ vérifie cette reprise sur le binaire candidat, après un premier worker. Elle
 compare le journal d’origine avec la fiche terminale. Le mode de comparaison
 historique conserve le refus du binaire précédent dans une exécution distincte.
 
+### Corriger l’agent d’une tâche pour sa prochaine tentative
+
+`swarm-rust task correct WORK --root ROOT --input FILE --json` enregistre une
+consigne de l’opérateur pour la **dernière tentative** de la tâche
+(`{"schema_version":1,"event_id":…,"expected_revision":…,"task_id":…,"text":…}`).
+Une tâche sans tentative refuse (`operator-correction-no-attempt`) ; une seule
+consigne peut attendre par tâche (`operator-correction-already-pending`) ; le
+texte ne peut dépasser le réglage enregistré `agent_launch_context_max_bytes`,
+puisqu’il entrera dans ce prompt. Le rejeu du même `event_id` n’enregistre rien.
+
+À la création de la tentative suivante, dans la même transaction, le moteur
+remet la consigne **une seule fois** si elle visait la tentative remplacée :
+elle apparaît dans une section « Correction de l’opérateur pour cette
+tentative », avant l’éventuelle pièce jointe de synthèse, et la ligne passe à
+`delivered` avec l’identifiant de la nouvelle tentative. Si une autre tentative
+l’a remplacée entre-temps, elle passe à `stale` sans être remise. L’aperçu du
+lancement montre la section sans consommer la consigne ; une consigne
+enregistrée entre l’aperçu et le lancement change le prompt et le lancement
+refuse `agent-launch-context-hash-changed` jusqu’à un nouvel aperçu.
+
+`swarm-rust task correct-withdraw` (`correction_id`, `expected_sequence`) retire
+une consigne qui attend encore ; une séquence périmée refuse
+(`operator-correction-state-changed`) sans modification.
+
+Limites : la consigne n’accorde aucun droit, périmètre, budget ni fournisseur ;
+sa remise prouve l’écriture dans le prompt, pas sa lecture ni son application.
+Le texte est conservé dans le registre `operator_corrections` et dans la requête
+de l’événement enregistré (`events`), pas dans le journal applicatif. Le reçu affiché et la modale de
+l’interface ne sont pas encore livrés. Moteur Linux uniquement.
+
 ### Coût des relectures du candidat
 
 Avant et après l’exécution d’un contrôle géré, Swarm vérifie les entrées et
