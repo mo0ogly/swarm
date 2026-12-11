@@ -1954,3 +1954,83 @@ fn summary_selection_refuses_reserved_branches() {
         assert_eq!(snapshot(&f.db()), before);
     }
 }
+
+/// Seed the operator correction register with its exact engine schema (no public
+/// command records a correction yet, CR-T4) and one open correction written
+/// against `attempt`. The DDL must stay byte-identical to `operator_correction`.
+fn seed_correction(db: &Connection, work: &str, attempt: &str, text: &str) {
+    db.execute_batch("CREATE TABLE operator_corrections(id TEXT PRIMARY KEY,work_id TEXT NOT NULL REFERENCES works(id),task_id TEXT NOT NULL,attempt_id TEXT NOT NULL,work_revision INTEGER NOT NULL CHECK(work_revision>=0),actor TEXT NOT NULL,recorded_at TEXT NOT NULL,text TEXT NOT NULL CHECK(length(text)>0),state TEXT NOT NULL CHECK(state IN ('recorded','delivered','withdrawn','stale')),sequence INTEGER NOT NULL CHECK(sequence>=1),delivered_attempt TEXT,closed_at TEXT,CHECK((state='recorded' AND closed_at IS NULL AND delivered_attempt IS NULL) OR (state='delivered' AND closed_at IS NOT NULL AND delivered_attempt IS NOT NULL) OR (state IN ('withdrawn','stale') AND closed_at IS NOT NULL AND delivered_attempt IS NULL)));CREATE UNIQUE INDEX operator_corrections_open ON operator_corrections(work_id,task_id) WHERE state='recorded';").unwrap();
+    db.execute(
+        "INSERT INTO operator_corrections VALUES('c1',?,'task',?,1,'operator','2026-12-11T00:00:00Z',?,'recorded',1,NULL,NULL)",
+        rusqlite::params![work, attempt, text],
+    )
+    .unwrap();
+}
+/// State and delivered attempt of the seeded correction.
+fn correction_state(db: &Connection) -> (String, Option<String>) {
+    db.query_row(
+        "SELECT state,delivered_attempt FROM operator_corrections WHERE id='c1'",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .unwrap()
+}
+/// CR-T3: a correction written against the attempt this launch replaces is
+/// shown by preview without being consumed, then delivered once to the actual
+/// new attempt in the launch transaction; a replay does not deliver it again.
+#[test]
+fn operator_correction_reaches_only_the_next_attempt_once() {
+    let f = Fixture::new();
+    let db = f.db();
+    let raw: Vec<u8> = db
+        .query_row("SELECT body FROM works WHERE id=?", [&f.work], |r| r.get(0))
+        .unwrap();
+    let mut w = swarm_engine::decode_work(&raw).unwrap();
+    w.tasks.as_mut().unwrap()[0].attempts = Some(vec![swarm_engine::Attempt {
+        id: "a-previous".into(),
+        status: "interrupted".into(),
+        ..Default::default()
+    }]);
+    db.execute(
+        "UPDATE works SET body=? WHERE id=?",
+        rusqlite::params![swarm_engine::encode_model(&w).unwrap(), f.work],
+    )
+    .unwrap();
+    seed_correction(&db, &f.work, "a-previous", "CORRECTION-MARKER");
+    let before = snapshot(&db);
+    db.close().unwrap();
+    let preview = f.run(true).unwrap();
+    assert!(preview.agent.prompt.contains("Correction de l'opérateur"));
+    assert!(preview.agent.prompt.contains("CORRECTION-MARKER"));
+    assert_eq!(snapshot(&f.db()), before, "preview consumed the correction");
+    let mut r = f.request();
+    r.context_hash = preview.agent.context.as_ref().unwrap().sha256.clone();
+    let actual = f.run_with(r.clone(), false).unwrap();
+    assert!(actual.created);
+    assert_eq!(actual.agent.prompt, preview.agent.prompt);
+    assert_eq!(
+        correction_state(&f.db()),
+        ("delivered".into(), Some(actual.agent.attempt_id.clone()))
+    );
+    let settled = snapshot(&f.db());
+    let replay = f.run_with(r, false).unwrap();
+    assert!(!replay.created);
+    assert_eq!(snapshot(&f.db()), settled, "replay delivered again");
+}
+/// CR-T3: a correction written against another attempt is never delivered:
+/// preview omits it and leaves it open; the launch closes it as stale.
+#[test]
+fn operator_correction_for_another_attempt_is_closed_stale_not_delivered() {
+    let f = Fixture::new();
+    let db = f.db();
+    seed_correction(&db, &f.work, "a-other", "STALE-MARKER");
+    let before = snapshot(&db);
+    db.close().unwrap();
+    let preview = f.run(true).unwrap();
+    assert!(!preview.agent.prompt.contains("STALE-MARKER"));
+    assert_eq!(snapshot(&f.db()), before);
+    let actual = f.run(false).unwrap();
+    assert!(actual.created);
+    assert!(!actual.agent.prompt.contains("STALE-MARKER"));
+    assert_eq!(correction_state(&f.db()), ("stale".into(), None));
+}
