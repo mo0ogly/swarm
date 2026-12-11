@@ -2062,7 +2062,7 @@ fn operator_correction_public_record_replay_refusals_and_withdraw() {
         serde_json::json!({"schema_version":1,"event_id":event,"expected_revision":revision,"task_id":"task","text":text})
     };
     let before = snapshot(&f.db());
-    let refused = correct(&f, "task.correct", body("c-none", f.revision, "FIX")).unwrap_err();
+    let refused = correct(&f, "task.correct", body("c-none", f.revision, "FIX")).err().expect("operator correction command must refuse");
     assert_eq!(refused.code(), "operator-correction-no-attempt");
     assert_eq!(snapshot(&f.db()), before);
     for invalid in [
@@ -2070,7 +2070,7 @@ fn operator_correction_public_record_replay_refusals_and_withdraw() {
         serde_json::json!({"schema_version":1,"event_id":"c-x","expected_revision":f.revision,"task_id":"task","text":"FIX","expected_sequence":1}),
         serde_json::json!({"schema_version":1,"event_id":"c-x","expected_revision":f.revision,"task_id":"task","text":"FIX","extra":1}),
     ] {
-        let error = correct(&f, "task.correct", invalid).unwrap_err();
+        let error = correct(&f, "task.correct", invalid).err().expect("operator correction command must refuse");
         assert_eq!(error.code(), "operator-correction-request-invalid");
     }
     let first = f.run(false).unwrap().agent;
@@ -2091,13 +2091,13 @@ fn operator_correction_public_record_replay_refusals_and_withdraw() {
     assert!(replay.result.replayed);
     assert_eq!(snapshot(&f.db()), settled);
     let next = revision(&f);
-    let second = correct(&f, "task.correct", body("c-2", next, "FIX-TWO")).unwrap_err();
+    let second = correct(&f, "task.correct", body("c-2", next, "FIX-TWO")).err().expect("operator correction command must refuse");
     assert_eq!(second.code(), "operator-correction-already-pending");
     assert_eq!(snapshot(&f.db()), settled);
     let withdraw = |event: &str, sequence: i64| {
         serde_json::json!({"schema_version":1,"event_id":event,"expected_revision":next,"task_id":"task","correction_id":row.0,"expected_sequence":sequence})
     };
-    let stale = correct(&f, "task.correct-withdraw", withdraw("w-1", 2)).unwrap_err();
+    let stale = correct(&f, "task.correct-withdraw", withdraw("w-1", 2)).err().expect("operator correction command must refuse");
     assert_eq!(stale.code(), "operator-correction-state-changed");
     assert_eq!(snapshot(&f.db()), settled);
     correct(&f, "task.correct-withdraw", withdraw("w-2", 1)).unwrap();
