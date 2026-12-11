@@ -12,6 +12,7 @@ or a reworded PASS line fails here.
 import contextlib
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -169,6 +170,8 @@ class Generated(unittest.TestCase):
         with self.assertRaises(tool.Refusal):
             tool.base_inputs(self.work / 'absent.json')
         self.assertIn(tool.BENCH, tool.base_inputs())
+        with self.assertRaisesRegex(tool.Refusal, 'not an optional tool'):
+            tool.build('demo', str(self.profile), self.bench, [tool.parse_step('bench:engaged')], tools=['tests/fixture_area.py'])
 
 
 class Vocabulary(unittest.TestCase):
@@ -188,13 +191,78 @@ class Vocabulary(unittest.TestCase):
         self.assertIn("p.add_argument('--expect', choices=" + repr(list(tool.STALE_EXPECTATIONS)), text)
         self.assertIn("print(" + repr(tool.STALE_PASS.split('{expect}')[0]) + " + a.expect)", text)
 
+    def test_waits_expectations_and_pass_line(self):
+        text = self.source(tool.WAITS)
+        self.assertIn("p.add_argument('--expect', choices=" + repr(list(tool.WAITS_EXPECTATIONS)), text)
+        self.assertIn("print(" + repr(tool.WAITS_PASS.split('{expect}')[0]) + " + a.expect)", text)
+
     def test_fixed_pass_lines(self):
         self.assertIn("print(" + repr(tool.PLANNER_WAIT_PASS) + ")", self.source(tool.PLANNER_WAIT))
         self.assertIn("print(" + repr(tool.PREPARE_PASS) + ")", self.source(tool.PREPARE))
 
     def test_every_declared_input_exists(self):
-        for item in tool.base_inputs() + [tool.PLANNER_WAIT, tool.STALE]:
+        for item in tool.base_inputs() + list(tool.OPTIONAL_TOOLS):
             self.assertTrue((ROOT / item).is_file(), item)
+
+
+def specs_of(recipe):
+    """Recover (id, profile, bench, step specs, all_tools, binary) from one
+    committed two-lot recipe, or None when it does not have that shape.
+    The binary path is read from the recipe itself, so no volume is needed."""
+    steps = recipe.get('steps', [])
+    if not steps or len(steps) % 2:
+        return None
+    kinds = {tool.BENCH: 'bench', tool.PLANNER_WAIT: 'planner-wait', tool.STALE: 'stale', tool.WAITS: 'waits'}
+    specs, binary, bench, profile = [], None, None, None
+    for prepare, case in zip(steps[::2], steps[1::2]):
+        command, first = case.get('command', []), prepare.get('command', [])
+        if len(first) < 3 or len(command) < 3 or first[2] != tool.PREPARE or command[2] not in kinds:
+            return None
+        if not all(flag in command for flag in ('--binary', '--output')):
+            return None
+        binary = command[command.index('--binary') + 1]
+        output = command[command.index('--output') + 1]
+        bench, folder = os.path.dirname(output), os.path.basename(output)
+        profile = os.path.dirname(binary)
+        name = case['id'][len('case-'):]
+        kind = kinds[command[2]]
+        if kind == 'bench':
+            spec = 'bench:' + command[command.index('--case') + 1]
+        elif kind == 'planner-wait':
+            spec = 'planner-wait'
+        else:
+            spec = kind + ':' + command[command.index('--expect') + 1] + ':' + name
+        specs.append(spec + ('' if folder == name else '@' + folder))
+    used = {tool.PREPARE, tool.BENCH} | {s['command'][2] for s in steps}
+    tools = [t for t in tool.OPTIONAL_TOOLS if t in recipe['inputs'] and t not in used]
+    return recipe['id'], profile, bench, specs, tools, binary
+
+
+class Regenerated(unittest.TestCase):
+    """Every committed recipe of the two-lot shape regenerates byte for byte,
+    without the evidence volume: the binary path is taken from the recipe."""
+
+    def test_every_two_lot_recipe_regenerates_identically(self):
+        checked = []
+        # Hand-written before the generator's folder convention (prep-<folder>)
+        # existed: their preparation folders are numbered (prep-05, prep-08) or
+        # do not match the case folder. Kept as committed; not regenerable.
+        legacy = {'s01a-candidate-awaiting-original.json', 's01a-candidate-negatives.json',
+                  's01a-candidate-v2-recheck.json'}
+        for path in sorted((HERE / 'recipes').glob('*.json')):
+            if path.name in legacy:
+                continue
+            recipe = json.loads(path.read_text(encoding='utf-8'))
+            found = specs_of(recipe)
+            if found is None:
+                continue
+            recipe_id, profile, bench, specs, tools, binary = found
+            with self.subTest(recipe=path.name):
+                data = tool.render(tool.build(recipe_id, profile, bench, [tool.parse_step(s) for s in specs],
+                                              tools=tools, binary=binary))
+                self.assertEqual(data, path.read_bytes())
+                checked.append(path.name)
+        self.assertGreaterEqual(len(checked), 13, checked)  # no silent zero-recipe pass
 
 
 class Committed(unittest.TestCase):

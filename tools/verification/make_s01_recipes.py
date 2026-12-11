@@ -18,7 +18,15 @@ Steps (``--step``, repeatable, order kept):
 * ``bench:CASE[@DIR]`` — ``s01a_candidate_bench.py --case CASE``;
 * ``planner-wait[@DIR]`` — ``p08_planner_wait.py``;
 * ``stale:EXPECT:NAME[@DIR]`` — ``p09_controls_stale.py --expect EXPECT``,
-  with ``NAME`` as the step name.
+  with ``NAME`` as the step name;
+* ``waits:EXPECT:NAME[@DIR]`` — ``t5_review_waits_for_publication.py
+  --expect EXPECT``, with ``NAME`` as the step name.
+
+``--declare-tool NAME`` (repeatable: ``planner-wait``, ``stale``, ``waits``)
+declares an optional tool even when no step runs it, and
+``--declare-all-tools`` declares all three, as the bench recipes written from
+the seventh binary on do; otherwise a tool is declared only when a step runs
+it.
 
 The step name (``CASE``, ``planner-wait`` or ``NAME``) gives the two step ids
 ``prepare-<name>`` and ``case-<name>``. ``DIR`` is the folder name under the
@@ -56,11 +64,20 @@ PREPARE = TOOLS + 'runtime510_two_lots.py'
 BENCH = TOOLS + 's01a_candidate_bench.py'
 PLANNER_WAIT = TOOLS + 'p08_planner_wait.py'
 STALE = TOOLS + 'p09_controls_stale.py'
+WAITS = TOOLS + 't5_review_waits_for_publication.py'
+# Tools added to the declared inputs by --declare-all-tools, as the bench
+# recipes written from the seventh binary on do.
+OPTIONAL_TOOLS = (PLANNER_WAIT, STALE, WAITS)
+# Names accepted by --declare-tool, one per optional tool.
+TOOL_NAMES = {'planner-wait': PLANNER_WAIT, 'stale': STALE, 'waits': WAITS}
 
 # Vocabulary of the judged tools (their argparse choices), not operator policy.
 BENCH_CASES = ('ready-departed', 'engaged', 'live-owner', 'awaiting-original',
-               'claim-retired', 'claim-recheck', 'controls-altered')
+               'claim-retired', 'claim-recheck', 'controls-altered', 'auto-ready',
+               'auto-engaged', 'auto-changed-settings', 'settings-changed-ready',
+               'settings-changed-engaged', 'guards-no-effect', 'retire-refused-ready')
 STALE_EXPECTATIONS = ('conflict', 'recheck', 'reviewer-deferred')
+WAITS_EXPECTATIONS = ('reviews', 'waits')
 
 # Final PASS lines printed by the tools; a recipe step requires its line.
 PREPARE_PASS = 'PASS two managed lots prepared and controlled; no review call'
@@ -69,6 +86,7 @@ BENCH_PASS = ('PASS candidate case {case}: selector behaved as specified; '
 PLANNER_WAIT_PASS = ('PASS planner idle while a favourable managed review awaits '
                      'publication; applied after task publish')
 STALE_PASS = 'PASS controls held over a moved Work: {expect}'
+WAITS_PASS = 'PASS watch with a favourable managed opinion awaiting publication: {expect}'
 
 # Environment of every hand-written S01 recipe: no bytecode written into the
 # tested sources, and an explicitly empty Trust token so no ambient credential
@@ -124,6 +142,10 @@ def parse_step(text):
         if parts[1] not in STALE_EXPECTATIONS:
             raise Refusal('unknown stale expectation: %s' % parts[1])
         name, tool, extra, line = parts[2], STALE, ['--expect', parts[1]], STALE_PASS.format(expect=parts[1])
+    elif parts[0] == 'waits' and len(parts) == 3:
+        if parts[1] not in WAITS_EXPECTATIONS:
+            raise Refusal('unknown publication-wait expectation: %s' % parts[1])
+        name, tool, extra, line = parts[2], WAITS, ['--expect', parts[1]], WAITS_PASS.format(expect=parts[1])
     else:
         raise Refusal('malformed step: %s' % text)
     directory = directory or name
@@ -165,13 +187,19 @@ def qualified_binary(profile):
     return path
 
 
-def build(recipe_id, profile, bench, steps, root=ROOT, inputs=None):
+def build(recipe_id, profile, bench, steps, root=ROOT, inputs=None, tools=(), binary=None):
     """Return the manifest dictionary for ``steps`` (``parse_step`` results).
 
     ``profile`` and ``bench`` are absolute folder paths written as given.
     Raises ``Refusal`` for an invalid id, no step, a repeated step name or
     folder, an unqualified profile (see ``qualified_binary``) or a declared
     input absent under ``root``. Reads the profile and stats the inputs.
+
+    ``tools`` lists optional tool paths (``OPTIONAL_TOOLS``) to declare even
+    when unused; another path refuses. ``binary``
+    is for tests only and is not reachable from the command line: it names
+    the binary path to write and skips the profile qualification, so that a
+    committed recipe can be regenerated without its evidence volume.
     """
     if not NAME.fullmatch(recipe_id):
         raise Refusal('invalid recipe id: %s' % recipe_id)
@@ -184,8 +212,12 @@ def build(recipe_id, profile, bench, steps, root=ROOT, inputs=None):
     for label, value in (('profile', profile), ('bench', bench)):
         if not os.path.isabs(value) or os.path.normpath(value) != value:
             raise Refusal('%s folder must be a normalized absolute path: %s' % (label, value))
-    binary = qualified_binary(profile)
-    declared = sorted(set(inputs if inputs is not None else base_inputs()) | {step[2] for step in steps})
+    unknown = sorted(set(tools) - set(OPTIONAL_TOOLS))
+    if unknown:
+        raise Refusal('not an optional tool: %s' % ', '.join(unknown))
+    binary = binary if binary is not None else qualified_binary(profile)
+    declared = sorted(set(inputs if inputs is not None else base_inputs()) | {step[2] for step in steps}
+                      | set(tools))
     missing = [item for item in declared if not (Path(root) / item).is_file()]
     if missing:
         raise Refusal('declared input absent from the checkout: %s' % ', '.join(missing))
@@ -266,12 +298,14 @@ def main(argv=None):
     parser.add_argument('--profile', required=True, help='qualified profile folder (absolute)')
     parser.add_argument('--bench', required=True, help='bench output folder (absolute)')
     parser.add_argument('--step', action='append', default=[], metavar='SPEC')
+    parser.add_argument('--declare-tool', action='append', default=[], choices=sorted(TOOL_NAMES), help='declare one optional tool even when unused')
+    parser.add_argument('--declare-all-tools', action='store_true', help='declare the three optional tools even when unused')
     target = parser.add_mutually_exclusive_group(required=True)
     target.add_argument('--output', help='manifest to create; never overwrites other bytes')
     target.add_argument('--check', help='existing manifest to compare, nothing written')
     a = parser.parse_args(argv)
     try:
-        data = render(build(a.id, a.profile, a.bench, [parse_step(step) for step in a.step]))
+        data = render(build(a.id, a.profile, a.bench, [parse_step(step) for step in a.step], tools=OPTIONAL_TOOLS if a.declare_all_tools else [TOOL_NAMES[n] for n in a.declare_tool]))
         if a.check:
             try:
                 existing = Path(a.check).read_bytes()

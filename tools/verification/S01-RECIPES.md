@@ -27,10 +27,15 @@ l'ordre donné.
 | `bench:CAS` | `s01a_candidate_bench.py --case CAS` | `CAS` |
 | `planner-wait` | `p08_planner_wait.py` | `planner-wait` |
 | `stale:ATTENDU:NOM` | `p09_controls_stale.py --expect ATTENDU` | `NOM` |
+| `waits:ATTENDU:NOM` | `t5_review_waits_for_publication.py --expect ATTENDU` | `NOM` |
 
 Ajoutez `@DOSSIER` pour écrire dans un autre sous-dossier du banc sans changer
 le nom des étapes, par exemple `bench:controls-altered@controls-altered-02`
 pour un second essai. La préparation écrit dans `prep-<DOSSIER>`.
+
+`--declare-tool NOM` (répétable : `planner-wait`, `stale`, `waits`) déclare un outil
+optionnel même si aucune étape ne le lance ; `--declare-all-tools` déclare les trois,
+comme le font les recettes écrites à partir du septième binaire.
 
 `--check FICHIER` compare sans rien écrire : code 0 si le fichier contient
 exactement les octets générés, code 1 avec la première étape qui diffère.
@@ -61,11 +66,17 @@ liste couvre tous les imports du banc.
 python3 -B tools/verification/test_make_s01_recipes.py -v
 ```
 
-Douze tests. Ils couvrent la forme générée, les refus, l'absence d'écrasement
-et la correspondance des noms de cas et des lignes `PASS` avec les sources des
-trois outils. Un test régénère les huit recettes écrites à la main le
-10 décembre 2026 et exige les mêmes octets ; il est sauté, avec un message,
-si les dossiers de profil 04 à 06 ne sont pas montés.
+Quatorze tests. Ils couvrent la forme générée, les refus, l'absence d'écrasement
+et la correspondance des noms de cas, des attendus et des lignes `PASS` avec les
+sources des quatre outils. Un test relit chaque recette du dépôt qui a la forme
+« préparation puis cas », en déduit les étapes et exige les mêmes octets ; il
+n'a pas besoin du volume de preuves, car il reprend le chemin du binaire écrit
+dans la recette. Il couvre 21 recettes au 11 décembre 2026 et échoue s'il en
+trouve moins de 13. Trois recettes écrites avant la convention de nommage des
+dossiers de préparation (`s01a-candidate-awaiting-original`,
+`s01a-candidate-negatives`, `s01a-candidate-v2-recheck`) sont exclues
+nommément. Un dernier test vérifie en plus l'empreinte des binaires des profils
+04 à 06 ; il est sauté, avec un message, si ces dossiers ne sont pas montés.
 
 La recette `p09-controls-stale-red.json` porte l'identifiant
 `p09-controls-stale-red-05`, différent du nom du fichier. Cet écart est
