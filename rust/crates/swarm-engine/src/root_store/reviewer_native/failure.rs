@@ -39,6 +39,23 @@ pub(super) fn prepare_unstarted(
     prepare_using(root, tx, id, owner, true)
 }
 
+/// Whether a stored original can be archived as a waited failure of this job:
+/// same job, permitted with its permission, receipt schema 2, failed, with the
+/// process attempted, the grant attempted, the channel closed and the wait
+/// done. Pure; shared by the failed-original preparation and by the operator's
+/// wait description (`wait_status`).
+pub(super) fn failed_original_applicable(job: &store::Job, receipt: &journal::Receipt) -> bool {
+    *job == receipt.job
+        && job.phase == Phase::Permitted
+        && job.permission == 1
+        && receipt.schema_version == 2
+        && receipt.failed
+        && receipt.process_attempted
+        && receipt.grant_attempted
+        && receipt.channel_closed
+        && receipt.waited
+}
+
 /// Project either an actual waited failure or a verified no-grant claim onto
 /// the same non-verdict contract without inventing a subprocess observation.
 fn prepare_using(root: &RootStore, tx: &Transaction<'_>, id: &str,
@@ -51,16 +68,7 @@ fn prepare_using(root: &RootStore, tx: &Transaction<'_>, id: &str,
         journal::retire_unstarted(root, &job, owner)?;
     }
     let (receipt, hash) = journal::read(root, id)?;
-    if !unstarted && (job != receipt.job
-        || job.phase != Phase::Permitted
-        || job.permission != 1
-        || receipt.schema_version != 2
-        || !receipt.failed
-        || !receipt.process_attempted
-        || !receipt.grant_attempted
-        || !receipt.channel_closed
-        || !receipt.waited)
-    {
+    if !unstarted && !failed_original_applicable(&job, &receipt) {
         return Err(E::Refused("review-failure-original-not-applicable"));
     }
     if !unstarted || job.child_pid.is_some() {

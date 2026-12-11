@@ -248,5 +248,6 @@
  "p01_output_max_calls": null,
  "p01_output_max_bytes": null,
  "p01_output_window_seconds": null,
- "definition_publication_public_key": ""
+ "definition_publication_public_key": "",
+ "review_departed_owner_reconciliation": "0"
 }

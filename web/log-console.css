@@ -30,3 +30,13 @@
 .journal-selected-marker {border-inline-start:3px solid var(--wattson-lien)}
 @media(max-width:460px) {.journal-reader-tools {padding:8px;gap:6px}.journal-reader-tools label {flex-basis:100%}.journal-reader-actions {gap:5px}.journal-reader-tools button {min-height:44px}}
 @media(max-width:460px) {.journal-reader-tools select {font-size:16px;min-height:44px}}
+#log-guided[hidden] {display:none}
+#log-guided {margin:12px 0}
+#log-guided h3 {margin:0 0 8px;font-size:1rem}
+#log-guided-list {list-style:none;margin:0;padding:0;display:grid;gap:4px;max-height:60vh;overflow:auto}
+.journal-guided-row {display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;padding:6px 10px;overflow-wrap:anywhere}
+.journal-guided-row:not(.journal-row-warning):not(.journal-row-error) {border-left:3px solid var(--wattson-ligne)}
+.journal-guided-seq,.journal-guided-code,.journal-guided-duration {font-family:ui-monospace,monospace;font-size:.9em}
+.journal-guided-phase {font-weight:600}
+.journal-guided-code,.journal-guided-duration {color:var(--wattson-texte-discret)}
+button.journal-guided-seq {padding:0 4px;border:0;background:none;color:var(--wattson-lien);cursor:pointer;text-decoration:underline}

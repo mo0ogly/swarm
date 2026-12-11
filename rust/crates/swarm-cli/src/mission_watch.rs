@@ -1119,8 +1119,8 @@ fn drive(
                 match waiting {
                     Some(reason) if role_waiting.get(&role) != Some(&reason) => {
                         emit(out, &json!({"schema_version":1,"event":"mission-review-waiting","work":work,
-                            "phase":"reviewer","reason":reason,"recovery":"reconcile-current-review",
-                            "journal_event":"selector-hold","review_started":false,"provider_attempted":false,
+                            "phase":"reviewer","reason":reason,"recovery":role_job::review_wait_recovery(store, work, reason),
+                            "review_started":false,"provider_attempted":false,
                             "task_accepted":false,"mission_complete":false,"watch_continues":true}))?;
                         role_waiting.insert(role, reason);
                     }

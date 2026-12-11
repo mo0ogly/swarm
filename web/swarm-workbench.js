@@ -87,6 +87,60 @@
   }
   return parts.join(' ');
  }
+ /** Command line of one engine recovery code for this review, or '' when the
+  * recovery is a wait. Text only; nothing is executed from the page. */
+ function recoveryCommand(code,work,review){
+  return {
+   'publish-reviewed-task':'swarm-rust task publish '+work+' --root ROOT --input REQUEST.json',
+   'reconcile-current-review':'swarm-rust task review-reconcile '+review+' --root ROOT',
+   'retire-stale-review':'swarm-rust task review-retire-stale '+review+' --root ROOT',
+   'retire-unstarted-review':'swarm-rust task review-retire-unstarted '+review+' --root ROOT --input REQUEST.json',
+  }[code]||'';
+ }
+ /** Show, read-only, what the review role waits for on this task.
+  * Reads the engine's wait for this same Work revision through the protected
+  * task-actions route (`wait`, from RootStore::review_waits). Nothing is shown
+  * when the role waits for nothing on this task. A failed or mismatched read is
+  * said, never shown as "no wait". The recovery is advice with its CLI command;
+  * the page offers no action and starts nothing. */
+ function appendReviewWait(task){
+  const {work,taskReview}=model,dialog=taskDialog,review=task.independent_review;
+  if(!dialog?.open||!taskReview||!review||!['running','passed'].includes(review.state))return;
+  const panel=el('section',undefined,'workbench-review-wait');panel.hidden=true;
+  panel.setAttribute('aria-live','polite');taskDialogHeader.append(panel);
+  const live=()=>taskDialog===dialog&&dialog.open&&panel.isConnected&&model?.work.id===work.id
+   &&model.work.revision===work.revision&&selected===task.id;
+  const query=new URLSearchParams({work:work.id,task:task.id,review_revision:String(work.revision)});
+  void taskReview.read('/api/v1/agent-logs/task-actions?'+query,true).then(data=>{
+   if(!live())return;
+   if(data.work!==work.id||data.task!==task.id||data.revision!==work.revision)throw Error('task-review-wait-binding');
+   const wait=data.wait;
+   if(!wait)return;
+   if(wait.task_id!==task.id||wait.review_id!==review.id)throw Error('task-review-wait-binding');
+   const facts=[];
+   if(wait.kind==='publication')facts.push(t('Un avis favorable attend sa publication ; aucune autre revue n’est ouverte d’ici là.'));
+   else {
+    facts.push(t('La revue en cours doit être réconciliée avant la revue suivante.'));
+    if(wait.owner==='present')facts.push(t('Son propriétaire est encore actif.'));
+    if(wait.owner==='unknown')facts.push(t('Le départ de son propriétaire n’est pas confirmé.'));
+    if(wait.register==='historical')facts.push(t('Revue antérieure au registre de publication.'));
+    if(wait.register==='publication_committed')facts.push(t('Sa publication était engagée.'));
+    if(wait.original==='not-applicable')facts.push(t('Son original enregistré ne peut pas être appliqué.'));
+    if(wait.original==='unavailable')facts.push(t('Son original enregistré est illisible ou absent.'));
+    if(wait.settings_current===false)facts.push(t('Un réglage a changé depuis son départ : son avis ne peut plus être publié.'));
+    if(wait.automatic)facts.push(t('Le conducteur la réconciliera lui-même.'));
+   }
+   const label=globalThis.SwarmNativeLogs?.recoveryLabel?.(wait.recovery)||wait.recovery;
+   const recovery=el('p',t('Reprise : {action}').replace('{action}',label));
+   const command=recoveryCommand(wait.recovery,work.id,review.id);
+   panel.replaceChildren(el('h4',t('Revue en attente')),el('p',facts.join(' '),'hint'),recovery);
+   if(command)panel.append(el('code',command));
+   panel.hidden=false;
+  }).catch(()=>{
+   if(!live())return;
+   panel.replaceChildren(el('p',t('La lecture de l’attente de revue est indisponible.'),'hint'));panel.hidden=false;
+  });
+ }
  /** Present human validation only in the open task dialog. Preview and commit
   * use the captured Work revision. Closing or repainting invalidates the
   * panel before a write, and the pending lock excludes concurrent sends.
@@ -317,6 +371,7 @@
   metadata.append(taskGraphButton(task));top.append(metadata);
   taskDialogHeader.append(top);
   appendTaskReview(task);
+  appendReviewWait(task);
   if(!taskDialogHeader.querySelector('.workbench-review')){
    const message=task.status==='accepted'?'Validation enregistrée.':task.status!=='submitted'
     ?'La tâche doit être soumise avant validation.':task.validation_policy?.mode==='human'

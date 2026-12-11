@@ -61,6 +61,27 @@ fn changed(
     }
     Err(E::Refused("review-stale-original-still-applicable"))
 }
+/// Whether a stored original can be retired as stale for this job: same job,
+/// permitted with its permission, receipt schema 2, successful and complete,
+/// process and grant attempted, channel closed, wait done, exit code 0, an
+/// original reply and a non-failed raw capture. Pure; shared by the stale
+/// preparation and by the operator's wait description (`wait_status`). Says
+/// nothing about whether a dependency actually changed.
+pub(super) fn stale_original_applicable(job: &store::Job, receipt: &journal::Receipt) -> bool {
+    *job == receipt.job
+        && job.phase == Phase::Permitted
+        && job.permission == 1
+        && receipt.schema_version == 2
+        && !receipt.failed
+        && receipt.output_complete
+        && receipt.process_attempted
+        && receipt.grant_attempted
+        && receipt.channel_closed
+        && receipt.waited
+        && receipt.exit_code == Some(0)
+        && receipt.original_reply.is_some()
+        && receipt.raw_capture.as_ref().is_some_and(|r| !r.failed)
+}
 /// Prepare only a known successful receipt2 with committed permission, exact
 /// immutable job/funding/Root/intent/current running review and known wait/absent
 /// child under the selected owner boundary. Require an actual dependency change;
@@ -79,20 +100,7 @@ pub(super) fn prepare(
     let job = store::job(tx, id)
         .map_err(|e| E::Launch(Box::new(e)))?
         .ok_or(E::Refused("review-stale-job-required"))?;
-    if job != receipt.job
-        || job.phase != Phase::Permitted
-        || job.permission != 1
-        || receipt.schema_version != 2
-        || receipt.failed
-        || !receipt.output_complete
-        || !receipt.process_attempted
-        || !receipt.grant_attempted
-        || !receipt.channel_closed
-        || !receipt.waited
-        || receipt.exit_code != Some(0)
-        || receipt.original_reply.is_none()
-        || receipt.raw_capture.as_ref().is_none_or(|r| r.failed)
-    {
+    if !stale_original_applicable(&job, &receipt) {
         return Err(E::Refused("review-stale-original-not-applicable"));
     }
     publication::quiescent(&job, owner)?;

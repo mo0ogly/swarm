@@ -125,6 +125,7 @@ impl Preflight {
             last_phase: &self.last_phase,
             correlation,
             failures,
+            resume: None,
         })
     }
 
@@ -223,6 +224,9 @@ pub(super) struct Attempt<'a> {
     last_phase: &'a Cell<Option<&'static str>>,
     correlation: &'a str,
     failures: &'a Failures,
+    /// Recovery computed by the caller for this event; otherwise the table
+    /// of known causes ([`recovery`]) applies.
+    resume: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -264,6 +268,7 @@ fn recovery(code: &str) -> Option<&'static str> {
         "review-job-active" | "review-running-state-requires-reconciliation" => {
             Some("reconcile-current-review")
         }
+        "review-awaits-managed-publication" => Some("publish-reviewed-task"),
         _ => None,
     }
 }
@@ -301,7 +306,10 @@ impl Attempt<'_> {
         };
         let (level, outcome) = match (severity_phase, cause) {
             (_, None) => ("info", "observed"),
-            ("preflight" | "reservation" | "reply" | SELECTOR_HOLD, Some(_)) => ("warn", "refused"),
+            ("preflight" | "reservation" | "reply" | SELECTOR_HOLD | SELECTOR_AWAIT, Some(_)) => ("warn", "refused"),
+            // A completed retirement, not a refusal: Warn because a verdict
+            // intention ended without its verdict.
+            (INTENT_COMPLETED_STALE, Some(_)) => ("warn", "observed"),
             (_, Some(_)) => ("error", "failed"),
         };
         let event = Event {
@@ -316,7 +324,7 @@ impl Attempt<'_> {
             work_revision: self.scope.revision,
             producer_attempt: &self.scope.producer_attempt,
             elapsed_ms,
-            resume: cause.and_then(recovery),
+            resume: self.resume.or_else(|| cause.and_then(recovery)),
             facts,
         };
         let result = (|| {
@@ -377,6 +385,12 @@ const SELECTOR_PASS: &str = "selector-pass";
 /// Phase of the one event recording that the automatic selector stopped on a
 /// retained running review that requires explicit reconciliation.
 const SELECTOR_HOLD: &str = "selector-hold";
+/// Phase of the one event recording that the automatic selector itself starts
+/// the reconciliation of a retained review whose owner has departed (v55 mode).
+const SELECTOR_RECONCILE: &str = "selector-reconcile";
+/// Phase of the one event recording that the automatic selector opens no new
+/// review because this favourable managed opinion still awaits publication.
+const SELECTOR_AWAIT: &str = "selector-await";
 
 /// Record the automatic selector's decision about one retained running review
 /// in its producer's mission journal, through the same restricted emitter as
@@ -395,7 +409,69 @@ const SELECTOR_HOLD: &str = "selector-hold";
 /// scope, the size cap or any sink error is pushed to `failures` as a stable
 /// code and nothing is written; a failed write is attempted again at the next
 /// selection because no event marks it as seen.
-pub(super) fn selector(root: &RootStore, job: &Job, cause: Option<&'static str>, failures: &Failures) {
+///
+/// `resume` is the recovery computed for this review by `wait_status`; `None`
+/// keeps the table's default. The deduplication ignores it: a review already
+/// journaled as held is not journaled again when only its recovery changes.
+pub(super) fn selector(root: &RootStore, job: &Job, cause: Option<&'static str>, resume: Option<&'static str>, failures: &Failures) {
+    let phase = if cause.is_none() { SELECTOR_PASS } else { SELECTOR_HOLD };
+    selector_event(root, job, phase, cause, resume, serde_json::json!({
+        "review_id": job.id, "task_id": job.task_id,
+        "passed_over": cause.is_none(), "reconciliation_required": true,
+    }), failures);
+}
+
+/// Record, once, that the automatic selector starts reconciling this retained
+/// review itself because the saved mode allows it and its owner has departed.
+/// Same scope, correlation, deduplication and failure handling as
+/// [`selector`]; Info, no cause. The reconciliation's own outcome is reported
+/// by its publication events, not by this one.
+pub(super) fn selector_reconcile(root: &RootStore, job: &Job, failures: &Failures) {
+    selector_event(root, job, SELECTOR_RECONCILE, None, None, serde_json::json!({
+        "review_id": job.id, "task_id": job.task_id,
+        "passed_over": false, "reconciliation_required": true, "reconciliation_started": true,
+    }), failures);
+}
+
+/// Record, once, that the automatic selector opens no new review because the
+/// favourable opinion of `job` (a recorded, still publishable managed review)
+/// awaits its publication. Warn, with the stable cause and its recovery
+/// (`publish-reviewed-task`), in the scope of that review so it joins its
+/// earlier events. Same deduplication and failure handling as [`selector`]:
+/// one event per decision, never one per pass; it changes no decision.
+pub(super) fn selector_await(root: &RootStore, job: &Job, cause: &'static str, failures: &Failures) {
+    selector_event(root, job, SELECTOR_AWAIT, Some(cause), None, serde_json::json!({
+        "review_id": job.id, "task_id": job.task_id,
+        "passed_over": false, "reconciliation_required": false, "publication_awaited": true,
+    }), failures);
+}
+
+/// Phase of the one event recording that a committed verdict intention was
+/// completed by the stale retirement instead of its verdict.
+const INTENT_COMPLETED_STALE: &str = "intent-completed-stale";
+/// Stable cause of that event: the verdict it had engaged was not published.
+const VERDICT_NOT_PUBLISHED: &str = "review-verdict-intention-retired-stale";
+
+/// Record, once, that the stale retirement of `job` finalized a publication
+/// intention committed for a verdict: Warn, stable cause, facts limited to the
+/// engine review, task and intention identifiers. Written after the
+/// retirement's transaction committed, through the same restricted emitter,
+/// scope and deduplication as the selector events; a failed write is pushed to
+/// `failures` and changes nothing. The durable trace does not depend on it:
+/// the final register row keeps the verdict mode beside a refused job. The
+/// caller observes the engaged verdict before the retirement and outside its
+/// transaction, so under a concurrent change this event may be missing or
+/// superfluous; it is a diagnostic, never the record. Outcome `observed`: the
+/// retirement succeeded, the cause names what did not happen.
+pub(super) fn intent_completed_stale(root: &RootStore, job: &Job, intent: &str, failures: &Failures) {
+    selector_event(root, job, INTENT_COMPLETED_STALE, Some(VERDICT_NOT_PUBLISHED), None, serde_json::json!({
+        "review_id": job.id, "task_id": job.task_id, "intent_id": intent,
+        "intent_mode": "verdict", "completed_as": "stale-original", "verdict_published": false,
+    }), failures);
+}
+
+/// Shared emitter of the selector's events about one retained review.
+fn selector_event(root: &RootStore, job: &Job, phase: &'static str, cause: Option<&'static str>, resume: Option<&'static str>, facts: serde_json::Value, failures: &Failures) {
     let cap = match root.settings().and_then(|settings| {
         settings.values.agent_execution_policy().map_err(|_| E::Refused("review-diagnostic-policy-unavailable"))
     }) {
@@ -413,12 +489,8 @@ pub(super) fn selector(root: &RootStore, job: &Job, cause: Option<&'static str>,
         cap,
     };
     let last_phase = Cell::new(None);
-    let attempt = Attempt { scope: &scope, last_phase: &last_phase, correlation: &job.request_sha256, failures };
-    let phase = if cause.is_none() { SELECTOR_PASS } else { SELECTOR_HOLD };
-    attempt.emit_elapsed(root, phase, 0, cause, serde_json::json!({
-        "review_id": job.id, "task_id": job.task_id,
-        "passed_over": cause.is_none(), "reconciliation_required": true,
-    }));
+    let attempt = Attempt { scope: &scope, last_phase: &last_phase, correlation: &job.request_sha256, failures, resume };
+    attempt.emit_elapsed(root, phase, 0, cause, facts);
 }
 
 /// Reservation fields from the committed Work and job, with no provider or

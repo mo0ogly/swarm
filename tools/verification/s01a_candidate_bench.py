@@ -43,6 +43,54 @@ stops on lot A no longer exits: it emits one ``mission-review-waiting`` event
 and stays in service. The helper stops it at that event; the refusal cases
 require exactly one such event, a clean stop and exit 0.
 
+- ``auto-ready`` / ``auto-engaged``: as ``ready-departed`` / ``engaged``, with
+  the saved setting ``review_departed_owner_reconciliation`` switched to 1 by
+  the public settings operations. Expected: the watch reconciles lot A itself
+  (one recorded review, lot A's, no reviewer call, register final), records one
+  ``selector-reconcile`` journal event, and does not review lot B while lot A
+  awaits publication.
+- ``auto-changed-settings``: as ``ready-departed``, but the setting is
+  switched to 1 after lot A's review was claimed. Expected: no automatic
+  reconciliation (the review is bound to the earlier settings revision), the
+  manual behaviour applies: lot A passed over, lot B reviewed, lot A untouched.
+- ``settings-changed-ready`` / ``settings-changed-engaged``: as
+  ``ready-departed`` / ``engaged``, then a saved setting changes; no watch runs.
+  Lot A's verdict can no longer be published (bound to its claim's settings
+  revision). Expected: the public reconciliation refuses
+  ``review-guard-generation-changed`` and leaves the register as found (a
+  ``ready`` register is not engaged by a refusal known beforehand); the public
+  stale retirement then succeeds and makes the register final. In the engaged
+  variant the committed verdict intention is finalized by the retirement, its
+  identifier and recorded mode unchanged. On images up to ``fe03a699bf`` the
+  retirement refused ``review-progress-mode-changed`` and the review could not
+  be left by any public operation (first observed on the retained root of
+  ``s01-e1-bench-v8/auto-ready``). The engaged variant also requires the one
+  ``intent-completed-stale`` journal event.
+- ``guards-no-effect``: as ``ready-departed``; a public reconciliation of lot A
+  is killed under gdb entering the register write of its intention, so every
+  guard has passed and nothing is committed. Expected: register still
+  ``ready``, job unchanged and no new file under ``.swarm/`` (SQLite side
+  files aside); the difference over the whole root is retained as an
+  observation. Witness: the complete reconciliation then does create files
+  under ``.swarm/``. On image ``52c862a8`` the guards wrote the managed public
+  context before the intention.
+
+- ``retire-refused-ready``: as ``ready-departed``; the public stale retirement
+  is tried while nothing changed. Expected: it refuses (in this managed Work
+  with ``task-validation-managed-repository-unported``), the register stays
+  ``ready``, and
+  the public reconciliation then records the verdict. On images up to
+  ``a308f5d9eb`` that refused retirement committed a stale intention and the
+  verdict was then refused ``review-progress-mode-changed`` (finding C7).
+
+In ``engaged`` the stale retirement is first tried while nothing changed: it
+must refuse (same managed refusal) and leave the register
+as found, and the verdict must still reconcile afterwards.
+
+Since the wait-for-publication rule, once lot A is reconciled to a favourable
+opinion the watch waits for its publication and does not review lot B
+(``engaged``, ``claim-recheck``).
+
 Every watch observation also records whether the controls role refused the
 recorded controls of an unchanged candidate (``native-validation-source-changed``,
 finding P-07): a control's own generated output in the candidate workspace is
@@ -84,7 +132,18 @@ BREAKPOINT = 'swarm_engine::root_store::review_preview::reviewer_candidate::publ
 # Candidate custody acquired by a verdict publication right after its intention
 # is committed. The instantiation is named exactly: the same generic function
 # is also called earlier, while observing the reviewer process.
-ENGAGED = 'reviewer_candidate::sources::job::<swarm_engine::root_store::review_preview::reviewer_candidate::publication::Outcome'
+# Inside the publication transaction, entering the certificate write: the
+# intention is committed, nothing else is. (Before the verdict guards ran ahead
+# of the intention, the stop was the candidate custody, ``sources::job``.)
+ENGAGED = 'reviewer_candidate::publication::public_file$'
+# Entering the register write of the intention: the verdict's guards have all
+# passed and the intention is not committed yet.
+COMMITTING = 'reviewer_candidate::progress::commit_publication$'
+# Refusal of a stale retirement when no setting changed, in a managed Work:
+# its check of the sources is not ported for a managed repository, so the
+# engine refuses there instead of concluding "still applicable" (observed on
+# image 52c862a8, s01-e1-bench-v10/red-retire-refused-ready).
+STALE_UNPORTED = 'task-validation-managed-repository-unported'
 # That earlier call: the job is claimed and the reviewer has not produced an original.
 AWAITING = 'reviewer_candidate::sources::job::<core::option::Option<swarm_engine::root_store::review_preview::reviewer_candidate::material::Material>'
 REFUSAL = 'review-running-state-requires-reconciliation'
@@ -108,6 +167,10 @@ ALTERED_INPUT = 'managed-candidate-raw-source-changed'
 WAITING = 'mission-review-waiting'
 HOLD_EVENT = ('review-warn', 'selector-hold', REFUSAL, 'warn', 'refused', 'reconcile-current-review')
 PASS_EVENT = ('review-info', 'selector-pass', None, 'info', 'observed', None)
+AWAITED = 'review-awaits-managed-publication'
+AWAIT_EVENT = ('review-warn', 'selector-await', AWAITED, 'warn', 'refused', 'publish-reviewed-task')
+RECONCILE_EVENT = ('review-info', 'selector-reconcile', None, 'info', 'observed', None)
+AUTOMATIC = 'review_departed_owner_reconciliation'
 
 
 def watch_program(prefixes, reviewer_prompt, review_program):
@@ -184,7 +247,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ['binary', 'sources', 'source-inventory', 'previous', 'output']:
         p.add_argument('--' + name, type=Path, required=True)
-    p.add_argument('--case', choices=['ready-departed', 'engaged', 'live-owner', 'awaiting-original', 'claim-retired', 'claim-recheck', 'controls-altered'], default='ready-departed')
+    p.add_argument('--case', choices=['ready-departed', 'engaged', 'live-owner', 'awaiting-original', 'claim-retired', 'claim-recheck', 'controls-altered', 'auto-ready', 'auto-engaged', 'auto-changed-settings', 'settings-changed-ready', 'settings-changed-engaged', 'guards-no-effect', 'retire-refused-ready'], default='ready-departed')
     a = p.parse_args()
     binary = a.binary.resolve(strict=True); previous = a.previous.resolve(strict=True); out = a.output.resolve()
     out.mkdir(mode=0o700, exist_ok=False)
@@ -232,7 +295,12 @@ def main():
                 if not str(event.get('phase', '')).startswith('selector-') or event['facts'].get('review_id') != review_id:
                     continue
                 assert event['component'] == 'swarm-engine' and event['family'] == 'review' and event['operation'] == 'task-review', event
-                assert event['facts']['reconciliation_required'] is True and event['facts']['passed_over'] == (event['cause'] is None), event
+                if event['phase'] == 'selector-reconcile':
+                    assert event['cause'] is None and event['facts']['passed_over'] is False and event['facts']['reconciliation_started'] is True, event
+                elif event['phase'] == 'selector-await':
+                    assert event['cause'] == AWAITED and event['facts']['publication_awaited'] is True and event['facts']['passed_over'] is False, event
+                else:
+                    assert event['facts']['reconciliation_required'] is True and event['facts']['passed_over'] == (event['cause'] is None), event
                 found.append((kind, event['phase'], event['cause'], event['level'], event['outcome'], event.get('resume')))
             return found
 
@@ -255,12 +323,28 @@ def main():
             assert left < waiting, ('planner drain made no progress', waiting, left)
             drained.append(dict(claim=step['claim_id'], pending_before=waiting, pending_after=left))
 
+        def select_automatic(event):
+            """Switch the saved reconciliation mode to automatic through the public
+            settings operations (preview, then apply with its token)."""
+            saved_settings = call(event + '-before', ['engine-settings', 'show'])
+            assert saved_settings['values'][AUTOMATIC] == '0', saved_settings['values'].get(AUTOMATIC)
+            change = dict(schema_version=saved_settings['schema_version'], event_id=event,
+                expected_revision=saved_settings['revision'], reason='Let the conductor reconcile a departed owner review',
+                values={**saved_settings['values'], AUTOMATIC: '1'}, preview_token='')
+            change['preview_token'] = call(event + '-preview', ['engine-settings', 'preview'], change)['preview_token']
+            call(event + '-apply', ['engine-settings', 'apply'], change)
+            assert call(event + '-after', ['engine-settings', 'show'])['values'][AUTOMATIC] == '1'
+
+        if a.case in ('auto-ready', 'auto-engaged'):
+            # Before lot A's review starts: a review is bound to the settings
+            # revision of its claim and cannot be published under another one.
+            select_automatic('candidate-automatic-reconciliation')
         a_intent = intent('candidate-review-a', lots['a'])
         call('a-inputs', ['task', 'review-inputs', work], a_intent)
         install(provider_program(dict(case='pass', source='', marker_event=a_intent['event_id'])))
         a_intent['expected_revision'] = show('a-pre-admission')['revision']
         hold = out / 'release-owner' if a.case == 'live-owner' else None
-        location = {'engaged': ('rbreak', ENGAGED), 'awaiting-original': ('rbreak', AWAITING), 'controls-altered': ('rbreak', AWAITING),
+        location = {'engaged': ('rbreak', ENGAGED), 'auto-engaged': ('rbreak', ENGAGED), 'settings-changed-engaged': ('rbreak', ENGAGED), 'awaiting-original': ('rbreak', AWAITING), 'controls-altered': ('rbreak', AWAITING),
                     'claim-retired': ('break', CLAIMED)}.get(a.case, ('break', BREAKPOINT))
         debugger = stopped_under_debugger(binary, root, work, a_intent, environment, out, location, hold)
         stopped_state = show('a-stopped'); a_review = task(stopped_state, lots['a'])['independent_review']
@@ -291,7 +375,7 @@ def main():
             assert a_register[0][2] == fixture.digest(body), a_register
         if a.case in ('awaiting-original', 'claim-retired', 'controls-altered'):
             pass
-        elif a.case == 'engaged':
+        elif a.case in ('engaged', 'auto-engaged', 'settings-changed-engaged'):
             assert a_register[0][0] == 'publication_committed' and a_register[0][1] == 3 and a_register[0][3] and a_register[0][4] == 'verdict', a_register
         else:
             assert a_register[0][0] == 'ready' and a_register[0][1] == 2 and a_register[0][3] is None, a_register
@@ -364,17 +448,20 @@ def main():
                 "kill -INT \"$pid\"\n").encode())
             argv = ['gdb', '-q', '-batch', '-ex', 'set confirm off', '-ex', 'set pagination off', '-ex', 'set non-stop on',
                     '-ex', 'set follow-fork-mode parent', '-ex', 'set detach-on-fork on', '-ex', 'handle SIGINT nostop noprint pass',
-                    '-ex', 'rbreak ' + CLAIMING, '-ex', "run > '" + str(produced) + "'",
+                    '-ex', 'rbreak ' + CLAIMING,
+                    # The arguments are repeated on ``run``: a bare ``run > file`` replaces
+                    # them and the watch only printed its usage (first candidate run, retained).
+                    '-ex', "run 'mission' 'watch' '" + work + "' '--root' '" + str(root) + "' '--json' > '" + str(produced) + "'",
                     '-ex', "python open(" + repr(str(target / 'watch.pid')) + ", 'w').write(str(gdb.selected_inferior().pid))",
                     '-ex', "shell sh '" + str(script) + "'", '-ex', "shell sh '" + str(stopper) + "' >/dev/null 2>&1 </dev/null &",
-                    '-ex', 'continue -a',
-                    '--args', str(binary), 'mission', 'watch', work, '--root', str(root), '--json']
+                    '-ex', 'continue -a', str(binary)]
             fixture.publish(target / 'command.json', dict(argv=argv, global_watchdog=None))
             done = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL, env=environment)
             fixture.publish(target / 'watch.stdout', done.stdout); fixture.publish(target / 'watch.stderr', done.stderr)
             text = done.stdout.decode(errors='replace'); stderr = done.stderr.decode(errors='replace')
             assert len(re.findall(r'Breakpoint \d+, ', text)) == 1, 'the watch must stop exactly once entering the claim'
             records = [json.loads(line) for line in produced.read_bytes().splitlines() if line.startswith(b'{')]
+            assert any(r.get('event') == 'mission-watch-started' for r in records), 'the watch did not start under gdb'
             after = show('after-' + label); b_review = task(after, lots['b']).get('independent_review') or {}
             observed = dict(label=label, exit=re.findall(r'exited with code (\d+)', text) or re.findall(r'exited normally', text),
                 stopped_by_helper=False, events=[r.get('event') for r in records],
@@ -411,6 +498,14 @@ def main():
             assert observed['a_register'] == expected_register and observed['a_original_unchanged'], observed
             assert not observed['controls_refused_unchanged_source'], observed
 
+        def awaited(observed, expected_register, expected_events):
+            """Require the watch to wait for lot A's publication: lot B not reviewed."""
+            assert observed['b_state'] is None and observed['review_calls'] == 1 and observed['a_state'] == 'passed', observed
+            assert observed['a_register'] == expected_register and observed['a_original_unchanged'], observed
+            assert len(observed['waiting']) == 1 and observed['waiting'][0]['reason'] == AWAITED \
+                and observed['waiting'][0]['recovery'] == 'publish-reviewed-task' and observed['exit'] == 0, observed
+            assert observed['a_selector_events'] == expected_events and not observed['controls_refused_unchanged_source'], observed
+
         def reconcile():
             """Recover lot A through the existing public operation; return its final register."""
             install(ack)
@@ -421,7 +516,108 @@ def main():
             assert final_register[0][0] == 'final' and final_register[0][1] == 4 and final_register[0][4] == 'verdict', final_register
             return final_register
 
-        if a.case == 'ready-departed':
+        if a.case in ('auto-ready', 'auto-engaged'):
+            # Automatic mode was selected before lot A's review; nothing else
+            # differs from ``ready-departed`` / ``engaged`` until the watch runs.
+            observed = watch('watch-automatic')
+            # The watch reconciled lot A itself: one recorded review, lot A's own,
+            # without a reviewer call; lot B is not reviewed while lot A awaits publication.
+            produced = (out / 'watch-automatic' / 'watch.stdout').read_bytes().splitlines()
+            recorded = [r for r in map(json.loads, (line for line in produced if line.startswith(b'{'))) if r.get('event') == 'mission-review-recorded']
+            assert len(recorded) == 1 and recorded[0]['review_id'] == a_review['id'] and recorded[0]['review_recorded'] \
+                and not recorded[0]['replayed'] and not recorded[0]['task_accepted'], recorded
+            assert observed['a_state'] == 'passed' and observed['b_state'] is None and observed['review_calls'] == 1, observed
+            # The next pass may already have recorded its wait for lot A's publication
+            # (observed on image 95450007: journal event written, watch stopped before
+            # announcing it).
+            assert observed['a_original_unchanged'] and observed['a_selector_events'] in ([RECONCILE_EVENT], [RECONCILE_EVENT, AWAIT_EVENT]), observed
+            assert not observed['controls_refused_unchanged_source'] and observed['exit'] == 0, observed
+            # The helper's stop may land after the next pass, which then waits for lot A's publication.
+            assert all(w['reason'] == 'review-awaits-managed-publication' for w in observed['waiting']) and len(observed['waiting']) <= 1, observed
+            final_register = observed['a_register']
+            assert final_register[0][0] == 'final' and final_register[0][1] == 4 and final_register[0][4] == 'verdict', final_register
+        elif a.case == 'auto-changed-settings':
+            # The mode is switched after lot A's review was claimed: that review is
+            # bound to the earlier settings revision, so the selector must not try
+            # to reconcile it (on image 74b1f5bf it did, engaged the publication and
+            # was refused review-guard-generation-changed). Manual behaviour applies.
+            select_automatic('candidate-automatic-after-claim')
+            reviewed(watch('watch'), a_register)
+            assert watches[-1]['a_state'] == 'running' and watches[-1]['a_job'] == job_before and watches[-1]['a_review_record_unchanged']
+            assert watches[-1]['a_selector_events'] == [PASS_EVENT], watches[-1]
+            final_register = a_register
+        elif a.case in ('settings-changed-ready', 'settings-changed-engaged'):
+            # Any saved settings change moves the revision lot A's review is bound to.
+            select_automatic('candidate-settings-after-claim')
+            install(ack)
+            refusal = call('a-reconcile-refused', ['task', 'review-reconcile', a_review['id']], success=False)
+            assert refusal['error'] == 'review-guard-generation-changed', refusal
+            after_refusal = register(a_review['id'])
+            fixture.publish(out / 'a-after-refusal.json', dict(register=after_refusal, job=rows(owned, job_sql, (a_review['id'],))))
+            # The refusal is known before any intention: a ready register stays ready.
+            assert after_refusal == a_register and rows(owned, job_sql, (a_review['id'],)) == job_before, after_refusal
+            assert task(show('after-refusal'), lots['a'])['independent_review'] == a_review
+            retired = call('a-retire-stale', ['task', 'review-retire-stale', a_review['id']])
+            assert retired['review_recorded'] and not retired['verdict_applicable'] and not retired['replayed'] and not retired['task_accepted'], retired
+            final_register = register(a_review['id'])
+            # The intention finalized is the one that was committed: an engaged
+            # verdict keeps its identifier and recorded mode, nothing is rewritten.
+            expected_mode = 'verdict' if a.case == 'settings-changed-engaged' else 'stale-original'
+            assert final_register[0][0] == 'final' and final_register[0][1] == 4 and final_register[0][4] == expected_mode, final_register
+            completed = [json.loads(m) for (m,) in rows(owned, "SELECT message FROM agent_logs WHERE kind LIKE 'review-%' ORDER BY seq", ())]
+            completed = [e for e in completed if e.get('phase') == 'intent-completed-stale' and e['facts'].get('review_id') == a_review['id']]
+            fixture.publish(out / 'a-intent-completed.json', completed)
+            if a.case == 'settings-changed-engaged':
+                assert final_register[0][3] == a_register[0][3], (final_register, a_register)
+                assert len(completed) == 1 and completed[0]['level'] == 'warn' and completed[0]['cause'] == 'review-verdict-intention-retired-stale' \
+                    and completed[0]['facts']['intent_id'] == a_register[0][3] and completed[0]['facts']['verdict_published'] is False, completed
+                assert not retired.get('review_diagnostic_failures'), retired
+            else:
+                assert completed == [], completed
+            retired_job = rows(owned, job_sql, (a_review['id'],))
+            assert retired_job[0][0] == 'refused' and retired_job[0][2] and retired_job[0][3], retired_job
+            assert task(show('after-retire'), lots['a'])['independent_review']['state'] not in ('running', 'passed')
+            assert private.read_bytes() == frame, 'the retirement must keep the original'
+            # The retirement replays without a second effect.
+            replay = call('a-retire-replay', ['task', 'review-retire-stale', a_review['id']])
+            assert replay['replayed'] and not replay['verdict_applicable'] and register(a_review['id']) == final_register, replay
+        elif a.case == 'retire-refused-ready':
+            install(ack)
+            still = call('a-retire-still-applicable', ['task', 'review-retire-stale', a_review['id']], success=False)
+            assert still['error'] == STALE_UNPORTED, still
+            after_refusal = register(a_review['id'])
+            fixture.publish(out / 'a-after-refusal.json', dict(register=after_refusal, job=rows(owned, job_sql, (a_review['id'],))))
+            # A refused retirement commits no intention: the verdict stays possible.
+            assert after_refusal == a_register and rows(owned, job_sql, (a_review['id'],)) == job_before, after_refusal
+            assert task(show('after-refusal'), lots['a'])['independent_review'] == a_review
+            final_register = reconcile()
+        elif a.case == 'guards-no-effect':
+            def tree():
+                """Digest every file of the fixture root; evidence only."""
+                return {str(p.relative_to(root)): fixture.digest(p.read_bytes()) for p in sorted(root.rglob('*')) if p.is_file() and not p.is_symlink()}
+            sidecar = lambda name: name.endswith(('-wal', '-shm', '-journal'))
+            before_tree = tree(); install(ack)
+            argv = ['gdb', '-q', '-batch', '-ex', 'set confirm off', '-ex', 'set pagination off',
+                    '-ex', 'set follow-fork-mode parent', '-ex', 'set detach-on-fork on', '-ex', 'rbreak ' + COMMITTING,
+                    '-ex', 'run', '-ex', 'kill', '--args', str(binary), 'task', 'review-reconcile', a_review['id'], '--root', str(root), '--json']
+            fixture.publish(out / 'guards-only.command.json', dict(argv=argv, global_watchdog=None))
+            done = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL, env=environment)
+            fixture.publish(out / 'guards-only.gdb.stdout', done.stdout); fixture.publish(out / 'guards-only.gdb.stderr', done.stderr)
+            text = done.stdout.decode(errors='replace')
+            assert len(re.findall(r'Breakpoint \d+, ', text)) == 1 and 'killed' in text, 'the reconciliation must stop once entering its intention'
+            guarded_tree = tree()
+            difference = dict(added=sorted(set(guarded_tree) - set(before_tree)), removed=sorted(set(before_tree) - set(guarded_tree)),
+                changed=sorted(n for n in set(before_tree) & set(guarded_tree) if before_tree[n] != guarded_tree[n]))
+            fixture.publish(out / 'guards-only-difference.json', difference)
+            assert register(a_review['id']) == a_register and rows(owned, job_sql, (a_review['id'],)) == job_before
+            written = [n for n in difference['added'] + difference['changed'] if n.startswith('.swarm/') and not sidecar(n) and not n.endswith(('.db', '.sqlite', '.sqlite3'))]
+            assert written == [], written
+            # Witness: the complete publication does write under .swarm/.
+            final_register = reconcile(); published_tree = tree()
+            published = sorted(n for n in set(published_tree) - set(guarded_tree) if n.startswith('.swarm/') and not sidecar(n))
+            fixture.publish(out / 'published-files.json', published)
+            assert published, 'the complete reconciliation must create its public files'
+        elif a.case == 'ready-departed':
             reviewed(watch('watch'), a_register)
             assert watches[-1]['a_state'] == 'running' and watches[-1]['a_job'] == job_before and watches[-1]['a_review_record_unchanged']
             assert watches[-1]['a_selector_events'] == [PASS_EVENT], watches[-1]
@@ -429,9 +625,14 @@ def main():
         elif a.case == 'engaged':
             # Publication intention committed, owner gone: never passed over.
             refused(watch('watch-engaged'))
+            # Nothing changed: the stale retirement may not take this verdict.
+            still = call('a-retire-still-applicable', ['task', 'review-retire-stale', a_review['id']], success=False)
+            assert still['error'] == STALE_UNPORTED, still
+            assert register(a_review['id']) == a_register and rows(owned, job_sql, (a_review['id'],)) == job_before
             final_register = reconcile()
-            reviewed(watch('watch-after-reconcile'), final_register)
-            assert watches[-1]['a_selector_events'] == [HOLD_EVENT], watches[-1]
+            # Lot A now holds a favourable opinion awaiting publication: the watch
+            # waits for it and opens no review of lot B (cumulative candidates).
+            awaited(watch('watch-after-reconcile'), final_register, [HOLD_EVENT, AWAIT_EVENT])
         elif a.case == 'claim-recheck':
             # Lot A becomes engaged after the selector passed it over and before
             # lot B's claim: a real reconciliation killed right after its intention.
@@ -450,10 +651,13 @@ def main():
             assert len(observed['waiting']) == 1 and observed['waiting'][0]['reason'] == REFUSAL, observed
             assert observed['a_state'] == 'running' and observed['a_job'] == job_before and observed['a_original_unchanged'], observed
             # The selector passed lot A over; the refusal came from lot B's claim.
-            assert observed['a_selector_events'] == [PASS_EVENT], observed
+            # A next pass may already have held on the now engaged lot A before the
+            # stop (observed on image 8b955bbe, s01-e1-bench-v11/claim-recheck).
+            assert observed['a_selector_events'] in ([PASS_EVENT], [PASS_EVENT, HOLD_EVENT]), observed
+            prior = observed['a_selector_events']
             assert not observed['controls_refused_unchanged_source'], observed
             final_register = reconcile()
-            reviewed(watch('watch-after-reconcile'), final_register)
+            awaited(watch('watch-after-reconcile'), final_register, prior + [AWAIT_EVENT])
         elif a.case == 'claim-retired':
             refused(watch('watch-claimed'))
             # Contract wait: retirement requires the claim's own recorded preflight
@@ -543,8 +747,20 @@ def main():
             reviewed(watch('watch-after-departure'), a_register)
             assert watches[-1]['a_selector_events'] == [HOLD_EVENT, PASS_EVENT], watches[-1]
             final_register = reconcile()
-        final = show('final'); b_id = watches[-1]['b_review_id']
-        if a.case in ('awaiting-original', 'controls-altered'):
+        final = show('final'); b_id = watches[-1]['b_review_id'] if watches else None
+        if a.case in ('auto-ready', 'auto-engaged', 'engaged', 'claim-recheck'):
+            # Lot A was reconciled; lot B waits for lot A's publication.
+            b_register = None
+            assert b_id is None and final['planning']['reviewer']['calls'] == 1
+            assert task(final, lots['a'])['independent_review']['state'] == 'passed'
+        elif a.case in ('guards-no-effect', 'retire-refused-ready'):
+            b_register = None
+            assert b_id is None and final['planning']['reviewer']['calls'] == 1
+        elif a.case in ('settings-changed-ready', 'settings-changed-engaged'):
+            # No watch ran: lot A retired as stale, lot B never reviewed.
+            b_register = None
+            assert b_id is None and final['planning']['reviewer']['calls'] == 1
+        elif a.case in ('awaiting-original', 'controls-altered'):
             # Lot A is left as found for its owner's recovery path; lot B stays unreviewed.
             b_register = None
             assert b_id is None and final['planning']['reviewer']['calls'] == 1

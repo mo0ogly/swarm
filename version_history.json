@@ -2053,6 +2053,30 @@
       {
         "fr": "Conducteur : une revérification de contrôles ou une demande de revue devenue périmée parce qu’un autre rôle a écrit entre-temps est reprise au passage suivant. Une revue en attente de réconciliation met le rôle de revue en attente, annoncée une fois, au lieu d’arrêter le conducteur.",
         "en": "Conductor: a controls recheck or a review request made stale because another role wrote meanwhile is taken up again on the next pass. A review awaiting reconciliation puts the review role on hold, announced once, instead of stopping the conductor."
+      },
+      {
+        "fr": "Conducteur : dans un travail géré, aucune nouvelle revue n’est ouverte tant qu’un avis favorable encore publiable attend sa publication ; cette attente est annoncée une fois et inscrite au journal de mission. Un avis devenu périmé ne bloque rien.",
+        "en": "Conductor: in a managed work, no new review is opened while a still publishable favourable opinion awaits its publication; that wait is announced once and recorded in the mission journal. An opinion that has become stale blocks nothing."
+      },
+      {
+        "fr": "Réglages : nouveau choix « Revue — réconciliation quand le propriétaire est parti », manuelle par défaut. En mode automatique, le conducteur applique lui-même l’original déjà enregistré d’une revue dont le propriétaire est parti, sans nouvel appel au vérificateur. Schéma des réglages 55.",
+        "en": "Settings: new choice “Review — reconciliation when the owner has left”, manual by default. In automatic mode the conductor itself applies the already recorded original of a review whose owner has left, without any new call to the reviewer. Settings schema 55."
+      },
+      {
+        "fr": "Revue : une revue reste liée aux réglages de son départ. Si un réglage a changé, sa réconciliation est refusée avant d’engager la publication, et la revue peut être retirée comme périmée ; le mode automatique ne s’applique qu’aux revues commencées après son activation.",
+        "en": "Review: a review stays bound to the settings of its start. If a setting has changed, its reconciliation is refused before the publication is engaged, and the review can be retired as stale; the automatic mode only applies to reviews started after it was enabled."
+      },
+      {
+        "fr": "Revue : une revue dont la publication était engagée et qui ne peut plus aboutir parce qu’une dépendance a changé peut être retirée comme périmée, une fois son propriétaire parti. Ce retrait est tracé au journal de mission ; il refuse tant que l’avis reste applicable.",
+        "en": "Review: a review whose publication was engaged and can no longer complete because a dependency changed can be retired as stale once its owner has left. That retirement is recorded in the mission journal; it refuses while the opinion is still applicable."
+      },
+      {
+        "fr": "Suivi → Journaux : une lecture guidée présente, au-dessus du journal exact, les événements de revue structurés de la page avec leur niveau en toutes lettres, leur étape, leur cause et leur reprise. Le titre annonce le nombre d’avertissements et d’erreurs ; le numéro d’une entrée conduit à sa ligne dans le journal exact. Le journal exact, les filtres et l’export sont inchangés ; un code inconnu est affiché tel quel.",
+        "en": "Monitoring → Logs: a guided reading shows, above the exact log, the structured review events of the page with their level in words, their phase, cause and recovery. The title announces the number of warnings and errors; an entry's number leads to its row in the exact log. The exact log, the filters and the export are unchanged; an unknown code is displayed as written."
+      },
+      {
+        "fr": "Revue : la commande « swarm-rust task review-status » et la fiche de tâche de Conduite indiquent ce que le rôle de revue attend, pourquoi, et la reprise à lancer. Une revue antérieure au registre de publication fait attendre le conducteur au lieu de l’arrêter.",
+        "en": "Review: the “swarm-rust task review-status” command and the Conduite task card show what the review role waits for, why, and the recovery to run. A review older than the publication register makes the conductor wait instead of stopping it."
       }
     ]
   },

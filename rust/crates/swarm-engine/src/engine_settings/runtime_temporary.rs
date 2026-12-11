@@ -56,7 +56,7 @@ mod tests {
     fn installation_default_is_root_relative_and_current_schema() {
         let s = EngineSettingsValues::installation_defaults().unwrap();
         s.validate().unwrap();
-        assert_eq!(s.schema_version(), 54);
+        assert_eq!(s.schema_version(), 55);
         assert_eq!(s.runtime_temporary_directory().unwrap(), ".swarm-fixtures");
         assert_eq!(
             s.runtime_temporary_path(std::path::Path::new("/srv/p")).unwrap(),

@@ -1907,6 +1907,152 @@ de l'autre, qui doit repasser contrôles et revue), le chemin
 `changes_requested` managed (`native-managed-current-review-unported`), un
 superviseur réel.
 
+### Attentes du rôle de revue et réconciliation automatique
+
+Trois situations normales ne terminent plus le watch. Dans chacune, le rôle de
+revue finit sa passe sur une attente, le conducteur l'annonce **une fois** par
+l'événement `mission-review-waiting` (raison, reprise, `watch_continues`), puis
+reste muet aux passes suivantes, qui reposent chacune la question au moteur.
+
+| Situation | Refus du moteur | Journal de mission | Reprise |
+| --- | --- | --- | --- |
+| Revue retenue à réconcilier | `review-running-state-requires-reconciliation` | `selector-hold` (Warn) | `reconcile-current-review` |
+| Même refus rendu par la claim d'une autre tâche | idem | `selector-pass` déjà écrit | `reconcile-current-review` |
+| Avis favorable managed en attente de publication | `review-awaits-managed-publication` | `selector-await` (Warn) | `publish-reviewed-task` |
+
+Le watch n'attend que pour ces refus exacts, sans Work enregistré dans la chaîne
+d'erreur et sans sortie déjà écrite (`role_job::review_hold`). Une revue
+`running` sans ligne au registre est refusée dans une enveloppe nommant
+`review-running-job-ledger-missing` : c'est une anomalie, elle arrête le watch.
+
+**Pas de revue vouée à être refaite.** Les candidats managed sont cumulatifs :
+publier un avis favorable périme les autres candidats. Le sélecteur n'ouvre donc
+aucune revue tant qu'une tâche porte un avis favorable **encore publiable** :
+tâche `submitted`, revue `passed` de sa dernière tentative, et
+`previous_candidate` égal au candidat courant du dépôt
+(`planning_scope_context::task_awaits_publishable_managed_review`). Un avis
+devenu périmé après la publication d'une autre tâche ne bloque rien ; il lui
+faut un renouvellement de revue, pas une publication.
+
+**Réconciliation automatique (réglage v55).** Le réglage
+`review_departed_owner_reconciliation`, visible dans les réglages du moteur,
+vaut `0` (manuelle, défaut) ou `1` (automatique). En mode automatique, quand une
+revue retenue est enrôlée au registre en `ready` ou `publication_committed` et
+que la garde existante confirme le départ de son propriétaire, le sélecteur
+écrit un événement `selector-reconcile` (Info, « réconciliation commencée »)
+puis applique la réconciliation existante (`reconcile_task_review`) : l'original
+enregistré est publié, sans aucun appel au vérificateur, acceptation,
+remboursement ni changement de budget. Ce mode remplace alors le dépassement de
+S01-A pour une revue prête : elle est réconciliée au lieu d'être dépassée. Une
+installation antérieure à v55 reste en mode manuel jusqu'à adoption explicite.
+
+Limites : une revue sans original (`awaiting_original`) dont le propriétaire est
+mort fait attendre le rôle sans fin dans les deux modes ; un propriétaire encore
+vivant n'est jamais réconcilié ; si la réconciliation automatique échoue,
+l'erreur arrête le watch avec sa cause et l'événement `selector-reconcile` reste
+seul au journal (il dit « commencée », pas « faite »). Le banc n'a que deux
+lots : le cas à trois lots avec avis périmé est couvert par test unitaire
+seulement.
+
+**Une revue reste liée aux réglages de son départ.** Chaque revue enregistre la
+révision des réglages sous laquelle elle a été prise en charge, et sa
+publication est refusée sous toute autre révision
+(`review-guard-generation-changed`, `reviewer_native/guard.rs`). Activer le
+mode automatique est un changement de réglages : une revue déjà commencée à ce
+moment n'est donc **jamais** réconciliée automatiquement ; le sélecteur ne le
+tente pas et applique le comportement manuel. Sa reprise est le retrait
+explicite de la revue périmée. Le mode automatique ne vaut que pour les revues
+commencées après son activation.
+
+Ce garde-fou vient d'un échec observé : sur le binaire `74b1f5bf…`, le cas de
+banc activait le réglage après le départ de la revue ; le sélecteur a tenté la
+réconciliation, la publication a été engagée puis refusée, le watch est sorti
+et la revue est restée `publication_committed` alors qu'elle était `ready`
+(`s01-e1-bench-v8/auto-ready`, conservé). Le cas `auto-changed-settings` du
+banc reproduit cet ordre et exige maintenant le comportement manuel. L'attente
+de publication (T5) est prouvée rouge/vert (`s01-e1-bench-v7/recipe-t5-red-01`,
+`s01-e1-bench-v8/t5-waits`).
+
+**Les gardes du verdict passent une fois avant l'intention de publication.**
+Constat C5 du 10 décembre 2026, observé sur la racine conservée de cet échec
+(`s01-e1-bench-v8/c5-probe`, binaire `74b1f5bf…`) : une fois l'intention
+« verdict » inscrite puis le verdict refusé, le retrait explicite de la revue
+périmée refusait `review-progress-mode-changed` et la réconciliation refusait
+de nouveau `review-guard-generation-changed` ; aucune opération publique ne
+sortait la revue de cet état. La réconciliation manuelle passait par le même
+chemin. Correction (`publication.rs`, `mode_guards`) : pour un verdict dont
+le registre n'est pas encore engagé, toutes les gardes de la publication
+(original, propriétaire, politique de capture, cadre, révision des réglages,
+entrées retenues) sont lues une première fois, sous la garde empruntée du
+candidat (réinspection ; ses écritures éventuelles ne sont pas établies ici),
+sans mutation SQL et sans écrire le contexte public managed, qui n'est créé
+que dans la transaction de publication, après l'intention (constat C6 : la
+première version de cette lecture écrivait ce fichier avant l'intention) ; un refus connu d'avance laisse le registre tel quel
+(`ready`) et le retrait de revue périmée reste possible. La transaction de
+publication rejoue ensuite les mêmes gardes. Cas de banc :
+`settings-changed-ready`, `guards-no-effect`.
+
+La même lecture préalable vaut pour le retrait de revue périmée et pour
+l'archivage d'un original en échec (`mode_guards`). Constat C7 : un retrait
+périmé lancé sur une revue saine était refusé
+(`review-stale-original-still-applicable`) mais inscrivait d'abord son
+intention, et le verdict légitime était ensuite refusé
+`review-progress-mode-changed`. Un retrait refusé ne laisse plus rien. Cas de
+banc : `retire-refused-ready`. Le retrait d'une revue jamais démarrée garde
+l'ancien ordre : sa préparation écrit son journal de retrait.
+
+Limite observée en Work managed (binaire `52c862a8…`,
+`s01-e1-bench-v10/red-retire-refused-ready`) : quand aucun réglage n'a changé,
+le retrait périmé ne conclut pas « encore applicable » ; il refuse
+`task-validation-managed-repository-unported`, car sa comparaison des sources
+n'est pas portée pour un dépôt managed. Ce refus est sans effet. Le retrait
+périmé d'une revue managed n'est donc établi que pour les causes constatées
+avant cette comparaison (révision des réglages changée, planification en
+pause ou en échec, rapport modifié).
+
+**Une intention « verdict » engagée peut être achevée par le retrait périmé**
+(règle ET-07 amendée, décision du 10 décembre 2026). Sans cela, une intention
+engagée dont une dépendance change ensuite restait sans sortie publique. Sens
+unique : verdict → périmé seulement ; périmé → verdict et toute autre paire
+refusent toujours `review-progress-mode-changed`. Conditions : le propriétaire
+est confirmé parti (un publieur encore vivant ne perd jamais son intention) ;
+le retrait prouve lui-même, dans sa transaction, un changement réel de
+dépendance, sinon il refuse `review-stale-original-still-applicable` sans
+effet et le verdict reste reprenable. Rien n'est réécrit : la même intention
+est finalisée. Trace : le registre final garde le mode `verdict` à côté d'un
+job `refused`, écrits par la même transaction. Cette paire n'a pas d'autre
+origine : un verdict publié finit `recorded`, et seuls le mode verdict et ce
+retrait peuvent poursuivre une intention verdict (règle testée sur toutes les
+paires). Le journal n'est pas la trace : un événement de journal
+`intent-completed-stale` (Warn, cause
+`review-verdict-intention-retired-stale`, identifiants de revue, tâche et
+intention) est écrit après cette transaction, sans en changer l'issue. Effet
+partiel possible du verdict non publié : son certificat public et, pour une
+revue managed, son contexte public, créés en création seule, nommés par leur
+contenu ou leur original et non référencés par le Work ; ils restent sur
+disque. Au format de certificat hérité (nom dérivé de l'identifiant de revue),
+le retrait refuse `review-publication-public-artifact-changed` si ce fichier
+existe déjà : cas non traité. La reprise annoncée par `selector-hold` reste
+`reconcile-current-review` ; si elle refuse pour dépendance changée, la
+reprise est `task review-retire-stale`. Cas de banc :
+`settings-changed-engaged`, et dans `engaged` le refus du retrait tant que
+l'original reste applicable.
+
+Risques résiduels relevés en relecture (lecture seule, autre session) :
+
+- Si l'écriture du journal échoue (politique de journal illisible, plafond de
+  taille du message atteint), le refus d'attente sort dans une enveloppe de
+  diagnostics et le watch s'arrête à chaque passe, au lieu d'attendre. C'était
+  vrai pour `selector-hold` ; cela vaut maintenant aussi pour l'attente de
+  publication, état bien plus fréquent. Le plafond de message est un réglage
+  opérateur : une valeur trop basse arrêterait le watch dès qu'un avis
+  favorable attend.
+- En mode automatique, les réglages sont relus à chaque revue retenue ; une
+  erreur de lecture arrête le watch, là où le mode manuel attendait.
+
+Les preuves sur binaire qualifié de cette section sont données dans
+l'index `docs/recherche/S01A-E1-CANDIDAT-20261210.json`.
+
 ### Limites connues
 
 - **Portée pratique étroite.** L'état « prêt, non engagé, propriétaire parti »
@@ -1932,9 +2078,8 @@ superviseur réel.
   cas restants passent dans `s01a-candidate-v3-rest.json` (deux PASS, FAIL
   global sur un code de refus mal supposé par le banc) puis
   `s01a-candidate-v3-altered.json` (PASS). Les échecs sont conservés.
-- Tout refus d'un rôle termine encore le watch, y compris le refus normal du
-  sélecteur sur une revue retenue : le watch ne reste en service que si aucun
-  rôle ne refuse. Les cas « contrôles » et « reviewer » sur Work déplacé sont corrigés
+- Un refus de rôle termine le watch, sauf les attentes nommées dans « Attentes
+  du rôle de revue » et les observations périmées décrites plus haut. Les cas « contrôles » et « reviewer » sur Work déplacé sont corrigés
   (voir ci-dessus).
 - Constat P-08, corrigé (voir « Avis favorable en attente de publication ») ; description d'origine : quand les deux lots managed ont une revue `passed` sans
   acceptation, le rôle planificateur refuse
@@ -1984,3 +2129,57 @@ superviseur réel.
 - Reviewer inerte local : fournisseurs distants, descendants échappés et
   plusieurs reviewers actifs ne sont pas couverts.
 - Pas d'entrée dans l'historique des versions ; rien d'installé.
+
+### Lire ce que le rôle de revue attend (lot S01-X)
+
+`RootStore::review_waits(work)` (`reviewer_native/wait_status.rs`) décrit, en
+lecture seule, chaque attente du rôle de revue d'un Work : revue en cours
+retenue (`kind: reconciliation`) ou avis favorable managed en attente de
+publication (`kind: publication`). Pour une revue retenue : état du registre
+(`historical`, `awaiting_original`, `ready`, `publication_committed`), mode
+d'intention, propriétaire (`departed`, `present`, `unknown`), réglages
+inchangés depuis la claim ou non, réconciliation automatique applicable ou
+non. La reprise est calculée par une seule table, testée sur toutes les
+combinaisons :
+
+| Situation | Reprise |
+| --- | --- |
+| avis favorable publiable non publié | `publish-reviewed-task` |
+| propriétaire présent ou non confirmé parti | `wait-for-review-owner` |
+| aucun original (`awaiting_original`) | `retire-unstarted-review` |
+| original en échec archivable, ou échec avant toute autorisation | `reconcile-current-review` |
+| original applicable, réglages inchangés | `reconcile-current-review` |
+| original applicable, réglages changés, retrait périmé applicable | `retire-stale-review` |
+| original applicable, réglages changés, retrait périmé inapplicable | `no-public-recovery` |
+| original illisible ou inapplicable à ce job | `no-public-recovery` |
+| intention engagée dans un autre mode | continuer dans ce mode |
+
+« Applicable » et « archivable » sont les tests mêmes des préparations
+concernées, partagés par fonction et non recopiés :
+`publication::original_applicable` (verdict),
+`failure::failed_original_applicable` (original en échec),
+`stale::stale_original_applicable` (retrait périmé). Aucune opération n'est
+conseillée pour un original que sa préparation refuserait. Limite : la reprise est calculée sur le
+registre, le propriétaire, l'original et la révision des réglages seulement ;
+une autre dépendance changée (entrées retenues, rapport, planification) n'est
+pas observée et l'opération conseillée peut encore refuser — en Work managed,
+le retrait périmé refuse alors aussi `task-validation-managed-repository-unported`.
+Un propriétaire `unknown` et un original `unavailable` couvrent aussi une
+lecture en échec dont la cause n'est pas conservée.
+
+Consommateurs, tous sur cette même lecture : l'événement `selector-hold` du
+journal (sa reprise n'est plus toujours `reconcile-current-review`),
+l'annonce `mission-review-waiting` du watch, la commande
+`swarm-rust task review-status WORK --root ROOT [--json]` et le champ `wait`
+de la route protégée `/api/v1/agent-logs/task-actions?review_revision=…`,
+affiché dans la fiche de tâche de Conduite (bloc « Revue en attente », sans
+bouton d'action). La reprise est un conseil : l'opération qu'elle nomme
+rejoue toutes ses gardes et peut encore refuser. Une lecture en échec refuse
+la réponse ; elle n'est jamais présentée comme « aucune attente ».
+
+Une revue antérieure au registre de publication (`historical`) est l'attente
+normale « réconciliation requise », dans le sélecteur comme dans la claim ;
+elle n'arrête plus le watch (constat RV-1 de la revue indépendante).
+
+**Statut au 11 décembre 2026 : écrit, non compilé, non testé** (disque de
+compilation externe hors ligne).
