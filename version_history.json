@@ -2039,6 +2039,50 @@
         "en": "task.submit submission journal: a refusal carrying a nonexistent claimed agent writes no row — the shared agent_logs→agents foreign key (foreign_keys=ON) forbids it, including for an empty id. The trace lives at the call site (stable code in the CLI/API response, the daemon attribution ledger for a relayed call). Regression guard on an FK-enabled schema; Admin-Debug FR/EN doc."
       },
       {
+        "fr": "Revue native : une revue interrompue dont l’original est complet, la publication non engagée et le propriétaire parti ne bloque plus la revue des autres tâches. Les décisions du sélecteur de revue sont inscrites une fois au journal de mission.",
+        "en": "Native review: an interrupted review whose original is complete, whose publication is not engaged and whose owner has left no longer blocks the review of other tasks. The review selector's decisions are recorded once in the mission journal."
+      },
+      {
+        "fr": "Conducteur : la revérification de contrôles déjà enregistrés d’une tâche gérée ne compte plus les fichiers écrits par ces contrôles comme une modification de la source ; une entrée réellement modifiée reste refusée.",
+        "en": "Conductor: rechecking already recorded controls of a managed task no longer counts the files those controls wrote as a source change; a really modified input is still refused."
+      },
+      {
+        "fr": "Conducteur : un avis favorable sur une tâche gérée attend sa publication sans arrêter la planification ; il est remis au planificateur après la publication.",
+        "en": "Conductor: a favourable opinion on a managed task waits for its publication without stopping planning; it is delivered to the planner after publication."
+      },
+      {
+        "fr": "Conducteur : une revérification de contrôles ou une demande de revue devenue périmée parce qu’un autre rôle a écrit entre-temps est reprise au passage suivant. Une revue en attente de réconciliation met le rôle de revue en attente, annoncée une fois, au lieu d’arrêter le conducteur.",
+        "en": "Conductor: a controls recheck or a review request made stale because another role wrote meanwhile is taken up again on the next pass. A review awaiting reconciliation puts the review role on hold, announced once, instead of stopping the conductor."
+      },
+      {
+        "fr": "Conducteur : dans un travail géré, aucune nouvelle revue n’est ouverte tant qu’un avis favorable encore publiable attend sa publication ; cette attente est annoncée une fois et inscrite au journal de mission. Un avis devenu périmé ne bloque rien.",
+        "en": "Conductor: in a managed work, no new review is opened while a still publishable favourable opinion awaits its publication; that wait is announced once and recorded in the mission journal. An opinion that has become stale blocks nothing."
+      },
+      {
+        "fr": "Réglages : nouveau choix « Revue — réconciliation quand le propriétaire est parti », manuelle par défaut. En mode automatique, le conducteur applique lui-même l’original déjà enregistré d’une revue dont le propriétaire est parti, sans nouvel appel au vérificateur. Schéma des réglages 55.",
+        "en": "Settings: new choice “Review — reconciliation when the owner has left”, manual by default. In automatic mode the conductor itself applies the already recorded original of a review whose owner has left, without any new call to the reviewer. Settings schema 55."
+      },
+      {
+        "fr": "Revue : une revue reste liée aux réglages de son départ. Si un réglage a changé, sa réconciliation est refusée avant d’engager la publication, et la revue peut être retirée comme périmée ; le mode automatique ne s’applique qu’aux revues commencées après son activation.",
+        "en": "Review: a review stays bound to the settings of its start. If a setting has changed, its reconciliation is refused before the publication is engaged, and the review can be retired as stale; the automatic mode only applies to reviews started after it was enabled."
+      },
+      {
+        "fr": "Revue : une revue dont la publication était engagée et qui ne peut plus aboutir parce qu’une dépendance a changé peut être retirée comme périmée, une fois son propriétaire parti. Ce retrait est tracé au journal de mission ; il refuse tant que l’avis reste applicable.",
+        "en": "Review: a review whose publication was engaged and can no longer complete because a dependency changed can be retired as stale once its owner has left. That retirement is recorded in the mission journal; it refuses while the opinion is still applicable."
+      },
+      {
+        "fr": "Suivi → Journaux : une lecture guidée présente, au-dessus du journal exact, les événements de revue structurés de la page avec leur niveau en toutes lettres, leur étape, leur cause et leur reprise. Le titre annonce le nombre d’avertissements et d’erreurs ; le numéro d’une entrée conduit à sa ligne dans le journal exact. Le journal exact, les filtres et l’export sont inchangés ; un code inconnu est affiché tel quel.",
+        "en": "Monitoring → Logs: a guided reading shows, above the exact log, the structured review events of the page with their level in words, their phase, cause and recovery. The title announces the number of warnings and errors; an entry's number leads to its row in the exact log. The exact log, the filters and the export are unchanged; an unknown code is displayed as written."
+      },
+      {
+        "fr": "Revue : la commande « swarm-rust task review-status » et la fiche de tâche de Conduite indiquent ce que le rôle de revue attend, pourquoi, et la reprise à lancer. Une revue antérieure au registre de publication fait attendre le conducteur au lieu de l’arrêter.",
+        "en": "Review: the “swarm-rust task review-status” command and the Conduite task card show what the review role waits for, why, and the recovery to run. A review older than the publication register makes the conductor wait instead of stopping it."
+      },
+      {
+        "fr": "Revue : l’annonce d’attente du conducteur nomme chaque revue concernée avec sa propre reprise, et n’annonce plus de reprise par défaut quand la lecture échoue. Une lecture d’attente en échec n’empêche plus d’ouvrir la fiche de tâche.",
+        "en": "Review: the conductor’s wait announcement names each review concerned with its own recovery and no longer announces a default recovery when the read fails. A failed wait read no longer prevents opening the task card."
+      },
+      {
         "fr": "Clôture opérateur d'un agent en échec dont le superviseur a disparu au redémarrage : `agent closure-preview` affiche l'empreinte du journal de fin d'origine, `agent close-abandoned` clôt l'agent en `failed` en conservant cet échec, tâche bloquée pour revue, sans relance ni acceptation. Preuve exigée : même hôte, démarrage antérieur. Rejeu sans écriture ; chaque refus est sans effet. `agent closure-candidates` liste les agents notés actifs et dit lesquels sont clôturables. L'aperçu exécute aussi le contrôle du dépôt géré et calcule la transition de la tâche, sans écriture. `agent closure-rehearse` exécute toute la clôture puis l'annule, pour savoir si elle aboutira. Correction : un agent resté `starting` sans instantané d'exécution peut maintenant être clos.",
         "en": "Operator closure of a failed agent whose supervisor vanished with a reboot: `agent closure-preview` prints the digest of the original completion journal, `agent close-abandoned` closes the agent as `failed` and keeps that failure, task blocked for review, no relaunch and no acceptance. Required proof: same host, earlier boot. Replay writes nothing; every refusal has no effect. `agent closure-candidates` lists the agents recorded active and says which can be closed. The preview also runs the managed-repository check and computes the task transition, without a write. `agent closure-rehearse` runs the whole closure and rolls it back, to know whether it will settle. Fix: an agent left `starting` without an execution snapshot can now be closed."
       }

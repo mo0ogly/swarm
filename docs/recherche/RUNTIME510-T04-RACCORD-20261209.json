@@ -1,0 +1,151 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-09",
+  "step": "T0.4",
+  "nature": "static reading of archived 510 sources and retained candidate records; nothing executed",
+  "head": "83cc90048dee743078109dc7176d7388f09621b8",
+  "verdict": "T0.4 established for a sequential managed journey; I-02 and I-03 observed; nonterminal-A baseline, lot A recovery after neighbour acceptance and T0.5 open",
+  "read": [
+    {
+      "path": "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/restored-effective-sources/rust/crates/swarm-engine/src/root_store/task_validation/process.rs",
+      "sha256": "decd57877c0481bbf6643ae4451c3cafa89ada37afd26b7149930bc00baf8162",
+      "bytes": 24623
+    },
+    {
+      "path": "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/restored-effective-sources/rust/crates/swarm-engine/src/root_store/task_validation.rs",
+      "sha256": "9baabe967896efd834c925144c13ff7cf145af91b35a50a449504ef0877e0dbf",
+      "bytes": 31578
+    },
+    {
+      "path": "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/restored-effective-sources/rust/crates/swarm-engine/src/root_store/task_validation/managed_execution.rs",
+      "sha256": "68af46019492648d54e4b0e6291980e01ef925dc87a43330cba45d34d369bbcb",
+      "bytes": 25307
+    },
+    {
+      "path": "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/restored-effective-sources/rust/crates/swarm-engine/src/review_contract.rs",
+      "sha256": "a91c8bcc8cd1457f7f752d98ae22d4d7227ed0ca6529f8e7daab909c7a2f67b8",
+      "bytes": 2944
+    },
+    {
+      "path": "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/restored-effective-sources/rust/crates/swarm-engine/src/managed_repository_controls.rs",
+      "sha256": "f70e2acf4e81ff3ad69446f031dd5dce91338c1bb1bffe15d01568c1eb8103de",
+      "bytes": 13165
+    },
+    {
+      "path": "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/restored-effective-sources/rust/crates/swarm-engine/src/managed_repository_candidate_store.rs",
+      "sha256": "ad7014b70959147abaf30e561b9b66b2f1e2bc2cd5d0cc5691616186dfbf0614",
+      "bytes": 69595
+    },
+    {
+      "path": "/run/media/fpizzi/SWARM2/tmp/swarm-model83-3_gvwqmc/.swarm/managed/w-9b2e6aa74f1b4fce69dbe17f/candidates/a190d84cd002780ddc6dd74d1d9a9bd2570e21cd8413c3b0a1df58233b263324/candidate.json",
+      "sha256": "67099dc5d88a94d3864cc3423d49dbe503636267de32070e0caff9866645b511",
+      "bytes": 4838
+    },
+    {
+      "path": "/run/media/fpizzi/SWARM2/tmp/swarm-model83-3_gvwqmc/.swarm/managed/w-9b2e6aa74f1b4fce69dbe17f/candidates/a8dc748026fadfe37560fb7b70e36fdb3f18cb51d6475d3d6a371e83f4abd13c/candidate.json",
+      "sha256": "55c53003f7d8e2964e06b789a9527e62a5a4340d643c1ab5de380d7d81eb7db9",
+      "bytes": 4846
+    },
+    {
+      "path": "rust/crates/swarm-engine/src/root_store/task_validation/process.rs",
+      "sha256": "ec0d6e4db4e068c4ba257d94f71bcd763615661812077b04d2f8dbc0ccc6cfca",
+      "bytes": 25735
+    },
+    {
+      "path": "rust/crates/swarm-engine/src/review_contract.rs",
+      "sha256": "a91c8bcc8cd1457f7f752d98ae22d4d7227ed0ca6529f8e7daab909c7a2f67b8",
+      "bytes": 2944
+    }
+  ],
+  "limits": [
+    "current-tree files carry unrelated uncommitted changes",
+    "no SQL database opened",
+    "assemble_managed_using not reread in the 510 archive"
+  ],
+  "bench": {
+    "date": "2026-12-09",
+    "work": "w-11bdf840da8b01d9964e5776",
+    "root": "/run/media/fpizzi/SWARM2/tmp/swarm-model83-lnjo8og_",
+    "status": "PASS_TWO_MANAGED_LOTS_SEQUENTIAL_ONLY",
+    "first_run": "FAIL retained (shared fixture race, corrected)",
+    "failed_run_root": "/run/media/fpizzi/SWARM2/tmp/swarm-model83-sx66kimd",
+    "evidence": {
+      "two-lots-01": "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/two-lots-01",
+      "two-lots-02": "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/two-lots-02",
+      "two-lots-recipe-01": "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/two-lots-recipe-01",
+      "two-lots-recipe-02": "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/two-lots-recipe-02",
+      "two-lots-01-diagnostic": "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/two-lots-01-diagnostic"
+    },
+    "result_sha256": "f8dc4c9208c85bf8ef60a2963b3dbcc0592b8fbb481b50b53a3f7eaf3cbafaca",
+    "comparison_sha256": "4675390a405646cbfc7862291121d6d5eeb4326779ed47d61059725e8dcb1662",
+    "archive": "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/t04-proof-20261209/t04-two-lots.tar.gz",
+    "archive_sha256": "2da3a7b336d2bd0ec01ec8135c6631fe2080442004df0810c02b5cf6546b0f6d",
+    "archive_files": 576,
+    "restore": "mkdir -m 700 NEW && tar -xzpf /run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/t04-proof-20261209/t04-two-lots.tar.gz -C NEW",
+    "restored_copy": "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/t04-proof-20261209/restored",
+    "restore_check": "diff -r of the five directories: identical",
+    "originals_kept": true,
+    "verify": {
+      "two-lots-recipe-01": "VERIFIED, recorded FAIL",
+      "two-lots-recipe-02": "VERIFIED, recorded PASS"
+    }
+  },
+  "variants": {
+    "date": "2026-12-09",
+    "status": "PASS_VARIANTS_I02_I03_OBSERVED",
+    "work": "w-11bdf840da8b01d9964e5776",
+    "evidence": [
+      "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/two-lots-variants-01",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/two-lots-variants-recipe-01"
+    ],
+    "result_sha256": "85bd046c2122b880e2d2c6582bee502247a4dc55b6213ed1d9fdd3fdb3545172",
+    "archive": "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/t04-variants-proof-20261209/t04-variants.tar.gz",
+    "archive_sha256": "086ed71ab67041b0f0505d52ecd022f5e136ce782b4aa2f292db23917fb5b9ac",
+    "archive_files": 77,
+    "archive_check": "every member reread from the archive and compared with its original by SHA-256",
+    "restore": "mkdir -m 700 NEW && tar -xzpf /run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/t04-variants-proof-20261209/t04-variants.tar.gz -C NEW",
+    "originals_kept": true,
+    "verify": "VERIFIED, recorded PASS",
+    "i02_refusal": "managed-candidate-raw-source-changed",
+    "i03_refusals": [
+      "managed-candidate-directory",
+      "task-validation-review-recovery-unported"
+    ]
+  },
+  "baseline": {
+    "date": "2026-12-09",
+    "status": "PASS_BASELINE_SELECTOR_MASKS_B",
+    "work": "w-ef23769dfce4968e354658b9",
+    "root": "/run/media/fpizzi/SWARM2/tmp/swarm-model83-ug402xqb",
+    "first_run": "FAIL retained (helper acknowledged an undelivered planner event)",
+    "method_defect": "PASS run: helper sent SIGINT early on the automatic_reviewer field; corrected; self-exit observed outside the recipe",
+    "watch_causes": [
+      "review-running-state-requires-reconciliation",
+      "native-validation-source-changed (first watch)",
+      "planning-activation-budget-exhausted (rerun)"
+    ],
+    "b_direct_review_admitted_while_a_running": true,
+    "evidence": [
+      "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/baseline-prep-01",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/baseline-01",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/baseline-01-diagnostic",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/baseline-02",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/baseline-02-watch-rerun",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/baseline-recipe-01",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/baseline-recipe-02",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/baseline-recipe-01.launch.log",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/baseline-recipe-02.launch.log",
+      "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/baseline-02-watch-rerun.log"
+    ],
+    "archive": "/run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/s01a-baseline-proof-20261209/s01a-baseline.tar.gz",
+    "archive_sha256": "a6f2f1ce7cfdc3020c9d9413bbebc0e1caaf321df9c64765c78eb75b14dbd727",
+    "archive_files": 460,
+    "archive_check": "every member reread from the archive and compared with its original by SHA-256",
+    "restore": "mkdir -m 700 NEW && tar -xzpf /run/media/fpizzi/SWARM2/swarm-evidence/runtime510-retention-6jd6k_zt/s01a-baseline-proof-20261209/s01a-baseline.tar.gz -C NEW",
+    "originals_kept": true,
+    "verify": {
+      "baseline-recipe-01": "VERIFIED, recorded FAIL",
+      "baseline-recipe-02": "VERIFIED, recorded PASS"
+    }
+  }
+}

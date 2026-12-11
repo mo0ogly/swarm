@@ -95,7 +95,7 @@ mod tests {
         let s = EngineSettingsValues::installation_defaults().unwrap();
         let p = s.preparation_call_policy().unwrap();
         // v52 adds the independent access mode group above the v46 call group.
-        assert_eq!(s.schema_version(), 54);
+        assert_eq!(s.schema_version(), 55);
         assert!(!p.enabled);
         assert_eq!((p.timeout_seconds, p.timeout_maximum_seconds), (300, 600));
     }

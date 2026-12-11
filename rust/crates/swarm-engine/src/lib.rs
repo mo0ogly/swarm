@@ -792,7 +792,7 @@ pub use planning_proposal::{decode_planning_proposal, PlanningProposal};
 mod planning_scope_context;
 
 #[cfg(target_os = "linux")]
-pub use root_store::{execute_planning_gate, PlanningRunOutcome, execute_review_gate, TaskReviewOutcome};
+pub use root_store::{execute_planning_gate, PlanningRunOutcome, execute_review_gate, TaskReviewOutcome, ReviewWait, REVIEW_WAIT_RECOVERIES, REVIEW_AWAITED, REVIEW_HOLD};
 pub use root_store::TaskReviewFileReader;
 
 #[cfg(target_os = "linux")]

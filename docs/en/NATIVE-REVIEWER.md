@@ -1572,3 +1572,520 @@ The focused managed control uses request version 2 for control preview,
 execution and reconciliation. Review, claim retirement and other shared
 request consumers keep version 1. Both formats reject caller-supplied actor,
 origin, command and producer fields.
+
+## Publication-progress register and review selector (E1, S01-A)
+
+Candidate on branch `claude/s01-e1-progress`. Not merged, not installed, no
+independent review. Fabrice's decision of 9 December 2026: E1 before the
+selector, on the managed path.
+
+### What the register adds
+
+The job ledger cannot tell a `permitted` job whose publication never started
+from one whose publication started and failed. The `native_review_progress`
+register (module `reviewer_native/progress.rs`) records that progress, one row
+per job, with a sequence used as the compare-and-swap key.
+
+```mermaid
+stateDiagram-v2
+    [*] --> awaiting_original: claim (same transaction)
+    awaiting_original --> ready: original written and synchronized
+    awaiting_original --> publication_committed: retirement without an original (unstarted)
+    ready --> publication_committed: intention committed before any effect
+    publication_committed --> final: terminal job phase (same transaction)
+    publication_committed --> publication_committed: failure or resumption in the same mode
+```
+
+Implemented behavior, exercised by the benches of 10 December 2026; the
+"retirement without an original" transition is exercised by the `claim-retired`
+case (claim retirement); the publisher's unstarted mode is covered by unit tests only.
+
+| Transition | Producer | Guarantee | Limit |
+| --- | --- | --- | --- |
+| Enrollment | `claim.rs`, in the claim transaction | The job and its row exist together or not at all | A job created by an earlier binary after the register exists has no row: it is refused `review-progress-enrollment-missing`, with no fallback to the historical path |
+| Ready | `runtime.rs::original_ready`, after the original is written | The original's hash is bound to the row | Does not say that the owner has stopped |
+| Intention | `publication.rs::engage`, own transaction, before candidate custody and any file | An engaged job never returns to ready; resumption only in the same mode | The claim retirement in `unstarted.rs` does not go through this path: see the next row |
+| Claim retirement | `unstarted.rs::retire_unstarted_task_review`, in the retirement transaction (commit `190a427b75`) | The row goes from `awaiting_original` to `final`, intention = retirement event, mode `claim-retired`; any other state refuses `review-unstarted-progress-conflict` | Exercised by the `claim-retired` case: row `final`, sequence 3, exact replay without change |
+| Final | `publication.rs::record_mode`, with the terminal phase | Same intention, same transaction | — |
+
+An epoch separates jobs older than the register (historical: reconciliation path
+unchanged, no proof of non-publication) from enrolled jobs.
+
+### Automatic selector
+
+`run_next_mission_review` passes over a `running` review only when
+`ready_departed_review` establishes, for that exact job: phase `permitted` with
+its permission; row enrolled, `ready`, with no intention; original reread, equal
+to the recorded hash, complete, waited, not failed, with a reply; owner confirmed
+departed and child absent by the existing guards. Otherwise the refusal
+`review-running-state-requires-reconciliation` is kept. The passed-over review
+is neither modified, reconciled nor refunded. The next task's claim rechecks, in
+its own transaction and on the automatic path only, that every other `running`
+review of the Work is still ready and unengaged. A direct `task review` by task
+ID keeps its behavior.
+
+Journal (commit `190a427b75`, `diagnostics.rs::selector`): each selector decision
+about a `running` review is written once to its producer's mission journal,
+through the restricted emitter of the review phases, correlated with that
+review. `selector-pass` (Info) when it is passed over; `selector-hold` (Warn,
+recovery `reconcile-current-review`) when the selector stops on it. The emitter
+deduplicates: one event per decision, not per watch cycle. A failed write never
+changes the decision; its code joins the next review's
+`review_diagnostic_failures` or wraps the returned error, and the write is
+attempted again at the next selection. Without a job row (no verified
+producer) no event is attributed. Exercised by the six cases of the v2 bench (SQL read
+of the journal). Display in the Admin screen not verified.
+
+### Evidence
+
+Qualified binary `7ddc295f0be71696f69cbbe48ad11b1a09ca7e1b80c0e64fe4ff09edf49edcae`
+(normal profile, no fixture feature), bench `tools/verification/s01a_candidate_bench.py`.
+Lot A's review is started under `gdb` and stopped at a chosen point; the binary
+is not modified.
+
+| Case | Lot A state | Observed |
+| --- | --- | --- |
+| `ready-departed` | `ready`, no intention, owner killed | The watch reviews lot B; A unchanged; A then reconciled → `final` |
+| `engaged` | `publication_committed`, owner killed | Selector refusal, B not reviewed; after A is reconciled, the watch reviews B |
+| `live-owner` | `ready`, owner held alive | Selector refusal, B not reviewed; after the owner dies, the watch reviews B |
+| `awaiting-original` | `awaiting_original`, owner killed before the reviewer | Selector refusal, B not reviewed |
+
+Second qualified binary `e4c9338dd52d7d22ae18e69f8f1a1cd961b8b65e87100047b01b57c8dcdb0055`
+(commit `190a427b75`), recipes `s01a-candidate-v2.json` and
+`s01a-candidate-v2-recheck.json`, evidence `swarm-evidence/s01-e1-bench-v2/`.
+The four cases above are replayed PASS, now with the selector journal: one
+`selector-pass` when A is passed over, one `selector-hold` when the selector
+stops, never twice for the same decision. Two cases added:
+
+| Case | Lot A state | Observed |
+| --- | --- | --- |
+| `claim-retired` | `claimed`, permission 0, owner killed right after the claim | Selector refusal; after the claim's recorded expiry, `task review-retire-unstarted` succeeds, row `final` sequence 3 mode `claim-retired`; exact replay without change; the watch then reviews lot A |
+| `claim-recheck` | `ready` at selection, engaged while the watch's reviewer thread is held before B's claim | The selector passed A over (`selector-pass`), B's claim refuses `review-running-state-requires-reconciliation`, B not reviewed, one call; after A is reconciled the watch reviews B |
+
+Third qualified binary `db5f453ac3dede27585277ea4114821fa8ea190ddd45a94ea8968fa3be2e35d5`
+(commit `1cb0627d2c`), evidence `swarm-evidence/s01-e1-bench-v3/`. The six
+cases are replayed PASS and a seventh is added. Change observed in every case:
+the watch no longer exits with `native-validation-source-changed` (see
+"Recheck of recorded controls" below). In `ready-departed` and `live-owner` the
+watch stops cleanly (exit 0, `mission-watch-stopped`) after reviewing lot B; it
+used to exit with code 2.
+
+| Case | Preparation | Observed |
+| --- | --- | --- |
+| `controls-altered` | As `awaiting-original`, then one retained input of lot B's candidate copy is really modified on disk | Before the change: lot B's recorded controls accepted by the controls role. After: refusal `managed-candidate-raw-source-changed`, no control rerun (`native_validation_jobs` rows unchanged), lot B's public validation unchanged, lot B not reviewed |
+
+### Recheck of recorded controls by the watch
+
+The watch's controls role (`run_next_mission_validation`) never reruns a
+control that is already recorded: it verifies that its receipt still matches
+the current source. For a managed task, the source recorded by the job covers
+the candidate files observed **before** the controls ran; files the controls
+then write in the same workspace are outputs. The current source is therefore
+recomputed over the initial selection retained by the job
+(`recorded_validation_source`, the same reobservation as publication and
+review), not over a new inventory of the workspace.
+
+Until commit `1cb0627d2c` this role used the public "fresh" preview, which
+inventories the whole workspace: a control's output counted as source and an
+unchanged candidate was refused with `native-validation-source-changed`, ending
+the watch on every cycle (finding P-07, also present on the 510 image). Direct
+proof of the cause: on a bench Root, lot B's fresh preview holds one more file
+than the job receipt, the control's own output, and its source digest differs
+from the recorded one.
+
+An ordinary Work, a task without a recorded job, or a job without a managed
+candidate keep the unchanged public preview. Refusals keep their causes: missing
+or altered original, missing or changed retained input, changed candidate,
+repository, producer or Root instance, paused mission. No journal event is
+added: a success would repeat on every cycle, and a refusal already surfaces
+with its stable code through the watch error.
+
+### Recheck of controls on a Work moved by another role
+
+The controls role reads the Work, then pins the candidate (Git, outside locks)
+before recomputing the source. If another role records a revision in between,
+the request built on the older snapshot was refused with
+`task-validation-revision-conflict`, and any role refusal ends the watch
+(finding P-09, also seen in the web server's embedded conductor).
+
+Since commit `83b3af2a7e` the managed recheck (`recorded_validation_source`)
+re-reads the Work inside its own short transaction, binds the source to that
+revision and verifies the evidence against that Work. If the task no longer
+awaits this recheck there (no longer `submitted`, a review appeared, different
+recorded controls), nothing is verified and the next cycle decides. No refusal
+is turned into a success: source and evidence are still recomputed and
+compared, only on the revision that is really current.
+
+Evidence: `tools/verification/p09_controls_stale.py` holds the watch's controls
+thread under `gdb` (non-stop mode, unchanged image) entering `acquire_job`,
+reads the revision, releases it up to its revision check, requires that the
+Work really moved, then observes whether it goes on to the next lot.
+
+| Image | Revision at hold → at check | Controls thread | Watch |
+| --- | --- | --- | --- |
+| `9039154e…` (before) | 28 → 29 | Never reaches lot B | Exits, `task-validation-revision-conflict` |
+| `913596a9…` (after) | 28 → 29 | Goes on to lot B | Killed by the bench at that point |
+
+Recipes `p09-controls-stale-red.json` (PASS verified,
+`swarm-evidence/s01-e1-bench-v4/recipe-p09-red-05`) and
+`p09-controls-recheck.json` (PASS verified, eight steps,
+`swarm-evidence/s01-e1-bench-v5/recipe-02`: this reproducer, the
+awaiting-publication journey, `ready-departed` and `controls-altered`).
+115 engine tests pass (filters `task_validation`, `reviewer_candidate`,
+`planning`), 17 ignored.
+
+**Reviewer role, same defect, fixed next** (Fabrice's decision of
+10 December 2026). Its review request carries the revision read by the
+selector; if another role writes before the claim, the engine refuses that
+stale request. Since commit `3de8d5cfe6` the watch
+(`role_job::deferred_review_request`) emits `mission-role-observation-stale`
+for phase `reviewer` and goes on to its next pass instead of exiting.
+Conditions, all required: reviewer role; no Work recorded by this pass and no
+output already written; no recorded revision anywhere in the error chain
+(every error after a claim is `WorkRecorded`); error exactly equal to the
+engine's revision refusal, `task-validation-revision-conflict` (source
+observation) or `review-revision-conflict` (candidate pin). Any other error,
+any cleanup or diagnostic envelope, any other role still ends the watch.
+Nothing is retried or refunded: the next pass re-reads the Work and every
+guard, budget and selector decision applies again. The event carries the
+causes and the facts `claim_recorded: false`, `provider_attempted: false`,
+`provider_retry_authorized: false`.
+
+The existing test `preclaim_revision_observation_defers_without_provider_retry`
+is unchanged: it keeps undeferred, for controls and reviewer, the planner's
+mutation guard error, which is a different error shape.
+
+Evidence: qualified binary `76e306bb86e889d5c5d5b7cc56151194bd494e3faba5bcf47ef3a938a10f2843`, recipe `p09-reviewer-deferred.json` PASS
+verified, eight steps (`swarm-evidence/s01-e1-bench-v6/recipe-01`). Mode
+`reviewer-deferred` of the reproducer: the watch does not exit, emits two
+`mission-role-observation-stale` events for phase `reviewer` (the second with
+no hold from the bench, during a planner step), then runs a real review up to
+its publication entry. On the previous image `913596a9…` the same journey
+exited with the refusal (`swarm-evidence/s01-e1-bench-v5/recipe-01` and
+`diag-01`, retained). Mode `recheck`, `ready-departed` and `engaged` are
+replayed PASS on this binary; the seven bench cases pass on `913596a9…`
+(`s01a-candidate-v5-rest`) and on this binary `76e306bb…`: two in the recipe
+above, four in `s01a-candidate-v6-rest` (overall FAIL, its ninth step being a
+fixture preparation that failed on `database is locked`, retained), the
+seventh in `s01a-candidate-v6-altered` (PASS verified). Nine `role_job` unit
+tests pass.
+
+Still outside the fix: a first controls run on a stale revision and the public
+preview of ordinary Works; rendering of this event in the Administration
+screen is not verified.
+
+### Favourable opinion awaiting publication: the planner waits
+
+In a managed Work a native `passed` review leaves the task `submitted` until
+`task publish`, which publishes the candidate and accepts the task in one
+transaction. In between, that task's `independent_review` input is not an input
+the planner can act on: its current evidence is the publication record, which
+does not exist yet, and no planner operation publishes or accepts.
+
+Since commit `34f813e617`, scope choice (`planning_step::choose`) and context
+selection (`planning_scope_context::observe`) skip that input and leave it
+undecided (`awaiting_managed_publication`). `planning step` then answers `idle`
+without an error and without changing the Work; mission status presents the
+same state as `review_awaiting_publication`. After `task publish` the input is
+delivered to the planner and verified by the unchanged strict check. A scope
+closure still refuses while that input is pending.
+
+The classification reads the recorded Work only: managed, task `submitted`,
+the event's current review in state `passed`, latest attempt. It applies
+neither to an ordinary Work, nor to an accepted task, nor to the
+`changes_requested`, `error` or `running` states, nor to an archived review. It
+grants no acceptance, publication or planner call. No journal event is added:
+the read repeats on every cycle and the state is already presented by mission
+status.
+
+Evidence: qualified binary `9039154ee62f00234eae70d1a3be54790c03e1ce89ded13c1a7496a7a4a0dad8`, recipe `p08-planner-wait.json` PASS verified
+(`swarm-evidence/s01-e1-bench-v4/recipe-01`). Tool
+`tools/verification/p08_planner_wait.py`: real review of lot A, `planning step`
+→ `idle` at an unchanged revision (previously refused with
+`managed-publication-record-required`, retained under `p08-probe*`), `task
+publish`, then `planning step` → `applied` on lot A's review input. Cases
+`ready-departed` and `engaged` are replayed PASS; in `engaged` the second watch
+stops with exit 0 instead of exiting with code 2. Unit test of the
+classification and 50 engine `planning` tests pass.
+
+Not covered: two favourable opinions at once (publishing one makes the other's
+candidate stale; it must be controlled and reviewed again), the managed
+`changes_requested` path (`native-managed-current-review-unported`), a real
+supervisor.
+
+### Waits of the review role and automatic reconciliation
+
+Three normal situations no longer end the watch. In each, the review role ends
+its pass on a wait, the conductor announces it **once** with the
+`mission-review-waiting` event (reason, recovery, `watch_continues`), then
+stays silent on later passes, each of which asks the engine again.
+
+| Situation | Engine refusal | Mission journal | Recovery |
+| --- | --- | --- | --- |
+| Retained review to reconcile | `review-running-state-requires-reconciliation` | `selector-hold` (Warn) | `reconcile-current-review` |
+| Same refusal returned by another task's claim | same | `selector-pass` already written | `reconcile-current-review` |
+| Favourable managed opinion awaiting publication | `review-awaits-managed-publication` | `selector-await` (Warn) | `publish-reviewed-task` |
+
+The watch waits only for these exact refusals, with no recorded Work in the
+error chain and no output already written (`role_job::review_hold`). A
+`running` review without its ledger row is refused inside an envelope naming
+`review-running-job-ledger-missing`: that is an anomaly and it ends the watch.
+
+**No review bound to be redone.** Managed candidates are cumulative: publishing
+a favourable opinion makes the other candidates stale. The selector therefore
+opens no review while a task holds a favourable opinion that is **still
+publishable**: task `submitted`, review `passed` for its latest attempt, and
+`previous_candidate` equal to the repository's current candidate
+(`planning_scope_context::task_awaits_publishable_managed_review`). An opinion
+made stale by another task's publication blocks nothing; it needs a refreshed
+review, not a publication.
+
+**Automatic reconciliation (setting v55).** The setting
+`review_departed_owner_reconciliation`, shown in the engine settings, is `0`
+(manual, default) or `1` (automatic). In automatic mode, when a retained review
+is enrolled in the register as `ready` or `publication_committed` and the
+existing guard confirms its owner departed, the selector writes one
+`selector-reconcile` event (Info, "reconciliation started") and then applies
+the existing reconciliation (`reconcile_task_review`): the recorded original is
+published, with no reviewer call, acceptance, refund or budget change. This
+mode then replaces S01-A's pass-over for a ready review: it is reconciled
+instead of passed over. An installation older than v55 stays manual until it
+adopts the setting explicitly.
+
+Limits: a review without an original (`awaiting_original`) whose owner is dead
+keeps the role waiting forever in both modes; an owner that is still alive is
+never reconciled; if the automatic reconciliation fails, the error ends the
+watch with its cause and the `selector-reconcile` event stays alone in the
+journal (it says "started", not "done"). The bench has two lots only: the
+three-lot case with a stale opinion is covered by a unit test only.
+
+**A review stays bound to the settings of its start.** Every review records the
+settings revision under which it was claimed, and its publication is refused
+under any other revision (`review-guard-generation-changed`,
+`reviewer_native/guard.rs`). Enabling the automatic mode is a settings change:
+a review already started at that moment is therefore **never** reconciled
+automatically; the selector does not attempt it and applies the manual
+behaviour. Its recovery is the explicit retirement of the stale review. The
+automatic mode only applies to reviews started after it was enabled.
+
+This safeguard comes from an observed failure: on binary `74b1f5bf…` the bench
+case enabled the setting after the review had started; the selector attempted
+the reconciliation, the publication was engaged then refused, the watch exited
+and the review stayed `publication_committed` although it had been `ready`
+(`s01-e1-bench-v8/auto-ready`, retained). Bench case `auto-changed-settings`
+reproduces that order and now requires the manual behaviour. The publication
+wait (T5) is proven red/green (`s01-e1-bench-v7/recipe-t5-red-01`,
+`s01-e1-bench-v8/t5-waits`).
+
+**A verdict's guards pass once before the publication intention.** Finding C5
+of 10 December 2026, observed on the retained root of that failure
+(`s01-e1-bench-v8/c5-probe`, binary `74b1f5bf…`): once the "verdict" intention
+was committed and the verdict then refused, the explicit stale retirement
+refused `review-progress-mode-changed` and the reconciliation refused
+`review-guard-generation-changed` again; no public operation could take the
+review out of that state. Manual reconciliation went through the same path.
+Fix (`publication.rs`, `mode_guards`): for a verdict whose register is not
+engaged yet, every guard of the publication (original, owner, capture policy,
+frame, settings revision, held inputs) is first read under the borrowed
+candidate custody (a reinspection; whether it writes anything is not
+established here), with no SQL mutation and without writing the managed public
+context, which is only created in the publication transaction, after the
+intention (finding C6: the first version of this read wrote that file before
+the intention); a refusal known beforehand leaves the register as
+found (`ready`) and the stale retirement stays available. The publication
+transaction then repeats the same guards. Bench cases:
+`settings-changed-ready`, `guards-no-effect`.
+
+The same preliminary read applies to the stale retirement and to the archival
+of a failed original (`mode_guards`). Finding C7: a stale retirement run on a
+sound review was refused (`review-stale-original-still-applicable`) but had
+first committed its intention, and the legitimate verdict was then refused
+`review-progress-mode-changed`. A refused retirement now leaves nothing. Bench
+case: `retire-refused-ready`. The retirement of a never started review keeps
+the former order: its preparation writes its retirement journal.
+
+Limit observed in a managed Work (binary `52c862a8…`,
+`s01-e1-bench-v10/red-retire-refused-ready`): when no setting changed, the
+stale retirement does not conclude "still applicable"; it refuses
+`task-validation-managed-repository-unported`, because its comparison of the
+sources is not ported for a managed repository. That refusal has no effect.
+The stale retirement of a managed review is therefore only established for
+the causes found before that comparison (changed settings revision, paused or
+failed planning, modified report).
+
+**An engaged "verdict" intention can be completed by the stale retirement**
+(rule ET-07 amended, decision of 10 December 2026). Without it, an engaged
+intention whose dependency then changed had no public way out. One way only:
+verdict → stale; stale → verdict and every other pair still refuse
+`review-progress-mode-changed`. Conditions: the owner is confirmed departed (a
+publisher still alive never loses its intention); the retirement itself
+proves, in its transaction, an actual dependency change, otherwise it refuses
+`review-stale-original-still-applicable` without effect and the verdict stays
+resumable. Nothing is rewritten: the same intention is finalized. Trace: the
+final register keeps the `verdict` mode beside a `refused` job, both written
+by that one transaction. That pair has no other origin: a published verdict
+ends `recorded`, and only the verdict mode and this retirement may continue a
+verdict intention (rule tested over every pair). The journal is not the
+trace: a journal event `intent-completed-stale` (Warn, cause
+`review-verdict-intention-retired-stale`, review, task and intention
+identifiers) is written after that transaction and does not change its
+outcome. Possible partial effect of the unpublished verdict: its public
+certificate and, for a managed review, its public context, both create-only,
+named from their content or original and not referenced by the Work; they
+stay on disk. With the legacy certificate format (name derived from the review
+identifier) the retirement refuses
+`review-publication-public-artifact-changed` when that file already exists:
+not handled. The recovery announced by `selector-hold` remains
+`reconcile-current-review`; when it refuses for a changed dependency, the
+recovery is `task review-retire-stale`. Bench cases:
+`settings-changed-engaged`, and in `engaged` the refusal of the retirement
+while the original is still applicable.
+
+Residual risks raised by a read-only pass from another session:
+
+- If the journal write fails (unreadable log policy, message size cap
+  reached), the wait refusal comes out inside a diagnostics envelope and the
+  watch ends on every pass instead of waiting. That was true for
+  `selector-hold`; it now also applies to the publication wait, a much more
+  frequent state. The message cap is an operator setting: too low a value
+  would end the watch as soon as a favourable opinion waits.
+- In automatic mode the settings are re-read for every retained review; a read
+  error ends the watch, where the manual mode waited.
+
+Evidence on a qualified binary for this section is listed in the index
+`docs/recherche/S01A-E1-CANDIDAT-20261210.json`.
+
+### Known limits
+
+- **Narrow practical scope.** The "ready, unengaged, owner departed" state exists
+  only between writing the original and starting publication. Any ordinary
+  publication failure leaves the job engaged, hence not passed over. The bench
+  reaches that state with a debugger; its real frequency is not measured.
+- The `claim-recheck` case holds a single watch thread under `gdb` (non-stop
+  mode). Two earlier attempts, retained, failed through bench defects: an
+  all-thread stop (a frozen SQLite lock made lot A's engagement refuse,
+  `sqlite-code:5`), then resuming a single thread.
+- The v2 recipe was interrupted while preparing the sixth case; its first ten
+  steps are PASS but it has no overall `result.json`. The sixth case has its
+  own verified recipe.
+- P-07 (watch exiting with `native-validation-source-changed`): fixed, see
+  "Recheck of recorded controls". The hypothesis previously noted here
+  (recheck with the ordinary source) was wrong: the managed path was used, but
+  with a fresh inventory.
+- Recipe `s01a-candidate-v3.json` is an overall FAIL: its first nine steps are
+  PASS, the tenth (`claim-retired`) failed on a bench assertion that assumed
+  exactly two reviewer calls. As the watch stays in service it starts lot B
+  before the bench's stop; that call ends as a recorded interrupted call
+  (`mission-review-interrupted`, review `error`). The three remaining cases run
+  in `s01a-candidate-v3-rest.json` (two PASS, overall FAIL on a refusal code
+  wrongly assumed by the bench) then `s01a-candidate-v3-altered.json` (PASS).
+  The failures are retained.
+- A role refusal ends the watch, except the waits named in "Waits of the
+  review role" and the stale observations described above. The "controls" and "reviewer" cases on a moved Work are fixed
+  (see above).
+- Finding P-08, fixed (see "Favourable opinion awaiting publication"); original description: when both managed lots hold a `passed` review without
+  acceptance, the planner role refuses
+  `planning-native-review-current-evidence` → `review-evidence-invalid` →
+  `managed-publication-record-required` (cases `engaged` and `claim-recheck`,
+  second watch). Investigated on 10 December on a bench Root
+  (`swarm-evidence/s01-e1-bench-v3/p08-probe`): `planning step` alone refuses
+  the same way; the "current" evidence of a `passed` managed review requires
+  the publication record, which only `task publish` creates and no watch role
+  calls. `task publish` of lot A succeeds (task accepted); the planner still
+  refuses because of lot B; `task publish` of lot B is then refused with
+  `managed-candidate-directory` (its candidate is stale after lot A's
+  publication, the known cumulative behaviour). One lot is
+  enough: on a Root where one lot is `passed` and the other `error`,
+  `planning step` refuses the same way (`p08-probe-single`). The finding
+  therefore does not depend on the S01-A selector; the base watch itself
+  starts the next lot after a `passed` review (case `claim-retired`). Any
+  unpublished `passed` managed review blocks the planner; open design
+  decision, nothing is changed. Diagnosis: the planner context builder
+  (`planning_scope_context.rs`) requires, for any current `passed` verdict,
+  the acceptance evidence (`check_current_review_evidence`), which for managed
+  goes through `managed_publication::verify_published_current`. Planner
+  operations (`delegate`, `task`, `revise-*`, `retry`, `review-retry`) neither
+  publish nor accept. Yet the mission status reader names this very state
+  `review_awaiting_publication`: two engine readers disagree on an expected
+  state. Verified: after `task publish` of the only `passed` lot,
+  `planning step` applies (`status: applied`).
+- Selector journal: both events are returned by the protected route
+  `/api/v1/agent-logs` (anonymous read refused 403), evidence
+  `swarm-evidence/s01-e1-bench-v3/selector-api-probe-01`. Rendering in the
+  Administration screen is not verified.
+- Regression, recipe `native-managed-reviewer.json` against the candidate: steps
+  `managed-pass`, `managed-partial`, `managed-publish-refusal` and
+  `managed-output-check` PASS. Steps `ordinary-reviewer` and `managed-source`
+  fail, and fail identically on a witness binary built from `main` without this
+  code (`16db9e53…`): they were already broken and are not regressions of the
+  candidate. For `ordinary-reviewer`, the first cause is an incomplete fixture
+  migration (second planning step), fixed on this branch in
+  `tests/rust_planning_worker_public_flow.py`; the step then stops, on both
+  binaries, at `task-validation-private-gate-refused` when controlling the
+  ordinary task: an ordinary command control cannot execute without a managed
+  context. Consequence: publication of an ordinary (non-managed) review cannot
+  be reached through this fixture and is not exercised with the register. The module's 16 ignored SDK tests and the other
+  native review recipes are not replayed.
+- Local inert reviewer: remote providers, escaped descendants and several active
+  reviewers are not covered.
+- No version-history entry; nothing installed.
+
+### Reading what the review role waits for (lot S01-X)
+
+`RootStore::review_waits(work)` (`reviewer_native/wait_status.rs`) describes,
+read-only, each wait of a Work's review role: a retained running review
+(`kind: reconciliation`) or a favourable managed opinion awaiting publication
+(`kind: publication`). For a retained review: register state (`historical`,
+`awaiting_original`, `ready`, `publication_committed`), intention mode, owner
+(`departed`, `present`, `unknown`), whether the settings are unchanged since
+the claim, whether automatic reconciliation applies. The recovery comes from a
+single table, tested over every combination:
+
+| Situation | Recovery |
+| --- | --- |
+| publishable favourable opinion not published | `publish-reviewed-task` |
+| owner present or not confirmed gone | `wait-for-review-owner` |
+| no original, job never granted (`unstarted`) | `retire-unstarted-review` |
+| no original, job already granted | `no-public-recovery` |
+| archivable failed original, or failure before any grant | `reconcile-current-review` |
+| applicable original, settings unchanged | `reconcile-current-review` |
+| applicable original, settings changed, stale retirement applicable | `retire-stale-review` |
+| applicable original, settings changed, stale retirement not applicable | `no-public-recovery` |
+| original unreadable or not applicable to this job | `no-public-recovery` |
+| intention engaged in another mode | continue in that mode |
+
+"Applicable" and "archivable" are the preparations' own tests, shared as
+functions and not copied: `publication::original_applicable` (verdict),
+`failure::failed_original_applicable` (failed original),
+`stale::stale_original_applicable` (stale retirement). No operation is
+advised for an original its preparation would refuse. Limit: the recovery is computed from the register,
+owner, original and settings revision only; another changed dependency (held
+inputs, report, planning) is not observed and the advised operation may still
+refuse — in a managed Work the stale retirement then refuses
+`task-validation-managed-repository-unported` as well. An `unknown` owner and
+an `unavailable` original also cover a failed read whose cause is not kept.
+
+Consumers, all on this same read: the `selector-hold` journal event (its
+recovery is no longer always `reconcile-current-review`), the watch's
+`mission-review-waiting` announcement, the command
+`swarm-rust task review-status WORK --root ROOT [--json]` and the `wait` field
+of the protected route `/api/v1/agent-logs/task-actions?review_revision=…`,
+shown on the Conduite task card ("Review waiting" block, no action button).
+The recovery is advice: the operation it names repeats all its guards and may
+still refuse. A failed read is never shown as "no wait": the task card route
+returns `wait: null` with `wait_error` (stable code) without refusing the
+card, and the watch announcement carries `wait_read_error` with no recovery.
+
+The `mission-review-waiting` announcement names every review of the cause in
+`reviews` (task, review, recovery): the conductor does not know which one its
+refusal named, so it names them all instead of guessing. `recovery` is set
+only when they all share one recovery; otherwise, or when the list is empty
+(state changed since the refusal), it is `null`. Findings G1 to G3 of the
+independent reviewer, 11 December 2026.
+
+A review older than the publication register (`historical`) is the normal
+"reconciliation required" wait, in the selector and in the claim; it no
+longer ends the watch (finding RV-1 of the independent review).
+
+**Status on 11 December 2026: written, not compiled, not tested** (external
+build disk offline).

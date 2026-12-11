@@ -73,8 +73,11 @@ def flow(binary,out,authorized=True,control_script=None,control_inputs=None,extr
     before=witnesses()
     operations=[dict(kind='task',id='task',title='OWN-TASK',next='Produce the actual local handoff',requirements=['req-1'],deliverable=deliverable,criteria=['OWN-CRITERION'])]
     if extra_worker:operations.append(dict(kind='task',id='task-2',title='SECOND-OWN-TASK',next='Produce the second owned handoff',requirements=['req-1'],deliverable='second/handoff.md',criteria=['OWN-CRITERION']))
-    proposal(owned,work,'child',operations)
-    second=owned.ok(['planning','step',owned.work]);assert second['run']['decision_applied'];work=second['run']['work'];task=work['tasks'][0];assert task['scope_id']=='child' and task['plan_role']=='worker'
+    # Same producer as the root step: the proposal is frozen into the inert
+    # planner before the claim. Writing only planning-proposal.json here left
+    # the root step's frozen program in place, which answered with the root
+    # scope's events and was refused planning-decision-input-not-delivered.
+    second,_,_=originals.planner_step(owned,work,'child',operations,'task');assert second['run']['decision_applied'];work=second['run']['work'];task=work['tasks'][0];assert task['scope_id']=='child' and task['plan_role']=='worker'
     prompts=witnesses()-before;assert len(prompts)==1;child_prompt=next(iter(prompts)).read_bytes();assert b'OWN-SCOPE' in child_prompt and b'ROOT-PRIVATE-TITLE' not in child_prompt and b'ROOT-PRIVATE-OBJECTIVE' not in child_prompt
     work=owned.ok(['budget','apply',owned.work],dict(schema_version=1,event_id='public-worker-budget',expected_revision=work['revision'],budget=dict(limit_usd=10,reserve_per_launch_usd=1,estimate_source='Owned inert integration fixture, not measured pricing',reference_date='2026-10-21')))
     fixture.publish(owned.root/'codex',mission.PROGRAM.encode());os.chmod(owned.root/'codex',0o700)

@@ -141,6 +141,26 @@ the Authority relay, this route and `GET /api/v1/agent-logs` require read access
 and the Logs view permission. Live Agents omits these rows. The relay application
 journal continues to use its own permissions and rotation.
 
+Above the exact log, the **guided reading** lists the structured review events
+of the displayed rows. Each entry gives the row number, the level in words
+(Detail, Info, Warning, Error, Critical), the phase, the outcome, the cause and
+the recovery when the producer supplies them, then the duration. The row
+number is a button: it scrolls the exact log to that row, selects it and
+moves focus there, without changing its content. The
+producer's stable code stays next to its label. The title gives the number of
+entries and, when there are any, the number of warnings and errors, including
+those further down the list. The list follows the page's search and type
+filter. It is absent when no displayed row is a structured event.
+
+A row is recognized when its message is a JSON object with a `phase` and a
+`level` of the logging vocabulary, and `cause`, `outcome` and `resume` absent
+or textual. Any other row stays in the exact log only. A phase, outcome or
+recovery unknown to the interface is displayed with its code as written. The
+labels live in `web/cockpit-native-logs.js`; a new engine code is added there
+with its translation in `locales/en.json`. The exact log, the export and the
+read permissions are unchanged. Events that the conductor writes only to its
+own output do not appear on this page.
+
 The engine emits these events when executing `task review`, including the
 shared mission entry point. It binds a verified producer attempt before context
 assembly. Read-only `review-preview` and `review-inputs` calls and replay of
@@ -159,6 +179,21 @@ supplies the business outcome.
 | `grant` and `process` | Helper registration, gate permission, grant delivery, channel state and safe refusals, including known identity and Biba codes. Grant delivery leaves provider execution undetermined. |
 | `reply` and `receipt` | Decode result, aggregate opinion, observed exit code, byte counts and truncation. Receipt retention failure has its own phase. |
 | `publication` | Recorded opinion, applicability and task state where known. |
+| `selector-pass` | The conductor's automatic selector passed over a running review whose owner has left and whose publication is not engaged; the next lot is reviewed. Info. |
+| `selector-hold` | The selector stops on a running review that requires reconciliation: a wait of the conductor, not a failure. Warn, code `review-running-state-requires-reconciliation`, recovery `reconcile-current-review`. |
+| `selector-reconcile` | In automatic reconciliation mode the conductor itself starts reconciling a review whose owner has left. Info; the outcome is carried by `publication`. |
+| `selector-await` | No new review is opened while a still publishable favourable opinion awaits its publication. Warn, code `review-awaits-managed-publication`, recovery `publish-reviewed-task`. |
+| `intent-completed-stale` | A stale retirement completed a publication intention committed for a verdict. Warn, outcome `observed`, code `review-verdict-intention-retired-stale`, review, task and intention identifiers. |
+
+The four `selector-*` phases are written by the automatic selection of the
+review role of `mission watch`, in the scope of the producing agent of the
+review concerned, once per decision and not at every cycle. Their facts name
+only the review and the task. A failed write does not change the decision; it
+joins the causes of the reply. `intent-completed-stale` is written after the
+retirement's transaction: it is a diagnostic, the durable trace is the
+review's progress register. The rendering of these phases in the
+Administration screen is not verified in this lot: a code without a label is
+displayed as is.
 
 The correlation digest identifies the structured request intent in the
 producer’s scope. An attempt can have distinct results for a phase. The writer

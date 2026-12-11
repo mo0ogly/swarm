@@ -367,4 +367,4 @@ fn managed_reports(tx: &rusqlite::Transaction<'_>, work: &crate::Work, candidate
 // Root operations below use the same controller; SDK helpers remain cfg(test).
 #[path = "reviewer_native/mod.rs"]
 mod reviewer_candidate;
-pub use reviewer_candidate::{execute_review_gate, TaskReviewOutcome};
+pub use reviewer_candidate::{execute_review_gate, TaskReviewOutcome, ReviewWait, REVIEW_WAIT_RECOVERIES, REVIEW_AWAITED, REVIEW_HOLD};
