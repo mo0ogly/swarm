@@ -2438,7 +2438,7 @@ impl RootStore {
                     return Err(E::Refused("operator-correction-report-hash-changed"));
                 }
                 line.report_status = "not-cited";
-                if contents.contains(&line.text) || contents.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_')).any(|token| token == line.id) {
+                if crate::operator_correction_request::report_reference(&contents, &line.id) {
                     line.effect = "cited-in-report";
                     line.effect_at = Some(entry.at.clone());
                     line.report_sha256 = Some(report.sha256.clone());

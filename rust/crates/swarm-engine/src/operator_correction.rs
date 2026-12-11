@@ -347,7 +347,8 @@ pub(crate) fn withdraw(db: &Connection, id: &str, expected_sequence: i64, at: &s
 /// Deliver the open correction of a task to the attempt being created, in the
 /// transaction that creates it. `replaced_attempt` is the task's latest
 /// attempt before this one. When the correction addressed that attempt, it
-/// becomes `Delivered` to `new_attempt` and its text is returned for the
+/// becomes `Delivered` to `new_attempt` and its text, prefixed with its exact
+/// `Correction-ID` correlation reference (no authority), is returned for the
 /// launch; when it addressed an earlier attempt, it becomes `Stale` and
 /// `None` is returned. No open correction, or no register, returns `None`.
 /// A second call for the same correction finds it closed and returns `None`:
@@ -369,7 +370,7 @@ pub(crate) fn deliver(
     }
     if open.attempt_id == replaced_attempt {
         let delivered = close(db, &open, State::Delivered, Some(new_attempt), at)?;
-        Ok(Some(delivered.text))
+        Ok(Some(format!("Correction-ID: {}\n{}", delivered.id, delivered.text)))
     } else {
         close(db, &open, State::Stale, None, at)?;
         Ok(None)
@@ -543,7 +544,7 @@ mod tests {
         assert_eq!((stored.state, stored.sequence), (State::Recorded, 1));
         assert!(schema(&db).unwrap());
         assert_eq!(pending(&db, "work", "task").unwrap(), Some(stored));
-        assert_eq!(deliver(&db, "work", "task", "a-1", "a-2", AT).unwrap().as_deref(), Some("Do not touch the billing module"));
+        assert_eq!(deliver(&db, "work", "task", "a-1", "a-2", AT).unwrap().as_deref(), Some("Correction-ID: c-1\nDo not touch the billing module"));
         let done = get(&db, "c-1").unwrap().unwrap();
         assert_eq!((done.state, done.sequence, done.delivered_attempt.as_deref()), (State::Delivered, 2, Some("a-2")));
         assert_eq!(deliver(&db, "work", "task", "a-2", "a-3", AT).unwrap(), None, "delivered at most once");

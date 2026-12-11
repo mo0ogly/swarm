@@ -659,7 +659,7 @@ fn operator_correction_report_citation_binds_attempt_hash_and_read_errors() {
     let db=rusqlite::Connection::open(f.root.join(".swarm/state.db")).unwrap();
     db.execute("UPDATE works SET body=? WHERE id=?",rusqlite::params![swarm_engine::encode_model(&work).unwrap(),f.work]).unwrap();db.close().unwrap();
     let mut store=RootStore::open(&f.root,true).unwrap();
-    let raw=serde_json::to_vec(&serde_json::json!({"schema_version":1,"event_id":"citation-record","expected_revision":work.revision,"task_id":"task","text":"Use approved staging only"})).unwrap();
+    let raw=serde_json::to_vec(&serde_json::json!({"schema_version":1,"event_id":"citation-record","expected_revision":work.revision,"task_id":"task","text":"a"})).unwrap();
     store.execute_external(&f.work,"task.correct",&raw,&mut SystemEnvironment).unwrap();
     let id=store.operator_corrections(&f.work,"task").unwrap()[0].id.clone();
     work=store.read_work(&f.work).unwrap();store.close().unwrap();
@@ -673,6 +673,17 @@ fn operator_correction_report_citation_binds_attempt_hash_and_read_errors() {
     db.execute("UPDATE works SET body=? WHERE id=?",rusqlite::params![swarm_engine::encode_model(&work).unwrap(),f.work]).unwrap();
     db.execute("UPDATE operator_corrections SET state='delivered',sequence=2,delivered_attempt='a-delivered',closed_at=? WHERE id=?",rusqlite::params![at,id]).unwrap();
     let store=RootStore::open(&f.root,false).unwrap();
+    // Short instruction text is not evidence that the correction was referenced.
+    for contents in ["rapport terminé".to_string(),format!("prefix{id}suffix")] {
+        fs::write(f.root.join("citation-report.md"),&contents).unwrap();
+        work.planning.as_mut().unwrap().inbox.as_mut().unwrap()[0].handoff.as_mut().unwrap().sha256=format!("{:x}",sha2_csrf::Sha256::digest(contents.as_bytes()));
+        db.execute("UPDATE works SET body=? WHERE id=?",rusqlite::params![swarm_engine::encode_model(&work).unwrap(),f.work]).unwrap();
+        let rows=store.operator_corrections(&f.work,"task").unwrap();
+        assert_eq!(rows[0].effect,"not-established");assert_eq!(rows[0].report_status,"not-cited");
+    }
+    fs::write(f.root.join("citation-report.md"),&report).unwrap();
+    work.planning.as_mut().unwrap().inbox.as_mut().unwrap()[0].handoff.as_mut().unwrap().sha256=sha.clone();
+    db.execute("UPDATE works SET body=? WHERE id=?",rusqlite::params![swarm_engine::encode_model(&work).unwrap(),f.work]).unwrap();
     let rows=store.operator_corrections(&f.work,"task").unwrap();
     assert_eq!(rows[0].effect,"cited-in-report");assert_eq!(rows[0].agent_decision,"not-established");
     assert_eq!(rows[0].report_sha256.as_deref(),Some(sha.as_str()));assert_eq!(rows[0].effect_at.as_deref(),Some(at));

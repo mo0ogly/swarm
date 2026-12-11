@@ -15,6 +15,7 @@ function check(name,ok){assert(ok,name);checks.push(name);console.log('PASS '+na
   await page.waitForFunction(()=>!document.querySelector('#main-content').hasAttribute('aria-busy')&&document.querySelector('#tasks-body tr'));
   await page.click('[data-summary="alert"] button');
   await page.waitForFunction(()=>document.querySelector('[data-operator-corrections] > button')?.disabled===false);
+  check(label+'-validation-notice-preserved',await page.$eval('.task-detail-approve',e=>e.disabled));
   check(label+'-translated-button',await page.$eval('[data-operator-corrections] > button',(e,en)=>e.textContent===(en?'Correct the agent':'Corriger l’agent'),lang==='en'));
   await page.click('[data-operator-corrections] > button');
   await page.waitForSelector('#operator-correction-text');

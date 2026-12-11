@@ -444,7 +444,6 @@
   taskDialogHeader.append(top);
   appendTaskReview(task);
   appendReviewWait(task);
-  appendOperatorCorrections(task);
   if(!taskDialogHeader.querySelector('.workbench-review')){
    const message=task.status==='accepted'?'Validation enregistrée.':task.status!=='submitted'
     ?'La tâche doit être soumise avant validation.':task.validation_policy?.mode==='human'
@@ -457,6 +456,7 @@
    }
    taskDialogHeader.append(panel);
   }
+  appendOperatorCorrections(task);
   if(!globalThis.SwarmTaskDetailFiles){
    taskDialogFiles.append(el('p',t('Le lecteur de pièces est indisponible.'),'notice warn'));
    return;

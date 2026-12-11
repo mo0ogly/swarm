@@ -87,3 +87,28 @@ impl CorrectionTransition {
         Ok(())
     }
 }
+
+/// Observe an explicit correction identifier as a complete engine-name token.
+/// A textual instruction substring, a prefixed/suffixed identifier or an empty
+/// identifier never counts. This observes a report reference only, granting no
+/// authority and proving neither agent acceptance nor application.
+pub(crate) fn report_reference(contents: &str, id: &str) -> bool {
+    named(id) && contents.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        .any(|token| token == id)
+}
+
+#[cfg(test)]
+mod citation_tests {
+    /// Valid reference precedes no-reference, short text and embedded-name
+    /// controls; punctuation is a boundary, engine-name characters are not.
+    #[test]
+    fn correction_reference_requires_exact_identifier_token() {
+        let id="correction-1";
+        assert!(super::report_reference("Referenced (correction-1).",id));
+        for text in ["rapport terminé","prefixcorrection-1","correction-1suffix","correction-10","correction-1_other"] {
+            assert!(!super::report_reference(text,id),"{text}");
+        }
+        assert!(!super::report_reference("a report","correction-1"));
+        assert!(!super::report_reference("any report",""));
+    }
+}
