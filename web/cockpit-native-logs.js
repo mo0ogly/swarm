@@ -134,8 +134,9 @@ globalThis.SwarmNativeLogs=(()=>{
   $('log-export').addEventListener('click',()=>{if(!visibleRows.length)return;const href=URL.createObjectURL(new Blob([visibleRows.map(r=>JSON.stringify(r)).join('\n')+'\n'],{type:'application/x-ndjson'}));try{const a=document.createElement('a');a.href=href;a.download='agent-logs.ndjson';a.click()}finally{URL.revokeObjectURL(href)}});
   return{setWork(id){work=id;refresh()},refresh};
  }
- /** Label of one engine recovery code (`resume`), or '' when unknown. Shared
+ /** Label of one engine recovery code (`resume`), or '' when unknown or not a
+  * string (a one-item array would otherwise be coerced to its key). Shared
   * with the task card so a recovery has one wording in the console. */
- const recoveryLabel=code=>known(RESUMES,code);
+ const recoveryLabel=code=>typeof code==='string'?known(RESUMES,code):'';
  return{mount,describe,recoveryLabel};
 })();
