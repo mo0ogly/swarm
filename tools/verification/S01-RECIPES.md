@@ -84,4 +84,5 @@ conservé tel quel.
 
 Le pilote `gdb` commun prévu avec cet outil n'est pas extrait : modifier
 `s01a_candidate_bench.py` et `p09_controls_stale.py` changerait les intrants
-déclarés des recettes du candidat en cours de qualification.
+déclarés des recettes. Le candidat S01 est fusionné dans `main` (11 décembre
+2026), mais son rejeu qualifié reste à faire ; l'extraction attend ce rejeu.

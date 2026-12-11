@@ -86,4 +86,6 @@ as it is.
 
 The shared `gdb` driver planned with this tool is not extracted: changing
 `s01a_candidate_bench.py` and `p09_controls_stale.py` would change the
-declared inputs of the recipes of the candidate being qualified.
+declared inputs of the recipes. The S01 candidate is merged into `main`
+(11 December 2026) but its qualified replay is still to be done; the
+extraction waits for that replay.
