@@ -9,8 +9,10 @@ impl NativeHttpService {
     /// only the current verified review incident for that revision, and the
     /// task's current review wait (`wait`): the engine's `review_waits` entry
     /// for this task, or `null` when its review role waits for nothing on it.
-    /// A failed wait read refuses the whole reply (`task-review-wait-read`);
-    /// it is never shown as "no wait". Invalid queries, missing rows
+    /// A failed wait read (for example another task's running review without
+    /// its ledger row) does not refuse this task's reply: `wait` is then
+    /// `null` and `wait_error` carries the engine's stable code, so the page
+    /// says the wait is unreadable instead of showing "no wait". Invalid queries, missing rows
     /// and storage/serialization failures are distinct refusals. No visit,
     /// process, review, or file publication is performed.
     pub(super) fn task_actions(&self, request: &Request<Vec<u8>>) -> Result<RouteBody, E> {
@@ -49,11 +51,13 @@ impl NativeHttpService {
                     .ok_or(E::Refused("task-actions-query-invalid"))?;
                 let incident = store.task_review_incident(&work, &task, revision)
                     .map_err(|cause| root("task-actions-read", cause))?;
-                let wait = store.review_waits(&work)
-                    .map_err(|cause| root("task-review-wait-read", cause))?
-                    .into_iter().find(|wait| wait.task_id == task);
+                let (wait, wait_error) = match store.review_waits(&work) {
+                    Ok(waits) => (waits.into_iter().find(|wait| wait.task_id == task), None),
+                    Err(cause) => (None, Some(cause.code())),
+                };
                 return serde_json::to_vec(&serde_json::json!({
-                    "work": work, "task": task, "revision": revision, "incident": incident, "wait": wait
+                    "work": work, "task": task, "revision": revision, "incident": incident,
+                    "wait": wait, "wait_error": wait_error
                 })).map(RouteBody::plain).map_err(E::ResponseJson);
             }
             #[cfg(not(target_os = "linux"))]

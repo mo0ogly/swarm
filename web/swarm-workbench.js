@@ -114,6 +114,7 @@
   void taskReview.read('/api/v1/agent-logs/task-actions?'+query,true).then(data=>{
    if(!live())return;
    if(data.work!==work.id||data.task!==task.id||data.revision!==work.revision)throw Error('task-review-wait-binding');
+   if(typeof data.wait_error==='string')throw Error(data.wait_error);
    const wait=data.wait;
    if(!wait)return;
    if(wait.task_id!==task.id||wait.review_id!==review.id)throw Error('task-review-wait-binding');

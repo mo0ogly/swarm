@@ -2146,7 +2146,8 @@ combinaisons :
 | --- | --- |
 | avis favorable publiable non publié | `publish-reviewed-task` |
 | propriétaire présent ou non confirmé parti | `wait-for-review-owner` |
-| aucun original (`awaiting_original`) | `retire-unstarted-review` |
+| aucun original, job jamais autorisé (`unstarted`) | `retire-unstarted-review` |
+| aucun original, job déjà autorisé | `no-public-recovery` |
 | original en échec archivable, ou échec avant toute autorisation | `reconcile-current-review` |
 | original applicable, réglages inchangés | `reconcile-current-review` |
 | original applicable, réglages changés, retrait périmé applicable | `retire-stale-review` |
@@ -2174,8 +2175,17 @@ l'annonce `mission-review-waiting` du watch, la commande
 de la route protégée `/api/v1/agent-logs/task-actions?review_revision=…`,
 affiché dans la fiche de tâche de Conduite (bloc « Revue en attente », sans
 bouton d'action). La reprise est un conseil : l'opération qu'elle nomme
-rejoue toutes ses gardes et peut encore refuser. Une lecture en échec refuse
-la réponse ; elle n'est jamais présentée comme « aucune attente ».
+rejoue toutes ses gardes et peut encore refuser. Une lecture en échec n'est
+jamais présentée comme « aucune attente » : la route de la fiche de tâche rend
+`wait: null` avec `wait_error` (code stable) sans refuser la fiche, et l'annonce
+du watch porte `wait_read_error` sans reprise.
+
+L'annonce `mission-review-waiting` nomme chaque revue de la cause dans
+`reviews` (tâche, revue, reprise) : le conducteur ne sait pas laquelle son
+refus visait, il les nomme toutes au lieu de deviner. `recovery` n'est rempli
+que si toutes ont la même reprise ; sinon, ou si la liste est vide (état
+changé depuis le refus), il vaut `null`. Constats G1 à G3 du relecteur
+indépendant, 11 décembre 2026.
 
 Une revue antérieure au registre de publication (`historical`) est l'attente
 normale « réconciliation requise », dans le sélecteur comme dans la claim ;

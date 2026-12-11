@@ -73,6 +73,10 @@ pub(super) enum Original {
     /// Absent or unreadable; the two are not told apart here and the read
     /// error is not kept (display only).
     Unavailable,
+    /// No original, and the ledger job is still retirable as never started
+    /// (`journal::retirable_unstarted`, the unstarted retirement's own test):
+    /// a claim with nothing registered, or a helper registered without grant.
+    Unstarted,
     /// A terminal failure recorded before any grant: the reconciliation
     /// retires it in unstarted mode.
     NoGrant,
@@ -93,6 +97,7 @@ impl Original {
     fn text(self) -> &'static str {
         match self {
             Original::Unavailable => "unavailable",
+            Original::Unstarted => "unstarted",
             Original::NoGrant => "no-grant",
             Original::Failed => "failed",
             Original::NotApplicable => "not-applicable",
@@ -106,7 +111,7 @@ impl Original {
 /// Pure decision over observed facts. While the owner is not confirmed
 /// departed nothing may be applied or retired. A committed intention is
 /// continued in its own mode. Without an original only the unstarted
-/// retirement applies. A failed (archivable) or no-grant original is finished
+/// retirement applies, and only while the job was never granted. A failed (archivable) or no-grant original is finished
 /// by the reconciliation whatever the settings. An applicable original is a verdict
 /// only under the settings revision of its claim; under another revision the
 /// verdict would be refused and the stale retirement is the way out, provided
@@ -138,7 +143,7 @@ pub(super) fn recovery(
         }
     }
     match original {
-        Original::Unavailable if register == Register::AwaitingOriginal => RECOVERY_RETIRE_UNSTARTED,
+        Original::Unstarted => RECOVERY_RETIRE_UNSTARTED,
         Original::Unavailable | Original::NotApplicable => RECOVERY_NONE,
         Original::NoGrant | Original::Failed => RECOVERY_RECONCILE,
         Original::Applicable { .. } if settings_current => RECOVERY_RECONCILE,
@@ -166,9 +171,9 @@ pub struct ReviewWait {
     /// `unknown` also covers a failed observation, whose cause is not kept.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub owner: Option<&'static str>,
-    /// Stored original: `applicable`, `failed`, `no-grant`, `not-applicable`
-    /// or `unavailable` (absent or unreadable, cause not kept); absent for a
-    /// publication wait.
+    /// Stored original: `applicable`, `failed`, `no-grant`, `not-applicable`,
+    /// `unstarted` (none, job never granted) or `unavailable` (absent or
+    /// unreadable, cause not kept); absent for a publication wait.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub original: Option<&'static str>,
     /// Whether the saved settings revision is still the one of the claim.
@@ -209,6 +214,7 @@ fn observe(root: &RootStore, job: &store::Job, settings_revision: i64) -> Result
             Original::Applicable { stale: super::stale::stale_original_applicable(job, &receipt) }
         }
         Ok(_) => Original::NotApplicable,
+        Err(_) if journal::retirable_unstarted(job) => Original::Unstarted,
         Err(_) => Original::Unavailable,
     };
     Ok((register, intent_mode, owner, original, settings_revision == job.settings_revision))
@@ -290,7 +296,7 @@ impl RootStore {
 mod tests {
     use super::*;
     const REGISTERS: [Register; 5] = [Register::Historical, Register::AwaitingOriginal, Register::Ready, Register::Committed, Register::Final];
-    const ORIGINALS: [Original; 6] = [Original::Unavailable, Original::NoGrant, Original::Failed, Original::NotApplicable,
+    const ORIGINALS: [Original; 7] = [Original::Unavailable, Original::Unstarted, Original::NoGrant, Original::Failed, Original::NotApplicable,
         Original::Applicable { stale: true }, Original::Applicable { stale: false }];
     const MODES: [Option<&str>; 5] = [None, Some("verdict"), Some("stale-original"), Some("failed-original"), Some("unstarted")];
 
@@ -343,8 +349,10 @@ mod tests {
             }
             // A failed original is archived by the reconciliation whatever the settings.
             assert_eq!(recovery(Register::Ready, None, d, Original::Failed, current), RECOVERY_RECONCILE);
-            // No original yet: only the unstarted retirement applies.
-            assert_eq!(recovery(Register::AwaitingOriginal, None, d, Original::Unavailable, current), RECOVERY_RETIRE_UNSTARTED);
+            // No original and never granted: only the unstarted retirement applies.
+            assert_eq!(recovery(Register::AwaitingOriginal, None, d, Original::Unstarted, current), RECOVERY_RETIRE_UNSTARTED);
+            // No original but a grant was given: that retirement would refuse, nothing is advised.
+            assert_eq!(recovery(Register::AwaitingOriginal, None, d, Original::Unavailable, current), RECOVERY_NONE);
         }
         for register in REGISTERS {
             for original in ORIGINALS {
