@@ -1793,6 +1793,121 @@ impl RootStore {
         crate::agent_completion_journal::recover(&mut self.db, &self.root, &self.directory, id)
     }
 
+    /// Show what an operator closure of this Agent would bind to; see
+    /// [`crate::AgentClosurePreview`]. Runs the journal and owner checks of the
+    /// closure in one read transaction and writes nothing. For a Work with a
+    /// managed repository it also runs the after-execution worker check the
+    /// closure will run, and reports it as `repository_check`. Refusals keep
+    /// their stable code. The observation can be stale by the time a closure runs;
+    /// the closure repeats every check.
+    #[cfg(target_os = "linux")]
+    pub fn preview_agent_closure(&mut self, id: &str) -> Result<crate::AgentClosurePreview, RootStoreError> {
+        crate::agent_completion_journal::preview_operator_closure(&mut self.db, &self.root, &self.directory, id)
+    }
+    /// List every Agent recorded `starting`, `running` or `stopping` in this
+    /// Root with the result of its closure preview. Purpose: after a reboot,
+    /// show the operator which recorded-active Agents lost their supervisor
+    /// and can be closed, instead of discovering them through a later
+    /// `task-active-agents` refusal. Output: one entry per Agent, ordered by
+    /// id; see [`crate::AgentClosureCandidate`]. Errors: only a failure to
+    /// list or read the Agent rows; each preview refusal is reported in its
+    /// entry with its stable code, never dropped and never turned into
+    /// eligibility. Effects: those of [`Self::preview_agent_closure`] per
+    /// Agent; nothing is written. Limits: entries are observed one after the
+    /// other, not in one snapshot, and can be stale; an Agent whose supervisor
+    /// is alive is listed as refused, which is expected.
+    #[cfg(target_os = "linux")]
+    pub fn list_closure_candidates(&mut self) -> Result<Vec<crate::AgentClosureCandidate>, RootStoreError> {
+        let ids: Vec<String> = {
+            let mut statement = self.db
+                .prepare("SELECT id FROM main.agents WHERE status IN ('starting','running','stopping') ORDER BY id")
+                .map_err(RootStoreError::Sql)?;
+            let rows = statement
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(RootStoreError::Sql)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(RootStoreError::Sql)?;
+            rows
+        };
+        let mut candidates = Vec::with_capacity(ids.len());
+        for id in ids {
+            let agent = crate::read_agent(&self.db, &id).map_err(RootStoreError::Agent)?;
+            let preview = crate::agent_completion_journal::preview_operator_closure(&mut self.db, &self.root, &self.directory, &id);
+            let (closure, refusal, receipt_sha256, repository_check) = match preview {
+                Ok(preview) => ("eligible", None, Some(preview.receipt_sha256), Some(preview.repository_check)),
+                Err(error) => ("refused", Some(error.code()), None, None),
+            };
+            candidates.push(crate::AgentClosureCandidate {
+                agent_id: agent.id, work_id: agent.work_id, task_id: agent.task_id, status: agent.status,
+                closure, refusal, receipt_sha256, repository_check,
+            });
+        }
+        Ok(candidates)
+    }
+    /// Close, by explicit operator request, a failed Agent whose supervisor
+    /// belonged to an earlier boot of this host. `raw` is the strict version 1
+    /// request; its `agent_id` must equal `id` and its `receipt_sha256` the
+    /// digest of the current original journal (read it with
+    /// [`Self::preview_agent_closure`]). The Agent becomes `failed` (or
+    /// `interrupted` for a pending stop) and its task is blocked for review,
+    /// atomically; a repeated identical request returns `replayed` without a
+    /// write. A read-only Root, a malformed request, a mismatched id or digest,
+    /// a successful or unreaped original, a same-boot or foreign owner, a
+    /// mission-bound Agent and a changed row all refuse with their stable code
+    /// and no effect. Nothing is relaunched, refunded, signalled or accepted.
+    #[cfg(target_os = "linux")]
+    pub fn close_abandoned_agent<E: WorkEnvironment>(
+        &mut self,
+        id: &str,
+        raw: &[u8],
+        environment: &mut E,
+    ) -> Result<crate::AgentClosureOutcome, RootStoreError> {
+        self.settle_abandoned_agent(id, raw, environment, false)
+    }
+    /// Rehearse [`Self::close_abandoned_agent`]: same request, same checks,
+    /// the same settlement writes and in-transaction verification under the
+    /// write lock, then a rollback. Purpose: know that a closure will settle,
+    /// including the steps no read-only preview repeats (log rows, row
+    /// replacement, reservation and final verification). Output: the Agent the
+    /// closure would record, `replayed` when this closure is already recorded.
+    /// Errors: exactly those of the closure, plus `agent-execution-rollback`
+    /// if the rollback itself fails. Effects: nothing persists logically; the
+    /// Root must be writable and the rolled-back transaction can leave
+    /// different bytes in SQLite free pages. Limits: an observation that can
+    /// be stale by the time the closure runs; commit failures are not rehearsed.
+    #[cfg(target_os = "linux")]
+    pub fn rehearse_abandoned_agent_closure<E: WorkEnvironment>(
+        &mut self,
+        id: &str,
+        raw: &[u8],
+        environment: &mut E,
+    ) -> Result<crate::AgentClosureOutcome, RootStoreError> {
+        self.settle_abandoned_agent(id, raw, environment, true)
+    }
+    /// Shared entry of the closure and its rehearsal; see both callers.
+    #[cfg(target_os = "linux")]
+    fn settle_abandoned_agent<E: WorkEnvironment>(
+        &mut self,
+        id: &str,
+        raw: &[u8],
+        environment: &mut E,
+        rehearsal: bool,
+    ) -> Result<crate::AgentClosureOutcome, RootStoreError> {
+        if !self.writable {
+            return Err(RootStoreError::Refused("root-read-only"));
+        }
+        crate::check_command_input_size(raw).map_err(RootStoreError::Input)?;
+        let request = crate::decode_agent_closure_request(raw)
+            .map_err(|e| RootStoreError::Launch(Box::new(e)))?;
+        if request.agent_id != id {
+            return Err(RootStoreError::Refused("agent-closure-request-agent-mismatch"));
+        }
+        let operator = environment.operator().map_err(RootStoreError::Runtime)?;
+        crate::agent_completion_journal::close_by_operator(
+            &mut self.db, &self.root, &self.directory, id, &request.receipt_sha256, operator, rehearsal,
+        )
+    }
+
     /// Read all retained attempts newest first, without a recent-UI count ceiling.
     /// Invalid history refuses the read; no missing prices/usage or live identity
     /// is invented. This is observation only and changes no stored state.

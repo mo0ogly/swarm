@@ -632,3 +632,143 @@ ni acceptation.
 Les refus connus de budget ou d’occupation précèdent la création de la copie.
 Un refus plus tardif peut conserver la copie attribuée. Reprendre avec le même
 identifiant d’événement et les mêmes paramètres après vérification du refus.
+
+### Clore un agent dont le superviseur a disparu au redémarrage
+
+Après un redémarrage de la machine, un agent peut rester noté actif alors que
+son superviseur n’existe plus. `agent reconcile` rejoue uniquement un journal
+de fin complet, observé sur le même démarrage. Il refuse donc ces agents avec
+`agent-completion-output-recovery-required` (sortie incomplète) ou
+`agent-completion-supervisor-host-mismatch` (hôte d’un démarrage antérieur).
+Tant qu’un agent reste actif, le moteur refuse d’attacher un contrôle aux
+tâches de la mission (`task-active-agents`).
+
+La clôture opérateur termine un tel agent en conservant son échec d’origine.
+Elle se fait en quatre commandes ; la première et la troisième sont
+facultatives.
+
+1. `swarm-rust agent closure-candidates --root RACINE --json` ouvre la racine
+   en lecture seule et liste chaque agent noté `starting`, `running` ou
+   `stopping`, avec le résultat de son aperçu : `eligible` et son empreinte, ou
+   `refused` et le code du refus. À lancer après un redémarrage, sans attendre
+   un refus `task-active-agents`. Un agent sans journal de fin y figure comme
+   refusé avec `agent-completion-journal-missing`, qu’il soit en cours
+   d’exécution ou orphelin : la liste ne distingue pas ces deux cas. Un agent
+   qui a un journal et dont le superviseur est vivant figure avec
+   `agent-closure-owner-same-boot`. Une erreur de lecture pendant un aperçu
+   apparaît aussi comme un refus, avec son code.
+2. `swarm-rust agent closure-preview AGENT --root RACINE --json` ouvre la
+   racine en lecture seule et affiche l’empreinte `receipt_sha256` du journal
+   de fin d’origine, l’issue prévue et la preuve retenue. Rien n’est écrit.
+3. `swarm-rust agent closure-rehearse AGENT --root RACINE --input DEMANDE.json --json`
+   répète la clôture pour la même demande : toutes ses étapes s’exécutent sous
+   le verrou d’écriture, y compris les écritures et leur vérification, puis la
+   transaction est annulée. La sortie donne le statut que la clôture
+   enregistrerait (`"rehearsal":true,"applied":false`), ou le refus de la
+   clôture avec son code. Rien n’est conservé.
+4. `swarm-rust agent close-abandoned AGENT --root RACINE --input DEMANDE.json --json`
+   applique la demande `{"schema_version":1,"agent_id":"AGENT","receipt_sha256":"…"}`.
+
+L’aperçu exécute les contrôles de la clôture qui se font sans écriture.
+
+- Le journal et la preuve du propriétaire.
+- La provenance de mission et la lecture de la mission enregistrée.
+- Pour une mission à dépôt géré, le contrôle du worker après exécution :
+  attribution d’origine de la copie et ligne `managed_attempts`. La copie
+  modifiable n’est pas relue. Le champ `repository_check` vaut `verified`, ou
+  `not-managed` pour une mission sans dépôt géré. Ce contrôle prend un verrou
+  partagé, non bloquant, sur la voie gérée le temps de la lecture.
+- Le calcul de la transition de la tâche vers `blocked`, ensuite abandonné.
+
+Un refus de l’un d’eux est renvoyé avec son code d’origine à la place de
+l’aperçu (`managed-worker-…`, `managed-operation-busy`,
+`agent-execution-task-transition`). L’aperçu reste une observation : il ne
+compare pas la réservation de budget et n’écrit aucune ligne, et l’état peut
+changer avant la clôture, qui refait chaque contrôle dans sa propre
+transaction.
+
+La répétition (`closure-rehearse`) est la forme exhaustive de l’aperçu : elle
+exécute le code de la clôture lui-même, donc aucun contrôle ne peut y manquer.
+Elle exige une racine ouverte en écriture et prend le verrou d’écriture le
+temps de la transaction. Elle ne change aucune donnée ; les octets du fichier
+SQLite peuvent toutefois différer ensuite, parce qu’une transaction annulée
+laisse un autre contenu dans les pages libres. Pour constater l’absence de
+changement, comparer le contenu des tables et non l’empreinte du fichier. Un
+échec de validation (`commit`) n’est pas répété.
+
+Un agent qui a échoué à l’enregistrement de son processus reste `starting`,
+sans instantané d’exécution. Il n’a donc pas de limite figée pour la taille des
+lignes de journal : la clôture utilise alors la limite des réglages
+enregistrés courants. Un agent qui a un instantané garde sa limite figée.
+
+Le moteur clôt seulement si toutes ces conditions sont réunies.
+
+- Le journal de fin d’origine existe, il enregistre un échec ou une sortie
+  incomplète, et il confirme la récolte du processus par le noyau.
+- L’empreinte de la demande est celle du journal présent.
+- Le superviseur enregistré appartient au même nom d’hôte et au même espace de
+  PID, avec un identifiant de démarrage différent de l’actuel
+  (preuve `previous-boot`).
+- L’agent est un worker manuel, sans mission automatique.
+- La ligne de l’agent est exactement celle du journal, ou sa mise en
+  quarantaine par le moteur (`stopping`).
+
+L’agent passe à `failed` (ou `interrupted` si un arrêt opérateur était
+demandé). Le résultat d’exécution reste celui du journal d’origine. La tâche
+passe à `blocked` et exige une revue : la clôture ne vaut ni validation ni
+acceptation. Rien n’est relancé, remboursé ni signalé. Le journal de fin n’est
+jamais modifié. L’agent, la tâche, l’événement de mission et les deux lignes de
+journal d’agent sont écrits dans une seule transaction.
+
+Une demande identique rejouée renvoie `replayed: true` sans écriture.
+
+Après la clôture, le planificateur, la reprise et le rattachement relisent
+l’agent clos comme une tentative en échec. Cette relecture vérifie les faits du
+journal d’origine, la ligne terminale de clôture, la réservation et la présence
+d’une seule ligne `incident` liée à l’empreinte du journal. Elle rapporte une
+sortie complète seulement si le journal d’origine l’affirmait. La ligne
+`incident` est donc la trace durable de la clôture : la clôture refuse
+(`agent-closure-log-cap-insufficient`) plutôt que de l’écrire tronquée. La
+clôture exécute elle-même cette relecture avant de valider sa transaction : si
+l’agent clos n’était pas relisible, elle est annulée avec
+`agent-closure-observation` et sa cause. La répétition exerce donc aussi ce
+contrôle sur les lignes réelles.
+
+| Refus | Cause |
+| --- | --- |
+| `agent-closure-request-invalid` | Demande mal formée ou champ inconnu |
+| `agent-closure-request-agent-mismatch` | L’identifiant de la demande diffère de celui de la commande |
+| `agent-closure-receipt-mismatch` | L’empreinte ne correspond pas au journal présent |
+| `agent-closure-failed-original-required` | Le journal d’origine enregistre une réussite |
+| `agent-closure-reap-not-confirmed` | Le journal ne confirme pas la récolte du processus |
+| `agent-closure-owner-same-boot` | Superviseur du démarrage courant : utiliser `agent reconcile` |
+| `agent-closure-owner-host-foreign` | Autre nom d’hôte, autre espace de PID ou hôte illisible |
+| `agent-closure-manual-worker-required` | Agent de mission automatique ou rôle autre que worker |
+| `agent-closure-active-agent-required` | Agent déjà terminé par une autre voie |
+| `agent-completion-current-state-changed` | La ligne de l’agent a changé depuis le journal |
+| `agent-completion-journal-missing` | Aucun journal de fin : cas non couvert |
+| `agent-closure-log-cap-insufficient` | La limite de taille des lignes de journal couperait la trace de clôture |
+| `agent-closure-record-required` | À la relecture d’un agent clos : trace de clôture absente ou liée à un autre journal |
+
+Chaque refus laisse l’agent, la mission, les journaux et les événements
+inchangés. Le journal d’agent garde une ligne `lifecycle` avec le texte fixe de
+clôture et une ligne `incident` de la forme
+`closure=operator proof=previous-boot receipt_sha256=… operator=…`. Elles se
+lisent dans Suivi → Journaux et par `/api/v1/agent-logs`.
+
+Limites. Deux machines qui partagent un nom d’hôte et une racine ne sont pas
+distinguées par la preuve de démarrage ; la demande explicite de l’opérateur
+couvre ce cas. Un agent sans journal de fin, un agent de mission automatique
+et un journal d’origine réussi venant d’un démarrage antérieur restent hors de
+cette commande. La commande existe en ligne de commande ; l’interface web ne
+l’expose pas encore.
+
+La [recette](../../tools/verification/recipes/agent-operator-closure.json)
+exerce le témoin valide, la quarantaine, l’agent `starting` sans instantané,
+le rejeu, la répétition, la liste des candidats et chaque refus sur une racine
+de fixture. Pour le dépôt géré, la fixture porte
+l’attribution d’origine d’un worker sans copie ni dépôt Git : elle prouve que
+l’aperçu et la clôture refusent pour la même cause quand cette attribution
+est altérée, et que le contrôle passe quand elle est intacte. Une clôture
+aboutie sur une mission à dépôt géré complète n’est pas couverte par cette
+fixture.

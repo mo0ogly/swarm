@@ -85,6 +85,32 @@ lives at the call site: the stable code (notably `task-report-agent-invalid`)
 appears in the CLI/API response and, for an authenticated relayed call, an
 `outcome` row of the daemon's attribution ledger correlates the request.
 
+### Operator closure of an agent `closure=operator`
+
+The operator closure (`agent close-abandoned`, see
+[native worker recovery](NATIVE-WORKER-RECOVERY.md)) writes two rows to the
+retained agent log (`main.agent_logs`), in the transaction that closes the
+agent. Producer: the engine. Consumer: Monitoring → Logs,
+`/api/v1/agent-logs` and the Debug console on the attempt concerned.
+
+| Kind | Message | Meaning |
+| --- | --- | --- |
+| `lifecycle` | Fixed operator-closure text | The agent is terminal, its original failure is kept, the task is not accepted |
+| `incident` | `closure=operator proof=previous-boot receipt_sha256=… operator=…` | Proof retained, digest of the original completion journal, operator observed by the engine |
+
+Both rows exist only after commit. A refused closure writes no row: its stable
+code is returned by the command, and the preview (`agent closure-preview`) or
+the listing (`agent closure-candidates`) returns it again without a write. The
+rehearsal (`agent closure-rehearse`) writes these rows in its transaction and
+rolls them back: they never appear. An identical replay adds no row. Messages exclude the prompt, captures, the copy
+path and the supervisor host tuple.
+
+Limits. These rows do not go through the levelled structured emitter: their
+level in the console follows from `kind`. Display in the Debug console has not
+been verified on a server; the presence and content of the rows are verified by
+the [recipe](../../tools/verification/recipes/agent-operator-closure.json) on a
+fixture Root. The web interface does not start a closure.
+
 ### Review failure in Conduite
 
 A submitted task can read its current review incident under the Logs permission

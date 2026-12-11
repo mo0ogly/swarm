@@ -38,6 +38,10 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
     if a.pos.get(1).is_some_and(|v| v == "history") {
         return super::agent_history::execute(a, out);
     }
+    #[cfg(target_os = "linux")]
+    if a.pos.get(1).is_some_and(|v| matches!(v.as_str(), "closure-candidates" | "closure-preview" | "closure-rehearse" | "close-abandoned")) {
+        return closure(a, out);
+    }
     if a.pos.get(1).is_some_and(|v| v == "list") {
         return list(a, out);
     }
@@ -170,6 +174,154 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
             primary
         }
     })
+}
+
+/// `agent closure-candidates`: list every Agent recorded active in the Root
+/// with the result of its closure preview. Opens the Root read-only, takes no
+/// ID, input or output file. JSON prints `{schema_version, candidates}`; text
+/// prints one line per Agent in the selected language, or a single line when
+/// none is recorded active. A refused entry carries the engine's stable code
+/// and is expected for an Agent whose supervisor is alive. Root open, listing,
+/// close and output failures are returned with their cause; nothing is written.
+#[cfg(target_os = "linux")]
+fn closure_candidates(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
+    if a.pos.len() != 2 || !a.input.is_empty() || !a.output.is_empty()
+        || a.server || !a.task.is_empty() || a.phase != "delivery" {
+        return Err(CliError::Usage);
+    }
+    let english = a.language == "en";
+    let root_error = |e| CliError::Root(Box::new(e));
+    let mut store = swarm_engine::RootStore::open(Path::new(&a.root), false).map_err(root_error)?;
+    let result = store.list_closure_candidates().map_err(root_error).and_then(|candidates| {
+        if a.json {
+            return json_bytes(&serde_json::json!({"schema_version":1,"candidates":candidates})).map_err(CliError::Output);
+        }
+        if candidates.is_empty() {
+            return Ok(if english { "No agent is recorded active.\n" } else { "Aucun agent n’est noté actif.\n" }.as_bytes().to_vec());
+        }
+        let mut text = String::new();
+        for c in &candidates {
+            text.push_str(&match (c.refusal, english) {
+                (None, true) => format!("{} ({}, task {}): closable by the operator; receipt {}\n", c.agent_id, c.status, c.task_id, c.receipt_sha256.as_deref().unwrap_or("")),
+                (None, false) => format!("{} ({}, tâche {}) : clôture opérateur possible ; empreinte {}\n", c.agent_id, c.status, c.task_id, c.receipt_sha256.as_deref().unwrap_or("")),
+                (Some(code), true) => format!("{} ({}, task {}): not closable, {}\n", c.agent_id, c.status, c.task_id, code),
+                (Some(code), false) => format!("{} ({}, tâche {}) : clôture impossible, {}\n", c.agent_id, c.status, c.task_id, code),
+            });
+        }
+        text.push_str(if english { "Listing only. Nothing was changed.\n" } else { "Liste uniquement. Rien n’a été modifié.\n" });
+        Ok(text.into_bytes())
+    });
+    match (result, store.close()) {
+        (Ok(bytes), Ok(())) => write_output(out, &bytes).map(|()| 0),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(_), Err(error)) => Err(root_error(error)),
+        (Err(primary), Err(cleanup)) => Err(CliError::RootCleanup { primary: Box::new(primary), cleanup: Box::new(cleanup) }),
+    }
+}
+/// Preview or apply the explicit operator closure of a failed Agent whose
+/// supervisor belonged to an earlier boot of this host.
+/// `agent closure-preview ID` opens the Root read-only and prints what a
+/// closure would bind to, including the receipt digest to copy. It checks the
+/// journal, the owner and, for a managed repository, the after-execution
+/// worker check the closure will repeat; a refusal of that check is returned
+/// with its code. A successful preview is an observation: it does not
+/// authorize or guarantee closure. The task transition is computed and
+/// discarded; the reservation comparison is not previewed.
+/// `agent closure-rehearse ID --input FILE` runs the whole closure for the same
+/// request under the write lock and rolls it back: it reports the status the
+/// closure would record, or the closure's own refusal, and persists nothing.
+/// `agent close-abandoned ID --input FILE` applies the strict version 1 request
+/// `{schema_version, agent_id, receipt_sha256}`. Both need an exact ID; the
+/// closure needs an input and the preview refuses one. Engine refusals keep
+/// their stable code and change nothing. The output never carries the prompt,
+/// capture, host or process stamps. When the closure is recorded but output or
+/// close fails, the error says so and asks to re-read the Agent before any
+/// replay; a replay of the same request writes nothing. The task is never
+/// accepted by this command.
+#[cfg(target_os = "linux")]
+fn closure(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
+    if a.pos[1] == "closure-candidates" {
+        return closure_candidates(a, out);
+    }
+    let rehearse = a.pos[1] == "closure-rehearse";
+    let apply = rehearse || a.pos[1] == "close-abandoned";
+    if a.pos.len() != 3 || apply == a.input.is_empty() || !a.output.is_empty()
+        || a.server || !a.task.is_empty() || a.phase != "delivery" {
+        return Err(CliError::Usage);
+    }
+    let english = a.language == "en";
+    let root_error = |e| CliError::Root(Box::new(e));
+    let raw = if !apply {
+        None
+    } else if a.input == "-" {
+        Some(swarm_engine::read_command_document(&mut std::io::stdin().lock()).map_err(CliError::CommandInput)?)
+    } else {
+        Some(swarm_engine::read_command_file(Path::new(&a.input)).map_err(CliError::CommandInput)?)
+    };
+    let mut store = swarm_engine::RootStore::open(Path::new(&a.root), apply).map_err(root_error)?;
+    let mut recorded = false;
+    let result = (|| {
+        let Some(raw) = raw.as_deref() else {
+            let preview = store.preview_agent_closure(&a.pos[2]).map_err(root_error)?;
+            return if a.json {
+                json_bytes(&preview).map_err(CliError::Output)
+            } else if english {
+                Ok(format!("Agent {} ({}) has a closure journal and owner proof: outcome {}, proof {}.\nReceipt digest to copy into the request: {}\nManaged-repository check: {}.\nPreview only: closure repeats every check and may still refuse. Nothing was changed.\n",
+                    preview.agent_id, preview.status, preview.outcome, preview.owner_proof, preview.receipt_sha256,
+                    if preview.repository_check == "verified" { "passed" } else { "not applicable (no managed repository)" }).into_bytes())
+            } else {
+                Ok(format!("L’agent {} ({}) dispose d’un journal de clôture et d’une preuve de propriétaire : issue {}, preuve {}.\nEmpreinte du journal à recopier dans la demande : {}\nContrôle du dépôt géré : {}.\nAperçu uniquement : la clôture refait chaque contrôle et peut encore refuser. Rien n’a été modifié.\n",
+                    preview.agent_id, preview.status, preview.outcome, preview.owner_proof, preview.receipt_sha256,
+                    if preview.repository_check == "verified" { "réussi" } else { "sans objet (pas de dépôt géré)" }).into_bytes())
+            };
+        };
+        if rehearse {
+            let outcome = store
+                .rehearse_abandoned_agent_closure(&a.pos[2], raw, &mut swarm_engine::SystemEnvironment)
+                .map_err(root_error)?;
+            return if a.json {
+                json_bytes(&serde_json::json!({"schema_version":1,"agent_id":outcome.agent.id,"work_id":outcome.agent.work_id,
+                    "task_id":outcome.agent.task_id,"status":outcome.agent.status,"replayed":outcome.replayed,
+                    "receipt_sha256":outcome.receipt_sha256,"owner_proof":outcome.owner_proof,"rehearsal":true,"applied":false}))
+                    .map_err(CliError::Output)
+            } else {
+                Ok(match (outcome.replayed, english) {
+                    (false, true) => format!("Rehearsal: closing agent {} would record {}. Every closure step ran and was rolled back; nothing was changed.\n", outcome.agent.id, outcome.agent.status),
+                    (true, true) => format!("Rehearsal: agent {} is already closed as {}; no closure step ran and nothing was changed.\n", outcome.agent.id, outcome.agent.status),
+                    (false, false) => format!("Répétition : la clôture de l’agent {} enregistrerait {}. Toutes les étapes de la clôture ont été exécutées puis annulées ; rien n’a été modifié.\n", outcome.agent.id, outcome.agent.status),
+                    (true, false) => format!("Répétition : l’agent {} est déjà clos en {} ; aucune étape de clôture n’a été exécutée et rien n’a été modifié.\n", outcome.agent.id, outcome.agent.status),
+                }.into_bytes())
+            };
+        }
+        let outcome = store
+            .close_abandoned_agent(&a.pos[2], raw, &mut swarm_engine::SystemEnvironment)
+            .map_err(root_error)?;
+        recorded = !outcome.replayed;
+        if a.json {
+            json_bytes(&serde_json::json!({"schema_version":1,"agent_id":outcome.agent.id,"work_id":outcome.agent.work_id,
+                "task_id":outcome.agent.task_id,"status":outcome.agent.status,"replayed":outcome.replayed,
+                "receipt_sha256":outcome.receipt_sha256,"owner_proof":outcome.owner_proof,"accepted_by_closure":false}))
+                .map_err(CliError::Output)
+        } else {
+            Ok(match (outcome.replayed, english) {
+                (false, true) => format!("Agent {} closed as {}; the original failure is kept and the task still requires review.\n", outcome.agent.id, outcome.agent.status),
+                (true, true) => format!("Agent {} was already closed as {}; nothing was changed.\n", outcome.agent.id, outcome.agent.status),
+                (false, false) => format!("Agent {} clos en {} ; l’échec d’origine est conservé et la tâche exige encore une revue.\n", outcome.agent.id, outcome.agent.status),
+                (true, false) => format!("L’agent {} était déjà clos en {} ; rien n’a été modifié.\n", outcome.agent.id, outcome.agent.status),
+            }.into_bytes())
+        }
+    })();
+    let result = match (result, store.close()) {
+        (Ok(bytes), Ok(())) => write_output(out, &bytes),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(_), Err(error)) => Err(root_error(error)),
+        (Err(primary), Err(cleanup)) => Err(CliError::RootCleanup {
+            primary: Box::new(primary), cleanup: Box::new(cleanup),
+        }),
+    };
+    result.map(|()| 0).map_err(|primary| if recorded {
+        CliError::AgentExecutionPreserved { primary: Box::new(primary), english }
+    } else { primary })
 }
 
 /// Project a prepared agent's retained scope for explicit operator mapping.

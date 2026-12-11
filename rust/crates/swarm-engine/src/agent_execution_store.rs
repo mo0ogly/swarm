@@ -68,6 +68,60 @@ fn append_log(
     .map_err(|e| AgentLaunchError::caused(e.code(), e))?
     .policy
     .log_message_max_bytes;
+    append_capped(tx, agent, family, message, cap)
+}
+/// Append one log row for an operator closure. An Agent that failed before its
+/// execution snapshot was recorded (still `starting`, registration failure) has
+/// no frozen detail cap, so [`append_log`] would refuse it with
+/// `agent-execution-snapshot-missing` and the closure could never settle. For
+/// that case only, the cap is the current saved supervision policy; an Agent
+/// that has a snapshot keeps its frozen cap unchanged. Inputs: the owning
+/// transaction, the settled Agent, the family, engine-authored text and saved
+/// settings. Errors: an unconfigured supervision policy with its settings
+/// reason, `agent-closure-log-cap-insufficient` when the applicable cap would
+/// truncate the row, and every [`append_log`] error. Effects: one verified,
+/// untruncated log row.
+/// Limits: closure messages are fixed engine text; this is not a path for
+/// provider output, and no other caller may use the current-settings cap.
+fn append_closure_log(
+    tx: &Transaction<'_>,
+    agent: &Agent,
+    family: LogFamily,
+    message: &str,
+    settings: &EngineSettingsDocument,
+) -> Result<(), AgentLaunchError> {
+    let cap = match agent.native_execution.as_ref() {
+        Some(raw) => crate::decode_agent_execution_snapshot(raw.0.get().as_bytes())
+            .map_err(|e| AgentLaunchError::caused(e.code(), e))?
+            .policy
+            .log_message_max_bytes,
+        None => settings
+            .values
+            .agent_execution_policy()
+            .map_err(|e| AgentLaunchError::caused(e.reason(), e))?
+            .log_message_max_bytes,
+    };
+    // The incident row is the durable record binding this closure to its
+    // journal and operator; later observations of the closed Agent require it
+    // whole. A cap that would cut it refuses the closure instead of recording
+    // a closure nothing can verify.
+    if let Some(limit) = cap.0 {
+        let limit = usize::try_from(limit.0)
+            .map_err(|e| AgentLaunchError::caused("agent-execution-log-representation", e))?;
+        if crate::agent_terminal_text::terminal_text(message).len() > limit {
+            return Err(AgentLaunchError::Refused("agent-closure-log-cap-insufficient"));
+        }
+    }
+    append_capped(tx, agent, family, message, cap)
+}
+/// Sanitize, cap and insert one row; the caller chose the cap and its source.
+fn append_capped(
+    tx: &Transaction<'_>,
+    agent: &Agent,
+    family: LogFamily,
+    message: &str,
+    cap: crate::SettingCap,
+) -> Result<(), AgentLaunchError> {
     let mut detail = crate::agent_terminal_text::terminal_text(message);
     let mut truncated = false;
     if let Some(cap) = cap.0 {
@@ -136,6 +190,19 @@ pub(crate) fn transaction<T>(
     db: &mut Connection,
     operation: impl FnOnce(&mut Transaction<'_>) -> Result<T, AgentLaunchError>,
 ) -> Result<T, AgentLaunchError> {
+    transaction_mode(db, true, operation)
+}
+/// [`transaction`] with an explicit ending. With `commit` false the operation
+/// runs under the same immediate write lock, every statement and verification
+/// executes, and the transaction is then rolled back even on success: the
+/// value describes what would have been recorded and nothing persists. A
+/// failed rollback is returned as `agent-execution-rollback` instead of the
+/// value. Only the operator-closure rehearsal passes false.
+fn transaction_mode<T>(
+    db: &mut Connection,
+    commit: bool,
+    operation: impl FnOnce(&mut Transaction<'_>) -> Result<T, AgentLaunchError>,
+) -> Result<T, AgentLaunchError> {
     let mut tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let result = operation(&mut tx);
     tx.set_drop_behavior(rusqlite::DropBehavior::Ignore);
@@ -145,6 +212,10 @@ pub(crate) fn transaction<T>(
             tx.rollback()
                 .map_err(|e| AgentLaunchError::caused("agent-execution-rollback", e)),
         ),
+        Ok(value) if !commit => tx
+            .rollback()
+            .map(|()| value)
+            .map_err(|e| AgentLaunchError::caused("agent-execution-rollback", e)),
         Ok(value) => match tx.commit() {
             Ok(()) => Ok(value),
             Err(cause) => {
@@ -541,7 +612,7 @@ pub(crate) fn complete(
     expected: &Agent,
     receipt: &Completion<'_>,
 ) -> Result<Agent, AgentLaunchError> {
-    complete_with_owner(db, root, settings, expected, receipt, false, None)
+    complete_with_owner(db, root, settings, expected, receipt, Owner::Live, None)
 }
 /// Replay only a durable receipt whose original owner is no longer live. The
 /// caller validates journal binding; transaction rechecks the current Agent and
@@ -554,7 +625,7 @@ pub(crate) fn complete_recovered(
     expected: &Agent,
     receipt: &Completion<'_>,
 ) -> Result<Agent, AgentLaunchError> {
-    complete_with_owner(db, root, settings, expected, receipt, true, None)
+    complete_with_owner(db, root, settings, expected, receipt, Owner::Departed, None)
 }
 /// Recover the same durable completion under an additional current mission fence.
 /// The fence is checked inside the existing settlement writer transaction before
@@ -566,7 +637,157 @@ pub(crate) fn complete_recovered_fenced(
     db: &mut Connection, root: &Path, settings: &EngineSettingsDocument,
     expected: &Agent, receipt: &Completion<'_>, fence: &dyn crate::work_engine::MutationFence,
 ) -> Result<Agent, AgentLaunchError> {
-    complete_with_owner(db, root, settings, expected, receipt, true, Some(fence))
+    complete_with_owner(db, root, settings, expected, receipt, Owner::Departed, Some(fence))
+}
+/// Activity recorded by [`quarantine`]; the operator closure rebuilds the exact
+/// quarantined projection from it, so both sides share this one spelling.
+pub(crate) const QUARANTINE_ACTIVITY: &str =
+    "Sortie incomplète ; workspace et réservation bloqués, preuve de reprise requise";
+/// Activity of an Agent settled by an explicit operator closure. A fixed text:
+/// no operator free text, path or original error message reaches this field.
+pub(crate) const OPERATOR_CLOSURE_ACTIVITY: &str =
+    "Clôture opérateur : superviseur disparu au redémarrage ; échec d'origine conservé, tâche non acceptée";
+/// Which proof admits a settlement. Live is the owning supervisor itself.
+/// Departed replays a complete receipt once that supervisor is observed gone on
+/// the same boot. OperatorClosure is the explicit operator decision for a
+/// failed original whose supervisor belonged to an earlier boot of this host;
+/// it never yields a completed Agent and carries the receipt it was bound to.
+#[derive(Clone, Copy)]
+enum Owner<'a> {
+    Live,
+    Departed,
+    OperatorClosure(&'a crate::agent_completion_journal::OperatorClosure),
+}
+/// Settle a failed original by explicit operator closure. Purpose: end an Agent
+/// that stayed active after its supervisor vanished with a reboot, keeping the
+/// original failure. Inputs: the journal's expected Agent and a receipt whose
+/// `failed` flag the caller forced to true; `closure` names the bound receipt
+/// digest and the observed operator. Output: the terminal Agent (`failed`, or
+/// `interrupted` when an operator stop was pending). Errors: every refusal of
+/// the ordinary settlement plus the closure owner checks; a receipt that would
+/// settle as completed refuses with `agent-closure-outcome-invalid`. Effects:
+/// the same atomic Agent/task/event/reservation settlement as a live owner,
+/// plus one incident log row naming the proof. Limits: no process is observed
+/// or signalled here, nothing is refunded, relaunched or accepted, and
+/// mission-bound agents are refused by the owner check.
+pub(crate) fn complete_operator_closure(
+    db: &mut Connection, root: &Path, settings: &EngineSettingsDocument,
+    expected: &Agent, receipt: &Completion<'_>,
+    closure: &crate::agent_completion_journal::OperatorClosure,
+) -> Result<Agent, AgentLaunchError> {
+    complete_with_owner(db, root, settings, expected, receipt, Owner::OperatorClosure(closure), None)
+}
+/// Read what a settlement of `agent` depends on beyond its owner proof, without
+/// writing: the historical mission provenance of the row, the recorded Work,
+/// and, for a Work with a managed repository, the after-execution worker check
+/// (original copy attribution and its SQL row; the mutable copy is not read).
+/// Inputs: the project root, the caller's transaction or read snapshot, the
+/// observed Agent and the saved settings. Output: provenance and Work. Errors:
+/// every producer refusal unchanged (`agent-execution-work-read`,
+/// `managed-worker-*`, `managed-operation-busy`, mission provenance codes).
+/// Effects: SQL reads and one shared, nonblocking managed-lane lock held for
+/// the check; nothing is created. Shared by the settlement writer and the
+/// operator-closure preview so both refuse for the same causes. Limits: an
+/// observation is only as fresh as the caller's snapshot; the task transition
+/// ([`settlement_transition`]) and reservation checks are separate.
+pub(crate) fn settlement_inputs(
+    root: &Path,
+    tx: &Connection,
+    agent: &Agent,
+    settings: &EngineSettingsDocument,
+) -> Result<(Option<crate::root_store::mission_agent::Binding>, crate::Work), AgentLaunchError> {
+    let provenance=crate::root_store::mission_agent::inspect(tx,agent,settings,crate::root_store::mission_agent::Check::Original)?;
+    let work = crate::read_recorded_work(tx, &agent.work_id)
+        .map_err(|e| AgentLaunchError::caused("agent-execution-work-read", e))?;
+    if work.planning.as_deref().is_some_and(|p|p.repository.is_some()) {
+        crate::managed_repository::verify_worker(root,tx,&work,agent,settings,crate::managed_repository::WorkerCheck::AfterExecution)?;
+    }
+    Ok((provenance, work))
+}
+/// Compute, without writing, the task transition a settlement of `agent` would
+/// record. Purpose: one producer for the settlement writer and the
+/// operator-closure preview. Inputs: project root, the recorded Work read in
+/// the caller's snapshot, the observed Agent, the terminal `outcome`, whether
+/// the row carries mission provenance (sets the recorded origin), and saved
+/// settings. Output: `None` when the task is not `running` on this Agent's
+/// attempt (nothing to settle on the task); otherwise the task index, a fresh
+/// event id, the `task.update` request to `blocked` and the resulting task.
+/// Errors: `agent-execution-task-missing`, settings limit refusals,
+/// `agent-execution-event-id`, and `agent-execution-task-transition` with the
+/// lifecycle cause. Effects: none on storage; the scoped transition may read
+/// retained evidence under the root. Limits: the request is bound to the
+/// revision of the Work passed in; a caller that does not persist it must
+/// discard the event id.
+pub(crate) fn settlement_transition(
+    root: &Path,
+    work: &crate::Work,
+    a: &Agent,
+    outcome: &str,
+    mission: bool,
+    settings: &EngineSettingsDocument,
+) -> Result<Option<(usize, String, crate::Request, crate::Task)>, AgentLaunchError> {
+    let index = work
+        .tasks
+        .as_ref()
+        .and_then(|v| v.iter().position(|t| t.id == a.task_id))
+        .ok_or(AgentLaunchError::Refused("agent-execution-task-missing"))?;
+    let task = &work
+        .tasks
+        .as_ref()
+        .ok_or(AgentLaunchError::Refused("agent-execution-task-missing"))?[index];
+    let settle = task.status == "running"
+        && task
+            .attempts
+            .as_ref()
+            .and_then(|v| v.last())
+            .is_some_and(|t| t.id == a.attempt_id);
+    if !settle {
+        return Ok(None);
+    }
+    {
+        let limits = settings
+            .values
+            .mutation_limits()
+            .map_err(|e| AgentLaunchError::caused(e.reason(), e))?;
+        let context = crate::TaskLifecycleContext {
+            root,
+            quality_policy: None,
+            task_limits: &limits.task,
+            validation_limits: &limits.policy,
+        };
+        let event = crate::generate_identifier("finish-")
+            .map_err(|e| AgentLaunchError::caused("agent-execution-event-id", e))?;
+        let request = crate::Request {
+            schema_version: 1,
+            event_id: event.clone(),
+            expected_revision: work.revision,
+            id: a.task_id.clone(),
+            status: "blocked".into(),
+            origin: if mission {"conducteur"} else {"operateur"}.into(),
+            outcome: outcome.into(),
+            blocker: "Processus terminé ; handoff, preuves et validation requis".into(),
+            next: "Examiner les preuves puis reprendre explicitement".into(),
+            ..Default::default()
+        };
+        let next = if work.planning.is_some() {
+            crate::transition_scoped_worker_task(
+                work,
+                &request,
+                &context,
+                settings,
+                &mut crate::SystemEnvironment,
+            )
+        } else {
+            crate::transition_manual_task(
+                work,
+                &request,
+                &context,
+                &mut crate::SystemEnvironment,
+            )
+        }
+        .map_err(|e| AgentLaunchError::caused("agent-execution-task-transition", e))?;
+        Ok(Some((index, event, request, next)))
+    }
 }
 /// Share identical atomic settlement semantics across live owner and durable
 /// replay. Recovery changes only the owner proof, never task/budget validation.
@@ -584,21 +805,24 @@ fn complete_with_owner(
     settings: &EngineSettingsDocument,
     expected: &Agent,
     receipt: &Completion<'_>,
-    recovering: bool,
+    owner: Owner<'_>,
     fence: Option<&dyn crate::work_engine::MutationFence>,
 ) -> Result<Agent, AgentLaunchError> {
-    transaction(db, |tx| {
+    let commit = !matches!(owner, Owner::OperatorClosure(closure) if closure.rehearsal);
+    transaction_mode(db, commit, |tx| {
         if let Some(fence)=fence {
             let now=crate::system_timestamp().map_err(|e|AgentLaunchError::caused("agent-recovery-clock",e))?;
             fence.check(tx,&expected.work_id,&now)
                 .map_err(|e|AgentLaunchError::caused("agent-recovery-mission-fence",e))?;
         }
-        let (before, raw) = if recovering {
-            crate::agent_completion_journal::recovery_owner(tx, expected)?
-        } else {
-            owned(tx, expected)?
+        let (before, raw) = match owner {
+            Owner::Live => owned(tx, expected)?,
+            Owner::Departed => crate::agent_completion_journal::recovery_owner(tx, expected)?,
+            Owner::OperatorClosure(_) => {
+                crate::agent_completion_journal::closure_owner(tx, expected, receipt)?
+            }
         };
-        let provenance=crate::root_store::mission_agent::inspect(tx,&before,settings,crate::root_store::mission_agent::Check::Original)?;
+        let (provenance, mut work) = settlement_inputs(root, tx, &before, settings)?;
         let mut a = before.clone();
         let interrupted = receipt.interrupted || a.desired == "stop";
         let outcome = if interrupted {
@@ -608,70 +832,15 @@ fn complete_with_owner(
         } else {
             "completed"
         };
-        let mut work = crate::read_recorded_work(tx, &a.work_id)
-            .map_err(|e| AgentLaunchError::caused("agent-execution-work-read", e))?;
-        if work.planning.as_deref().is_some_and(|p|p.repository.is_some()) {
-            crate::managed_repository::verify_worker(root,tx,&work,&a,settings,crate::managed_repository::WorkerCheck::AfterExecution)?;
+        // An operator closure only ever ends a failed original: a receipt that
+        // would settle as completed is a caller defect, never a success.
+        if matches!(owner, Owner::OperatorClosure(_)) && outcome == "completed" {
+            return Err(AgentLaunchError::Refused("agent-closure-outcome-invalid"));
         }
-        let index = work
-            .tasks
-            .as_ref()
-            .and_then(|v| v.iter().position(|t| t.id == a.task_id))
-            .ok_or(AgentLaunchError::Refused("agent-execution-task-missing"))?;
-        let task = &work
-            .tasks
-            .as_ref()
-            .ok_or(AgentLaunchError::Refused("agent-execution-task-missing"))?[index];
-        let settle = task.status == "running"
-            && task
-                .attempts
-                .as_ref()
-                .and_then(|v| v.last())
-                .is_some_and(|t| t.id == a.attempt_id);
         let at = crate::system_timestamp()
             .map_err(|e| AgentLaunchError::caused("agent-execution-clock", e))?;
-        if settle {
-            let limits = settings
-                .values
-                .mutation_limits()
-                .map_err(|e| AgentLaunchError::caused(e.reason(), e))?;
-            let context = crate::TaskLifecycleContext {
-                root,
-                quality_policy: None,
-                task_limits: &limits.task,
-                validation_limits: &limits.policy,
-            };
-            let event = crate::generate_identifier("finish-")
-                .map_err(|e| AgentLaunchError::caused("agent-execution-event-id", e))?;
-            let request = crate::Request {
-                schema_version: 1,
-                event_id: event.clone(),
-                expected_revision: work.revision,
-                id: a.task_id.clone(),
-                status: "blocked".into(),
-                origin: if provenance.is_some() {"conducteur"} else {"operateur"}.into(),
-                outcome: outcome.into(),
-                blocker: "Processus terminé ; handoff, preuves et validation requis".into(),
-                next: "Examiner les preuves puis reprendre explicitement".into(),
-                ..Default::default()
-            };
-            let next = if work.planning.is_some() {
-                crate::transition_scoped_worker_task(
-                    &work,
-                    &request,
-                    &context,
-                    settings,
-                    &mut crate::SystemEnvironment,
-                )
-            } else {
-                crate::transition_manual_task(
-                    &work,
-                    &request,
-                    &context,
-                    &mut crate::SystemEnvironment,
-                )
-            }
-            .map_err(|e| AgentLaunchError::caused("agent-execution-task-transition", e))?;
+        let transition = settlement_transition(root, &work, &a, outcome, provenance.is_some(), settings)?;
+        if let Some((index, event, request, next)) = transition {
             work.tasks
                 .as_mut()
                 .ok_or(AgentLaunchError::Refused("agent-execution-task-missing"))?[index] = next;
@@ -759,7 +928,13 @@ fn complete_with_owner(
         a.native_execution_result = Some(receipt.details.clone());
         a.native_task_actions = None;
         receipt.facts.apply(&mut a);
-        a.activity = "Processus récolté ; tâche non acceptée, validation requise".into();
+        a.activity = match owner {
+            Owner::OperatorClosure(_) => OPERATOR_CLOSURE_ACTIVITY,
+            Owner::Live | Owner::Departed => {
+                "Processus récolté ; tâche non acceptée, validation requise"
+            }
+        }
+        .into();
         if interrupted {
             a.stop_kind = if before.desired == "stop" {
                 "operateur"
@@ -772,7 +947,13 @@ fn complete_with_owner(
         }
         crate::root_store::mission_agent::release_workspace(tx, &a, provenance.as_ref(), &at)?;
         replace(tx, &before, &raw, &a)?;
-        append_log(tx, &a, LogFamily::Lifecycle, &a.activity)?;
+        if let Owner::OperatorClosure(closure) = owner {
+            append_closure_log(tx, &a, LogFamily::Lifecycle, &a.activity, settings)?;
+            // Stable fields only: proof kind, bound receipt digest, operator.
+            append_closure_log(tx, &a, LogFamily::Incident, &closure.log_message(), settings)?;
+        } else {
+            append_log(tx, &a, LogFamily::Lifecycle, &a.activity)?;
+        }
         let final_res = query(
             tx,
             "SELECT work_id,amount,state FROM main.reservations WHERE agent_id=?",
@@ -827,6 +1008,12 @@ fn complete_with_owner(
         if work.planning.as_deref().is_some_and(|p|p.repository.is_some()) {
             crate::managed_repository::verify_worker(root,tx,&work,&a,settings,crate::managed_repository::WorkerCheck::AfterExecution)?;
         }
+        if matches!(owner, Owner::OperatorClosure(_)) {
+            // Postcondition of a closure: planner context, retry and attachment
+            // must be able to read the Agent it leaves. Checked on the rows of
+            // this transaction; a refusal rolls the closure back.
+            crate::agent_completion_journal::verify_closure_observable(tx, root, &a)?;
+        }
         Ok(a)
     })
 }
@@ -855,9 +1042,7 @@ pub(crate) fn quarantine(
         a.status = "stopping".into();
         a.heartbeat = crate::system_timestamp()
             .map_err(|e| AgentLaunchError::caused("agent-execution-clock", e))?;
-        a.activity =
-            "Sortie incomplète ; workspace et réservation bloqués, preuve de reprise requise"
-                .into();
+        a.activity = QUARANTINE_ACTIVITY.into();
         a.progress = receipt.progress.clone();
         a.native_execution_result = Some(receipt.details.clone());
         a.native_task_actions = None;
