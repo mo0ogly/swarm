@@ -134,6 +134,12 @@ pub(super) fn schema(db: &Connection) -> Result<bool, E> {
 /// `first_job`, which is already inserted in the job ledger by the same
 /// transaction: earlier jobs are historical, `first_job` and every later job
 /// must be enrolled. An unknown `first_job` refuses before any table exists.
+///
+/// Invariant: the epoch is an implicit `rowid` of `native_review_jobs` (its key
+/// is TEXT, so there is no INTEGER PRIMARY KEY alias). It stays meaningful
+/// only while no row of that table is ever deleted and the table is never
+/// rebuilt (`VACUUM` may renumber implicit rowids). The engine issues neither;
+/// `review_job_rows_are_never_deleted` fails if a source of this crate does.
 fn create(db: &Connection, first_job: &str) -> Result<(), E> {
     transaction(db)?;
     let ordinal: Option<i64> = query(db, "SELECT rowid FROM native_review_jobs WHERE id=?", [first_job], |rows| {
@@ -379,6 +385,33 @@ mod tests {
         assert!(ready_unengaged(&db, "review-1").unwrap().is_none());
     }
 
+    /// Guard of the epoch invariant documented on [`create`]: no source of this
+    /// crate deletes a review job row, drops that table or vacuums a Root.
+    /// A textual scan of `src/`, not a proof about other programs on the file.
+    #[test]
+    fn review_job_rows_are_never_deleted() {
+        fn walk(dir: &std::path::Path, found: &mut Vec<String>, files: &mut usize) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(&path, found, files);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    *files += 1;
+                    let text = std::fs::read_to_string(&path).unwrap().to_ascii_uppercase().split_whitespace().collect::<Vec<_>>().join(" ");
+                    for forbidden in ["DELETE FROM NATIVE_REVIEW_JOBS", "DROP TABLE NATIVE_REVIEW_JOBS", "DROP TABLE IF EXISTS NATIVE_REVIEW_JOBS", "VACUUM"] {
+                        // This test names the patterns itself; skip its own file.
+                        if text.contains(forbidden) && !path.ends_with("reviewer_native/progress.rs") {
+                            found.push(format!("{}: {forbidden}", path.display()));
+                        }
+                    }
+                }
+            }
+        }
+        let (mut found, mut files) = (Vec::new(), 0);
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found, &mut files);
+        assert!(files > 100, "the scan must really read the crate sources ({files} files)");
+        assert!(found.is_empty(), "{found:?}");
+    }
     #[test]
     fn historical_jobs_stay_historical_and_later_jobs_must_be_enrolled() {
         let db = database(&["old-1"]);
