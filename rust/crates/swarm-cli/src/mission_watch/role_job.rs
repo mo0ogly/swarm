@@ -241,21 +241,39 @@ fn deferred_review_request(
 pub(super) const REVIEW_HOLD: &str = swarm_engine::REVIEW_HOLD;
 /// Code of the selector's normal refusal while a managed opinion awaits publication.
 pub(super) const REVIEW_AWAITED: &str = swarm_engine::REVIEW_AWAITED;
-/// Recovery of a reviewer wait, for the conductor's one announcement.
+/// Facts of a reviewer wait, for the conductor's one announcement.
 ///
-/// Taken from the engine's own description of the Work's waits
+/// Read from the engine's own description of the Work's waits
 /// (`RootStore::review_waits`), so the watch, the journal, the CLI and the
-/// task card announce the same recovery: the first wait with this cause. When
-/// that read fails or lists no such wait (the state moved since the refusal),
-/// the default of the cause is announced; the wait itself is unaffected.
-pub(super) fn review_wait_recovery(store: &swarm_engine::RootStore, work: &str, reason: &str) -> &'static str {
-    store.review_waits(work).ok()
-        .and_then(|waits| waits.into_iter().find(|wait| wait.cause == reason).map(|wait| wait.recovery))
-        .unwrap_or_else(|| default_wait_recovery(reason))
+/// task card name the same recovery. See [`wait_announcement`]. The wait
+/// itself is unaffected by this read.
+pub(super) fn review_wait_facts(store: &swarm_engine::RootStore, work: &str, reason: &str) -> serde_json::Value {
+    wait_announcement(store.review_waits(work).map_err(|error| error.code()), reason)
 }
-/// Recovery announced for a cause when the engine's description is unavailable.
-fn default_wait_recovery(reason: &str) -> &'static str {
-    if reason == REVIEW_AWAITED { "publish-reviewed-task" } else { "reconcile-current-review" }
+/// Build the announcement fields from the engine's waits, or its read failure.
+///
+/// `reviews` lists every wait with this cause as {task_id, review_id,
+/// recovery}: the conductor does not know which one its refusal named, so it
+/// names them all instead of guessing (a passed-over review may be listed
+/// too). `recovery` is set only when all listed waits share one recovery;
+/// otherwise, or when none is listed (the state moved since the refusal), it
+/// is null. A failed read is carried as `wait_read_error` (stable code) with
+/// no recovery: a default that could refuse is never announced. Pure.
+fn wait_announcement(waits: Result<Vec<swarm_engine::ReviewWait>, &'static str>, reason: &str) -> serde_json::Value {
+    match waits {
+        Err(code) => serde_json::json!({"reviews": [], "recovery": null, "wait_read_error": code}),
+        Ok(waits) => {
+            let matching: Vec<_> = waits.iter().filter(|wait| wait.cause == reason).collect();
+            let recovery = matching.first().map(|first| first.recovery)
+                .filter(|first| matching.iter().all(|wait| wait.recovery == *first));
+            serde_json::json!({
+                "reviews": matching.iter().map(|wait| serde_json::json!({
+                    "task_id": wait.task_id, "review_id": wait.review_id, "recovery": wait.recovery,
+                })).collect::<Vec<_>>(),
+                "recovery": recovery,
+            })
+        }
+    }
 }
 /// Turn the reviewer's normal refusal on a retained review into a wait.
 ///
@@ -656,8 +674,45 @@ mod tests {
         let (result, waiting) = review_hold(Role::Reviewer, Err(RootError::Refused(REVIEW_AWAITED)), None, b"");
         assert!(result.is_ok());
         assert_eq!(waiting, Some(REVIEW_AWAITED));
-        assert_eq!(default_wait_recovery(REVIEW_AWAITED), "publish-reviewed-task");
-        assert_eq!(default_wait_recovery(REVIEW_HOLD), "reconcile-current-review");
+    }
+    /// G1 and G3 of the independent review: the announcement names every
+    /// review of the cause with its own recovery, gives a single recovery only
+    /// when they agree, and carries a read failure instead of a default.
+    #[test]
+    fn wait_announcement_names_reviews_and_never_guesses_a_recovery() {
+        let wait = |task: &str, cause: &'static str, recovery: &'static str| swarm_engine::ReviewWait {
+            schema_version: 1, task_id: task.into(), review_id: format!("review-{task}"),
+            kind: "reconciliation", register: Some("ready"), intent_mode: None, owner: Some("departed"),
+            original: Some("applicable"), settings_current: Some(true), automatic: false, cause, recovery,
+        };
+        // Valid witness: one held review, its own recovery.
+        let one = wait_announcement(Ok(vec![wait("a", REVIEW_HOLD, "reconcile-current-review")]), REVIEW_HOLD);
+        assert_eq!(one["recovery"], "reconcile-current-review");
+        assert_eq!(one["reviews"][0]["task_id"], "a");
+        assert_eq!(one["reviews"][0]["review_id"], "review-a");
+        assert!(one.get("wait_read_error").is_none());
+        // Two held reviews with different recoveries: both named, no single recovery.
+        let two = wait_announcement(Ok(vec![
+            wait("a", REVIEW_HOLD, "reconcile-current-review"),
+            wait("b", REVIEW_HOLD, "retire-stale-review"),
+            wait("c", REVIEW_AWAITED, "publish-reviewed-task"),
+        ]), REVIEW_HOLD);
+        assert!(two["recovery"].is_null());
+        assert_eq!(two["reviews"].as_array().unwrap().len(), 2);
+        assert_eq!(two["reviews"][1]["recovery"], "retire-stale-review");
+        // Same recovery for both: announced once.
+        let same = wait_announcement(Ok(vec![
+            wait("a", REVIEW_HOLD, "reconcile-current-review"),
+            wait("b", REVIEW_HOLD, "reconcile-current-review"),
+        ]), REVIEW_HOLD);
+        assert_eq!(same["recovery"], "reconcile-current-review");
+        // State moved: nothing listed, nothing guessed.
+        let moved = wait_announcement(Ok(vec![wait("c", REVIEW_AWAITED, "publish-reviewed-task")]), REVIEW_HOLD);
+        assert!(moved["recovery"].is_null() && moved["reviews"].as_array().unwrap().is_empty());
+        // Read failure: carried, no default recovery.
+        let failed = wait_announcement(Err("root-sql"), REVIEW_HOLD);
+        assert!(failed["recovery"].is_null());
+        assert_eq!(failed["wait_read_error"], "root-sql");
     }
 
     /// Only the reviewer's exact unrecorded stale-revision refusal is deferred.

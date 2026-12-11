@@ -257,6 +257,13 @@ pub(super) fn waited_before_grant(receipt: &Receipt) -> bool {
         && receipt.original_reply.is_none()
 }
 
+/// Whether the unstarted retirement's own ledger condition holds: a claim
+/// with nothing registered, or a registered helper without a grant. Pure;
+/// shared by `retire_unstarted` and by the operator's wait description.
+pub(super) fn retirable_unstarted(job: &Job) -> bool {
+    unstarted(job) || registered_without_grant(job)
+}
+
 /// A registered helper remains revocable until the ledger grants permission.
 fn registered_without_grant(job: &Job) -> bool {
     job.phase == super::store::Phase::Registered && job.permission == 0
@@ -275,7 +282,7 @@ pub(super) fn no_grant_original(receipt: &Receipt) -> bool {
 pub(super) fn retire_unstarted(
     root: &RootStore, job: &Job, owner: super::publication::OwnerBoundary,
 ) -> Result<(), E> {
-    if !root.writable || !(unstarted(job) || registered_without_grant(job)) {
+    if !root.writable || !retirable_unstarted(job) {
         return Err(E::Refused("review-unstarted-claim-required"));
     }
     use super::publication::OwnerBoundary;

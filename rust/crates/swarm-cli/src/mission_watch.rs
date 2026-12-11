@@ -1118,10 +1118,15 @@ fn drive(
                 // starts or changes, not on every pass; a pass without it clears it.
                 match waiting {
                     Some(reason) if role_waiting.get(&role) != Some(&reason) => {
-                        emit(out, &json!({"schema_version":1,"event":"mission-review-waiting","work":work,
-                            "phase":"reviewer","reason":reason,"recovery":role_job::review_wait_recovery(store, work, reason),
+                        let mut record = json!({"schema_version":1,"event":"mission-review-waiting","work":work,
+                            "phase":"reviewer","reason":reason,
                             "review_started":false,"provider_attempted":false,
-                            "task_accepted":false,"mission_complete":false,"watch_continues":true}))?;
+                            "task_accepted":false,"mission_complete":false,"watch_continues":true});
+                        if let (Some(record), serde_json::Value::Object(facts)) =
+                            (record.as_object_mut(), role_job::review_wait_facts(store, work, reason)) {
+                            record.extend(facts);
+                        }
+                        emit(out, &record)?;
                         role_waiting.insert(role, reason);
                     }
                     Some(_) => {}
