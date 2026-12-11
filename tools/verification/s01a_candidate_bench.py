@@ -263,6 +263,8 @@ def main():
     root = Path(saved['root']); work = saved['work']; lots = saved['lots']
     environment = dict(os.environ, CODEX_HOME=str(root / 'codex-home')); environment.pop('SWARM_TRUST_TOKEN', None)
     owned = SimpleNamespace(root=root, work=work)
+    # Pre-bound so the failure path can release an owner still held under gdb.
+    hold = None; debugger = None
     try:
         def call(label, args, value=None, success=True):
             """Retain one public call and require the announced success or refusal."""
@@ -802,6 +804,13 @@ def main():
         print('PASS candidate case ' + a.case + ': selector behaved as specified; lot A untouched until reconciled; no acceptance')
     except BaseException:
         fixture.publish(out / 'failure.json', dict(status='FAIL', cause=traceback.format_exc()))
+        # A case that fails before releasing the owner held under gdb (live-owner)
+        # must not leave gdb, the stopped owner and its wait loop alive: observed
+        # on 11 December 2026 after the first profile 12 pass of live-owner.
+        if hold is not None and not hold.exists():
+            fixture.publish(hold, b'release\n')
+        if isinstance(debugger, subprocess.Popen):
+            debugger.wait()
         raise
 
 
