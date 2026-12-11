@@ -97,6 +97,21 @@ impl SigningKey {
             &derive(b"swarm-hybrid-signature-v1\0ml-dsa-65\0"),
         )
     }
+    /// Extend an existing Ed25519 key into a hybrid key without changing its
+    /// classical half: the Ed25519 key pair is exactly the one `ed25519_seed`
+    /// already gave, and the ML-DSA seed is derived from it with a fixed
+    /// SHA-256 label. This is for holders whose Ed25519 public key is already
+    /// pinned and has signed history: the hybrid public key then starts with
+    /// that same pinned key, so earlier signatures stay attributable to it
+    /// while every new signature requires both halves. The post-quantum half
+    /// is only as secret as `ed25519_seed`.
+    pub fn from_legacy_ed25519_seed(ed25519_seed: &[u8; 32]) -> Self {
+        let mut hasher = Sha256::new();
+        hasher.update(b"swarm-hybrid-signature-v1\0legacy-ed25519\0ml-dsa-65\0");
+        hasher.update(ed25519_seed);
+        let ml_dsa: [u8; 32] = hasher.finalize().into();
+        Self::from_seeds(ed25519_seed, &ml_dsa)
+    }
     /// Public half.
     pub fn verifying_key(&self) -> VerifyingKey {
         VerifyingKey {
@@ -142,6 +157,14 @@ impl VerifyingKey {
         }
         let ml_dsa = ml_dsa::VerifyingKey::<MlDsa65>::new_from_slice(post_quantum).map_err(|_| Error::KeyInvalid)?;
         Ok(Self { ed25519, ml_dsa })
+    }
+    /// The Ed25519 half alone, for one purpose only: checking signatures made
+    /// with that same key before the hybrid rule, as attributable history. It
+    /// must never be used to accept a new signature; callers that verify
+    /// history with it are responsible for refusing any classical signature
+    /// that follows a hybrid one.
+    pub fn historical_ed25519(&self) -> [u8; ED25519_PUBLIC_BYTES] {
+        self.ed25519.to_bytes()
     }
     /// Encode as [`PUBLIC_KEY_BYTES`] bytes.
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -297,6 +320,27 @@ mod tests {
         assert_ne!(derived[ED25519_PUBLIC_BYTES..], direct[ED25519_PUBLIC_BYTES..]);
         let signature = a.sign(DOMAIN, b"m").unwrap();
         b.verifying_key().verify(DOMAIN, b"m", &signature).unwrap();
+    }
+
+    #[test]
+    fn legacy_extension_keeps_the_pinned_ed25519_key_and_adds_a_distinct_half() {
+        let seed = [11u8; 32];
+        let legacy = ed25519_dalek::SigningKey::from_bytes(&seed);
+        let extended = SigningKey::from_legacy_ed25519_seed(&seed);
+        let public = extended.verifying_key();
+        // The classical half is exactly the key that was already pinned.
+        assert_eq!(public.historical_ed25519(), legacy.verifying_key().to_bytes());
+        assert_eq!(public.to_bytes()[..ED25519_PUBLIC_BYTES], legacy.verifying_key().to_bytes());
+        // A signature made before the rule is still attributable to that half.
+        let old = legacy.sign(b"history");
+        ed25519_dalek::VerifyingKey::from_bytes(&public.historical_ed25519()).unwrap().verify_strict(b"history", &old).unwrap();
+        // The post-quantum half is derived, stable, and not the seed used directly.
+        assert_eq!(public, SigningKey::from_legacy_ed25519_seed(&seed).verifying_key());
+        assert_ne!(public.to_bytes()[ED25519_PUBLIC_BYTES..], SigningKey::from_seeds(&seed, &seed).verifying_key().to_bytes()[ED25519_PUBLIC_BYTES..]);
+        assert_ne!(public, SigningKey::from_master_seed(&seed).verifying_key());
+        // New signatures need both halves, as everywhere else.
+        let signature = extended.sign(DOMAIN, b"new").unwrap();
+        public.verify(DOMAIN, b"new", &signature).unwrap();
     }
 
     #[test]
