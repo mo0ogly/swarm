@@ -432,8 +432,9 @@ mod identity_plan;
 mod identity_plan_rules;
 mod identity_plan_upgrade;
 mod instruction;
-// Operator corrections delivered once to a task's next attempt. Not wired into
-// the launch yet (CR-T3); unit-tested in place.
+// Operator corrections delivered once to a task's next attempt. Delivery is
+// wired into the launch transaction (CR-T3); record/withdraw/history await
+// their public operations (CR-T4), hence the dead-code allowance.
 #[allow(dead_code)]
 mod operator_correction;
 mod instruction_learning;
