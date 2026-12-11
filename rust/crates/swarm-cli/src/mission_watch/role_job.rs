@@ -238,11 +238,23 @@ fn deferred_review_request(
     }
 }
 /// Code of the selector's normal refusal on a retained review.
-pub(super) const REVIEW_HOLD: &str = "review-running-state-requires-reconciliation";
+pub(super) const REVIEW_HOLD: &str = swarm_engine::REVIEW_HOLD;
 /// Code of the selector's normal refusal while a managed opinion awaits publication.
-pub(super) const REVIEW_AWAITED: &str = "review-awaits-managed-publication";
-/// Known recovery of a reviewer wait, for the conductor's one announcement.
-pub(super) fn review_wait_recovery(reason: &str) -> &'static str {
+pub(super) const REVIEW_AWAITED: &str = swarm_engine::REVIEW_AWAITED;
+/// Recovery of a reviewer wait, for the conductor's one announcement.
+///
+/// Taken from the engine's own description of the Work's waits
+/// (`RootStore::review_waits`), so the watch, the journal, the CLI and the
+/// task card announce the same recovery: the first wait with this cause. When
+/// that read fails or lists no such wait (the state moved since the refusal),
+/// the default of the cause is announced; the wait itself is unaffected.
+pub(super) fn review_wait_recovery(store: &swarm_engine::RootStore, work: &str, reason: &str) -> &'static str {
+    store.review_waits(work).ok()
+        .and_then(|waits| waits.into_iter().find(|wait| wait.cause == reason).map(|wait| wait.recovery))
+        .unwrap_or_else(|| default_wait_recovery(reason))
+}
+/// Recovery announced for a cause when the engine's description is unavailable.
+fn default_wait_recovery(reason: &str) -> &'static str {
     if reason == REVIEW_AWAITED { "publish-reviewed-task" } else { "reconcile-current-review" }
 }
 /// Turn the reviewer's normal refusal on a retained review into a wait.
@@ -644,8 +656,8 @@ mod tests {
         let (result, waiting) = review_hold(Role::Reviewer, Err(RootError::Refused(REVIEW_AWAITED)), None, b"");
         assert!(result.is_ok());
         assert_eq!(waiting, Some(REVIEW_AWAITED));
-        assert_eq!(review_wait_recovery(REVIEW_AWAITED), "publish-reviewed-task");
-        assert_eq!(review_wait_recovery(REVIEW_HOLD), "reconcile-current-review");
+        assert_eq!(default_wait_recovery(REVIEW_AWAITED), "publish-reviewed-task");
+        assert_eq!(default_wait_recovery(REVIEW_HOLD), "reconcile-current-review");
     }
 
     /// Only the reviewer's exact unrecorded stale-revision refusal is deferred.
