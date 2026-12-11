@@ -93,6 +93,34 @@ notamment) figure dans la réponse CLI/API et, pour un appel relayé
 authentifié, une ligne `outcome` du registre d’attribution du démon corrèle la
 requête.
 
+### Clôture opérateur d’un agent `closure=operator`
+
+La clôture opérateur (`agent close-abandoned`, voir
+[reprise des workers natifs](NATIVE-WORKER-RECOVERY.md)) écrit deux lignes dans
+le journal conservé d’agent (`main.agent_logs`), dans la transaction qui clôt
+l’agent. Producteur : le moteur. Consommateur : Suivi → Journaux,
+`/api/v1/agent-logs` et la console Debug sur la tentative concernée.
+
+| Kind | Message | Sens |
+| --- | --- | --- |
+| `lifecycle` | Texte fixe de clôture opérateur | L’agent est terminé, son échec d’origine est conservé, la tâche n’est pas acceptée |
+| `incident` | `closure=operator proof=previous-boot receipt_sha256=… operator=…` | Preuve retenue, empreinte du journal de fin d’origine, opérateur observé par le moteur |
+
+Les deux lignes n’existent qu’après le commit. Un refus de clôture n’écrit
+aucune ligne : son code stable est renvoyé par la commande, et l’aperçu
+(`agent closure-preview`) ou la liste (`agent closure-candidates`) le
+redonnent sans écriture. La répétition (`agent closure-rehearse`) écrit ces
+lignes dans sa transaction puis les annule : elles n’apparaissent jamais. Un
+rejeu identique n’ajoute aucune ligne. Les
+messages excluent le prompt, les captures, le chemin de la copie et le
+tuple d’hôte du superviseur.
+
+Limites. Ces lignes ne passent pas par l’émetteur structuré à niveaux : leur
+niveau dans la console découle du `kind`. L’affichage dans la console Debug
+n’a pas été vérifié sur un serveur ; la présence et le contenu des lignes sont
+vérifiés par la [recette](../../tools/verification/recipes/agent-operator-closure.json)
+sur une racine de fixture. L’interface web ne lance pas la clôture.
+
 ### Échec d’une revue dans Conduite
 
 La fiche d’une tâche soumise peut relire l’incident de sa revue courante avec

@@ -2081,6 +2081,10 @@
       {
         "fr": "Revue : l’annonce d’attente du conducteur nomme chaque revue concernée avec sa propre reprise, et n’annonce plus de reprise par défaut quand la lecture échoue. Une lecture d’attente en échec n’empêche plus d’ouvrir la fiche de tâche.",
         "en": "Review: the conductor’s wait announcement names each review concerned with its own recovery and no longer announces a default recovery when the read fails. A failed wait read no longer prevents opening the task card."
+      },
+      {
+        "fr": "Clôture opérateur d'un agent en échec dont le superviseur a disparu au redémarrage : `agent closure-preview` affiche l'empreinte du journal de fin d'origine, `agent close-abandoned` clôt l'agent en `failed` en conservant cet échec, tâche bloquée pour revue, sans relance ni acceptation. Preuve exigée : même hôte, démarrage antérieur. Rejeu sans écriture ; chaque refus est sans effet. `agent closure-candidates` liste les agents notés actifs et dit lesquels sont clôturables. L'aperçu exécute aussi le contrôle du dépôt géré et calcule la transition de la tâche, sans écriture. `agent closure-rehearse` exécute toute la clôture puis l'annule, pour savoir si elle aboutira. Correction : un agent resté `starting` sans instantané d'exécution peut maintenant être clos.",
+        "en": "Operator closure of a failed agent whose supervisor vanished with a reboot: `agent closure-preview` prints the digest of the original completion journal, `agent close-abandoned` closes the agent as `failed` and keeps that failure, task blocked for review, no relaunch and no acceptance. Required proof: same host, earlier boot. Replay writes nothing; every refusal has no effect. `agent closure-candidates` lists the agents recorded active and says which can be closed. The preview also runs the managed-repository check and computes the task transition, without a write. `agent closure-rehearse` runs the whole closure and rolls it back, to know whether it will settle. Fix: an agent left `starting` without an execution snapshot can now be closed."
       }
     ]
   },
