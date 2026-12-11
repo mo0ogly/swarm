@@ -432,6 +432,10 @@ mod identity_plan;
 mod identity_plan_rules;
 mod identity_plan_upgrade;
 mod instruction;
+// Operator corrections delivered once to a task's next attempt. Not wired into
+// the launch yet (CR-T3); unit-tested in place.
+#[allow(dead_code)]
+mod operator_correction;
 mod instruction_learning;
 pub mod agent_identity_kernel;
 mod memory_catalog;
