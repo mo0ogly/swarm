@@ -351,6 +351,47 @@ pub(crate) fn deliver(
     }
 }
 
+/// Receipt line of one correction, for the operator's display (CR-T5). The
+/// states are facts recorded by the engine: `delivered` proves the text was
+/// written into that attempt's launch, not that the agent read or applied it.
+/// The text is returned as recorded; its display follows the reader's rights
+/// on the Work.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct OperatorCorrectionView {
+    pub id: String,
+    pub task_id: String,
+    pub attempt_id: String,
+    pub work_revision: i64,
+    pub actor: String,
+    pub recorded_at: String,
+    pub text: String,
+    pub state: &'static str,
+    pub sequence: i64,
+    pub delivered_attempt: Option<String>,
+    pub closed_at: Option<String>,
+}
+
+/// Every correction of one task as receipt lines, oldest first; `[]` before
+/// the register exists. Read-only; invalid stored rows refuse.
+pub(crate) fn views(db: &Connection, work_id: &str, task_id: &str) -> Result<Vec<OperatorCorrectionView>, E> {
+    Ok(history(db, work_id, task_id)?
+        .into_iter()
+        .map(|c| OperatorCorrectionView {
+            id: c.id,
+            task_id: c.task_id,
+            attempt_id: c.attempt_id,
+            work_revision: c.work_revision,
+            actor: c.actor,
+            recorded_at: c.recorded_at,
+            text: c.text,
+            state: c.state.text(),
+            sequence: c.sequence,
+            delivered_attempt: c.delivered_attempt,
+            closed_at: c.closed_at,
+        })
+        .collect())
+}
+
 /// Apply one decoded operator request inside the Work mutation transaction.
 /// Recording addresses the task's latest attempt (refused with
 /// `operator-correction-no-attempt` when the task has none), derives the id

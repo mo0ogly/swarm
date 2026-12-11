@@ -439,6 +439,8 @@ mod instruction;
 #[cfg(target_os = "linux")]
 #[allow(dead_code)]
 mod operator_correction;
+#[cfg(target_os = "linux")]
+pub use operator_correction::OperatorCorrectionView;
 // Portable request type and decoder; the register above is Linux only.
 mod operator_correction_request;
 pub use operator_correction_request::{decode_task_correction_request, TaskCorrectionRequest};

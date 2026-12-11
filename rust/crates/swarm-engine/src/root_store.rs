@@ -2273,6 +2273,24 @@ impl RootStore {
         crate::web_login_ticket::consume(&self.directory, address, owner_key, token, now)
             .map_err(crate::WebTicketError::Session)
     }
+    /// Receipt history of one task's operator corrections, oldest first (CR-T5).
+    /// Work, task and register are read in one rolled-back transaction, so the
+    /// lines match one state of the Root. Refuses an unknown Work or task
+    /// (`operator-correction-task-missing`); `[]` when none was recorded. No
+    /// write; the returned texts follow the caller's display rights.
+    #[cfg(target_os = "linux")]
+    pub fn operator_corrections(&self, work: &str, task: &str) -> Result<Vec<crate::OperatorCorrectionView>, RootStoreError> {
+        use RootStoreError as E;
+        let tx = self.db.unchecked_transaction().map_err(E::Sql)?;
+        let result = (|| {
+            let current = crate::read_recorded_work(&tx, work).map_err(E::Work)?;
+            if !current.tasks.iter().flatten().any(|t| t.id == task) {
+                return Err(E::Refused("operator-correction-task-missing"));
+            }
+            crate::operator_correction::views(&tx, work, task).map_err(|e| E::Launch(Box::new(e)))
+        })();
+        finished(result, tx.rollback().map_err(E::Sql))
+    }
     pub fn read_work(&self, id: &str) -> Result<Work, RootStoreError> {
         crate::read_recorded_work(&self.db, id).map_err(RootStoreError::Work)
     }
