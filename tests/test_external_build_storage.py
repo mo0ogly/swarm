@@ -41,6 +41,60 @@ class ExternalTargetAdmission(unittest.TestCase):
         """Reestablish original policy and show a valid guard after refusal."""
         self.policy.write_bytes(self.original);self.policy.chmod(0o600)
         with storage.admitted(self.root,self.target) as guard:self.assertEqual(guard.check()['mode'],'registered-external')
+    def external_environment(self):
+        """Prepare private simulated external roots and an explicit fixture reserve."""
+        self.mount.chmod(0o700)
+        (self.root/'.cargo/storage-policy.json').write_text(json.dumps({
+            'schema_version': 1, 'minimum_free_bytes': 1}))
+        values={'CARGO_TARGET_DIR':str(self.target)}
+        for name in ('CARGO_HOME','TMPDIR','SWARM_PROTECTED_FIXTURE_AREA'):
+            path=self.mount/name.lower();path.mkdir(exist_ok=True,mode=0o700)
+            path.chmod(0o700);values[name]=str(path)
+        return values
+    def test_external_run_requires_each_explicit_root_before_child_and_recovers(self):
+        """A positive child witness precedes every missing-root refusal and recovery."""
+        env=self.external_environment()
+        for name in env:
+            with self.subTest(name=name),patch.dict(os.environ,env),patch.object(storage.subprocess,'run',return_value=subprocess.CompletedProcess(['cargo'],0)) as run:
+                self.assertEqual(storage.external_run(self.root,['--version']),0)
+                self.assertEqual(run.call_count,1);run.reset_mock()
+                del os.environ[name]
+                with self.assertRaisesRegex(ValueError,'required'):
+                    storage.external_run(self.root,['--version'])
+                run.assert_not_called();os.environ[name]=env[name]
+                self.assertEqual(storage.external_run(self.root,['--version']),0)
+                run.assert_called_once()
+    def test_external_run_writable_fixture_refuses_before_child_and_recovers(self):
+        """Invalid scratch permissions refuse before the simulated Cargo consumer."""
+        env=self.external_environment();fixture=Path(env['SWARM_PROTECTED_FIXTURE_AREA'])
+        with patch.dict(os.environ,env),patch.object(storage.subprocess,'run',return_value=subprocess.CompletedProcess(['cargo'],0)) as run:
+            self.assertEqual(storage.external_run(self.root,['--version']),0);run.reset_mock()
+            fixture.chmod(0o770)
+            try:
+                with self.assertRaisesRegex(ValueError,'writable-ancestor'):
+                    storage.external_run(self.root,['--version'])
+                run.assert_not_called()
+            finally:fixture.chmod(0o700)
+            self.assertEqual(storage.external_run(self.root,['--version']),0)
+    def test_external_run_child_status_and_independent_postcheck_cause_survive(self):
+        """Keep a failed child's status together with a separately failed postcheck."""
+        env=self.external_environment();original=storage._Admission.check;finished=[]
+        def child(*args,**kwargs):
+            finished.append(True);return subprocess.CompletedProcess(['cargo'],7)
+        def check(guard):
+            if finished:raise ValueError('fixture-postcheck-refusal')
+            return original(guard)
+        with patch.dict(os.environ,env),patch.object(storage.subprocess,'run',return_value=subprocess.CompletedProcess(['cargo'],0)):
+            self.assertEqual(storage.external_run(self.root,['--version']),0)
+        with patch.dict(os.environ,env),patch.object(storage.subprocess,'run',side_effect=child),patch.object(storage._Admission,'check',check):
+            with self.assertRaises(BaseExceptionGroup) as raised:
+                storage.external_run(self.root,['--version'])
+            self.assertEqual(len(raised.exception.exceptions),2)
+            self.assertIsInstance(raised.exception.exceptions[0],subprocess.CalledProcessError)
+            self.assertEqual(raised.exception.exceptions[0].returncode,7)
+            self.assertRegex(str(raised.exception.exceptions[1]),'fixture-postcheck-refusal')
+        with patch.dict(os.environ,env),patch.object(storage.subprocess,'run',return_value=subprocess.CompletedProcess(['cargo'],0)):
+            self.assertEqual(storage.external_run(self.root,['--version']),0)
     def test_internal_default_and_unregistered_external_refuse_before_consumer(self):
         """Default internal admission persists; external absence reaches no Cargo body."""
         self.policy.unlink()

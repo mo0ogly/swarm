@@ -3007,3 +3007,13 @@ The RootStore consumer and single-prepared-intent transport are described below;
 service nor qualified service-principal authentication.
 
 Biba G05.2 now has a native RootStore consumer with current retained authority, exact permission/plan/revision and attributed evidence. The explicit G05.3 launcher can bind one prepared intent to the common human source; the normal server retains an absent source; see [the current Biba contract](BIBA-GOVERNANCE-RUST.md). No service authentication or global acceptance follows.
+
+## Protected hybrid-pair loading — partial H3 step
+
+`protected_signer::load_hybrid(ed_path, ml_dsa_path, expected_public_key)` loads two raw 32-byte seeds under an independently supplied complete hybrid public pin. It uses the existing `SigningKey::from_seeds`: no generation, KDF, suite, domain or command is introduced. Paths and pin are trusted-startup preconditions, not authority accepted from a request.
+
+The pin is decoded before private IO. The shared path holds both sources' descriptors through all reads and rechecks: private ancestors, regular 0600/euid/single-link files, NOFOLLOW/NONBLOCK, descriptor/name equality, exactly 32 bytes, unchanged mtime/ctime. Every acquired resource closes exactly once even after refusal; primary and cleanup causes remain in `Error::Joined`. A failed close returns no key. Buffers are `Zeroizing`, with underlying key destruction following the enabled libraries; OS/compiler copies, swap/disk and hostile same-UID access remain outside the guarantee.
+
+Same path/inode, hard/symbolic links, wrong length, identical seeds and mismatched pin are refused. Distinct files or values never prove independent entropy. `ProtectedHybridSigner` provides no `Debug`, `Clone`, serialization, seed export or public arbitrary-signing method. Only its public identity is exposed; no unused internal private-key accessor is added ahead of a controlled consumer. Public diagnostics remain safe codes with typed causes retained.
+
+Isolated qualification:19 custody tests (8 historical + 11 hybrid),13 authenticated-startup tests and17 simulated storage regressions pass in `paea-protected-signer`; Rustdoc passes with `-D warnings`. Evidence: `/run/media/fpizzi/SWARM2/swarm-evidence/root00-h3-qualified-qy_gj6s0/recipe-02/result.json`. Recipe sources stayed stable and external caches/fixtures were admitted. This step does not wire H1/H2/H4, accounts, journals or Admin: consumer logs/console/UX, rotation/withdrawal and runtime qualification remain open. No real key, installation or global acceptance is established.

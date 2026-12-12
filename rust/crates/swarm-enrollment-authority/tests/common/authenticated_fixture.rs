@@ -33,24 +33,38 @@ pub(crate) struct Fixture {
 pub(crate) fn mode(path: &std::path::Path, bits: u32) {
     fs::set_permissions(path, fs::Permissions::from_mode(bits)).unwrap()
 }
-/// Governed operator fallback fixture area (0700 chain under
+/// Return the existing explicit SWARM_PROTECTED_FIXTURE_AREA when supplied
+/// (absolute directory required, invalid values panic without fallback). Otherwise
+/// use the historical governed operator fallback fixture area (0700 chain under
 /// `$HOME/.local/state/swarm-fixtures`), replicating
 /// `swarm_engine::fallback_area()` inline. This file is also included
 /// cross-crate via `#[path]` from `swarm-engine/tests/trust_enrollment.rs`,
 /// where `super::` resolves to the including crate root, so a sibling
 /// `common::fixture_area` path would not resolve there.
 pub(crate) fn area() -> std::path::PathBuf {
+    // Explicit fixture selection takes precedence and never falls back when
+    // invalid. Existing callers without it keep their historical fixture area.
+    if let Some(raw) = std::env::var_os("SWARM_PROTECTED_FIXTURE_AREA") {
+        let root = std::path::PathBuf::from(raw);
+        assert!(
+            root.is_absolute() && root.is_dir(),
+            "explicit protected fixture root required"
+        );
+        return root;
+    }
     use std::os::unix::fs::DirBuilderExt;
-    let home = std::env::var_os("HOME").unwrap_or_else(|| {
-        panic!("HOME required for the operator fallback fixture area")
-    });
+    let home = std::env::var_os("HOME")
+        .unwrap_or_else(|| panic!("HOME required for the operator fallback fixture area"));
     let area = std::path::Path::new(&home).join(".local/state/swarm-fixtures");
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(&area)
         .unwrap_or_else(|e| {
-            panic!("fallback fixture area {} cannot be created: {e}", area.display())
+            panic!(
+                "fallback fixture area {} cannot be created: {e}",
+                area.display()
+            )
         });
     area
 }
@@ -86,11 +100,7 @@ impl Fixture {
         enrolled: bool,
         action: Option<swarm_identity_contract::Permission>,
     ) -> Self {
-        Self::build_bound(
-            enrolled,
-            action.into_iter().collect(),
-            None,
-        )
+        Self::build_bound(enrolled, action.into_iter().collect(), None)
     }
     /// Bind the same real producers to a consumer-owned current plan/revision.
     pub(crate) fn build_for_trust(

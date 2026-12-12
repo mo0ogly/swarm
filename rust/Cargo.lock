@@ -1687,6 +1687,7 @@ dependencies = [
  "swarm-enrollment-config",
  "swarm-enrollment-proof",
  "swarm-enrollment-state",
+ "swarm-hybrid-signature",
  "swarm-identity-contract",
  "swarm-linux-identity-channel",
  "swarm-wire-json",

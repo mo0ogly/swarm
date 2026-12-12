@@ -150,3 +150,8 @@ profiles remain distinct; changed collector methods require fresh qualification.
 The external-admission unit recipe does not require a live workstation registry:
 its mount/registration data is isolated. Actual builds still bind the real
 optional registry and control-method hashes.
+
+
+### External Cargo execution and custody fixtures
+
+The `paea-protected-signer`, `paea-personal-lifecycle` and `paea-initial-provisioning` recipes use `build_storage.py external-run -- <Cargo arguments>`. It requires an explicitly registered external `CARGO_TARGET_DIR` and existing `CARGO_HOME`, `TMPDIR`, `SWARM_PROTECTED_FIXTURE_AREA` directories on the same admitted mount, without group/other-writable ancestors up to that mount. The reserve comes from `.cargo/storage-policy.json`, checked before/after; directory descriptors remain held through Cargo. No local fallback, global watchdog or retry. Cargo status and independent postcheck/close failures are retained; control-console stderr records effective scratch paths and admission, never seeds. Classical and hybrid custody fixtures share the explicit root; older authenticated-fixture callers without an explicit selection keep their historical contract. A recipe establishes neither installation nor rotation.

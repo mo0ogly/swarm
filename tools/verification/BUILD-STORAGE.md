@@ -163,3 +163,8 @@ profils de production antérieurs restent distincts ; une méthode modifiée exi
 sa qualification fraîche. La recette unitaire d’admission externe n’exige pas le
 registre réel du poste : montage/enregistrement sont isolés. Les vrais builds
 lient toujours le registre optionnel et les empreintes des méthodes de contrôle.
+
+
+### Exécution Cargo externe et fixtures de garde
+
+Les recettes `paea-protected-signer`, `paea-personal-lifecycle` et `paea-initial-provisioning` passent par `build_storage.py external-run -- <arguments Cargo>`. Le lanceur exige `CARGO_TARGET_DIR` enregistré sur un montage externe admis et les répertoires existants `CARGO_HOME`, `TMPDIR`, `SWARM_PROTECTED_FIXTURE_AREA` sur ce même support, sans ancêtre inscriptible par groupe/autres jusqu’au montage. La réserve vient de `.cargo/storage-policy.json` et est vérifiée avant/après ; les fd sont maintenus pendant Cargo. Aucun repli local, watchdog global ou retry. Le statut Cargo et les erreurs indépendantes de postcontrôle/fermeture sont conservés ; la console de contrôle écrit sur stderr les chemins temporaires effectifs et l’admission, jamais les graines. Les fixtures classiques et hybrides partagent la racine explicite ; les anciens appels de fixture authentifiée sans sélection gardent leur contrat historique. Une recette ne prouve pas une installation ou une rotation.
