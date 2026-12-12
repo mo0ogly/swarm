@@ -6,7 +6,8 @@ use swarm_engine::{RootStore, SystemEnvironment};
 
 /// Fresh Work with one task whose latest attempt is `a-previous`. No public
 /// command creates an attempt without a provider launch, so the attempt is
-/// written into the Work body, as the engine launch tests do.
+/// written into the Work body, as the engine launch tests do. The raw fixture
+/// connection registers the real engine projection; body triggers stay active.
 fn fixture() -> (tempfile::TempDir, String, i64) {
     let root = tempfile::tempdir_in(swarm_engine::fixture_area()).unwrap();
     let mut s = RootStore::initialize(root.path(), &mut SystemEnvironment).unwrap();
@@ -14,6 +15,7 @@ fn fixture() -> (tempfile::TempDir, String, i64) {
     let revision = s.execute_external(&work, "task.add", br#"{"schema_version":1,"event_id":"add","expected_revision":1,"id":"task","title":"Task","deliverable":"Report","criteria":["Proof"]}"#, &mut SystemEnvironment).unwrap().result.work.revision;
     s.close().unwrap();
     let db = rusqlite::Connection::open(root.path().join(".swarm/state.db")).unwrap();
+    swarm_engine::register_identity_plan_projection(&db).unwrap();
     let raw: Vec<u8> = db.query_row("SELECT body FROM works WHERE id=?", [&work], |r| r.get(0)).unwrap();
     let mut w = swarm_engine::decode_work(&raw).unwrap();
     w.tasks.as_mut().unwrap()[0].attempts = Some(vec![swarm_engine::Attempt {

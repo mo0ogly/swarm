@@ -596,6 +596,7 @@ fn persisted_session_bootstrap_authorizes_then_refuses_csrf_and_preserves_work()
 fn operator_correction_http_records_replays_withdraws_and_refuses_without_effect() {
     let f = Fixture::new();
     let db = rusqlite::Connection::open(f.root.join(".swarm/state.db")).unwrap();
+    swarm_engine::register_identity_plan_projection(&db).unwrap();
     let mut work = f.snapshot().0;
     work.tasks.as_mut().unwrap()[0].attempts = Some(vec![swarm_engine::Attempt {
         id: "a-previous".into(), status: "interrupted".into(), ..Default::default()
@@ -657,6 +658,7 @@ fn operator_correction_report_citation_binds_attempt_hash_and_read_errors() {
     let mut work=f.snapshot().0;
     work.tasks.as_mut().unwrap()[0].attempts=Some(vec![swarm_engine::Attempt {id:"a-previous".into(),status:"interrupted".into(),..Default::default()}]);
     let db=rusqlite::Connection::open(f.root.join(".swarm/state.db")).unwrap();
+    swarm_engine::register_identity_plan_projection(&db).unwrap();
     db.execute("UPDATE works SET body=? WHERE id=?",rusqlite::params![swarm_engine::encode_model(&work).unwrap(),f.work]).unwrap();db.close().unwrap();
     let mut store=RootStore::open(&f.root,true).unwrap();
     let raw=serde_json::to_vec(&serde_json::json!({"schema_version":1,"event_id":"citation-record","expected_revision":work.revision,"task_id":"task","text":"a"})).unwrap();
@@ -670,6 +672,7 @@ fn operator_correction_report_citation_binds_attempt_hash_and_read_errors() {
     work.tasks.as_mut().unwrap()[0].attempts.as_mut().unwrap().push(swarm_engine::Attempt {id:"a-delivered".into(),status:"completed".into(),ended:at.into(),..Default::default()});
     work.planning=Some(Box::new(swarm_engine::PlanningState {inbox:Some(vec![swarm_engine::PlanningEvent {kind:"handoff".into(),task:"task".into(),attempt:"a-delivered".into(),at:at.into(),handoff:Some(Box::new(swarm_engine::ExchangeArtifact {path:"citation-report.md".into(),sha256:sha.clone()})),..Default::default()}]),..Default::default()}));
     let db=rusqlite::Connection::open(f.root.join(".swarm/state.db")).unwrap();
+    swarm_engine::register_identity_plan_projection(&db).unwrap();
     db.execute("UPDATE works SET body=? WHERE id=?",rusqlite::params![swarm_engine::encode_model(&work).unwrap(),f.work]).unwrap();
     db.execute("UPDATE operator_corrections SET state='delivered',sequence=2,delivered_attempt='a-delivered',closed_at=? WHERE id=?",rusqlite::params![at,id]).unwrap();
     let store=RootStore::open(&f.root,false).unwrap();

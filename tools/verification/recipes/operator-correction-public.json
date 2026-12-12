@@ -20,7 +20,18 @@
     "web/i18n-en.js",
     "locales/en.json",
     "tools/verification/recipes/operator-correction-public.json",
-    "rust/crates/swarm-engine/src/activity_entry.rs"
+    "rust/crates/swarm-engine/src/activity_entry.rs",
+    "tests/memory_files_oracle.py",
+    "tests/instruction_oracle.py",
+    "tests/rust_agent_model_route.py",
+    "rust/crates/swarm-engine/examples/identity_plan_probe.rs",
+    "rust/crates/swarm-engine/src/identity_plan.rs",
+    "rust/crates/swarm-engine/src/identity_plan_rules.rs",
+    "rust/crates/swarm-engine/src/identity_plan_heads.sql",
+    "rust/Cargo.lock",
+    "rust/crates/swarm-engine/Cargo.toml",
+    "rust/Cargo.toml",
+    "tests/rust_native_http_cli.py"
   ],
   "environment": {},
   "steps": [

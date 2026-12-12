@@ -361,6 +361,11 @@ jobs:
           name: cockpit-recipe-diagnostics
           path: |
             .cache/ci-operator-correction/
+            ${{ env.SWARM_RUNNER_TMPDIR }}/correction-public-*/journey/attempt-body-projection-*
+            ${{ env.SWARM_RUNNER_TMPDIR }}/correction-public-*/journey/projection-probe/*.json
+            ${{ env.SWARM_RUNNER_TMPDIR }}/correction-public-*/journey/projection-probe/*.stdout
+            ${{ env.SWARM_RUNNER_TMPDIR }}/correction-public-*/journey/projection-probe/*.stderr
+            ${{ env.SWARM_RUNNER_TMPDIR }}/correction-public-*/journey/result.json
             ${{ env.SWARM_RUNNER_TMPDIR }}/correction-public-*/journey/browser/
             ${{ env.SWARM_RUNNER_TMPDIR }}/correction-public-*/journey/browser.stdout
             ${{ env.SWARM_RUNNER_TMPDIR }}/correction-public-*/journey/browser.stderr
