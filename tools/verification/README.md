@@ -5785,3 +5785,18 @@ The HTTP citation fixture uses the existing `sha2_csrf` SHA-256 alias and encode
 La fixture HTTP de citation utilise l’alias SHA-256 `sha2_csrf` existant et encode chaque octet en deux chiffres hexadécimaux minuscules, zéros initiaux compris. Elle ne requiert pas `LowerHex` sur le type de sortie du condensat ; cette adaptation ne change ni l’algorithme, ni le contrat du hash enregistré, ni les assertions de citation/refus. Compiler la cible d’intégration `service` de `swarm-web`, puis exécuter ses tests nommés `operator_correction` et la recette publique sur le candidat exact. Un échec de compilation laisse la recette navigateur non exécutée, jamais réussie.
 
 Les seeds bruts de correction opérateur enregistrent la fonction SQL réelle du moteur en Rust. Python construit la sonde existante dans une cible de fixture séparée et conserve intrants, commande, empreinte et résultats réels v1. Le callback refuse tout corps inconnu ; le plan d’identité doit rester inchangé et tous les triggers restent actifs. La CI conserve les preuves de sonde et de seed distinctes du binaire produit normal ; aucun fournisseur ni installation.
+
+
+PR 269 browser oracle: a request classified earlier does not suppress later
+contradictory status, request identity or load outcome events. Such events remain
+failing observations, including while the response body read is pending; earlier
+records are retained as history. Six named synthetic regression cases cover these
+two arrival timings. This event-sequence coverage does not prove future traffic
+cannot occur after the documented CDP fence.
+
+Oracle navigateur PR 269 : un verdict antérieur ne masque pas un changement tardif
+de statut, d'identité de requête ou d'issue de chargement. Ces contradictions restent
+des observations en échec, même pendant la lecture du corps ; les observations
+antérieures restent dans l'historique. Six régressions nommées couvrent les deux
+ordres d'arrivée. Cette couverture ne prouve pas l'absence de trafic après la
+barrière CDP documentée.

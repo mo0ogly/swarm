@@ -371,3 +371,31 @@ test('partial attachment failure keeps the primary and detach cause', async () =
   assert.equal(client.listenerCount('Network.requestWillBeSent'),0);
   assert.equal(client.listenerCount('Log.entryAdded'),0);
 });
+
+for (const timing of ['after-body', 'while-body-pending']) {
+  for (const late of ['changed-status', 'foreign-request', 'failed-load']) {
+    test(`a ${late} contradiction ${timing} never retains a clean verdict`, async () => {
+      const client = fakeClient();
+      let release;
+      if (timing === 'while-body-pending') {
+        const send = client.send;
+        client.send = function (method, ...args) {
+          return method === 'Network.getResponseBody'
+            ? new Promise(resolve => { release = resolve; })
+            : send.call(this, method, ...args);
+        };
+      }
+      const observer = await attach(fakePage(client), late, CFG);
+      emitExpectedRefusal(client);
+      if (timing === 'after-body') await settle();
+      if (late === 'changed-status') client.emit('Network.responseReceived', { requestId: 'n-1', response: { status: 500 } });
+      if (late === 'foreign-request') client.emit('Network.requestWillBeSent', {
+        requestId: 'n-1', request: { method: 'GET', url: previewURL('work=foreign&task=task&revision=2') },
+      });
+      if (late === 'failed-load') client.emit('Network.loadingFailed', { requestId: 'n-1' });
+      if (release) release({ body: VALID_BODY, base64Encoded: false });
+      await observer.finish();
+      assert.ok(observer.summary().unexpected_network_errors > 0);
+    });
+  }
+}

@@ -156,6 +156,7 @@ async function attach(page, label, cfg) {
   const broken = new Set();    // loadingFailed seen
   const ambiguous = new Set(); // contradictory events for one requestId
   const decided = new Set();   // requestIds already classified
+  const invalidated = new Set(); // late contradictions already published
   const inflight = [];         // pending body reads; drained by finish, no cap
   const consoleWaiters = [];
   const records = { console: [], refusals: [], network: [] };
@@ -184,6 +185,17 @@ async function attach(page, label, cfg) {
     publish('network-error', { reason: SAFE_REASONS.has(reason) ? reason : 'unknown' });
   }
 
+  /** A decision cannot hide a later contradiction, including during a body read.
+   * Keep earlier observations as history; publish a failing record once for
+   * this request. No raw CDP payload or identifier reaches the diagnostic. */
+  function invalidate(requestId, reason) {
+    ambiguous.add(requestId);
+    if (entries.has(requestId) && !invalidated.has(requestId)) {
+      invalidated.add(requestId);
+      fail(reason);
+    }
+  }
+
   function waitForConsoleRecord(after) {
     return new Promise(resolve => {
       if (records.console.length > after) resolve();
@@ -203,6 +215,7 @@ async function attach(page, label, cfg) {
       fail('body-read-failed');
       return;
     }
+    if (ambiguous.has(requestId) || broken.has(requestId)) return;
     const verdict = classifyActionResponse({ status, bodyText });
     if (verdict.ok) publish('expected-preview-refusal', {});
     else fail(verdict.reason);
@@ -244,7 +257,7 @@ async function attach(page, label, cfg) {
       const previous = requests.get(event.requestId);
       if (previous && (previous.method !== event.request.method
         || previous.url !== event.request.url)) {
-        ambiguous.add(event.requestId);         // redirect/reuse: fail closed
+        invalidate(event.requestId, 'unknown'); // redirect/reuse, even after a verdict
         return;
       }
       if (!previous) requests.set(event.requestId, { method: event.request.method, url: event.request.url });
@@ -255,18 +268,22 @@ async function attach(page, label, cfg) {
       const status = event.response && event.response.status;
       if (typeof status !== 'number') return;
       const previous = statuses.get(event.requestId);
-      if (previous !== undefined && previous !== status) { ambiguous.add(event.requestId); return; }
+      if (previous !== undefined && previous !== status) { invalidate(event.requestId, 'wrong-status'); return; }
       statuses.set(event.requestId, status);
       correlate(event.requestId);
     },
     'Network.loadingFinished': event => {
       if (!event || !event.requestId) return;
+      if (broken.has(event.requestId)) invalidate(event.requestId, 'body-read-failed');
       loaded.add(event.requestId);
       correlate(event.requestId);
     },
     'Network.loadingFailed': event => {
       if (!event || !event.requestId) return;
       broken.add(event.requestId);
+      if (loaded.has(event.requestId) || decided.has(event.requestId)) {
+        invalidate(event.requestId, 'body-read-failed');
+      }
       correlate(event.requestId);
     },
   };
