@@ -31,7 +31,9 @@
     "rust/Cargo.lock",
     "rust/crates/swarm-engine/Cargo.toml",
     "rust/Cargo.toml",
-    "tests/rust_native_http_cli.py"
+    "tests/rust_native_http_cli.py",
+    "tests/operator_correction_observer.cjs",
+    "tests/operator_correction_observer.test.cjs"
   ],
   "environment": {},
   "steps": [

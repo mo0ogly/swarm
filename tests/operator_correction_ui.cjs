@@ -2,29 +2,17 @@
 /** Real protected cockpit regression, private provider-free fixture. No global
  * or page watchdog. Credentials arrive on stdin and are never reported. */
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),assert=require('node:assert/strict'),puppeteer=require('puppeteer');
-const cfg=JSON.parse(fs.readFileSync(0,'utf8')),checks=[],errors=[],consoleErrors=[];
-function check(name,ok){assert(ok,name);checks.push(name);console.log('PASS '+name)}
-/** Observe error events without retaining console text, arguments, URLs or
- * credentials. The witness runs on a blank page before any product request;
- * later console errors belong to the normal path and fail the recipe. */
-function observeConsole(page,label){
- let phase='normal';
- page.on('console',message=>{if(message.type()==='error')consoleErrors.push({label,phase,kind:'console-error'})});
- return async()=>{
-  phase='witness';const before=consoleErrors.length;
-  const seen=new Promise(resolve=>page.once('console',message=>resolve(message.type())));
-  await page.evaluate(()=>console.error('operator-correction-console-witness'));
-  const kind=await seen;
-  check(label+'-console-error-witness',kind==='error'&&consoleErrors.length===before+1&&consoleErrors.at(-1).phase==='witness');
-  phase='normal';
- };
-}
-(async()=>{let browser;try{
+const {attach,isExpectedRefusalRecord}=require('./operator_correction_observer.cjs');
+const cfg=JSON.parse(fs.readFileSync(0,'utf8')),checks=[],errors=[],consoleErrors=[],refusals=[],networkErrors=[];
+let lastCheck;
+function check(name,ok){lastCheck=name;assert(ok,name);checks.push(name);console.log('PASS '+name)}
+(async()=>{let browser,failure;const cleanupErrors=[];try{
  browser=await puppeteer.launch({headless:true,executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',timeout:0,protocolTimeout:0,userDataDir:path.join(cfg.root,'browser-corrections'),args:['--no-sandbox']});
  for(const lang of ['fr','en'])for(const theme of ['etat','sombre']){
   const label=lang+'-'+theme,context=await browser.createBrowserContext(),page=await context.newPage(),base='http://'+cfg.address;
   page.setDefaultTimeout(0);page.setDefaultNavigationTimeout(0);page.on('pageerror',()=>errors.push({label,kind:'page-error'}));page.on('requestfailed',()=>errors.push({label,kind:'request-failed'}));
-  await observeConsole(page,label)();
+  const observer=await attach(page,label,{address:cfg.address,work:cfg.work,task:'task',consoleErrors,refusals,networkErrors});
+  check(label+'-console-error-witness',(await observer.witness()).ok);
   await context.setCookie({name:'swarm_session_'+crypto.createHash('sha256').update(cfg.address).digest('hex').slice(0,12),value:cfg.key,url:base,httpOnly:true,sameSite:'Strict'});
   await page.setViewport({width:390,height:900});
   console.log('RUN '+label+' page');await page.goto(base+'/?'+new URLSearchParams({lang,theme,work:cfg.work}));
@@ -56,14 +44,16 @@ function observeConsole(page,label){
    const bytes=await page.evaluate(async name=>{const r=await fetch('/'+name);if(!r.ok)throw Error('asset-refused');return r.text()},name);
    check(label+'-served-'+name,bytes===fs.readFileSync(path.join(__dirname,'../web',name),'utf8'));
   }
+  await observer.finish();
   await context.close();
  }
  // Marked client transport faults on the same real protected fixture. They
  // never change server policy or retry mutations; successful requests still
  // traverse the actual route and Root.
  const context=await browser.createBrowserContext(),page=await context.newPage(),base='http://'+cfg.address;
- page.setDefaultTimeout(0);page.setDefaultNavigationTimeout(0);page.on('pageerror',()=>errors.push({label:'client-faults',kind:'page-error'}));
- await observeConsole(page,'client-faults')();
+ page.setDefaultTimeout(0);page.setDefaultNavigationTimeout(0);page.on('pageerror',()=>errors.push({label:'client-faults',kind:'page-error'}));page.on('requestfailed',()=>errors.push({label:'client-faults',kind:'request-failed'}));
+ const clientFaultsObserver=await attach(page,'client-faults',{address:cfg.address,work:cfg.work,task:'task',consoleErrors,refusals,networkErrors});
+ check('client-faults-console-error-witness',(await clientFaultsObserver.witness()).ok);
  await context.setCookie({name:'swarm_session_'+crypto.createHash('sha256').update(cfg.address).digest('hex').slice(0,12),value:cfg.key,url:base,httpOnly:true,sameSite:'Strict'});
  async function openFaultDialog(){
   await page.goto(base+'/?'+new URLSearchParams({lang:'en',theme:'etat',work:cfg.work}));
@@ -96,10 +86,36 @@ function observeConsole(page,label){
  await page.evaluate(()=>{document.querySelector('.workbench-task-dialog').close();window.__release()});
  await page.waitForFunction(()=>!document.querySelector('.operator-correction-dialog'));
  check('closed-dialog-no-late-post',await page.evaluate(()=>window.__posts===0));
+ await clientFaultsObserver.finish();
  await context.close();
 
  check('no-page-or-request-errors',errors.length===0);
  check('console-observer-witnesses-present',consoleErrors.filter(e=>e.phase==='witness').length===5);
  check('no-unexpected-console-errors',consoleErrors.every(e=>e.phase==='witness'));
- fs.writeFileSync(path.join(cfg.output,'result.json'),JSON.stringify({status:'PASS',checks,errors,console_errors:consoleErrors,scope:'protected fixture; no provider, deployment or global acceptance'},null,2)+'\n');
-}finally{await browser?.close()}})().catch(e=>{console.error(e.stack);process.exitCode=1});
+ check('expected-preview-refusal-witnessed',refusals.length>0&&refusals.every(isExpectedRefusalRecord));
+ check('no-unexpected-network-errors',networkErrors.length===0);
+ }catch(runError){failure=runError}
+ finally{try{await browser?.close()}catch(cleanupError){cleanupErrors.push(cleanupError)}}
+ if(failure||cleanupErrors.length){
+  const all=failure?[failure,...cleanupErrors]:cleanupErrors;
+  throw all.length===1?all[0]:new AggregateError(all,'original and browser cleanup faults preserved');
+ }
+ fs.writeFileSync(path.join(cfg.output,'result.json'),JSON.stringify({status:'PASS',checks,errors,console_errors:consoleErrors,expected_preview_refusals:refusals,unexpected_network_errors:networkErrors,scope:'protected fixture; no provider, deployment or global acceptance'},null,2)+'\n');
+})().catch(error=>{
+ const causes=[];const seen=new Set();
+ /** Keep every primary/cleanup cause, without printing stdin credentials or
+  * URLs. This redacts diagnostics only; it never classifies an error as expected.
+  * Cycles terminate explicitly; original Error objects remain unmodified. */
+ function collect(value){
+  if(seen.has(value))return;seen.add(value);
+  const raw=String(value?.stack||value);
+  causes.push({sha256:crypto.createHash('sha256').update(raw).digest('hex'),stack:raw.split(cfg.key).join('<fixture-key-redacted>').replace(/\b(?:https?|wss?):\/\/[^\s)]+/g,'<url-redacted>')});
+  if(Array.isArray(value?.errors))for(const child of value.errors)collect(child);
+  if(value?.cause)collect(value.cause);
+ }
+ collect(error);
+ try{fs.writeFileSync(path.join(cfg.output,'failure.json'),JSON.stringify({status:'FAIL',last_check:lastCheck,checks_passed:checks.length,page_or_request_errors:errors,console_errors:consoleErrors,expected_preview_refusals:refusals,unexpected_network_errors:networkErrors,causes,scope:'content-free event metadata; error stacks redacted; no acceptance'},null,2)+'\n')}
+ catch(publicationError){collect(publicationError)}
+ for(const cause of causes)console.error(cause.stack);
+ process.exitCode=1;
+});
