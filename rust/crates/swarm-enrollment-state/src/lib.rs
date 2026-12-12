@@ -4,6 +4,12 @@
 #![forbid(unsafe_code)]
 mod bound;
 mod reply;
+/// B1 pure memory codec (proposal `enrollment-current-wire`): in-memory
+/// sign/verify of the v2 enrollment change frame only. No storage, adapter,
+/// runtime or admission is wired by this declaration; B2 storage/close and
+/// B3 stay owned by the root.
+pub mod current;
+
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 pub use bound::{BatchPreview, BoundJournal};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier as _, VerifyingKey};

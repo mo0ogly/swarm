@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "id": "enrollment-current-wire",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/swarm-enrollment-state/**/*",
+    "rust/crates/swarm-enrollment-config/**/*",
+    "rust/crates/swarm-hybrid-signature/**/*",
+    "rust/crates/swarm-identity-contract/**/*",
+    "rust/crates/swarm-enrollment-proof/**/*",
+    "rust/crates/swarm-wire-json/**/*",
+    "tools/verification/recipe.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tests/fixture_area.py",
+    "tools/verification/recipes/enrollment-current-wire.json",
+    "docs/architecture/AGENT-IDENTITY-CONTRACT.md",
+    "docs/en/AGENT-IDENTITY-CONTRACT.md"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "pure-current-codec-tests",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-enrollment-state",
+        "--lib",
+        "current::",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "12 passed; 0 failed",
+        "full_roundtrip_exact_bytes_and_independent_domain_recalculation",
+        "signature_half_tampering_absent_and_truncated_refusals_recover",
+        "wrong_pin_project_and_protocol_refusals_recover",
+        "json_canonicality_refusals_recover",
+        "base64_engine_strictness_refusals_recover",
+        "head_shape_and_overflow_refusals",
+        "operation_id_and_revoke_body_invariants_recover",
+        "sequence_mutation_is_crypto_and_stale_base_is_head",
+        "wrapper_diagnostics_are_fixed_and_typed_causes_downcast",
+        "external_primitive_verifies_single_domain_prefix",
+        "swarm-enrollment-change-v2",
+        "signature_protocol_capacity_keeps_slice_decoder_cause_and_recovers",
+        "signing_key_pin_mismatch_refuses_and_recovers"
+      ],
+      "required_stderr": []
+    }
+  ]
+}
