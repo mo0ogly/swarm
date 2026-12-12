@@ -281,7 +281,7 @@ def external_run(root, arguments):
     require(bool(arguments), 'storage-cargo-arguments-required')
     # This entry point qualifies these built-in Cargo operations only. Aliases,
     # install/run/rustc and toolchain/directory switches need their own contract.
-    require(arguments[0] in {'build','check','test','doc','tree','metadata','clippy',
+    require(arguments[0] in {'build','check','test','doc','tree','metadata',
                              '--version','-V','--help','-h'},
             'storage-cargo-command-not-supported')
     head = arguments[:arguments.index('--')] if '--' in arguments else arguments

@@ -98,13 +98,14 @@ class ExternalTargetAdmission(unittest.TestCase):
     def test_external_run_storage_override_arguments_refuse_before_child_and_recover(self):
         """Storage/config overrides cannot change the destination behind admission."""
         env=self.external_environment();outside=str(self.root/'not-admitted')
+        env['CARGO_ALIAS_CLIPPY']='build --target-dir '+outside
         cases=[['test','--target-dir',outside],['test','--target-dir='+outside],
                ['test','--build-dir',outside],['test','--build-dir='+outside],
                ['test','--artifact-dir',outside],['test','--out-dir='+outside],
                ['test','--config','build.target-dir="'+outside+'"'],
                ['test','--config=build.build-dir="'+outside+'"'],
                ['--config',outside,'test'],['test','-Zunstable-options'],
-               ['test','-C',outside],['install','fixture']]
+               ['test','-C',outside],['install','fixture'],['clippy']]
         for arguments in cases:
             with self.subTest(arguments=arguments),patch.dict(os.environ,env),patch.object(storage.subprocess,'run',return_value=subprocess.CompletedProcess(['cargo'],0)) as run:
                 self.assertEqual(storage.external_run(self.root,['--version']),0);run.reset_mock()
