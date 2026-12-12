@@ -1,6 +1,8 @@
 //! Installation configuration data and protected local storage. Neither format
 //! validation nor a declared principal authenticates a human or effective service.
 #![forbid(unsafe_code)]
+mod authority_pin;
+pub use authority_pin::{AuthorityPin, Error as AuthorityPinError};
 mod go_clock;
 #[cfg(target_os = "linux")]
 pub mod store;
