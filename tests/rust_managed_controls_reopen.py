@@ -16,6 +16,7 @@ control that always fails. The managed Git/result/submission proofs stay real.
 The fixture refuses to use a live Root. No paid model or global watchdog.
 """
 import argparse
+from contextlib import closing
 import hashlib
 import json
 import os
@@ -93,14 +94,14 @@ def run(binary, producer, profile, output, projection_probe, workers_evidence=No
         ).encode()).hexdigest()
 
     def jobs():
-        with sqlite3.connect(f"file:{root / '.swarm/state.db'}?mode=ro", uri=True) as db:
+        with closing(sqlite3.connect(f"file:{root / '.swarm/state.db'}?mode=ro", uri=True)) as db:
             return db.execute(
                 "SELECT count(*) FROM native_validation_jobs WHERE work_id=? AND task_id='task'", (work,),
             ).fetchone()[0]
 
     original = show("original")
     assert task_of(original)["status"] == "submitted"
-    with sqlite3.connect(root / ".swarm/state.db") as db:
+    with closing(sqlite3.connect(root / ".swarm/state.db")) as db:
         body = db.execute("SELECT body FROM works WHERE id=?", (work,)).fetchone()[0]
         seeded = json.loads(body)
         policy = task_of(seeded)["validation_policy"]
@@ -170,8 +171,13 @@ def run(binary, producer, profile, output, projection_probe, workers_evidence=No
     after = task_of(reopened)
     assert after["status"] == "submitted" and not after.get("blocker")
     assert not after.get("automatic_validation")
-    for field in ("attempts", "validation_policy", "title", "deliverable", "criteria"):
+    for field in ("attempts", "validation_policy", "title", "deliverable", "criteria", "next"):
         assert after.get(field) == blocked.get(field), field
+    assert not after.get("evidence_stale_reason")
+    restart = after["restarts"][-1]
+    assert restart["event_id"] == "reopen-controls" and restart["reason"] == reopen["contract_revision_reason"]
+    assert restart["actor"] and restart["at"] and restart["previous_blocker"] == "controls-failed-or-incomplete"
+    assert restart["previous_attempt"] == blocked["attempts"][-1]["id"]
     assert require("reopen-replay", operation, reopen)["work"] == reopened
     code, value = call("reopen-again", operation, {**reopen, "event_id": "reopen-again",
                                                    "expected_revision": reopened["revision"]})

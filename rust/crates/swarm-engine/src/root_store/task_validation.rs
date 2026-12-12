@@ -283,19 +283,24 @@ pub(crate) fn attach_managed_submission_controls(
 ///
 /// Preconditions: managed repository, active mission, planning neither paused
 /// nor stopped; the task is a `blocked` worker with exactly that blocker, no
-/// retry signal, review, gate, override, revalidation or recovery state; its
-/// last attempt is `completed`; its recorded validation is the published
+/// retry signal, review, gate, override, revalidation or recovery state, in an
+/// open scope no planner holds; its policy is `human` (an `automatic` policy
+/// also records a gate, which this does not retract); its last attempt is
+/// `completed`; its recorded validation is the published
 /// receipt of one recorded validation job of this task; no validator is live;
 /// the latest canonical submission, its completed producer and the report
 /// bytes are unchanged. The caller has already refused an active worker.
 ///
-/// Effects on the candidate only: the task returns to `submitted`, its blocker
-/// is cleared and its recorded validation is removed, so `validation-candidate`
-/// and `validate` can run again. The failed job, its receipts and the event
-/// that recorded it stay in history; the reopening event keeps the reason.
-/// Policy, report, attempts and contract are untouched.
+/// Effects on the candidate only: the task returns to `submitted`, its blocker,
+/// stale-evidence reason and recorded validation are cleared, so
+/// `validation-candidate` and `validate` can run again. A `restarts` entry
+/// keeps the event id, the reason, the engine-observed operator and time, the
+/// completed attempt, the failed candidate and the previous blocker; it is
+/// shown in the task's adjustments. The failed job, its receipts and the event
+/// that recorded it stay in history. Policy, report, attempts, `next` and
+/// contract are untouched.
 ///
-/// Errors: `managed-controls-reopen-*` state codes, `contract-digest-stale`,
+/// Errors: `managed-controls-reopen-*` state, scope and policy codes, `contract-digest-stale`,
 /// `contract-reason-invalid`, `task-validation-mission-inactive`,
 /// `task-validation-policy-unauthorized`, `task-validation-controller-active`,
 /// submission and report codes. Every refusal leaves the Work unchanged.
@@ -332,11 +337,20 @@ pub(crate) fn reopen_managed_failed_controls(
     {
         return Err(E::Refused("managed-controls-reopen-state-invalid"));
     }
-    if !task.attempts.as_deref().and_then(<[crate::Attempt]>::last)
-        .is_some_and(|attempt| attempt.status == "completed" && !attempt.ended.is_empty())
+    if !planning.scopes.iter().flatten().any(|scope|
+        scope.id == task.scope_id && scope.state != "closed" && scope.holder.is_empty())
     {
-        return Err(E::Refused("managed-controls-reopen-completed-attempt-required"));
+        return Err(E::Refused("managed-controls-reopen-scope-unavailable"));
     }
+    // An automatic policy records a deterministic gate with the failed run;
+    // reopening it would also have to retract that gate. Not supported here.
+    if !task.validation_policy.as_deref().is_some_and(|policy| policy.mode == "human") {
+        return Err(E::Refused("managed-controls-reopen-human-policy-required"));
+    }
+    let previous_attempt = task.attempts.as_deref().and_then(<[crate::Attempt]>::last)
+        .filter(|attempt| attempt.status == "completed" && !attempt.ended.is_empty())
+        .ok_or(E::Refused("managed-controls-reopen-completed-attempt-required"))?
+        .id.clone();
     if request.expected_contract != crate::task_review_contract(task)
         .map_err(|error| E::caused("managed-controls-reopen-contract", error))?
     {
@@ -359,11 +373,24 @@ pub(crate) fn reopen_managed_failed_controls(
     if report.trim().is_empty() || crate::provider_configuration::configuration_digest(report.as_bytes()) != submitted.report_sha256 {
         return Err(E::Refused("task-validation-report-changed"));
     }
+    let base_candidate = recorded.candidate_sha.clone();
     let task = &mut work.tasks.as_mut().ok_or(E::Refused("managed-controls-reopen-task-missing"))?[index];
+    // The operator decision is kept on the task, as an adjustment: who, when,
+    // why, which attempt and which failed candidate. The worker's `next`
+    // hand-off is left as submitted.
+    task.restarts.get_or_insert_default().push(crate::TaskRestart {
+        event_id: request.event_id.clone(),
+        previous_attempt,
+        base_candidate,
+        reason: request.contract_revision_reason.clone(),
+        actor,
+        at,
+        previous_blocker: std::mem::take(&mut task.blocker),
+        previous_recovered_result: None,
+    });
     task.status = "submitted".into();
-    task.blocker.clear();
     task.automatic_validation = None;
-    task.next = "Contrôles rouverts par l’opérateur : préparer le candidat puis relancer les contrôles".into();
+    task.evidence_stale_reason.clear();
     Ok(())
 }
 
