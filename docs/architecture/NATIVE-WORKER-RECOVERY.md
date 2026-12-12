@@ -34,6 +34,66 @@ la soumission intacte. Si l’exécution enregistre des contrôles en échec ou
 incomplets, le moteur conserve le rapport et bloque la tâche avec
 `controls-failed-or-incomplete`. La reprise passe par une décision explicite
 avant un nouveau candidat de validation.
+
+### Rouvrir les contrôles d’une soumission terminée
+
+Quand la tentative est `completed` et que seul le contrôle a échoué, une
+reprise par le planificateur (`retry`) est refusée : elle exige une tentative
+en échec et referait toute la production. L’opérateur rouvre alors les
+contrôles de la même soumission par `task update` :
+
+```json
+{"schema_version":1,"event_id":"…","expected_revision":N,"id":"TÂCHE",
+ "status":"submitted","confirm_contract_revision":true,
+ "expected_contract":"…","contract_revision_reason":"motif de 16 à 2 000 octets"}
+```
+
+La requête ne doit porter aucun autre champ. Le moteur exige un dépôt géré,
+une mission active, une planification ni suspendue ni arrêtée, et une tâche
+worker `blocked` avec exactement `controls-failed-or-incomplete`, dans un
+périmètre ouvert qu’aucun planificateur ne détient. Il refuse si la tâche porte
+un signal de reprise, une revue, une gate, une dérogation, une revalidation ou
+un état de reprise. La politique doit être `human` : une politique `automatic`
+enregistre aussi une gate avec l’échec, que cette réouverture ne retire pas. La
+dernière tentative doit être `completed`. La validation enregistrée doit être le reçu publié d’un job de
+contrôle enregistré de cette tâche, sans contrôleur ni worker actif. La
+soumission, son producteur terminé et les octets du rapport doivent être
+inchangés. L’empreinte du contrat doit être à jour.
+
+Effet : la tâche revient à `submitted` ; son blocage, son motif de preuve
+périmée et sa validation enregistrée sont retirés. Une entrée `restarts` garde
+l’identifiant d’événement, le motif, l’opérateur et l’heure observés par le
+moteur, la tentative terminée, le candidat en échec et le blocage précédent ;
+elle apparaît dans les ajustements de la tâche. Les tentatives, le rapport, la
+politique, la consigne `next` et le contrat ne changent pas. Le job en échec,
+ses reçus et l’événement qui l’a enregistré restent dans l’historique. Rien n’est exécuté, revu ni accepté : la suite reste
+`task validation-candidate` puis `task validate`. Un rejeu identique ne change
+rien ; une seconde réouverture est refusée tant que de nouveaux contrôles n’ont
+pas échoué.
+
+| Refus | Cause |
+| --- | --- |
+| `managed-controls-reopen-repository-required` | Mission sans dépôt géré |
+| `task-validation-mission-inactive` | Mission inactive |
+| `task-validation-policy-unauthorized` | Opérateur ou heure non observés |
+| `managed-controls-reopen-task-missing` | Tâche absente ou en double |
+| `managed-controls-reopen-scope-unavailable` | Périmètre fermé ou détenu par un planificateur |
+| `managed-controls-reopen-human-policy-required` | Politique `automatic` |
+| `managed-controls-reopen-planning-inactive` | Planification suspendue ou arrêtée |
+| `managed-controls-reopen-state-invalid` | Tâche absente de cet état bloqué ou porteuse d’un autre état |
+| `managed-controls-reopen-completed-attempt-required` | Dernière tentative non terminée avec succès |
+| `managed-controls-reopen-validation-required` | Aucune validation enregistrée sur la tâche |
+| `managed-controls-reopen-recorded-job-required` | Validation sans job enregistré correspondant |
+| `task-validation-controller-active` | Un contrôleur est encore actif |
+| `contract-digest-stale`, `contract-reason-invalid`, `managed-controls-reopen-contract` | Empreinte périmée ou incalculable, motif hors bornes |
+| `task-validation-submission-required`, `task-validation-report-changed` | Soumission absente ou rapport modifié |
+
+Limite : cette décision ne passe pas par l’émetteur structuré à niveaux ; sa
+trace est l’événement `task.update` et l’entrée `restarts` de la tâche.
+
+Les contrôles relancés appliquent les réglages enregistrés de leur propre
+exécution : un délai trop court se corrige dans les réglages
+(`validation_default_timeout_seconds`), pas par cette réouverture.
 Le rattachement ne déclenche aucune exécution. Un conducteur de mission déjà
 autorisé peut sélectionner cette soumission pour un contrôle ultérieur.
 

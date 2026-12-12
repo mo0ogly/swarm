@@ -131,9 +131,14 @@ pub(crate) fn validate(w: &Work, kind: &str, r: &Request) -> Result<(), RequestF
                             .any(|t| t.id == r.id && t.status == "running")
                 }
                 Some("hierarchical-definition-amendment") => {
+                    // The confirmed reopening of failed managed controls uses
+                    // the same confirmation, digest and reason without editing
+                    // the definition; its writer applies the state checks.
                     allowed = allowed
                         && w.planning.is_some()
-                        && crate::mutation_guard::edits_definition(r)
+                        && (crate::mutation_guard::edits_definition(r)
+                            || (w.planning.as_ref().is_some_and(|p| p.repository.is_some())
+                                && crate::mutation_guard::managed_controls_reopen_only(r)))
                 }
                 _ => {}
             }
@@ -150,6 +155,24 @@ mod tests {
     use super::*;
     /// Pure predicate controls complement transactional/public tests; no IO or
     /// authentication is implied by these fixture Work/task values.
+    /// The confirmed controls reopening carries confirmation, digest and reason
+    /// without a definition edit: applicable only on a managed hierarchical Work.
+    #[test]
+    fn controls_reopen_shape_is_applicable_only_on_managed_work() {
+        let reopen = Request {
+            schema_version: 1, event_id: "e".into(), expected_revision: 1, id: "t".into(),
+            status: "submitted".into(), confirm_contract_revision: true,
+            expected_contract: "a".repeat(64), contract_revision_reason: "Reopen failed controls now".into(),
+            ..Default::default()
+        };
+        let task = crate::Task { id: "t".into(), status: "blocked".into(), ..Default::default() };
+        let mut w = Work { tasks: Some(vec![task]), planning: Some(Box::new(crate::PlanningState::default())), ..Default::default() };
+        assert!(matches!(validate(&w, "task.update", &reopen), Err(RequestFieldsError::Unsupported)));
+        w.planning.as_mut().unwrap().repository = Some(Box::new(crate::ManagedRepository::default()));
+        validate(&w, "task.update", &reopen).unwrap();
+        let mixed = Request { outcome: "failed".into(), ..reopen.clone() };
+        assert!(validate(&w, "task.update", &mixed).is_err());
+    }
     #[test]
     fn conditional_fields_and_explicit_empty_collections_keep_their_intent() {
         let mut w = Work {
