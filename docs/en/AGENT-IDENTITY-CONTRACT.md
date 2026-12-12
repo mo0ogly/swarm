@@ -3049,3 +3049,22 @@ A purely in-memory contract, with no change to the historical v1 code apart from
 This module is wired to nothing: no SQLite, no filesystem, no hooks, no transaction, no ProtectedHybridSigner, no business adapter, no service, no CLI, no admission of the current module, no migration, no installation, no site acceptance. B2 (storage and close) and B3 (the full business-to-SQLite path) are not delivered; H1, H3 and the 15 old findings are not closed; no implementation, execution or recipe acceptance is inferred from this text. The dedicated recipe `tools/verification/recipes/enrollment-current-wire.json` describes an external run (build_storage.py, empty environment, no absolute fixture path) of the twelve pure tests of the `current` module with deterministic synthetic seeds; the tests were not executed by the proposal author, and the executed results, profiles and reviews remain the root's responsibility in the qualification DAT.
 
 Signature decoding uses a `SIGNATURE_BYTES` protocol-sized buffer: capacity refusal preserves `DecodeSliceError::OutputSliceTooSmall`, syntax errors retain their base64 cause, then length and hybrid validation apply. Body size remains variable. `Head::Debug` redacts the digest, whose public classification is not established. SHA3 uses `default-features = false` and `zeroize`. The recipe now expects twelve tests, including signing-key/pin mismatch, capacity refusal and recovery; executed results remain separate from this specification.
+
+## B2 — Current SQLite core under development (not qualified)
+
+`swarm-enrollment-state::current_store` is internal, with no wired production entry point. `JournalCore` receives the independently supplied full pin and project; neither is learned from SQLite. It initializes only an exclusively owned empty unpublished staging connection (publication ownership must be established by the future file layer), with schema2/genesis in one transaction and no adoption of existing schema. It re-verifies exact signed frames, chain, context and declared head before returning a snapshot. The complete batch is checked before storage; events and metadata commit in one SQLite reservation. Replay requires the complete identical bytes at that batch’s terminal head; later advancement refuses a stale batch. An existing caller transaction refuses without rolling it back. A head match grants no rights or rollback protection.
+
+The legacy transaction helper was extracted without changing its body (exact source comparison excluding its self receiver), then shared with this core. `Error::CurrentWire` retains the typed codec cause with fixed code/Display/Debug; existing carriers retain cancellation, primary and rollback causes. No retry, deadline or volume policy is added. Version2, singleton1 and affected-row checks are schema/transaction invariants. GLOB uses a literal underscore in `sqlite_*` and does not hide a user table such as `sqliteProof`.
+
+**Actual state: source written and rustfmt syntax parsing only; six tests defined, NOT EXECUTED, no compilation.** `tools/verification/recipes/enrollment-current-sqlite-core.json` targets isolated in-memory SQLite: terminal/stale replay, rollback, preservation of existing schema/caller transaction, wrong context/tampered history and cancellation/cause retention/recovery with a fresh context. It establishes no file-backed WAL, checkpoint/close, NOREPLACE/fsync publication, retained descriptors/connection, protected key loader or actual logs/console/UX consumer. B2 file handling and B3 business flow remain open; no acceptance, main integration or installation follows. The retained transaction regressions must be requalified on this shared change after storage admission.
+
+```mermaid
+flowchart LR
+ P["Independent pin and project"] --> V["Verify complete pure batch"]
+ V --> T["BEGIN IMMEDIATE"]
+ T --> H["Reload and authenticate full history"]
+ H --> C["Expected base or exact terminal replay"]
+ C --> W["Events and head in one COMMIT"]
+ T --> E["Retain primary, cancellation and rollback causes"]
+ C --> E
+```

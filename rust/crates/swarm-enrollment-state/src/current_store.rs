@@ -1,0 +1,562 @@
+//! Internal SQLite v2 core, pending the descriptor-bound publication/handle layer.
+//!
+//! This module never opens a path, publishes a file, chooses a pin, signs a
+//! message or grants authority. Callers must supply the independently pinned
+//! context and their owned connection. No production entry point is wired yet.
+
+use crate::{current, event_bytes, transaction, Context, Entry, Error, Journal, Record};
+use rusqlite::{params, Connection};
+use std::collections::HashMap;
+
+/// SQLite metadata discriminator, distinct from the unchanged legacy schema.
+const SCHEMA_VERSION: i64 = 2;
+
+/// Independently supplied verification context, never learned from SQLite.
+pub(crate) struct JournalCore {
+    authority: current::Authority,
+    project: [u8; 32],
+}
+
+/// Fully reverified database contents within the caller's reservation.
+/// Not a permission, rollback witness or independently trusted checkpoint.
+struct Loaded {
+    head: current::Head,
+    records: HashMap<String, Entry>,
+}
+
+impl JournalCore {
+    /// Retain the expected full pin and project. Pure construction; neither
+    /// input is approved by this function, and no database is observed.
+    pub(crate) fn new(authority: current::Authority, project: [u8; 32]) -> Self {
+        Self { authority, project }
+    }
+
+    /// Initialize only an empty, exclusively owned unpublished staging database.
+    /// The future file layer must establish those ownership/publication facts;
+    /// this function cannot establish them from a Connection. Existing user
+    /// schema refuses without adoption. Both tables and genesis metadata share
+    /// one transaction; SQL/cancellation/rollback causes are retained. No WAL
+    /// checkpoint, file close, publication or durability qualification is implied.
+    pub(crate) fn initialize_unpublished(
+        &self,
+        ctx: &Context,
+        connection: &Connection,
+    ) -> Result<(), Error> {
+        // An existing transaction belongs to its caller; never roll it back.
+        if !connection.is_autocommit() {
+            return Err(Error::State);
+        }
+        Journal::configure(ctx, connection)?;
+        transaction(ctx, connection, |connection| {
+            let existing: i64 = connection.query_row(
+                "SELECT count(*) FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'",
+                [],
+                |row| row.get(0),
+            )?;
+            if existing != 0 {
+                return Err(Error::Exists);
+            }
+            connection.execute_batch(
+                "CREATE TABLE enrollment_meta (singleton INTEGER PRIMARY KEY CHECK(singleton=1), schema_version INTEGER NOT NULL, authority_key_id TEXT NOT NULL, project_digest TEXT NOT NULL, sequence INTEGER NOT NULL CHECK(sequence>=0), digest TEXT NOT NULL);
+                 CREATE TABLE enrollment_events (sequence INTEGER PRIMARY KEY CHECK(sequence>0), body BLOB NOT NULL)",
+            )?;
+            connection.execute(
+                "INSERT INTO enrollment_meta(singleton,schema_version,authority_key_id,project_digest,sequence,digest) VALUES(1,?,?,?,0,'')",
+                params![SCHEMA_VERSION, self.authority.key_id(), crate::hex(&self.project)],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Reverify every stored exact frame and the declared terminal metadata.
+    /// Requires the caller's SQLite reservation and configured owned connection.
+    /// No state is repaired or learned as a trusted independent head; malformed
+    /// metadata, wrong context, sequence, signature or history refuses with its
+    /// typed cause. TEXT/BLOB semantics match the existing journal byte reader.
+    fn load(&self, ctx: &Context, connection: &Connection) -> Result<Loaded, Error> {
+        ctx.check()?;
+        let count: i64 =
+            connection.query_row("SELECT count(*) FROM enrollment_meta", [], |row| row.get(0))?;
+        if count != 1 {
+            return Err(Error::Context);
+        }
+        let (version, key, project, sequence, digest): (i64, String, String, i64, String) =
+            connection.query_row(
+                "SELECT schema_version,authority_key_id,project_digest,sequence,digest FROM enrollment_meta WHERE singleton=1",
+                [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+            )?;
+        if version != SCHEMA_VERSION
+            || key != self.authority.key_id()
+            || project != crate::hex(&self.project)
+        {
+            return Err(Error::Context);
+        }
+        let declared = current::Head::new(sequence, &digest).map_err(Error::CurrentWire)?;
+        let mut query =
+            connection.prepare("SELECT sequence,body FROM enrollment_events ORDER BY sequence")?;
+        let mut rows = query.query([])?;
+        let mut head = current::Head::genesis();
+        let mut records = HashMap::new();
+        while let Some(row) = rows.next()? {
+            ctx.check()?;
+            let stored_sequence: i64 = row.get(0)?;
+            let raw = event_bytes(row.get_ref(1)?)?;
+            let verified = current::verify_change(&raw, &self.authority, self.project, &head)
+                .map_err(|cause| Error::History(Box::new(Error::CurrentWire(cause))))?;
+            if stored_sequence != verified.sequence() {
+                return Err(Error::Head);
+            }
+            advance(&mut records, &verified).map_err(|cause| Error::History(Box::new(cause)))?;
+            head = verified.next_head();
+        }
+        if head != declared {
+            return Err(Error::Head);
+        }
+        Ok(Loaded { head, records })
+    }
+
+    /// Read a fully reverified head and active IDs under one write reservation.
+    /// No append or file operation occurs. The returned head is observed data,
+    /// not an independently adopted rollback checkpoint. SQL/context/history,
+    /// cancellation and rollback errors propagate; no retry or cap is added.
+    pub(crate) fn snapshot(
+        &self,
+        ctx: &Context,
+        connection: &Connection,
+    ) -> Result<(current::Head, Vec<String>), Error> {
+        // An existing transaction belongs to its caller; never roll it back.
+        if !connection.is_autocommit() {
+            return Err(Error::State);
+        }
+        Journal::configure(ctx, connection)?;
+        transaction(ctx, connection, |connection| {
+            let loaded = self.load(ctx, connection)?;
+            let mut active: Vec<String> = loaded
+                .records
+                .into_iter()
+                .filter(|(_, entry)| !entry.revoked)
+                .map(|(id, _)| id)
+                .collect();
+            active.sort();
+            Ok((loaded.head, active))
+        })
+    }
+
+    /// Validate the complete nonempty batch before storage, then atomically
+    /// append it only at the independently supplied base. Exact byte-for-byte
+    /// replay is accepted only at that batch's terminal head. A later journal
+    /// advancement refuses the stale batch. All events and metadata commit in
+    /// one transaction, retaining SQL/cancellation/rollback causes on refusal.
+    /// No business callback, signature creation, file publication or rights are
+    /// provided by this internal method; the future retained handle owns close.
+    pub(crate) fn apply_batch(
+        &self,
+        ctx: &Context,
+        connection: &Connection,
+        base: &current::Head,
+        raws: &[&[u8]],
+    ) -> Result<current::Head, Error> {
+        ctx.check()?;
+        if raws.is_empty() {
+            return Err(Error::Change);
+        }
+        let mut next = base.clone();
+        let mut verified = Vec::with_capacity(raws.len());
+        for raw in raws {
+            ctx.check()?;
+            let proposal = current::verify_change(raw, &self.authority, self.project, &next)
+                .map_err(Error::CurrentWire)?;
+            next = proposal.next_head();
+            verified.push(proposal);
+        }
+        // An existing transaction belongs to its caller; never roll it back.
+        if !connection.is_autocommit() {
+            return Err(Error::State);
+        }
+        Journal::configure(ctx, connection)?;
+        transaction(ctx, connection, |connection| {
+            let mut loaded = self.load(ctx, connection)?;
+            if loaded.head == next {
+                for proposal in &verified {
+                    let stored = connection.query_row(
+                        "SELECT body FROM enrollment_events WHERE sequence=?",
+                        [proposal.sequence()],
+                        |row| Ok(event_bytes(row.get_ref(0)?)),
+                    )??;
+                    if stored != proposal.raw() {
+                        return Err(Error::Change);
+                    }
+                }
+                return Ok(loaded.head);
+            }
+            if &loaded.head != base {
+                return Err(Error::Head);
+            }
+            for proposal in &verified {
+                ctx.check()?;
+                advance(&mut loaded.records, proposal)?;
+                connection.execute(
+                    "INSERT INTO enrollment_events(sequence,body) VALUES(?,?)",
+                    params![proposal.sequence(), proposal.raw()],
+                )?;
+            }
+            let changed = connection.execute(
+                "UPDATE enrollment_meta SET sequence=?,digest=? WHERE singleton=1 AND sequence=? AND digest=?",
+                params![next.sequence(), next.digest(), base.sequence(), base.digest()],
+            )?;
+            if changed != 1 {
+                return Err(Error::Head);
+            }
+            Ok(next.clone())
+        })
+    }
+}
+
+/// Apply enrollment/revocation rules to a previously cryptographically verified
+/// frame. Duplicate enrollment (including a revoked ID), missing revocation and
+/// repeated revocation refuse without changing the map. This local projection
+/// alone proves neither persistence nor business authority.
+fn advance(
+    records: &mut HashMap<String, Entry>,
+    proposal: &current::VerifiedProposal,
+) -> Result<(), Error> {
+    if proposal.operation() == "enroll" {
+        if records.contains_key(proposal.id()) {
+            return Err(Error::Exists);
+        }
+        records.insert(
+            proposal.id().to_owned(),
+            Entry {
+                record: Record {
+                    id: proposal.id().to_owned(),
+                    body: proposal.body().to_vec(),
+                    enrolled_sequence: proposal.sequence(),
+                },
+                revoked: false,
+            },
+        );
+    } else {
+        let entry = records.get_mut(proposal.id()).ok_or(Error::Missing)?;
+        if entry.revoked {
+            return Err(Error::Revoked);
+        }
+        entry.revoked = true;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use std::error::Error as _;
+    use swarm_enrollment_config::AuthorityPin;
+    use swarm_hybrid_signature::SigningKey;
+
+    const PROJECT: [u8; 32] = [0x23; 32];
+
+    /// Synthetic-only fixture. In-memory SQLite exercises transaction semantics,
+    /// not WAL/file publication, protected key loading or explicit-close faults.
+    fn fixture() -> (Context, Connection, SigningKey, JournalCore) {
+        let key = SigningKey::from_seeds(&[0x41; 32], &[0x59; 32]);
+        let pin = AuthorityPin::parse(&URL_SAFE_NO_PAD.encode(key.verifying_key().to_bytes()))
+            .expect("synthetic pin");
+        let core = JournalCore::new(current::Authority::new(&pin).expect("authority"), PROJECT);
+        let connection = Connection::open_in_memory().expect("isolated memory SQLite");
+        let ctx = Context::new();
+        core.initialize_unpublished(&ctx, &connection)
+            .expect("new schema2");
+        let (head, ids) = core
+            .snapshot(&ctx, &connection)
+            .expect("positive genesis control");
+        assert_eq!(head, current::Head::genesis());
+        assert!(ids.is_empty());
+        (ctx, connection, key, core)
+    }
+
+    fn proposal(key: &SigningKey, core: &JournalCore, base: &current::Head, id: &str) -> Vec<u8> {
+        current::sign_change(
+            key,
+            &core.authority,
+            PROJECT,
+            base,
+            "enroll",
+            id,
+            b"synthetic-body",
+        )
+        .expect("synthetic signed proposal")
+    }
+
+    fn next(core: &JournalCore, base: &current::Head, raw: &[u8]) -> current::Head {
+        current::verify_change(raw, &core.authority, PROJECT, base)
+            .expect("pure control verifies")
+            .next_head()
+    }
+
+    #[test]
+    fn full_batch_replay_only_at_terminal_head_then_stale_refusal() {
+        let (ctx, connection, key, core) = fixture();
+        let base = current::Head::genesis();
+        let first = proposal(&key, &core, &base, "first");
+        let one = next(&core, &base, &first);
+        let second = proposal(&key, &core, &one, "second");
+        let batch = [first.as_slice(), second.as_slice()];
+        let terminal = core
+            .apply_batch(&ctx, &connection, &base, &batch)
+            .expect("batch commit");
+        assert_eq!(
+            core.apply_batch(&ctx, &connection, &base, &batch)
+                .expect("exact replay"),
+            terminal
+        );
+        let count: i64 = connection
+            .query_row("SELECT count(*) FROM enrollment_events", [], |r| r.get(0))
+            .expect("count");
+        assert_eq!(count, 2);
+        let third = proposal(&key, &core, &terminal, "third");
+        let final_head = core
+            .apply_batch(&ctx, &connection, &terminal, &[&third])
+            .expect("advance");
+        assert!(matches!(
+            core.apply_batch(&ctx, &connection, &base, &batch),
+            Err(Error::Head)
+        ));
+        let (observed, ids) = core
+            .snapshot(&ctx, &connection)
+            .expect("read after refusal");
+        assert_eq!(observed, final_head);
+        assert_eq!(ids, ["first", "second", "third"]);
+    }
+
+    #[test]
+    fn later_batch_failure_rolls_back_first_insert_and_recovers() {
+        let (ctx, connection, key, core) = fixture();
+        let first = proposal(&key, &core, &current::Head::genesis(), "first");
+        let one = core
+            .apply_batch(&ctx, &connection, &current::Head::genesis(), &[&first])
+            .expect("positive commit");
+        let second = proposal(&key, &core, &one, "second");
+        let two = next(&core, &one, &second);
+        let duplicate = proposal(&key, &core, &two, "first");
+        assert!(matches!(
+            core.apply_batch(&ctx, &connection, &one, &[&second, &duplicate]),
+            Err(Error::Exists)
+        ));
+        let (head, ids) = core.snapshot(&ctx, &connection).expect("rollback observed");
+        assert_eq!(head, one);
+        assert_eq!(ids, ["first"]);
+        let count: i64 = connection
+            .query_row("SELECT count(*) FROM enrollment_events", [], |r| r.get(0))
+            .expect("count");
+        assert_eq!(count, 1, "no partial second event");
+        assert_eq!(
+            core.apply_batch(&ctx, &connection, &one, &[&second])
+                .expect("recovery"),
+            two
+        );
+    }
+
+    #[test]
+    fn existing_schema_and_caller_transaction_refuse_without_adoption() {
+        let (ctx, connection, _, core) = fixture();
+        assert!(matches!(
+            core.initialize_unpublished(&ctx, &connection),
+            Err(Error::Exists)
+        ));
+        core.snapshot(&ctx, &connection)
+            .expect("existing schema unmodified");
+        let other = Connection::open_in_memory().expect("separate fixture");
+        other.execute_batch("BEGIN; CREATE TABLE sqliteProof(value INTEGER); INSERT INTO sqliteProof VALUES(17)").expect("caller reservation");
+        assert!(matches!(
+            core.initialize_unpublished(&ctx, &other),
+            Err(Error::State)
+        ));
+        assert!(
+            !other.is_autocommit(),
+            "must not roll back caller transaction"
+        );
+        let value: i64 = other
+            .query_row("SELECT value FROM sqliteProof", [], |r| r.get(0))
+            .expect("caller value retained");
+        assert_eq!(value, 17);
+        other
+            .execute_batch("COMMIT")
+            .expect("owner completes transaction");
+        assert!(
+            matches!(
+                core.initialize_unpublished(&ctx, &other),
+                Err(Error::Exists)
+            ),
+            "sqliteProof is a user table, not a sqlite_ internal table"
+        );
+        core.snapshot(&ctx, &connection)
+            .expect("positive recovery control");
+    }
+
+    #[test]
+    fn wrong_context_schema_and_tampered_history_refuse_then_recover() {
+        let (ctx, connection, key, core) = fixture();
+        let first = proposal(&key, &core, &current::Head::genesis(), "first");
+        let expected = core
+            .apply_batch(&ctx, &connection, &current::Head::genesis(), &[&first])
+            .expect("positive history");
+        let wrong = JournalCore::new(core.authority.clone(), [0x42; 32]);
+        assert!(matches!(
+            wrong.snapshot(&ctx, &connection),
+            Err(Error::Context)
+        ));
+        core.snapshot(&ctx, &connection).expect("context recovery");
+        connection
+            .execute("UPDATE enrollment_meta SET schema_version=1", [])
+            .expect("isolated schema fault");
+        assert!(matches!(
+            core.snapshot(&ctx, &connection),
+            Err(Error::Context)
+        ));
+        connection
+            .execute("UPDATE enrollment_meta SET schema_version=2", [])
+            .expect("restore synthetic metadata");
+        core.snapshot(&ctx, &connection).expect("schema recovery");
+        connection
+            .execute(
+                "UPDATE enrollment_events SET body=? WHERE sequence=1",
+                [b"private-test-sentinel".as_slice()],
+            )
+            .expect("isolated frame fault");
+        let error = core
+            .snapshot(&ctx, &connection)
+            .expect_err("tampered frame refuses");
+        assert!(matches!(error, Error::History(_)));
+        assert!(!format!("{error:?} {error}").contains("private-test-sentinel"));
+        assert!(error.source().is_some(), "typed history cause retained");
+        connection
+            .execute(
+                "UPDATE enrollment_events SET body=? WHERE sequence=1",
+                [&first],
+            )
+            .expect("restore exact synthetic bytes");
+        assert_eq!(
+            core.snapshot(&ctx, &connection)
+                .expect("history recovery")
+                .0,
+            expected
+        );
+    }
+
+    #[test]
+    fn revocation_refusals_preserve_history_and_recovery() {
+        let (ctx, connection, key, core) = fixture();
+        let first = proposal(&key, &core, &current::Head::genesis(), "first");
+        let one = core
+            .apply_batch(&ctx, &connection, &current::Head::genesis(), &[&first])
+            .expect("positive enrollment");
+        let missing = current::sign_change(
+            &key,
+            &core.authority,
+            PROJECT,
+            &one,
+            "revoke",
+            "missing",
+            b"",
+        )
+        .expect("valid signed missing revocation");
+        assert!(matches!(
+            core.apply_batch(&ctx, &connection, &one, &[&missing]),
+            Err(Error::Missing)
+        ));
+        assert_eq!(
+            core.snapshot(&ctx, &connection)
+                .expect("missing refusal unchanged")
+                .0,
+            one
+        );
+        let revoke =
+            current::sign_change(&key, &core.authority, PROJECT, &one, "revoke", "first", b"")
+                .expect("valid revocation");
+        let two = core
+            .apply_batch(&ctx, &connection, &one, &[&revoke])
+            .expect("revocation recovery");
+        let (head, ids) = core
+            .snapshot(&ctx, &connection)
+            .expect("revoked no longer active");
+        assert_eq!(head, two);
+        assert!(ids.is_empty());
+        let repeated =
+            current::sign_change(&key, &core.authority, PROJECT, &two, "revoke", "first", b"")
+                .expect("signed repeat");
+        assert!(matches!(
+            core.apply_batch(&ctx, &connection, &two, &[&repeated]),
+            Err(Error::Revoked)
+        ));
+        assert_eq!(
+            core.snapshot(&ctx, &connection)
+                .expect("repeat refusal unchanged")
+                .0,
+            two
+        );
+        let reenroll = proposal(&key, &core, &two, "first");
+        assert!(matches!(
+            core.apply_batch(&ctx, &connection, &two, &[&reenroll]),
+            Err(Error::Exists)
+        ));
+        assert_eq!(
+            core.snapshot(&ctx, &connection)
+                .expect("reenroll refusal unchanged")
+                .0,
+            two
+        );
+        let recovery = proposal(&key, &core, &two, "second");
+        core.apply_batch(&ctx, &connection, &two, &[&recovery])
+            .expect("independent enrollment recovery");
+        assert_eq!(
+            core.snapshot(&ctx, &connection)
+                .expect("final active set")
+                .1,
+            ["second"]
+        );
+    }
+
+    #[test]
+    fn cancellation_keeps_current_wire_cause_and_fresh_request_recovers() {
+        let (ctx, connection, key, core) = fixture();
+        let first = proposal(&key, &core, &current::Head::genesis(), "first");
+        let head = core
+            .apply_batch(&ctx, &connection, &current::Head::genesis(), &[&first])
+            .expect("positive commit");
+        let failure =
+            current::verify_change(b"private-test-sentinel", &core.authority, PROJECT, &head)
+                .expect_err("synthetic malformed JSON");
+        let result: Result<(), Error> = transaction(&ctx, &connection, |_| {
+            ctx.cancel();
+            Err(Error::CurrentWire(failure))
+        });
+        let error = result.expect_err("combined primary and cancellation refuse");
+        let Error::CanceledWithCause(primary) = error else {
+            panic!("cancellation carrier required")
+        };
+        assert!(matches!(
+            primary.as_ref(),
+            Error::CurrentWire(current::Error::Json(_))
+        ));
+        assert!(!format!("{primary:?} {primary}").contains("private-test-sentinel"));
+        assert!(primary
+            .source()
+            .expect("wire cause")
+            .source()
+            .expect("JSON cause")
+            .is::<serde_json::Error>());
+        assert!(ctx.check().is_err(), "original request remains canceled");
+        assert!(connection.is_autocommit(), "shared helper rolled back");
+        let fresh = Context::new();
+        let second = proposal(&key, &core, &head, "second");
+        let two = core
+            .apply_batch(&fresh, &connection, &head, &[&second])
+            .expect("new request recovers");
+        assert_eq!(
+            core.snapshot(&fresh, &connection)
+                .expect("recovery state")
+                .0,
+            two
+        );
+    }
+}

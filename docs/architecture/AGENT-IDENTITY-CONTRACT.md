@@ -3333,3 +3333,22 @@ Contrat purement mémoire, sans aucun changement du code v1 historique hormis la
 Ce module n'est raccordé à rien : ni SQLite, ni système de fichiers, ni hooks, ni transaction, ni ProtectedHybridSigner, ni adaptateur métier, ni service, ni CLI, ni admission du module current, ni migration, ni installation, ni acceptation de site. B2 (stockage et clôture) et B3 (chemin métier complet vers SQLite) ne sont pas livrés ; H1, H3 et les 15 constats anciens ne sont pas clos ; aucune acceptation d'implémentation, d'exécution ou de recette n'est déduite de ce texte. La recette dédiée `tools/verification/recipes/enrollment-current-wire.json` décrit une exécution externe (build_storage.py, environnement vide, sans chemin de fixture absolu) des douze tests purs du module `current` avec des amorces synthétiques déterministes ; les tests n'ont pas été exécutés par l'auteur de la proposition, et les résultats exécutés, profils et revues effectifs restent la charge de la racine dans le DAT de qualification.
 
 Le décodeur de signature utilise un tampon de `SIGNATURE_BYTES`, taille du protocole : refus de capacité avec `DecodeSliceError::OutputSliceTooSmall` conservé, erreurs syntaxiques base64 conservées, longueur puis validation hybride. Le corps reste variable. `Head::Debug` masque le digest, dont la classification publique n’est pas établie. SHA3 utilise `default-features = false`, feature `zeroize`. La recette prévoit désormais douze tests, dont clé brute différente du pin, capacité et reprise ; les résultats exécutés restent distincts de cette spécification.
+
+## B2 — Cœur SQLite courant en cours de codage (non qualifié)
+
+`swarm-enrollment-state::current_store` est un module interne, sans point d’entrée de production raccordé. `JournalCore` reçoit le pin complet et le projet indépendants ; aucune valeur n’est apprise depuis SQLite. Le code initialise uniquement un staging explicitement possédé et vide (précondition de publication à établir par la future couche fichier), schema2/genesis en transaction, sans adoption d’un schéma existant. Il re-vérifie chaque frame signée exacte, la chaîne, le contexte et la tête déclarée avant de rendre un snapshot. Le batch entier est vérifié avant stockage puis ses événements et métadonnées sont validés dans une seule réservation SQLite. Le rejeu exige les mêmes octets complets à la tête terminale ; une avance ultérieure refuse l’ancien batch. Une transaction préexistante du demandeur refuse sans rollback de celle-ci. Une égalité de tête ne constitue ni droit ni témoin anti-restauration.
+
+Le helper transactionnel historique a été extrait sans modifier son corps (comparaison exacte des sources avant/après, hors récepteur `self`), puis partagé avec ce cœur. `Error::CurrentWire` conserve la cause typée du codec avec code/Display/Debug fixes ; les porteurs existants conservent annulation, cause primaire et rollback. Ni retry, délai ou limite de volume n’est ajouté ; version2, singleton1 et les contrôles de nombre de lignes sont des invariants de schéma/transaction. `sqlite_*` utilise GLOB (underscore littéral), sans masquer une table utilisateur telle que `sqliteProof`.
+
+**État réel : code écrit, analyse syntaxique rustfmt seulement ; six tests définis, NON EXÉCUTÉS, aucune compilation.** La recette permanente `tools/verification/recipes/enrollment-current-sqlite-core.json` vise SQLite isolé en mémoire : rejeu terminal/stale, rollback, schéma/transaction du demandeur préservés, contexte/historique altéré et annulation/cause/reprise avec un nouveau contexte. Elle ne qualifie ni WAL sur fichier, ni checkpoint/close, ni publication NOREPLACE/fsync, ni descripteurs/handle retenu, ni chargeur protégé, ni logs/console/UX réellement raccordés. Le parcours B2 fichier et B3 métier restent ouverts ; aucune acceptation, fusion main ou installation n’est déduite. La régression transactionnelle précédente doit être requalifiée sur ce changement partagé après admission de stockage.
+
+```mermaid
+flowchart LR
+ P["Pin et projet indépendants"] --> V["Vérifier le batch pur"]
+ V --> T["BEGIN IMMEDIATE"]
+ T --> H["Relire et authentifier tout l’historique"]
+ H --> C["Base attendue ou rejeu exact terminal"]
+ C --> W["Événements et tête dans un COMMIT"]
+ T --> E["Erreur : primaire, annulation et rollback conservés"]
+ C --> E
+```

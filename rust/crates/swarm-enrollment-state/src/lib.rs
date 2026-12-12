@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 mod bound;
 mod reply;
+mod current_store;
 /// B1 pure memory codec (proposal `enrollment-current-wire`): in-memory
 /// sign/verify of the v2 enrollment change frame only. No storage, adapter,
 /// runtime or admission is wired by this declaration; B2 storage/close and
@@ -38,6 +39,8 @@ pub enum Error {
     Context,
     Head,
     Change,
+    /// Typed refusal from the separate v2 codec; public formatting stays fixed.
+    CurrentWire(current::Error),
     History(Box<Error>),
     Exists,
     Missing,
@@ -73,6 +76,7 @@ impl Error {
             Self::Context => "context",
             Self::Head => "head",
             Self::Change | Self::History(_) => "change",
+            Self::CurrentWire(cause) => cause.code(),
             Self::Exists => "exists",
             Self::Missing => "missing",
             Self::Revoked => "revoked",
@@ -141,6 +145,7 @@ impl std::error::Error for Error {
     /// Borrow the entire primary cause; inspect Rollback/Close fields separately for cleanup.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::CurrentWire(cause) => Some(cause),
             Self::Sqlite(e) => Some(e),
             Self::Io(e) => Some(e),
             Self::Proof(e) => Some(e),
@@ -388,46 +393,9 @@ impl Journal {
         c: &Connection,
         f: impl FnOnce(&Connection) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        ctx.check()?;
-        let result = (|| {
-            c.execute_batch("BEGIN IMMEDIATE")?;
-            let out = f(c)?;
-            ctx.check()?;
-            c.execute_batch("COMMIT")?;
-            Ok(out)
-        })();
-        // A canceled progress hook must not prevent cleanup; no errors are swallowed.
-        c.progress_handler(0, None::<fn() -> bool>)?;
-        match result {
-            Ok(value) => Ok(value),
-            Err(e) => {
-                // Explicit cancellation carrier: when cancellation is also
-                // observed, the entire original primary error is retained
-                // instead of being discarded. A plain Canceled, or a cause
-                // that already carries cancellation, is never wrapped again.
-                // No context reset, retry, timeout or policy change; the
-                // success/CAS/commit paths are untouched.
-                let cause = if ctx.check().is_err() {
-                    match e {
-                        Error::Canceled => Error::Canceled,
-                        already @ Error::CanceledWithCause(_) => already,
-                        original => Error::CanceledWithCause(Box::new(original)),
-                    }
-                } else {
-                    e
-                };
-                if !c.is_autocommit() {
-                    if let Err(rollback) = c.execute_batch("ROLLBACK") {
-                        return Err(Error::Rollback {
-                            cause: Box::new(cause),
-                            rollback,
-                        });
-                    }
-                }
-                Err(cause)
-            }
-        }
+        transaction(ctx, c, f)
     }
+
     fn decode(&self, raw: &[u8]) -> Result<Change, Error> {
         let c: Change = wire::decode(raw).map_err(|_| Error::Change)?;
         if wire::encode(&c).map_err(|_| Error::Change)? != raw || !c.valid() {
@@ -677,6 +645,61 @@ impl Journal {
         })
     }
 }
+
+/// Shared owned-connection SQLite reservation for legacy and current journals.
+/// Inputs are an explicit cancellation context, an owned connection borrowed for
+/// this call, and a local callback. Returns its value only after COMMIT; preserves
+/// the complete primary error, cancellation carrier and secondary rollback cause.
+/// Effects are BEGIN IMMEDIATE/COMMIT or rollback, with no retry, deadline or
+/// context reset. Configure the owned connection before use. Callback external
+/// effects cannot be undone. This extraction retains the existing implementation;
+/// it supplies no file publication, object binding or business authority.
+fn transaction<T>(
+    ctx: &Context,
+    c: &Connection,
+    f: impl FnOnce(&Connection) -> Result<T, Error>,
+) -> Result<T, Error> {
+    ctx.check()?;
+    let result = (|| {
+        c.execute_batch("BEGIN IMMEDIATE")?;
+        let out = f(c)?;
+        ctx.check()?;
+        c.execute_batch("COMMIT")?;
+        Ok(out)
+    })();
+    // A canceled progress hook must not prevent cleanup; no errors are swallowed.
+    c.progress_handler(0, None::<fn() -> bool>)?;
+    match result {
+        Ok(value) => Ok(value),
+        Err(e) => {
+            // Explicit cancellation carrier: when cancellation is also
+            // observed, the entire original primary error is retained
+            // instead of being discarded. A plain Canceled, or a cause
+            // that already carries cancellation, is never wrapped again.
+            // No context reset, retry, timeout or policy change; the
+            // success/CAS/commit paths are untouched.
+            let cause = if ctx.check().is_err() {
+                match e {
+                    Error::Canceled => Error::Canceled,
+                    already @ Error::CanceledWithCause(_) => already,
+                    original => Error::CanceledWithCause(Box::new(original)),
+                }
+            } else {
+                e
+            };
+            if !c.is_autocommit() {
+                if let Err(rollback) = c.execute_batch("ROLLBACK") {
+                    return Err(Error::Rollback {
+                        cause: Box::new(cause),
+                        rollback,
+                    });
+                }
+            }
+            Err(cause)
+        }
+    }
+}
+
 fn advance(records: &mut HashMap<String, Entry>, c: &Change) -> Result<(), Error> {
     if c.operation == "enroll" {
         if records.contains_key(&c.id) {
