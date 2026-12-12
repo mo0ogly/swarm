@@ -233,6 +233,23 @@ pub(crate) fn managed_submission_controls_only(r: &Request) -> bool {
         ..Request::default()
     }
 }
+/// Identify the operator's explicit reopening of failed controls on a managed
+/// submission: confirmed, `status: "submitted"`, fresh contract digest and a
+/// reason, nothing else. The Work writer then applies the reopening checks of
+/// `reopen_managed_failed_controls`; this shape grants nothing by itself.
+pub(crate) fn managed_controls_reopen_only(r: &Request) -> bool {
+    r.confirm_contract_revision && r.status == "submitted" && *r == Request {
+        schema_version: r.schema_version,
+        event_id: r.event_id.clone(),
+        expected_revision: r.expected_revision,
+        id: r.id.clone(),
+        status: "submitted".into(),
+        confirm_contract_revision: true,
+        expected_contract: r.expected_contract.clone(),
+        contract_revision_reason: r.contract_revision_reason.clone(),
+        ..Request::default()
+    }
+}
 /// Identify the operator's explicit, cap-only initialization for a managed retry.
 /// The Work writer checks the failed native original, idle task, and exact
 /// remaining attempt count before updating the task. A reason is retained in the
