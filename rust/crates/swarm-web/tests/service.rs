@@ -651,6 +651,8 @@ fn operator_correction_http_records_replays_withdraws_and_refuses_without_effect
 /// Citation is a same-task/current-attempt/hash observation, never agent
 /// acceptance or application. Fixture report input is explicitly seeded before
 /// observation; foreign/absent handoffs never cause arbitrary document reads.
+/// Handoff hashes encode each SHA-256 byte as two lowercase hex digits,
+/// retaining leading zero bytes without requiring whole-output LowerHex.
 #[test]
 fn operator_correction_report_citation_binds_attempt_hash_and_read_errors() {
     use sha2_csrf::Digest as _;
@@ -668,7 +670,7 @@ fn operator_correction_report_citation_binds_attempt_hash_and_read_errors() {
     let at="2026-12-11T21:00:00Z";
     let report=format!("I considered correction {id}. This is a report claim only.");
     fs::write(f.root.join("citation-report.md"),&report).unwrap();
-    let sha=format!("{:x}",sha2_csrf::Sha256::digest(report.as_bytes()));
+    let sha=sha2_csrf::Sha256::digest(report.as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>();
     work.tasks.as_mut().unwrap()[0].attempts.as_mut().unwrap().push(swarm_engine::Attempt {id:"a-delivered".into(),status:"completed".into(),ended:at.into(),..Default::default()});
     work.planning=Some(Box::new(swarm_engine::PlanningState {inbox:Some(vec![swarm_engine::PlanningEvent {kind:"handoff".into(),task:"task".into(),attempt:"a-delivered".into(),at:at.into(),handoff:Some(Box::new(swarm_engine::ExchangeArtifact {path:"citation-report.md".into(),sha256:sha.clone()})),..Default::default()}]),..Default::default()}));
     let db=rusqlite::Connection::open(f.root.join(".swarm/state.db")).unwrap();
@@ -679,7 +681,7 @@ fn operator_correction_report_citation_binds_attempt_hash_and_read_errors() {
     // Short instruction text is not evidence that the correction was referenced.
     for contents in ["rapport terminé".to_string(),format!("prefix{id}suffix")] {
         fs::write(f.root.join("citation-report.md"),&contents).unwrap();
-        work.planning.as_mut().unwrap().inbox.as_mut().unwrap()[0].handoff.as_mut().unwrap().sha256=format!("{:x}",sha2_csrf::Sha256::digest(contents.as_bytes()));
+        work.planning.as_mut().unwrap().inbox.as_mut().unwrap()[0].handoff.as_mut().unwrap().sha256=sha2_csrf::Sha256::digest(contents.as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>();
         db.execute("UPDATE works SET body=? WHERE id=?",rusqlite::params![swarm_engine::encode_model(&work).unwrap(),f.work]).unwrap();
         let rows=store.operator_corrections(&f.work,"task").unwrap();
         assert_eq!(rows[0].effect,"not-established");assert_eq!(rows[0].report_status,"not-cited");
