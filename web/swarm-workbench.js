@@ -222,10 +222,20 @@
    finally{reviewInFlight=false}
   });
  }
+ /** Open the shared dialog from a current Work/task identity, never a captured
+  * task object. Stale/disposed callbacks or an already open modal do nothing;
+  * no write, provider, acceptance or permission is requested. */
+ function openRecordedTaskDetail(expectedWork,id,trigger){
+  if(!model||model.work.id!==expectedWork||taskDialog||!trigger.isConnected)return;
+  const task=model.work.tasks.find(item=>item.id===id);
+  if(task)openSummaryTask(task,trigger);
+ }
  /** Own one wide task dialog and restore focus when it closes. The native
   * Work inspector stays in the cockpit. Dialog readers are disposed on rerender
   * and close so delayed responses cannot display another task's files. */
  function openSummaryTask(task,button){
+  const openedTaskId=task.id,openedWorkId=model.work.id;
+  const fromInspector=button?.dataset?.taskDetailOpen===openedTaskId;
   selected=task.id;
   paint();
   const dialog=el('dialog',undefined,'workbench-task-dialog');
@@ -245,12 +255,24 @@
    if(taskDialog!==dialog)return;
    taskDialog=null;taskDialogSelection=null;
    if(returnToTaskButton){
-    const target=button.isConnected?button:summary.querySelector('[data-summary="'+signal(stateOf(task))+'"] button')
-     ||buttons[view];
+    const sameWork=model?.work.id===openedWorkId;
+    const resumed=sameWork?model.work.tasks.find(item=>item.id===openedTaskId):null;
+    const summaryTarget=resumed?summary.querySelector('[data-summary="'+signal(stateOf(resumed))+'"] button'):null;
+    const target=sameWork&&button?.isConnected?button
+     :fromInspector&&inspectorDetailTrigger(openedTaskId,openedWorkId)||summaryTarget||buttons[view];
     target?.focus();
    }
   },{once:true});
   dialog.showModal();paintTaskDialog(task);close.focus();
+ }
+
+ /** Find the current inspector trigger after repaint replaced the original.
+  * Work and task identities must still match. Returns null for a removed task,
+  * switched Work or disconnected control; DOM reads never grant an action. */
+ function inspectorDetailTrigger(taskId,openedWorkId){
+  if(!model||model.work.id!==openedWorkId||!detail||!model.work.tasks.some(item=>item.id===taskId))return null;
+  return [...detail.querySelectorAll('[data-task-detail-open]')]
+   .find(node=>node.dataset.taskDetailOpen===taskId&&node.isConnected)||null;
  }
 
  /** Supply local metadata plus independently reloadable originals and Logs
@@ -354,6 +376,17 @@
   });
   return button;
  }
+ /** Build an explicit detail entry for any recorded state using ordinary
+  * shared button styling. Only Work/id strings are captured; click resolves
+  * the current task. No status, authority or execution is changed. */
+ function taskDetailButton(task){
+  const id=task.id,expectedWork=model.work.id;
+  const button=el('button',t('Détail de la tâche'));
+  button.type='button';button.dataset.taskDetailOpen=id;
+  button.addEventListener('click',()=>openRecordedTaskDetail(expectedWork,id,button));
+  return button;
+ }
+
  /** Paint the modal header and mount a revision-scoped, read-only file reader.
   * Recorded metadata is available immediately. Optional originals and Logs
   * loads use their own protected requests, so they cannot hide approval status. */
@@ -468,7 +501,7 @@
   * from its matching projection. For a submitted human-mode task the open
   * dialog attaches the protected review action. Rendering only observes it. */
  function inspect(){detail.replaceChildren();const task=model?.work.tasks.find(task=>task.id===selected);if(!task){detail.append(el('h3',t('Choisissez une tâche')),el('p',t('Sélectionnez une fiche pour consulter son état et ses dépendances.')));return}const projection=model.projections.get(task.id),heading=el('h3',task.title||task.id);heading.tabIndex=-1;detail.append(el('p',task.id,'eyebrow'),heading);const state=projection?.label||projection?.state||task.status;detail.append(statusBadge(projection?.state||task.status,state));
-  const facts=el('dl',undefined,'native-facts');for(const [label,value]of [[t('Rôle'),task.plan_role||task.owner||t('Non attribué')],[t('Dépend de'),task.depends?.join(', ')||t('Aucune dépendance enregistrée')],[t('Débloque'),model.work.tasks.filter(item=>item.depends?.includes(task.id)).map(item=>item.id).join(', ')||'—']])facts.append(el('dt',label),el('dd',value));detail.append(facts);if(projection?.reason)detail.append(el('p',engine(projection.reason),'notice warn'));if(task.deliverable)detail.append(deliverableText(task.deliverable));detail.append(taskGraphButton(task));if(taskDialog?.open)paintTaskDialog(task);
+  const facts=el('dl',undefined,'native-facts');for(const [label,value]of [[t('Rôle'),task.plan_role||task.owner||t('Non attribué')],[t('Dépend de'),task.depends?.join(', ')||t('Aucune dépendance enregistrée')],[t('Débloque'),model.work.tasks.filter(item=>item.depends?.includes(task.id)).map(item=>item.id).join(', ')||'—']])facts.append(el('dt',label),el('dd',value));detail.append(facts);if(projection?.reason)detail.append(el('p',engine(projection.reason),'notice warn'));if(task.deliverable)detail.append(deliverableText(task.deliverable));detail.append(taskGraphButton(task),taskDetailButton(task));if(taskDialog?.open)paintTaskDialog(task);
  }
  /** Rebuild role × recorded-state lanes from the current model. Search, role
   * and state-chip filters are local; empty matches and unavailable observations stay explicit. */

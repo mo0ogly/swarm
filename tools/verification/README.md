@@ -5829,3 +5829,21 @@ témoin. Aucun worker réellement exécuté ni acceptation n'est déduit. En CI,
 probe réel est construit séparément. La sélection locale explicite d'un probe et
 de son empreinte complète reste un diagnostic, jamais une preuve de compilation
 ni le profil de production.
+
+
+Task-detail reachability / accès au détail : `tests/workbench_task_detail_test.cjs`
+loads the actual workbench component in Chromium with supplied neutral task
+projections. It checks the identity-bound detail entry, current-trigger focus
+after repaint, and rejection of a connected stale callback from another Work.
+`node tests/workbench_task_detail_test.cjs ABSOLUTE_FRESH_OUTPUT [SOURCE]` requires
+an explicit output directory; SOURCE is for a retained before-fix counterexample.
+This component fixture does not establish protected service behavior or embedded
+assets. The public correction journey separately clicks the real inspector entry
+and checks focus in FR/EN, both themes, on the served normal binary.
+
+Le test de composant utilise le vrai code dans Chromium, avec des projections
+neutres fournies. Il vérifie l'entrée par identité, le focus après rerendu et le
+rejet d'un ancien bouton connecté d'une autre mission. Le dossier de sortie est
+explicite et neuf ; la source optionnelle sert au contre-exemple conservé.
+Cette fixture ne prouve ni le service protégé ni les ressources embarquées : la
+recette publique vérifie séparément le binaire normal réellement servi.

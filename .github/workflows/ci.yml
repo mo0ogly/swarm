@@ -254,6 +254,7 @@ jobs:
           TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-web --test service operator_correction_ -- --nocapture
           TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-authority --test policy operator_correction_route_uses_existing_mission_permission -- --exact --nocapture
           node --test tests/operator_correction_observer.test.cjs
+          TMPDIR="$SWARM_RUNNER_TMPDIR" TMP="$SWARM_RUNNER_TMPDIR" TEMP="$SWARM_RUNNER_TMPDIR" XDG_CACHE_HOME="$SWARM_RUNNER_TMPDIR/operator-correction-task-detail/cache" node tests/workbench_task_detail_test.cjs "$SWARM_RUNNER_TMPDIR/operator-correction-task-detail"
       - name: Check operator correction in the served cockpit
         run: |
           export SWARM_STATUS_CONTRACT_BINARY="$PWD/bin/swarm"
@@ -362,6 +363,7 @@ jobs:
           name: cockpit-recipe-diagnostics
           path: |
             .cache/ci-operator-correction/
+            ${{ env.SWARM_RUNNER_TMPDIR }}/operator-correction-task-detail/*.json
             ${{ env.SWARM_RUNNER_TMPDIR }}/correction-public-*/journey/attempt-body-projection-*
             ${{ env.SWARM_RUNNER_TMPDIR }}/correction-public-*/journey/projection-probe/*.json
             ${{ env.SWARM_RUNNER_TMPDIR }}/correction-public-*/journey/projection-probe/*.stdout

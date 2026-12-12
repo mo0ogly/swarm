@@ -33,7 +33,9 @@
     "rust/Cargo.toml",
     "tests/rust_native_http_cli.py",
     "tests/operator_correction_observer.cjs",
-    "tests/operator_correction_observer.test.cjs"
+    "tests/operator_correction_observer.test.cjs",
+    "tests/workbench_task_detail_test.cjs",
+    "version_history.json"
   ],
   "environment": {},
   "steps": [

@@ -5,6 +5,13 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {attach,isExpectedRefusalRecord}=require('./operator_correction_observer.cjs');
 const cfg=JSON.parse(fs.readFileSync(0,'utf8')),checks=[],errors=[],consoleErrors=[],refusals=[],networkErrors=[];
 let lastCheck;
+/** Open the real inspector entry by task identity, independent of status tone. */
+async function openTaskDetail(page,label){
+ const entry=await page.$('[data-task-detail-open="task"]');
+ check(label+'-detail-entry-present',Boolean(entry));
+ await entry.click();
+ await page.waitForSelector('.workbench-task-dialog[open]');
+}
 function check(name,ok){lastCheck=name;assert(ok,name);checks.push(name);console.log('PASS '+name)}
 (async()=>{let browser,failure;const cleanupErrors=[];try{
  browser=await puppeteer.launch({headless:true,executablePath:process.env.CHROME_BIN||'/usr/bin/google-chrome',timeout:0,protocolTimeout:0,userDataDir:path.join(cfg.root,'browser-corrections'),args:['--no-sandbox']});
@@ -17,7 +24,7 @@ function check(name,ok){lastCheck=name;assert(ok,name);checks.push(name);console
   await page.setViewport({width:390,height:900});
   console.log('RUN '+label+' page');await page.goto(base+'/?'+new URLSearchParams({lang,theme,work:cfg.work}));
   await page.waitForFunction(()=>!document.querySelector('#main-content').hasAttribute('aria-busy')&&document.querySelector('#tasks-body tr'));
-  await page.click('[data-summary="alert"] button');
+  await openTaskDetail(page,label);
   await page.waitForFunction(()=>document.querySelector('[data-operator-corrections] > button')?.disabled===false);
   check(label+'-validation-notice-preserved',await page.$eval('.task-detail-approve',e=>e.disabled));
   check(label+'-translated-button',await page.$eval('[data-operator-corrections] > button',(e,en)=>e.textContent===(en?'Correct the agent':'Corriger l’agent'),lang==='en'));
@@ -44,6 +51,9 @@ function check(name,ok){lastCheck=name;assert(ok,name);checks.push(name);console
    const bytes=await page.evaluate(async name=>{const r=await fetch('/'+name);if(!r.ok)throw Error('asset-refused');return r.text()},name);
    check(label+'-served-'+name,bytes===fs.readFileSync(path.join(__dirname,'../web',name),'utf8'));
   }
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(()=>!document.querySelector('.workbench-task-dialog'));
+  check(label+'-detail-focus-return',await page.$eval('[data-task-detail-open="task"]',element=>element===document.activeElement));
   await observer.finish();
   await context.close();
  }
@@ -58,7 +68,7 @@ function check(name,ok){lastCheck=name;assert(ok,name);checks.push(name);console
  async function openFaultDialog(){
   await page.goto(base+'/?'+new URLSearchParams({lang:'en',theme:'etat',work:cfg.work}));
   await page.waitForFunction(()=>!document.querySelector('#main-content').hasAttribute('aria-busy')&&document.querySelector('#tasks-body tr'));
-  await page.click('[data-summary="alert"] button');
+  await openTaskDetail(page,'client-faults');
   await page.waitForFunction(()=>document.querySelector('[data-operator-corrections] > button')?.disabled===false);
   await page.click('[data-operator-corrections] > button');await page.type('#operator-correction-text','Retain this exact correction after failure');
  }
@@ -76,7 +86,7 @@ function check(name,ok){lastCheck=name;assert(ok,name);checks.push(name);console
  check('post-commit-fault-retains-text',await page.$eval('#operator-correction-text',e=>e.value==='Retain this exact correction after failure'));
  check('post-commit-fault-requires-refresh',await page.$eval('.operator-correction-dialog button[type=submit]',e=>e.disabled));
  await page.goto(base+'/?'+new URLSearchParams({lang:'en',theme:'etat',work:cfg.work}));
- await page.waitForFunction(()=>!document.querySelector('#main-content').hasAttribute('aria-busy')&&document.querySelector('#tasks-body tr'));await page.click('[data-summary="alert"] button');
+ await page.waitForFunction(()=>!document.querySelector('#main-content').hasAttribute('aria-busy')&&document.querySelector('#tasks-body tr'));await openTaskDetail(page,'client-faults');
  await page.waitForSelector('[data-operator-corrections] article button');
  check('post-commit-fault-real-record-observed',await page.$eval('[data-operator-corrections]',e=>e.textContent.includes('Retain this exact correction after failure')));
  await page.click('[data-operator-corrections] article button');await page.waitForFunction(()=>document.querySelector('[data-operator-corrections] > button')?.disabled===false);
