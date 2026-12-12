@@ -24,7 +24,10 @@ use swarm_enrollment_proof::{sign_response, Request};
 use swarm_identity_contract::digest;
 use swarm_wire_json as wire;
 const PROTOCOL: &str = "swarm-enrollment-change-v1";
-#[derive(Debug)]
+/// Public diagnostic wrapper retaining primary and independent cleanup causes.
+/// Display/Debug expose fixed classes; typed sources and explicit cleanup fields
+/// can contain private data and are for authorized inspection only. No error
+/// alone establishes whether an earlier external effect was published.
 pub enum Error {
     Context,
     Head,
@@ -36,6 +39,12 @@ pub enum Error {
     Reply,
     ReplyVersion,
     Canceled,
+    /// Cancellation observed together with an already-recorded primary error.
+    /// The entire original cause is retained through source() and the
+    /// structured fields; the carrier adds no policy, retry, timeout or
+    /// context reset, and a plain Canceled or already-carried cause is never
+    /// wrapped again.
+    CanceledWithCause(Box<Error>),
     Closed,
     Busy,
     State,
@@ -63,7 +72,7 @@ impl Error {
             Self::Revoked => "revoked",
             Self::Reply => "reply",
             Self::ReplyVersion => "reply-version",
-            Self::Canceled => "canceled",
+            Self::Canceled | Self::CanceledWithCause(_) => "canceled",
             Self::Closed => "closed",
             Self::Busy => "busy",
             Self::State => "state",
@@ -81,19 +90,49 @@ impl Error {
     }
 }
 impl fmt::Display for Error {
+    /// Render fixed public classes only, preserving private typed causes in source/fields.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Sqlite(e) => write!(f, "enrollment state: SQLite: {e}"),
-            Self::Io(e) => write!(f, "enrollment state: I/O: {e}"),
-            Self::Proof(e) => write!(f, "{e}"),
-            Self::History(cause) => write!(f, "enrollment state: invalid history: {cause}"),
-            Self::Rollback { cause, rollback } => write!(f, "{cause}; rollback failed: {rollback}"),
-            Self::Close { cause, close } => write!(f, "{cause}; close failed: {close}"),
+            Self::Sqlite(_) => write!(f, "enrollment state: sqlite; typed cause retained"),
+            Self::Io(_) => write!(f, "enrollment state: io; typed cause retained"),
+            Self::Proof(e) => write!(f, "enrollment state: proof: {}", e.code()),
+            Self::History(cause) => {
+                write!(f, "enrollment state: invalid history: {}", cause.code())
+            }
+            Self::Rollback { cause, .. } => write!(
+                f,
+                "enrollment state: rollback: primary {} retained",
+                cause.code()
+            ),
+            Self::Close { cause, .. } => write!(
+                f,
+                "enrollment state: close: primary {} retained",
+                cause.code()
+            ),
+            Self::CanceledWithCause(cause) => write!(
+                f,
+                "enrollment state: canceled: original {} retained",
+                cause.code()
+            ),
             e => write!(f, "enrollment state: {}", e.code()),
         }
     }
 }
+impl fmt::Debug for Error {
+    /// Fixed wrapper diagnostics only: no cause text, SQL, path, pin or data
+    /// is reflected, including nested cancellation and cleanup. Typed causes
+    /// stay reachable through source() and the explicit Rollback/Close
+    /// fields; the wrapper promises no recursively safe formatting of
+    /// arbitrary third-party sources.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Error({})", self.code())
+    }
+}
+/// source() visits the primary cause only; the secondary cleanup causes of
+/// Rollback/Close stay in their explicit fields. Typed causes may keep
+/// private text for authorized diagnostics.
 impl std::error::Error for Error {
+    /// Borrow the entire primary cause; inspect Rollback/Close fields separately for cleanup.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Sqlite(e) => Some(e),
@@ -102,6 +141,7 @@ impl std::error::Error for Error {
             Self::Rollback { cause, .. } | Self::Close { cause, .. } | Self::History(cause) => {
                 Some(cause.as_ref())
             }
+            Self::CanceledWithCause(cause) => Some(cause.as_ref()),
             _ => None,
         }
     }
@@ -179,7 +219,9 @@ fn hex(raw: &[u8]) -> String {
 /// Numeric/null/special representations refuse instead of becoming empty events.
 fn event_bytes(value: rusqlite::types::ValueRef<'_>) -> Result<Vec<u8>, Error> {
     match value {
-        rusqlite::types::ValueRef::Text(raw) | rusqlite::types::ValueRef::Blob(raw) => Ok(raw.to_vec()),
+        rusqlite::types::ValueRef::Text(raw) | rusqlite::types::ValueRef::Blob(raw) => {
+            Ok(raw.to_vec())
+        }
         _ => Err(Error::Change),
     }
 }
@@ -305,6 +347,12 @@ impl Journal {
     }
     /// Install this call's cancellation hook and durable SQLite settings. There
     /// is no waiting/retry policy; callers must explicitly resume after Busy.
+    /// Precondition: the connection must be owned; hook registration fails
+    /// with SQLite misuse on a borrowed handle, and the inspected journal
+    /// callers construct owned connections. Inputs are explicit cancellation
+    /// context and connection; returns success or the original SQLite/canceled
+    /// failure. Effects: installs busy/progress handling and synchronous mode,
+    /// without schema creation. No deadline or automatic retry.
     fn configure(ctx: &Context, c: &Connection) -> Result<(), Error> {
         ctx.check()?;
         // Remove rusqlite's 5000 ms default. Go's journal has no busy handler/retry.
@@ -315,6 +363,19 @@ impl Journal {
         ctx.check()?;
         Ok(())
     }
+    /// Run one SQLite write reservation with the callback. If the callback or
+    /// the commit check fails while cancellation is also observed, the entire
+    /// original primary error is kept inside the explicit cancellation carrier
+    /// (stable code "canceled", source() = the whole original error); a plain
+    /// Canceled or an already-carried cause stays unwrapped. Rollback failures
+    /// keep the existing structured Rollback fields and outer code. Owned
+    /// connections only; no success, CAS, commit, retry, timeout or wire
+    /// change. Inputs: an owned connection, cancellation context and one local
+    /// callback; output: the callback result after COMMIT or a refusal retaining
+    /// the primary/rollback causes. Effects: BEGIN IMMEDIATE/COMMIT or ROLLBACK;
+    /// an external callback effect cannot be undone by this transaction. Hook
+    /// removal uses rusqlite's ownership check; borrowed handles are outside
+    /// this helper's precondition. Rollback failure can leave a transaction open.
     fn transaction<T>(
         &self,
         ctx: &Context,
@@ -334,8 +395,18 @@ impl Journal {
         match result {
             Ok(value) => Ok(value),
             Err(e) => {
+                // Explicit cancellation carrier: when cancellation is also
+                // observed, the entire original primary error is retained
+                // instead of being discarded. A plain Canceled, or a cause
+                // that already carries cancellation, is never wrapped again.
+                // No context reset, retry, timeout or policy change; the
+                // success/CAS/commit paths are untouched.
                 let cause = if ctx.check().is_err() {
-                    Error::Canceled
+                    match e {
+                        Error::Canceled => Error::Canceled,
+                        already @ Error::CanceledWithCause(_) => already,
+                        original => Error::CanceledWithCause(Box::new(original)),
+                    }
                 } else {
                     e
                 };
@@ -400,10 +471,7 @@ impl Journal {
         if head != declared {
             return Err(Error::Head);
         }
-        Ok(Loaded {
-            head,
-            records,
-        })
+        Ok(Loaded { head, records })
     }
     /// Apply one signed event with the original exact-last-event replay contract.
     /// Validates pins/chain before storage, then uses one SQLite transaction. An
@@ -412,29 +480,55 @@ impl Journal {
     pub fn apply(&self, ctx: &Context, base: &Head, raw: &[u8]) -> Result<Head, Error> {
         // Preserve single-event refusal precedence: base, signed frame/chain,
         // closed state, then cancellation/storage. Batch cancellation is separate.
-        if !base.valid() || base.sequence == i64::MAX { return Err(Error::Head); }
+        if !base.valid() || base.sequence == i64::MAX {
+            return Err(Error::Head);
+        }
         let change = self.decode(raw)?;
-        if change.sequence != base.sequence + 1 || change.previous != base.digest { return Err(Error::Head); }
+        if change.sequence != base.sequence + 1 || change.previous != base.digest {
+            return Err(Error::Head);
+        }
         let closed = self.closed.read().map_err(|_| Error::State)?;
-        if *closed { return Err(Error::Closed); }
+        if *closed {
+            return Err(Error::Closed);
+        }
         let c = self.connect(ctx)?;
-        let next = Head {sequence:change.sequence,digest:hash(raw)};
+        let next = Head {
+            sequence: change.sequence,
+            digest: hash(raw),
+        };
         self.apply_prepared(ctx, &c, base, &[raw], &[change], &next)
     }
     /// Validate every signed change and its complete chain before installing a
     /// connection callback or touching storage. Empty batches refuse; no implicit
     /// count/size/attempt limit is added. Cancellation is checked between changes.
-    fn prepare_batch(&self, ctx: &Context, base: &Head, raws: &[&[u8]]) -> Result<(Vec<Change>, Head), Error> {
+    fn prepare_batch(
+        &self,
+        ctx: &Context,
+        base: &Head,
+        raws: &[&[u8]],
+    ) -> Result<(Vec<Change>, Head), Error> {
         ctx.check()?;
-        if !base.valid() || base.sequence == i64::MAX { return Err(Error::Head); }
-        if raws.is_empty() { return Err(Error::Change); }
+        if !base.valid() || base.sequence == i64::MAX {
+            return Err(Error::Head);
+        }
+        if raws.is_empty() {
+            return Err(Error::Change);
+        }
         let mut head = base.clone();
         let mut changes = Vec::new();
         for raw in raws {
             ctx.check()?;
             let change = self.decode(raw)?;
-            if head.sequence == i64::MAX || change.sequence != head.sequence + 1 || change.previous != head.digest { return Err(Error::Head); }
-            head = Head { sequence: change.sequence, digest: hash(raw) };
+            if head.sequence == i64::MAX
+                || change.sequence != head.sequence + 1
+                || change.previous != head.digest
+            {
+                return Err(Error::Head);
+            }
+            head = Head {
+                sequence: change.sequence,
+                digest: hash(raw),
+            };
             changes.push(change);
         }
         Ok((changes, head))
@@ -444,23 +538,47 @@ impl Journal {
     /// batch replay at its terminal head. All intermediate events and the final
     /// metadata update share one transaction; a later refusal rolls back earlier
     /// writes. Does not invoke external business effects or invent authority.
-    fn apply_prepared(&self, ctx: &Context, c: &Connection, base: &Head, raws: &[&[u8]], changes: &[Change], next: &Head) -> Result<Head, Error> {
+    fn apply_prepared(
+        &self,
+        ctx: &Context,
+        c: &Connection,
+        base: &Head,
+        raws: &[&[u8]],
+        changes: &[Change],
+        next: &Head,
+    ) -> Result<Head, Error> {
         self.transaction(ctx, c, |c| {
-            let Loaded { head, mut records, .. } = self.load(ctx, c)?;
+            let Loaded {
+                head, mut records, ..
+            } = self.load(ctx, c)?;
             if &head == next {
                 for (change, raw) in changes.iter().zip(raws) {
-                    let stored = c.query_row("SELECT body FROM enrollment_events WHERE sequence=?", [change.sequence], |r| Ok(event_bytes(r.get_ref(0)?)))??;
-                    if stored != *raw { return Err(Error::Change); }
+                    let stored = c.query_row(
+                        "SELECT body FROM enrollment_events WHERE sequence=?",
+                        [change.sequence],
+                        |r| Ok(event_bytes(r.get_ref(0)?)),
+                    )??;
+                    if stored != *raw {
+                        return Err(Error::Change);
+                    }
                 }
                 return Ok(head);
             }
-            if &head != base { return Err(Error::Head); }
+            if &head != base {
+                return Err(Error::Head);
+            }
             for (change, raw) in changes.iter().zip(raws) {
                 ctx.check()?;
                 advance(&mut records, change)?;
-                c.execute("INSERT INTO enrollment_events(sequence,body) VALUES(?,?)", params![change.sequence, *raw])?;
+                c.execute(
+                    "INSERT INTO enrollment_events(sequence,body) VALUES(?,?)",
+                    params![change.sequence, *raw],
+                )?;
             }
-            c.execute("UPDATE enrollment_meta SET sequence=?,digest=? WHERE singleton=1", params![next.sequence, next.digest])?;
+            c.execute(
+                "UPDATE enrollment_meta SET sequence=?,digest=? WHERE singleton=1",
+                params![next.sequence, next.digest],
+            )?;
             Ok(next.clone())
         })
     }
@@ -581,10 +699,19 @@ fn advance(records: &mut HashMap<String, Entry>, c: &Change) -> Result<(), Error
 
 #[cfg(test)]
 mod tests {
-    /// Private operator fallback fixture area (0700 chain), replicating
+    /// Use the explicit existing protected fixture area, refusing invalid selection;
+    /// otherwise preserve the private operator fallback (0700 chain), replicating
     /// `swarm_engine::fallback_area()` inline: this crate has no swarm-engine
     /// dependency and these fixtures contract private ancestors.
     fn area() -> std::path::PathBuf {
+        if let Some(raw) = std::env::var_os("SWARM_PROTECTED_FIXTURE_AREA") {
+            let root = std::path::PathBuf::from(raw);
+            assert!(
+                root.is_absolute() && root.is_dir(),
+                "explicit protected fixture root required"
+            );
+            return root;
+        }
         use std::os::unix::fs::DirBuilderExt;
         let home = std::env::var_os("HOME")
             .unwrap_or_else(|| panic!("HOME required for the operator fallback fixture area"));
@@ -594,7 +721,10 @@ mod tests {
             .mode(0o700)
             .create(&area)
             .unwrap_or_else(|e| {
-                panic!("fallback fixture area {} cannot be created: {e}", area.display())
+                panic!(
+                    "fallback fixture area {} cannot be created: {e}",
+                    area.display()
+                )
             });
         area
     }
@@ -646,5 +776,517 @@ mod tests {
         let fresh = Context::new();
         let raw = sign_change(&key, [11; 32], &Head::default(), "enroll", "alice", b"").unwrap();
         j.apply(&fresh, &Head::default(), &raw).unwrap();
+    }
+}
+
+// Bounded prerequisite A repro suite (H1H3-JOURNAL-CURRENT-1), appended to the
+// exact base lib.rs. It compiles against the existing base API only and never
+// names the cancellation carrier introduced by the later fix. All storage is a
+// real in-memory rusqlite connection; no HOME, temp file or fixture area is
+// used and no Journal::open or connect call is ever made.
+#[cfg(test)]
+mod journal_cause_retention {
+    use super::*;
+
+    /// Inert journal fixture: `Journal::transaction` touches only the passed
+    /// connection and context, never `path`, so the empty path is never
+    /// accessed. Private construction replaces open/connect here.
+    fn inert_journal() -> Journal {
+        let key = [7u8; 32];
+        Journal {
+            path: PathBuf::new(),
+            key,
+            key_id: hash(&key),
+            project: hex(&key),
+            closed: RwLock::new(false),
+        }
+    }
+
+    /// Walk the standard source chain and report whether the expected real
+    /// SQLite cause (identified by the sentinel text that typed causes are
+    /// allowed to keep) survives under the wrapper.
+    fn sqlite_cause_retained(
+        start: Option<&(dyn std::error::Error + 'static)>,
+        sentinel: &str,
+    ) -> bool {
+        let mut current = start;
+        while let Some(cause) = current {
+            if let Some(sqlite) = cause.downcast_ref::<rusqlite::Error>() {
+                return sqlite.to_string().contains(sentinel);
+            }
+            current = std::error::Error::source(cause);
+        }
+        false
+    }
+
+    /// Create only the in-memory probe table; never opens a path.
+    fn create_probe_table(c: &Connection) {
+        c.execute_batch("CREATE TABLE probe_events (sequence INTEGER PRIMARY KEY, body BLOB)")
+            .expect("fixture table creation");
+    }
+
+    /// Observe the same in-memory transaction table, including rollback effects.
+    fn count(c: &Connection) -> i64 {
+        c.query_row("SELECT count(*) FROM probe_events", [], |r| r.get(0))
+            .expect("probe count")
+    }
+
+    /// Control first: a valid transaction commits and its effect is observed.
+    /// Then a real SQLite failure is captured before cancellation, the closure
+    /// cancels afterwards and returns the typed Sqlite error: the storage
+    /// failure must not be replaced by bare cancellation, the partial write
+    /// must roll back, and a fresh explicit context must resume on the same
+    /// in-memory database. The final source-chain assertion intentionally
+    /// fails before the cause-retention fix.
+    #[test]
+    fn sql_failure_with_cancellation_retains_sqlite_primary_and_recovers() {
+        let sentinel = "enrollment_repro_missing_table_cause_retention";
+        let ctx = Context::new();
+        let j = inert_journal();
+        let c = Connection::open_in_memory().expect("owned in-memory connection");
+        Journal::configure(&ctx, &c).expect("configure installs the cancellation hook");
+        create_probe_table(&c);
+
+        j.transaction::<()>(&ctx, &c, |c| {
+            c.execute(
+                "INSERT INTO probe_events(sequence,body) VALUES(1, X'01')",
+                [],
+            )?;
+            Ok(())
+        })
+        .expect("control transaction commits");
+        let baseline = count(&c);
+        assert_eq!(baseline, 1, "control effect is observable");
+
+        Journal::configure(&ctx, &c).expect("reinstall matching fault preconditions after control");
+        let err = j
+            .transaction::<()>(&ctx, &c, |c| {
+                c.execute(
+                    "INSERT INTO probe_events(sequence,body) VALUES(2, X'02')",
+                    [],
+                )
+                .expect("partial write inside the failing transaction");
+                let cause = c
+                    .prepare(&format!("SELECT * FROM {sentinel}"))
+                    .err()
+                    .expect("real missing-table SQLite failure captured first");
+                ctx.cancel();
+                Err(Error::Sqlite(cause))
+            })
+            .expect_err("the storage failure must surface even under cancellation");
+
+        // Guarantees that hold in every revision, before the repro assertions.
+        assert!(c.is_autocommit(), "the failed transaction must roll back");
+        assert_eq!(
+            count(&c),
+            baseline,
+            "no partial write survives the rollback"
+        );
+        let fresh = Context::new();
+        Journal::configure(&fresh, &c).expect("reinstall hook preconditions for resume");
+        j.transaction::<()>(&fresh, &c, |c| {
+            c.execute(
+                "INSERT INTO probe_events(sequence,body) VALUES(3, X'03')",
+                [],
+            )?;
+            Ok(())
+        })
+        .expect("a fresh explicit context resumes on the same in-memory database");
+        assert_eq!(count(&c), baseline + 1, "resume effect is observable");
+
+        // Stable wrapper classification; the cancellation outcome is not
+        // contention and its wrapper reflects no input data.
+        assert_eq!(err.code(), "canceled");
+        assert!(!err.is_busy());
+        let display = format!("{err}");
+        let debug = format!("{err:?}");
+        assert!(!display.contains(sentinel), "display leak: {display}");
+        assert!(!debug.contains(sentinel), "debug leak: {debug}");
+
+        // Repro: the entire original SQLite cause must stay reachable through
+        // the standard source chain under explicit cancellation.
+        assert!(
+            sqlite_cause_retained(std::error::Error::source(&err), sentinel),
+            "original SQLite primary must be retained under explicit cancellation"
+        );
+    }
+
+    /// Second real mechanism: an SQLite authorizer denies only the ROLLBACK
+    /// transaction operation. The refusal surfaces through the existing
+    /// Error::Rollback structured fields while the SQL primary must survive
+    /// beside it. The fault is disarmed, the reservation explicitly rolled
+    /// back and the fixture restored BEFORE the retention assertion that
+    /// intentionally fails before the fix; the error is never mapped to
+    /// success and no clean state is claimed while the rollback is denied.
+    #[test]
+    fn sql_failure_with_cancellation_and_denied_rollback_retains_primary_and_cleans_up() {
+        use rusqlite::hooks::{AuthAction, AuthContext, Authorization, TransactionOperation};
+
+        let sentinel = "enrollment_repro_missing_table_denied_rollback";
+        let ctx = Context::new();
+        let j = inert_journal();
+        let c = Connection::open_in_memory().expect("owned in-memory connection");
+        Journal::configure(&ctx, &c).expect("configure installs the cancellation hook");
+        create_probe_table(&c);
+
+        j.transaction::<()>(&ctx, &c, |c| {
+            c.execute(
+                "INSERT INTO probe_events(sequence,body) VALUES(1, X'01')",
+                [],
+            )?;
+            Ok(())
+        })
+        .expect("control transaction commits");
+        let baseline = count(&c);
+        assert_eq!(baseline, 1, "control effect is observable");
+
+        let rollback_denied = Arc::new(AtomicBool::new(false));
+        let denied = rollback_denied.clone();
+        Journal::configure(&ctx, &c).expect("reinstall matching fault preconditions after control");
+        let err = j
+            .transaction::<()>(&ctx, &c, |c| {
+                c.execute(
+                    "INSERT INTO probe_events(sequence,body) VALUES(2, X'02')",
+                    [],
+                )
+                .expect("partial write inside the failing transaction");
+                let cause = c
+                    .prepare(&format!("SELECT * FROM {sentinel}"))
+                    .err()
+                    .expect("real missing-table SQLite failure captured first");
+                // Installed after the real SQL failure and before cancellation
+                // and return: only the rollback operation is denied, never the
+                // SQL primary or the control transaction.
+                c.authorizer(Some(move |auth: AuthContext<'_>| match auth.action {
+                    AuthAction::Transaction {
+                        operation: TransactionOperation::Rollback,
+                    } => {
+                        denied.store(true, Ordering::SeqCst);
+                        Authorization::Deny
+                    }
+                    _ => Authorization::Allow,
+                }))
+                .expect("authorizer installs on an owned connection");
+                ctx.cancel();
+                Err(Error::Sqlite(cause))
+            })
+            .expect_err("the denied rollback must surface the existing rollback wrapper");
+
+        // The reservation is still active: nothing may be claimed as cleaned
+        // or successful while the denied rollback leaves the transaction open.
+        assert!(
+            !c.is_autocommit(),
+            "denied rollback keeps the write reservation active"
+        );
+
+        // Disarm the fault and restore the fixture BEFORE the repro assertion.
+        c.authorizer(None::<for<'r> fn(AuthContext<'r>) -> Authorization>)
+            .expect("authorizer removal on an owned connection");
+        c.execute_batch("ROLLBACK")
+            .expect("explicit rollback after disarming");
+        assert!(c.is_autocommit(), "explicit rollback restores autocommit");
+        assert_eq!(
+            count(&c),
+            baseline,
+            "no partial write survives the explicit rollback"
+        );
+        assert!(
+            rollback_denied.load(Ordering::SeqCst),
+            "the authorizer must have denied the internal rollback attempt"
+        );
+
+        let fresh = Context::new();
+        Journal::configure(&fresh, &c).expect("reinstall hook preconditions for resume");
+        j.transaction::<()>(&fresh, &c, |c| {
+            c.execute(
+                "INSERT INTO probe_events(sequence,body) VALUES(3, X'03')",
+                [],
+            )?;
+            Ok(())
+        })
+        .expect("a fresh explicit context resumes on the same in-memory database");
+        assert_eq!(count(&c), baseline + 1, "resume effect is observable");
+
+        // Existing stable classification and existing structured fields only.
+        let display = format!("{err}");
+        let debug = format!("{err:?}");
+        assert_eq!(err.code(), "rollback");
+        assert!(!err.is_busy(), "the rollback wrapper is not contention");
+        assert!(!display.contains(sentinel), "display leak: {display}");
+        assert!(!debug.contains(sentinel), "debug leak: {debug}");
+        match err {
+            Error::Rollback { cause, rollback } => {
+                // The actual rollback cause stays accessible in its existing
+                // field and is the denial, not the SQL primary.
+                assert!(matches!(rollback, rusqlite::Error::SqliteFailure(..)));
+                assert!(!rollback.to_string().contains(sentinel));
+                assert_eq!(cause.code(), "canceled");
+                // Repro: the SQL primary must survive beside the rollback
+                // refusal; the chain loses it before the cause-retention fix.
+                assert!(
+                    sqlite_cause_retained(std::error::Error::source(&*cause), sentinel),
+                    "SQL primary must be retained beside the rollback refusal"
+                );
+            }
+            other => panic!(
+                "expected the existing Rollback wrapper, got code {}",
+                other.code()
+            ),
+        }
+    }
+
+    /// Cancellation alone keeps the plain stable shape: code "canceled", no
+    /// fabricated source, not contention. A canceled context refuses before
+    /// the callback and keeps refusing; only a fresh explicit context
+    /// recovers. The context is never reset here.
+    #[test]
+    fn plain_cancellation_keeps_code_and_never_fabricates_a_source() {
+        let j = inert_journal();
+        let c = Connection::open_in_memory().expect("owned in-memory connection");
+
+        let control = Context::new();
+        Journal::configure(&control, &c).expect("configure the valid cancellation control");
+        j.transaction::<()>(&control, &c, |c| {
+            let one: i64 = c.query_row("SELECT 1", [], |r| r.get(0))?;
+            assert_eq!(one, 1);
+            Ok(())
+        })
+        .expect("valid control before cancellation refusal");
+        let refused = Context::new();
+        refused.cancel();
+        let mut entered = false;
+        let err = j
+            .transaction::<()>(&refused, &c, |_c| {
+                entered = true;
+                Ok(())
+            })
+            .expect_err("a canceled context refuses before the callback");
+        assert!(!entered, "the callback must not run after cancellation");
+        assert_eq!(err.code(), "canceled");
+        assert!(!err.is_busy(), "cancellation is not contention");
+        assert!(
+            std::error::Error::source(&err).is_none(),
+            "plain cancellation fabricates no source"
+        );
+
+        let mut entered_again = false;
+        let again = j
+            .transaction::<()>(&refused, &c, |_c| {
+                entered_again = true;
+                Ok(())
+            })
+            .expect_err("the retained canceled context keeps refusing");
+        assert!(!entered_again);
+        assert_eq!(again.code(), "canceled");
+        assert!(std::error::Error::source(&again).is_none());
+
+        // Cancellation raised inside the callback stays a plain Canceled: the
+        // outcome must not wrap a plain Canceled again.
+        let ctx = Context::new();
+        Journal::configure(&ctx, &c).expect("configure for the in-transaction cancellation");
+        let inside = j
+            .transaction::<()>(&ctx, &c, |_c| {
+                ctx.cancel();
+                Err(Error::Canceled)
+            })
+            .expect_err("in-callback cancellation surfaces");
+        assert_eq!(inside.code(), "canceled");
+        assert!(std::error::Error::source(&inside).is_none());
+        assert!(c.is_autocommit(), "cleanup after plain cancellation");
+
+        let fresh = Context::new();
+        Journal::configure(&fresh, &c).expect("reinstall hook preconditions for resume");
+        j.transaction::<()>(&fresh, &c, |c| {
+            let one: i64 = c.query_row("SELECT 1", [], |r| r.get(0))?;
+            assert_eq!(one, 1);
+            Ok(())
+        })
+        .expect("a fresh explicit context recovers on the same database");
+    }
+
+    /// Wrapper diagnostics are fixed labels for every original family and the
+    /// wrapping paths, while typed sources keep the real causes unharmed.
+    /// Cases are built from real errors and safe sentinels only; no OS
+    /// close-failure injection is required. The Display/Debug assertions
+    /// intentionally fail before the safe-diagnostics fix.
+    #[test]
+    fn wrapper_diagnostics_are_fixed_labels_while_typed_sources_remain() {
+        let sql_sentinel = "diagnostic_private_sql_sentinel";
+        let io_sentinel = "diagnostic_private_io_sentinel";
+        let proof_sentinel = "diagnostic_private_proof_io_sentinel";
+        let c = Connection::open_in_memory().expect("owned in-memory connection");
+
+        let sqlite_err = Error::Sqlite(
+            c.prepare(&format!("SELECT * FROM {sql_sentinel}"))
+                .err()
+                .expect("real missing-table SQLite error"),
+        );
+        let io_err = Error::Io(std::io::Error::new(std::io::ErrorKind::Other, io_sentinel));
+        let proof_err = Error::Proof(swarm_enrollment_proof::Error::Io(std::io::Error::new(
+            std::io::ErrorKind::Other,
+            proof_sentinel,
+        )));
+        let history_err = Error::History(Box::new(Error::Sqlite(
+            c.prepare(&format!("SELECT * FROM history_{sql_sentinel}"))
+                .err()
+                .expect("real history SQLite diagnostic cause"),
+        )));
+        let rollback_err = Error::Rollback {
+            cause: Box::new(Error::Sqlite(
+                c.prepare(&format!("SELECT * FROM primary_{sql_sentinel}"))
+                    .err()
+                    .expect("real primary SQLite error"),
+            )),
+            rollback: c
+                .prepare(&format!("SELECT * FROM cleanup_{sql_sentinel}"))
+                .err()
+                .expect("real cleanup SQLite error"),
+        };
+        let close_err = Error::Close {
+            cause: Box::new(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::Other,
+                "diagnostic_private_close_primary_sentinel",
+            ))),
+            close: c
+                .prepare(&format!("SELECT * FROM close_{sql_sentinel}"))
+                .err()
+                .expect("real close SQLite error"),
+        };
+
+        // Stable codes and unharmed typed sources (allowed private text).
+        assert_eq!(sqlite_err.code(), "sqlite");
+        assert_eq!(io_err.code(), "io");
+        assert_eq!(proof_err.code(), "entropy");
+        assert_eq!(history_err.code(), "change");
+        assert_eq!(rollback_err.code(), "rollback");
+        assert_eq!(close_err.code(), "close");
+        let sqlite_source = std::error::Error::source(&sqlite_err).expect("sqlite keeps its cause");
+        assert!(sqlite_source.downcast_ref::<rusqlite::Error>().is_some());
+        assert!(sqlite_source.to_string().contains(sql_sentinel));
+        let io_source = std::error::Error::source(&io_err).expect("io keeps its cause");
+        assert!(io_source.downcast_ref::<std::io::Error>().is_some());
+        assert!(io_source.to_string().contains(io_sentinel));
+        let proof_source = std::error::Error::source(&proof_err).expect("proof keeps its cause");
+        assert!(proof_source.to_string().contains(proof_sentinel));
+        let rollback_source =
+            std::error::Error::source(&rollback_err).expect("rollback keeps its primary");
+        assert!(sqlite_cause_retained(Some(rollback_source), sql_sentinel));
+        assert!(sqlite_cause_retained(
+            std::error::Error::source(&history_err),
+            sql_sentinel
+        ));
+        match &close_err {
+            Error::Close { cause, close } => {
+                assert!(matches!(**cause, Error::Io(_)));
+                assert!(close.to_string().contains(sql_sentinel));
+            }
+            _ => unreachable!("constructed close wrapper"),
+        }
+
+        // The wrapper Display/Debug never reflect any cause text.
+        for (name, wrapped) in [
+            ("sqlite", &sqlite_err),
+            ("io", &io_err),
+            ("proof", &proof_err),
+            ("history", &history_err),
+            ("rollback", &rollback_err),
+            ("close", &close_err),
+        ] {
+            let display = format!("{wrapped}");
+            let debug = format!("{wrapped:?}");
+            for leak in [
+                sql_sentinel,
+                io_sentinel,
+                proof_sentinel,
+                "diagnostic_private_close_primary_sentinel",
+            ] {
+                assert!(!display.contains(leak), "{name} display leak: {display}");
+                assert!(!debug.contains(leak), "{name} debug leak: {debug}");
+            }
+        }
+    }
+}
+
+// Appended after the cause-retention fix: carrier double-wrap guard using the
+// new explicit variant, which cannot be named against the base API (hence not
+// part of the repro module). Real in-memory rusqlite; no path is accessed.
+#[cfg(test)]
+mod journal_cause_retention_carrier {
+    use super::*;
+
+    /// The cancellation outcome must never wrap a cause that already carries
+    /// cancellation: a returned carrier stays exactly one carrier level, with
+    /// source() pointing at the entire original error.
+    #[test]
+    fn cancellation_carrier_is_never_double_wrapped() {
+        let sentinel = "carrier_no_double_wrap_sentinel";
+        let ctx = Context::new();
+        let key = [7u8; 32];
+        let j = Journal {
+            path: PathBuf::new(),
+            key,
+            key_id: hash(&key),
+            project: hex(&key),
+            closed: RwLock::new(false),
+        };
+        let c = Connection::open_in_memory().expect("owned in-memory connection");
+        Journal::configure(&ctx, &c).expect("configure installs the cancellation hook");
+        j.transaction::<()>(&ctx, &c, |c| {
+            let one: i64 = c.query_row("SELECT 1", [], |r| r.get(0))?;
+            assert_eq!(one, 1);
+            Ok(())
+        })
+        .expect("valid control before already-carried cancellation");
+        Journal::configure(&ctx, &c).expect("reinstall fault preconditions after control");
+        let sql_cause = c
+            .prepare(&format!("SELECT * FROM {sentinel}"))
+            .err()
+            .expect("real missing-table SQLite error");
+        let err = j
+            .transaction::<()>(&ctx, &c, |_c| {
+                ctx.cancel();
+                Err(Error::CanceledWithCause(Box::new(Error::Sqlite(sql_cause))))
+            })
+            .expect_err("an already-carried cause is returned unchanged");
+        assert_eq!(err.code(), "canceled");
+        assert!(!err.is_busy());
+        // Exactly one carrier level: source() keeps the whole original
+        // enrollment Error::Sqlite, whose source keeps the rusqlite cause.
+        let source = std::error::Error::source(&err).expect("carrier keeps its original cause");
+        let original = source
+            .downcast_ref::<Error>()
+            .expect("source keeps the entire original enrollment error");
+        assert!(
+            matches!(original, Error::Sqlite(_)),
+            "no second cancellation carrier"
+        );
+        let sqlite = std::error::Error::source(original)
+            .unwrap()
+            .downcast_ref::<rusqlite::Error>()
+            .unwrap();
+        assert!(sqlite.to_string().contains(sentinel));
+        // rusqlite::SqliteFailure itself keeps its lower-level SQLite cause;
+        // retaining that cause is part of preservation, not a double wrap.
+        assert!(std::error::Error::source(sqlite).is_some());
+        let display = format!("{err}");
+        let debug = format!("{err:?}");
+        assert!(!display.contains(sentinel), "display leak: {display}");
+        assert!(!debug.contains(sentinel), "debug leak: {debug}");
+        assert!(
+            c.is_autocommit(),
+            "cleanup still rolls the reservation back"
+        );
+        assert!(
+            matches!(ctx.check(), Err(Error::Canceled)),
+            "original context remains canceled"
+        );
+        let fresh = Context::new();
+        Journal::configure(&fresh, &c).unwrap();
+        j.transaction::<()>(&fresh, &c, |c| {
+            let one: i64 = c.query_row("SELECT 1", [], |r| r.get(0))?;
+            assert_eq!(one, 1);
+            Ok(())
+        })
+        .expect("fresh context recovers on the same connection");
     }
 }

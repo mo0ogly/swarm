@@ -1,0 +1,159 @@
+{
+  "schema_version": 1,
+  "id": "enrollment-transaction-cause-retention",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/swarm-enrollment-state/**/*",
+    "rust/crates/swarm-identity-contract/**/*",
+    "rust/crates/swarm-wire-json/**/*",
+    "rust/crates/swarm-enrollment-proof/**/*",
+    "tools/verification/recipe.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tests/fixture_area.py",
+    "tools/verification/recipes/enrollment-transaction-cause-retention.json",
+    "docs/architecture/AGENT-IDENTITY-CONTRACT.md",
+    "docs/en/AGENT-IDENTITY-CONTRACT.md"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "transaction-cancellation-cause-retention",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-enrollment-state",
+        "--lib",
+        "journal_cause_retention",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "5 passed; 0 failed",
+        "sql_failure_with_cancellation_retains_sqlite_primary_and_recovers",
+        "sql_failure_with_cancellation_and_denied_rollback_retains_primary_and_cleans_up",
+        "plain_cancellation_keeps_code_and_never_fabricates_a_source",
+        "wrapper_diagnostics_are_fixed_labels_while_typed_sources_remain",
+        "cancellation_carrier_is_never_double_wrapped"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "historical-journal-refusal-recovery",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-enrollment-state",
+        "--test",
+        "journal",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "9 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "historical-bound-refusal-recovery",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-enrollment-state",
+        "--test",
+        "bound",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "3 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "historical-batch-refusal-recovery",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-enrollment-state",
+        "--test",
+        "batch",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "4 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "sqlite-settings-cancellation-recovery",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-enrollment-state",
+        "--lib",
+        "tests::every_connection_has_full_sync_no_busy_timeout_and_sql_cancellation_recovers",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "1 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}
