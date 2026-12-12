@@ -194,7 +194,9 @@
 .task-detail-titlebar {align-items:center;border-bottom:1px solid var(--wattson-ligne)}
 .task-detail-titlebar h2,.task-detail-task h3 {margin:0}
 .task-detail-titlebar h2 {font-size:20px}
-.task-detail-header {background:var(--wattson-carte);border-bottom:1px solid var(--wattson-ligne)}
+/* Presentation bound: long review/correction history scrolls independently so
+   the report and its tools retain usable space. This is not an execution limit. */
+.task-detail-header {background:var(--wattson-carte);border-bottom:1px solid var(--wattson-ligne);max-height:30%;overflow:auto}
 .task-detail-task {min-width:0;overflow-wrap:anywhere}
 .task-detail-task h3 {margin-bottom:6px}
 .task-detail-task p,.workbench-review p {margin:6px 0}

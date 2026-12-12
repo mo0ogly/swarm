@@ -839,3 +839,5 @@ Les reçus distinguent le cycle de vie daté, la décision du moteur et la déci
 
 
 Dans Conduite, sélectionner une tâche dans le graphe ou les Couloirs affiche son inspecteur. Son bouton « Détail de la tâche » ouvre la modale des pièces et corrections par identité de mission/tâche, même pour une projection neutre telle que `intervention`. Les états et droits restent inchangés. Fermer rend le focus au déclencheur courant de la même mission/tâche ; une ancienne référence ne sélectionne jamais la même ID d’une autre mission.
+
+Le dialogue borne son en-tête à30% de sa hauteur et le rend défilant au clavier : ce choix de présentation limite l’expansion de l’historique des corrections, sans limiter les reçus ni les opérations. La recette de revue humaine maintient le seuil de hauteur utile du rapport et exige que le bouton de validation soit dans la partie visible de l’en-tête.

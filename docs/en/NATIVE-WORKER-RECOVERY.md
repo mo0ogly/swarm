@@ -801,3 +801,5 @@ Receipts distinguish the dated lifecycle, the engine decision and the agent deci
 
 
 In Conduite, selecting a task in the graph or Lanes displays its inspector. The inspector’s “Task details” button opens the files/corrections dialog by Work/task identity, including neutral projections such as `intervention`. States and rights remain unchanged. Closing returns focus to the current trigger in the same Work/task; a stale reference never selects a same-ID task in another Work.
+
+The task dialog limits its header to30% of its height and makes that area keyboard-scrollable. This presentation bound limits correction-history expansion, without limiting receipts or operations. The human-review recipe keeps its report-height assertion and requires the approval control within the visible header area.

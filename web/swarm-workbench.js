@@ -231,7 +231,8 @@
   if(task)openSummaryTask(task,trigger);
  }
  /** Own one wide task dialog and restore focus when it closes. The native
-  * Work inspector stays in the cockpit. Dialog readers are disposed on rerender
+  * Work inspector stays in the cockpit. Its bounded header is keyboard-scrollable.
+  * Dialog readers are disposed on rerender
   * and close so delayed responses cannot display another task's files. */
  function openSummaryTask(task,button){
   const openedTaskId=task.id,openedWorkId=model.work.id;
@@ -246,6 +247,7 @@
   const close=el('button',t('Fermer'));close.type='button';close.addEventListener('click',()=>dialog.close());
   top.append(title,close);
   taskDialogHeader=el('header',undefined,'task-detail-header');
+  taskDialogHeader.tabIndex=0;taskDialogHeader.setAttribute('aria-label',t('Informations sur la tâche'));
   taskDialogFiles=el('div',undefined,'task-detail-files');
   dialog.append(top,taskDialogHeader,taskDialogFiles);document.body.append(dialog);
   taskDialog=dialog;returnToTaskButton=true;

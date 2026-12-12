@@ -5847,3 +5847,12 @@ rejet d'un ancien bouton connecté d'une autre mission. Le dossier de sortie est
 explicite et neuf ; la source optionnelle sert au contre-exemple conservé.
 Cette fixture ne prouve ni le service protégé ni les ressources embarquées : la
 recette publique vérifie séparément le binaire normal réellement servi.
+
+PR269 task-detail layout regression / régression de mise en page : the permanent
+`task-detail-human-review` recipe retains its350px usable report assertion and
+now checks the whole approval control inside the visible header. The header
+scrolls independently and is keyboard-focusable; its30% CSS bound is presentation,
+not an execution/retention policy. Original CI geometry failure is retained, and
+a fresh normal served candidate must exercise both this recipe and operator
+corrections before another CI push. / La hauteur du rapport et la visibilité du
+contrôle restent exigées, sans abaisser les assertions pour obtenir un succès.

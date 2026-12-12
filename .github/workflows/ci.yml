@@ -392,6 +392,10 @@ jobs:
             .cache/ci-task-detail-human-review/result.json
             .cache/ci-task-detail-human-review/step-*.stdout
             .cache/ci-task-detail-human-review/step-*.stderr
+            ${{ env.SWARM_RUNNER_TMPDIR }}/ci-task-detail-human-review/*-detail.png
+            ${{ env.SWARM_RUNNER_TMPDIR }}/ci-task-detail-human-review/*-help.png
+            ${{ env.SWARM_RUNNER_TMPDIR }}/ci-task-detail-human-review/*.stdout
+            ${{ env.SWARM_RUNNER_TMPDIR }}/ci-task-detail-human-review/*.stderr
             .cache/ci-cockpit/step-*.json
             .cache/ci-cockpit/step-*.stdout
             .cache/ci-cockpit/step-*.stderr
