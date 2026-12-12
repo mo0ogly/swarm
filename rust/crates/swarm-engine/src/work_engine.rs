@@ -1477,6 +1477,21 @@ fn apply<E: WorkEnvironment>(
                 }
                 #[cfg(not(target_os = "linux"))]
                 return Err(WorkEngineError::Lifecycle(crate::TaskLifecycleError::HierarchyNotPorted));
+            } else if candidate.planning.as_ref().is_some_and(|p| p.repository.is_some())
+                && crate::mutation_guard::managed_controls_reopen_only(r)
+            {
+                #[cfg(target_os = "linux")]
+                {
+                    let settings = planning_settings.ok_or(WorkEngineError::TaskReport(
+                        crate::AgentLaunchError::Refused("task-report-settings-required")))?;
+                    let at = environment.timestamp().map_err(WorkEngineError::Runtime)?;
+                    let actor = environment.operator().map_err(WorkEngineError::Runtime)?;
+                    crate::root_store::reopen_managed_failed_controls(
+                        tx, root, &mut candidate, r, settings, at, actor,
+                    ).map_err(WorkEngineError::TaskReport)?;
+                }
+                #[cfg(not(target_os = "linux"))]
+                return Err(WorkEngineError::Lifecycle(crate::TaskLifecycleError::HierarchyNotPorted));
             } else if !r.status.is_empty() {
                 let context = crate::TaskLifecycleContext {
                     root,

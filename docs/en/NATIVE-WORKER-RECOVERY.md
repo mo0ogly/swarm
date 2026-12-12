@@ -32,6 +32,52 @@ the submission intact. If execution records failed or incomplete controls, the
 engine retains the report and blocks the task with
 `controls-failed-or-incomplete`. Recovery requires an explicit decision before
 preparing another validation candidate.
+
+### Reopening the controls of a completed submission
+
+When the attempt is `completed` and only the control failed, a planner `retry`
+is refused: it requires a failed attempt and would redo the whole production.
+The operator then reopens the controls of the same submission with
+`task update`:
+
+```json
+{"schema_version":1,"event_id":"…","expected_revision":N,"id":"TASK",
+ "status":"submitted","confirm_contract_revision":true,
+ "expected_contract":"…","contract_revision_reason":"reason of 16 to 2,000 bytes"}
+```
+
+The request must carry no other field. The engine requires a managed
+repository, an active mission, planning neither paused nor stopped, and a
+`blocked` worker task with exactly `controls-failed-or-incomplete`. It refuses
+if the task carries a retry signal, a review, a gate, an override, a
+revalidation or a recovery state. The last attempt must be `completed`. The
+recorded validation must be the published receipt of a recorded control job of
+this task, with no live controller or worker. The submission, its completed
+producer and the report bytes must be unchanged. The contract digest must be
+current.
+
+Effect: the task returns to `submitted`, its blocker is cleared and its
+recorded validation is removed. Attempts, report, policy and contract do not
+change. The failed job, its receipts and the event that recorded it stay in
+history; the reopening event keeps the reason and the operator. Nothing is
+executed, reviewed or accepted: the next steps remain
+`task validation-candidate` then `task validate`. An identical replay changes
+nothing; a second reopening is refused until new controls have failed.
+
+| Refusal | Cause |
+| --- | --- |
+| `managed-controls-reopen-repository-required` | Work without a managed repository |
+| `managed-controls-reopen-planning-inactive` | Planning paused or stopped |
+| `managed-controls-reopen-state-invalid` | Task not in this blocked state, or carrying another state |
+| `managed-controls-reopen-completed-attempt-required` | Last attempt did not complete |
+| `managed-controls-reopen-validation-required` | No recorded validation on the task |
+| `managed-controls-reopen-recorded-job-required` | Validation without a matching recorded job |
+| `task-validation-controller-active` | A controller is still live |
+| `contract-digest-stale`, `contract-reason-invalid` | Stale digest, reason out of bounds |
+
+Controls run again under the saved settings of their own run: a timeout that
+is too short is corrected in the settings (`validation_default_timeout_seconds`),
+not by this reopening.
 Attachment starts no execution. An already authorized mission driver may
 select the submission for a later control.
 

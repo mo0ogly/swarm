@@ -268,6 +268,105 @@ pub(crate) fn attach_managed_submission_controls(
     Ok(())
 }
 
+/// Reopen the controls of a managed submission whose recorded controls failed.
+///
+/// Purpose: a managed worker task can be blocked with
+/// `controls-failed-or-incomplete` while its attempt completed and its report
+/// stands. No other operation clears that recorded validation: a planner
+/// `retry` requires a failed attempt and would redo the whole production. The
+/// operator decides instead that the same submission is controlled again.
+///
+/// Inputs: the caller's Work writer transaction and candidate Work, the
+/// project root, the `task.update` request (`status: "submitted"`, confirmed,
+/// with a fresh contract digest and a 16 to 2,000 byte reason), saved
+/// settings, and the engine-observed time and operator.
+///
+/// Preconditions: managed repository, active mission, planning neither paused
+/// nor stopped; the task is a `blocked` worker with exactly that blocker, no
+/// retry signal, review, gate, override, revalidation or recovery state; its
+/// last attempt is `completed`; its recorded validation is the published
+/// receipt of one recorded validation job of this task; no validator is live;
+/// the latest canonical submission, its completed producer and the report
+/// bytes are unchanged. The caller has already refused an active worker.
+///
+/// Effects on the candidate only: the task returns to `submitted`, its blocker
+/// is cleared and its recorded validation is removed, so `validation-candidate`
+/// and `validate` can run again. The failed job, its receipts and the event
+/// that recorded it stay in history; the reopening event keeps the reason.
+/// Policy, report, attempts and contract are untouched.
+///
+/// Errors: `managed-controls-reopen-*` state codes, `contract-digest-stale`,
+/// `contract-reason-invalid`, `task-validation-mission-inactive`,
+/// `task-validation-policy-unauthorized`, `task-validation-controller-active`,
+/// submission and report codes. Every refusal leaves the Work unchanged.
+/// Limits: nothing is executed, reviewed or accepted here; the next controls
+/// run under the saved settings of their own run.
+pub(crate) fn reopen_managed_failed_controls(
+    db: &rusqlite::Connection,
+    root: &Path,
+    work: &mut crate::Work,
+    request: &crate::Request,
+    settings: &crate::EngineSettingsDocument,
+    at: String,
+    actor: String,
+) -> Result<(), E> {
+    let planning = work.planning.as_ref()
+        .filter(|planning| planning.repository.is_some())
+        .ok_or(E::Refused("managed-controls-reopen-repository-required"))?;
+    super::require_planning_mission_active(db, &work.id)
+        .map_err(|error| E::caused("task-validation-mission-inactive", error))?;
+    if planning.paused || !planning.failure.is_empty() {
+        return Err(E::Refused("managed-controls-reopen-planning-inactive"));
+    }
+    if crate::text::trim_space(&actor).is_empty() || crate::text::trim_space(&at).is_empty() {
+        return Err(E::Refused("task-validation-policy-unauthorized"));
+    }
+    let mut matches = work.tasks.iter().flatten().enumerate().filter(|(_, task)| task.id == request.id);
+    let (index, task) = matches.next().ok_or(E::Refused("managed-controls-reopen-task-missing"))?;
+    if matches.next().is_some() || task.status != "blocked" || task.plan_role != "worker"
+        || task.blocker != "controls-failed-or-incomplete"
+        || task.planning_retry || task.independent_review.is_some()
+        || task.gate.is_some() || task.manual_override.is_some() || task.revalidation.is_some()
+        || task.corrective_recovery.is_some() || task.recovered_result.is_some()
+        || task.review_coordination.is_some() || task.batch_review_resume.is_some()
+    {
+        return Err(E::Refused("managed-controls-reopen-state-invalid"));
+    }
+    if !task.attempts.as_deref().and_then(<[crate::Attempt]>::last)
+        .is_some_and(|attempt| attempt.status == "completed" && !attempt.ended.is_empty())
+    {
+        return Err(E::Refused("managed-controls-reopen-completed-attempt-required"));
+    }
+    if request.expected_contract != crate::task_review_contract(task)
+        .map_err(|error| E::caused("managed-controls-reopen-contract", error))?
+    {
+        return Err(E::Refused("contract-digest-stale"));
+    }
+    if crate::text::trim_space(&request.contract_revision_reason).len() < 16
+        || request.contract_revision_reason.len() > 2000 {
+        return Err(E::Refused("contract-reason-invalid"));
+    }
+    let recorded = task.automatic_validation.as_deref()
+        .ok_or(E::Refused("managed-controls-reopen-validation-required"))?;
+    store::recorded_id_for_receipt(db, &work.id, &task.id, &recorded.receipt)?
+        .ok_or(E::Refused("managed-controls-reopen-recorded-job-required"))?;
+    require_validation_idle(db, &work.id, &task.id)?;
+    let submitted = submission(db, work, &task.id)?;
+    crate::task_report::completed_producer(db, &work.id, task, &submitted.agent_id)?;
+    let context = settings.values.context_policy_limits().map_err(|e| E::caused(e.reason(), e))?;
+    let report = crate::read_review_delivery(root, &submitted.report_path, &context)
+        .map_err(|e| E::caused("task-validation-report", e))?;
+    if report.trim().is_empty() || crate::provider_configuration::configuration_digest(report.as_bytes()) != submitted.report_sha256 {
+        return Err(E::Refused("task-validation-report-changed"));
+    }
+    let task = &mut work.tasks.as_mut().ok_or(E::Refused("managed-controls-reopen-task-missing"))?[index];
+    task.status = "submitted".into();
+    task.blocker.clear();
+    task.automatic_validation = None;
+    task.next = "Contrôles rouverts par l’opérateur : préparer le candidat puis relancer les contrôles".into();
+    Ok(())
+}
+
 /// Set the first controlled policy of an unstarted managed worker task.
 ///
 /// The caller holds the Work writer and has already checked worker, control
