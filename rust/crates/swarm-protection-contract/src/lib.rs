@@ -15,6 +15,7 @@ mod comparison;
 mod inspection;
 mod payment_registry;
 mod receipt;
+mod semantic_digest;
 mod strict_json;
 mod types;
 
@@ -25,6 +26,13 @@ pub use inspection::{inspect_document, InspectionReport};
 pub use payment_registry::{resolve_payment_documents, PaymentResolution};
 pub use receipt::{check_receipt_documents, check_receipt_transition, ReceiptReport};
 pub use types::{Action, AdmissionContext, ApprovalBinding, EffectReceipt, Proposal, SourceRef};
+
+pub use semantic_digest::{
+    canonical_id, digest, frame_len, intent_join_string, parse_canonical_id, parse_intent_join,
+    parse_receipt_name, receipt_name, receipt_name_is_reserved, DigestDomain, DigestReference,
+    SemanticDigestError, ADMISSION_KEY_ID_PREFIX, DIGEST_ALGORITHM, RECEIPT_NAME_V2_PREFIX,
+    RECEIPT_RESERVED_PREFIX, TURN_KEY_ID_PREFIX,
+};
 
 use serde::{Deserialize, Serialize};
 use std::{error::Error as StdError, fmt};

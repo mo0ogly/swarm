@@ -16,16 +16,16 @@ recompilation ; les anciens artefacts ne disparaissent pas automatiquement.
 Cargo utilise `tools/verification/cargo_space_guard.py` comme `rustc-wrapper`.
 Avant chaque commande ayant `--out-dir`, le garde lit
 `.cargo/storage-policy.json` et vérifie les octets disponibles pour l'utilisateur
-sur le volume du checkout et celui des sorties. La décision utilisateur du
-7 novembre 2026 fixe `minimum_free_bytes = 21474836480`, soit **20 Gio**
-(environ 21,5 Go décimaux). Sous cette réserve, le compilateur n'est pas démarré,
+sur le volume du checkout et celui des sorties. La décision utilisateur ramenant la réserve à 10 Gio, confirmée dans le mandat
+du 12 décembre 2026, fixe `minimum_free_bytes = 10737418240`, soit **10 Gio**
+(environ 10,7 Go décimaux). Sous cette réserve, le compilateur n'est pas démarré,
 le refus explique la mesure et le seuil, et Cargo termine en échec. Les sondes
 de découverte du compilateur restent possibles. Une mesure impossible ou une
 politique absente/invalide refuse la compilation, sans seuil de repli.
 
 ```sh
 python3 tools/verification/cargo_space_guard.py --status
-python3 tools/verification/cargo_space_guard.py --set-minimum-free-bytes 21474836480
+python3 tools/verification/cargo_space_guard.py --set-minimum-free-bytes 10737418240
 ```
 
 Le fichier JSON est la seule source de ce seuil. L'écriture CLI est atomique et
@@ -51,7 +51,7 @@ la réserve après la mesure. Les processus déjà démarrés restent inchangés
 Il ne garantit donc pas que le filesystem ne pourra jamais être plein.
 
 Après refus, libérer uniquement des caches inutilisés avec le vrai verrou du
-producteur, ou choisir un volume adapté. Reprendre avec les mêmes 20 Gio : ne
+producteur, ou choisir un volume adapté. Reprendre avec les mêmes 10 Gio : ne
 pas diminuer le seuil pour faire passer une preuve. Aucune purge automatique,
 suppression de preuves ou modification du service actif n'est impliquée.
 Pour un débogage source explicite, on peut choisir un profil avec symboles
@@ -163,3 +163,12 @@ profils de production antérieurs restent distincts ; une méthode modifiée exi
 sa qualification fraîche. La recette unitaire d’admission externe n’exige pas le
 registre réel du poste : montage/enregistrement sont isolés. Les vrais builds
 lient toujours le registre optionnel et les empreintes des méthodes de contrôle.
+
+
+### Exécution Cargo externe et fixtures de garde
+
+Les recettes `paea-protected-signer`, `paea-personal-lifecycle` et `paea-initial-provisioning` passent par `build_storage.py external-run -- <arguments Cargo>`. Le lanceur exige `CARGO_TARGET_DIR` enregistré sur un montage externe admis et les répertoires existants `CARGO_HOME`, `TMPDIR`, `SWARM_PROTECTED_FIXTURE_AREA` sur ce même support, sans ancêtre inscriptible par groupe/autres jusqu’au montage. La réserve vient de `.cargo/storage-policy.json` et est vérifiée avant/après ; les fd sont maintenus pendant Cargo. Aucun repli local, watchdog global ou retry. Le statut Cargo et les erreurs indépendantes de postcontrôle/fermeture sont conservés ; la console de contrôle écrit sur stderr les chemins temporaires effectifs et l’admission, jamais les graines. Les fixtures classiques et hybrides partagent la racine explicite ; les anciens appels de fixture authentifiée sans sélection gardent leur contrat historique. Une recette ne prouve pas une installation ou une rotation.
+
+Le sous-parcours `external-run` accepte les opérations Cargo intégrées documentées (build/check/test/doc/tree/metadata et aide/version), pas les alias, install/run/rustc ou les sélecteurs de toolchain. Il refuse avant Cargo les arguments de destination, `--config`, `-Z` et `-C` avant le séparateur des arguments de l'enfant. Les valeurs d'environnement `CARGO_BUILD_TARGET_DIR` et `CARGO_BUILD_BUILD_DIR` contradictoires sont refusées ; les deux valeurs transmises sont explicitement liées à la cible admise, pour supplanter les réglages enregistrés. Les arguments du programme de test après `--` restent des arguments du programme, pas de Cargo. Ce contrôle ne confine ni wrappers, scripts de build ou programmes de test ; il ne remplace pas leur qualification.
+
+`clippy` est exclu de ce sous-parcours : Cargo peut le développer via un alias externe après contrôle. Un éventuel parcours Clippy exige son admission distincte ; le lanceur ne doit pas transmettre cet alias comme une commande intégrée.

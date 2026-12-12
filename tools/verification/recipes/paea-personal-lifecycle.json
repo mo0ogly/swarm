@@ -13,17 +13,27 @@
     "rust/crates/swarm-identity-contract/**/*",
     "rust/crates/swarm-wire-json/**/*",
     "tools/verification/recipe.py",
-    "tools/verification/recipes/paea-personal-lifecycle.json"
+    "tools/verification/recipes/paea-personal-lifecycle.json",
+    "rust/crates/swarm-hybrid-signature/**/*",
+    ".cargo/storage-policy.json",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tests/fixture_area.py",
+    "docs/architecture/AGENT-IDENTITY-CONTRACT.md",
+    "docs/en/AGENT-IDENTITY-CONTRACT.md"
   ],
-  "environment": {
-    "CARGO_TARGET_DIR": "{root}/.cache/paea-contract-target"
-  },
+  "environment": {},
   "steps": [
     {
       "id": "two-source-authenticated-startup",
       "command": [
-        "cargo",
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
         "test",
+        "--locked",
         "--manifest-path",
         "rust/Cargo.toml",
         "--offline",
@@ -38,7 +48,7 @@
       ],
       "expected_exit": 0,
       "required_stdout": [
-        "10 passed; 0 failed",
+        "13 passed; 0 failed",
         "authenticated_startup_primary_business_refusal_and_actual_personal_close_fault_both_survive",
         "authenticated_startup_pinned_real_sources_execute_once_and_reopen",
         "personal_lifecycle_cold_enrollment_exactly_once_and_reopen_execute",
@@ -50,7 +60,11 @@
     {
       "id": "protected-signer-private-files",
       "command": [
-        "cargo",
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
         "test",
         "--manifest-path",
         "rust/Cargo.toml",
@@ -65,17 +79,24 @@
       ],
       "expected_exit": 0,
       "required_stdout": [
-        "8 passed; 0 failed",
+        "19 passed; 0 failed",
         "protected_signer_actual_partial_read_preserves_eof_and_recovers",
-        "protected_signer_read_stat_both_close_causes_and_recovery"
+        "protected_signer_read_stat_both_close_causes_and_recovery",
+        "protected_hybrid_pair_signature_full_pin_and_snapshot",
+        "protected_hybrid_read_stat_close_faults_branch_to_consumer"
       ],
       "required_stderr": []
     },
     {
       "id": "durable-personal-coordinator",
       "command": [
-        "cargo",
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
         "test",
+        "--locked",
         "--manifest-path",
         "rust/Cargo.toml",
         "--offline",
@@ -103,8 +124,13 @@
     {
       "id": "control-core-regression",
       "command": [
-        "cargo",
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
         "test",
+        "--locked",
         "--manifest-path",
         "rust/Cargo.toml",
         "--offline",

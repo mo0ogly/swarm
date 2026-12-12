@@ -1399,3 +1399,38 @@ Preuves bornées, conservées sans nouveau run :
 Le manifeste WIP fournit leurs chemins et sources exacts. Root reste propriétaire
 de l'admission de cohorte, du profil livré, des parcours moteur et de la livraison ;
 ces critères et l'acceptation globale ne sont pas clos par cette sauvegarde.
+
+
+## Codec d’empreinte sémantique BF25 — raccord en cours
+
+Le candidat `swarm-protection-contract::DigestReference` ajoute un codec pur de
+références SHA3-512 avec sept domaines fermés et leurs arités, trame versionnée
+à longueurs U64 big-endian, hexadécimal minuscule complet et identifiants
+base64url canoniques. `from_json_for_domain` exige le domaine attendu ; le
+décodage refuse doublons, champs inconnus, types, versions et suites incompatibles.
+Les vérifications de longueur précèdent le hachage ; aucun contenu n’est normalisé.
+
+Ce module n’effectue aucune IO, admission, attribution ou dérivation de clé.
+Il ne migre pas les formats persistés et ne remplace pas le SHA-256 historique
+PAEA/Trust. Une référence fournie n’est pas une preuve d’origine ou de droit.
+Le `Debug` masque le digest ; la sérialisation explicite reste à réserver au
+destinataire autorisé. Les erreurs exposent un code sûr et préservent leurs
+causes pour les consommateurs internes ; leur raccord moteur/API/CLI, journaux,
+console et UX FR/EN reste à qualifier avant clôture de la migration.
+
+```mermaid
+flowchart LR
+  B[Octets exacts et domaine attendu] --> C[Codec pur BF25]
+  C --> R[Référence typée ou erreur avec cause]
+  R -. raccord futur .-> E[Transition et consommateurs moteur]
+  E -. contrôles à qualifier .-> U[Logs, console et UX autorisés]
+```
+
+[Construction et transition adoptées](../plans/actions-confiance/SHA256-IDENTITE-CADRAGE-R1-20261209.md).
+Le codec local et ses vecteurs de source ne prouvent ni compilation, ni migration
+installée, ni qualification post-quantique globale.
+
+
+### BF25 — Qualification du codec isolé, 12 décembre 2026
+
+Le codec additif de `swarm-protection-contract::semantic_digest` est compilé avec le verrou Cargo résolu : sha3=0.12.0, checksum `bc9bad02c26382724b2d2692c6f179285e4b54eeecd7968f52a50059c3c11759`. Les 21 tests ciblés et 22 tests de bibliothèque passent ; Rustdoc sans dépendances passe avec avertissements refusés. Profil test sans features de fixture ajoutées, graphe effectif conservé. Preuve : `/run/media/fpizzi/SWARM2/swarm-evidence/root00-bf25-test-hkqisrcz/locked-result.json` et `extended-result.json`. Cache et sorties externes admis, fd de volume maintenu ; réserve de 10 Gio. Échecs initiaux de résolution et réseau conservés. Le codec pur conserve les causes et codes sûrs ; il n’émet pas de logs/console lui-même : le raccord consommateur doit les porter avec l’UX. Aucun producteur/lecteur runtime migré, aucune clé/pin modifiée, aucune installation ou acceptation globale établie.

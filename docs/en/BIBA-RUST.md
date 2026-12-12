@@ -1330,3 +1330,37 @@ Bounded retained evidence, without a new run:
 The WIP manifest binds exact paths and source hashes. Root still owns cohort
 admission, delivered profile, engine flows and delivery; this safeguard closes
 none of those gates or global acceptance.
+
+
+## BF25 semantic digest codec — integration in progress
+
+The `swarm-protection-contract::DigestReference` candidate adds a pure SHA3-512
+reference codec with seven closed domains and their arities, versioned framing
+with U64 big-endian lengths, complete lowercase hex and canonical base64url IDs.
+`from_json_for_domain` requires the expected domain. Decoding rejects duplicate
+and unknown fields, incompatible types, versions and suites. Length validation
+precedes hashing; no content is normalized.
+
+This module performs no IO, admission, attribution or key derivation. It does
+not migrate persisted formats or replace historical PAEA/Trust SHA-256. A
+supplied reference proves neither origin nor authority. Debug redacts the digest;
+explicit serialization still requires an entitled recipient. Errors expose a
+safe code and retain their causes for internal consumers. Engine/API/CLI, logs,
+console and FR/EN UX integration remains to qualify before migration closure.
+
+```mermaid
+flowchart LR
+  B[Exact bytes and expected domain] --> C[Pure BF25 codec]
+  C --> R[Typed reference or error with cause]
+  R -. future integration .-> E[Engine transition and consumers]
+  E -. checks pending .-> U[Authorized logs, console and UX]
+```
+
+[Adopted construction and transition](../plans/actions-confiance/SHA256-IDENTITE-CADRAGE-R1-20261209.md).
+The local codec and versioned regression vectors establish neither compilation,
+an installed migration nor global post-quantum qualification.
+
+
+### BF25 — Isolated codec qualification, December 12, 2026
+
+The additive `swarm-protection-contract::semantic_digest` codec compiles with resolved Cargo lock: sha3=0.12.0, checksum `bc9bad02c26382724b2d2692c6f179285e4b54eeecd7968f52a50059c3c11759`. All 21 targeted tests and 22 library tests pass; no-dependency Rustdoc passes with warnings denied. Test profile adds no fixture feature; effective dependency features are retained. Evidence: `/run/media/fpizzi/SWARM2/swarm-evidence/root00-bf25-test-hkqisrcz/locked-result.json` and `extended-result.json`. Admitted external cache/output, held volume descriptor and 10 GiB reserve; original resolution/network failures retained. The pure codec retains safe error codes and causes; consumers must route logs, console and UX. No runtime producer/reader migration, key/pin mutation, installation or global acceptance is established.

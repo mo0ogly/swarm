@@ -259,7 +259,97 @@ def _register_locked(root,target,mountpoint,uuid,fstype):
     return entry
 
 
+def external_run(root, arguments):
+    """Run Cargo only with explicit registered external cache and scratch roots.
+
+    Read CARGO_TARGET_DIR and the existing persisted compiler-space policy;
+    require external CARGO_HOME, TMPDIR and SWARM_PROTECTED_FIXTURE_AREA on the
+    admitted mount before starting Cargo. Hold/recheck volume descriptors through
+    child completion. Missing/invalid settings refuse, without local fallback,
+    shell, global watchdog or retry. Return zero on success; a nonzero Cargo
+    status raises CalledProcessError, and independent postcheck/close failures
+    remain grouped with it. The CLI preserves a sole child's exit status. This is placement and
+    free-space admission, not a quota, compiler-input proof or OS sandbox.
+    Only the declared built-ins are supported; storage/config/unstable/chdir
+    overrides before Cargo's child delimiter refuse. Conflicting destination
+    environment refuses; both Cargo target and intermediate-build variables are
+    explicitly bound to the admitted target, overriding saved configuration.
+    Compiler wrappers, build scripts and test programs remain trusted code,
+    not confined by this launcher.
+    """
+    import cargo_space_guard
+    require(bool(arguments), 'storage-cargo-arguments-required')
+    # This entry point qualifies these built-in Cargo operations only. Aliases,
+    # install/run/rustc and toolchain/directory switches need their own contract.
+    require(arguments[0] in {'build','check','test','doc','tree','metadata',
+                             '--version','-V','--help','-h'},
+            'storage-cargo-command-not-supported')
+    head = arguments[:arguments.index('--')] if '--' in arguments else arguments
+    storage_options = ('--target-dir','--build-dir','--artifact-dir','--out-dir','--config')
+    require(not any(word == option or word.startswith(option + '=')
+                    for word in head for option in storage_options)
+            and not any(word.startswith(('-Z','-C')) for word in head),
+            'storage-cargo-storage-option-not-supported')
+    raw = os.environ.get('CARGO_TARGET_DIR')
+    require(bool(raw), 'storage-cargo-target-required')
+    target = canonical(raw)
+    for name in ('CARGO_BUILD_TARGET_DIR','CARGO_BUILD_BUILD_DIR'):
+        value = os.environ.get(name)
+        require(value is None or value == str(target),
+                'storage-cargo-destination-conflict: ' + name)
+    # Environment overrides saved Cargo configuration; command-line config and
+    # destination overrides were refused above. Bind final and intermediate
+    # artifacts to the same admitted target instead of inheriting build.build-dir.
+    environment = dict(os.environ, CARGO_TARGET_DIR=str(target),
+                       CARGO_BUILD_TARGET_DIR=str(target), CARGO_BUILD_BUILD_DIR=str(target))
+    with admitted(root, target) as guard:
+        require(guard.entry is not None, 'storage-external-target-required')
+        mount = Path(guard.entry['mountpoint'])
+        paths = [Path(root), target]
+        for name in ('CARGO_HOME', 'TMPDIR', 'SWARM_PROTECTED_FIXTURE_AREA'):
+            raw = os.environ.get(name)
+            require(bool(raw), 'storage-external-environment-required: ' + name)
+            path = canonical(raw)
+            require(path != mount and path.is_relative_to(mount)
+                    and path.resolve() == path and path.is_dir()
+                    and path.stat().st_dev == os.fstat(guard.fds[0]).st_dev,
+                    'storage-external-environment-invalid: ' + name)
+            for ancestor in (path, *path.parents):
+                require(not ancestor.stat().st_mode & 0o022,
+                        'storage-external-environment-writable-ancestor: ' + name)
+                if ancestor == mount:
+                    break
+            paths.append(path)
+        minimum = cargo_space_guard.load_policy(Path(root)/'.cargo/storage-policy.json')['minimum_free_bytes']
+        cargo_space_guard.check_space(paths, minimum)
+        guard.check()
+        print('storage-external-cargo-admission: ' + json.dumps({
+            'target': str(target), 'mount': guard.mount_facts,
+            'minimum_free_bytes': minimum,
+            'scratch': {name: os.environ[name] for name in (
+                'CARGO_HOME', 'TMPDIR', 'SWARM_PROTECTED_FIXTURE_AREA')},
+            'held_directory_fds': True, 'global_watchdog': None,
+        }), file=sys.stderr, flush=True)
+        result = subprocess.run(['cargo', *arguments], cwd=root, env=environment)
+        def postcheck():
+            """Retain admission after child completion; no retry or repair."""
+            guard.check()
+            cargo_space_guard.check_space(paths, minimum)
+        with _closing(postcheck):
+            result.check_returncode()
+        return 0
+
+
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--root',type=Path,default=Path.cwd());sub=parser.add_subparsers(dest='command',required=True);add=sub.add_parser('register')
     for key in ('target','mountpoint','uuid','fstype'):add.add_argument('--'+key,required=True)
-    args=parser.parse_args();print(json.dumps(register(args.root,args.target,args.mountpoint,args.uuid,args.fstype)))
+    run=sub.add_parser('external-run', help='Cargo with registered external target and explicit external scratch')
+    run.add_argument('arguments', nargs=argparse.REMAINDER)
+    args=parser.parse_args()
+    if args.command=='external-run':
+        arguments=args.arguments[1:] if args.arguments[:1]==['--'] else args.arguments
+        try:
+            sys.exit(external_run(args.root.resolve(),arguments))
+        except subprocess.CalledProcessError as error:
+            sys.exit(error.returncode)
+    print(json.dumps(register(args.root,args.target,args.mountpoint,args.uuid,args.fstype)))
