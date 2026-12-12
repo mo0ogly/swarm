@@ -86,13 +86,30 @@ function check(name,ok){lastCheck=name;assert(ok,name);checks.push(name);console
  await page.evaluate(()=>{document.querySelector('.workbench-task-dialog').close();window.__release()});
  await page.waitForFunction(()=>!document.querySelector('.operator-correction-dialog'));
  check('closed-dialog-no-late-post',await page.evaluate(()=>window.__posts===0));
+ // Explicit read-only fixture witness; blocked-task UI does not request
+ // validation preview on its own. Use the actual top-level Work identity and
+ // revision, never a recursive search or an inferred/default revision.
+ await page.goto(base+'/?'+new URLSearchParams({lang:'en',theme:'etat',work:cfg.work}));
+ await page.waitForFunction(()=>!document.querySelector('#main-content').hasAttribute('aria-busy')&&document.querySelector('#tasks-body tr'));
+ const refusalsBeforeWitness=refusals.length;
+ const witness=await page.evaluate(async work=>{
+  const response=await fetch('/api/v1/planning?'+new URLSearchParams({work}));
+  const planning=await response.json();
+  if(!response.ok||planning.id!==work||!Number.isSafeInteger(planning.revision)||planning.revision<0)throw Error('fixture-witness-planning-invalid');
+  const preview=await fetch('/api/v1/action?'+new URLSearchParams({work,task:'task',revision:planning.revision}));
+  const result=await preview.json();
+  return {status:preview.status,schema:result.schema_version,code:result.failure?.code};
+ },cfg.work);
+ check('fixture-review-preview-refuses',witness.status===409&&witness.schema===1&&witness.code==='task-review-submission-required');
+ // The fence drains pending response-body reads before checking their records.
  await clientFaultsObserver.finish();
+ check('fixture-preview-refusal-observed',refusals.length>refusalsBeforeWitness&&refusals.slice(refusalsBeforeWitness).every(isExpectedRefusalRecord));
  await context.close();
 
  check('no-page-or-request-errors',errors.length===0);
  check('console-observer-witnesses-present',consoleErrors.filter(e=>e.phase==='witness').length===5);
  check('no-unexpected-console-errors',consoleErrors.every(e=>e.phase==='witness'));
- check('expected-preview-refusal-witnessed',refusals.length>0&&refusals.every(isExpectedRefusalRecord));
+ check('fixture-preview-refusal-witnessed',refusals.length>0&&refusals.every(isExpectedRefusalRecord));
  check('no-unexpected-network-errors',networkErrors.length===0);
  }catch(runError){failure=runError}
  finally{try{await browser?.close()}catch(cleanupError){cleanupErrors.push(cleanupError)}}

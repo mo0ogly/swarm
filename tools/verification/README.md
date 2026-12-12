@@ -5800,3 +5800,32 @@ des observations en échec, même pendant la lecture du corps ; les observations
 antérieures restent dans l'historique. Six régressions nommées couvrent les deux
 ordres d'arrivée. Cette couverture ne prouve pas l'absence de trafic après la
 barrière CDP documentée.
+
+
+PR269 fixture coherence / cohérence de fixture :
+
+The correction fixture retains an interrupted Task attempt and its matching
+synthetic terminal Agent in one transaction, with identity triggers and foreign
+keys active. A protected mission-status read must return the actual task before
+the browser starts. The old orphan attempt produced a real HTTP500 refusal;
+it is corrected in fixture data, never filtered from network errors. The blocked
+UI does not request validation preview: one explicitly labelled read-only fixture
+witness exercises its HTTP409 refusal, and the CDP fence drains body reads before
+asserting that witness was observed. No worker execution or acceptance is inferred.
+CI builds its own separate real projection probe. Local diagnosis can explicitly
+pass `--projection-probe PATH --projection-probe-sha256 FULL_SHA256` to the Python
+journey; paired arguments and exact bytes are required. That optional selection is
+recorded as diagnostic only and never qualifies its compiler provenance or the
+normal production profile.
+
+La fixture garde une tentative interrompue et son Agent historique synthétique
+apparié dans une transaction, sous triggers d'identité et clés étrangères actifs.
+Une lecture protégée du statut doit retrouver la tâche avant le navigateur.
+L'ancienne tentative orpheline causait un vrai refus HTTP500 : les données de
+fixture sont corrigées, sans exclusion de cette erreur. L'interface bloquée ne
+requiert pas le précontrôle de validation ; un témoin explicite en lecture seule
+exerce son refus409. La barrière CDP termine les lectures avant l'assertion du
+témoin. Aucun worker réellement exécuté ni acceptation n'est déduit. En CI, le
+probe réel est construit séparément. La sélection locale explicite d'un probe et
+de son empreinte complète reste un diagnostic, jamais une preuve de compilation
+ni le profil de production.
