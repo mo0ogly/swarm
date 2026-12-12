@@ -9,3 +9,7 @@ serde = { version = "=1.0.228", features = ["derive"] }
 serde_json = { version = "=1.0.150", features = ["raw_value"] }
 sha2 = "=0.10.9"
 swarm-identity-contract = { path = "../swarm-identity-contract" }
+
+# BF25 fixed protocol suite; legacy PAEA SHA-256 remains unchanged.
+sha3 = { version = "=0.12.0", default-features = false, features = ["zeroize"] }
+base64 = "=0.22.1"

@@ -1399,3 +1399,33 @@ Preuves bornées, conservées sans nouveau run :
 Le manifeste WIP fournit leurs chemins et sources exacts. Root reste propriétaire
 de l'admission de cohorte, du profil livré, des parcours moteur et de la livraison ;
 ces critères et l'acceptation globale ne sont pas clos par cette sauvegarde.
+
+
+## Codec d’empreinte sémantique BF25 — raccord en cours
+
+Le candidat `swarm-protection-contract::DigestReference` ajoute un codec pur de
+références SHA3-512 avec sept domaines fermés et leurs arités, trame versionnée
+à longueurs U64 big-endian, hexadécimal minuscule complet et identifiants
+base64url canoniques. `from_json_for_domain` exige le domaine attendu ; le
+décodage refuse doublons, champs inconnus, types, versions et suites incompatibles.
+Les vérifications de longueur précèdent le hachage ; aucun contenu n’est normalisé.
+
+Ce module n’effectue aucune IO, admission, attribution ou dérivation de clé.
+Il ne migre pas les formats persistés et ne remplace pas le SHA-256 historique
+PAEA/Trust. Une référence fournie n’est pas une preuve d’origine ou de droit.
+Le `Debug` masque le digest ; la sérialisation explicite reste à réserver au
+destinataire autorisé. Les erreurs exposent un code sûr et préservent leurs
+causes pour les consommateurs internes ; leur raccord moteur/API/CLI, journaux,
+console et UX FR/EN reste à qualifier avant clôture de la migration.
+
+```mermaid
+flowchart LR
+  B[Octets exacts et domaine attendu] --> C[Codec pur BF25]
+  C --> R[Référence typée ou erreur avec cause]
+  R -. raccord futur .-> E[Transition et consommateurs moteur]
+  E -. contrôles à qualifier .-> U[Logs, console et UX autorisés]
+```
+
+[Construction et transition adoptées](../plans/actions-confiance/SHA256-IDENTITE-CADRAGE-R1-20261209.md).
+Le codec local et ses vecteurs de source ne prouvent ni compilation, ni migration
+installée, ni qualification post-quantique globale.
