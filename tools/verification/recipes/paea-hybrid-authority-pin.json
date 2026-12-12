@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "id": "paea-hybrid-authority-pin",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/swarm-enrollment-config/**/*",
+    "rust/crates/swarm-hybrid-signature/**/*",
+    "rust/crates/swarm-identity-contract/**/*",
+    "rust/crates/swarm-wire-json/**/*",
+    "tools/verification/recipe.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tests/fixture_area.py",
+    "tools/verification/recipes/paea-hybrid-authority-pin.json",
+    "docs/architecture/AGENT-IDENTITY-CONTRACT.md",
+    "docs/en/AGENT-IDENTITY-CONTRACT.md"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "canonical-hybrid-pin-refusal-recovery",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-enrollment-config",
+        "--lib",
+        "authority_pin::tests::",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "7 passed; 0 failed",
+        "real_full_key_roundtrips_and_bytes_equal_the_original",
+        "decodable_but_wrong_length_is_refused_before_canonical_and_primitive",
+        "error_ordering_is_decode_then_length_then_canonical_then_primitive",
+        "weak_ed25519_half_with_valid_pq_suffix_is_the_typed_hybrid_key_error",
+        "invalid_base64_spellings_are_base64_errors_with_typed_source",
+        "error_labels_are_fixed_and_causes_are_typed",
+        "oversized_decoding_is_bounded_by_protocol_capacity_then_recovers"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "historical-config-codec-unchanged",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-enrollment-config",
+        "--test",
+        "config",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "9 passed; 0 failed",
+        "canonical_history_owns_data_and_links_every_entry",
+        "values_pins_and_history_rejections_do_not_mutate_input"
+      ],
+      "required_stderr": []
+    }
+  ]
+}
