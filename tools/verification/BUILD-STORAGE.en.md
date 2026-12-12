@@ -15,8 +15,9 @@ New settings can require recompilation; old artifacts are not automatically remo
 Cargo runs `tools/verification/cargo_space_guard.py` as `rustc-wrapper`.
 Before each command containing `--out-dir`, the guard reads
 `.cargo/storage-policy.json` and measures user-available bytes on both the
-checkout and output volumes. The user's November 7, 2026 decision sets
-`minimum_free_bytes = 21474836480`: **20 GiB**, approximately 21.5 decimal GB.
+checkout and output volumes. The user's decision reducing the reserve to 10 GiB, confirmed in the
+December 12, 2026 mandate, sets `minimum_free_bytes = 10737418240`: **10 GiB**,
+approximately 10.7 decimal GB.
 Below this threshold, the compiler is not started and Cargo fails with an
 actionable measurement/threshold diagnostic. Compiler discovery queries remain
 available. Missing/invalid policy or failed measurement refuses compilation,
@@ -24,7 +25,7 @@ without a fallback threshold.
 
 ```sh
 python3 tools/verification/cargo_space_guard.py --status
-python3 tools/verification/cargo_space_guard.py --set-minimum-free-bytes 21474836480
+python3 tools/verification/cargo_space_guard.py --set-minimum-free-bytes 10737418240
 ```
 
 The JSON file is the sole threshold source. CLI writes are atomic and synced:
@@ -47,7 +48,7 @@ running processes are unchanged. The guard cannot guarantee that the filesystem
 will never fill.
 
 After refusal, remove only unused caches under the actual producer lock, or
-select a suitable volume. Retry with the same 20 GiB threshold; do not lower it
+select a suitable volume. Retry with the same 10 GiB threshold; do not lower it
 to manufacture passing evidence. No automatic purge, proof deletion or active
 service modification is performed. Explicit source debugging may use
 `CARGO_PROFILE_DEV_DEBUG=2` / `CARGO_PROFILE_TEST_DEBUG=2`, retaining the guard

@@ -16,16 +16,16 @@ recompilation ; les anciens artefacts ne disparaissent pas automatiquement.
 Cargo utilise `tools/verification/cargo_space_guard.py` comme `rustc-wrapper`.
 Avant chaque commande ayant `--out-dir`, le garde lit
 `.cargo/storage-policy.json` et vérifie les octets disponibles pour l'utilisateur
-sur le volume du checkout et celui des sorties. La décision utilisateur du
-7 novembre 2026 fixe `minimum_free_bytes = 21474836480`, soit **20 Gio**
-(environ 21,5 Go décimaux). Sous cette réserve, le compilateur n'est pas démarré,
+sur le volume du checkout et celui des sorties. La décision utilisateur ramenant la réserve à 10 Gio, confirmée dans le mandat
+du 12 décembre 2026, fixe `minimum_free_bytes = 10737418240`, soit **10 Gio**
+(environ 10,7 Go décimaux). Sous cette réserve, le compilateur n'est pas démarré,
 le refus explique la mesure et le seuil, et Cargo termine en échec. Les sondes
 de découverte du compilateur restent possibles. Une mesure impossible ou une
 politique absente/invalide refuse la compilation, sans seuil de repli.
 
 ```sh
 python3 tools/verification/cargo_space_guard.py --status
-python3 tools/verification/cargo_space_guard.py --set-minimum-free-bytes 21474836480
+python3 tools/verification/cargo_space_guard.py --set-minimum-free-bytes 10737418240
 ```
 
 Le fichier JSON est la seule source de ce seuil. L'écriture CLI est atomique et
@@ -51,7 +51,7 @@ la réserve après la mesure. Les processus déjà démarrés restent inchangés
 Il ne garantit donc pas que le filesystem ne pourra jamais être plein.
 
 Après refus, libérer uniquement des caches inutilisés avec le vrai verrou du
-producteur, ou choisir un volume adapté. Reprendre avec les mêmes 20 Gio : ne
+producteur, ou choisir un volume adapté. Reprendre avec les mêmes 10 Gio : ne
 pas diminuer le seuil pour faire passer une preuve. Aucune purge automatique,
 suppression de preuves ou modification du service actif n'est impliquée.
 Pour un débogage source explicite, on peut choisir un profil avec symboles

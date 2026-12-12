@@ -1429,3 +1429,8 @@ flowchart LR
 [Construction et transition adoptées](../plans/actions-confiance/SHA256-IDENTITE-CADRAGE-R1-20261209.md).
 Le codec local et ses vecteurs de source ne prouvent ni compilation, ni migration
 installée, ni qualification post-quantique globale.
+
+
+### BF25 — Qualification du codec isolé, 12 décembre 2026
+
+Le codec additif de `swarm-protection-contract::semantic_digest` est compilé avec le verrou Cargo résolu : sha3=0.12.0, checksum `bc9bad02c26382724b2d2692c6f179285e4b54eeecd7968f52a50059c3c11759`. Les 21 tests ciblés et 22 tests de bibliothèque passent ; Rustdoc sans dépendances passe avec avertissements refusés. Profil test sans features de fixture ajoutées, graphe effectif conservé. Preuve : `/run/media/fpizzi/SWARM2/swarm-evidence/root00-bf25-test-hkqisrcz/locked-result.json` et `extended-result.json`. Cache et sorties externes admis, fd de volume maintenu ; réserve de 10 Gio. Échecs initiaux de résolution et réseau conservés. Le codec pur conserve les causes et codes sûrs ; il n’émet pas de logs/console lui-même : le raccord consommateur doit les porter avec l’UX. Aucun producteur/lecteur runtime migré, aucune clé/pin modifiée, aucune installation ou acceptation globale établie.
