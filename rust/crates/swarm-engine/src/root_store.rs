@@ -2388,6 +2388,67 @@ impl RootStore {
         crate::web_login_ticket::consume(&self.directory, address, owner_key, token, now)
             .map_err(crate::WebTicketError::Session)
     }
+    /// Receipt history of one task's operator corrections, oldest first (CR-T5).
+    /// Work, task and register are read in one rolled-back transaction, so the
+    /// lines match one state of the Root. Refuses an unknown Work or task
+    /// (`operator-correction-task-missing`); `[]` when none was recorded. No
+    /// write; the returned texts follow the caller's display rights. A citation
+    /// is observed only in a retained same-task/current-attempt planning handoff,
+    /// read with the saved document cap and checked against its digest. Missing
+    /// reports and superseded attempts stay explicit; invalid references, hash
+    /// changes and read failures refuse with retained causes. A citation is no
+    /// proof of application or agent acceptance. Settings/file reads are not an
+    /// atomic filesystem snapshot with the database transaction.
+    #[cfg(target_os = "linux")]
+    pub fn operator_corrections(&self, work: &str, task: &str) -> Result<Vec<crate::OperatorCorrectionView>, RootStoreError> {
+        use RootStoreError as E;
+        let tx = self.db.unchecked_transaction().map_err(E::Sql)?;
+        let result = (|| {
+            let current = crate::read_recorded_work(&tx, work).map_err(E::Work)?;
+            if !current.tasks.iter().flatten().any(|t| t.id == task) {
+                return Err(E::Refused("operator-correction-task-missing"));
+            }
+            let mut lines = crate::operator_correction::views(&tx, work, task)
+                .map_err(|e| E::Launch(Box::new(e)))?;
+            let task_row = current.tasks.iter().flatten().find(|t| t.id == task)
+                .ok_or(E::Refused("operator-correction-task-missing"))?;
+            for line in &mut lines {
+                let Some(attempt) = line.delivered_attempt.as_deref() else { continue };
+                if task_row.attempts.as_deref().and_then(|v| v.last()).map(|a| a.id.as_str()) != Some(attempt) {
+                    line.report_status = "attempt-not-current";
+                    continue;
+                }
+                let inbox = current.planning.as_deref().and_then(|p| p.inbox.as_deref()).unwrap_or_default();
+                let matching = inbox.iter().rev().find(|e| e.kind == "handoff" && e.task == task && e.attempt == attempt);
+                if matching.is_none() && inbox.iter().any(|e| e.kind == "handoff" && e.task == task) {
+                    line.report_status = "report-for-another-attempt";
+                }
+                let Some(entry) = matching else { continue };
+                let Some(report) = entry.handoff.as_deref() else {
+                    return Err(E::Refused("operator-correction-report-reference-invalid"));
+                };
+                if report.path.is_empty() || !crate::provider_configuration::configuration_digest_valid(&report.sha256) {
+                    return Err(E::Refused("operator-correction-report-reference-invalid"));
+                }
+                // This is an existing, persisted same-task/current-attempt handoff,
+                // not an arbitrary path supplied to the receipt HTTP endpoint.
+                // The shared reader enforces containment, text format and saved cap.
+                let contents = self.review_delivery(&report.path)?;
+                if crate::provider_configuration::configuration_digest(contents.as_bytes()) != report.sha256 {
+                    return Err(E::Refused("operator-correction-report-hash-changed"));
+                }
+                line.report_status = "not-cited";
+                if crate::operator_correction_request::report_reference(&contents, &line.id) {
+                    line.effect = "cited-in-report";
+                    line.effect_at = Some(entry.at.clone());
+                    line.report_sha256 = Some(report.sha256.clone());
+                    line.report_status = "cited";
+                }
+            }
+            Ok(lines)
+        })();
+        finished(result, tx.rollback().map_err(E::Sql))
+    }
     pub fn read_work(&self, id: &str) -> Result<Work, RootStoreError> {
         crate::read_recorded_work(&self.db, id).map_err(RootStoreError::Work)
     }

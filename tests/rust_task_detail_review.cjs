@@ -204,15 +204,16 @@ async function verify(){
   const bounds=await page.$eval(dialog,node=>{
    const editor=node.querySelector('.monaco-editor').getBoundingClientRect();
    const validation=node.querySelector('.workbench-review button').getBoundingClientRect();
-   return {editor:Math.min(editor.bottom,node.getBoundingClientRect().bottom)-editor.top,validation:validation.top};
+   const header=node.querySelector('.task-detail-header').getBoundingClientRect();
+   return {editor:Math.min(editor.bottom,node.getBoundingClientRect().bottom)-editor.top,validation:validation.top,validationBottom:validation.bottom,headerTop:header.top,headerBottom:header.bottom,viewport:innerHeight};
   });
-  assert(bounds.editor>=350&&bounds.validation>=0,'report occupies usable height and approval is visible');
+  await page.screenshot({path:cfg.screenshot});
+  assert(bounds.editor>=350&&bounds.validation>=bounds.headerTop&&bounds.validationBottom<=Math.min(bounds.headerBottom,bounds.viewport),'report occupies usable height and approval is visible: '+JSON.stringify(bounds));
   const fits=await page.$eval(dialog,node=>{
    const rect=node.getBoundingClientRect();
    return rect.top>=0&&rect.left>=0&&rect.bottom<=innerHeight&&rect.right<=innerWidth;
   });
   assert(fits,'dialog stays within the viewport');
-  await page.screenshot({path:cfg.screenshot});
   console.log('PASS '+cfg.lang+' submitted report opens first, Monaco search and responsive file tree');
   if(cfg.eligible){
    await page.click(dialog+' [data-file-id="original:support.md"]');

@@ -5766,3 +5766,93 @@ The runner refuses to start when a tracked file is modified or an untracked
 Rust or Cargo file exists. It refuses failed Git observations and reads NUL-delimited status to preserve paths with escapes. It records `HEAD`, its tree, the manifest base and
 its ancestry, reads that state again after the last Cargo process and fails
 when it changed (`sources.stable`). Git-ignored files are outside this control.
+
+
+## Operator correction public recipe / Recette publique de correction
+
+`recipes/operator-correction-public.json` exercises an isolated provider-free Root through the actual CLI, protected HTTP and served cockpit. Set `SWARM_STATUS_CONTRACT_BINARY` to the frozen normal candidate and `SWARM_CORRECTION_EVIDENCE_PARENT` to an admitted external evidence directory. The fixture loader uses the checkout’s saved `runtime_temporary_directory`; keep fixtures and Cargo outputs on the admitted volume. The browser checks FR/EN, both themes, 390/1280 widths, Escape/focus, literal text, pending/withdrawn receipts, and actual served asset bytes. CLI/API refusal/replay tests are retained in `swarm-cli/tests/task_correct.rs` and `swarm-web/tests/service.rs`; run these on the same candidate. No provider, live Root, local installation, P7 qualification or independent acceptance is performed by this recipe. Use the runner `verify` on the retained result.
+
+La recette utilise une racine isolée sans fournisseur et le binaire normal figé. Les variables ci-dessus pointent vers le candidat et les preuves sur volume admis ; les réglages de fixture du checkout conservent leur rôle. Les assertions portent sur le dialogue servi, les reçus et les octets des ressources. Les refus/rejeux CLI/API restent à exécuter sur le même candidat ; aucun succès de recette ne vaut installation, P7 ou acceptation indépendante.
+
+The operator correction browser recipe observes Puppeteer `pageerror`/`requestfailed` and CDP `Runtime.consoleAPICalled` application errors separately. A blank-page `console.error` witness validates every observer before the real path. Chromium's synthetic network errors are correlated by CDP `networkRequestId` with the actual same-origin GET `/api/v1/action`, exact work/task and canonical revision, HTTP409, and decoded `failure.code=task-review-submission-required`. Only this proven fixture refusal is expected; other requests/statuses/codes, missing IDs, duplicate errors, read failures and application errors still fail. Node unit counterexamples exercise these boundaries; the real Chromium witness remains required. Records omit console text, arguments, URLs, query strings, bodies and credentials. Failed runs retain safe event metadata in `failure.json`; original/cleanup causes propagate, with stdin credentials and URLs redacted in diagnostic stacks. No product permission/status or browser watchdog changes.
+
+La recette distingue erreurs de page/requête, console applicative CDP et erreurs réseau Chromium. Un témoin `console.error` sur page vierge précède chaque parcours. Seul le refus de précontrôle prouvé (GET exact, mission/tâche/révision, HTTP409, code JSON `task-review-submission-required`, identifiant de requête CDP) est attendu. Tout autre statut, code, requête, identifiant absent, doublon, erreur de lecture ou erreur applicative reste en échec. Les contre-exemples Node complètent le témoin Chromium réel. Les événements conservés ne contiennent ni texte/argument console, URL, paramètres, corps ou identifiants de session. Les échecs gardent leurs métadonnées et les causes originales/de fermeture ; les piles de diagnostic expurgent la clé de fixture et les URL. Aucun droit, statut HTTP produit ou watchdog n’est modifié.
+
+The operator-correction raw fixture seeds register the actual engine identity UDF in Rust. Python builds the existing `identity_plan_probe` through `memory_files_oracle.build_projection` in a separate fixture target, retaining build inputs/argv/hash and real v1 results. Callbacks accept only the exact probe-hashed prior/next bodies; unknown input refuses and the identity plan must stay unchanged. All triggers remain active. CI retains probe and seed channels separately from the normal product binary; no provider or installation is performed.
+
+The HTTP citation fixture uses the existing `sha2_csrf` SHA-256 alias and encodes its output byte by byte as two lowercase hex digits, including leading zero bytes. This avoids requiring `LowerHex` on the digest output type; changing the encoding must not change the algorithm, stored hash contract or citation/refusal assertions. Compile the `swarm-web` integration target `service`, then run its named `operator_correction` tests and the public recipe on the exact candidate. A compiler failure leaves the browser recipe unexecuted, not passed.
+
+La fixture HTTP de citation utilise l’alias SHA-256 `sha2_csrf` existant et encode chaque octet en deux chiffres hexadécimaux minuscules, zéros initiaux compris. Elle ne requiert pas `LowerHex` sur le type de sortie du condensat ; cette adaptation ne change ni l’algorithme, ni le contrat du hash enregistré, ni les assertions de citation/refus. Compiler la cible d’intégration `service` de `swarm-web`, puis exécuter ses tests nommés `operator_correction` et la recette publique sur le candidat exact. Un échec de compilation laisse la recette navigateur non exécutée, jamais réussie.
+
+Les seeds bruts de correction opérateur enregistrent la fonction SQL réelle du moteur en Rust. Python construit la sonde existante dans une cible de fixture séparée et conserve intrants, commande, empreinte et résultats réels v1. Le callback refuse tout corps inconnu ; le plan d’identité doit rester inchangé et tous les triggers restent actifs. La CI conserve les preuves de sonde et de seed distinctes du binaire produit normal ; aucun fournisseur ni installation.
+
+
+PR 269 browser oracle: a request classified earlier does not suppress later
+contradictory status, request identity or load outcome events. Such events remain
+failing observations, including while the response body read is pending; earlier
+records are retained as history. Six named synthetic regression cases cover these
+two arrival timings. This event-sequence coverage does not prove future traffic
+cannot occur after the documented CDP fence.
+
+Oracle navigateur PR 269 : un verdict antérieur ne masque pas un changement tardif
+de statut, d'identité de requête ou d'issue de chargement. Ces contradictions restent
+des observations en échec, même pendant la lecture du corps ; les observations
+antérieures restent dans l'historique. Six régressions nommées couvrent les deux
+ordres d'arrivée. Cette couverture ne prouve pas l'absence de trafic après la
+barrière CDP documentée.
+
+
+PR269 fixture coherence / cohérence de fixture :
+
+The correction fixture retains an interrupted Task attempt and its matching
+synthetic terminal Agent in one transaction, with identity triggers and foreign
+keys active. A protected mission-status read must return the actual task before
+the browser starts. The old orphan attempt produced a real HTTP500 refusal;
+it is corrected in fixture data, never filtered from network errors. The blocked
+UI does not request validation preview: one explicitly labelled read-only fixture
+witness exercises its HTTP409 refusal, and the CDP fence drains body reads before
+asserting that witness was observed. No worker execution or acceptance is inferred.
+CI builds its own separate real projection probe. Local diagnosis can explicitly
+pass `--projection-probe PATH --projection-probe-sha256 FULL_SHA256` to the Python
+journey; paired arguments and exact bytes are required. That optional selection is
+recorded as diagnostic only and never qualifies its compiler provenance or the
+normal production profile.
+
+La fixture garde une tentative interrompue et son Agent historique synthétique
+apparié dans une transaction, sous triggers d'identité et clés étrangères actifs.
+Une lecture protégée du statut doit retrouver la tâche avant le navigateur.
+L'ancienne tentative orpheline causait un vrai refus HTTP500 : les données de
+fixture sont corrigées, sans exclusion de cette erreur. L'interface bloquée ne
+requiert pas le précontrôle de validation ; un témoin explicite en lecture seule
+exerce son refus409. La barrière CDP termine les lectures avant l'assertion du
+témoin. Aucun worker réellement exécuté ni acceptation n'est déduit. En CI, le
+probe réel est construit séparément. La sélection locale explicite d'un probe et
+de son empreinte complète reste un diagnostic, jamais une preuve de compilation
+ni le profil de production.
+
+
+Task-detail reachability / accès au détail : `tests/workbench_task_detail_test.cjs`
+loads the actual workbench component in Chromium with supplied neutral task
+projections. It checks the identity-bound detail entry, current-trigger focus
+after repaint, and rejection of a connected stale callback from another Work.
+`node tests/workbench_task_detail_test.cjs ABSOLUTE_FRESH_OUTPUT [SOURCE]` requires
+an explicit output directory; SOURCE is for a retained before-fix counterexample.
+This component fixture does not establish protected service behavior or embedded
+assets. The public correction journey separately clicks the real inspector entry
+and checks focus in FR/EN, both themes, on the served normal binary.
+
+Le test de composant utilise le vrai code dans Chromium, avec des projections
+neutres fournies. Il vérifie l'entrée par identité, le focus après rerendu et le
+rejet d'un ancien bouton connecté d'une autre mission. Le dossier de sortie est
+explicite et neuf ; la source optionnelle sert au contre-exemple conservé.
+Cette fixture ne prouve ni le service protégé ni les ressources embarquées : la
+recette publique vérifie séparément le binaire normal réellement servi.
+
+PR269 task-detail layout regression / régression de mise en page : the permanent
+`task-detail-human-review` recipe retains its350px usable report assertion and
+now checks the whole approval control inside the visible header. The header
+scrolls independently and is keyboard-focusable; its30% CSS bound is presentation,
+not an execution/retention policy. Original CI geometry failure is retained, and
+a fresh normal served candidate must exercise both this recipe and operator
+corrections before another CI push. / La hauteur du rapport et la visibilité du
+contrôle restent exigées, sans abaisser les assertions pour obtenir un succès.

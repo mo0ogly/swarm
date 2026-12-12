@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "id": "operator-correction-public",
+  "inputs": [
+    "rust/crates/swarm-engine/src/operator_correction.rs",
+    "rust/crates/swarm-engine/src/operator_correction_request.rs",
+    "rust/crates/swarm-engine/src/agent_launch.rs",
+    "rust/crates/swarm-engine/src/root_store.rs",
+    "rust/crates/swarm-web/src/service.rs",
+    "rust/crates/swarm-web/src/service/operator_correction.rs",
+    "rust/crates/swarm-web/tests/service.rs",
+    "rust/crates/swarm-cli/tests/task_correct.rs",
+    "rust/crates/swarm-authority/src/policy.rs",
+    "rust/crates/swarm-authority/tests/policy.rs",
+    "tests/operator_correction_ui.cjs",
+    "tests/rust_operator_correction_public.py",
+    "web/cockpit-native.js",
+    "web/swarm-workbench.js",
+    "web/swarm-workbench.css",
+    "web/i18n-en.js",
+    "locales/en.json",
+    "tools/verification/recipes/operator-correction-public.json",
+    "rust/crates/swarm-engine/src/activity_entry.rs",
+    "tests/memory_files_oracle.py",
+    "tests/instruction_oracle.py",
+    "tests/rust_agent_model_route.py",
+    "rust/crates/swarm-engine/examples/identity_plan_probe.rs",
+    "rust/crates/swarm-engine/src/identity_plan.rs",
+    "rust/crates/swarm-engine/src/identity_plan_rules.rs",
+    "rust/crates/swarm-engine/src/identity_plan_heads.sql",
+    "rust/Cargo.lock",
+    "rust/crates/swarm-engine/Cargo.toml",
+    "rust/Cargo.toml",
+    "tests/rust_native_http_cli.py",
+    "tests/operator_correction_observer.cjs",
+    "tests/operator_correction_observer.test.cjs",
+    "tests/workbench_task_detail_test.cjs",
+    "version_history.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "correction-served-browser",
+      "command": [
+        "python3",
+        "-c",
+        "import os,subprocess,tempfile\nfrom pathlib import Path\np=Path(tempfile.mkdtemp(prefix='correction-public-',dir=os.environ['SWARM_CORRECTION_EVIDENCE_PARENT']))/'journey'\nsubprocess.run(['python3','tests/rust_operator_correction_public.py','--binary',os.environ['SWARM_STATUS_CONTRACT_BINARY'],'--output',str(p)],check=True)\nprint('REPLAY_EVIDENCE '+str(p))"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "OPERATOR_CORRECTION_PUBLIC_PASS",
+        "REPLAY_EVIDENCE"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

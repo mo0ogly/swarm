@@ -10,6 +10,7 @@ pub(crate) fn text(raw: &[u8]) -> String { crate::text::go_utf8(raw) }
 fn label(kind: &str) -> String {
     match kind {
         "assist-action" => "Action conseillée par l’IA",
+        "operator-correction" => "Correction opérateur",
         "mission.start" => "Configuration de la mission",
         "mission-policy" => "Autorisation de la mission",
         "dispatch" => "Ordonnancement",
@@ -196,6 +197,17 @@ pub(crate) fn control(
     kind: String,
     message: String,
 ) -> Result<ActivityEntry, E> {
+    if kind == "operator-correction" {
+        let value: crate::operator_correction_request::CorrectionTransition = serde_json::from_str(&message)
+            .map_err(|e| E::caused("operator-correction-event-invalid",e))?;
+        value.validate()?;
+        if value.at != at { return Err(E::Refused("operator-correction-event-invalid")); }
+        return Ok(ActivityEntry {
+            at, rank: activity_rank(ActivitySource::Cockpit, sequence), origin: "moteur".into(),
+            label: label(&kind), kind, task_id: value.task_id,
+            message: format!("Correction {} · {} · {} · {}",value.correction_id,value.state,value.attempt_id,value.sequence),
+        });
+    }
     let message = if kind == "assist-action" {
         #[derive(Default, Deserialize)]
         #[serde(default)]

@@ -74,6 +74,8 @@ pub enum WorkEngineError {
     ValidationController(Box<crate::AgentLaunchError>),
     Budget(crate::BudgetError),
     TaskModel(crate::AgentLaunchError),
+    /// Operator correction register refusal (`task.correct`, `task.correct-withdraw`).
+    Correction(crate::AgentLaunchError),
     /// Strict graph proposal/rights failure, retaining safe code and cause.
     Graph(crate::AgentLaunchError),
     Quota(crate::AgentLaunchError),
@@ -127,7 +129,7 @@ impl WorkEngineError {
             Self::PlanningControl(e) => e.code(),
             Self::PlanningBootstrap(e) | Self::PlanningActivation(e) | Self::ValidationController(e) => e.code(),
             Self::Budget(e) => e.code(),
-            Self::TaskModel(e) | Self::Quota(e) | Self::Graph(e) => e.code(),
+            Self::TaskModel(e) | Self::Quota(e) | Self::Graph(e) | Self::Correction(e) => e.code(),
             Self::TaskReport(e) => e.code(),
             Self::Guard(e) => e.code(),
             Self::Change(e) => e.code(),
@@ -170,7 +172,7 @@ impl fmt::Display for WorkEngineError {
             Self::PlanningControl(e) => fmt::Display::fmt(e, f),
             Self::PlanningBootstrap(e) | Self::PlanningActivation(e) | Self::ValidationController(e) => fmt::Display::fmt(e, f),
             Self::Budget(e) => fmt::Display::fmt(e, f),
-            Self::TaskModel(e) | Self::Quota(e) | Self::Graph(e) => fmt::Display::fmt(e, f),
+            Self::TaskModel(e) | Self::Quota(e) | Self::Graph(e) | Self::Correction(e) => fmt::Display::fmt(e, f),
             Self::TaskReport(e) => fmt::Display::fmt(e, f),
             Self::Task(e) => fmt::Display::fmt(e, f),
             Self::Gate(e) => fmt::Display::fmt(e, f),
@@ -202,7 +204,7 @@ impl Error for WorkEngineError {
             Self::PlanningControl(e) => Some(e),
             Self::PlanningBootstrap(e) | Self::PlanningActivation(e) | Self::ValidationController(e) => Some(e.as_ref()),
             Self::Budget(e) => Some(e),
-            Self::TaskModel(e) | Self::Quota(e) | Self::Graph(e) => Some(e),
+            Self::TaskModel(e) | Self::Quota(e) | Self::Graph(e) | Self::Correction(e) => Some(e),
             Self::TaskReport(e) => Some(e),
             Self::Guard(e) => Some(e),
             Self::Change(e) => Some(e),
@@ -423,6 +425,14 @@ impl<'a, E: WorkEnvironment> WorkEngine<'a, E> {
         } else {
             None
         };
+        let correction = match kind {
+            "task.correct" | "task.correct-withdraw" => Some((
+                crate::decode_task_correction_request(raw, kind == "task.correct-withdraw")
+                    .map_err(WorkEngineError::Correction)?,
+                kind == "task.correct-withdraw",
+            )),
+            _ => None,
+        };
         let memory = if let Some(action) = kind.strip_prefix("memory.") {
             Some((
                 crate::project_memory::decode_project_memory_request(raw, action)
@@ -508,6 +518,22 @@ impl<'a, E: WorkEnvironment> WorkEngine<'a, E> {
                     ))
                 })?,
             )
+        } else if let Some((change, _)) = &correction {
+            (
+                Request {
+                    schema_version: change.schema_version,
+                    event_id: change.event_id.clone(),
+                    expected_revision: change.expected_revision,
+                    id: change.task_id.clone(),
+                    ..Default::default()
+                },
+                crate::encode_model(change).map_err(|e| {
+                    WorkEngineError::Correction(crate::AgentLaunchError::caused(
+                        "operator-correction-request-encoding",
+                        e,
+                    ))
+                })?,
+            )
         } else if let Some((change, _)) = &memory {
             (
                 Request {
@@ -583,6 +609,7 @@ impl<'a, E: WorkEnvironment> WorkEngine<'a, E> {
                     quota: quota.as_ref(),
                     reviewer_model: reviewer_model.as_ref(),
                     task_model: task_model.as_ref(),
+                    correction: correction.as_ref().map(|(r, w)| (r, *w)),
                     task_report: task_report.as_ref(),
                     memory: memory.as_ref().map(|(r, a)| (r, a.as_str())),
                     gate: gate.as_ref(),
@@ -716,6 +743,8 @@ struct Invocation<'a> {
     quota: Option<&'a crate::QuotaChange>,
     reviewer_model: Option<&'a crate::ReviewerModelRequest>,
     task_model: Option<&'a crate::TaskModelRequest>,
+    /// Decoded operator correction request and whether it is a withdrawal.
+    correction: Option<(&'a crate::TaskCorrectionRequest, bool)>,
     task_report: Option<&'a crate::TaskReportRequest>,
     memory: Option<(&'a crate::ProjectMemoryRequest, &'a str)>,
     gate: Option<&'a crate::GateRequest>,
@@ -755,6 +784,7 @@ fn apply<E: WorkEnvironment>(
         quota,
         reviewer_model,
         task_model,
+        correction,
         task_report,
         memory,
         budget,
@@ -773,6 +803,7 @@ fn apply<E: WorkEnvironment>(
         && quota.is_none()
         && reviewer_model.is_none()
         && task_model.is_none()
+        && correction.is_none()
         && task_report.is_none()
         && memory.is_none()
         && graph.is_none()
@@ -908,6 +939,20 @@ fn apply<E: WorkEnvironment>(
             ))?;
             crate::task_model::apply(tx, root, &mut candidate, request, settings, environment)
                 .map_err(WorkEngineError::TaskModel)?;
+        }
+        "task.correct" | "task.correct-withdraw" => {
+            let (request, withdraw) = correction.ok_or(WorkEngineError::UnportedStatus)?;
+            let settings = planning_settings.ok_or(WorkEngineError::Correction(
+                crate::AgentLaunchError::Refused("operator-correction-settings-required"),
+            ))?;
+            #[cfg(target_os = "linux")]
+            crate::operator_correction::apply_request(tx, &candidate, request, withdraw, settings, environment)
+                .map_err(WorkEngineError::Correction)?;
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = (request, withdraw, settings);
+                return Err(WorkEngineError::UnportedStatus);
+            }
         }
         "memory.select" | "memory.admit" | "memory.replace" | "memory.withdraw" => {
             let action = kind.strip_prefix("memory.").ok_or(WorkEngineError::UnportedStatus)?;

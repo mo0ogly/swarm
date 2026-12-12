@@ -269,3 +269,11 @@ fn unknown_mutation_is_unclassified_and_routes_are_reviewed() {
     unreviewed.dedup();
     assert!(unreviewed.is_empty(), "engine routes without explicit permission: {unreviewed:?}");
 }
+
+/// Corrections use ordinary mission mutation rights, never the unknown-route grant.
+#[test]
+fn operator_correction_route_uses_existing_mission_permission() {
+ assert_eq!(classify_permission("POST", "/api/v1/task-corrections"), "missions.write");
+ assert_eq!(classify_permission("GET", "/api/v1/task-corrections"), "cockpit.read");
+ assert_eq!(classify_permission("POST", "/api/v1/task-corrections-forged"), "unclassified.write");
+}

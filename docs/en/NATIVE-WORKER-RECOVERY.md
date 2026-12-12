@@ -142,6 +142,35 @@ after its first worker completes on the candidate binary. It compares the
 original journal with the terminal record. The historical comparison mode
 checks refusal on the previous binary in a separate run.
 
+### Correct a task's agent for its next attempt
+
+`swarm-rust task correct WORK --root ROOT --input FILE --json` records an
+operator instruction for the task's **latest attempt**
+(`{"schema_version":1,"event_id":…,"expected_revision":…,"task_id":…,"text":…}`).
+A task without an attempt refuses (`operator-correction-no-attempt`); only one
+instruction may wait per task (`operator-correction-already-pending`); the text
+may not exceed the saved `agent_launch_context_max_bytes` setting, since it will
+enter that prompt. Replaying the same `event_id` records nothing.
+
+When the next attempt is created, in the same transaction, the engine delivers
+the instruction **once** if it addressed the replaced attempt: it appears in an
+"operator correction for this attempt" section, before any summary attachment,
+and the row becomes `delivered` with the new attempt's identifier. If another
+attempt replaced it meanwhile, it becomes `stale` without delivery. A launch
+preview shows the section without consuming the instruction; an instruction
+recorded between preview and launch changes the prompt and the launch refuses
+`agent-launch-context-hash-changed` until a new preview.
+
+`swarm-rust task correct-withdraw` (`correction_id`, `expected_sequence`)
+withdraws an instruction that is still waiting; a stale sequence refuses
+(`operator-correction-state-changed`) without change.
+
+Limits: the instruction grants no right, scope, budget or provider; its delivery
+proves it was written into the prompt, not that it was read or applied. The text
+is kept in the `operator_corrections` register and in the recorded event request
+(`events`), not in the application log. The displayed receipt and the interface modal are not
+delivered yet. Linux engine only.
+
 ### Cost of candidate rechecks
 
 Before and after a managed control runs, Swarm verifies candidate inputs
@@ -765,3 +794,12 @@ proves that preview and closure refuse for the same cause when that
 attribution is altered, and that the check passes when it is intact. A
 successful closure on a complete managed-repository Work is not covered by
 this fixture.
+
+The protected `GET /api/v1/task-corrections?work=W&task=T` route reads task receipts; `POST` with `action=record` or `action=withdraw` uses the CLI request body. Mutations require the ordinary `missions.write` permission, session and CSRF protection. In the Conduite task dialog, “Correct the agent” records an instruction for the next attempt and shows its receipts. Withdrawal requires the displayed sequence. After a lost reply or failed readback, refresh the mission before another action; there is no automatic retry. Text stays plain text, rights stay unchanged, and the effect stays “not established”. The register and route are Linux only; the request decoder is portable.
+
+Receipts distinguish the dated lifecycle, the engine decision and the agent decision (not established without an explicit acknowledgement; route B remains outside this lot). A citation may be observed in a retained handoff report for the same task and current attempt: the protected reader checks containment, the saved size policy and the digest before looking for its exact identifier as a complete token (the prompt carries `Correction-ID`). Citation, digest and date never prove application. Missing reports and other-attempt reports stay explicit; read or hash failures refuse without empty success. Each register transition writes a structured `operator-correction` activity event in the same transaction, without correction text. Replay and rolled-back preview publish no duplicate. The reader validates fields and preserves task binding.
+
+
+In Conduite, selecting a task in the graph or Lanes displays its inspector. The inspector’s “Task details” button opens the files/corrections dialog by Work/task identity, including neutral projections such as `intervention`. States and rights remain unchanged. Closing returns focus to the current trigger in the same Work/task; a stale reference never selects a same-ID task in another Work.
+
+The task dialog limits its header to30% of its height and makes that area keyboard-scrollable. This presentation bound limits correction-history expansion, without limiting receipts or operations. The human-review recipe keeps its report-height assertion and requires the approval control within the visible header area.

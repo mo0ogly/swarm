@@ -112,7 +112,39 @@
   }
   return value.data;
  }
- const taskReview=Object.freeze({preview:previewTaskReview,accept:acceptTaskReview,original:readTaskOriginal,read});
+ /** Record or withdraw one operator correction using the protected route.
+  * The current Work/revision is rechecked before POST. A transport or readback
+  * failure is uncertain and is never retried. Refresh uses the recorded Work,
+  * not a locally incremented revision. No provider or permission is changed. */
+ async function changeCorrection(id,task,revision,action,fields,isCurrent){
+  const ticket=generation;
+  const currentIntent=()=>ticket===generation&&selected===id&&works.find(w=>w.id===id)?.revision===revision&&isCurrent();
+  if(!currentIntent())throw failure('task-review-revision-changed');
+  const session=await read('/api/v1/native-session');
+  if(typeof session?.csrf_token!=='string'||!/^[0-9a-f]{64}$/.test(session.csrf_token))throw failure('web-native-session-invalid');
+  if(!currentIntent())throw failure('task-review-revision-changed');
+  let response,value;
+  try{
+   response=await fetch('/api/v1/task-corrections?'+new URLSearchParams({work:id,action}),{
+    method:'POST',credentials:'same-origin',headers:{Accept:'application/json','Content-Type':'application/json','X-Swarm-CSRF':session.csrf_token},
+    body:JSON.stringify({schema_version:1,event_id:'correction-'+crypto.randomUUID(),expected_revision:revision,task_id:task,...fields})});
+   value=await response.json();
+  }catch(cause){throw failure('web-native-correction-outcome-unknown',cause)}
+  if(!response.ok){
+   if(value?.recorded_work||response.status>=500)throw failure('web-native-correction-outcome-unknown');
+   throw responseFailure(value,'web-native-correction-refused',true);
+  }
+  if(!Array.isArray(value))throw failure('web-native-correction-outcome-unknown');
+  const observed=await read('/api/v1/planning?'+new URLSearchParams({work:id}))
+   .catch(cause=>{throw failure('web-native-correction-readback-unconfirmed',cause)});
+  if(observed?.id!==id||!Number.isSafeInteger(observed.revision)||observed.revision<=revision)
+   throw failure('web-native-correction-readback-unconfirmed');
+  works=works.map(w=>w.id===id&&w.revision<=observed.revision?observed:w);
+  if(ticket===generation&&selected===id)await select(id,true);
+  return observed;
+ }
+
+ const taskReview=Object.freeze({preview:previewTaskReview,accept:acceptTaskReview,original:readTaskOriginal,read,correct:changeCorrection});
  /** Read safe engine codes for this Work and the observed control revision.
   * Reject missing, stale or malformed data and propagate safe transport codes. */
  async function readLaunchDiagnostics(id, control){

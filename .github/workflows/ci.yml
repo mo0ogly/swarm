@@ -248,6 +248,21 @@ jobs:
           python3 tests/rust_trust_governance.py --binary bin/swarm --output "$output/flow"
       - name: Check configured worker admission and extractive summary scope
         run: TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test agent_launch
+      - name: Check operator correction CLI, API and access policy
+        run: |
+          TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-cli --test task_correct -- --nocapture
+          TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-web --test service operator_correction_ -- --nocapture
+          TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-authority --test policy operator_correction_route_uses_existing_mission_permission -- --exact --nocapture
+          node --test tests/operator_correction_observer.test.cjs
+          TMPDIR="$SWARM_RUNNER_TMPDIR" TMP="$SWARM_RUNNER_TMPDIR" TEMP="$SWARM_RUNNER_TMPDIR" XDG_CACHE_HOME="$SWARM_RUNNER_TMPDIR/operator-correction-task-detail/cache" node tests/workbench_task_detail_test.cjs "$SWARM_RUNNER_TMPDIR/operator-correction-task-detail"
+      - name: Check operator correction in the served cockpit
+        run: |
+          export SWARM_STATUS_CONTRACT_BINARY="$PWD/bin/swarm"
+          export SWARM_CORRECTION_EVIDENCE_PARENT="$SWARM_RUNNER_TMPDIR"
+          python3 tools/verification/recipe.py run --recipe tools/verification/recipes/operator-correction-public.json --output .cache/ci-operator-correction
+          python3 tools/verification/recipe.py verify --evidence .cache/ci-operator-correction
+        env:
+          CHROME_BIN: /usr/bin/google-chrome
       - name: Check admitted settlement fixture placement
         shell: bash
         run: |
@@ -347,6 +362,16 @@ jobs:
         with:
           name: cockpit-recipe-diagnostics
           path: |
+            .cache/ci-operator-correction/
+            ${{ env.SWARM_RUNNER_TMPDIR }}/operator-correction-task-detail/*.json
+            ${{ env.SWARM_RUNNER_TMPDIR }}/correction-public-*/journey/attempt-body-projection-*
+            ${{ env.SWARM_RUNNER_TMPDIR }}/correction-public-*/journey/projection-probe/*.json
+            ${{ env.SWARM_RUNNER_TMPDIR }}/correction-public-*/journey/projection-probe/*.stdout
+            ${{ env.SWARM_RUNNER_TMPDIR }}/correction-public-*/journey/projection-probe/*.stderr
+            ${{ env.SWARM_RUNNER_TMPDIR }}/correction-public-*/journey/result.json
+            ${{ env.SWARM_RUNNER_TMPDIR }}/correction-public-*/journey/browser/
+            ${{ env.SWARM_RUNNER_TMPDIR }}/correction-public-*/journey/browser.stdout
+            ${{ env.SWARM_RUNNER_TMPDIR }}/correction-public-*/journey/browser.stderr
             .cache/ci-exchange-navigation/result.json
             .cache/ci-exchange-navigation/failure.txt
             .cache/ci-exchange-navigation/browser.stderr
@@ -367,6 +392,10 @@ jobs:
             .cache/ci-task-detail-human-review/result.json
             .cache/ci-task-detail-human-review/step-*.stdout
             .cache/ci-task-detail-human-review/step-*.stderr
+            ${{ env.SWARM_RUNNER_TMPDIR }}/ci-task-detail-human-review/*-detail.png
+            ${{ env.SWARM_RUNNER_TMPDIR }}/ci-task-detail-human-review/*-help.png
+            ${{ env.SWARM_RUNNER_TMPDIR }}/ci-task-detail-human-review/*.stdout
+            ${{ env.SWARM_RUNNER_TMPDIR }}/ci-task-detail-human-review/*.stderr
             .cache/ci-cockpit/step-*.json
             .cache/ci-cockpit/step-*.stdout
             .cache/ci-cockpit/step-*.stderr

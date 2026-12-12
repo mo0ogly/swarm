@@ -144,6 +144,36 @@ vérifie cette reprise sur le binaire candidat, après un premier worker. Elle
 compare le journal d’origine avec la fiche terminale. Le mode de comparaison
 historique conserve le refus du binaire précédent dans une exécution distincte.
 
+### Corriger l’agent d’une tâche pour sa prochaine tentative
+
+`swarm-rust task correct WORK --root ROOT --input FILE --json` enregistre une
+consigne de l’opérateur pour la **dernière tentative** de la tâche
+(`{"schema_version":1,"event_id":…,"expected_revision":…,"task_id":…,"text":…}`).
+Une tâche sans tentative refuse (`operator-correction-no-attempt`) ; une seule
+consigne peut attendre par tâche (`operator-correction-already-pending`) ; le
+texte ne peut dépasser le réglage enregistré `agent_launch_context_max_bytes`,
+puisqu’il entrera dans ce prompt. Le rejeu du même `event_id` n’enregistre rien.
+
+À la création de la tentative suivante, dans la même transaction, le moteur
+remet la consigne **une seule fois** si elle visait la tentative remplacée :
+elle apparaît dans une section « Correction de l’opérateur pour cette
+tentative », avant l’éventuelle pièce jointe de synthèse, et la ligne passe à
+`delivered` avec l’identifiant de la nouvelle tentative. Si une autre tentative
+l’a remplacée entre-temps, elle passe à `stale` sans être remise. L’aperçu du
+lancement montre la section sans consommer la consigne ; une consigne
+enregistrée entre l’aperçu et le lancement change le prompt et le lancement
+refuse `agent-launch-context-hash-changed` jusqu’à un nouvel aperçu.
+
+`swarm-rust task correct-withdraw` (`correction_id`, `expected_sequence`) retire
+une consigne qui attend encore ; une séquence périmée refuse
+(`operator-correction-state-changed`) sans modification.
+
+Limites : la consigne n’accorde aucun droit, périmètre, budget ni fournisseur ;
+sa remise prouve l’écriture dans le prompt, pas sa lecture ni son application.
+Le texte est conservé dans le registre `operator_corrections` et dans la requête
+de l’événement enregistré (`events`), pas dans le journal applicatif. Le reçu affiché et la modale de
+l’interface ne sont pas encore livrés. Moteur Linux uniquement.
+
 ### Coût des relectures du candidat
 
 Avant et après l’exécution d’un contrôle géré, Swarm vérifie les entrées et
@@ -802,3 +832,12 @@ l’aperçu et la clôture refusent pour la même cause quand cette attribution
 est altérée, et que le contrôle passe quand elle est intacte. Une clôture
 aboutie sur une mission à dépôt géré complète n’est pas couverte par cette
 fixture.
+
+La route protégée `GET /api/v1/task-corrections?work=W&task=T` lit les reçus de la tâche ; `POST` avec `action=record` ou `action=withdraw` utilise le même corps que les commandes CLI. Les mutations exigent les droits `missions.write`, la session et la protection CSRF ordinaires. Dans Conduite, la fiche de tâche propose « Corriger l’agent », une consigne pour la prochaine tentative et le fil des reçus. Le retrait exige la séquence affichée. Après une réponse perdue ou une relecture impossible, actualiser la mission avant toute nouvelle action ; aucun rejeu automatique. Les textes sont affichés comme texte, les droits ne changent pas, et l’effet reste « non établi ». Le registre et cette route sont Linux uniquement ; le décodeur de requête reste portable.
+
+Les reçus distinguent le cycle de vie daté, la décision du moteur et la décision de l’agent (non établie sans accusé explicite ; la route B reste hors lot). Une citation peut être observée dans un rapport de handoff enregistré pour la même tâche et sa tentative courante : le lecteur protégé contrôle le chemin, la limite persistée et l’empreinte avant de chercher son identifiant exact comme jeton complet (le prompt porte `Correction-ID`). La citation, son empreinte et sa date ne prouvent pas l’application. L’absence de rapport et un rapport d’une autre tentative restent explicites ; lecture ou empreinte en échec refusent sans succès vide. Chaque transition du registre écrit dans la même transaction un événement structuré `operator-correction` dans le journal d’activité, sans texte de consigne. Rejeu et aperçu annulé ne publient aucun doublon. Le lecteur valide les champs et garde la liaison à la tâche.
+
+
+Dans Conduite, sélectionner une tâche dans le graphe ou les Couloirs affiche son inspecteur. Son bouton « Détail de la tâche » ouvre la modale des pièces et corrections par identité de mission/tâche, même pour une projection neutre telle que `intervention`. Les états et droits restent inchangés. Fermer rend le focus au déclencheur courant de la même mission/tâche ; une ancienne référence ne sélectionne jamais la même ID d’une autre mission.
+
+Le dialogue borne son en-tête à30% de sa hauteur et le rend défilant au clavier : ce choix de présentation limite l’expansion de l’historique des corrections, sans limiter les reçus ni les opérations. La recette de revue humaine maintient le seuil de hauteur utile du rapport et exige que le bouton de validation soit dans la partie visible de l’en-tête.

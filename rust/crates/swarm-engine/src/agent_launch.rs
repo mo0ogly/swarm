@@ -562,6 +562,10 @@ struct PromptContext<'a> {
     original_next: &'a str,
     guard_snapshot: &'a crate::AgentGuardSnapshot,
     model: &'a crate::provider_model_route::ModelRoutePreparation,
+    /// Operator correction delivered to this attempt by `operator_correction::deliver`
+    /// in the same transaction, if any. Rendered as its own section before the
+    /// summary attachment; it adds guidance only and grants no right.
+    correction: Option<&'a str>,
     /// Operator extractive attachment (Go `summaryBody`). Go appends it as the
     /// LAST prompt content (agents_store.go:1006); the before-start receipt
     /// check requires the prepared prefix to end with these exact bytes.
@@ -581,6 +585,7 @@ fn prompt(w: &Work, index: usize, context: PromptContext<'_>) -> Result<String, 
         original_next,
         guard_snapshot,
         model,
+        correction,
         summary_body,
     } = context;
     let task = &w
@@ -632,6 +637,9 @@ fn prompt(w: &Work, index: usize, context: PromptContext<'_>) -> Result<String, 
     );
     if let Some(route) = model.route() {
         text.push_str(&format!("\nRequested model route (unverified): level={}, model={}, effort={}, billing={}, policy_sha256={}. This request establishes no actual model, account right, price or execution authority.\n",route.level,route.model,route.effort,route.billing,route.policy_hash));
+    }
+    if let Some(correction) = correction {
+        text.push_str(&format!("\nCorrection de l'opérateur pour cette tentative (remise une seule fois ; elle complète les consignes ci-dessus et n'accorde aucun droit supplémentaire) :\n{correction}\n"));
     }
     // Go appends summaryBody as the very last prompt content in the summary
     // branch (agents_store.go:1006); the managed delivery instructions cannot
@@ -838,6 +846,15 @@ fn stage<E: WorkEnvironment>(
         limits.max_tool_calls = task.plan_tool_limit;
     }
     let original_next = task.next.clone();
+    // The attempt this launch replaces, read before the transition appends the
+    // new one. A recorded operator correction is delivered only if it was
+    // written against exactly this attempt (CR-T3); "" when none exists.
+    let replaced_attempt = task
+        .attempts
+        .as_deref()
+        .and_then(|v| v.last())
+        .map(|v| v.id.clone())
+        .unwrap_or_default();
     a.recheck()?;
     let budget = crate::financial_budget::admission_budget(tx, work)
         .map_err(|e| AgentLaunchError::caused(e.code(), e))?;
@@ -895,6 +912,18 @@ fn stage<E: WorkEnvironment>(
         .map_err(|e| AgentLaunchError::caused("agent-launch-clock", e))?;
     swarm_wire_json::go_rfc3339::parse(&at)
         .map_err(|e| AgentLaunchError::caused("agent-launch-clock", e))?;
+    // Close the task's open correction in this same transaction: delivered to
+    // the new attempt when written against the replaced one, stale otherwise.
+    // Preview rolls this back; a replayed launch returns before reaching here,
+    // so a correction is delivered at most once. No register => no effect.
+    let correction = crate::operator_correction::deliver(
+        tx,
+        work,
+        &r.task_id,
+        &replaced_attempt,
+        &attempt_id,
+        &at,
+    )?;
     let profile = crate::LaunchProfile {
         provider: r.provider.clone(),
         role: "worker".into(),
@@ -948,6 +977,7 @@ fn stage<E: WorkEnvironment>(
             original_next: &original_next,
             guard_snapshot,
             model,
+            correction: correction.as_deref(),
             summary_body: summary_body.as_deref().unwrap_or_default(),
         },
     )?;

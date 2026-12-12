@@ -588,3 +588,121 @@ fn persisted_session_bootstrap_authorizes_then_refuses_csrf_and_preserves_work()
         .unwrap();
     // Existing Fixture::drop checks owned cleanup after this scope.
 }
+
+/// Public correction HTTP flow: valid control precedes auth/input faults;
+/// history binds the task, record/replay/withdraw use the actual Root, and
+/// every rejected request preserves the committed Work and event history.
+#[test]
+fn operator_correction_http_records_replays_withdraws_and_refuses_without_effect() {
+    let f = Fixture::new();
+    let db = rusqlite::Connection::open(f.root.join(".swarm/state.db")).unwrap();
+    swarm_engine::register_identity_plan_projection(&db).unwrap();
+    let mut work = f.snapshot().0;
+    work.tasks.as_mut().unwrap()[0].attempts = Some(vec![swarm_engine::Attempt {
+        id: "a-previous".into(), status: "interrupted".into(), ..Default::default()
+    }]);
+    db.execute("UPDATE works SET body=? WHERE id=?", rusqlite::params![swarm_engine::encode_model(&work).unwrap(), f.work]).unwrap();
+    db.close().unwrap();
+    let service = NativeHttpService::open(&f.root, f.authority()).unwrap();
+    let read = format!("/api/v1/task-corrections?task=task&work={}", f.work);
+    let record = format!("/api/v1/task-corrections?work={}&action=record", f.work);
+    let body = serde_json::json!({"schema_version":1,"event_id":"correct-http","expected_revision":work.revision,"task_id":"task","text":"Use the verified staging destination"});
+    let request = serde_json::to_vec(&body).unwrap();
+    let reply = service.handle(f.request("POST", &record, request.clone())).unwrap();
+    assert_eq!(reply.response.status(), StatusCode::OK);
+    assert_eq!(reply.recorded_work, Some((f.work.clone(), work.revision+1)));
+    let rows: serde_json::Value = serde_json::from_slice(reply.response.body()).unwrap();
+    assert_eq!(rows.as_array().unwrap().len(),1);
+    assert_eq!(rows[0]["state"], "recorded");
+    assert_eq!(rows[0]["attempt_id"], "a-previous");
+    assert_eq!(rows[0]["text"], body["text"]);
+    let before = f.snapshot();
+    let replay = service.handle(f.request("POST", &record, request.clone())).unwrap();
+    assert_eq!(replay.response.status(),StatusCode::OK);
+    assert_eq!(f.snapshot(),before);
+    let got = service.handle(f.request("GET", &read, vec![])).unwrap();
+    assert_eq!(got.response.status(),StatusCode::OK);
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(got.response.body()).unwrap(), rows);
+    for field in ["cookie", "origin", "x-swarm-csrf"] {
+        let mut r = f.request("POST", &record, request.clone());r.headers_mut().remove(field);
+        let refused=service.handle(r).unwrap();
+        assert_eq!(refused.response.status(),StatusCode::FORBIDDEN);
+        assert_eq!(f.snapshot(),before);
+    }
+    for path in [format!("{read}&work={}",f.work),format!("{read}&extra=x"),format!("/api/v1/task-corrections?work={}&task=missing",f.work)] {
+        let refused=service.handle(f.request("GET",&path,vec![])).unwrap();
+        assert!(!refused.response.status().is_success());assert_eq!(f.snapshot(),before);
+    }
+    let bad=service.handle(f.request("GET",&read,b"unexpected".to_vec())).unwrap();
+    assert!(!bad.response.status().is_success());assert_eq!(f.snapshot(),before);
+    let withdraw=format!("/api/v1/task-corrections?action=withdraw&work={}",f.work);
+    let payload=serde_json::json!({"schema_version":1,"event_id":"withdraw-http","expected_revision":before.0.revision,"task_id":"task","correction_id":rows[0]["id"],"expected_sequence":1});
+    let reply=service.handle(f.request("POST",&withdraw,serde_json::to_vec(&payload).unwrap())).unwrap();
+    assert_eq!(reply.response.status(),StatusCode::OK);
+    let closed:serde_json::Value=serde_json::from_slice(reply.response.body()).unwrap();
+    assert_eq!(closed[0]["state"],"withdrawn");assert_eq!(closed[0]["sequence"],2);
+    let settled=f.snapshot();
+    let mut stale=payload;stale["event_id"]="withdraw-again".into();stale["expected_revision"]=settled.0.revision.into();
+    let refused=service.handle(f.request("POST",&withdraw,serde_json::to_vec(&stale).unwrap())).unwrap();
+    assert!(!refused.response.status().is_success());assert_eq!(f.snapshot(),settled);
+    service.close().unwrap();
+}
+
+/// Citation is a same-task/current-attempt/hash observation, never agent
+/// acceptance or application. Fixture report input is explicitly seeded before
+/// observation; foreign/absent handoffs never cause arbitrary document reads.
+/// Handoff hashes encode each SHA-256 byte as two lowercase hex digits,
+/// retaining leading zero bytes without requiring whole-output LowerHex.
+#[test]
+fn operator_correction_report_citation_binds_attempt_hash_and_read_errors() {
+    use sha2_csrf::Digest as _;
+    let f=Fixture::new();
+    let mut work=f.snapshot().0;
+    work.tasks.as_mut().unwrap()[0].attempts=Some(vec![swarm_engine::Attempt {id:"a-previous".into(),status:"interrupted".into(),..Default::default()}]);
+    let db=rusqlite::Connection::open(f.root.join(".swarm/state.db")).unwrap();
+    swarm_engine::register_identity_plan_projection(&db).unwrap();
+    db.execute("UPDATE works SET body=? WHERE id=?",rusqlite::params![swarm_engine::encode_model(&work).unwrap(),f.work]).unwrap();db.close().unwrap();
+    let mut store=RootStore::open(&f.root,true).unwrap();
+    let raw=serde_json::to_vec(&serde_json::json!({"schema_version":1,"event_id":"citation-record","expected_revision":work.revision,"task_id":"task","text":"a"})).unwrap();
+    store.execute_external(&f.work,"task.correct",&raw,&mut SystemEnvironment).unwrap();
+    let id=store.operator_corrections(&f.work,"task").unwrap()[0].id.clone();
+    work=store.read_work(&f.work).unwrap();store.close().unwrap();
+    let at="2026-12-11T21:00:00Z";
+    let report=format!("I considered correction {id}. This is a report claim only.");
+    fs::write(f.root.join("citation-report.md"),&report).unwrap();
+    let sha=sha2_csrf::Sha256::digest(report.as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>();
+    work.tasks.as_mut().unwrap()[0].attempts.as_mut().unwrap().push(swarm_engine::Attempt {id:"a-delivered".into(),status:"completed".into(),ended:at.into(),..Default::default()});
+    work.planning=Some(Box::new(swarm_engine::PlanningState {inbox:Some(vec![swarm_engine::PlanningEvent {kind:"handoff".into(),task:"task".into(),attempt:"a-delivered".into(),at:at.into(),handoff:Some(Box::new(swarm_engine::ExchangeArtifact {path:"citation-report.md".into(),sha256:sha.clone()})),..Default::default()}]),..Default::default()}));
+    let db=rusqlite::Connection::open(f.root.join(".swarm/state.db")).unwrap();
+    swarm_engine::register_identity_plan_projection(&db).unwrap();
+    db.execute("UPDATE works SET body=? WHERE id=?",rusqlite::params![swarm_engine::encode_model(&work).unwrap(),f.work]).unwrap();
+    db.execute("UPDATE operator_corrections SET state='delivered',sequence=2,delivered_attempt='a-delivered',closed_at=? WHERE id=?",rusqlite::params![at,id]).unwrap();
+    let store=RootStore::open(&f.root,false).unwrap();
+    // Short instruction text is not evidence that the correction was referenced.
+    for contents in ["rapport terminé".to_string(),format!("prefix{id}suffix")] {
+        fs::write(f.root.join("citation-report.md"),&contents).unwrap();
+        work.planning.as_mut().unwrap().inbox.as_mut().unwrap()[0].handoff.as_mut().unwrap().sha256=sha2_csrf::Sha256::digest(contents.as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>();
+        db.execute("UPDATE works SET body=? WHERE id=?",rusqlite::params![swarm_engine::encode_model(&work).unwrap(),f.work]).unwrap();
+        let rows=store.operator_corrections(&f.work,"task").unwrap();
+        assert_eq!(rows[0].effect,"not-established");assert_eq!(rows[0].report_status,"not-cited");
+    }
+    fs::write(f.root.join("citation-report.md"),&report).unwrap();
+    work.planning.as_mut().unwrap().inbox.as_mut().unwrap()[0].handoff.as_mut().unwrap().sha256=sha.clone();
+    db.execute("UPDATE works SET body=? WHERE id=?",rusqlite::params![swarm_engine::encode_model(&work).unwrap(),f.work]).unwrap();
+    let rows=store.operator_corrections(&f.work,"task").unwrap();
+    assert_eq!(rows[0].effect,"cited-in-report");assert_eq!(rows[0].agent_decision,"not-established");
+    assert_eq!(rows[0].report_sha256.as_deref(),Some(sha.as_str()));assert_eq!(rows[0].effect_at.as_deref(),Some(at));
+    fs::write(f.root.join("citation-report.md"),"tampered").unwrap();
+    let error=store.operator_corrections(&f.work,"task").err().expect("changed report must refuse");
+    assert_eq!(error.code(),"operator-correction-report-hash-changed");
+    fs::remove_file(f.root.join("citation-report.md")).unwrap();
+    assert!(store.operator_corrections(&f.work,"task").is_err(),"missing file became empty success");
+    work.planning.as_mut().unwrap().inbox.as_mut().unwrap()[0].attempt="foreign-attempt".into();
+    db.execute("UPDATE works SET body=? WHERE id=?",rusqlite::params![swarm_engine::encode_model(&work).unwrap(),f.work]).unwrap();
+    let foreign=store.operator_corrections(&f.work,"task").unwrap();
+    assert_eq!(foreign[0].report_status,"report-for-another-attempt");assert_eq!(foreign[0].effect,"not-established");
+    work.planning.as_mut().unwrap().inbox=Some(vec![]);
+    db.execute("UPDATE works SET body=? WHERE id=?",rusqlite::params![swarm_engine::encode_model(&work).unwrap(),f.work]).unwrap();
+    assert_eq!(store.operator_corrections(&f.work,"task").unwrap()[0].report_status,"absent");
+    db.close().unwrap();store.close().unwrap();
+}

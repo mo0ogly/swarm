@@ -1954,3 +1954,180 @@ fn summary_selection_refuses_reserved_branches() {
         assert_eq!(snapshot(&f.db()), before);
     }
 }
+
+/// Seed the operator correction register with its exact engine schema (no public
+/// command records a correction yet, CR-T4) and one open correction written
+/// against `attempt`. The DDL must stay byte-identical to `operator_correction`.
+fn seed_correction(db: &Connection, work: &str, attempt: &str, text: &str) {
+    db.execute_batch("CREATE TABLE operator_corrections(id TEXT PRIMARY KEY,work_id TEXT NOT NULL REFERENCES works(id),task_id TEXT NOT NULL,attempt_id TEXT NOT NULL,work_revision INTEGER NOT NULL CHECK(work_revision>=0),actor TEXT NOT NULL,recorded_at TEXT NOT NULL,text TEXT NOT NULL CHECK(length(text)>0),state TEXT NOT NULL CHECK(state IN ('recorded','delivered','withdrawn','stale')),sequence INTEGER NOT NULL CHECK(sequence>=1),delivered_attempt TEXT,closed_at TEXT,CHECK((state='recorded' AND closed_at IS NULL AND delivered_attempt IS NULL) OR (state='delivered' AND closed_at IS NOT NULL AND delivered_attempt IS NOT NULL) OR (state IN ('withdrawn','stale') AND closed_at IS NOT NULL AND delivered_attempt IS NULL)));CREATE UNIQUE INDEX operator_corrections_open ON operator_corrections(work_id,task_id) WHERE state='recorded';").unwrap();
+    db.execute(
+        "INSERT INTO operator_corrections VALUES('c1',?,'task',?,1,'operator','2026-12-11T00:00:00Z',?,'recorded',1,NULL,NULL)",
+        rusqlite::params![work, attempt, text],
+    )
+    .unwrap();
+}
+/// State and delivered attempt of the seeded correction.
+fn correction_state(db: &Connection) -> (String, Option<String>) {
+    db.query_row(
+        "SELECT state,delivered_attempt FROM operator_corrections WHERE id='c1'",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+    .unwrap()
+}
+/// CR-T3: a correction written against the attempt this launch replaces is
+/// shown by preview without being consumed, then delivered once to the actual
+/// new attempt in the launch transaction; a replay does not deliver it again.
+#[test]
+fn operator_correction_reaches_only_the_next_attempt_once() {
+    let f = Fixture::new();
+    let db = f.db();
+    let raw: Vec<u8> = db
+        .query_row("SELECT body FROM works WHERE id=?", [&f.work], |r| r.get(0))
+        .unwrap();
+    let mut w = swarm_engine::decode_work(&raw).unwrap();
+    w.tasks.as_mut().unwrap()[0].attempts = Some(vec![swarm_engine::Attempt {
+        id: "a-previous".into(),
+        status: "interrupted".into(),
+        ..Default::default()
+    }]);
+    db.execute(
+        "UPDATE works SET body=? WHERE id=?",
+        rusqlite::params![swarm_engine::encode_model(&w).unwrap(), f.work],
+    )
+    .unwrap();
+    seed_correction(&db, &f.work, "a-previous", "CORRECTION-MARKER");
+    let before = snapshot(&db);
+    db.close().unwrap();
+    let preview = f.run(true).unwrap();
+    assert!(preview.agent.prompt.contains("Correction de l'opérateur"));
+    assert!(preview.agent.prompt.contains("CORRECTION-MARKER"));
+    assert_eq!(snapshot(&f.db()), before, "preview consumed the correction");
+    let mut r = f.request();
+    r.context_hash = preview.agent.context.as_ref().unwrap().sha256.clone();
+    let actual = f.run_with(r.clone(), false).unwrap();
+    assert!(actual.created);
+    assert_eq!(actual.agent.prompt, preview.agent.prompt);
+    assert_eq!(
+        correction_state(&f.db()),
+        ("delivered".into(), Some(actual.agent.attempt_id.clone()))
+    );
+    let settled = snapshot(&f.db());
+    let replay = f.run_with(r, false).unwrap();
+    assert!(!replay.created);
+    assert_eq!(snapshot(&f.db()), settled, "replay delivered again");
+}
+/// CR-T3: a correction written against another attempt is never delivered:
+/// preview omits it and leaves it open; the launch closes it as stale.
+#[test]
+fn operator_correction_for_another_attempt_is_closed_stale_not_delivered() {
+    let f = Fixture::new();
+    let db = f.db();
+    seed_correction(&db, &f.work, "a-other", "STALE-MARKER");
+    let before = snapshot(&db);
+    db.close().unwrap();
+    let preview = f.run(true).unwrap();
+    assert!(!preview.agent.prompt.contains("STALE-MARKER"));
+    assert_eq!(snapshot(&f.db()), before);
+    let actual = f.run(false).unwrap();
+    assert!(actual.created);
+    assert!(!actual.agent.prompt.contains("STALE-MARKER"));
+    assert_eq!(correction_state(&f.db()), ("stale".into(), None));
+}
+/// Run one operator correction command through the public Root mutation path.
+fn correct(
+    f: &Fixture,
+    kind: &str,
+    body: serde_json::Value,
+) -> Result<swarm_engine::RootMutationOutcome, swarm_engine::RootStoreError> {
+    let mut store = RootStore::open(&f.root, true).unwrap();
+    let raw = serde_json::to_vec(&body).unwrap();
+    let result = store.execute_external(&f.work, kind, &raw, &mut SystemEnvironment);
+    store.close().unwrap();
+    result
+}
+/// CR-T4: `task.correct` refuses a task without attempt, records one open
+/// correction against the latest attempt (replay records nothing more), refuses
+/// a second open one, and `task.correct-withdraw` needs the observed sequence.
+#[test]
+fn operator_correction_public_record_replay_refusals_and_withdraw() {
+    let f = Fixture::new();
+    let revision = |f: &Fixture| {
+        let mut store = RootStore::open(&f.root, false).unwrap();
+        let v = store.read_work(&f.work).unwrap().revision;
+        store.close().unwrap();
+        v
+    };
+    let body = |event: &str, revision: i64, text: &str| {
+        serde_json::json!({"schema_version":1,"event_id":event,"expected_revision":revision,"task_id":"task","text":text})
+    };
+    let before = snapshot(&f.db());
+    let refused = correct(&f, "task.correct", body("c-none", f.revision, "FIX")).err().expect("operator correction command must refuse");
+    assert_eq!(refused.code(), "operator-correction-no-attempt");
+    assert_eq!(snapshot(&f.db()), before);
+    for invalid in [
+        body("c-empty", f.revision, "  "),
+        serde_json::json!({"schema_version":1,"event_id":"c-x","expected_revision":f.revision,"task_id":"task","text":"FIX","expected_sequence":1}),
+        serde_json::json!({"schema_version":1,"event_id":"c-x","expected_revision":f.revision,"task_id":"task","text":"FIX","extra":1}),
+    ] {
+        let error = correct(&f, "task.correct", invalid).err().expect("operator correction command must refuse");
+        assert_eq!(error.code(), "operator-correction-request-invalid");
+    }
+    let first = f.run(false).unwrap().agent;
+    let current = revision(&f);
+    let recorded = correct(&f, "task.correct", body("c-1", current, "FIX-ONE")).unwrap();
+    assert!(!recorded.result.replayed);
+    let row: (String, String, String, i64) = f
+        .db()
+        .query_row(
+            "SELECT id,attempt_id,state,sequence FROM operator_corrections WHERE task_id='task'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap();
+    assert_eq!((row.1.as_str(), row.2.as_str(), row.3), (first.attempt_id.as_str(), "recorded", 1));
+    let settled = snapshot(&f.db());
+    let replay = correct(&f, "task.correct", body("c-1", current, "FIX-ONE")).unwrap();
+    assert!(replay.result.replayed);
+    assert_eq!(snapshot(&f.db()), settled);
+    let next = revision(&f);
+    let second = correct(&f, "task.correct", body("c-2", next, "FIX-TWO")).err().expect("operator correction command must refuse");
+    assert_eq!(second.code(), "operator-correction-already-pending");
+    assert_eq!(snapshot(&f.db()), settled);
+    let withdraw = |event: &str, sequence: i64| {
+        serde_json::json!({"schema_version":1,"event_id":event,"expected_revision":next,"task_id":"task","correction_id":row.0,"expected_sequence":sequence})
+    };
+    let stale = correct(&f, "task.correct-withdraw", withdraw("w-1", 2)).err().expect("operator correction command must refuse");
+    assert_eq!(stale.code(), "operator-correction-state-changed");
+    assert_eq!(snapshot(&f.db()), settled);
+    correct(&f, "task.correct-withdraw", withdraw("w-2", 1)).unwrap();
+    let state: String = f
+        .db()
+        .query_row("SELECT state FROM operator_corrections WHERE id=?", [&row.0], |r| r.get(0))
+        .unwrap();
+    assert_eq!(state, "withdrawn");
+}
+
+/// Two actual public launch admissions race on the same recorded revision and
+/// event. One creates the next attempt; a peer either replays or receives the
+/// ordinary busy/refusal. The correction reaches exactly one attempt/event.
+#[test]
+fn operator_correction_concurrent_launches_deliver_only_once() {
+    let f=Fixture::new();
+    let db=f.db();
+    let raw:Vec<u8>=db.query_row("SELECT body FROM works WHERE id=?",[&f.work],|r|r.get(0)).unwrap();
+    let mut work=swarm_engine::decode_work(&raw).unwrap();
+    work.tasks.as_mut().unwrap()[0].attempts=Some(vec![swarm_engine::Attempt {id:"a-previous".into(),status:"interrupted".into(),..Default::default()}]);
+    db.execute("UPDATE works SET body=? WHERE id=?",rusqlite::params![swarm_engine::encode_model(&work).unwrap(),f.work]).unwrap();
+    seed_correction(&db,&f.work,"a-previous","CONCURRENT-CORRECTION");db.close().unwrap();
+    let preview=f.run(true).unwrap();let mut request=f.request();request.context_hash=preview.agent.context.as_ref().unwrap().sha256.clone();
+    let barrier=std::sync::Barrier::new(2);
+    let results=std::thread::scope(|scope|{
+        let run=||{barrier.wait();f.run_with(request.clone(),false).map(|o|o.created).unwrap_or(false)};
+        let a=scope.spawn(run);let b=scope.spawn(run);[a.join().unwrap(),b.join().unwrap()]
+    });
+    assert_eq!(results.into_iter().filter(|created|*created).count(),1);
+    let db=f.db();let state=correction_state(&db);assert_eq!(state.0,"delivered");assert!(state.1.is_some());
+    let delivered:i64=db.query_row("SELECT count(*) FROM cockpit_events WHERE kind='operator-correction' AND json_extract(message,'$.state')='delivered'",[],|r|r.get(0)).unwrap();
+    assert_eq!(delivered,1,"concurrent launch duplicated a delivery event");
+}

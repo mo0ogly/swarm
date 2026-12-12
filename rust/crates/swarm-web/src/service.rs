@@ -40,6 +40,8 @@ mod work_resume;
 mod agent_logs;
 mod task_actions;
 #[cfg(target_os = "linux")]
+mod operator_correction;
+#[cfg(target_os = "linux")]
 mod orchestration_signals;
 mod agent_transcript;
 mod pricing;
@@ -1478,6 +1480,8 @@ impl NativeHttpService {
             "/api/v1/agent-transcript" => self.agent_transcript(request),
             "/api/v1/agent-logs" => self.agent_logs(request),
             "/api/v1/agent-logs/task-actions" => self.task_actions(request),
+            #[cfg(target_os = "linux")]
+            "/api/v1/task-corrections" => self.task_corrections(request),
             #[cfg(target_os = "linux")]
             "/api/v1/agent-logs/task-review-files" => self.task_review_files(request),
             #[cfg(target_os = "linux")]

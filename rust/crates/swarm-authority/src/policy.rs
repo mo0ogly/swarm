@@ -219,7 +219,7 @@ const READ_ONLY_POSTS: [&str; 10] = [
 ];
 
 /// Ordinary work mutations (missions, annotations, visits, graphs...).
-const MISSION_WRITES: [&str; 13] = [
+const MISSION_WRITES: [&str; 14] = [
     "/api/v1/action",
     "/api/v1/mission",
     "/api/v1/lifecycle/missions",
@@ -233,6 +233,7 @@ const MISSION_WRITES: [&str; 13] = [
     "/api/v1/works",
     "/api/v1/paea/git-call",
     "/api/v1/graph-batch",
+    "/api/v1/task-corrections",
 ];
 const PREPARATIONS: &str = "/api/v1/preparations";
 
