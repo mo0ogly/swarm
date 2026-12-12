@@ -270,12 +270,38 @@ def external_run(root, arguments):
     status raises CalledProcessError, and independent postcheck/close failures
     remain grouped with it. The CLI preserves a sole child's exit status. This is placement and
     free-space admission, not a quota, compiler-input proof or OS sandbox.
+    Only the declared built-ins are supported; storage/config/unstable/chdir
+    overrides before Cargo's child delimiter refuse. Conflicting destination
+    environment refuses; both Cargo target and intermediate-build variables are
+    explicitly bound to the admitted target, overriding saved configuration.
+    Compiler wrappers, build scripts and test programs remain trusted code,
+    not confined by this launcher.
     """
     import cargo_space_guard
     require(bool(arguments), 'storage-cargo-arguments-required')
+    # This entry point qualifies these built-in Cargo operations only. Aliases,
+    # install/run/rustc and toolchain/directory switches need their own contract.
+    require(arguments[0] in {'build','check','test','doc','tree','metadata','clippy',
+                             '--version','-V','--help','-h'},
+            'storage-cargo-command-not-supported')
+    head = arguments[:arguments.index('--')] if '--' in arguments else arguments
+    storage_options = ('--target-dir','--build-dir','--artifact-dir','--out-dir','--config')
+    require(not any(word == option or word.startswith(option + '=')
+                    for word in head for option in storage_options)
+            and not any(word.startswith(('-Z','-C')) for word in head),
+            'storage-cargo-storage-option-not-supported')
     raw = os.environ.get('CARGO_TARGET_DIR')
     require(bool(raw), 'storage-cargo-target-required')
     target = canonical(raw)
+    for name in ('CARGO_BUILD_TARGET_DIR','CARGO_BUILD_BUILD_DIR'):
+        value = os.environ.get(name)
+        require(value is None or value == str(target),
+                'storage-cargo-destination-conflict: ' + name)
+    # Environment overrides saved Cargo configuration; command-line config and
+    # destination overrides were refused above. Bind final and intermediate
+    # artifacts to the same admitted target instead of inheriting build.build-dir.
+    environment = dict(os.environ, CARGO_TARGET_DIR=str(target),
+                       CARGO_BUILD_TARGET_DIR=str(target), CARGO_BUILD_BUILD_DIR=str(target))
     with admitted(root, target) as guard:
         require(guard.entry is not None, 'storage-external-target-required')
         mount = Path(guard.entry['mountpoint'])
@@ -304,7 +330,7 @@ def external_run(root, arguments):
                 'CARGO_HOME', 'TMPDIR', 'SWARM_PROTECTED_FIXTURE_AREA')},
             'held_directory_fds': True, 'global_watchdog': None,
         }), file=sys.stderr, flush=True)
-        result = subprocess.run(['cargo', *arguments], cwd=root)
+        result = subprocess.run(['cargo', *arguments], cwd=root, env=environment)
         def postcheck():
             """Retain admission after child completion; no retry or repair."""
             guard.check()

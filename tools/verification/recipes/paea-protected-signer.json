@@ -36,7 +36,7 @@
       "expected_exit": 0,
       "required_stdout": [],
       "required_stderr": [
-        "Ran 17 tests",
+        "Ran 19 tests",
         "OK",
         "test_external_run_child_status_and_independent_postcheck_cause_survive"
       ]

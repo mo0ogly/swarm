@@ -95,6 +95,39 @@ class ExternalTargetAdmission(unittest.TestCase):
             self.assertRegex(str(raised.exception.exceptions[1]),'fixture-postcheck-refusal')
         with patch.dict(os.environ,env),patch.object(storage.subprocess,'run',return_value=subprocess.CompletedProcess(['cargo'],0)):
             self.assertEqual(storage.external_run(self.root,['--version']),0)
+    def test_external_run_storage_override_arguments_refuse_before_child_and_recover(self):
+        """Storage/config overrides cannot change the destination behind admission."""
+        env=self.external_environment();outside=str(self.root/'not-admitted')
+        cases=[['test','--target-dir',outside],['test','--target-dir='+outside],
+               ['test','--build-dir',outside],['test','--build-dir='+outside],
+               ['test','--artifact-dir',outside],['test','--out-dir='+outside],
+               ['test','--config','build.target-dir="'+outside+'"'],
+               ['test','--config=build.build-dir="'+outside+'"'],
+               ['--config',outside,'test'],['test','-Zunstable-options'],
+               ['test','-C',outside],['install','fixture']]
+        for arguments in cases:
+            with self.subTest(arguments=arguments),patch.dict(os.environ,env),patch.object(storage.subprocess,'run',return_value=subprocess.CompletedProcess(['cargo'],0)) as run:
+                self.assertEqual(storage.external_run(self.root,['--version']),0);run.reset_mock()
+                with self.assertRaisesRegex(ValueError,'storage-cargo-'):
+                    storage.external_run(self.root,arguments)
+                run.assert_not_called()
+                self.assertEqual(storage.external_run(self.root,['--version']),0)
+        with patch.dict(os.environ,env),patch.object(storage.subprocess,'run',return_value=subprocess.CompletedProcess(['cargo'],0)) as run:
+            self.assertEqual(storage.external_run(self.root,['test','--','--target-dir',outside]),0)
+            self.assertEqual(run.call_args.args[0],['cargo','test','--','--target-dir',outside])
+    def test_external_run_effective_destination_environment_is_bound_and_recovers(self):
+        """Refuse conflicting destinations and pass admitted values to the child."""
+        env=self.external_environment();env.update(CARGO_BUILD_TARGET_DIR=str(self.target),CARGO_BUILD_BUILD_DIR=str(self.target))
+        for name in ('CARGO_BUILD_TARGET_DIR','CARGO_BUILD_BUILD_DIR'):
+            with self.subTest(name=name),patch.dict(os.environ,env),patch.object(storage.subprocess,'run',return_value=subprocess.CompletedProcess(['cargo'],0)) as run:
+                self.assertEqual(storage.external_run(self.root,['--version']),0);run.reset_mock()
+                os.environ[name]=str(self.root/'not-admitted')
+                with self.assertRaisesRegex(ValueError,'storage-cargo-destination-conflict'):
+                    storage.external_run(self.root,['--version'])
+                run.assert_not_called();os.environ[name]=str(self.target)
+                self.assertEqual(storage.external_run(self.root,['--version']),0)
+                self.assertEqual(run.call_args.kwargs['env']['CARGO_BUILD_TARGET_DIR'],str(self.target))
+                self.assertEqual(run.call_args.kwargs['env']['CARGO_BUILD_BUILD_DIR'],str(self.target))
     def test_internal_default_and_unregistered_external_refuse_before_consumer(self):
         """Default internal admission persists; external absence reaches no Cargo body."""
         self.policy.unlink()
