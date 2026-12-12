@@ -9,8 +9,19 @@
 
 use std::path::PathBuf;
 
-/// Create (if absent) and return the private operator fallback fixture area.
+/// Return an existing explicit protected fixture directory when selected.
+/// Invalid explicit selection refuses without fallback. Without that selection,
+/// preserve the historical private operator area. This test helper does not
+/// establish mount identity: the external launcher holds and validates it.
 pub(crate) fn area() -> PathBuf {
+    if let Some(raw) = std::env::var_os("SWARM_PROTECTED_FIXTURE_AREA") {
+        let root = PathBuf::from(raw);
+        assert!(
+            root.is_absolute() && root.is_dir(),
+            "explicit protected fixture root required"
+        );
+        return root;
+    }
     use std::os::unix::fs::DirBuilderExt;
     let home = std::env::var_os("HOME")
         .unwrap_or_else(|| panic!("HOME required for the operator fallback fixture area"));
@@ -19,6 +30,11 @@ pub(crate) fn area() -> PathBuf {
         .recursive(true)
         .mode(0o700)
         .create(&area)
-        .unwrap_or_else(|e| panic!("fallback fixture area {} cannot be created: {e}", area.display()));
+        .unwrap_or_else(|e| {
+            panic!(
+                "fallback fixture area {} cannot be created: {e}",
+                area.display()
+            )
+        });
     area
 }
