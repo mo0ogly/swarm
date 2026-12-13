@@ -1,0 +1,57 @@
+# Preparation admission binding — C1a
+
+Status: source written, **UNCOMPILED / UNTESTED / UNWIRED**.
+Nine unit tests are defined; zero executed. The public Rust module
+`swarm_engine::preparation_admission_binding` is a pure data codec, not a new
+command, admission operation or emission gate.
+
+## Data contract
+
+Exactly three required strings: `admission_id`, `principal`, and
+`captured_request_hash`. Unknown, missing, null, duplicate and wrong-type fields
+refuse. Decoding uses strict UTF-8 JSON, without Go-style lossy normalization.
+The reference reuses the existing `ba-` plus lowercase digest representation;
+the hash reuses `swarm_identity_contract::digest`. The principal reuses the
+nonempty opaque text contract excluding controls and surrounding whitespace;
+this is neither an authentication format nor an operator-policy cap.
+
+Fields remain private and accessors borrow values. Encoding uses the existing
+ordered Go-escaped JSON encoder. This format replaces no historical event hash
+and migrates no native envelope. The captured hash identifies the existing
+intent, not the complete receipt. A future consumer must compare the complete
+authoritative capture and verify authenticated principal, instance, sources,
+revisions, policy and actual destination. Valid data grants no authority.
+
+The IO caller must apply its saved input-size policy before this allocating
+codec. No timeout, retry, budget, provider, client ceiling, filesystem/network
+access, submission, budget reservation or context disclosure is introduced.
+
+## Errors, logs, console and UX
+
+`BindingError` exposes a fixed `preparation-admission-binding-invalid` code,
+a value-free structural category and fixed FR/EN messages. Display/Debug redact
+inputs. The original typed JSON cause remains available through `source()` for
+controlled diagnostics; its text may include an untrusted member name and must
+not be published as a raw cause chain.
+
+Safe text is available for future log/console/UI consumers. **This pure codec
+does not emit actual logs or console messages.** Wiring real consumers, served
+translations and known/unknown outcomes remains an open C1b requirement. A codec
+failure proves nothing about effects of an unrelated outer operation.
+
+## Verification and next stage
+
+The source recipe `tools/verification/recipes/preparation-admission-binding.json`
+targets the nine named module tests with `cargo test --lib`. It was not run
+during the human compilation deferral. Tests define valid controls before
+refusal variants, fresh-input recovery, escaped duplicates, grammar checks,
+invalid JSON/UTF-8, typed cause retention and safe diagnostics.
+
+C1b must cover Native v4/send versioning, persistence, full capture comparison,
+reader, dispatch/claim, API/CLI, withdrawal, recovery and restoration as one
+coherent candidate. No existing emission path changes here. Actual CLI recipient,
+business authorities and consumed key are not established. Source review,
+execution, effective profile/features, installation and acceptance stay distinct.
+
+
+Review counterexample retained (source reasoning, not executed): a derived Serde struct accepts a full positional array as well as a map. The decoder now first requires an object root after JSON whitespace, then performs its complete typed parse without a Value intermediate. This preserves duplicate detection. Non-object input has an Object structural violation without a parser cause; actual parser failures retain their original typed cause. A ninth test defines full positional arrays, padded arrays and recovery with a padded valid object.

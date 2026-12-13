@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "id": "preparation-admission-binding",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/swarm-engine/**/*",
+    "rust/crates/swarm-identity-contract/**/*",
+    "rust/crates/swarm-wire-json/**/*",
+    "tools/verification/recipe.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tools/verification/recipes/preparation-admission-binding.json",
+    "docs/architecture/PREPARATION-ADMISSION-BINDING.md",
+    "docs/en/PREPARATION-ADMISSION-BINDING.md"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "strict-pure-binding",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "preparation_admission_binding::tests::",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "running 9 tests",
+        "9 passed; 0 failed",
+        "canonical_roundtrip_preserves_all_linkage_bytes",
+        "missing_null_wrong_type_and_unknown_fields_refuse_then_recover",
+        "duplicate_fields_including_escaped_names_refuse",
+        "admission_reference_uses_existing_technical_grammar",
+        "principal_is_opaque_text_not_an_authenticated_identity",
+        "request_hash_rejects_noncanonical_values",
+        "malformed_json_never_becomes_a_legacy_or_empty_success",
+        "public_diagnostics_are_redacted_and_original_parser_cause_is_retained",
+        "complete_positional_arrays_refuse_without_erasing_named_duplicates"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

@@ -366,6 +366,8 @@ mod connected_database_identity;
 #[cfg(unix)]
 mod root_schema;
 #[cfg(unix)]
+/// Pure proposed preparation admission linkage codec; decoding grants no authority.
+pub mod preparation_admission_binding;
 mod root_store;
 pub use engine_settings::{
     EngineSettingsChange, EngineSettingsDocument, EngineSettingsEntry, EngineSettingsError,
