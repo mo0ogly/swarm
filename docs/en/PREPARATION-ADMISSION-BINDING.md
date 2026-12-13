@@ -299,3 +299,9 @@ The check neither starts nor upgrades a transaction. Writer state establishes
 neither the initial BEGIN mode nor reader authority. The existing scenario
 specifies an immediate witness, both refusals and writer recovery on the
 same database. Execution is deferred.
+
+In the preparation broker, key lookup, replay detection, body reads,
+insertion, update and readback explicitly target `main.preparation_turns`.
+The historical scenario introduces an empty temporary namesake and checks
+that insertion leaves it untouched. Other tables and connection privileges
+remain unqualified.

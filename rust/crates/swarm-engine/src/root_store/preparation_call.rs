@@ -289,13 +289,13 @@ fn decode_present_provenance<'de, D: serde::Deserializer<'de>>(d: D) -> Result<O
 fn decode_present_native<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Native>, D::Error> {
     Native::deserialize(d).map(Some)
 }
-/// Read one row under its SQL identity and authoritative status. Public fields
+/// Read one main-database row under its SQL identity and authoritative status. Public fields
 /// retain Go wire projection; native metadata, when present, remains strictly
 /// decoded. Absence is observable historical data, never worker authority.
 /// SQL, body, codec and finalization failures are preserved; no mutation occurs.
 fn record(db: &Connection, id: &str) -> Result<(PreparationTurn, Option<Native>), E> {
     let mut s = db
-        .prepare("SELECT preparation_id,status,body FROM preparation_turns WHERE id=?1")
+        .prepare("SELECT preparation_id,status,body FROM main.preparation_turns WHERE id=?1")
         .map_err(E::Sql)?;
     let result = (|| {
         let mut rows = s.query([id]).map_err(E::Sql)?;
@@ -480,17 +480,17 @@ fn replay_turn(db: &Connection, id: &str, parent: &str, request_hash: &str) -> R
     Ok(turn)
 }
 
-/// Store exactly one row and verify bytes/status after all SQL triggers.
+/// Store exactly one main-database row and verify bytes/status after all SQL triggers.
 fn save(db: &Connection, t: &PreparationTurn, n: &Native, insert: bool) -> Result<(), E> {
     let raw = encoded(t, n)?;
     let changed = if insert {
         db.execute(
-            "INSERT INTO preparation_turns(id,preparation_id,status,body) VALUES(?1,?2,?3,?4)",
+            "INSERT INTO main.preparation_turns(id,preparation_id,status,body) VALUES(?1,?2,?3,?4)",
             params![t.id, t.preparation_id, t.status, raw],
         )
     } else {
         db.execute(
-            "UPDATE preparation_turns SET status=?3,body=?4 WHERE id=?1 AND preparation_id=?2",
+            "UPDATE main.preparation_turns SET status=?3,body=?4 WHERE id=?1 AND preparation_id=?2",
             params![t.id, t.preparation_id, t.status, raw],
         )
     }
@@ -501,10 +501,10 @@ fn save(db: &Connection, t: &PreparationTurn, n: &Native, insert: bool) -> Resul
     verify_record(db, t, &raw)
 }
 
-/// Read back the complete staged turn after every SQL write/trigger has run.
+/// Read back the complete staged turn from main after every SQL write/trigger has run.
 /// This readonly witness must precede commit; no later write may invalidate it.
 fn verify_record(db: &Connection, t: &PreparationTurn, raw: &[u8]) -> Result<(), E> {
-    let mut s=db.prepare("SELECT count(*) FROM preparation_turns WHERE id=?1 AND preparation_id=?2 AND status=?3 AND CAST(body AS BLOB)=?4").map_err(E::Sql)?;
+    let mut s=db.prepare("SELECT count(*) FROM main.preparation_turns WHERE id=?1 AND preparation_id=?2 AND status=?3 AND CAST(body AS BLOB)=?4").map_err(E::Sql)?;
     let count = s
         .query_row(params![t.id, t.preparation_id, t.status, raw], |r| {
             r.get::<_, i64>(0)
@@ -812,7 +812,7 @@ impl RootStore {
         // Opaque generated gate token; no claimed cryptographic agent identity.
         let nonce = environment.identifier("pc-").map_err(E::Runtime)?;
         self.preparation_call_tx(|db,settings|{
-            let mut stmt=db.prepare("SELECT count(*) FROM preparation_turns WHERE id=?1").map_err(E::Sql)?;
+            let mut stmt=db.prepare("SELECT count(*) FROM main.preparation_turns WHERE id=?1").map_err(E::Sql)?;
             let exists=stmt.query_row([&id],|row|row.get::<_,i64>(0)).map_err(E::Sql);
             let exists=finished(exists,stmt.finalize().map_err(E::Sql))?;
             if exists>0{

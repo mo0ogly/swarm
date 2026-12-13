@@ -284,7 +284,7 @@ pub(super) enum EventSlot {
 
 /// Inspect both physical names for one strictly validated inner send, inside
 /// the caller's guarded immediate transaction. Require an actual writer on
-/// main without starting or upgrading a transaction. SQLite errors propagate.
+/// main and look up keys there without starting or upgrading a transaction. SQLite errors propagate.
 /// Writer state proves neither the original BEGIN mode nor caller authority.
 /// Reject autocommit, inactive or read-only main snapshots, ambiguous
 /// rows and foreign parents. Propagate SQL and statement cleanup failures.
@@ -305,7 +305,7 @@ pub(super) fn lookup_event(
     let (link, intent) = Linkage::prepare_with_intent(raw, principal, admission_event)?;
     let legacy = legacy_id(&intent);
     let mut stmt = tx
-        .prepare("SELECT id,preparation_id FROM preparation_turns WHERE id IN (?1,?2)")
+        .prepare("SELECT id,preparation_id FROM main.preparation_turns WHERE id IN (?1,?2)")
         .map_err(E::Sql)?;
     let result = (|| {
         let mut rows = stmt
@@ -1259,8 +1259,18 @@ mod tests {
                 read(w.root),
                 Err(E::Refused("preparation-historical-turn-required"))
             ));
+            // The preflight, save, body lookup and readback must agree on main.
+            tx.execute_batch(
+                "CREATE TEMP TABLE preparation_turns AS SELECT * FROM main.preparation_turns",
+            )
+            .unwrap();
             super::super::save(&tx, &turn, &native, true).unwrap();
             assert_eq!(read(w.root).unwrap().turn_id(), w.turn.id);
+            let temporary: i64 = tx
+                .query_row("SELECT COUNT(*) FROM temp.preparation_turns", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(temporary, 0);
+            super::super::save(&tx, &turn, &native, false).unwrap();
             let mut other = w.root.clone();
             other.database = (3, 5);
             assert!(matches!(

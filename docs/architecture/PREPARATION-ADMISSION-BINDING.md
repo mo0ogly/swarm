@@ -321,3 +321,9 @@ Les erreurs SQLite remontent. Il ne démarre ni ne promeut la transaction.
 L’état d’écriture ne prouve ni le mode initial de BEGIN ni l’autorité du lecteur.
 Le scénario existant prévoit un témoin immédiat, ces deux refus et une reprise
 sous écriture sur la même base. Exécution différée.
+
+Dans le courtier de préparation, recherche des clés, détection du rejeu,
+lecture du corps, insertion, mise à jour et relecture ciblent explicitement
+`main.preparation_turns`. La recette historique prévoit une table temporaire
+homonyme vide et vérifie que l’insertion ne la touche pas. Cette contrainte
+de nommage ne qualifie ni les autres tables ni les droits de la connexion.
