@@ -212,3 +212,19 @@ Deux tests supplémentaires sont définis dans `preparation-native4`.
 Le résolveur de test est simulé. Le stockage, le producteur de requête réel,
 la transition, les attributions BLP v2 et la vérification au point d’effet
 restent à raccorder. Cette comparaison ne confère aucun droit.
+
+### Requête et nom du reçu v2 (candidat isolé)
+
+Sur une entrée bornée, `Snapshot::prepare_request` attend un objet de version 2
+avec événement d’admission, révisions de politique et de Trust et intention
+interne v1. Le principal vient du contexte authentifié. Le parseur conserve
+les clés dupliquées de l’intention jusqu’au contrôle strict. Une révision
+périmée, un doublon ou un champ étranger entraîne un refus sans écriture.
+La production et la reconstruction utilisent le même encodeur de référence.
+
+`ExpectedReceipt::filename` dérive le nom du seul identifiant d’admission
+recalculé. `verify_named` exige le nom exact avant de comparer le contenu.
+Même un autre nom v2 valide refuse. Aucun chemin fourni n’est ouvert.
+Deux cas de la recette `preparation-native4` couvrent ces refus et la reprise.
+Le raccord au parcours public, à la lecture protégée et à la transaction
+reste ouvert. La version historique ne sert pas de repli.

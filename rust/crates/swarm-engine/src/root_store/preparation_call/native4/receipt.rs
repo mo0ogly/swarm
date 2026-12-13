@@ -67,6 +67,88 @@ fn reference(domain: DigestDomain, fields: &[&[u8]]) -> Result<Box<RawValue>, E>
     )
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Incoming<'a> {
+    schema_version: u32,
+    event_id: String,
+    expected_revision: u64,
+    expected_trust_revision: i64,
+    #[serde(borrow)]
+    intent: &'a RawValue,
+}
+
+/// Encode only the typed request, with the same operation and authenticated
+/// principal for initial admission and later reconstruction. No storage IO.
+fn request_reference(
+    principal: &str,
+    event: &str,
+    state: &Snapshot<'_>,
+    intent: &crate::root_store::PreparationSend,
+) -> Result<Box<RawValue>, E> {
+    let request = Request {
+        schema_version: 2,
+        event_id: event,
+        expected_revision: state.revision,
+        expected_trust_revision: state.trust_revision,
+        intent,
+    };
+    let req = trust::encoded(&request).map_err(|e| cause("preparation-receipt2-request", e))?;
+    reference(
+        DigestDomain::AdmissionRequest,
+        &[b"blp-preparation-admit", principal.as_bytes(), &req],
+    )
+}
+
+impl Snapshot<'_> {
+    /// Check snapshot consistency and principal membership. Caller still
+    /// provides the current state under guard and enforces source clearances.
+    fn check(&self, principal: &str) -> Result<(), E> {
+        if self.revision == 0
+            || self.trust_revision < 1
+            || self.entry_trust_revision != self.trust_revision
+        {
+            return Err(E::Refused("blp-policy-stale"));
+        }
+        self.policy.validate().map_err(|e| cause(e.code(), e))?;
+        if !self.policy.clearances.contains_key(principal) {
+            return Err(E::Refused("blp-access-denied"));
+        }
+        Ok(())
+    }
+
+    /// Parse one bounded admission v2 object without flattening nested keys.
+    /// Refuse malformed requests and stale revisions. Return private linkage
+    /// and request reference only. No classification, publication or grant.
+    pub(in super::super) fn prepare_request(
+        &self,
+        raw: &[u8],
+        principal: &str,
+    ) -> Result<(super::Linkage, Box<RawValue>), E> {
+        if raw.iter().find(|c| !c.is_ascii_whitespace()) != Some(&b'{') {
+            return Err(E::Refused("preparation-request2-invalid"));
+        }
+        let input: Incoming<'_> =
+            serde_json::from_slice(raw).map_err(|e| cause("preparation-request2-invalid", e))?;
+        if input.schema_version != 2 {
+            return Err(E::Refused("preparation-request2-invalid"));
+        }
+        self.check(principal)?;
+        if input.expected_revision != self.revision
+            || input.expected_trust_revision != self.trust_revision
+        {
+            return Err(E::Refused("blp-policy-stale"));
+        }
+        let (link, intent) = super::Linkage::prepare_with_intent(
+            input.intent.get().as_bytes(),
+            principal,
+            &input.event_id,
+        )?;
+        let reference = request_reference(principal, &input.event_id, self, &intent)?;
+        Ok((link, reference))
+    }
+}
+
 /// A reconstructed expected receipt for consistency checks only. The caller
 /// still owes actual protected retrieval and current destination authorization.
 pub(in super::super) struct ExpectedReceipt {
@@ -85,16 +167,7 @@ impl ExpectedReceipt {
         state: &Snapshot<'_>,
         mut resolve: impl FnMut(usize, &DigestReference) -> Result<Classification, E>,
     ) -> Result<Self, E> {
-        if state.revision == 0
-            || state.trust_revision < 1
-            || state.entry_trust_revision != state.trust_revision
-        {
-            return Err(E::Refused("blp-policy-stale"));
-        }
-        state.policy.validate().map_err(|e| cause(e.code(), e))?;
-        if !state.policy.clearances.contains_key(w.principal) {
-            return Err(E::Refused("blp-access-denied"));
-        }
+        state.check(w.principal)?;
         let (capture, intent) = verified_inputs(raw, w)?;
         let view: VerifiedParts = serde_json::from_str(capture.wire.provenance.get())
             .map_err(|e| cause("preparation-receipt2-provenance", e))?;
@@ -109,14 +182,6 @@ impl ExpectedReceipt {
         }
         let domain = ExecutionDomain::prepare(state.policy, state.revision, w.principal, &sources)
             .map_err(|e| cause(e.code(), e))?;
-        let request = Request {
-            schema_version: 2,
-            event_id: w.admission_event,
-            expected_revision: state.revision,
-            expected_trust_revision: state.trust_revision,
-            intent: &intent,
-        };
-        let req = trust::encoded(&request).map_err(|e| cause("preparation-receipt2-request", e))?;
         let policy =
             trust::encoded(state.policy).map_err(|e| cause("preparation-receipt2-policy", e))?;
         let wire = Receipt {
@@ -130,10 +195,7 @@ impl ExpectedReceipt {
             trust_revision: state.trust_revision,
             policy_revision: state.revision,
             policy_reference: reference(DigestDomain::Policy, &[&policy])?,
-            request_reference: reference(
-                DigestDomain::AdmissionRequest,
-                &[b"blp-preparation-admit", w.principal.as_bytes(), &req],
-            )?,
+            request_reference: request_reference(w.principal, w.admission_event, state, &intent)?,
             classification: nested(
                 crate::encode_model(domain.output_classification())
                     .map_err(|e| cause("preparation-receipt2-label", e))?,
@@ -142,6 +204,27 @@ impl ExpectedReceipt {
         };
         Ok(Self { wire, capture })
     }
+    /// Construct a technical name from the recomputed admission ID only.
+    /// Invalid or wrong-domain IDs refuse. No lookup or read permission.
+    pub(in super::super) fn filename(&self) -> Result<String, E> {
+        let (domain, key) = swarm_protection_contract::parse_canonical_id(&self.wire.admission_id)
+            .map_err(|e| cause("preparation-receipt2-id", e))?;
+        if domain != DigestDomain::AdmissionKey {
+            return Err(E::Refused("preparation-receipt2-id"));
+        }
+        Ok(swarm_protection_contract::receipt_name(&key))
+    }
+
+    /// Compare a protected directory entry and its bounded contents to the
+    /// same expected admission. Reject foreign names before parsing contents.
+    /// Never resolve the supplied name as a path or fall back to v1.
+    pub(in super::super) fn verify_named(&self, name: &str, raw: &[u8]) -> Result<(), E> {
+        if self.filename()? != name {
+            return Err(E::Refused("preparation-receipt2-name"));
+        }
+        self.verify(raw)
+    }
+
     /// Serialize only for protected storage or comparison. Never log the bytes.
     pub(in super::super) fn encode(&self) -> Result<Vec<u8>, E> {
         crate::encode_model(&self.wire).map_err(|e| cause("preparation-receipt2-encoding", e))

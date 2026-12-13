@@ -196,3 +196,19 @@ Two additional tests are defined in `preparation-native4`. The test resolver
 is simulated. Storage, the actual request producer, transition, BLP v2
 attributions and point-of-effect checks still require integration.
 This comparison grants no rights.
+
+### V2 request and receipt name (isolated candidate)
+
+Given bounded input, `Snapshot::prepare_request` expects a version 2 object
+with an admission event, policy and Trust revisions and an inner v1 intent.
+The principal comes from the authenticated context. Parsing preserves
+duplicate intent keys until strict validation. Stale revisions, duplicate
+or foreign fields fail without writing. Initial production and reconstruction
+share a single reference encoder.
+
+`ExpectedReceipt::filename` derives the name from the recomputed admission ID
+alone. `verify_named` requires the exact name before comparing content.
+Even a different valid v2 name fails. No supplied path is opened.
+Two cases in `preparation-native4` cover refusals and recovery.
+Public routing, protected reads and transaction integration remain open.
+The historical version is never a fallback.

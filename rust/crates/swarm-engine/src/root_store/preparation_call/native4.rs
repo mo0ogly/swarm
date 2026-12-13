@@ -699,4 +699,71 @@ mod tests {
             expected.verify(&raw).unwrap();
         });
     }
+    #[test]
+    fn receipt2_refuses_wrong_name_and_recovers() {
+        with_receipt(|expected| {
+            let valid = expected.filename().unwrap();
+            let bytes = expected.encode().unwrap();
+            expected.verify_named(&valid, &bytes).unwrap();
+            let mut other = valid.clone().into_bytes();
+            let i = "blp-admission-v2-".len();
+            other[i] = if other[i] == b'A' { b'B' } else { b'A' };
+            let other = String::from_utf8(other).unwrap();
+            assert!(swarm_protection_contract::parse_receipt_name(&other).is_ok());
+            for name in [
+                other,
+                format!("./{valid}"),
+                format!("dir/{valid}"),
+                valid.to_uppercase(),
+            ] {
+                assert!(matches!(
+                    expected.verify_named(&name, &bytes),
+                    Err(E::Refused("preparation-receipt2-name"))
+                ));
+                expected.verify_named(&valid, &bytes).unwrap();
+            }
+        });
+    }
+
+    #[test]
+    fn request2_matches_receipt_and_refuses_invalid_inputs() {
+        with_receipt(|expected| {
+            let policy = fixture_policy();
+            let state = Snapshot {
+                policy: &policy,
+                revision: 1,
+                entry_trust_revision: 2,
+                trust_revision: 2,
+            };
+            let raw = r#"{"schema_version":2,"event_id":"admit","expected_revision":1,"expected_trust_revision":2,"intent":{"version":1,"preparation_id":"prep","event_id":"send","expected_revision":1,"provider":"api-test","message":"hello"}}"#;
+            let fields: Fixture = serde_json::from_slice(&expected.encode().unwrap()).unwrap();
+            let fields_intent = raw
+                .split_once("\"intent\":")
+                .unwrap()
+                .1
+                .strip_suffix('}')
+                .unwrap();
+            let check = || {
+                let (link, r) = state.prepare_request(raw.as_bytes(), "subject").unwrap();
+                assert!(r.get() == fields["request_reference"].get());
+                let id: String = serde_json::from_str(fields["admission_id"].get()).unwrap();
+                assert!(link.binding().admission_id() == id);
+            };
+            check();
+            for bad in [
+                raw.replace("schema_version\":2", "schema_version\":1"),
+                raw.replace("expected_trust_revision\":2", "expected_trust_revision\":3"),
+                raw.replacen("expected_revision\":1", "expected_revision\":2", 1),
+                raw.replace("\"admit\"", "\"admit\",\"event_id\":\"admit\""),
+                raw.replace("\"hello\"", "\"hello\",\"message\":\"hello\""),
+                raw.replace("\"intent\":", "\"principal\":\"subject\",\"intent\":"),
+                raw.replace(fields_intent, "null"),
+                format!(r#"[2,"admit",1,2,{}]"#, fields_intent),
+            ] {
+                assert!(bad != raw);
+                assert!(state.prepare_request(bad.as_bytes(), "subject").is_err());
+                check();
+            }
+        });
+    }
 }

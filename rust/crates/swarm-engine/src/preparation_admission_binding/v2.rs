@@ -199,7 +199,7 @@ impl Linkage {
     /// Return the same checked private intent alongside the linkage so native
     /// readers can compare the actual row without decoding an untrusted copy.
     /// No IO or grant. Preserve the public wrapper's validation failures.
-    fn prepare_with_intent(
+    pub(crate) fn prepare_with_intent(
         raw: &[u8],
         principal: &str,
         admission_event: &str,
