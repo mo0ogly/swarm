@@ -415,15 +415,24 @@ pub(super) fn project_historical_labels<'h>(
     data: &Value,
 ) -> Result<crate::trust::confidentiality::slice_v2::HistoricalPreview<'h>, E> {
     let witness = historical_witness(historical, prompt, project, instructions, plan, data)?;
-    witness.verify(prompt)?;
     crate::trust::confidentiality::slice_v2::project(
         history,
         root_project,
-        witness
+        witness.verified_slices(prompt)?,
+    )
+}
+
+impl Manifest {
+    /// Return borrowed, validated producer ranges for a single immutable prompt.
+    /// Reject mismatched framing or digests before indexing any range.
+    pub(super) fn verified_slices<'a>(&self, prompt: &'a str) -> Result<Vec<&'a [u8]>, E> {
+        self.verify(prompt)?;
+        Ok(self
             .parts
             .iter()
-            .map(|p| &prompt.as_bytes()[p.start..p.end]),
-    )
+            .map(|p| &prompt.as_bytes()[p.start..p.end])
+            .collect())
+    }
 }
 
 /// Compare all canonical historical bytes before either projection.
@@ -575,6 +584,60 @@ mod reader {
 }
 pub use reader::verify_prompt_bf25;
 
+/// Build synthetic labels from the producer manifest, followed by withdrawal.
+/// Returns the history, policy, timestamp and distinct slice count for assertions.
+#[cfg(test)]
+pub(super) fn label_fixture(
+    manifests: &[&Manifest],
+    path: &[u8],
+) -> (
+    crate::trust::confidentiality::Record,
+    swarm_confidentiality::Policy,
+    &'static str,
+    usize,
+) {
+    let policy = swarm_confidentiality::Policy {
+        schema_version: 1,
+        levels: vec![swarm_confidentiality::Level {
+            id: "internal".into(),
+            name_fr: "Interne".into(),
+            name_en: "Internal".into(),
+        }],
+        compartments: vec![],
+        clearances: Default::default(),
+        preparation_quarantine: false,
+        provider_internet_denied: false,
+    };
+    let stamp = "2026-01-01T00:00:00Z";
+    let keys: std::collections::BTreeSet<_> = manifests
+        .iter()
+        .flat_map(|m| m.parts.iter())
+        .map(|p| &p.sha256)
+        .collect();
+    let labels: Vec<_> = keys
+        .iter()
+        .map(|key| {
+            serde_json::json!({
+                "canonical_digest":key,"project_path":path,"policy_revision":1,
+                "level":"internal","compartments":[],"actor":"admin","at":stamp,"reason":"evidence"
+            })
+        })
+        .collect();
+    let entry = |revision: u64, attrs: Vec<Value>| {
+        serde_json::json!({
+            "revision":revision,"trust_revision":1,"event_id":format!("e{revision}"),
+            "actor":"admin","at":stamp,"reason":"policy","policy_digest":crate::trust::digest(&policy).unwrap(),
+            "policy":policy,"attributions":attrs
+        })
+    };
+    let history: crate::trust::confidentiality::Record =
+        serde_json::from_value(serde_json::json!({
+            "schema_version":1,"history":[entry(1,labels),entry(2,vec![])]
+        }))
+        .unwrap();
+    (history, policy, stamp, keys.len())
+}
+
 #[cfg(test)]
 mod bf25_tests {
     use super::tests::data;
@@ -584,41 +647,7 @@ mod bf25_tests {
         let input = data();
         let (prompt, manifest) = assemble(Some("α"), "β", None, &input).unwrap();
         let original = crate::encode_model(&manifest).unwrap();
-        let policy = swarm_confidentiality::Policy {
-            schema_version: 1,
-            levels: vec![swarm_confidentiality::Level {
-                id: "internal".into(),
-                name_fr: "Interne".into(),
-                name_en: "Internal".into(),
-            }],
-            compartments: vec![],
-            clearances: Default::default(),
-            preparation_quarantine: false,
-            provider_internet_denied: false,
-        };
-        let stamp = "2026-01-01T00:00:00Z";
-        let keys: std::collections::BTreeSet<_> = manifest.parts.iter().map(|p| &p.sha256).collect();
-        let labels: Vec<_> = keys
-            .iter()
-            .map(|key| {
-                serde_json::json!({
-                    "canonical_digest":key,"project_path":[47,112],"policy_revision":1,
-                    "level":"internal","compartments":[],"actor":"admin","at":stamp,"reason":"evidence"
-                })
-            })
-            .collect();
-        let entry = |revision: u64, attrs: Vec<Value>| {
-            serde_json::json!({
-                "revision":revision,"trust_revision":1,"event_id":format!("e{revision}"),
-                "actor":"admin","at":stamp,"reason":"policy","policy_digest":crate::trust::digest(&policy).unwrap(),
-                "policy":policy,"attributions":attrs
-            })
-        };
-        let history: crate::trust::confidentiality::Record =
-            serde_json::from_value(serde_json::json!({
-                "schema_version":1,"history":[entry(1,labels),entry(2,vec![])]
-            }))
-            .unwrap();
+        let (history, policy, stamp, count) = label_fixture(&[&manifest], b"/p");
         let run = |path: &[u8], raw: &[u8]| {
             project_historical_labels(&history, path, raw, &prompt, Some("α"), "β", None, &input)
         };
@@ -658,7 +687,7 @@ mod bf25_tests {
             Err(E::Refused("blp-classification-required"))
         ));
         assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].len(), keys.len());
+        assert_eq!(rows[0].len(), count);
         assert!(rows[1].is_empty());
         for row in &rows[0] {
             let item: Value = serde_json::from_slice(row).unwrap();

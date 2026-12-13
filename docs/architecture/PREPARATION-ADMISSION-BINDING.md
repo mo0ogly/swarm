@@ -486,3 +486,19 @@ Le scénario prévoit le refus `preparation-historical-manifest-mismatch`
 pour des instructions modifiées puis pour un espace ajouté dans l’objet JSON
 du manifeste, avec reprise à chaque restauration. Il reste à exécuter. Cette
 comparaison ne certifie pas l’origine des entrées fournies par l’appelant.
+
+### Historique des classifications de la préparation entière
+
+Après contrôle de toutes les lignes et fermeture du curseur SQL,
+`verify_historical_inventory_in_tx` utilise le chemin du projet ouvert.
+Il rassemble les fragments vérifiés de chaque prompt pendant la transaction.
+Les fragments identiques sont dédupliqués. L’aperçu privé conserve l’ordre
+des révisions et les groupes vides après retrait. L’appelant doit borner le
+volume total de texte, authentifier l’historique fourni et comparer les
+groupes relus avec `HistoricalPreview::verify`. Aucun droit n’est accordé.
+
+Le scénario source à deux tours distingue leurs instructions. Une classification
+manquante au second tour ou issue d’un autre projet doit donner
+`blp-classification-required`. Omettre la révision vide doit donner
+`blp-attribution-projection-mismatch`. Chaque refus est suivi du témoin complet.
+Scénario non exécuté. La persistance et la bascule restent à qualifier.

@@ -451,3 +451,19 @@ The scenario expects `preparation-historical-manifest-mismatch` for changed
 instructions and for one space added inside the manifest JSON object, with
 recovery after each restoration. It has not run. This comparison cannot
 certify the origin of the inputs provided by the caller.
+
+### Classification history across the whole preparation
+
+After checking every row and closing the SQL cursor,
+`verify_historical_inventory_in_tx` uses the open project path.
+It collects verified slices of each prompt inside the transaction.
+Identical slices coalesce. The private preview retains revision order
+and empty groups after withdrawal. The caller must bound total text size,
+authenticate the supplied history and compare readback groups through
+`HistoricalPreview::verify`. No grant is issued.
+
+The two-turn source scenario uses distinct instructions. Missing coverage
+of the second turn or labels from another project must cause
+`blp-classification-required`. Omitting the empty revision must cause
+`blp-attribution-projection-mismatch`. Each refusal is followed by the complete
+control. The scenario has not run. Persistence and cutover remain unqualified.

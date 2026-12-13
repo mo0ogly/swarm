@@ -467,32 +467,40 @@ pub(super) struct HistoricalInput<'a> {
 /// foreign preparations before row access, missing or extra IDs and stale
 /// projections. Preserve SQL, finalization and binding errors. No writes,
 /// dispatch, grant, or guarantee about other preparations or external files.
-pub(super) fn verify_historical_inventory_in_tx(
+/// Project the union of validated slices against caller-authenticated history
+/// for this Root path only. Return private revision groups, including withdrawals.
+/// Reject missing or ambiguous labels. Caller bounds total prompt bytes and
+/// must verify stored groups separately before relying on any correspondence.
+pub(super) fn verify_historical_inventory_in_tx<'h>(
     store: &crate::root_store::RootStore,
     binding: &crate::root_store::RootBinding,
     preparation: &str,
     inputs: &[HistoricalInput<'_>],
     stored: &[&[u8]],
-) -> Result<(), E> {
+    history: &'h crate::trust::confidentiality::Record,
+) -> Result<crate::trust::confidentiality::slice_v2::HistoricalPreview<'h>, E> {
     let mismatch = || E::Refused("preparation-transition-inventory-mismatch");
     if inputs.is_empty() || inputs.len() != stored.len() {
         return Err(mismatch());
     }
     with_bound_root(store, binding, |root| {
         let mut rows = Vec::new();
+        let mut prompts = Vec::new();
         for input in inputs {
             let intent = super::validated_send(input.proposed)?;
             if intent.preparation_id != preparation {
                 return Err(mismatch());
             }
-            rows.push(compare_historical_row(
+            let (mapping, prompt) = historical_row_and_prompt(
                 &store.db,
                 root,
                 Some(input.evidence),
                 input.proposed,
                 input.principal,
                 input.admission_event,
-            )?);
+            )?;
+            rows.push(mapping);
+            prompts.push(prompt);
         }
         let expected: Vec<_> = rows.iter().collect();
         verify_mapping_batch(binding, &expected, stored)?;
@@ -515,7 +523,16 @@ pub(super) fn verify_historical_inventory_in_tx(
             }
             Ok(())
         })();
-        super::finished(result, statement.finalize().map_err(E::Sql))
+        super::finished(result, statement.finalize().map_err(E::Sql))?;
+        let mut slices = Vec::new();
+        for (text, manifest) in &prompts {
+            slices.extend(manifest.verified_slices(text)?);
+        }
+        crate::trust::confidentiality::slice_v2::project(
+            history,
+            store.root.as_os_str().as_encoded_bytes(),
+            slices,
+        )
     })
 }
 
@@ -559,6 +576,27 @@ fn compare_historical_row(
     principal: &str,
     admission_event: &str,
 ) -> Result<HistoricalMapping, E> {
+    historical_row_and_prompt(tx, root, evidence, proposed, principal, admission_event)
+        .map(|(mapping, _)| mapping)
+}
+
+/// Apply the same row checks and retain the exact SQL prompt with the
+/// reconstructed manifest for transaction-local projection only. Never log
+/// or serialize this pair. Propagate identity, decoding and assembly errors.
+fn historical_row_and_prompt(
+    tx: &rusqlite::Connection,
+    root: &RootInstanceIdentity,
+    evidence: Option<HistoricalEvidence<'_>>,
+    proposed: &[u8],
+    principal: &str,
+    admission_event: &str,
+) -> Result<
+    (
+        HistoricalMapping,
+        (String, super::super::preparation_prompt::Manifest),
+    ),
+    E,
+> {
     if !matches!(
         lookup_event(tx, proposed, principal, admission_event)?,
         EventSlot::Historical
@@ -609,9 +647,9 @@ fn compare_historical_row(
         #[serde(borrow)]
         prompt_provenance: &'a RawValue,
     }
-    let stored: StoredRow<'_> = serde_json::from_slice(&body)
-        .map_err(|e| cause("preparation-call-private-invalid", e))?;
-    super::super::preparation_prompt::historical_witness(
+    let stored: StoredRow<'_> =
+        serde_json::from_slice(&body).map_err(|e| cause("preparation-call-private-invalid", e))?;
+    let witness = super::super::preparation_prompt::historical_witness(
         stored.native.prompt_provenance.get().as_bytes(),
         &turn.prompt,
         evidence.context,
@@ -640,12 +678,15 @@ fn compare_historical_row(
     };
     let bytes = crate::encode_model(&mapping)
         .map_err(|e| cause("preparation-transition-mapping-encode", e))?;
-    Ok(HistoricalMapping {
-        root: root.clone(),
-        old_turn: turn.id,
-        link,
-        bytes,
-    })
+    Ok((
+        HistoricalMapping {
+            root: root.clone(),
+            old_turn: turn.id,
+            link,
+            bytes,
+        },
+        (turn.prompt, witness),
+    ))
 }
 
 #[cfg(test)]
@@ -1571,6 +1612,7 @@ mod tests {
                 w.data,
             )
             .unwrap();
+            let producer_manifest = manifest.clone();
             let mut turn = w.turn.clone();
             turn.prompt = prompt;
             turn.id = legacy_id(&intent);
@@ -1823,13 +1865,25 @@ mod tests {
             second_turn.id = legacy_id(&second_intent);
             second_turn.request_hash =
                 super::super::hash(&crate::encode_model(&second_intent).unwrap());
+            let instructions2 = "distinct instructions for the second turn";
+            let (prompt2, manifest2) = crate::root_store::preparation_prompt::assemble(
+                w.context,
+                instructions2,
+                w.plan,
+                w.data,
+            )
+            .unwrap();
+            second_turn.prompt = prompt2;
+            let prior = native.prompt_provenance.replace(manifest2.clone());
             super::super::save(&tx, &second_turn, &native, true).unwrap();
+            native.prompt_provenance = prior;
             let second = historical_link_in_tx(
                 &store,
                 &local_binding,
                 Some(HistoricalEvidence {
                     root: &local,
                     original: second_raw,
+                    instructions: instructions2,
                     receipt_binding: second_link.binding(),
                     ..evidence
                 }),
@@ -1838,9 +1892,8 @@ mod tests {
                 "admit2",
             )
             .unwrap();
-            let pair = |rows: &[&[u8]]| {
-                verify_mapping_batch(&local_binding, &[&mapping, &second], rows)
-            };
+            let pair =
+                |rows: &[&[u8]]| verify_mapping_batch(&local_binding, &[&mapping, &second], rows);
             pair(&[second.encoded(), original]).unwrap();
             assert!(matches!(
                 pair(&[original, original]),
@@ -1861,6 +1914,7 @@ mod tests {
                     evidence: HistoricalEvidence {
                         root: &local,
                         original: second_raw,
+                        instructions: instructions2,
                         receipt_binding: second_link.binding(),
                         ..evidence
                     },
@@ -1869,11 +1923,72 @@ mod tests {
                     admission_event: "admit2",
                 },
             ];
+            let (history, _, _, count) = crate::root_store::preparation_prompt::label_fixture(
+                &[&producer_manifest, &manifest2],
+                store.root.as_os_str().as_encoded_bytes(),
+            );
             let inventory = |parent: &str, inputs: &[HistoricalInput<'_>], rows: &[&[u8]]| {
-                verify_historical_inventory_in_tx(&store, &local_binding, parent, inputs, rows)
+                verify_historical_inventory_in_tx(
+                    &store,
+                    &local_binding,
+                    parent,
+                    inputs,
+                    rows,
+                    &history,
+                )
             };
             let complete = [original, second.encoded()];
-            inventory("prep", &sources, &complete).unwrap();
+            let preview = inventory("prep", &sources, &complete).unwrap();
+            let labels = preview.rows();
+            assert_eq!(labels.len(), 2);
+            assert_eq!(labels[0].len(), count);
+            assert!(labels[1].is_empty());
+            preview.verify(labels).unwrap();
+            assert!(matches!(
+                preview.verify(&labels[..1]),
+                Err(E::Refused("blp-attribution-projection-mismatch"))
+            ));
+            preview.verify(labels).unwrap();
+            let (partial, _, _, partial_count) =
+                crate::root_store::preparation_prompt::label_fixture(
+                    &[&producer_manifest],
+                    store.root.as_os_str().as_encoded_bytes(),
+                );
+            assert!(partial_count < count);
+            assert!(matches!(
+                verify_historical_inventory_in_tx(
+                    &store,
+                    &local_binding,
+                    "prep",
+                    &sources,
+                    &complete,
+                    &partial
+                ),
+                Err(E::Refused("blp-classification-required"))
+            ));
+            inventory("prep", &sources, &complete)
+                .unwrap()
+                .verify(labels)
+                .unwrap();
+            let (foreign, _, _, _) = crate::root_store::preparation_prompt::label_fixture(
+                &[&producer_manifest, &manifest2],
+                other_store.root.as_os_str().as_encoded_bytes(),
+            );
+            assert!(matches!(
+                verify_historical_inventory_in_tx(
+                    &store,
+                    &local_binding,
+                    "prep",
+                    &sources,
+                    &complete,
+                    &foreign
+                ),
+                Err(E::Refused("blp-classification-required"))
+            ));
+            inventory("prep", &sources, &complete)
+                .unwrap()
+                .verify(labels)
+                .unwrap();
             // The supplied subset is internally consistent but misses a SQL row.
             batch(&[original]).unwrap();
             assert!(matches!(
