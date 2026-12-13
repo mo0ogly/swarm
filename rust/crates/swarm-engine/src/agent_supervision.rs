@@ -209,6 +209,10 @@ impl Control<'_> {
             None => error,
         };
         let mut terminal = None;
+        let file_read = request.operation == crate::root_store::native_file_read::READ;
+        // Keep only the static diagnostic in the host trace. Never copy a
+        // dynamic reason, file data or worker-controlled correlation ID there.
+        let host_code = result.as_ref().err().map(|error| error.code());
         let (reply, failed) = match result {
             Ok(reply) => {
                 let value: serde_json::Value = serde_json::from_slice(&reply.bytes)
@@ -218,11 +222,19 @@ impl Control<'_> {
                     "id":request.reply_id.as_ref().unwrap_or(&request.id),"request_id":request.id,"ok":true,"result":value,"publication":publication}), failed)
             },
             Err(error) => {
-                let reply = serde_json::json!({"type":"swarm.trust.reply","schema_version":1,
+                // No policy, clearance, object existence or other private
+                // diagnostic is returned to the worker in the reply.
+                let reply = if file_read {
+                    serde_json::json!({"type":"swarm.trust.reply","schema_version":1,
+                        "id":request.reply_id.as_ref().unwrap_or(&request.id),"request_id":request.id,
+                        "ok":false,"error":"native-file-read-refused","publication":null})
+                } else {
+                    serde_json::json!({"type":"swarm.trust.reply","schema_version":1,
                     "id":request.reply_id.as_ref().unwrap_or(&request.id),"request_id":request.id,
                     "ok":false,"error":error.code(),"reason":match &error {
                         RootStoreError::Trust(cause)=>Some(cause.reason()),
-                        RootStoreError::Refused(reason)=>Some(*reason),_=>None},"publication":publication});
+                        RootStoreError::Refused(reason)=>Some(*reason),_=>None},"publication":publication})
+                };
                 let business = match &error {
                     RootStoreError::Refused(_) => true,
                     RootStoreError::Trust(cause) => matches!(cause.as_ref(),
@@ -239,11 +251,11 @@ impl Control<'_> {
             self.stream.try_borrow_mut().map_err(ioe)?.trust_result(&request.id, failed)
                 .map_err(|e|ioe(native_late_error(&mut terminal,RootStoreError::Guard(e),publication)))?;
             let message=serde_json::to_string(&serde_json::json!({
-                "event":"native_trust_reply_prepared","frame_id":request.id,
+                "event":"native_trust_reply_prepared","frame_id":(!file_read).then_some(&request.id),
                 "operation":request.operation,"agent_id":self.agent.id,
                 "work_id":self.agent.work_id,"task_id":self.agent.task_id,
                 "attempt_id":self.agent.attempt_id,"failed":failed,
-                "error":reply.get("error"),"publication":publication,"delivered":false}))
+                "error":if file_read { host_code } else { reply.get("error").and_then(|v|v.as_str()) },"publication":publication,"delivered":false}))
                 .map_err(|e|ioe(native_late_error(&mut terminal,root_error("native-trust-log-encoding",e),publication)))?;
             store::native_trust_log(self.db,&self.agent,&message)
                 .map_err(|e|ioe(native_late_error(&mut terminal,RootStoreError::Launch(Box::new(e)),publication)))?;

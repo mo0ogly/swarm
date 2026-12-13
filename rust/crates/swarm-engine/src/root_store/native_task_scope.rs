@@ -212,7 +212,11 @@ impl RootStore {
         raw: &[u8],
     ) -> Result<crate::TrustReply, RootStoreError> {
         use crate::trust::authentication::Source;
-        if !matches!(operation, "request" | "commit" | "reconcile") || &self.instance()? != original
+        let read = operation == super::native_file_read::READ;
+        if read {
+            super::native_file_read::validate_input(raw)?;
+        }
+        if (!read && !matches!(operation, "request" | "commit" | "reconcile")) || &self.instance()? != original
         {
             return Err(RootStoreError::Refused("native-trust-source-refused"));
         }
@@ -316,6 +320,12 @@ impl RootStore {
             let context = NativeExecutionContext {
                 scope: scope_for(original, &agent)?,
             };
+            if read {
+                // A classified reply must never cross the ordinary post-release
+                // reply channel. This branch cannot return a TrustReply.
+                return super::native_file_read::preflight(self, original, &context)
+                    .map(|never| match never {});
+            }
             self.trust_scoped_reserved(operation, raw, Source::Native(&context), true)
         })();
         let publication = result.as_ref().ok().and_then(|reply| reply.publication);

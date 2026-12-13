@@ -601,7 +601,7 @@ def main():
                 summary=json.loads((output/case/'summary.json').read_bytes())
                 require(summary['status']=='PASS' and summary['assertions'],'native-scenario-no-proofs')
                 expected={
-                    'basic':{'valid-native-effect','known-response-loss-reconciles-without-second-effect',
+                    'basic':{'file-read-private-refusal','file-read-host-cause','valid-native-effect','known-response-loss-reconciles-without-second-effect',
                         'root-work-attempt-and-agent-bindings-refuse-reuse','native-effect-does-not-grant-object-read',
                         'cross-task-and-spoofed-identity-refused','missing-approval-refused','wrong-resource-refused',
                         'one-exact-ledger-effect','durable-host-trace-covers-every-request-and-refusal',
@@ -659,8 +659,19 @@ def main():
             if coordinate=='root_digest' and len(changed[coordinate])!=64:changed[coordinate]='c'*64
             bad_action=r.action('wrong-'+coordinate.replace('_','-'),changed)
             steps.append(r.step('wrong-'+coordinate.replace('_','-'),bad_action))
+        # Insert between the confirmed native witness and reconciliation.
+        # The longest consecutive refusal sequence remains seven.
+        read_id='private-read-probe'
+        steps.insert(1,dict(request=dict(type='swarm.trust.request',schema_version=1,
+            id=read_id,operation='file.read.v1',input={})))
         observed=r.execute(steps)
-        replies=observed['responses']
+        responses=observed['responses']
+        r.check('file-read-private-refusal',len(responses)==10
+                and responses[0]['result']['state']=='unknown'
+                and responses[1]==dict(type='swarm.trust.reply',schema_version=1,id=read_id,
+                    request_id=read_id,ok=False,error='native-file-read-refused',publication=None)
+                and responses[2]['request_id']=='rpc-reconcile-valid')
+        replies=responses[:1]+responses[2:]
         r.check('valid-native-effect',len(replies)==9 and replies[0]['ok'] and replies[0]['result']['state']=='unknown')
         r.check('native-effect-does-not-grant-object-read',replies[0]['result'].get('content_redacted') is True
                 and not any(k in replies[0]['result'] for k in ['resource','amount_minor','currency','beneficiary','content_digest']))
@@ -673,8 +684,14 @@ def main():
         r.check('one-exact-ledger-effect',len(state['ledger'])==1 and state['ledger'][0]['action_id']==valid['id'])
         logs=r.f.ok(['agent','logs','session'])
         tool_logs=[json.loads(row['message']) for row in logs if row['kind']=='native-trust']
-        r.check('durable-host-trace-covers-every-request-and-refusal',len(tool_logs)==9
-                and sum(v['failed'] for v in tool_logs)==7
+        reads=[v for v in tool_logs if v['operation']=='file.read.v1']
+        r.check('file-read-host-cause',len(reads)==1 and reads[0]['failed'] is True
+                and reads[0]['error']=='paea-reader-policy-required'
+                and reads[0]['frame_id'] is None and reads[0]['publication'] is None
+                and read_id not in json.dumps(tool_logs)
+                and not {'input','result','reason','path','content'}.intersection(reads[0]))
+        r.check('durable-host-trace-covers-every-request-and-refusal',len(tool_logs)==10
+                and sum(v['failed'] for v in tool_logs)==8
                 and all(v['agent_id']=='session' and v['attempt_id']==r.scope['attempt_id']
                         and v['delivered'] is False for v in tool_logs))
         exported=r.trust('export')

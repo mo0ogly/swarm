@@ -21,6 +21,8 @@ mod orchestration_signals;
 mod workflow_architecture;
 #[cfg(target_os = "linux")]
 pub(crate) mod native_task_scope;
+#[cfg(target_os = "linux")]
+pub(crate) mod native_file_read;
 mod graph_batch;
 #[cfg(target_os = "linux")]
 mod agent_archive_history;

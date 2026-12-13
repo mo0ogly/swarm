@@ -558,6 +558,22 @@ impl Write for NativeStream {
 mod tests {
     use super::*;
     use crate::{AgentGuardSnapshot, AgentGuardStop, RunLimits, SettingCap, SettingCount};
+    /// Only the request reaches the broker. The stream never treats this
+    /// control frame as provider text or as evidence of a successful read.
+    #[test]
+    fn native_file_read_correlates_without_public_text() {
+        let mut s = stream();
+        let frame = b"SWARM_NATIVE_TRUST_V1 {\"type\":\"swarm.trust.request\",\"schema_version\":1,\"id\":\"read1\",\"operation\":\"file.read.v1\",\"input\":{}}\n";
+        s.write_all(frame).unwrap();
+        let request = s.take_trust_request().unwrap();
+        assert_eq!(request.operation, "file.read.v1");
+        assert_eq!(request.input, serde_json::json!({}));
+        assert_eq!(request.id, "read1");
+        assert!(s.public_messages.is_empty());
+        s.trust_result(&request.id, true).unwrap();
+        assert!(s.write_all(frame).is_err());
+    }
+
     /// Explicit fixture policies are not installation defaults or a fallback.
     #[test]
     fn native_protocol_is_closed_correlated_and_stop_and_wait() {

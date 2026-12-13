@@ -307,3 +307,29 @@ the archived compiler inputs. It runs the existing controlled CLI scenarios
 and the read-only authenticated HTTP journey. The provider and connector in
 the CLI fixture are deterministic doubles. The HTTP journey measures served
 assets and does not qualify browser rendering or installation.
+
+### A1 · Worker read preflight (source candidate, 13 December 2026)
+
+The Linux broker receives a private v1 `swarm.trust.request`, operation
+`file.read.v1`, input `{}`. The worker cannot choose a path, label or sink.
+This refusal probe is absent from provider instructions. It reuses process,
+task and attempt checks, then checks native identity and policy under the Trust
+reservation. Missing policy yields host code `paea-reader-policy-required`.
+Even with a valid policy, observation v1 binds no classified copy.
+`check_read(None)` rejects before Biba. Only the synthetic labelled case
+exercises both rules. No target file is opened or transferred.
+
+The worker receives a correlated `native-file-read-refused`. The native-trust
+host log retains a static code without worker ID from the frame, terms, content
+or dynamic reason. Technical failures remain terminal. Preparation does not prove
+delivery. The native-task-mandate basic case specifies a witness effect with
+response loss, this refusal and same-session reconciliation with one effect.
+Read recovery and containment of other outputs remain unverified.
+
+**Remaining contract.** SQL and Trust release precede ordinary write_all.
+Require an immutable classified copy, current read mandate and confined sink
+bound to the process. Serialize withdrawal and disclosure under shared protection
+through transfer. Withdrawal before first emission means zero bytes. After a
+partial transfer stop the remainder, preserve known counts and record uncertain
+delivery without automatic replay. Verify those boundaries and absence of leaks
+across all traces before activation.

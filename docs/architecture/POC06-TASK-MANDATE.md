@@ -328,3 +328,31 @@ de compilation archivés pour les scénarios CLI contrôlés et le parcours HTTP
 authentifié en lecture seule. Le fournisseur et le connecteur du scénario CLI
 sont des doublures déterministes. Le parcours HTTP mesure les ressources
 servies sans qualifier le rendu navigateur ni l’installation.
+
+### A1 · Précontrôle de lecture du worker (candidat source du 13 décembre 2026)
+
+Le courtier Linux reçoit une demande privée `swarm.trust.request` v1,
+opération `file.read.v1`, entrée `{}`. Le worker ne choisit ni chemin, ni
+étiquette, ni destination. Cette sonde de refus reste hors des instructions
+fournisseur. Elle reprend les contrôles du processus, de la tâche et de la
+tentative puis relit l'identité native et la politique sous réservation Trust.
+Sans politique, le diagnostic hôte est `paea-reader-policy-required`.
+Même avec une politique valide, l'observation v1 ne lie aucune copie classifiée.
+`check_read(None)` refuse avant Biba. Seul le cas synthétique avec étiquette
+exerce les deux règles. Aucun fichier cible ouvert, aucun transfert admis.
+
+Le worker reçoit le refus corrélé `native-file-read-refused`. Le journal
+native-trust conserve un code statique côté hôte, sans identifiant fourni par
+le worker, termes, contenu ni raison dynamique. Les erreurs techniques restent
+terminales. Une trace de préparation ne prouve aucune livraison.
+La recette native-task-mandate, scénario basic, prévoit un effet témoin avec
+réponse perdue, ce refus, puis la réconciliation sur la même session avec un
+seul effet. Cela ne démontre ni reprise de lecture ni confinement des autres sorties.
+
+**Contrat restant.** La transaction et Trust se terminent avant le write_all
+ordinaire. Exiger une copie immuable classifiée, un mandat de lecture courant
+et une destination confinée liée au processus. Ordonner retrait et divulgation
+sous protection commune jusqu'au transfert. Retrait avant le premier octet
+implique zéro octet. Après transfert partiel, interrompre le reste, conserver
+le nombre certain, marquer la livraison incertaine sans rejeu automatique.
+Vérifier ces frontières et l'absence de fuite dans toutes les traces avant activation.

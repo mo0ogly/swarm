@@ -4,6 +4,10 @@
   "inputs": [
     "rust/crates/swarm-engine/src/native_task_scope.rs",
     "rust/crates/swarm-engine/src/root_store/native_task_scope.rs",
+    "rust/crates/swarm-engine/src/trust/confidentiality.rs",
+    "rust/crates/swarm-confidentiality/src/lib.rs",
+    "rust/crates/swarm-engine/src/biba.rs",
+    "rust/crates/swarm-engine/src/root_store/native_file_read.rs",
     "rust/crates/swarm-engine/src/trust_types.rs",
     "rust/crates/swarm-engine/src/trust/authentication.rs",
     "rust/crates/swarm-engine/src/trust/config.rs",
