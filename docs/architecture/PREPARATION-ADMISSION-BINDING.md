@@ -120,6 +120,18 @@ Après vérification, le JSON privé v2 contient la référence BF25 du texte
 (domaine Prompt) et celle de chaque intervalle UTF-8 [début, fin) (Slice),
 avec origine et positions conservées. Les erreurs techniques gardent leur
 cause privée. Aucun texte ni manifeste dans les journaux. Aucun accès au
-stockage, envoi, reclassement BLP ou repli vers v1. Le producteur des
-nouveaux tours et la validation à l’émission restent à raccorder.
-Recette `preparation-bf25-projection` définie, deux tests, zéro exécuté.
+stockage, envoi, reclassement BLP ou repli vers v1. Le stockage et l’émission restent à raccorder.
+
+## C1b — Production directe du manifeste v2
+
+`preparation_admission_binding::v2::assemble_prompt_bf25` renvoie le texte et
+le JSON privé v2 à partir du contexte, des instructions non vides, du contrat
+de plan facultatif et des neuf champs de données. Le producteur v1 et cette
+fonction partagent le découpage UTF-8. La voie directe calcule uniquement les
+références BF25. L’appelant doit borner les entrées et protéger les sorties.
+Un champ absent ou inconnu, une instruction vide ou une erreur d’encodage
+empêche tout retour partiel. Aucun droit ne découle du résultat.
+
+La recette `preparation-bf25-projection` inclut les six tests historiques et
+trois tests BF25, dont la comparaison octet par octet des deux voies à entrées
+identiques. Zéro exécuté. Les tours réels restent sur le producteur historique.

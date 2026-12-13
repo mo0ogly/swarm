@@ -111,5 +111,17 @@ After verification, private v2 JSON carries the BF25 reference for the prompt
 (Prompt domain) and each UTF-8 range [start, end) (Slice), retaining origin
 and offsets. Technical errors retain private causes. No prompt or manifest
 is logged. No storage access, dispatch, BLP reclassification or v1 fallback.
-New turn production and checks at dispatch still require integration.
-Recipe `preparation-bf25-projection` defined, two tests, zero executed.
+Storage and dispatch still require integration.
+
+## C1b — Direct v2 manifest production
+
+`preparation_admission_binding::v2::assemble_prompt_bf25` returns the prompt
+and private v2 JSON given context, nonempty instructions, optional plan contract
+and nine data fields. This function shares the v1 producer’s UTF-8 layout.
+The direct path computes only BF25 references. The caller must bound inputs
+and protect outputs. Missing or unknown fields, empty instructions or encoding
+errors prevent partial output. The result grants no authority.
+
+Recipe `preparation-bf25-projection` includes the six historical tests and
+three BF25 tests, including a byte comparison of both paths for the same
+inputs. Zero executed. Actual turns still use the historical producer.

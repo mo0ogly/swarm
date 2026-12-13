@@ -159,43 +159,116 @@ impl Manifest {
     }
 }
 
-/// Append observed bytes and their producer origin, omitting only zero-length
-/// slices. Source JSON still represents every field, even when its value is null.
-fn append(prompt: &mut String, parts: &mut Vec<Part>, origin: Origin, text: &str) {
-    if text.is_empty() { return; }
-    let start = prompt.len();
-    prompt.push_str(text);
-    parts.push(Part { origin, start, end: prompt.len(), sha256: hash(text.as_bytes()) });
+/// A producer-observed UTF-8 byte interval before any choice of digest.
+struct Segment {
+    origin: Origin,
+    start: usize,
+    end: usize,
 }
 
-/// Assemble the existing preparation wire prompt with provenance over every byte.
-/// Inputs are producer-captured context, engine instructions, optional plan
-/// contract, nonempty engine instructions, and the exact nine-field preparation
-/// data object. Unknown/missing
-/// fields or encoding failures refuse. Returns prompt plus private metadata;
-/// performs no IO, policy decision, source classification or provider call.
-pub(super) fn assemble(project: Option<&str>, instructions: &str, plan: Option<&str>, data: &Value)
-    -> Result<(String, Manifest), E>
-{
-    let data = data.as_object().ok_or(E::Refused("preparation-prompt-data-invalid"))?;
+/// Append observed bytes and their producer origin, omitting only zero-length
+/// slices. Source JSON still represents every field, even when its value is null.
+fn append(prompt: &mut String, parts: &mut Vec<Segment>, origin: Origin, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    let start = prompt.len();
+    prompt.push_str(text);
+    parts.push(Segment {
+        origin,
+        start,
+        end: prompt.len(),
+    });
+}
+
+/// Build one shared byte layout for historical and BF25 producers. Require
+/// nonempty instructions and the exact preparation field inventory. Preserve
+/// key order, nulls and framing. Invalid input or encoding drops all local
+/// output. Does not read storage, choose a digest or grant authority.
+fn layout(
+    project: Option<&str>,
+    instructions: &str,
+    plan: Option<&str>,
+    data: &Value,
+) -> Result<(String, Vec<Segment>), E> {
+    let data = data
+        .as_object()
+        .ok_or(E::Refused("preparation-prompt-data-invalid"))?;
     if data.len() != DATA_FIELDS.len() || DATA_FIELDS.iter().any(|key| !data.contains_key(*key)) {
         return Err(E::Refused("preparation-prompt-data-invalid"));
     }
     let mut prompt = String::new();
     let mut parts = Vec::new();
-    if let Some(project) = project { append(&mut prompt, &mut parts, Origin::ProjectContext, project); }
-    append(&mut prompt, &mut parts, Origin::EngineInstructions, instructions);
-    if let Some(plan) = plan { append(&mut prompt, &mut parts, Origin::PlanContract, plan); }
-    append(&mut prompt, &mut parts, Origin::DataFraming, "\nDONNEES_JSON :\n{");
+    if let Some(project) = project {
+        append(&mut prompt, &mut parts, Origin::ProjectContext, project);
+    }
+    append(
+        &mut prompt,
+        &mut parts,
+        Origin::EngineInstructions,
+        instructions,
+    );
+    if let Some(plan) = plan {
+        append(&mut prompt, &mut parts, Origin::PlanContract, plan);
+    }
+    append(
+        &mut prompt,
+        &mut parts,
+        Origin::DataFraming,
+        "\nDONNEES_JSON :\n{",
+    );
     for (index, (key, value)) in data.iter().enumerate() {
-        let key_wire = serde_json::to_string(key).map_err(|e| cause("preparation-prompt-encode", e))?;
+        let key_wire =
+            serde_json::to_string(key).map_err(|e| cause("preparation-prompt-encode", e))?;
         let framing = format!("{}{key_wire}:", if index == 0 { "" } else { "," });
         append(&mut prompt, &mut parts, Origin::DataFraming, &framing);
-        let wire = serde_json::to_string(value).map_err(|e| cause("preparation-prompt-encode", e))?;
-        append(&mut prompt, &mut parts, Origin::PreparationData { field: key.clone() }, &wire);
+        let wire =
+            serde_json::to_string(value).map_err(|e| cause("preparation-prompt-encode", e))?;
+        append(
+            &mut prompt,
+            &mut parts,
+            Origin::PreparationData { field: key.clone() },
+            &wire,
+        );
     }
     append(&mut prompt, &mut parts, Origin::DataFraming, "}");
-    let manifest = Manifest { schema_version: 1, prompt_bytes: prompt.len(), prompt_sha256: hash(prompt.as_bytes()), parts };
+    if instructions.is_empty() {
+        return Err(E::Refused("preparation-prompt-provenance-invalid"));
+    }
+    Ok((prompt, parts))
+}
+
+/// Assemble the historical v1 prompt with provenance over every byte.
+/// Inputs are producer-captured context, optional plan
+/// contract, nonempty engine instructions, and the exact nine-field preparation
+/// data object. Unknown/missing
+/// fields or encoding failures refuse. Returns prompt plus private metadata;
+/// performs no IO, policy decision, source classification or provider call.
+pub(super) fn assemble(
+    project: Option<&str>,
+    instructions: &str,
+    plan: Option<&str>,
+    data: &Value,
+) -> Result<(String, Manifest), E> {
+    let (prompt, segments) = layout(project, instructions, plan, data)?;
+    let mut parts = Vec::with_capacity(segments.len());
+    for Segment { origin, start, end } in segments {
+        let bytes = prompt
+            .get(start..end)
+            .ok_or(E::Refused("preparation-prompt-provenance-invalid"))?;
+        parts.push(Part {
+            origin,
+            start,
+            end,
+            sha256: hash(bytes.as_bytes()),
+        });
+    }
+    let manifest = Manifest {
+        schema_version: 1,
+        prompt_bytes: prompt.len(),
+        prompt_sha256: hash(prompt.as_bytes()),
+        parts,
+    };
     manifest.verify(&prompt)?;
     Ok((prompt, manifest))
 }
@@ -231,32 +304,64 @@ fn bf25_reference(
         .map_err(|e| cause("preparation-bf25-reference-encode", e))
 }
 
+/// Encode producer-owned intervals or a verified historical witness. Every
+/// slice must be a valid UTF-8 range. Digest and encoding failures propagate
+/// without emitting partial metadata. Callers establish coverage and origins.
+fn encode_bf25<'a>(
+    prompt: &str,
+    segments: impl Iterator<Item = (&'a Origin, usize, usize)>,
+) -> Result<Vec<u8>, E> {
+    use swarm_protection_contract::DigestDomain;
+    let mut parts = Vec::new();
+    for (origin, start, end) in segments {
+        let text = prompt
+            .get(start..end)
+            .ok_or(E::Refused("preparation-prompt-provenance-invalid"))?;
+        parts.push(ProjectedPart {
+            origin,
+            start,
+            end,
+            digest: bf25_reference(DigestDomain::Slice, text.as_bytes())?,
+        });
+    }
+    let projected = ProjectedManifest {
+        schema_version: 2,
+        prompt_bytes: prompt.len(),
+        prompt_digest: bf25_reference(DigestDomain::Prompt, prompt.as_bytes())?,
+        parts,
+    };
+    crate::encode_model(&projected).map_err(|e| cause("preparation-bf25-manifest-encode", e))
+}
+
+/// Return the exact preparation prompt and private canonical v2 provenance
+/// from producer-captured context, nonempty instructions, optional plan and
+/// the nine data fields. Caller bounds inputs and protects both outputs.
+/// Invalid layout, framing or encoding returns an error without fallback.
+/// No historical hashing, policy lookup, storage, admission or dispatch.
+pub fn assemble_prompt_bf25(
+    project: Option<&str>,
+    instructions: &str,
+    plan: Option<&str>,
+    data: &Value,
+) -> Result<(String, Vec<u8>), E> {
+    let (prompt, segments) = layout(project, instructions, plan, data)?;
+    let manifest = encode_bf25(
+        &prompt,
+        segments.iter().map(|p| (&p.origin, p.start, p.end)),
+    )?;
+    Ok((prompt, manifest))
+}
+
 impl Manifest {
     /// Verify historical coverage, framing and old digests before recomputing
     /// each typed reference over the actual UTF-8 bytes. No label, authority
     /// or correspondence is published. Invalid history fails without fallback.
     fn project_bf25(&self, prompt: &str) -> Result<Vec<u8>, E> {
-        use swarm_protection_contract::DigestDomain;
         self.verify(prompt)?;
-        let mut parts = Vec::with_capacity(self.parts.len());
-        for part in &self.parts {
-            let text = prompt
-                .get(part.start..part.end)
-                .ok_or(E::Refused("preparation-prompt-provenance-invalid"))?;
-            parts.push(ProjectedPart {
-                origin: &part.origin,
-                start: part.start,
-                end: part.end,
-                digest: bf25_reference(DigestDomain::Slice, text.as_bytes())?,
-            });
-        }
-        let projected = ProjectedManifest {
-            schema_version: 2,
-            prompt_bytes: prompt.len(),
-            prompt_digest: bf25_reference(DigestDomain::Prompt, prompt.as_bytes())?,
-            parts,
-        };
-        crate::encode_model(&projected).map_err(|e| cause("preparation-bf25-manifest-encode", e))
+        encode_bf25(
+            prompt,
+            self.parts.iter().map(|p| (&p.origin, p.start, p.end)),
+        )
     }
 }
 
@@ -287,6 +392,59 @@ pub fn project_historical_prompt_bf25(
 mod bf25_tests {
     use super::tests::data;
     use super::*;
+    #[test]
+    fn bf25_new_prompt_matches_verified_history() {
+        // Valid history, UTF-8-heavy fixture, optional fields absent and present.
+        for project in [None, Some("projet")] {
+            for plan in [None, Some("plan")] {
+                let d = data();
+                let (prompt, witness) =
+                    assemble(project, "instructions", plan, &d).expect("assemble must succeed");
+                let historical = crate::encode_model(&witness).expect("canonical witness encoding");
+                let verified = project_historical_prompt_bf25(
+                    historical.as_slice(),
+                    &prompt,
+                    project,
+                    "instructions",
+                    plan,
+                    &d,
+                )
+                .expect("valid history must verify");
+                let (new_prompt, bytes) = assemble_prompt_bf25(project, "instructions", plan, &d)
+                    .expect("new entry point must succeed");
+                assert_eq!(new_prompt, prompt, "prompt must match assemble");
+                assert_eq!(bytes, verified, "v2 JSON must be byte-identical");
+                let text = std::str::from_utf8(&bytes).expect("v2 JSON must be UTF-8");
+                assert!(new_prompt.contains("échéance"));
+                assert!(
+                    !text.contains("échéance"),
+                    "metadata must not retain source text"
+                );
+            }
+        }
+
+        let d = data();
+        let control = assemble_prompt_bf25(None, "instructions", None, &d).unwrap();
+        assert!(matches!(
+            assemble_prompt_bf25(None, "", None, &d),
+            Err(E::Refused("preparation-prompt-provenance-invalid"))
+        ));
+        let mut missing = d.clone();
+        assert!(missing
+            .as_object_mut()
+            .unwrap()
+            .remove("user_message")
+            .is_some());
+        assert!(matches!(
+            assemble_prompt_bf25(None, "instructions", None, &missing),
+            Err(E::Refused("preparation-prompt-data-invalid"))
+        ));
+        assert_eq!(
+            assemble_prompt_bf25(None, "instructions", None, &d).unwrap(),
+            control
+        );
+    }
+
     #[test]
     fn bf25_projection_binds_exact_prompt_and_slices() {
         use swarm_protection_contract::{digest, DigestDomain, DigestReference};
