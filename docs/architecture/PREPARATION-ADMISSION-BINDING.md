@@ -337,3 +337,8 @@ avec preparation-budget-witness-unmatched avant débit estimé. La recette
 preparation-calls-rust prévoit le retour au bon parent sur la même réservation
 en présence de deux tables temporaires homonymes. Aucun seuil budgétaire modifié.
 Ce contrôle local ne garantit pas les requêtes des autres sous-systèmes.
+
+La recette preparation-calls-rust inclut les sources des tests CLI et de
+confidentialité chargés par attribut path, ainsi que les deux modules de
+liaison d’admission. L’inventaire déclaré ne certifie pas les entrées
+effectivement compilées, les fonctionnalités Cargo ou le profil du binaire.

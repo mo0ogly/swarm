@@ -313,3 +313,7 @@ requires the same preparation ID. A mismatch returns preparation-budget-witness-
 before estimation. The preparation-calls-rust scenario restores the parent on
 the same reservation with two temporary namesakes. No budget limits change.
 Queries outside these paths remain outside the scope of this check.
+
+The preparation-calls-rust recipe includes the path-linked CLI and
+confidentiality test sources and both admission binding modules. Declared
+inputs do not establish actual compiler inputs, Cargo features or binary profile.

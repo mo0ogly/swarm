@@ -59,7 +59,11 @@
     "rust/crates/swarm-engine/src/root_store/preparation_prompt.rs",
     "rust/crates/swarm-engine/src/root_store/preparation_budget.rs",
     "rust/crates/swarm-engine/src/root_store/preparation_call/native4.rs",
-    "rust/crates/swarm-engine/src/root_store/preparation_call/native4/receipt.rs"
+    "rust/crates/swarm-engine/src/root_store/preparation_call/native4/receipt.rs",
+    "rust/crates/swarm-engine/src/root_store/preparation_call_cli.rs",
+    "rust/crates/swarm-engine/src/root_store/preparation_confidentiality_tests.rs",
+    "rust/crates/swarm-engine/src/preparation_admission_binding.rs",
+    "rust/crates/swarm-engine/src/preparation_admission_binding/v2.rs"
   ],
   "environment": {
     "CARGO_INCREMENTAL": "0",
