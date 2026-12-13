@@ -209,6 +209,21 @@ impl ExpectedReceipt {
             capture,
         })
     }
+    /// Bind every verified manifest slice to the same current project,
+    /// policy and revision. The caller supplies the protected history and
+    /// project bytes, never a request-selected label. No IO or dispatch.
+    pub(in super::super) fn derive_indexed(
+        raw: &[u8],
+        w: &Witness<'_>,
+        state: &Snapshot<'_>,
+        project: &[u8],
+        index: &crate::trust::confidentiality::slice_v2::SliceIndex<'_>,
+    ) -> Result<Self, E> {
+        Self::derive(raw, w, state, |_, r| {
+            index.resolve(state.policy, state.revision, project, r)
+        })
+    }
+
     /// Construct a technical name from the recomputed admission ID only.
     /// Invalid or wrong-domain IDs refuse. No lookup or read permission.
     pub(in super::super) fn filename(&self) -> Result<String, E> {

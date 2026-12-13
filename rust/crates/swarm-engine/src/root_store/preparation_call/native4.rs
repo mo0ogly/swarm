@@ -557,10 +557,12 @@ mod tests {
                 trust_revision: 2,
             };
             let label = policy.clearances["subject"].clone();
+            let mut rows = BTreeMap::new();
             let mut count = 0;
             let expected = ExpectedReceipt::derive(&raw, w, &state, |idx, r| {
                 assert_eq!(idx, count);
                 assert!(r.domain() == swarm_protection_contract::DigestDomain::Slice);
+                rows.insert(r.to_json(), slice_row(*r, 1, "internal"));
                 count += 1;
                 Ok(label.clone())
             })
@@ -568,6 +570,27 @@ mod tests {
             let manifest: Value = serde_json::from_str(native["prompt_provenance"].get()).unwrap();
             assert_eq!(count, manifest["parts"].as_array().unwrap().len());
             assert!(count > 1);
+            let records: Vec<_> = rows.values().map(String::as_bytes).collect();
+            let index = SliceIndex::history([(&policy, 1, &records[..])]).unwrap();
+            let indexed = ExpectedReceipt::derive_indexed(&raw, w, &state, b"/p", &index).unwrap();
+            expected.verify(&indexed.encode().unwrap()).unwrap();
+            assert!(matches!(
+                ExpectedReceipt::derive_indexed(&raw, w, &state, b"/q", &index),
+                Err(E::Refused("blp-classification-required"))
+            ));
+            let partial = SliceIndex::history([(&policy, 1, &records[1..])]).unwrap();
+            assert!(matches!(
+                ExpectedReceipt::derive_indexed(&raw, w, &state, b"/p", &partial),
+                Err(E::Refused("blp-classification-required"))
+            ));
+            expected
+                .verify(
+                    &ExpectedReceipt::derive_indexed(&raw, w, &state, b"/p", &index)
+                        .unwrap()
+                        .encode()
+                        .unwrap(),
+                )
+                .unwrap();
             let missing = ExpectedReceipt::derive(&raw, w, &state, |idx, _| {
                 if idx + 1 == count {
                     Err(E::Refused("blp-classification-required"))
@@ -846,5 +869,88 @@ mod tests {
             expected.verify_stored(&root).unwrap();
         });
         root.close().unwrap();
+    }
+    use crate::trust::confidentiality::slice_v2::SliceIndex;
+    use swarm_protection_contract::{DigestDomain, DigestReference};
+
+    /// Synthetic v2 row retaining an explicit actor and project, no grant.
+    fn slice_row(reference: DigestReference, revision: u64, level: &str) -> String {
+        format!(
+            r#"{{"attribution_version":2,"canonical_reference":{},"project_path":[47,112],"policy_revision":{},"level":"{}","compartments":[],"actor":"admin","at":"2026-01-01T00:00:00Z","reason":"fixture"}}"#,
+            reference.to_json(),
+            revision,
+            level
+        )
+    }
+
+    #[test]
+    fn slice2_rejects_mixed_and_ambiguous_rows() {
+        let policy = fixture_policy();
+        let r = DigestReference::from_parts(DigestDomain::Slice, [0; 64]);
+        let raw = slice_row(r, 1, "internal");
+        let check = |s: &str| {
+            let rows = [s.as_bytes()];
+            SliceIndex::history([(&policy, 1, &rows[..])])?.resolve(&policy, 1, b"/p", &r)
+        };
+        assert!(check(&raw).is_ok());
+        let ver = r#""attribution_version":2"#;
+        for bad in [
+            raw.replace(&format!("{ver},"), ""),
+            raw.replace(ver, r#""attribution_version":null"#),
+            raw.replace(ver, &format!("{ver},{ver}")),
+            raw.replace(ver, r#""attribution_version":1"#),
+            raw.replace(ver, &format!(r#"{ver},"canonical_digest":"""#)),
+            raw.replace(r#""actor":"admin""#, r#""actor":"admin","actor":"admin""#),
+            raw.replace("swarm.bf25.slice.v2", "swarm.bf25.prompt.v2"),
+            raw.replace(r#""version":1"#, r#""version":1,"version":1"#),
+            raw.replace("[47,112]", "[112]"),
+            raw.replace("internal", "unknown"),
+            format!("[{raw}]"),
+        ] {
+            assert!(bad != raw);
+            assert!(check(&bad).is_err());
+            assert!(check(&raw).is_ok());
+        }
+    }
+
+    #[test]
+    fn slice2_remembers_prior_label_but_not_prior_access() {
+        let mut policy = fixture_policy();
+        policy.levels.push(Level {
+            id: "private".into(),
+            name_fr: "Privé".into(),
+            name_en: "Private".into(),
+        });
+        let r = DigestReference::from_parts(DigestDomain::Slice, [1; 64]);
+        let first = slice_row(r, 1, "private");
+        let keep = slice_row(r, 3, "private");
+        let down = slice_row(r, 3, "internal");
+        let rows = [first.as_bytes()];
+        let one = (&policy, 1, &rows[..]);
+        let gap = (&policy, 2, &[] as &[&[u8]]);
+        let valid = [keep.as_bytes()];
+        let last = (&policy, 3, &valid[..]);
+        let check = || {
+            let index = SliceIndex::history([one, gap, last]).unwrap();
+            assert!(index.resolve(&policy, 3, b"/p", &r).unwrap().level == "private");
+        };
+        check();
+        let index = SliceIndex::history([one, gap, last]).unwrap();
+        assert!(index.resolve(&policy, 3, b"/q", &r).is_err());
+        assert!(index.resolve(&policy, 1, b"/p", &r).is_err());
+        assert!(SliceIndex::history([one, gap])
+            .unwrap()
+            .resolve(&policy, 2, b"/p", &r)
+            .is_err());
+        assert!(SliceIndex::history([one, last]).is_err());
+        assert!(matches!(
+            SliceIndex::history([one, gap, (&policy, 3, &[down.as_bytes()][..])]),
+            Err(E::Refused("blp-attribution-history-downgrade"))
+        ));
+        assert!(matches!(
+            SliceIndex::history([(&policy, 1, &[first.as_bytes(), first.as_bytes()][..])]),
+            Err(E::Refused("blp-attribution-conflict"))
+        ));
+        check();
     }
 }

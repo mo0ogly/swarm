@@ -45,8 +45,8 @@
       ],
       "expected_exit": 0,
       "required_stdout": [
-        "running 10 tests",
-        "10 passed; 0 failed",
+        "running 12 tests",
+        "12 passed; 0 failed",
         "native4_requires_binding_and_provenance",
         "native4_rejects_substituted_receipt_root_and_prompt",
         "native4_checks_public_row_and_subject",
@@ -56,7 +56,9 @@
         "receipt2_binds_policy_request_and_classification",
         "receipt2_refuses_wrong_name_and_recovers",
         "request2_matches_receipt_and_refuses_invalid_inputs",
-        "receipt2_reads_private_frame_and_recovers"
+        "receipt2_reads_private_frame_and_recovers",
+        "slice2_rejects_mixed_and_ambiguous_rows",
+        "slice2_remembers_prior_label_but_not_prior_access"
       ],
       "required_stderr": []
     },

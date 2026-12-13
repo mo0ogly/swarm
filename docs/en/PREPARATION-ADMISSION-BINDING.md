@@ -227,3 +227,22 @@ A different principal fails even with intact framing. The isolated test
 `receipt2_reads_private_frame_and_recovers` specifies these cases and
 recovery on the original root. Reading publishes nothing. Transaction
 integration, actual guard ownership and destination checks remain open.
+
+### BF25 slice attribution (in-memory candidate)
+
+The candidate `SliceIndex` reads only slices already separated by a trusted
+producer. Each object requires `attribution_version: 2`, a Slice-domain
+`canonical_reference`, project path bytes, policy revision, level,
+compartments, actor, timestamp and reason. Adding a historical digest
+invalidates the object.
+
+Within one revision a reference and project pair must be unique. History
+starts at 1 and stays contiguous. An empty revision removes access for this
+lookup without erasing the previous minimum level or compartments. A later
+label must dominate its predecessor. Only the last revision feeds receipt
+reconstruction. A different project or a missing slice refuses that operation.
+
+The `preparation-native4` recipe specifies rejection and recovery with the
+original inputs. The isolated reader cannot establish completeness or actor
+identity. The historical record remains unchanged. Protected record integration,
+cross-format mappings, the transaction and destination checks remain open.

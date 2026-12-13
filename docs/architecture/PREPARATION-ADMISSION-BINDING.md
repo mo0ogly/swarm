@@ -243,3 +243,24 @@ Un autre principal refuse même si le cadre est intact. Le test isolé
 `receipt2_reads_private_frame_and_recovers` prévoit ces cas et la reprise
 sur la racine initiale. La lecture ne publie rien. Le raccord transactionnel,
 la garde réelle et le contrôle de destination restent à vérifier.
+
+### Attribution des tranches BF25 (candidat en mémoire)
+
+Le candidat `SliceIndex` lit uniquement les tranches déjà séparées par
+un producteur de confiance. Chaque objet exige `attribution_version: 2`,
+une `canonical_reference` du domaine Slice, le chemin du projet en octets,
+la révision de politique, le niveau, les compartiments, l’acteur, la date
+et le motif. Une empreinte historique ajoutée à cet objet le rend invalide.
+
+Dans une révision, une même paire référence et projet ne peut apparaître
+deux fois. L’historique commence à 1 et reste continu. Une révision sans
+attribution retire l’accès pour cette recherche sans effacer le niveau
+minimal ni les compartiments antérieurs. La prochaine attribution doit
+dominer la précédente. Seule la dernière révision alimente le calcul du
+reçu. Un autre projet ou une tranche manquante refuse ce calcul.
+
+La recette `preparation-native4` prévoit le refus puis la reprise avec les
+entrées initiales. Le lecteur isolé ne prouve ni l’exhaustivité des lignes
+fournies, ni l’identité de l’acteur. Le registre historique reste inchangé.
+Le raccord au registre protégé, les correspondances entre formats, la
+transaction et la vérification à destination restent ouverts.
