@@ -324,3 +324,10 @@ binding derived for the subject and admission event. Missing evidence, a foreign
 Root or conflicting binding fails without writes. The SQL scenario specifies
 these refusals and recovery. Independent custody remains required before public
 integration. No scenario has run for this change.
+
+The historical reader also compares the exact JSON value of `user_message`
+in the v3 prompt with the proposed message, including whitespace. The manifest
+checks framing and field names. A mismatch returns `preparation-event-conflict`.
+The scenario holds the displayed question constant, changes prompt and manifest
+together, then restores both. This internal check proves neither custody of the
+full send nor replay authority. The scenario has not run.

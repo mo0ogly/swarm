@@ -349,3 +349,10 @@ liaison recalculée pour le sujet et l’événement d’admission. Une preuve a
 une racine étrangère ou une liaison différente entraîne un refus sans écriture.
 Le scénario SQL prévoit ces écarts et une reprise. La provenance indépendante
 des entrées reste à établir avant tout raccord public. Aucun essai exécuté.
+
+Le lecteur historique compare aussi la valeur JSON exacte de `user_message`
+dans le prompt v3 au message proposé, espaces compris. Le manifeste contrôle
+le découpage et les noms de champs. Un écart rend `preparation-event-conflict`.
+Le scénario conserve la question affichée et remplace le prompt et son manifeste
+ensemble, puis restaure les deux. Ce contrôle interne ne prouve ni la garde de
+l’envoi complet ni le droit de le rejouer. Scénario non exécuté.

@@ -344,6 +344,7 @@ pub(super) struct HistoricalEvidence<'a> {
 /// transaction. Require one historical slot, the original private send and
 /// a matching binding and Root. A missing v3 envelope, inconsistent provider
 /// or different request fails closed. No turn, status or prompt is returned.
+/// The framed message must also match before returning the linkage.
 /// This checks identity only, not eligibility, source custody, transition
 /// durability, reader rights or delivery. Never create or reserve on failure.
 pub(super) fn historical_link_in_tx(
@@ -372,6 +373,11 @@ pub(super) fn historical_link_in_tx(
     {
         return Err(E::Refused("preparation-event-conflict"));
     }
+    native
+        .prompt_provenance
+        .as_ref()
+        .ok_or(E::Refused("blp-preparation-provenance-required"))?
+        .verify_user_message(&turn.prompt, &intent.message)?;
     let evidence = evidence.ok_or(E::Refused("preparation-original-intent-required"))?;
     if evidence.root != root {
         return Err(E::Refused("preparation-root-instance-changed"));
@@ -1319,6 +1325,28 @@ mod tests {
                 read(&other),
                 Err(E::Refused("preparation-root-instance-changed"))
             ));
+            // Same display question and request hash, valid but different prompt.
+            let mut data = (*w.data).clone();
+            data["user_message"] = serde_json::json!(" hello ");
+            let (prompt, manifest) = crate::root_store::preparation_prompt::assemble(
+                w.context,
+                w.instructions,
+                w.plan,
+                &data,
+            )
+            .unwrap();
+            let mut changed = turn.clone();
+            changed.prompt = prompt;
+            let mut native = native;
+            let saved = native.prompt_provenance.replace(manifest);
+            super::super::save(&tx, &changed, &native, false).unwrap();
+            assert!(matches!(
+                read(w.root),
+                Err(E::Refused("preparation-event-conflict"))
+            ));
+            native.prompt_provenance = saved;
+            super::super::save(&tx, &turn, &native, false).unwrap();
+            assert_eq!(read(w.root).unwrap().turn_id(), w.turn.id);
             let foreign = HistoricalEvidence {
                 root: &other,
                 ..evidence

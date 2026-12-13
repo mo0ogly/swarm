@@ -55,6 +55,23 @@ pub(super) struct Manifest {
 fn hash(raw: &[u8]) -> String { format!("{:x}", Sha256::digest(raw)) }
 
 impl Manifest {
+    /// Compare the unique framed message with the JSON encoding used by
+    /// layout, including whitespace inside the string. Reject invalid provenance
+    /// or mismatches without returning prompt bytes. Encoding errors retain
+    /// their cause. This establishes consistency only, never source custody.
+    pub(super) fn verify_user_message(&self, prompt: &str, message: &str) -> Result<(), E> {
+        self.verify(prompt)?;
+        let expected = serde_json::to_string(message)
+            .map_err(|e| cause("preparation-prompt-encode", e))?;
+        let actual = self.parts.iter().find(|part| {
+            matches!(&part.origin, Origin::PreparationData { field } if field == "user_message")
+        }).and_then(|part| prompt.get(part.start..part.end));
+        if actual != Some(expected.as_str()) {
+            return Err(E::Refused("preparation-event-conflict"));
+        }
+        Ok(())
+    }
+
     /// Select one exact producer-captured slice after verifying the complete
     /// prompt, including framing. Returns its digest and total slice count;
     /// no source text, classification or permission is inferred. An invalid
