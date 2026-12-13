@@ -24,14 +24,37 @@ class Reprise(unittest.TestCase):
         self.assertEqual(hook(self.path,self.event),{})
     def test_new_human_instruction_and_delayed_event(self):
         self.task('review','ready');hook(self.path,self.event|{'hook_event_name':'UserPromptSubmit'})
-        self.task('review','ready');self.assertEqual(hook(self.path,self.event),{})
+        self.task('review','ready');self.assertIn('Contrôle de fin de tour',hook(self.path,self.event)['reason']);self.assertEqual(hook(self.path,self.event),{})
         self.task('review','withdrawn',2)
         with self.assertRaises(ValueError):self.task('review','ready',1)
         with self.assertRaises(ValueError):self.task('review','ready',2)
         self.assertEqual(hook(self.path,self.event),{})
+    def test_prompt_supplies_reconciliation_without_a_task(self):
+        """An empty or absent register still supplies the documented prompt context."""
+        event = self.event | {'hook_event_name': 'UserPromptSubmit'}
+        for path in (self.path, self.path.with_name('absent')):
+            with self.subTest(path=path):
+                result = hook(path, event)['hookSpecificOutput']
+                self.assertEqual(result['hookEventName'], 'UserPromptSubmit')
+                self.assertIn('dernier mandat', result['additionalContext'])
+                self.assertIn('retraits', result['additionalContext'])
+                self.assertEqual(set(result), {'hookEventName', 'additionalContext'})
+        self.assertTrue(self.path.with_name('absent').exists())
+
+    def test_native_empty_scope_stop(self):
+        """An empty scope requests a mandate check, respecting continuation and hold."""
+        event = self.event | {'transcript_path': None}
+        for path in (self.path, self.path.with_name('absent')):
+            self.assertEqual(hook(path, event)['decision'], 'block')
+            self.assertEqual(hook(path, event | {'stop_hook_active': True}), {})
+        self.task('review', 'human')
+        self.assertEqual(hook(self.path, event), {})
+
     def test_scope_and_loop(self):
         self.task('review','ready')
-        for change in [{'session_id':'other'},{'cwd':'/'},{'stop_hook_active':True},{'hook_event_name':'Interrupt'}]:
+        for change in [{'session_id':'other'},{'cwd':'/'}]:
+            self.assertIn('Contrôle de fin de tour',hook(self.path,self.event|change)['reason'])
+        for change in [{'stop_hook_active':True},{'hook_event_name':'Interrupt'}]:
             self.assertEqual(hook(self.path,self.event|change),{})
         self.assertIn('decision',hook(self.path,self.event))
     def test_concurrent_consumers_and_reopen(self):
@@ -41,7 +64,7 @@ class Reprise(unittest.TestCase):
         self.assertEqual(sum(bool(v) for v in outcomes),1)
         self.assertEqual(hook(self.path,self.event),{})
     def test_absent_store_and_new_revision(self):
-        self.assertEqual(hook(self.path.with_name('absent'),self.event),{})
+        self.assertIn('Contrôle de fin de tour',hook(self.path.with_name('absent'),self.event)['reason'])
         self.task('review','external');self.assertEqual(hook(self.path,self.event),{})
         self.task('review','ready',2);self.assertIn('decision',hook(self.path,self.event))
 if __name__=='__main__':unittest.main(verbosity=2)
