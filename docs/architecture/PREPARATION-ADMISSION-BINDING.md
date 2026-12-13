@@ -404,3 +404,20 @@ journal. Il exige un témoin valide, le refus `preparation-original-intent-requi
 sans preuve indépendante, puis la reprise avec preuve et la conservation des
 octets du leurre. Ce scénario non exécuté suppose une preuve fournie par le
 test. La provenance réelle et les droits de lecture restent à établir.
+
+### Identité de la base lors de la lecture historique
+
+Le point d’entrée privé `historical_link_in_tx` utilise la connexion du
+`RootStore` reçu. Avant et après la lecture, il compare l’identité du
+répertoire et de la base connectée à celle attendue par l’appelant.
+Une divergence entraîne un refus. Si la lecture et la dernière observation
+échouent ensemble, les deux causes sont conservées. Le comparateur de ligne
+reste interne au module. L’appelant conserve la liaison ouverte, la garde
+des droits et la responsabilité de la transaction immédiate.
+
+Le scénario `historical_sql_link_checks_root_and_recovers` requiert aussi
+deux racines isolées dans `SWARM_PROTECTED_FIXTURE_AREA`. Après un témoin
+local, la ligne et la preuve désignent toutes deux la seconde racine.
+La comparaison seule doit réussir, la lecture liée à la connexion doit
+refuser sans changer la ligne, puis réussir après restauration. Ce scénario
+reste à exécuter. Cette vérification ne fournit ni l’original ni son mandat.

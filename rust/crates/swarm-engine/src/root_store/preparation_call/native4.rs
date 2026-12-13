@@ -340,6 +340,38 @@ pub(super) struct HistoricalEvidence<'a> {
     pub receipt_binding: &'a Binding,
 }
 
+/// Bind a historical lookup to the caller's open Root and its own main
+/// writer transaction. The expected identity comes from a retained binding.
+/// Observe both descriptors before and after the read, retaining paired
+/// failures. No transaction is started and no identity grants custody,
+/// authorization, durable transition or permission to dispatch.
+pub(super) fn historical_link_in_tx(
+    store: &crate::root_store::RootStore,
+    binding: &crate::root_store::RootBinding,
+    evidence: Option<HistoricalEvidence<'_>>,
+    proposed: &[u8],
+    principal: &str,
+    admission_event: &str,
+) -> Result<Linkage, E> {
+    let expected = binding.instance()?;
+    let observe = || {
+        if store.instance()? != expected {
+            return Err(E::Refused("preparation-root-instance-changed"));
+        }
+        Ok(())
+    };
+    observe()?;
+    let result = compare_historical_row(
+        &store.db,
+        &expected,
+        evidence,
+        proposed,
+        principal,
+        admission_event,
+    );
+    super::finished(result, observe())
+}
+
 /// Read an existing native v3 turn under the caller's guarded immediate
 /// transaction. Require one historical slot, the original private send and
 /// a matching binding and Root. A missing v3 envelope, inconsistent provider
@@ -347,7 +379,7 @@ pub(super) struct HistoricalEvidence<'a> {
 /// The framed message must also match before returning the linkage.
 /// This checks identity only, not eligibility, source custody, transition
 /// durability, reader rights or delivery. Never create or reserve on failure.
-pub(super) fn historical_link_in_tx(
+fn compare_historical_row(
     tx: &rusqlite::Connection,
     root: &RootInstanceIdentity,
     evidence: Option<HistoricalEvidence<'_>>,
@@ -1323,7 +1355,7 @@ mod tests {
                 receipt_binding: w.receipt_binding,
             };
             let check = |root: &RootInstanceIdentity, source, subject: &str, event: &str| {
-                historical_link_in_tx(&tx, root, source, raw, subject, event)
+                compare_historical_row(&tx, root, source, raw, subject, event)
             };
             let read = |root: &RootInstanceIdentity| {
                 check(root, Some(evidence), w.principal, w.admission_event)
@@ -1420,7 +1452,7 @@ mod tests {
                 ..evidence
             };
             assert!(matches!(
-                historical_link_in_tx(
+                compare_historical_row(
                     &tx,
                     w.root,
                     Some(foreign),
@@ -1438,6 +1470,88 @@ mod tests {
             )
             .unwrap();
             tx.rollback().unwrap();
+
+            // The row and evidence can agree on a foreign Root. Only the
+            // connected store distinguishes that pair from local evidence.
+            let area = std::env::var_os("SWARM_PROTECTED_FIXTURE_AREA")
+                .expect("external recipe fixture area required");
+            let dir = tempfile::tempdir_in(&area).unwrap();
+            let store =
+                crate::root_store::RootStore::initialize(dir.path(), &mut crate::SystemEnvironment)
+                    .unwrap();
+            let local_binding = store.bind_root().unwrap();
+            let local = local_binding.instance().unwrap();
+            let other_dir = tempfile::tempdir_in(&area).unwrap();
+            let other_store = crate::root_store::RootStore::initialize(
+                other_dir.path(),
+                &mut crate::SystemEnvironment,
+            )
+            .unwrap();
+            let remote_binding = other_store.bind_root().unwrap();
+            let remote = remote_binding.instance().unwrap();
+            assert_ne!(local.database, remote.database);
+            let tx = rusqlite::Transaction::new_unchecked(
+                &store.db,
+                rusqlite::TransactionBehavior::Immediate,
+            )
+            .unwrap();
+            let linked = |binding: &crate::root_store::RootBinding,
+                          identity: &RootInstanceIdentity| {
+                historical_link_in_tx(
+                    &store,
+                    binding,
+                    Some(HistoricalEvidence {
+                        root: identity,
+                        ..evidence
+                    }),
+                    raw,
+                    w.principal,
+                    w.admission_event,
+                )
+            };
+            native.root = local.clone();
+            super::super::save(&tx, &turn, &native, true).unwrap();
+            assert_eq!(linked(&local_binding, &local).unwrap().turn_id(), w.turn.id);
+            native.root = remote.clone();
+            super::super::save(&tx, &turn, &native, false).unwrap();
+            assert_eq!(
+                compare_historical_row(
+                    &tx,
+                    &remote,
+                    Some(HistoricalEvidence {
+                        root: &remote,
+                        ..evidence
+                    }),
+                    raw,
+                    w.principal,
+                    w.admission_event,
+                )
+                .unwrap()
+                .turn_id(),
+                w.turn.id
+            );
+            assert!(matches!(
+                linked(&remote_binding, &remote),
+                Err(E::Refused("preparation-root-instance-changed"))
+            ));
+            assert!(matches!(
+                linked(&local_binding, &local),
+                Err(E::Refused("preparation-root-instance-changed"))
+            ));
+            super::super::verify_record(
+                &tx,
+                &turn,
+                &super::super::encoded(&turn, &native).unwrap(),
+            )
+            .unwrap();
+            native.root = local.clone();
+            super::super::save(&tx, &turn, &native, false).unwrap();
+            assert_eq!(linked(&local_binding, &local).unwrap().turn_id(), w.turn.id);
+            tx.rollback().unwrap();
+            remote_binding.close().unwrap();
+            local_binding.close().unwrap();
+            other_store.close().unwrap();
+            store.close().unwrap();
         });
     }
 }

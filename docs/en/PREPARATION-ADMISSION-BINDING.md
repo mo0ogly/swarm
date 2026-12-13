@@ -377,3 +377,19 @@ requires a valid control, rejection with `preparation-original-intent-required`
 when independent evidence is absent, recovery with evidence and unchanged
 decoy request bytes. This unexecuted scenario uses fixture-supplied evidence.
 Actual provenance and read authority remain open.
+
+### Connected database identity during historical reads
+
+The private entry point `historical_link_in_tx` uses the supplied
+`RootStore` connection. Before and after reading, it compares the directory
+and connected database identity with the caller’s expected binding.
+A mismatch refuses the lookup. If the read and final observation both fail,
+both causes are retained. The row comparator stays private to this module.
+The caller retains the open binding, rights guard and immediate transaction.
+
+The scenario `historical_sql_link_checks_root_and_recovers` also requires
+two isolated roots in `SWARM_PROTECTED_FIXTURE_AREA`. After a local control,
+both the row and evidence name the second root. Row comparison alone must
+succeed while the connection-bound lookup must refuse without changing the
+row and then succeed after restoration. This scenario has not run. The
+identity check supplies neither the original send nor its authorization.
