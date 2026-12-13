@@ -228,3 +228,18 @@ Même un autre nom v2 valide refuse. Aucun chemin fourni n’est ouvert.
 Deux cas de la recette `preparation-native4` couvrent ces refus et la reprise.
 Le raccord au parcours public, à la lecture protégée et à la transaction
 reste ouvert. La version historique ne sert pas de repli.
+
+### Lecture privée du reçu v2 (candidat isolé)
+
+Sous la garde Trust que doit détenir l’appelant, `verify_stored` compare
+l’identité du répertoire et de la base connectée avant et après lecture.
+Il ouvre uniquement le nom recalculé, depuis le descripteur du répertoire.
+Le cadrage natif SR1 contrôle la taille et l’intégrité du fichier. Son
+SHA-256 historique ne fournit ni identité BF25 ni authentification.
+
+Seule une absence à l’ouverture sans erreur secondaire donne
+`blp-admission-not-found`. Un cadre tronqué conserve sa cause de stockage.
+Un autre principal refuse même si le cadre est intact. Le test isolé
+`receipt2_reads_private_frame_and_recovers` prévoit ces cas et la reprise
+sur la racine initiale. La lecture ne publie rien. Le raccord transactionnel,
+la garde réelle et le contrôle de destination restent à vérifier.

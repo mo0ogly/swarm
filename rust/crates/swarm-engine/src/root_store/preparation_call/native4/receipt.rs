@@ -1,4 +1,4 @@
-//! Candidate-only BF25 receipt comparison. No lookup, publication or grant.
+//! Candidate-only BF25 receipt comparison. Private framed reads only, no publication or grant.
 use super::{cause, verified_inputs, ExpectedCapture, Witness, E};
 use crate::trust;
 use serde::{Deserialize, Serialize};
@@ -150,8 +150,9 @@ impl Snapshot<'_> {
 }
 
 /// A reconstructed expected receipt for consistency checks only. The caller
-/// still owes actual protected retrieval and current destination authorization.
+/// must verify protected storage under guard and authorize the destination.
 pub(in super::super) struct ExpectedReceipt {
+    root: super::RootInstanceIdentity,
     wire: Receipt,
     capture: ExpectedCapture,
 }
@@ -202,7 +203,11 @@ impl ExpectedReceipt {
             )?,
             captured: nested(capture.encode()?)?,
         };
-        Ok(Self { wire, capture })
+        Ok(Self {
+            root: w.root.clone(),
+            wire,
+            capture,
+        })
     }
     /// Construct a technical name from the recomputed admission ID only.
     /// Invalid or wrong-domain IDs refuse. No lookup or read permission.
@@ -223,6 +228,36 @@ impl ExpectedReceipt {
             return Err(E::Refused("preparation-receipt2-name"));
         }
         self.verify(raw)
+    }
+
+    /// Under the caller's current Trust guard, compare one independently
+    /// reconstructed receipt to private framed storage. Check the connected
+    /// Root before and after the descriptor-relative read. Preserve storage
+    /// and final observation errors. No fallback, publication or permission.
+    pub(in super::super) fn verify_stored(
+        &self,
+        root: &crate::root_store::RootStore,
+    ) -> Result<(), E> {
+        let check_root = || {
+            if root.instance()? != self.root {
+                return Err(E::Refused("preparation-root-instance-changed"));
+            }
+            Ok(())
+        };
+        check_root()?;
+        let name = self.filename()?;
+        let result = match root.directory.read_native_receipt(&name) {
+            Ok(raw) => self.verify_named(&name, &raw),
+            Err(e)
+                if e.operation == crate::local_storage::LocalStorageOperation::OpenFile
+                    && e.cleanup.is_none()
+                    && crate::root_store::absent(&e) =>
+            {
+                Err(E::Refused("blp-admission-not-found"))
+            }
+            Err(e) => Err(E::Storage(e)),
+        };
+        crate::root_store::finished(result, check_root())
     }
 
     /// Serialize only for protected storage or comparison. Never log the bytes.

@@ -766,4 +766,85 @@ mod tests {
             }
         });
     }
+    /// Isolated private storage only. Bind to the actual fixture Root, then
+    /// distinguish a missing file, bad extent and valid frame with wrong actor.
+    #[test]
+    fn receipt2_reads_private_frame_and_recovers() {
+        let area = std::env::var_os("SWARM_PROTECTED_FIXTURE_AREA")
+            .expect("external recipe fixture area required");
+        let dir = tempfile::tempdir_in(&area).unwrap();
+        let root =
+            crate::root_store::RootStore::initialize(dir.path(), &mut crate::SystemEnvironment)
+                .unwrap();
+        let instance = root.instance().unwrap();
+        with_fixture(|mut native, w| {
+            native.insert(
+                "root".into(),
+                serde_json::value::to_raw_value(&instance).unwrap(),
+            );
+            let witness = Witness {
+                root: &instance,
+                ..*w
+            };
+            let policy = fixture_policy();
+            let state = Snapshot {
+                policy: &policy,
+                revision: 1,
+                entry_trust_revision: 2,
+                trust_revision: 2,
+            };
+            let expected = ExpectedReceipt::derive(
+                &serde_json::to_vec(&native).unwrap(),
+                &witness,
+                &state,
+                |_, _| Ok(policy.clearances["subject"].clone()),
+            )
+            .unwrap();
+            let name = expected.filename().unwrap();
+            let bytes = expected.encode().unwrap();
+            let framed = crate::native_receipt::encode(&bytes).unwrap();
+            let restore = || {
+                root.directory.publish(&name, &framed).unwrap();
+                expected.verify_stored(&root).unwrap();
+            };
+            restore();
+            root.directory.remove(&name).unwrap();
+            assert!(matches!(
+                expected.verify_stored(&root),
+                Err(E::Refused("blp-admission-not-found"))
+            ));
+            restore();
+            root.directory
+                .publish(&name, &framed[..framed.len() - 1])
+                .unwrap();
+            assert!(matches!(expected.verify_stored(&root), Err(E::Storage(_))));
+            restore();
+            let mut foreign: Fixture = serde_json::from_slice(&bytes).unwrap();
+            foreign.insert(
+                "principal".into(),
+                serde_json::value::to_raw_value(&"other").unwrap(),
+            );
+            let wrong =
+                crate::native_receipt::encode(&serde_json::to_vec(&foreign).unwrap()).unwrap();
+            root.directory.publish(&name, &wrong).unwrap();
+            assert!(matches!(
+                expected.verify_stored(&root),
+                Err(E::Refused("preparation-receipt2-mismatch"))
+            ));
+            restore();
+            let other = tempfile::tempdir_in(&area).unwrap();
+            let other_root = crate::root_store::RootStore::initialize(
+                other.path(),
+                &mut crate::SystemEnvironment,
+            )
+            .unwrap();
+            assert!(matches!(
+                expected.verify_stored(&other_root),
+                Err(E::Refused("preparation-root-instance-changed"))
+            ));
+            other_root.close().unwrap();
+            expected.verify_stored(&root).unwrap();
+        });
+        root.close().unwrap();
+    }
 }

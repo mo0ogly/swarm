@@ -212,3 +212,18 @@ Even a different valid v2 name fails. No supplied path is opened.
 Two cases in `preparation-native4` cover refusals and recovery.
 Public routing, protected reads and transaction integration remain open.
 The historical version is never a fallback.
+
+### Private v2 receipt read (isolated candidate)
+
+With the caller holding the current Trust guard, `verify_stored` compares
+directory and connected database identity before and after the read.
+It opens only the recomputed name relative to the directory descriptor.
+Native SR1 framing checks file extent and integrity. Its historical SHA-256
+provides neither BF25 identity nor authentication.
+
+Only a missing file at open without a secondary failure yields
+`blp-admission-not-found`. Truncated framing retains its storage cause.
+A different principal fails even with intact framing. The isolated test
+`receipt2_reads_private_frame_and_recovers` specifies these cases and
+recovery on the original root. Reading publishes nothing. Transaction
+integration, actual guard ownership and destination checks remain open.
