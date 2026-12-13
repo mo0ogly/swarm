@@ -53,5 +53,18 @@ coherent candidate. No existing emission path changes here. Actual CLI recipient
 business authorities and consumed key are not established. Source review,
 execution, effective profile/features, installation and acceptance stay distinct.
 
+## C1b — Replaying a send
+
+Web and CLI use the engine to record the turn and request dispatch only after a
+confirmed insertion. Replaying the same event returns the recorded turn under
+the existing reader checks, including when the turn is pending and unclaimed.
+The response shape stays the same. A dispatch failure after recording retains
+the turn reference and the original cause. An interrupted send that leaves a
+pending turn requires explicit recovery, whose supported path still needs
+qualification. Mandatory admission wiring remains open.
+
+The `native_pending_replay_does_not_dispatch_or_reserve_again` regression is
+defined in the Rust `preparation_calls` fixture and awaits execution.
+
 
 Review counterexample retained (source reasoning, not executed): a derived Serde struct accepts a full positional array as well as a map. The decoder now first requires an object root after JSON whitespace, then performs its complete typed parse without a Value intermediate. This preserves duplicate detection. Non-object input has an Object structural violation without a parser cause; actual parser failures retain their original typed cause. A ninth test defines full positional arrays, padded arrays and recovery with a padded valid object.

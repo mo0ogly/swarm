@@ -57,5 +57,19 @@ La destination CLI réelle, les autorités métier et la clé effectivement
 consommée ne sont pas établies par C1a. La revue source, les tests, le profil,
 les features effectives, l’installation et l’acceptation restent distincts.
 
+## C1b — Répétition d’un envoi
+
+Le Web et la CLI demandent au moteur d’enregistrer le tour et de lancer le
+traitement uniquement après une insertion confirmée. Répéter le même événement
+relit le tour enregistré sous les contrôles de lecture existants, même si son
+état est encore en attente sans processus associé. Le format de réponse reste
+identique. En cas d’échec du lancement après enregistrement, le diagnostic
+conserve la référence du tour ainsi que la cause d’origine. Un incident laissant
+un tour en attente appelle une reprise explicite dont le parcours reste à
+qualifier. Le raccord de l’admission obligatoire reste ouvert.
+
+La régression `native_pending_replay_does_not_dispatch_or_reserve_again`
+est écrite dans la fixture Rust `preparation_calls` et reste à exécuter.
+
 
 Contre-exemple de revue conservé (raisonnement source, non exécuté) : un struct Serde dérivé accepte aussi un tableau positionnel complet. Le décodeur exige désormais une racine objet après les seuls espaces JSON, puis le parsing typé complet, sans intermédiaire Value qui effacerait les doublons. Une entrée non objet porte la catégorie structurelle Object sans cause de parseur ; une erreur de parsing effectivement rencontrée garde sa cause typée originale. Un neuvième test définit tableau complet, tableau entouré d’espaces et reprise avec objet valide espacé.

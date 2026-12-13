@@ -697,6 +697,27 @@ impl RootStore {
     }
 }
 
+/// The transaction distinguishes a fresh insert from a read of an existing
+/// event. Pending status alone carries no evidence of a fresh insert.
+enum SendOutcome {
+    Created(PreparationTurn),
+    Replayed(PreparationTurn),
+}
+
+impl SendOutcome {
+    fn turn(&self) -> &PreparationTurn {
+        match self {
+            Self::Created(turn) | Self::Replayed(turn) => turn,
+        }
+    }
+
+    fn into_turn(self) -> PreparationTurn {
+        match self {
+            Self::Created(turn) | Self::Replayed(turn) => turn,
+        }
+    }
+}
+
 impl RootStore {
     /// Admit one explicit text-only API turn, reserving budget and private prompt
     /// atomically. Replay returns the recorded turn before freshness checks and
@@ -723,12 +744,48 @@ impl RootStore {
         environment: &mut W,
         reader_token: Option<&str>,
     ) -> Result<PreparationTurn, E> {
+        self.preparation_send_outcome(raw, environment, reader_token)
+            .map(SendOutcome::into_turn)
+    }
+
+    /// Send through the Web/CLI contract. Only a fresh confirmed insert can
+    /// request dispatch. A replay returns the retained turn under its reader
+    /// checks even when it is pending and unclaimed. Dispatch can fail after
+    /// recording or starting work; preserve the recorded ID and original cause.
+    /// Returns the same turn projection as the record-only API.
+    pub fn preparation_send_and_dispatch<W: crate::WorkEnvironment>(
+        &self,
+        raw: &[u8],
+        environment: &mut W,
+        reader_token: Option<&str>,
+    ) -> Result<PreparationTurn, E> {
+        let outcome = self.preparation_send_outcome(raw, environment, reader_token)?;
+        if let SendOutcome::Created(ref turn) = outcome {
+            self.preparation_dispatch_if_native(&turn.id)
+                .map_err(|primary| E::PreparationRecorded {
+                    primary: Box::new(primary),
+                    id: turn.id.clone(),
+                    revision: turn.revision,
+                })?;
+        }
+        Ok(outcome.into_turn())
+    }
+
+    /// Preserve the outcome through quarantine and transaction release. Any
+    /// error from either boundary prevents automatic dispatch.
+    fn preparation_send_outcome<W: crate::WorkEnvironment>(
+        &self,
+        raw: &[u8],
+        environment: &mut W,
+        reader_token: Option<&str>,
+    ) -> Result<SendOutcome, E> {
         if !self.writable { return Err(E::Refused("root-read-only")); }
         let mut receipt = None;
         self.with_preparation_egress(|| {
-            let turn = self.preparation_send_unquarantined(raw, environment, reader_token)?;
+            let outcome = self.preparation_send_unquarantined(raw, environment, reader_token)?;
+            let turn = outcome.turn();
             receipt = Some((turn.id.clone(), turn.revision));
-            Ok(turn)
+            Ok(outcome)
         }).map_err(|primary| match receipt {
             Some((id, revision)) => E::PreparationRecorded { primary: Box::new(primary), id, revision },
             None => primary,
@@ -742,7 +799,7 @@ impl RootStore {
         raw: &[u8],
         environment: &mut W,
         reader_token: Option<&str>,
-    ) -> Result<PreparationTurn, E> {
+    ) -> Result<SendOutcome, E> {
         let r = validated_send(raw)?;
         let request_hash =
             hash(&crate::encode_model(&r).map_err(|e| cause("preparation-send-encode", e))?);
@@ -770,7 +827,7 @@ impl RootStore {
                     &super::preparation_read::recorded_turn_keys(db,&p)?,
                     reader_token,
                 )?;
-                return Ok(turn);
+                return Ok(SendOutcome::Replayed(turn));
             }
             let (t,n,p)=self.capture_in_tx(db,settings,&r,at.clone(),nonce.clone(),id.clone(),request_hash.clone())?;
             save(db,&t,&n,true)?;
@@ -787,7 +844,10 @@ impl RootStore {
                 &super::preparation_read::recorded_turn_keys(db,&p)?,
                 reader_token,
             )?;
-            let w=super::preparation_call_budget::reserve(db,&p,&t.id)?;verify_record(db,&t,&encoded(&t,&n)?)?;super::preparation_call_budget::verify(db,&w)?;Ok(t)
+            let reservation = super::preparation_call_budget::reserve(db, &p, &t.id)?;
+            verify_record(db, &t, &encoded(&t, &n)?)?;
+            super::preparation_call_budget::verify(db, &reservation)?;
+            Ok(SendOutcome::Created(t))
         })
     }
     /// Shared historical send producer. All source/settings/provider/limit

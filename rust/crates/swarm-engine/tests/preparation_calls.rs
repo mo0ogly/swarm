@@ -646,6 +646,31 @@ fn legacy_terminal_replay_without_native_authority() {
     assert!(format!("{unsupported:?}").contains("preparation-send-invalid"));
 }
 
+/// The public send path can read an unclaimed native turn without attempting
+/// registration. The trigger would reject registration before releasing a worker.
+#[test]
+fn native_pending_replay_does_not_dispatch_or_reserve_again() {
+    let f = Fixture::new("native-pending-replay");
+    let request = f.request("pending-replay");
+    let turn = f.root.preparation_send(&request, &mut SystemEnvironment, None).unwrap();
+    assert_eq!(turn.status, "pending");
+    assert_eq!(turn.supervisor_pid, 0);
+
+    f.db.execute_batch(
+        "CREATE TRIGGER forbid_replay_registration BEFORE UPDATE ON preparation_turns
+         BEGIN SELECT RAISE(ABORT, 'replay must not register a worker'); END;",
+    ).unwrap();
+    let observed = f.root.preparation_send_and_dispatch(&request, &mut SystemEnvironment, None).unwrap();
+    assert_eq!(observed.id, turn.id);
+    assert_eq!(observed.status, "pending");
+    assert_eq!(observed.supervisor_pid, 0);
+    let reservations: i64 = f.db.query_row(
+        "SELECT count(*) FROM preparation_reservations WHERE turn_id=?1 AND state='reserved'",
+        [&turn.id], |row| row.get(0),
+    ).unwrap();
+    assert_eq!(reservations, 1);
+}
+
 /// Exact active historical replay is an observation, never process custody.
 /// The real v304 baseline returns the pending DTO; dispatch and worker claim
 /// still refuse adoption, preserving both row and reserved budget.
