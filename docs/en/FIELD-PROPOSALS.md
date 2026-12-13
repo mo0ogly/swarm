@@ -65,3 +65,19 @@ The draft uses fixed text and reads no document content. Sending is explicit
 through the existing dialogue controls. Help never submits, saves or applies
 model output. N0 remains separate. The preparation journey checks focus,
 occupied drafts and the absence of POST requests before sending.
+
+### AI engine in preparation help
+
+In Documents or AI conversation for a saved preparation, choose a provider,
+model and level from “AI engine”. Each row represents a combination allowed
+by the loaded capabilities. The configured level determines the model.
+The current choice is shown when available. Closing without drafting keeps
+the settings. Drafting updates the conversation selection and its empty
+message, leaving Admin unchanged. Only explicit send uses the usual server
+path and its permission checks.
+
+During refresh, after an error or with no eligible engine, check the connection
+and reopen help. Replacing the list invalidates an open choice. Refusal keeps
+both text and settings. The rust_preparation_calls_ui scenario covers cancel,
+empty choice, restoring the engine from help, draft preservation and no
+implicit send.

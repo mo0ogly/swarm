@@ -27,8 +27,31 @@ async function chooseLevel(page,level){const options=await page.$eval('#chat-lev
   if(label==='fr-etat'){await page.setRequestInterception(true);let corrupt=true;page.on('request',async request=>{if(new URL(request.url()).pathname==='/api/v1/preparations/send'){replayBodies.push(request.postData());if(corrupt){corrupt=false;try{const upstream=await new Promise((resolve,reject)=>{const call=http.request(cfg.base+'/api/v1/preparations/send',{method:'POST',headers:{'Cookie':cfg.cookie,'Origin':cfg.base,'Content-Type':'application/json','X-Swarm-CSRF':request.headers()['x-swarm-csrf']}},response=>{const chunks=[];response.on('data',c=>chunks.push(c));response.on('end',()=>{if(response.statusCode===200)forwardedId=JSON.parse(Buffer.concat(chunks)).id;resolve(response.statusCode);});});call.on('error',reject);call.end(request.postData());});assert.equal(upstream,200);await request.respond({status:200,contentType:'application/json',body:'{}'});return;}catch(error){errors.push('owned-forward-failed');await request.abort();return;}}}await request.continue();});}
   // Context help drafts locally. Reopening with occupied input must preserve it.
   const postsBeforeHelp=requests.length;
+  const route=()=>page.evaluate(()=>['chat-provider','chat-level','chat-model'].map(id=>{
+   const e=document.getElementById(id);return e.value??e.textContent;
+  }));
+  const before=await route();
   await page.click('[data-context-help="chat"]');
+  const engineIndex=await page.$eval('#help-engine',e=>e.selectedIndex);assert(engineIndex>0);
+  assert(await page.$eval('#help-engine', (e,v)=>e.selectedOptions[0].textContent.includes(v[0])&&e.selectedOptions[0].textContent.includes(v[2]),before));
+  await page.focus('#help-engine');await page.keyboard.press('Home');await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  assert.deepEqual(await route(),before);
+  await page.click('[data-context-help="chat"]');
+  await page.focus('#help-engine');await page.keyboard.press('Home');await page.keyboard.press('Enter');
   await page.click('#help-draft-question');
+  assert(await page.$eval('#help-dialog[open] [role="status"]',e=>!!e.textContent));
+  assert.equal(await page.$eval('#chat-message',e=>e.value),'');
+  await page.keyboard.press('Escape');
+  await page.focus('#chat-provider');await page.keyboard.press('Home');await page.keyboard.press('Enter');
+  await page.waitForNetworkIdle({idleTime:0,concurrency:0,timeout:0});
+  assert.equal((await route())[0],'');
+  await page.click('[data-context-help="chat"]');
+  await page.focus('#help-engine');
+  for(let i=0;i<engineIndex;i++)await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await page.click('#help-draft-question');
+  assert.deepEqual(await route(),before);
   const draft=await page.$eval('#chat-message',e=>e.value);
   assert(draft.startsWith(lang==='fr'?'À partir du besoin enregistré':'Using the saved need'));
   assert(await page.evaluate(()=>document.activeElement.id==='chat-message'));

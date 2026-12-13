@@ -47,16 +47,30 @@ export function mountPreparationDialogue(api,callbacks=null){
  // never enables sending; its visible diagnostic remains distinct from history.
  if(callbacks)(async()=>{try{const capability=await api('preparations/capabilities');validateCapabilities(capability);if(!capability.enabled&&capability.providers.length===0)return;live=new NativeDialogue(api,callbacks.current,callbacks.apply);live.initial(capability);generation++;recovery.replaceChildren();if(current)live.setSession(current);}catch(error){const notice=document.createElement('p');notice.className='notice attention';notice.textContent=tr('Appels IA indisponibles : ')+error.message;section.append(notice);}})();
  return {
+  /** Return currently permitted provider/level pairs for the local help UI.
+   * Keep capability objects in memory only. Replacing them invalidates old picks. */
+  engines(){
+   if(!live?.enabled||live.capabilityError||live.resolving)return [];
+   return live.providers.filter(p=>p.available).flatMap(provider=>
+    provider.levels.filter(mode=>mode.available).map(mode=>({
+     provider,mode,label:provider.provider+' · '+mode.model+' · '+levelLabels()[mode.level],
+     selected:$('chat-provider').value===provider.provider&&$('chat-level').value===mode.level
+    })));
+  },
   /** Stage a fixed local question only in the current empty editor.
    * Keep the session draft in sync. A pending, stale or busy exchange
    * returns false without changing the message or contacting a provider. */
-  draftQuestion(session,text){
+  draftQuestion(session,text,choice){
    const message=$('chat-message');
    if(!live||!session||current!==session||live.id!==session.id||
       live.preparation?.revision!==session.revision||live.busy||live.pending||
       live.turns.some(t=>['pending','running','stopping'].includes(t.status))||
       section.hidden||$('chat-form').hidden||message.readOnly||message.disabled||
       message.value!==''||live.drafts.get(live.id)||!text)return false;
+   if(!choice||!this.engines().some(e=>e.provider===choice.provider&&e.mode===choice.mode))return false;
+   $('chat-provider').value=choice.provider.provider;
+   live.renderLevels(choice.provider,choice.mode.level);
+   live.resolveConfigured();
    message.value=text;live.drafts.set(live.id,text);return true;
   },
   hasPending(){return !!live?.hasPending();},
@@ -86,6 +100,8 @@ function validateCapabilities(v){
  };
  if(typeof v?.enabled!=='boolean'||!p||!['message_max_bytes','context_max_bytes','turn_limit','response_max_bytes'].every(k=>cap(p[k]))||!Number.isSafeInteger(p.refresh_ms)||p.refresh_ms<=0||!['timeout_seconds','timeout_maximum_seconds'].every(k=>Number.isSafeInteger(p[k])&&p[k]>=0)||!['json','sse'].includes(p.transport)||!Array.isArray(v.providers)||(v.unavailable_providers!==undefined&&(!Array.isArray(v.unavailable_providers)||!v.unavailable_providers.every(p=>p&&text(p.name)&&text(p.reason))))||!v.providers.every(provider))throw Error(tr('Réponse des capacités IA incohérente.'));
 }
+/* Labels for engine policy levels shared by the composer and help. */
+function levelLabels(){return {auto:tr('Modèle configuré'),simple:tr('Simple'),standard:tr('Standard'),exigeant:tr('Exigeant')};}
 /** Reuse existing send/stop/comparison behavior with current configured provider metadata.
  * Native refresh uses saved policy and runs only while active. Model choices are
  * readonly observations; selecting a level never sends or adopts a proposal. */
@@ -106,18 +122,23 @@ class NativeDialogue extends PreparationDialogue{
   for(const p of this.providers){const o=new Option(p.provider,p.provider);o.disabled=!p.available;this.$('chat-provider').add(o);}
   for(const p of v.unavailable_providers??[]){const o=new Option(p.name+' · '+(globalThis.SwarmI18n?.engine(p.reason)??p.reason),p.name);o.disabled=true;this.$('chat-provider').add(o);}
   if(this.providers.some(p=>p.provider===selected))this.$('chat-provider').value=selected;
-  const provider=this.providers.find(p=>p.provider===selected),modes=provider?.levels??[];
+  this.renderLevels(this.providers.find(p=>p.provider===selected),same?level:null);
+  this.$('chat-scope').textContent=tr('Documents, extraits sélectionnés, méthode et conversation transmis au fournisseur configuré. Une proposition reste à relire.');this.resolveConfigured();
+ }
+ /** Populate the shared level control from one configured provider.
+  * Preserve a known level on refresh, including a disabled former selection. */
+ renderLevels(provider,level){
+  const modes=provider?.levels??[];
   this.$('chat-level').replaceChildren();
   if(!modes.find(m=>m.level==='auto')?.available)this.$('chat-level').add(new Option(tr('Choisissez un niveau autorisé.'),''));
-  const labels={auto:tr('Modèle configuré'),simple:tr('Simple'),standard:tr('Standard'),exigeant:tr('Exigeant')};
+  const labels=levelLabels();
   for(const mode of modes){const o=new Option(labels[mode.level],mode.level);o.disabled=!mode.available;if(!mode.available)o.title=globalThis.SwarmI18n?.engine(mode.reason)??mode.reason;this.$('chat-level').add(o);}
-  this.$('chat-level').value=same&&modes.some(m=>m.level===level)?level:modes.some(m=>m.level==='auto'&&m.available)?'auto':'';
-  this.levelProvider=selected;
-  this.$('chat-scope').textContent=tr('Documents, extraits sélectionnés, méthode et conversation transmis au fournisseur configuré. Une proposition reste à relire.');this.resolveConfigured();
+  this.$('chat-level').value=modes.some(m=>m.level===level)?level:modes.some(m=>m.level==='auto'&&m.available)?'auto':'';
+  this.levelProvider=provider?.provider??'';
  }
  /** Fence late metadata responses. Current authority remains in the Root send;
   * a pending event keeps its original payload even if capability is now denied. */
- async capability(){const generation=(this.routeGeneration??0)+1;this.routeGeneration=generation;this.routeReady=false;this.controls();try{const value=await this.api('preparations/capabilities');if(generation!==this.routeGeneration)return false;validateCapabilities(value);this.initial(value);this.capabilityError='';return true;}catch(error){if(generation===this.routeGeneration){this.capabilityError=tr('Appels IA indisponibles : ')+error.message;this.note(this.capabilityError,'attention');this.controls();}return false;}}
+ async capability(){const generation=(this.routeGeneration??0)+1;this.routeGeneration=generation;this.resolving=true;this.routeReady=false;this.controls();try{const value=await this.api('preparations/capabilities');if(generation!==this.routeGeneration)return false;validateCapabilities(value);this.initial(value);this.capabilityError='';return true;}catch(error){if(generation===this.routeGeneration){this.capabilityError=tr('Appels IA indisponibles : ')+error.message;this.note(this.capabilityError,'attention');this.controls();}return false;}finally{if(generation===this.routeGeneration)this.resolving=false;}}
  /** Bind both public hashes to the explicit mode, never a neighboring model.
   * API retains its fixed route. Unknown/unavailable selection disables new sends. */
  resolveConfigured(){

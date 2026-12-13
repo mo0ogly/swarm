@@ -69,3 +69,19 @@ L’envoi reste explicite et suit les contrôles du dialogue existant. L’aide
 ne soumet rien, ne sauvegarde rien et n’applique aucune réponse du modèle.
 Le module N0 reste distinct. La recette de préparation prévoit le contrôle
 du focus, du brouillon occupé et de l’absence de POST avant envoi.
+
+### Moteur IA dans l’aide de préparation
+
+Dans Documents ou Conversation IA, sur une préparation enregistrée, choisissez
+un fournisseur, un modèle et un niveau dans la liste « Moteur IA ». Chaque
+ligne représente un choix autorisé par les capacités chargées. Le modèle
+dépend du niveau configuré. Le choix courant est repris quand il est disponible.
+Fermer sans préparer conserve les réglages. Préparer la question met à jour
+les réglages de la conversation et son brouillon vide, sans modifier Admin.
+Seul l’envoi explicite utilise la voie habituelle et ses contrôles serveur.
+
+Pendant une actualisation, après une erreur ou sans moteur admissible, vérifiez
+la connexion et rouvrez l’aide. Une liste remplacée invalide le choix ouvert.
+Le refus préserve le texte et les réglages. La recette rust_preparation_calls_ui
+prévoit annulation, absence de choix, restitution du moteur depuis l’aide,
+conservation du brouillon et absence d’envoi implicite.

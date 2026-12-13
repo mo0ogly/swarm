@@ -334,6 +334,12 @@ function mountContextHelp(){
    if((topic==='chat'||topic==='documents')&&current&&!$('chat-form').hidden){
     const session=current,revision=current.revision;
     const draft=document.createElement('button'),status=document.createElement('p');
+    const engines=dialogueUI.engines(),label=document.createElement('label'),select=document.createElement('select');
+    select.id='help-engine';label.htmlFor=select.id;label.textContent=tr('Moteur IA');
+    select.add(new Option(tr('Choisir une IA…'),''));
+    engines.forEach((engine,index)=>select.add(new Option(engine.label,String(index),false,engine.selected)));
+    select.disabled=draft.disabled=!engines.length;
+    if(!engines.length)status.textContent=tr('Aucun moteur disponible. Vérifiez les connexions IA puis rouvrez l’aide.');
     draft.type='button';draft.id='help-draft-question';
     draft.textContent=tr('Préparer une question pour l’IA');
     status.setAttribute('role','status');
@@ -342,12 +348,17 @@ function mountContextHelp(){
      if(!ready||current!==session||current.revision!==revision||busy||dirty||pending||conflict||decisions.hasDraft()){
       status.textContent=tr('La préparation a changé. Rouvrez l’aide pour continuer.');return;
      }
-     if(!dialogueUI.draftQuestion(session,tr('À partir du besoin enregistré, propose un brief avec le résultat attendu et les critères de vérification. Signale les informations manquantes sans les inventer.'))){
+     const choice=engines[select.value];
+     if(!choice){status.textContent=tr('Choisissez un moteur IA pour préparer la question.');select.focus();return;}
+     if(!dialogueUI.engines().some(e=>e.provider===choice.provider&&e.mode===choice.mode)){
+      status.textContent=tr('Les moteurs ont changé. Rouvrez l’aide pour choisir à nouveau.');return;
+     }
+     if(!dialogueUI.draftQuestion(session,tr('À partir du besoin enregistré, propose un brief avec le résultat attendu et les critères de vérification. Signale les informations manquantes sans les inventer.'),choice)){
       status.textContent=tr('Le brouillon est conservé. Pour préparer une question, attendez la fin de l’échange et laissez le message vide.');return;
      }
      openers.delete(dialog);dialog.close();$('chat-message').focus();
     });
-    help.append(draft,status);
+    help.append(label,select,draft,status);
    }
    show('help-dialog',button);help.scrollTop=0;dialog.scrollTop=0;
   });
