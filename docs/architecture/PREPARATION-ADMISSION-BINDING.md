@@ -364,3 +364,13 @@ ou de la politique à révision égale entraîne `preparation-receipt2-mismatch`
 Le scénario prévoit le retour aux entrées initiales après chaque refus.
 L’appelant doit encore établir la garde indépendante de la demande et les
 droits actuels sur les sources. Ce raccord privé reste sans essai exécuté.
+
+### Rejeu d’une admission v1
+
+Avant de rendre les métadonnées d’une admission déjà enregistrée, le moteur
+vérifie les droits courants et rapproche la capture de la demande validée.
+Il compare préparation, révision, fournisseur, cible, mode de contexte, niveau,
+empreinte de l’envoi et message du prompt, espaces compris. Une divergence
+interrompt le rejeu avant le signal de succès. Le refus ne réécrit pas le reçu.
+La demande présentée pour le rejeu ne constitue pas un original indépendant
+pour migrer vers BF25. Vérification en exploitation encore ouverte.

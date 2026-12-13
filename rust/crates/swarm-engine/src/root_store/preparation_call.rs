@@ -136,6 +136,27 @@ pub(super) struct AdmissionCapture {
     pub(super) provenance: super::preparation_prompt::Manifest,
 }
 
+impl AdmissionCapture {
+    /// Compare a validated replay with the immutable v1 capture after the
+    /// caller checks the receipt and current rights. Preserve encoding and
+    /// provenance failures, refuse inconsistent fields without disclosing
+    /// content. No IO, recapture, migration or dispatch authorization.
+    pub(super) fn verify_replay(&self, send: &PreparationSend) -> Result<(), E> {
+        let encoded = crate::encode_model(send).map_err(|e| cause("preparation-send-encode", e))?;
+        if self.preparation_id != send.preparation_id
+            || Some(self.source_revision) != send.expected_revision
+            || self.provider != send.provider
+            || self.target != send.target
+            || self.context_mode != send.context_mode
+            || self.request_level != requested_level(&send.level)?
+            || self.request_hash != hash(&encoded)
+        {
+            return Err(E::Refused("blp-admission-record-invalid"));
+        }
+        self.provenance.verify_user_message(&self.prompt, &send.message)
+    }
+}
+
 /// Public-field custody projection of one recorded native turn for the
 /// worker-side transport gate. Prompts, provenance bytes and the private
 /// nonce stay private to this module; the token check is performed here.
@@ -1606,6 +1627,47 @@ mod level_tests {
             target:if plan.is_some() { "plan".into() } else { String::new() },..Default::default()};
         (t,n)
     }
+    #[test]
+    fn replay_binds_capture_to_send_and_recovers() {
+        let (turn, native) = provenance_row();
+        let mut send = validated_send(br#"{"version":1,"preparation_id":"preparation","event_id":"send","expected_revision":1,"provider":"api-fixture","message":"fixture-user-message","context_mode":"full"}"#).unwrap();
+        let mut capture = AdmissionCapture {
+            preparation_id: turn.preparation_id,
+            source_revision: 1,
+            provider: turn.provider,
+            provider_source: native.provider_source,
+            request_level: native.request_level,
+            target: turn.target,
+            context_mode: send.context_mode.clone(),
+            request_hash: hash(&crate::encode_model(&send).unwrap()),
+            settings_digest: native.settings_digest,
+            prompt: turn.prompt,
+            provenance: native.prompt_provenance.unwrap(),
+        };
+        capture.verify_replay(&send).unwrap();
+        capture.source_revision = 2;
+        assert!(matches!(
+            capture.verify_replay(&send),
+            Err(E::Refused("blp-admission-record-invalid"))
+        ));
+        capture.source_revision = 1;
+        capture.verify_replay(&send).unwrap();
+        send.message.push(' ');
+        assert!(matches!(
+            capture.verify_replay(&send),
+            Err(E::Refused("blp-admission-record-invalid"))
+        ));
+        // Even a matching request hash cannot replace the original framed message.
+        capture.request_hash = hash(&crate::encode_model(&send).unwrap());
+        assert!(matches!(
+            capture.verify_replay(&send),
+            Err(E::Refused("preparation-event-conflict"))
+        ));
+        send.message = "fixture-user-message".into();
+        capture.request_hash = hash(&crate::encode_model(&send).unwrap());
+        capture.verify_replay(&send).unwrap();
+    }
+
     #[test]
     fn v3_requires_provenance_and_preserves_cli_level_validation() {
         let (_,mut n)=provenance_row();assert!(native_metadata_valid(Some(&n),"api-fixture"));

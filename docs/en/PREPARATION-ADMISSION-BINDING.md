@@ -339,3 +339,12 @@ policy at the same revision yields `preparation-receipt2-mismatch`. The
 scenario returns to the original inputs after each refusal. Independent
 request custody and current source permissions remain caller obligations.
 This private path remains untested.
+
+### Replaying a v1 admission
+
+Before returning metadata for a recorded admission, the engine checks current
+rights and compares the capture with the validated request. It checks preparation,
+revision, provider, target, context mode, level, send digest and the framed
+message including whitespace. A mismatch stops replay before success is reported.
+Refusal does not rewrite the receipt. Replay input cannot serve as an independent
+original for BF25 migration. Runtime verification remains open.

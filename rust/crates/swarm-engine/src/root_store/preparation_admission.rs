@@ -310,7 +310,10 @@ pub(super) fn execute(root: &RootStore, op: &str, raw: &[u8], source: Source<'_>
             Ok(bytes)=>{
                 let admission: Admission=serde_json::from_slice(&bytes).map_err(|e|super::preparation_read::cause("blp-admission-record-invalid",e))?;
                 if admission.admission_id!=id || admission.request_digest!=fingerprint { return Err(E::Refused("blp-admission-event-conflict")); }
-                let bytes=metadata(&admission,verify(root,&state,&actor.subject,&admission)?)?;
+                let count = verify(root, &state, &actor.subject, &admission)?;
+                let replay = super::preparation_call::validated_send(&intent_bytes)?;
+                admission.captured.verify_replay(&replay)?;
+                let bytes = metadata(&admission, count)?;
                 publication=Some("admission-replayed");return Ok(trust::TrustReply{bytes,publication});
             }
             Err(e) if absent(&e)=>{}, Err(e)=>return Err(E::Storage(e)),
