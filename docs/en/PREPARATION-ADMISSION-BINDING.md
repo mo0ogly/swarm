@@ -561,3 +561,15 @@ and lack independent protection against simultaneous rollback. External custody,
 historical assembly inputs, public v2 transition and prevention of duplicate
 recipient effects remain open. The Rust scenarios for corruption, interruption,
 conflict, recovery and missing originals have not run.
+
+### Turn provenance at the final HTTP gate
+
+For every verified matching admission the worker also compares serialized
+turn and receipt provenance, target, context mode, requested level and
+provider source in both envelopes. Identical text alone is insufficient.
+Missing provenance yields `blp-preparation-provenance-required`, differing
+fields yield `blp-transport-source-changed`. Encoding errors keep their
+cause. The isolated scenario replaces a v3 envelope with v1 lacking
+provenance, expects refusal, restores the bytes and checks recovery.
+The unmatched path remains unchanged. Uncompiled source, unexecuted
+scenario, no provider effect established.

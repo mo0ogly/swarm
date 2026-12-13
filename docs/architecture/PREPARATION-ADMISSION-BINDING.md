@@ -603,3 +603,16 @@ contre leur restauration simultanée. Il reste à qualifier la garde externe,
 les entrées historiques de l’assemblage, la transition publique v2 et
 l’absence de double effet chez le destinataire. Les scénarios Rust de reçu
 altéré, interruption, conflit, reprise et original absent restent à exécuter.
+
+### Provenance du tour au dernier contrôle HTTP
+
+Pour chaque admission correspondante vérifiée, le worker compare aussi
+la provenance sérialisée du tour et celle du reçu, la cible, le contexte,
+le niveau demandé et la source du fournisseur dans les deux enveloppes.
+Un même texte ne suffit pas. Une provenance absente entraîne
+`blp-preparation-provenance-required`, une divergence de ces champs
+`blp-transport-source-changed`. Les erreurs d’encodage gardent leur cause.
+Le scénario isolé remplace une enveloppe v3 par une v1 sans provenance,
+attend le refus puis restaure les octets et vérifie la reprise. Le parcours
+sans admission correspondante reste inchangé. Sources non compilées,
+scénario non exécuté, aucun effet chez un fournisseur établi.

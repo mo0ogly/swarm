@@ -127,11 +127,7 @@ fn worker_transport_gate(
         for admission in &matched {
             super::preparation_admission::verify(root, &state, &admission.principal, admission)?;
             require_current_sender(&state, &admission.principal)?;
-            if admission.captured.source_revision != custody.turn.revision
-                || admission.captured.prompt != prompt
-            {
-                return Err(E::Refused("blp-transport-source-changed"));
-            }
+            custody.check_capture(&admission.captured)?;
         }
         if custody.settings_digest != current_settings_digest(root)? {
             return Err(E::Refused("blp-transport-settings-changed"));

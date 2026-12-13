@@ -157,15 +157,40 @@ impl AdmissionCapture {
     }
 }
 
-/// Public-field custody projection of one recorded native turn for the
-/// worker-side transport gate. Prompts, provenance bytes and the private
-/// nonce stay private to this module; the token check is performed here.
-/// Possession of these fields is an observation of a recorded row, never
-/// dispatch authority or a BLP capability.
+/// Private row snapshot for the worker gate. The nonce never leaves
+/// gated_turn. This snapshot conveys no permission to dispatch or disclose.
 pub(super) struct TurnCustody {
     pub(super) turn: PreparationTurn,
     pub(super) request_level: String,
     pub(super) settings_digest: String,
+    provider_source: String,
+    provenance: Option<super::preparation_prompt::Manifest>,
+}
+
+impl TurnCustody {
+    /// Compare a matching verified admission with the actual worker row.
+    /// Require the same typed provenance even for identical prompt text.
+    /// A legacy envelope cannot stand in for a classified send. Encoding
+    /// failures preserve their cause. No IO, mutation or grant.
+    pub(super) fn check_capture(&self, capture: &AdmissionCapture) -> Result<(), E> {
+        let saved = self.provenance.as_ref()
+            .ok_or(E::Refused("blp-preparation-provenance-required"))?;
+        let encode = |manifest: &super::preparation_prompt::Manifest| {
+            crate::encode_model(manifest).map_err(|e| cause("preparation-provenance-encode", e))
+        };
+        if capture.source_revision != self.turn.revision
+            || capture.prompt != self.turn.prompt
+            || capture.target != self.turn.target
+            || capture.context_mode != self.turn.context_mode
+            || capture.request_level != self.request_level
+            || capture.provider_source != self.provider_source
+            || capture.provider_source != self.turn.provider_digest
+            || encode(saved)? != encode(&capture.provenance)?
+        {
+            return Err(E::Refused("blp-transport-source-changed"));
+        }
+        Ok(())
+    }
 }
 
 /// Read one recorded native turn under the caller's material guard with its
@@ -191,6 +216,8 @@ pub(super) fn gated_turn(root: &RootStore, id: &str, token: &str) -> Result<Turn
     Ok(TurnCustody {
         request_level: n.request_level.clone(),
         settings_digest: n.settings_digest.clone(),
+        provider_source: n.provider_source,
+        provenance: n.prompt_provenance,
         turn: t,
     })
 }

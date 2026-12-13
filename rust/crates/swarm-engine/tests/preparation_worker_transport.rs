@@ -422,6 +422,27 @@ fn worker_gate_refuses_unauthorized_and_passes_bound_sends() {
         &turn.id, &token, "https://example.invalid/v1", "fixed-model", &prompt,
     );
     gate().unwrap();
+    // Keep prompt, principal and receipt fixed. A valid legacy envelope
+    // without provenance must not authorize this classified v3 turn.
+    let saved: Vec<u8> = f.db.query_row(
+        "SELECT CAST(body AS BLOB) FROM preparation_turns WHERE id=?",
+        [&turn.id], |row| row.get(0),
+    ).unwrap();
+    let mut downgraded: Value = serde_json::from_slice(&saved).unwrap();
+    let native = downgraded["_native"].as_object_mut().unwrap();
+    assert_eq!(native["version"], json!(3));
+    assert!(native.remove("prompt_provenance").is_some());
+    native.insert("version".into(), json!(1));
+    let replace_body = |bytes: &[u8]| assert_eq!(f.db.execute(
+        "UPDATE preparation_turns SET body=? WHERE id=?", params![bytes, &turn.id],
+    ).unwrap(), 1);
+    replace_body(&serde_json::to_vec(&downgraded).unwrap());
+    let refused = gate();
+    replace_body(&saved);
+    assert!(matches!(refused, Err(swarm_engine::RootStoreError::Refused(
+        "blp-preparation-provenance-required"
+    ))));
+    gate().unwrap();
     let pending = dir.join("interrupted-admission");
     std::fs::rename(&receipt, &pending).unwrap();
     let refused = gate();
