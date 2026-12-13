@@ -7488,5 +7488,13 @@ globalThis.SwarmEnglish = {
   "La correction concerne une tentative précédente.": "The correction concerns a previous attempt.",
   "Le rapport concerne une autre tentative.": "The report concerns another attempt.",
   "La consigne n’est pas citée dans le rapport vérifié.": "The instruction is not cited in the verified report.",
-  "Rapport non vérifié.": "Report not verified."
+  "Rapport non vérifié.": "Report not verified.",
+  "Indiquez qui utilisera le résultat, dans quel but et comment le vérifier. Par exemple, une équipe doit pouvoir retrouver une facture par son numéro.": "Say who will use the result, why and how to verify it. For example, a team must be able to find an invoice by its number.",
+  "Choisissez une méthode adaptée au projet. Vérifiez les étapes proposées avant de l’appliquer.": "Choose a method that fits the project. Review the proposed steps before applying it.",
+  "Le besoin décrit le problème. Le brief précise le résultat attendu. Le plan répartit le travail en tâches vérifiables.": "The need describes the problem. The brief defines the intended outcome. The plan divides the work into verifiable tasks.",
+  "Relisez la proposition avant de l’utiliser. Ne joignez aucun secret. Préparer une question ne l’envoie pas.": "Review the suggestion before using it. Do not include secrets. Drafting a question does not send it.",
+  "Préparer une question pour l’IA": "Draft a question for AI",
+  "À partir du besoin enregistré, propose un brief avec le résultat attendu et les critères de vérification. Signale les informations manquantes sans les inventer.": "Using the saved need, suggest a brief with the intended outcome and verification criteria. Identify missing information without inventing it.",
+  "Le brouillon est conservé. Pour préparer une question, attendez la fin de l’échange et laissez le message vide.": "Your draft is preserved. To draft a question, wait for the conversation to finish and leave the message empty.",
+  "La préparation a changé. Rouvrez l’aide pour continuer.": "The preparation has changed. Reopen help to continue."
 };

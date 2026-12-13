@@ -14,7 +14,6 @@ export function mountPreparationDialogue(api,callbacks=null){
  const $=id=>document.getElementById(id),section=$('chat'),status=$('chat-status'),recovery=document.createElement('div');let current=null,generation=0,live=null;
  recovery.id='chat-recovery';status.after(recovery);
  $('chat-title').textContent=tr('Historique des échanges IA');
- section.querySelector('[data-context-help="chat"]').hidden=true;
  section.querySelector('.chat-settings').hidden=true;$('chat-form').hidden=true;
  status.before($('chat-refresh'));
  /** Fetch one current saved preparation's history; late responses cannot replace
@@ -48,6 +47,18 @@ export function mountPreparationDialogue(api,callbacks=null){
  // never enables sending; its visible diagnostic remains distinct from history.
  if(callbacks)(async()=>{try{const capability=await api('preparations/capabilities');validateCapabilities(capability);if(!capability.enabled&&capability.providers.length===0)return;live=new NativeDialogue(api,callbacks.current,callbacks.apply);live.initial(capability);generation++;recovery.replaceChildren();if(current)live.setSession(current);}catch(error){const notice=document.createElement('p');notice.className='notice attention';notice.textContent=tr('Appels IA indisponibles : ')+error.message;section.append(notice);}})();
  return {
+  /** Stage a fixed local question only in the current empty editor.
+   * Keep the session draft in sync. A pending, stale or busy exchange
+   * returns false without changing the message or contacting a provider. */
+  draftQuestion(session,text){
+   const message=$('chat-message');
+   if(!live||!session||current!==session||live.id!==session.id||
+      live.preparation?.revision!==session.revision||live.busy||live.pending||
+      live.turns.some(t=>['pending','running','stopping'].includes(t.status))||
+      section.hidden||$('chat-form').hidden||message.readOnly||message.disabled||
+      message.value!==''||live.drafts.get(live.id)||!text)return false;
+   message.value=text;live.drafts.set(live.id,text);return true;
+  },
   hasPending(){return !!live?.hasPending();},
   /** Refresh the saved revision or hide the view on a new unsaved preparation.
    * All earlier requests are invalidated; no unsaved text is sent to this read. */

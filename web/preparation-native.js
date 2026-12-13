@@ -307,7 +307,53 @@ on('conversion-confirm','click',async()=>{
  if(!pending&&recorded){if(reviewed.action==='revise-missions')$('conversion-status').textContent=tr('Révision enregistrée. Mission mise en pause ; une nouvelle autorisation de départ reste nécessaire.');$('conversion-dialog').close();if(reviewed.action==='configure-team')$('conversion-open').focus();}else $('conversion-error').textContent=$('error').textContent;
 });
 
-on('help','click',()=>show('help-dialog'));
+/** Open local contextual guidance in the existing accessible help dialog.
+ * Only saved, unchanged preparations may stage a question. No network IO,
+ * document update, send or adoption. Restore the general help on reopening. */
+function mountContextHelp(){
+ const dialog=$('help-dialog'),title=$('help-title'),general=title.textContent;
+ const original=[...help.childNodes];
+ const topics=new Map([
+  ['need',tr('Indiquez qui utilisera le résultat, dans quel but et comment le vérifier. Par exemple, une équipe doit pouvoir retrouver une facture par son numéro.')],
+  ['method',tr('Choisissez une méthode adaptée au projet. Vérifiez les étapes proposées avant de l’appliquer.')],
+  ['documents',tr('Le besoin décrit le problème. Le brief précise le résultat attendu. Le plan répartit le travail en tâches vérifiables.')],
+  ['chat',tr('Relisez la proposition avant de l’utiliser. Ne joignez aucun secret. Préparer une question ne l’envoie pas.')]
+ ]);
+ on('help','click',()=>{
+  title.textContent=general;help.replaceChildren(...original);show('help-dialog',$('help'));
+  help.scrollTop=0;dialog.scrollTop=0;
+ });
+ for(const button of document.querySelectorAll('button[data-context-help]')){
+  const topic=button.dataset.contextHelp;
+  if(!topics.has(topic))continue;
+  button.addEventListener('click',event=>{
+   if(!event.isTrusted)return;
+   title.textContent=button.textContent;
+   const text=document.createElement('p');text.textContent=topics.get(topic);
+   help.replaceChildren(text);
+   if((topic==='chat'||topic==='documents')&&current&&!$('chat-form').hidden){
+    const session=current,revision=current.revision;
+    const draft=document.createElement('button'),status=document.createElement('p');
+    draft.type='button';draft.id='help-draft-question';
+    draft.textContent=tr('Préparer une question pour l’IA');
+    status.setAttribute('role','status');
+    draft.addEventListener('click',click=>{
+     if(!click.isTrusted)return;
+     if(!ready||current!==session||current.revision!==revision||busy||dirty||pending||conflict||decisions.hasDraft()){
+      status.textContent=tr('La préparation a changé. Rouvrez l’aide pour continuer.');return;
+     }
+     if(!dialogueUI.draftQuestion(session,tr('À partir du besoin enregistré, propose un brief avec le résultat attendu et les critères de vérification. Signale les informations manquantes sans les inventer.'))){
+      status.textContent=tr('Le brouillon est conservé. Pour préparer une question, attendez la fin de l’échange et laissez le message vide.');return;
+     }
+     openers.delete(dialog);dialog.close();$('chat-message').focus();
+    });
+    help.append(draft,status);
+   }
+   show('help-dialog',button);help.scrollTop=0;dialog.scrollTop=0;
+  });
+ }
+}
+mountContextHelp();
 on('theme','click',()=>{const theme=document.documentElement.dataset.theme==='sombre'?'etat':'sombre';document.documentElement.dataset.theme=theme;try{localStorage.setItem('swarm-theme',theme);}catch{/* Presentation preference only; no saved policy changes. */}});
 for(const dialog of document.querySelectorAll('dialog')){dialog.addEventListener('close',()=>{const opener=openers.get(dialog);openers.delete(dialog);if(document.activeElement===document.body||document.activeElement===dialog||dialog.contains(document.activeElement))opener?.focus();});for(const button of dialog.querySelectorAll('[data-close]'))button.addEventListener('click',()=>dialog.close());}
 addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();if(!document.querySelector('dialog[open]'))save().catch(fail);}});

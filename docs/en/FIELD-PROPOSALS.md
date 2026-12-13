@@ -55,3 +55,13 @@ actual stopping, accessible FR/EN rendering, embedded/served assets,
 executed recipes and independent review. An URL, hash, admin status,
 destination_actor or HTTP credential establishes neither cryptographic
 recipient identity nor permission to emit.
+
+## Native preparation — contextual help
+
+Need, Method, Documents and Conversation open local help in French or English.
+When the chat form is available, Documents and Conversation offer an editable
+brief request in an empty message. Existing input, even whitespace, is kept.
+The draft uses fixed text and reads no document content. Sending is explicit
+through the existing dialogue controls. Help never submits, saves or applies
+model output. N0 remains separate. The preparation journey checks focus,
+occupied drafts and the absence of POST requests before sending.

@@ -25,6 +25,23 @@ async function chooseLevel(page,level){const options=await page.$eval('#chat-lev
   let forwardedId='';
   const replayBodies=[];
   if(label==='fr-etat'){await page.setRequestInterception(true);let corrupt=true;page.on('request',async request=>{if(new URL(request.url()).pathname==='/api/v1/preparations/send'){replayBodies.push(request.postData());if(corrupt){corrupt=false;try{const upstream=await new Promise((resolve,reject)=>{const call=http.request(cfg.base+'/api/v1/preparations/send',{method:'POST',headers:{'Cookie':cfg.cookie,'Origin':cfg.base,'Content-Type':'application/json','X-Swarm-CSRF':request.headers()['x-swarm-csrf']}},response=>{const chunks=[];response.on('data',c=>chunks.push(c));response.on('end',()=>{if(response.statusCode===200)forwardedId=JSON.parse(Buffer.concat(chunks)).id;resolve(response.statusCode);});});call.on('error',reject);call.end(request.postData());});assert.equal(upstream,200);await request.respond({status:200,contentType:'application/json',body:'{}'});return;}catch(error){errors.push('owned-forward-failed');await request.abort();return;}}}await request.continue();});}
+  // Context help drafts locally. Reopening with occupied input must preserve it.
+  const postsBeforeHelp=requests.length;
+  await page.click('[data-context-help="chat"]');
+  await page.click('#help-draft-question');
+  const draft=await page.$eval('#chat-message',e=>e.value);
+  assert(draft.startsWith(lang==='fr'?'À partir du besoin enregistré':'Using the saved need'));
+  assert(await page.evaluate(()=>document.activeElement.id==='chat-message'));
+  await page.click('[data-context-help="documents"]');
+  await page.click('#help-draft-question');
+  assert(await page.$eval('#help-dialog[open] [role="status"]',e=>!!e.textContent));
+  assert.equal(await page.$eval('#chat-message',e=>e.value),draft);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(()=>document.activeElement.dataset.contextHelp==='documents');
+  assert.equal(requests.length,postsBeforeHelp);
+  await page.focus('#chat-message');
+  await page.keyboard.down('Control');await page.keyboard.press('a');await page.keyboard.up('Control');
+  await page.keyboard.press('Backspace');
   await page.type('#chat-message','Browser '+label);
   const postsBeforeAssessment=requests.length;
   if(theme==='sombre')await page.setViewport({width:390,height:850});

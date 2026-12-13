@@ -57,3 +57,15 @@ routage/budgets, erreurs fournisseur, arrêt réel, rendu accessible FR/EN,
 assets embarqués/servis, recettes exécutées et revue indépendante.
 Une URL, un hash, un statut admin, destination_actor ou un credential HTTP
 n'établit pas l'identité cryptographique du destinataire ni le droit d'émettre.
+
+## Préparation native — aide contextuelle
+
+Les boutons Besoin, Méthode, Documents et Conversation ouvrent l’aide locale
+en français ou en anglais. Dans Documents et Conversation, si le formulaire
+de dialogue est disponible, une action prépare une demande de brief dans un
+message vide. Une saisie existante, même un espace, est conservée. Le texte
+est fixe et modifiable. Aucun document n’est lu pour composer la question.
+L’envoi reste explicite et suit les contrôles du dialogue existant. L’aide
+ne soumet rien, ne sauvegarde rien et n’applique aucune réponse du modèle.
+Le module N0 reste distinct. La recette de préparation prévoit le contrôle
+du focus, du brouillon occupé et de l’absence de POST avant envoi.
