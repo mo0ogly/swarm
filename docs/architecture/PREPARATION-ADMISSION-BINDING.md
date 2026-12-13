@@ -94,7 +94,14 @@ de format conserve sa cause privée quand elle existe. Seuls les diagnostics
 sûrs peuvent être rendus. Aucun journal, message console ou écran n’est émis
 par ce calcul pur.
 
-Avant émission restent à raccorder la validation stricte de l’enveloppe send,
+Avant émission restent à raccorder l’enveloppe send aux deux adaptateurs,
 Native 4, manifeste 2, capture et reçu 2, droits courants et destination réelle,
 transition durable des anciennes références, reprise, refus, diagnostics des
 consommateurs et preuves indépendantes. Les parcours existants restent inchangés.
+
+Le calcul pur `Linkage::from_envelope` exige exactement `version` (2),
+`admission_id` et `intent`. Les champs dupliqués, ambigus par la casse, nuls
+ou inconnus sont refusés avant la projection historique. L’événement
+d’admission vient du reçu vérifié et le principal de l’authentification.
+Le calcul compare aussi la liaison du reçu pour refuser une intention modifiée.
+Le consommateur doit encore comparer la capture autoritative complète.

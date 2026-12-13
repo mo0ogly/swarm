@@ -41,8 +41,8 @@
       ],
       "expected_exit": 0,
       "required_stdout": [
-        "running 12 tests",
-        "12 passed; 0 failed",
+        "running 13 tests",
+        "13 passed; 0 failed",
         "canonical_roundtrip_preserves_all_linkage_bytes",
         "missing_null_wrong_type_and_unknown_fields_refuse_then_recover",
         "duplicate_fields_including_escaped_names_refuse",
@@ -54,7 +54,8 @@
         "complete_positional_arrays_refuse_without_erasing_named_duplicates",
         "v2_validated_identity_and_reordered_send",
         "v2_replay_rejects_independent_substitutions",
-        "v2_strict_object_domains_and_redaction"
+        "v2_strict_object_domains_and_redaction",
+        "v2_envelope_requires_exact_admission_and_preserves_inner_duplicates"
       ],
       "required_stderr": []
     }

@@ -249,6 +249,49 @@ impl Linkage {
     }
 }
 
+/// Strict public send v2 request. No caller-supplied actor or receipt event.
+/// Keep the original inner JSON so duplicate fields survive to the strict parser.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Envelope<'a> {
+    version: u8,
+    admission_id: String,
+    #[serde(borrow)]
+    intent: &'a serde_json::value::RawValue,
+}
+
+impl Linkage {
+    /// Match an untrusted send v2 request against an independently authenticated
+    /// principal, event and binding from the exact verified receipt. The
+    /// caller enforces IO size policy and must still verify the complete receipt,
+    /// capture, root, destination and currency before any effect. Returns private
+    /// linkage data or a safe typed refusal. Never looks up a file or sends data.
+    pub fn from_envelope(
+        raw: &[u8],
+        principal: &str,
+        admission_event: &str,
+        admitted: &Binding,
+    ) -> Result<Self, crate::RootStoreError> {
+        use crate::root_store::preparation_read::cause;
+        let invalid = |e| cause("preparation-bf25-envelope-invalid", e);
+        if raw.iter().find(|c| !c.is_ascii_whitespace()) != Some(&b'{') {
+            return Err(invalid(Error::Invalid));
+        }
+        let wire: Envelope<'_> =
+            serde_json::from_slice(raw).map_err(|e| invalid(Error::Json(e)))?;
+        if wire.version != 2 {
+            return Err(invalid(Error::Invalid));
+        }
+        let link = Self::prepare(wire.intent.get().as_bytes(), principal, admission_event)?;
+        // Exact equality with the recomputed canonical ba2- identifier also
+        // rejects alternate spellings and historical or wrong-domain keys.
+        if wire.admission_id != link.binding.admission_id || admitted != &link.binding {
+            return Err(invalid(Error::Mismatch));
+        }
+        Ok(link)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -337,5 +380,40 @@ mod tests {
         bad(&s.replace("subject", " subject"));
         bad(&s.replacen('{', r#"{"unknown":0,"#, 1));
         Binding::decode(&raw).unwrap();
+    }
+
+    #[test]
+    fn v2_envelope_requires_exact_admission_and_preserves_inner_duplicates() {
+        let x = fixture();
+        let intent = std::str::from_utf8(SEND).unwrap();
+        let id = x.binding.admission_id();
+        let raw = format!(r#"{{"version":2,"admission_id":"{id}","intent":{intent}}}"#);
+        let read = |s: &str| Linkage::from_envelope(s.as_bytes(), "subject", "admit", &x.binding);
+        let y = read(&raw).unwrap();
+        x.verify_record(
+            &y.binding.encode().unwrap(),
+            y.turn_id(),
+            "api-test",
+            y.join(),
+        )
+        .unwrap();
+        for bad in [
+            raw.replace(id, x.turn_id()),
+            raw.replace("hello", "changed"),
+            raw.replacen('{', r#"{"principal":"subject","#, 1),
+            raw.replacen('{', r#"{"version":2,"#, 1),
+            raw.replace(r#""version":2"#, r#""version":1"#),
+            raw.replace(intent, "null"),
+            raw.replace(intent, &intent.replacen('{', r#"{"message":"changed","#, 1)),
+            format!(r#"[2,"{id}",{intent}]"#),
+        ] {
+            assert_ne!(bad, raw);
+            assert!(read(&bad).is_err());
+        }
+        assert!(Linkage::from_envelope(raw.as_bytes(), "other", "admit", &x.binding).is_err());
+        assert!(
+            Linkage::from_envelope(raw.as_bytes(), "subject", "different", &x.binding).is_err()
+        );
+        read(&raw).unwrap();
     }
 }

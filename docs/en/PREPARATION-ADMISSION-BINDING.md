@@ -85,7 +85,14 @@ forms, substitutions and mixed domains fail without fallback to C1a. Where
 available, the original private error is retained. Only safe diagnostics
 may be rendered. The pure calculation emits no logs, console or UI messages.
 
-Strict send envelope, Native 4, manifest 2, capture and receipt 2, current
+Public send adapters, Native 4, manifest 2, capture and receipt 2, current
 authority and actual destination, durable historical transition, recovery,
 refusals, consumer diagnostics and independent evidence remain open.
 Existing runtime paths are unchanged.
+
+The pure `Linkage::from_envelope` calculation requires exactly `version` (2),
+`admission_id` and `intent`. Duplicate, case-aliased, null or unknown fields
+fail before historical projection. The admission event comes from the verified
+receipt and the principal from authentication. The calculation also checks the
+receipt binding to reject changed intent. The consumer must still compare the
+entire authoritative capture.
