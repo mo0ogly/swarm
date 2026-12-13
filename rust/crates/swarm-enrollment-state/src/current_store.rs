@@ -48,8 +48,9 @@ impl JournalCore {
         }
         Journal::configure(ctx, connection)?;
         transaction(ctx, connection, |connection| {
+            crate::check_journal_namespace(connection)?;
             let existing: i64 = connection.query_row(
-                "SELECT count(*) FROM sqlite_master WHERE name NOT GLOB 'sqlite_*'",
+                "SELECT count(*) FROM main.sqlite_master WHERE name NOT GLOB 'sqlite_*'",
                 [],
                 |row| row.get(0),
             )?;
@@ -57,13 +58,18 @@ impl JournalCore {
                 return Err(Error::Exists);
             }
             connection.execute_batch(
-                "CREATE TABLE enrollment_meta (singleton INTEGER PRIMARY KEY CHECK(singleton=1), schema_version INTEGER NOT NULL, authority_key_id TEXT NOT NULL, project_digest TEXT NOT NULL, sequence INTEGER NOT NULL CHECK(sequence>=0), digest TEXT NOT NULL);
-                 CREATE TABLE enrollment_events (sequence INTEGER PRIMARY KEY CHECK(sequence>0), body BLOB NOT NULL)",
+                "CREATE TABLE main.enrollment_meta (singleton INTEGER PRIMARY KEY CHECK(singleton=1), schema_version INTEGER NOT NULL, authority_key_id TEXT NOT NULL, project_digest TEXT NOT NULL, sequence INTEGER NOT NULL CHECK(sequence>=0), digest TEXT NOT NULL);
+                 CREATE TABLE main.enrollment_events (sequence INTEGER PRIMARY KEY CHECK(sequence>0), body BLOB NOT NULL)",
             )?;
-            connection.execute(
-                "INSERT INTO enrollment_meta(singleton,schema_version,authority_key_id,project_digest,sequence,digest) VALUES(1,?,?,?,0,'')",
+            let inserted = connection.execute(
+                "INSERT INTO main.enrollment_meta(singleton,schema_version,authority_key_id,project_digest,sequence,digest) VALUES(1,?,?,?,0,'')",
                 params![SCHEMA_VERSION, self.authority.key_id(), crate::hex(&self.project)],
             )?;
+            if inserted != 1 { return Err(Error::Schema); }
+            let initialized = self.load(ctx, connection)?;
+            if initialized.head != current::Head::genesis() || !initialized.records.is_empty() {
+                return Err(Error::Head);
+            }
             Ok(())
         })
     }
@@ -75,14 +81,15 @@ impl JournalCore {
     /// typed cause. TEXT/BLOB semantics match the existing journal byte reader.
     fn load(&self, ctx: &Context, connection: &Connection) -> Result<Loaded, Error> {
         ctx.check()?;
+        crate::check_journal_schema(connection)?;
         let count: i64 =
-            connection.query_row("SELECT count(*) FROM enrollment_meta", [], |row| row.get(0))?;
+            connection.query_row("SELECT count(*) FROM main.enrollment_meta", [], |row| row.get(0))?;
         if count != 1 {
             return Err(Error::Context);
         }
         let (version, key, project, sequence, digest): (i64, String, String, i64, String) =
             connection.query_row(
-                "SELECT schema_version,authority_key_id,project_digest,sequence,digest FROM enrollment_meta WHERE singleton=1",
+                "SELECT schema_version,authority_key_id,project_digest,sequence,digest FROM main.enrollment_meta WHERE singleton=1",
                 [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
             )?;
         if version != SCHEMA_VERSION
@@ -93,7 +100,7 @@ impl JournalCore {
         }
         let declared = current::Head::new(sequence, &digest).map_err(Error::CurrentWire)?;
         let mut query =
-            connection.prepare("SELECT sequence,body FROM enrollment_events ORDER BY sequence")?;
+            connection.prepare("SELECT sequence,body FROM main.enrollment_events ORDER BY sequence")?;
         let mut rows = query.query([])?;
         let mut head = current::Head::genesis();
         let mut records = HashMap::new();
@@ -179,7 +186,7 @@ impl JournalCore {
             if loaded.head == next {
                 for proposal in &verified {
                     let stored = connection.query_row(
-                        "SELECT body FROM enrollment_events WHERE sequence=?",
+                        "SELECT body FROM main.enrollment_events WHERE sequence=?",
                         [proposal.sequence()],
                         |row| Ok(event_bytes(row.get_ref(0)?)),
                     )??;
@@ -195,17 +202,28 @@ impl JournalCore {
             for proposal in &verified {
                 ctx.check()?;
                 advance(&mut loaded.records, proposal)?;
-                connection.execute(
-                    "INSERT INTO enrollment_events(sequence,body) VALUES(?,?)",
+                let inserted = connection.execute(
+                    "INSERT INTO main.enrollment_events(sequence,body) VALUES(?,?)",
                     params![proposal.sequence(), proposal.raw()],
                 )?;
+                if inserted != 1 { return Err(Error::Change); }
             }
             let changed = connection.execute(
-                "UPDATE enrollment_meta SET sequence=?,digest=? WHERE singleton=1 AND sequence=? AND digest=?",
+                "UPDATE main.enrollment_meta SET sequence=?,digest=? WHERE singleton=1 AND sequence=? AND digest=?",
                 params![next.sequence(), next.digest(), base.sequence(), base.digest()],
             )?;
             if changed != 1 {
                 return Err(Error::Head);
+            }
+            // Read back and authenticate final MAIN contents before COMMIT.
+            if self.load(ctx, connection)?.head != next { return Err(Error::Head); }
+            for proposal in &verified {
+                ctx.check()?;
+                let stored = connection.query_row(
+                    "SELECT body FROM main.enrollment_events WHERE sequence=?",
+                    [proposal.sequence()], |row| Ok(event_bytes(row.get_ref(0)?)),
+                )??;
+                if stored != proposal.raw() { return Err(Error::Change); }
             }
             Ok(next.clone())
         })
@@ -514,6 +532,162 @@ mod tests {
                 .1,
             ["second"]
         );
+    }
+
+    #[test]
+    fn ignored_insert_trigger_refuses_without_advancing_metadata_and_recovers() {
+        let (ctx, connection, key, core) = fixture();
+        let base = current::Head::genesis();
+        let raw = proposal(&key, &core, &base, "first");
+        next(&core, &base, &raw);
+        connection.execute_batch("CREATE TRIGGER skip_event BEFORE INSERT ON enrollment_events BEGIN SELECT RAISE(IGNORE); END").expect("isolated ignoring trigger");
+        assert!(core.apply_batch(&ctx, &connection, &base, &[&raw]).is_err(), "cannot acknowledge an event suppressed by a trigger");
+        let rows: i64 = connection.query_row("SELECT count(*) FROM main.enrollment_events", [], |r| r.get(0)).expect("main event count");
+        let sequence: i64 = connection.query_row("SELECT sequence FROM main.enrollment_meta", [], |r| r.get(0)).expect("main metadata");
+        assert_eq!((rows, sequence), (0, 0));
+        connection.execute_batch("DROP TRIGGER skip_event").expect("remove isolated fault");
+        core.apply_batch(&ctx, &connection, &base, &[&raw]).expect("same valid proposal recovers");
+    }
+
+    #[test]
+    fn rewriting_and_temp_triggers_refuse_then_recover() {
+        let (ctx, connection, key, core) = fixture();
+        let base = current::Head::genesis();
+        let raw = proposal(&key, &core, &base, "first");
+        connection.execute_batch("CREATE TRIGGER erase_event AFTER INSERT ON enrollment_events BEGIN DELETE FROM enrollment_events WHERE sequence=NEW.sequence; END").expect("isolated rewriting trigger");
+        assert!(core.apply_batch(&ctx, &connection, &base, &[&raw]).is_err(), "direct changed-row count alone cannot establish persisted history");
+        connection.execute_batch("DROP TRIGGER erase_event").expect("remove rewriting fault");
+        let one = core.apply_batch(&ctx, &connection, &base, &[&raw]).expect("recovery after trigger removal");
+        core.snapshot(&ctx, &connection).expect("valid history before temp trigger");
+        let second = proposal(&key, &core, &one, "second");
+        connection.execute_batch("CREATE TEMP TRIGGER skip_meta BEFORE UPDATE ON main.enrollment_meta BEGIN SELECT RAISE(IGNORE); END").expect("isolated temp trigger on main");
+        assert!(core.apply_batch(&ctx, &connection, &one, &[&second]).is_err());
+        let rows: i64 = connection.query_row("SELECT count(*) FROM main.enrollment_events", [], |r| r.get(0)).expect("main count after refusal");
+        assert_eq!(rows, 1);
+        connection.execute_batch("DROP TRIGGER temp.skip_meta").expect("remove temp trigger");
+        core.apply_batch(&ctx, &connection, &one, &[&second]).expect("new event recovery");
+    }
+
+    #[test]
+    fn temporary_homonyms_never_redirect_current_writes() {
+        let (ctx, connection, key, core) = fixture();
+        connection.execute_batch("CREATE TEMP TABLE unrelated(value INTEGER)").expect("benign temp table");
+        core.snapshot(&ctx, &connection).expect("unrelated temp data is not forbidden");
+        let base = current::Head::genesis();
+        let raw = proposal(&key, &core, &base, "first");
+        connection.execute_batch("CREATE TEMP TABLE enrollment_meta AS SELECT * FROM main.enrollment_meta; CREATE TEMP TABLE ENROLLMENT_EVENTS AS SELECT * FROM main.enrollment_events").expect("isolated shadow namespace");
+        assert!(core.snapshot(&ctx, &connection).is_err(), "ambiguous caller namespace must refuse");
+        assert!(core.apply_batch(&ctx, &connection, &base, &[&raw]).is_err());
+        let main_rows: i64 = connection.query_row("SELECT count(*) FROM main.enrollment_events", [], |r| r.get(0)).expect("main count");
+        let temp_rows: i64 = connection.query_row("SELECT count(*) FROM temp.ENROLLMENT_EVENTS", [], |r| r.get(0)).expect("temp count");
+        assert_eq!((main_rows, temp_rows), (0, 0));
+        connection.execute_batch("DROP TABLE temp.enrollment_meta; DROP TABLE temp.ENROLLMENT_EVENTS").expect("remove shadows");
+        core.apply_batch(&ctx, &connection, &base, &[&raw]).expect("main-only recovery");
+    }
+
+    #[test]
+    fn initialization_refuses_a_temp_journal_without_creating_main_tables() {
+        let (ctx, _, _, core) = fixture();
+        let fresh = Connection::open_in_memory().expect("fresh isolated connection");
+        fresh.execute_batch("CREATE TEMP TABLE enrollment_meta(singleton,schema_version,authority_key_id,project_digest,sequence,digest); CREATE TEMP TABLE enrollment_events(sequence,body)").expect("temp journal names only");
+        assert!(core.initialize_unpublished(&ctx, &fresh).is_err());
+        let main_tables: i64 = fresh.query_row("SELECT count(*) FROM main.sqlite_master WHERE type='table'", [], |r| r.get(0)).expect("no main adoption");
+        assert_eq!(main_tables, 0);
+        fresh.execute_batch("DROP TABLE temp.enrollment_meta; DROP TABLE temp.enrollment_events").expect("remove isolated shadow");
+        core.initialize_unpublished(&ctx, &fresh).expect("same fresh connection recovers");
+    }
+
+    /// An unrelated trigger's name is not a journal table/view binding.
+    /// Keep a valid journal control, then retain that trigger while committing
+    /// exact signed bytes; no trigger on a journal table is admitted by this case.
+    #[test]
+    fn unrelated_trigger_named_like_journal_does_not_block_commit() {
+        let (ctx, connection, key, core) = fixture();
+        let genesis = current::Head::genesis();
+        assert_eq!(core.snapshot(&ctx, &connection).expect("valid control").0, genesis);
+        connection.execute_batch("CREATE TABLE unrelated(value INTEGER); CREATE TRIGGER enrollment_events AFTER INSERT ON unrelated BEGIN SELECT 1; END").expect("unrelated trigger with journal name");
+        let first = proposal(&key, &core, &genesis, "first");
+        let one = core.apply_batch(&ctx, &connection, &genesis, &[&first]).expect("unrelated trigger does not intercept journal");
+        assert_eq!(core.snapshot(&ctx, &connection).expect("authenticated main snapshot").0, one);
+        let stored: Vec<u8> = connection.query_row("SELECT body FROM main.enrollment_events WHERE sequence=1", [], |row| row.get(0)).expect("exact stored bytes");
+        assert_eq!(stored, first);
+        let retained: i64 = connection.query_row("SELECT count(*) FROM main.sqlite_master WHERE type='trigger' AND name='enrollment_events' AND tbl_name='unrelated'", [], |row| row.get(0)).expect("unrelated trigger retained");
+        assert_eq!(retained, 1);
+    }
+
+    /// An inbound cascade must not turn a journal head update into an unrelated
+    /// write. Refuse even with FK enforcement disabled, preserve both states,
+    /// then admit the same exact batch after removing the isolated relation.
+    #[test]
+    fn incoming_foreign_key_refuses_before_cascade_and_recovers() {
+        for enforcement in ["ON", "OFF"] {
+            let (ctx, connection, key, core) = fixture();
+            connection.execute_batch(if enforcement == "ON" { "PRAGMA foreign_keys=ON" } else { "PRAGMA foreign_keys=OFF" }).expect("explicit fixture enforcement");
+            let genesis = current::Head::genesis();
+            assert_eq!(core.snapshot(&ctx, &connection).expect("valid same-setting control").0, genesis);
+            connection.execute_batch("CREATE UNIQUE INDEX isolated_meta_sequence ON enrollment_meta(sequence); CREATE TABLE unrelated_relation(id INTEGER PRIMARY KEY, parent INTEGER REFERENCES enrollment_meta(sequence) ON UPDATE CASCADE); INSERT INTO unrelated_relation VALUES(1,0)").expect("incoming relation fixture");
+            let first = proposal(&key, &core, &genesis, "first");
+            assert!(matches!(core.apply_batch(&ctx, &connection, &genesis, &[&first]), Err(Error::Schema)));
+            let state: (i64, i64, i64) = connection.query_row("SELECT (SELECT sequence FROM main.enrollment_meta WHERE singleton=1), (SELECT count(*) FROM main.enrollment_events), (SELECT parent FROM main.unrelated_relation WHERE id=1)", [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?))).expect("journal and unrelated row retained");
+            assert_eq!(state, (0, 0, 0));
+            assert!(connection.is_autocommit(), "refusal rolled back its own reservation");
+            connection.execute_batch("DROP TABLE unrelated_relation; DROP INDEX isolated_meta_sequence").expect("remove isolated relation");
+            let one = core.apply_batch(&ctx, &connection, &genesis, &[&first]).expect("exact batch recovery");
+            assert_eq!(core.snapshot(&ctx, &connection).expect("recovery history").0, one);
+        }
+    }
+
+    /// Foreign keys unrelated to either journal table are outside this guard;
+    /// a subsequent FK declared on the journal itself is refused, not repaired.
+    #[test]
+    fn unrelated_foreign_keys_remain_allowed_but_journal_foreign_keys_refuse() {
+        let (ctx, connection, key, core) = fixture();
+        let genesis = current::Head::genesis();
+        core.snapshot(&ctx, &connection).expect("valid journal control");
+        connection.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE unrelated_parent(id INTEGER PRIMARY KEY); CREATE TABLE unrelated_child(id INTEGER REFERENCES unrelated_parent(id)); INSERT INTO unrelated_parent VALUES(1); INSERT INTO unrelated_child VALUES(1)").expect("unrelated valid foreign key");
+        let first = proposal(&key, &core, &genesis, "first");
+        let one = core.apply_batch(&ctx, &connection, &genesis, &[&first]).expect("unrelated relation allowed");
+        assert_eq!(core.snapshot(&ctx, &connection).expect("valid same-setting control").0, one);
+        connection.execute_batch("DROP TABLE main.enrollment_events; CREATE TABLE main.enrollment_events(sequence INTEGER PRIMARY KEY REFERENCES unrelated_parent(id), body BLOB NOT NULL)").expect("outgoing journal relation fixture");
+        connection.execute("INSERT INTO main.enrollment_events VALUES(1,?)", [&first]).expect("preserve exact frame under valid outgoing relation");
+        assert!(matches!(core.snapshot(&ctx, &connection), Err(Error::Schema)));
+        let retained: (i64, Vec<u8>) = connection.query_row("SELECT (SELECT id FROM main.unrelated_child),body FROM main.enrollment_events WHERE sequence=1", [], |row| Ok((row.get(0)?, row.get(1)?))).expect("unrelated data and journal bytes retained");
+        assert_eq!(retained, (1, first.clone()));
+        connection.execute_batch("DROP TABLE main.enrollment_events; CREATE TABLE main.enrollment_events(sequence INTEGER PRIMARY KEY CHECK(sequence>0),body BLOB NOT NULL)").expect("restore isolated journal schema");
+        connection.execute("INSERT INTO main.enrollment_events VALUES(1,?)", [&first]).expect("restore exact frame");
+        assert_eq!(core.snapshot(&ctx, &connection).expect("recovery with unrelated FK retained").0, one);
+    }
+
+    /// Exercise the same hostile namespaces on the unchanged v1 wire protocol.
+    /// This is a real signed legacy in-memory journal, not a filesystem test.
+    #[test]
+    fn legacy_journal_shares_namespace_and_trigger_guards() {
+        let ctx = Context::new();
+        let connection = Connection::open_in_memory().expect("legacy isolated SQLite");
+        let key = crate::SigningKey::from_bytes(&[0x73; 32]);
+        let public = key.verifying_key().to_bytes();
+        let journal = Journal {
+            path: std::path::PathBuf::new(), key: public,
+            key_id: crate::hash(&public), project: crate::hex(&PROJECT),
+            closed: std::sync::RwLock::new(false),
+        };
+        Journal::configure(&ctx, &connection).expect("owned memory settings");
+        connection.execute_batch("CREATE TABLE enrollment_meta(singleton INTEGER PRIMARY KEY,schema_version INTEGER,authority_key_id TEXT,project_digest TEXT,sequence INTEGER,digest TEXT); CREATE TABLE enrollment_events(sequence INTEGER PRIMARY KEY,body BLOB)").expect("legacy memory schema");
+        connection.execute("INSERT INTO main.enrollment_meta VALUES(1,1,?,?,0,'')", params![journal.key_id, journal.project]).expect("legacy genesis");
+        journal.transaction(&ctx, &connection, |c| journal.load(&ctx, c).map(|_| ())).expect("legacy valid control");
+        let base = crate::Head::default();
+        let raw = crate::sign_change(&key, PROJECT, &base, "enroll", "legacy-first", b"synthetic-body").expect("real v1 signature");
+        let raws = [raw.as_slice()];
+        let (changes, terminal) = journal.prepare_batch(&ctx, &base, &raws).expect("legacy pure batch");
+        connection.execute_batch("CREATE TRIGGER skip_legacy BEFORE INSERT ON enrollment_events BEGIN SELECT RAISE(IGNORE); END").expect("legacy trigger fault");
+        assert!(journal.apply_prepared(&ctx, &connection, &base, &raws, &changes, &terminal).is_err());
+        connection.execute_batch("DROP TRIGGER skip_legacy").expect("remove legacy trigger");
+        connection.execute_batch("CREATE TEMP TABLE enrollment_meta AS SELECT * FROM main.enrollment_meta; CREATE TEMP TABLE enrollment_events AS SELECT * FROM main.enrollment_events").expect("legacy shadow fault");
+        assert!(journal.apply_prepared(&ctx, &connection, &base, &raws, &changes, &terminal).is_err());
+        connection.execute_batch("DROP TABLE temp.enrollment_meta; DROP TABLE temp.enrollment_events").expect("remove legacy shadows");
+        journal.apply_prepared(&ctx, &connection, &base, &raws, &changes, &terminal).expect("legacy signed batch recovery");
+        let stored: Vec<u8> = connection.query_row("SELECT body FROM main.enrollment_events WHERE sequence=1", [], |r| r.get(0)).expect("exact legacy main bytes");
+        assert_eq!(stored, raw);
     }
 
     #[test]

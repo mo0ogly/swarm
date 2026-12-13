@@ -14,8 +14,9 @@
 //! module itself stays private), `swarm_hybrid_signature` for the mandatory
 //! Ed25519 + ML-DSA-65 dual signature, `swarm-wire-json` for the Go-JSON
 //! typed encoding, and the locked `sha3` crate for the two SHA3-512 domain
-//! hashes. The legacy v1 code of this crate is untouched apart from the
-//! additive `pub mod current;` declaration and the dependency additions.
+//! hashes. This codec does not reinterpret any legacy v1 frame. The separate
+//! storage layer may harden shared SQLite handling without changing v1 wire
+//! signatures or hashes; its qualification is distinct from this pure codec.
 //!
 //! Every function is pure: no IO, no clock, no randomness, no threads, no
 //! callbacks. [`Error`] diagnostics are fixed labels; the typed underlying

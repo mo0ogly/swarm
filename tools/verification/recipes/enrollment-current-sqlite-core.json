@@ -45,14 +45,22 @@
       ],
       "expected_exit": 0,
       "required_stdout": [
-        "running 6 tests",
-        "6 passed; 0 failed",
+        "running 14 tests",
+        "14 passed; 0 failed",
         "full_batch_replay_only_at_terminal_head_then_stale_refusal",
         "later_batch_failure_rolls_back_first_insert_and_recovers",
         "existing_schema_and_caller_transaction_refuse_without_adoption",
         "wrong_context_schema_and_tampered_history_refuse_then_recover",
         "cancellation_keeps_current_wire_cause_and_fresh_request_recovers",
-        "revocation_refusals_preserve_history_and_recovery"
+        "revocation_refusals_preserve_history_and_recovery",
+        "ignored_insert_trigger_refuses_without_advancing_metadata_and_recovers",
+        "rewriting_and_temp_triggers_refuse_then_recover",
+        "temporary_homonyms_never_redirect_current_writes",
+        "initialization_refuses_a_temp_journal_without_creating_main_tables",
+        "legacy_journal_shares_namespace_and_trigger_guards",
+        "unrelated_trigger_named_like_journal_does_not_block_commit",
+        "incoming_foreign_key_refuses_before_cascade_and_recovers",
+        "unrelated_foreign_keys_remain_allowed_but_journal_foreign_keys_refuse"
       ],
       "required_stderr": []
     }
