@@ -168,7 +168,7 @@ Les erreurs exposent un code et conservent leurs causes techniques privées.
 Aucun accès SQL, droit de lecture, recherche de reçu ni envoi. Les versions
 historiques gardent leur lecteur. Le branchement attend la capture et le
 reçu v2, la transition et les contrôles de droits. Recette
-`preparation-native4` définie, cinq tests, zéro exécuté.
+`preparation-native4` définie, sept tests, zéro exécuté.
 
 ## C1b — Comparaison de la capture d’admission v2
 
@@ -190,3 +190,25 @@ La recette `preparation-native4` ajoute deux tests de refus et reprise.
 L’accès au reçu, les droits courants, la classification et la comparaison
 en transaction avant réservation restent à raccorder. La comparaison seule
 ne permet ni renouvellement ni émission.
+
+## C1b — Reçu v2 attendu et contrôle isolé
+
+`native4::receipt::ExpectedReceipt` reconstruit un reçu privé à partir
+du tour vérifié et des témoins fournis. L’appelant doit authentifier le
+principal, borner les entrées, conserver la garde Trust et résoudre chaque
+référence Slice dans la politique et le projet courants. La fonction refuse
+une attribution manquante ou une révision périmée. Elle calcule le niveau
+de sortie avec `ExecutionDomain::prepare`.
+
+Le candidat utilise le codec `trust::encoded` pour la politique et pour la
+requête typée v2 (événement, révisions et intention validée). Le domaine
+AdmissionRequest lie dans l’ordre `blp-preparation-admit`, le principal et
+ces octets de requête. Le domaine Policy couvre les octets de politique.
+Le lecteur exige les sous-objets compacts exacts pour la racine, les deux
+références et la classification. Il vérifie séparément les onze composantes
+de la capture. Les erreurs ne doivent jamais afficher le reçu privé.
+
+Deux tests supplémentaires sont définis dans `preparation-native4`.
+Le résolveur de test est simulé. Le stockage, le producteur de requête réel,
+la transition, les attributions BLP v2 et la vérification au point d’effet
+restent à raccorder. Cette comparaison ne confère aucun droit.

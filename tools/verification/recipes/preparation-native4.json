@@ -41,13 +41,15 @@
       ],
       "expected_exit": 0,
       "required_stdout": [
-        "running 5 tests",
-        "5 passed; 0 failed",
+        "running 7 tests",
+        "7 passed; 0 failed",
         "native4_requires_binding_and_provenance",
         "native4_rejects_substituted_receipt_root_and_prompt",
         "native4_checks_public_row_and_subject",
         "capture2_refuses_missing_null_and_duplicate_fields",
-        "capture2_checks_all_eleven_components_and_recovers"
+        "capture2_checks_all_eleven_components_and_recovers",
+        "receipt2_rejects_malformed_and_replays_original",
+        "receipt2_binds_policy_request_and_classification"
       ],
       "required_stderr": []
     }

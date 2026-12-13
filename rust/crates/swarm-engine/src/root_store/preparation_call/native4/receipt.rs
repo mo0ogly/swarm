@@ -1,0 +1,176 @@
+//! Candidate-only BF25 receipt comparison. No lookup, publication or grant.
+use super::{cause, verified_inputs, ExpectedCapture, Witness, E};
+use crate::trust;
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
+use swarm_confidentiality::{Classification, ExecutionDomain, Policy};
+use swarm_protection_contract::{digest, DigestDomain, DigestReference};
+
+/// The caller supplies one validated current snapshot under the Trust guard.
+/// The entry's Trust revision must match the state's independently observed one.
+pub(in super::super) struct Snapshot<'a> {
+    pub policy: &'a Policy,
+    pub revision: u64,
+    pub entry_trust_revision: i64,
+    pub trust_revision: i64,
+}
+
+#[derive(Serialize)]
+struct Request<'a> {
+    schema_version: u32,
+    event_id: &'a str,
+    expected_revision: u64,
+    expected_trust_revision: i64,
+    intent: &'a crate::root_store::PreparationSend,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Receipt {
+    schema_version: u32,
+    admission_id: String,
+    event_id: String,
+    principal: String,
+    root: Box<RawValue>,
+    trust_revision: i64,
+    policy_revision: u64,
+    policy_reference: Box<RawValue>,
+    request_reference: Box<RawValue>,
+    classification: Box<RawValue>,
+    captured: Box<RawValue>,
+}
+
+/// Project only the references of the already verified manifest. Never use
+/// this partial view to validate arbitrary provenance or choose byte ranges.
+#[derive(Deserialize)]
+struct VerifiedParts {
+    parts: Vec<VerifiedPart>,
+}
+#[derive(Deserialize)]
+struct VerifiedPart {
+    digest: Box<RawValue>,
+}
+
+/// Preserve exact nested JSON, including any duplicate keys, without a Value map.
+fn nested(bytes: Vec<u8>) -> Result<Box<RawValue>, E> {
+    let text = String::from_utf8(bytes).map_err(|e| cause("preparation-receipt2-encoding", e))?;
+    RawValue::from_string(text).map_err(|e| cause("preparation-receipt2-encoding", e))
+}
+
+/// Hash only the shared typed producer's framed bytes. No historic digest.
+fn reference(domain: DigestDomain, fields: &[&[u8]]) -> Result<Box<RawValue>, E> {
+    let bytes = digest(domain, fields).map_err(|e| cause("preparation-receipt2-framing", e))?;
+    nested(
+        DigestReference::from_parts(domain, bytes)
+            .to_json()
+            .into_bytes(),
+    )
+}
+
+/// A reconstructed expected receipt for consistency checks only. The caller
+/// still owes actual protected retrieval and current destination authorization.
+pub(in super::super) struct ExpectedReceipt {
+    wire: Receipt,
+    capture: ExpectedCapture,
+}
+
+impl ExpectedReceipt {
+    /// Recompute the request and policy references from one trusted snapshot
+    /// and one verified Native 4 record. Resolve every ordered slice against the
+    /// same protected project and policy. Missing attribution, stale revision,
+    /// denied access or codec failure refuses. No storage or provider operation.
+    pub(in super::super) fn derive(
+        raw: &[u8],
+        w: &Witness<'_>,
+        state: &Snapshot<'_>,
+        mut resolve: impl FnMut(usize, &DigestReference) -> Result<Classification, E>,
+    ) -> Result<Self, E> {
+        if state.revision == 0
+            || state.trust_revision < 1
+            || state.entry_trust_revision != state.trust_revision
+        {
+            return Err(E::Refused("blp-policy-stale"));
+        }
+        state.policy.validate().map_err(|e| cause(e.code(), e))?;
+        if !state.policy.clearances.contains_key(w.principal) {
+            return Err(E::Refused("blp-access-denied"));
+        }
+        let (capture, intent) = verified_inputs(raw, w)?;
+        let view: VerifiedParts = serde_json::from_str(capture.wire.provenance.get())
+            .map_err(|e| cause("preparation-receipt2-provenance", e))?;
+        let mut sources = Vec::with_capacity(view.parts.len());
+        for (index, part) in view.parts.iter().enumerate() {
+            let slice = DigestReference::from_json_for_domain(
+                part.digest.get().as_bytes(),
+                DigestDomain::Slice,
+            )
+            .map_err(|e| cause("preparation-receipt2-slice", e))?;
+            sources.push(Some(resolve(index, &slice)?));
+        }
+        let domain = ExecutionDomain::prepare(state.policy, state.revision, w.principal, &sources)
+            .map_err(|e| cause(e.code(), e))?;
+        let request = Request {
+            schema_version: 2,
+            event_id: w.admission_event,
+            expected_revision: state.revision,
+            expected_trust_revision: state.trust_revision,
+            intent: &intent,
+        };
+        let req = trust::encoded(&request).map_err(|e| cause("preparation-receipt2-request", e))?;
+        let policy =
+            trust::encoded(state.policy).map_err(|e| cause("preparation-receipt2-policy", e))?;
+        let wire = Receipt {
+            schema_version: 2,
+            admission_id: w.receipt_binding.admission_id().into(),
+            event_id: w.admission_event.into(),
+            principal: w.principal.into(),
+            root: nested(
+                crate::encode_model(w.root).map_err(|e| cause("preparation-receipt2-root", e))?,
+            )?,
+            trust_revision: state.trust_revision,
+            policy_revision: state.revision,
+            policy_reference: reference(DigestDomain::Policy, &[&policy])?,
+            request_reference: reference(
+                DigestDomain::AdmissionRequest,
+                &[b"blp-preparation-admit", w.principal.as_bytes(), &req],
+            )?,
+            classification: nested(
+                crate::encode_model(domain.output_classification())
+                    .map_err(|e| cause("preparation-receipt2-label", e))?,
+            )?,
+            captured: nested(capture.encode()?)?,
+        };
+        Ok(Self { wire, capture })
+    }
+    /// Serialize only for protected storage or comparison. Never log the bytes.
+    pub(in super::super) fn encode(&self) -> Result<Vec<u8>, E> {
+        crate::encode_model(&self.wire).map_err(|e| cause("preparation-receipt2-encoding", e))
+    }
+
+    /// Check a bounded raw receipt against all expected metadata and the
+    /// verified capture. Exact canonical nested bytes reject alternative labels,
+    /// algorithms, domains, duplicate keys and positional arrays. No fallback.
+    pub(in super::super) fn verify(&self, raw: &[u8]) -> Result<(), E> {
+        let mismatch = || E::Refused("preparation-receipt2-mismatch");
+        if raw.iter().find(|c| !c.is_ascii_whitespace()) != Some(&b'{') {
+            return Err(mismatch());
+        }
+        let stored: Receipt =
+            serde_json::from_slice(raw).map_err(|e| cause("preparation-receipt2-invalid", e))?;
+        let expected = &self.wire;
+        if stored.schema_version != 2
+            || stored.admission_id != expected.admission_id
+            || stored.event_id != expected.event_id
+            || stored.principal != expected.principal
+            || stored.root.get() != expected.root.get()
+            || stored.trust_revision != expected.trust_revision
+            || stored.policy_revision != expected.policy_revision
+            || stored.policy_reference.get() != expected.policy_reference.get()
+            || stored.request_reference.get() != expected.request_reference.get()
+            || stored.classification.get() != expected.classification.get()
+        {
+            return Err(mismatch());
+        }
+        self.capture.verify(stored.captured.get().as_bytes())
+    }
+}

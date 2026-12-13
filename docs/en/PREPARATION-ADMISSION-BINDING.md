@@ -155,7 +155,7 @@ question and prompt origins. Errors expose a code and retain private technical
 causes. No SQL access, read authority, receipt lookup or dispatch. Historical
 versions retain their reader. Integration awaits v2 capture and receipt,
 transition and authority checks. Recipe `preparation-native4` defined,
-five tests, zero executed.
+seven tests, zero executed.
 
 ## C1b — Comparing a v2 admission capture
 
@@ -176,3 +176,23 @@ Recipe `preparation-native4` adds two refusal and recovery tests. Receipt
 lookup, current rights, classification and comparison inside the transaction
 before reservation still require integration. Comparison alone authorizes
 neither renewal nor dispatch.
+
+## C1b — Expected v2 receipt and isolated verification
+
+`native4::receipt::ExpectedReceipt` reconstructs a private receipt from
+the verified turn and supplied witnesses. The caller must authenticate the
+principal, bound inputs, hold the Trust guard and resolve each Slice reference
+against the current project and policy. Missing attribution or a stale revision
+fails. The output label comes from `ExecutionDomain::prepare`.
+
+The candidate uses `trust::encoded` for the policy and typed v2 request
+(event, revisions and validated intent). AdmissionRequest binds, in order,
+`blp-preparation-admit`, the principal and these request bytes. Policy covers
+the policy bytes. The reader requires exact compact subobjects for the root,
+both references and classification. It checks the eleven capture components
+separately. Errors must never display the private receipt.
+
+Two additional tests are defined in `preparation-native4`. The test resolver
+is simulated. Storage, the actual request producer, transition, BLP v2
+attributions and point-of-effect checks still require integration.
+This comparison grants no rights.

@@ -1,5 +1,6 @@
 //! Candidate-only reader of the private _native object, before any cutover.
 //! No call from the SQL reader until receipt, transition and policy gates exist.
+pub(super) mod receipt;
 use super::super::preparation_call_monitor::Notice;
 use super::{cause, requested_level, RootInstanceIdentity, SavedPolicy, E};
 use crate::preparation_admission_binding::v2::{verify_prompt_bf25, Binding, Linkage};
@@ -133,6 +134,16 @@ impl ExpectedCapture {
 /// fallback. Returns expected capture fields for comparison with an independent
 /// receipt. No IO, lookup, admission or dispatch.
 pub(super) fn verify_native4(raw: &[u8], w: &Witness<'_>) -> Result<ExpectedCapture, E> {
+    verified_inputs(raw, w).map(|(capture, _)| capture)
+}
+
+/// Return the verified typed intent alongside its capture so the receipt
+/// uses identical input bytes without trusting a second request decoder.
+/// Same failures as verify_native4. Neither value grants authority.
+fn verified_inputs(
+    raw: &[u8],
+    w: &Witness<'_>,
+) -> Result<(ExpectedCapture, crate::root_store::PreparationSend), E> {
     let invalid = || E::Refused("preparation-native4-mismatch");
     if raw.iter().find(|c| !c.is_ascii_whitespace()) != Some(&b'{') {
         return Err(invalid());
@@ -198,23 +209,26 @@ pub(super) fn verify_native4(raw: &[u8], w: &Witness<'_>) -> Result<ExpectedCapt
         .map_err(|e| cause("preparation-capture2-join-invalid", e))?;
     let intent_reference = RawValue::from_string(reference.to_json())
         .map_err(|e| cause("preparation-capture2-intent-encode", e))?;
-    Ok(ExpectedCapture {
-        intent: reference,
-        wire: CaptureWire {
-            capture_version: 2,
-            preparation_id: intent.preparation_id,
-            source_revision: w.turn.revision,
-            provider: intent.provider,
-            provider_source: n.provider_source,
-            request_level: n.request_level,
-            target: intent.target,
-            context_mode: intent.context_mode,
-            intent_reference,
-            settings_digest: n.settings_digest,
-            prompt: w.turn.prompt.clone(),
-            provenance: n.prompt_provenance,
+    Ok((
+        ExpectedCapture {
+            intent: reference,
+            wire: CaptureWire {
+                capture_version: 2,
+                preparation_id: intent.preparation_id.clone(),
+                source_revision: w.turn.revision,
+                provider: intent.provider.clone(),
+                provider_source: n.provider_source,
+                request_level: n.request_level,
+                target: intent.target.clone(),
+                context_mode: intent.context_mode.clone(),
+                intent_reference,
+                settings_digest: n.settings_digest,
+                prompt: w.turn.prompt.clone(),
+                provenance: n.prompt_provenance,
+            },
         },
-    })
+        intent,
+    ))
 }
 
 #[cfg(test)]
@@ -503,6 +517,186 @@ mod tests {
                     .verify(&serde_json::to_vec(&fields).unwrap())
                     .unwrap();
             }
+        });
+    }
+    use super::receipt::{ExpectedReceipt, Snapshot};
+    use swarm_confidentiality::{Classification, Level, Policy};
+
+    /// Inert one-level policy with one subject. No live authority involved.
+    fn fixture_policy() -> Policy {
+        Policy {
+            schema_version: 1,
+            levels: vec![Level {
+                id: "internal".into(),
+                name_fr: "Interne".into(),
+                name_en: "Internal".into(),
+            }],
+            compartments: vec![],
+            clearances: BTreeMap::from([(
+                "subject".into(),
+                Classification {
+                    level: "internal".into(),
+                    compartments: vec![],
+                },
+            )]),
+            preparation_quarantine: false,
+            provider_internet_denied: false,
+        }
+    }
+
+    /// Exercise all fixture slices with the same label, then deny the last one
+    /// and a stale Trust snapshot before allowing recovery.
+    fn with_receipt(f: impl FnOnce(&ExpectedReceipt)) {
+        with_fixture(|native, w| {
+            let raw = serde_json::to_vec(&native).unwrap();
+            let policy = fixture_policy();
+            let state = Snapshot {
+                policy: &policy,
+                revision: 1,
+                entry_trust_revision: 2,
+                trust_revision: 2,
+            };
+            let label = policy.clearances["subject"].clone();
+            let mut count = 0;
+            let expected = ExpectedReceipt::derive(&raw, w, &state, |idx, r| {
+                assert_eq!(idx, count);
+                assert!(r.domain() == swarm_protection_contract::DigestDomain::Slice);
+                count += 1;
+                Ok(label.clone())
+            })
+            .unwrap();
+            let manifest: Value = serde_json::from_str(native["prompt_provenance"].get()).unwrap();
+            assert_eq!(count, manifest["parts"].as_array().unwrap().len());
+            assert!(count > 1);
+            let missing = ExpectedReceipt::derive(&raw, w, &state, |idx, _| {
+                if idx + 1 == count {
+                    Err(E::Refused("blp-classification-required"))
+                } else {
+                    Ok(label.clone())
+                }
+            });
+            assert!(matches!(
+                missing,
+                Err(E::Refused("blp-classification-required"))
+            ));
+            let stale = Snapshot {
+                trust_revision: 3,
+                ..state
+            };
+            assert!(matches!(
+                ExpectedReceipt::derive(&raw, w, &stale, |_, _| unreachable!()),
+                Err(E::Refused("blp-policy-stale"))
+            ));
+            let recovered =
+                ExpectedReceipt::derive(&raw, w, &state, |_, _| Ok(label.clone())).unwrap();
+            expected.verify(&recovered.encode().unwrap()).unwrap();
+            f(&expected);
+        });
+    }
+
+    #[test]
+    fn receipt2_binds_policy_request_and_classification() {
+        with_receipt(|expected| {
+            let raw = expected.encode().unwrap();
+            expected.verify(&raw).unwrap();
+            let mut fields: Fixture = serde_json::from_slice(&raw).unwrap();
+            let policy = fields["policy_reference"].get().to_owned();
+            let request = fields["request_reference"].get().to_owned();
+            for (key, value) in [
+                ("schema_version", "1"),
+                ("event_id", r#""other""#),
+                ("principal", r#""other""#),
+                ("trust_revision", "3"),
+                ("policy_revision", "2"),
+                ("root", r#"{"directory":[1,2],"database":[3,5]}"#),
+                ("policy_reference", request.as_str()),
+                ("request_reference", policy.as_str()),
+                ("classification", r#"{"level":"other","compartments":[]}"#),
+                ("admission_id", r#""ba-legacy""#),
+            ] {
+                let original = fields
+                    .insert(key.into(), RawValue::from_string(value.into()).unwrap())
+                    .unwrap();
+                assert_ne!(original.get(), value);
+                assert!(matches!(
+                    expected.verify(&serde_json::to_vec(&fields).unwrap()),
+                    Err(E::Refused("preparation-receipt2-mismatch"))
+                ));
+                fields.insert(key.into(), original);
+            }
+            let mut capture: Fixture = serde_json::from_str(fields["captured"].get()).unwrap();
+            capture.insert(
+                "source_revision".into(),
+                RawValue::from_string("2".into()).unwrap(),
+            );
+            fields.insert(
+                "captured".into(),
+                RawValue::from_string(serde_json::to_string(&capture).unwrap()).unwrap(),
+            );
+            assert!(matches!(
+                expected.verify(&serde_json::to_vec(&fields).unwrap()),
+                Err(E::Refused("preparation-capture2-mismatch"))
+            ));
+            expected.verify(&raw).unwrap();
+        });
+    }
+    #[test]
+    fn receipt2_rejects_malformed_and_replays_original() {
+        const KEYS: [&str; 11] = [
+            "schema_version",
+            "admission_id",
+            "event_id",
+            "principal",
+            "root",
+            "trust_revision",
+            "policy_revision",
+            "policy_reference",
+            "request_reference",
+            "classification",
+            "captured",
+        ];
+
+        with_receipt(|expected| {
+            // Positive control: the receipt's own encoding must verify.
+            let raw: Vec<u8> = expected.encode().unwrap();
+            expected.verify(&raw).unwrap();
+
+            let must_reject = |bytes: &[u8]| assert!(expected.verify(bytes).is_err());
+            // A missing key must be refused, for every required field.
+            for key in KEYS {
+                let mut fixture: Fixture = serde_json::from_slice(&raw).unwrap();
+                assert!(
+                    fixture.remove(key).is_some(),
+                    "encoded receipt lacks `{key}`"
+                );
+                must_reject(&serde_json::to_vec(&fixture).unwrap());
+            }
+
+            // A null value must be refused, for every required field.
+            for key in KEYS {
+                let mut fixture: Fixture = serde_json::from_slice(&raw).unwrap();
+                fixture.insert(
+                    key.to_owned(),
+                    RawValue::from_string("null".to_owned()).unwrap(),
+                );
+                must_reject(&serde_json::to_vec(&fixture).unwrap());
+            }
+
+            // Escaped duplicate `schema_version`: "\u0073chema_version" decodes to the
+            // same member name, so this is a duplicate key and must be refused —
+            // even if the repeated value is identical.
+            let mut fixture: Fixture = serde_json::from_slice(&raw).unwrap();
+            fixture.remove("schema_version");
+            let rest = serde_json::to_string(&fixture).unwrap();
+            let duplicated = format!(
+                "{{\"schema_version\":2,\"\\u0073chema_version\":2,{}}}",
+                &rest[1..rest.len() - 1]
+            );
+            assert!(serde_json::from_str::<Value>(&duplicated).is_ok());
+            must_reject(duplicated.as_bytes());
+
+            // Recovery: the untouched original bytes still verify afterwards.
+            expected.verify(&raw).unwrap();
         });
     }
 }
