@@ -313,3 +313,11 @@ fournisseur cohérente, le niveau demandé et le témoin d’intention. Le test
 prévoit une ligne absente, un changement d’identité de base dans le Root synthétique puis le retour au Root
 initial avec relecture des octets stockés. Ce contrôle ne décide ni du statut
 du tour ni de sa reprise. Il ne publie rien et ne crée aucune réservation.
+
+Le contrôle privé exige aussi que SQLite confirme un état d’écriture sur
+`main` pour cette connexion. Il refuse une transaction différée encore inactive
+ou en lecture seule (`preparation-main-writer-required`) avant la recherche.
+Les erreurs SQLite remontent. Il ne démarre ni ne promeut la transaction.
+L’état d’écriture ne prouve ni le mode initial de BEGIN ni l’autorité du lecteur.
+Le scénario existant prévoit un témoin immédiat, ces deux refus et une reprise
+sous écriture sur la même base. Exécution différée.

@@ -291,3 +291,11 @@ provider source, requested level and intent witness. The test covers a missing
 row, a changed database identity in the synthetic Root and recovery on the original Root with stored
 byte readback. This check decides neither turn status nor replay eligibility.
 It publishes nothing and creates no reservation.
+
+The private check also requires SQLite writer state on `main` for this
+connection. An idle deferred transaction or read snapshot is refused before
+lookup (`preparation-main-writer-required`). SQLite errors propagate.
+The check neither starts nor upgrades a transaction. Writer state establishes
+neither the initial BEGIN mode nor reader authority. The existing scenario
+specifies an immediate witness, both refusals and writer recovery on the
+same database. Execution is deferred.

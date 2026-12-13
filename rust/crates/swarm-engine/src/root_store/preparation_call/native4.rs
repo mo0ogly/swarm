@@ -283,7 +283,10 @@ pub(super) enum EventSlot {
 }
 
 /// Inspect both physical names for one strictly validated inner send, inside
-/// the caller's guarded immediate transaction. Reject autocommit, ambiguous
+/// the caller's guarded immediate transaction. Require an actual writer on
+/// main without starting or upgrading a transaction. SQLite errors propagate.
+/// Writer state proves neither the original BEGIN mode nor caller authority.
+/// Reject autocommit, inactive or read-only main snapshots, ambiguous
 /// rows and foreign parents. Propagate SQL and statement cleanup failures.
 /// The caller still owes Root, durable transition and exact request checks,
 /// plus current reader authorization. No body read, mutation or provider IO.
@@ -295,6 +298,9 @@ pub(super) fn lookup_event(
 ) -> Result<EventSlot, E> {
     if tx.is_autocommit() {
         return Err(E::Refused("preparation-transaction-required"));
+    }
+    if tx.transaction_state(Some("main")).map_err(E::Sql)? != rusqlite::TransactionState::Write {
+        return Err(E::Refused("preparation-main-writer-required"));
     }
     let (link, intent) = Linkage::prepare_with_intent(raw, principal, admission_event)?;
     let legacy = legacy_id(&intent);
@@ -1093,6 +1099,39 @@ mod tests {
             "CREATE TABLE preparation_turns(id TEXT PRIMARY KEY, preparation_id TEXT NOT NULL)",
         )
         .unwrap();
+        // A healthy writer must see the empty table before negative cases.
+        {
+            let tx = db
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .unwrap();
+            assert!(matches!(
+                lookup_event(&tx, raw, "subject", "admit"),
+                Ok(EventSlot::Empty)
+            ));
+            tx.rollback().unwrap();
+        }
+        {
+            let tx = db
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Deferred)
+                .unwrap();
+            assert!(matches!(
+                lookup_event(&tx, raw, "subject", "admit"),
+                Err(E::Refused("preparation-main-writer-required"))
+            ));
+            let count: i64 = tx
+                .query_row("SELECT COUNT(*) FROM preparation_turns", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(count, 0);
+            assert_eq!(
+                tx.transaction_state(Some("main")).unwrap(),
+                rusqlite::TransactionState::Read
+            );
+            assert!(matches!(
+                lookup_event(&tx, raw, "subject", "admit"),
+                Err(E::Refused("preparation-main-writer-required"))
+            ));
+            tx.rollback().unwrap();
+        }
         assert!(matches!(
             lookup_event(&db, raw, "subject", "admit"),
             Err(E::Refused("preparation-transaction-required"))
