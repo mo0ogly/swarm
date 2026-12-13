@@ -1,0 +1,57 @@
+# Field proposals — proposed N0
+
+Status: materialized SOURCE_WIP in the working checkout, not wired or tested.
+New API: web/field-proposals.js. N0 adds no browser or HTTP integration.
+
+The consumer supplies an explicit allowlist of authorized descriptive fields:
+free description or descriptive choice from attested values. Other types
+refuse. A schema declaration establishes no authority: exclude secrets,
+identifiers, evidence, permissions, budgets, endpoints, consent and authority
+decisions. Do not discover this list from the DOM or automatically send
+the snapshot to a provider.
+
+Every field declares name, kind, labels.fr/en, choices and explicit maxLength.
+null means no such local constraint; otherwise the unit is JavaScript UTF-16
+code units. This replaces neither engine byte limits nor engine validation.
+Only '' denotes empty; existing whitespace remains protected against overwrite.
+
+A snapshot contains entity, opaque revision, safe integer generation, unique
+request and values for every declared field. Advance generation on every edit,
+including an edit undone to its old value, and on schema, selection or authority
+changes. Excluded fields stay outside this module, but their changes must
+also invalidate the generation.
+
+createFieldProposalSession copies the schema and snapshot.
+preview validates the complete response and freshness before returning initial
+and proposed values plus missing information. Occupied rows cannot be applied.
+A missing-only response is displayable but permits no filling.
+
+apply requires an explicit unique selection of proposed empty fields.
+It checks the complete snapshot again before returning a new draft.
+Failure returns no partial application. The consumer must apply the result
+without an intervening asynchronous wait, within its local form transaction,
+then invalidate the session. N0 handles no actual form and submits or saves
+nothing.
+
+cancelFieldProposals returns state with request=null, which the consumer must
+adopt immediately. This pure function cannot revoke an old caller-retained
+copy and does not stop a provider. Recovery uses a new request/session and
+the current generation.
+
+Inputs are already-decoded JSON data: strict shapes, ordinary prototypes,
+no accessors or additional properties. Duplicate field entries across lists
+refuse; duplicate JSON keys already discarded by a parser cannot be detected.
+Hostile Proxies and modified JavaScript intrinsics are outside this contract;
+this module is not a sandbox.
+
+Exceptions contain fixed codes only. fieldProposalMessage supplies FR/EN
+messages. No context, secret, provider diagnostic or native cause is logged.
+Overview values remain private local data: display them only on an authorized
+surface, as text.
+
+Still open: per-form schemas, effective generation integration, Rust validation,
+classification and disclosure authority, routing/budgets, provider failures,
+actual stopping, accessible FR/EN rendering, embedded/served assets,
+executed recipes and independent review. An URL, hash, admin status,
+destination_actor or HTTP credential establishes neither cryptographic
+recipient identity nor permission to emit.

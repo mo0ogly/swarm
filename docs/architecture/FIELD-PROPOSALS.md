@@ -1,0 +1,59 @@
+# Propositions de champs — N0 proposé
+
+État : SOURCE_WIP matérialisée dans le checkout de travail, non raccordée et non testée.
+API nouvelle : web/field-proposals.js. Aucun raccord navigateur/HTTP dans N0.
+
+Le consommateur fournit une liste explicite de champs descriptifs autorisés :
+description libre ou choix descriptif parmi des valeurs attestées. N0 refuse
+les autres types. Une déclaration de schéma n'établit aucun droit : le
+consommateur doit exclure secrets, identifiants, preuves, permissions, budgets,
+endpoints, consentements et décisions d'autorité. Ne pas découvrir cette liste
+dans le DOM et ne pas envoyer automatiquement le snapshot à un fournisseur.
+
+Chaque champ possède name, kind, labels.fr/en, choices et maxLength explicite.
+maxLength=null signifie absence de cette contrainte locale ; sinon l'unité
+est le code UTF-16 JavaScript. Cette contrainte ne remplace ni les limites en
+octets ni la validation du moteur. La valeur vide est exactement '' :
+un espace déjà saisi reste protégé contre l'écrasement.
+
+Le snapshot comprend entity, revision opaque, generation entière sûre,
+request unique et values pour tous les champs déclarés. Le consommateur
+incrémente generation à chaque édition, même annulée, et à chaque changement
+de schéma, sélection ou autorité. Il conserve les champs exclus hors du module,
+mais leurs changements doivent également invalider cette génération.
+
+createFieldProposalSession copie le schéma et le snapshot.
+preview valide toute la réponse et la fraîcheur avant de retourner les valeurs
+initiales/proposées et les informations manquantes. Les lignes occupées ne
+sont pas applicables. Une réponse limitée aux informations manquantes est
+affichable ; elle n'autorise aucun remplissage.
+
+apply exige une sélection explicite, unique, de champs proposés et vides.
+Il vérifie à nouveau l'intégralité du snapshot avant de retourner un nouveau
+brouillon. Une erreur ne produit aucune application partielle. Le consommateur
+doit appliquer ce résultat sans attente asynchrone intermédiaire, dans sa
+transaction locale de formulaire, puis invalider la session. N0 ne manipule
+aucun formulaire réel et ne soumet ni ne sauvegarde rien.
+
+cancelFieldProposals retourne un état avec request=null. Le consommateur doit
+adopter immédiatement cet état. Cette fonction pure ne révoque pas une ancienne
+copie conservée par l'appelant et n'arrête pas le fournisseur. La reprise utilise
+une nouvelle requête/session et la génération courante.
+
+Les entrées sont des données JSON déjà décodées : schémas stricts, prototypes
+ordinaires, sans accesseurs ni propriétés supplémentaires. Les doublons de
+champs entre listes sont refusés ; des clés JSON dupliquées déjà effacées par
+le parseur ne peuvent pas être détectées. Les Proxy hostiles et l'altération
+des intrinsèques JavaScript sont hors contrat ; ce module n'est pas un sandbox.
+
+Les exceptions portent seulement des codes fixes. fieldProposalMessage fournit
+leurs textes FR/EN. Aucun contexte, secret, diagnostic fournisseur ou cause
+native n'est journalisé. Les valeurs d'aperçu restent des données privées
+locales : les afficher seulement dans une surface autorisée, comme texte.
+
+Restent ouverts : schémas propres aux formulaires, génération réellement
+raccordée, validation Rust, classification et autorité de divulgation,
+routage/budgets, erreurs fournisseur, arrêt réel, rendu accessible FR/EN,
+assets embarqués/servis, recettes exécutées et revue indépendante.
+Une URL, un hash, un statut admin, destination_actor ou un credential HTTP
+n'établit pas l'identité cryptographique du destinataire ni le droit d'émettre.
