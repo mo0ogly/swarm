@@ -289,3 +289,11 @@ vides. Le test de projection prévoit l’omission de la dernière révision,
 une ligne répétée et la substitution de l’acteur seul. Il distingue le droit
 initial du refus après retrait. L’index obtenu ne certifie pas la fraîcheur
 du registre ni la possession d’une autorisation au point d’effet.
+
+La lecture privée `lookup_event` recherche ensemble les clés physiques
+`pt-` et `pt2-` calculées sur le même envoi validé. Elle refuse le mode
+autocommit, un autre parent ou deux lignes. Elle ne lit aucun corps et
+n’écrit rien. Le test SQLite en mémoire prévoit le retour à une seule ligne
+après conflit. Une absence ne permet aucune réservation. Le raccord public
+doit encore garantir une transaction immédiate sous garde, vérifier le reçu
+durable de transition et l’intention exacte, puis contrôler le lecteur.

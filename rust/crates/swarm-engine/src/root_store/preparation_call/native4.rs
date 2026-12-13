@@ -231,6 +231,58 @@ fn verified_inputs(
     ))
 }
 
+/// Presence only. No variant grants a reservation, replay or dispatch.
+pub(super) enum EventSlot {
+    Empty,
+    Historical,
+    Current,
+}
+
+/// Inspect both physical names for one strictly validated inner send, inside
+/// the caller's guarded immediate transaction. Reject autocommit, ambiguous
+/// rows and foreign parents. Propagate SQL and statement cleanup failures.
+/// The caller still owes Root, durable transition and exact request checks,
+/// plus current reader authorization. No body read, mutation or provider IO.
+pub(super) fn lookup_event(
+    tx: &rusqlite::Connection,
+    raw: &[u8],
+    principal: &str,
+    admission_event: &str,
+) -> Result<EventSlot, E> {
+    if tx.is_autocommit() {
+        return Err(E::Refused("preparation-transaction-required"));
+    }
+    let (link, intent) = Linkage::prepare_with_intent(raw, principal, admission_event)?;
+    let legacy = format!(
+        "pt-{}",
+        &super::hash(format!("{}\0{}", intent.preparation_id, intent.event_id).as_bytes())[..32]
+    );
+    let mut stmt = tx
+        .prepare("SELECT id,preparation_id FROM preparation_turns WHERE id IN (?1,?2)")
+        .map_err(E::Sql)?;
+    let result = (|| {
+        let mut rows = stmt
+            .query([legacy.as_str(), link.turn_id()])
+            .map_err(E::Sql)?;
+        let Some(row) = rows.next().map_err(E::Sql)? else {
+            return Ok(EventSlot::Empty);
+        };
+        let id: String = row.get(0).map_err(E::Sql)?;
+        let parent: String = row.get(1).map_err(E::Sql)?;
+        if parent != intent.preparation_id || rows.next().map_err(E::Sql)?.is_some() {
+            return Err(E::Refused("preparation-event-conflict"));
+        }
+        if id == legacy {
+            Ok(EventSlot::Historical)
+        } else if id == link.turn_id() {
+            Ok(EventSlot::Current)
+        } else {
+            Err(E::Refused("preparation-event-conflict"))
+        }
+    })();
+    super::finished(result, stmt.finalize().map_err(E::Sql))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -952,5 +1004,58 @@ mod tests {
             Err(E::Refused("blp-attribution-conflict"))
         ));
         check();
+    }
+
+    #[test]
+    fn event_lookup_distinguishes_versions_and_recovers() {
+        let raw = br#"{"version":1,"preparation_id":"prep","event_id":"send","expected_revision":1,"provider":"api-test","message":"hello"}"#;
+        let old = format!("pt-{}", &super::super::hash(b"prep\0send")[..32]);
+        let link = Linkage::prepare(raw, "subject", "admit").unwrap();
+        let current = link.turn_id();
+        let mut db = rusqlite::Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE preparation_turns(id TEXT PRIMARY KEY, preparation_id TEXT NOT NULL)",
+        )
+        .unwrap();
+        assert!(matches!(
+            lookup_event(&db, raw, "subject", "admit"),
+            Err(E::Refused("preparation-transaction-required"))
+        ));
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        let read = || lookup_event(&tx, raw, "subject", "admit");
+        let insert = |id: &str| {
+            tx.execute("INSERT INTO preparation_turns VALUES (?1,'prep')", [id])
+                .unwrap();
+        };
+        insert("unrelated");
+        assert!(matches!(read(), Ok(EventSlot::Empty)));
+        insert(&old);
+        assert!(matches!(read(), Ok(EventSlot::Historical)));
+        insert(current);
+        assert!(matches!(
+            read(),
+            Err(E::Refused("preparation-event-conflict"))
+        ));
+        tx.execute("DELETE FROM preparation_turns WHERE id=?1", [&old])
+            .unwrap();
+        assert!(matches!(read(), Ok(EventSlot::Current)));
+        tx.execute(
+            "UPDATE preparation_turns SET preparation_id='other' WHERE id=?1",
+            [current],
+        )
+        .unwrap();
+        assert!(matches!(
+            read(),
+            Err(E::Refused("preparation-event-conflict"))
+        ));
+        tx.execute(
+            "UPDATE preparation_turns SET preparation_id='prep' WHERE id=?1",
+            [current],
+        )
+        .unwrap();
+        assert!(matches!(read(), Ok(EventSlot::Current)));
+        tx.rollback().unwrap();
     }
 }

@@ -269,3 +269,10 @@ including empty groups. The projection test covers an omitted final revision,
 a repeated row and a change to the actor alone. It distinguishes an initial
 label from refusal after withdrawal. The resulting index cannot certify
 record freshness or authorization at the point of effect.
+
+The private `lookup_event` reads both physical keys, `pt-` and `pt2-`,
+derived from the same validated send. Autocommit, a foreign parent or two
+rows cause refusal. It reads no body and writes nothing. The in-memory SQL
+test covers recovery to a single row after a conflict. Absence grants no
+reservation. The public path must still ensure a guarded immediate transaction,
+verify the durable transition receipt and exact intent, then check the reader.
