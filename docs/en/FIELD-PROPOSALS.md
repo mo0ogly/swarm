@@ -81,3 +81,8 @@ and reopen help. Replacing the list invalidates an open choice. Refusal keeps
 both text and settings. The rust_preparation_calls_ui scenario covers cancel,
 empty choice, restoring the engine from help, draft preservation and no
 implicit send.
+
+The fr-etat scenario holds one capabilities read before opening help.
+The selector and draft button must remain disabled when the response arrives.
+Reopening help must allow a fresh selection. This case does not simulate
+a server-side permission withdrawal.

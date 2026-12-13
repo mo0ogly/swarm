@@ -22,15 +22,38 @@ async function chooseLevel(page,level){const options=await page.$eval('#chat-lev
   await page.click('#chat .chat-settings > summary');await page.waitForFunction(()=>document.querySelector('#chat .chat-settings').open);
   await page.focus('#chat-provider');await page.keyboard.press('ArrowDown');await page.keyboard.press('Enter');await page.waitForFunction(()=>!document.querySelector('#chat-send').disabled||document.querySelector('#chat-status').classList.contains('alert'));check(label+'-configured-api-selected',await page.$eval('#chat-send',e=>!e.disabled));check(label+'-fixed-model-visible',await page.$eval('#chat-model',(e,v)=>e.textContent===v,cfg.model??'fixed-model'));
   if(cfg.explicit_level){await chooseLevel(page,cfg.explicit_level);check(label+'-explicit-level-selected',await page.$eval('#chat-level',(e,level)=>e.value===level,cfg.explicit_level));}
-  let forwardedId='';
+  let forwardedId='',holdCapabilities=null;
   const replayBodies=[];
-  if(label==='fr-etat'){await page.setRequestInterception(true);let corrupt=true;page.on('request',async request=>{if(new URL(request.url()).pathname==='/api/v1/preparations/send'){replayBodies.push(request.postData());if(corrupt){corrupt=false;try{const upstream=await new Promise((resolve,reject)=>{const call=http.request(cfg.base+'/api/v1/preparations/send',{method:'POST',headers:{'Cookie':cfg.cookie,'Origin':cfg.base,'Content-Type':'application/json','X-Swarm-CSRF':request.headers()['x-swarm-csrf']}},response=>{const chunks=[];response.on('data',c=>chunks.push(c));response.on('end',()=>{if(response.statusCode===200)forwardedId=JSON.parse(Buffer.concat(chunks)).id;resolve(response.statusCode);});});call.on('error',reject);call.end(request.postData());});assert.equal(upstream,200);await request.respond({status:200,contentType:'application/json',body:'{}'});return;}catch(error){errors.push('owned-forward-failed');await request.abort();return;}}}await request.continue();});}
+  if(label==='fr-etat'){await page.setRequestInterception(true);let corrupt=true;page.on('request',async request=>{
+   if(holdCapabilities&&new URL(request.url()).pathname==='/api/v1/preparations/capabilities'){
+    const hold=holdCapabilities;holdCapabilities=null;hold(request);return;
+   }
+   if(new URL(request.url()).pathname==='/api/v1/preparations/send'){replayBodies.push(request.postData());if(corrupt){corrupt=false;try{const upstream=await new Promise((resolve,reject)=>{const call=http.request(cfg.base+'/api/v1/preparations/send',{method:'POST',headers:{'Cookie':cfg.cookie,'Origin':cfg.base,'Content-Type':'application/json','X-Swarm-CSRF':request.headers()['x-swarm-csrf']}},response=>{const chunks=[];response.on('data',c=>chunks.push(c));response.on('end',()=>{if(response.statusCode===200)forwardedId=JSON.parse(Buffer.concat(chunks)).id;resolve(response.statusCode);});});call.on('error',reject);call.end(request.postData());});assert.equal(upstream,200);await request.respond({status:200,contentType:'application/json',body:'{}'});return;}catch(error){errors.push('owned-forward-failed');await request.abort();return;}}}await request.continue();});}
   // Context help drafts locally. Reopening with occupied input must preserve it.
   const postsBeforeHelp=requests.length;
   const route=()=>page.evaluate(()=>['chat-provider','chat-level','chat-model'].map(id=>{
    const e=document.getElementById(id);return e.value??e.textContent;
   }));
   const before=await route();
+  // Pause one real metadata read. Help opened mid-refresh must remain inert
+  // even when the response arrives. Reopening below uses the new capabilities.
+  if(label==='fr-etat'){
+   const held=new Promise(resolve=>{holdCapabilities=resolve;});
+   await page.click('#chat-refresh');
+   const request=await held;
+   const inert=()=>page.evaluate(()=>document.querySelector('#help-engine').disabled&&
+    document.querySelector('#help-draft-question').disabled&&
+    !!document.querySelector('#help-dialog[open] [role="status"]').textContent);
+   try{
+    await page.click('[data-context-help="chat"]');
+    assert(await inert());
+   }finally{await request.continue();}
+   await page.waitForFunction(()=>!document.querySelector('#chat-send').disabled);
+   assert(await inert());
+   await page.keyboard.press('Escape');
+   assert.deepEqual(await route(),before);
+   check('help-engine-refresh-requires-reopen',await page.$eval('#chat-message',e=>e.value==='')&&requests.length===postsBeforeHelp);
+  }
   await page.click('[data-context-help="chat"]');
   const engineIndex=await page.$eval('#help-engine',e=>e.selectedIndex);assert(engineIndex>0);
   assert(await page.$eval('#help-engine', (e,v)=>e.selectedOptions[0].textContent.includes(v[0])&&e.selectedOptions[0].textContent.includes(v[2]),before));

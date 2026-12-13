@@ -85,3 +85,8 @@ la connexion et rouvrez l’aide. Une liste remplacée invalide le choix ouvert.
 Le refus préserve le texte et les réglages. La recette rust_preparation_calls_ui
 prévoit annulation, absence de choix, restitution du moteur depuis l’aide,
 conservation du brouillon et absence d’envoi implicite.
+
+Le scénario fr-etat retient une lecture de capacités avant d’ouvrir l’aide.
+Le sélecteur et le bouton de préparation doivent rester désactivés à la
+réception de la réponse. Rouvrir l’aide doit permettre un nouveau choix.
+Ce cas ne simule pas un retrait de droit côté serveur.
