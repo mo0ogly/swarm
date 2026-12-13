@@ -345,7 +345,9 @@ pub(super) struct HistoricalEvidence<'a> {
 }
 
 /// Compare the connected store with retained directory and database handles
-/// around one private read. A failed initial check skips the read. A failed
+/// and the current project pathname before and after a private read. This
+/// cannot detect a swap restored between observations or confine a peer.
+/// A failed initial check skips the read. A failed
 /// final check suppresses success and preserves any primary failure. The
 /// caller owns the binding and guards. This grants no rights or transaction.
 fn with_bound_root<T>(
@@ -358,7 +360,7 @@ fn with_bound_root<T>(
         if store.instance()? != expected {
             return Err(E::Refused("preparation-root-instance-changed"));
         }
-        Ok(())
+        super::super::material_path::verify_material_path(store, binding)
     };
     observe()?;
     let result = read(&expected);
@@ -2274,6 +2276,27 @@ mod tests {
                 Err(E::Refused("blp-attribution-projection-mismatch"))
             ));
             assert!(store.db.is_autocommit());
+            guarded(labels).unwrap();
+            // Both fixtures retain their own live descriptors. Substituting
+            // the project path alone must invalidate an otherwise valid read.
+            let here = dir.path().join(".swarm");
+            let away = other_dir.path().join(".swarm");
+            let saved = dir.path().join("held-root");
+            let switched = with_bound_root(&store, &local_binding, |_| {
+                std::fs::rename(&here, &saved).unwrap();
+                std::fs::rename(&away, &here).unwrap();
+                Ok(())
+            });
+            assert!(matches!(
+                switched,
+                Err(E::Refused("material-project-instance-changed"))
+            ));
+            assert!(matches!(
+                guarded(labels),
+                Err(E::Refused("material-project-instance-changed"))
+            ));
+            std::fs::rename(&here, &away).unwrap();
+            std::fs::rename(&saved, &here).unwrap();
             guarded(labels).unwrap();
             remote_binding.close().unwrap();
             local_binding.close().unwrap();

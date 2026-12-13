@@ -490,3 +490,16 @@ scenario covers inconsistent history, three revision mismatches, a missing
 group and a duplicate mapping, each followed by the valid control.
 Uncompiled and untested. Evidence persistence, recovery and the public
 path remain open.
+
+### Project path and historical classifications
+
+Classifications depend on the project path. Both directory and SQLite
+descriptors can remain valid after replacement of `.swarm`. The private
+reader therefore also calls `verify_material_path` before and after the
+read. Another Root at that path causes `material-project-instance-changed`.
+A final error suppresses success and preserves any read error. These two
+observations cannot detect a substitution reversed between checks.
+
+The isolated SQL scenario uses two open Roots, substitution during a read,
+rejection at the next entry and recovery after restoration. Both existing
+recipes list the relevant sources in their declared inventories. No test ran.

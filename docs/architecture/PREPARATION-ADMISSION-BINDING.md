@@ -526,3 +526,18 @@ Le scénario isolé prévoit une histoire incohérente, trois écarts de révisi
 un groupe manquant et une correspondance dupliquée, avec retour au témoin.
 Code non compilé, scénario non exécuté. La persistance des pièces, la reprise
 et le parcours public restent ouverts.
+
+### Chemin du projet et classifications historiques
+
+Les classifications dépendent du chemin du projet. Les descripteurs du
+répertoire et de SQLite peuvent rester valides après remplacement de
+`.swarm`. Le lecteur privé appelle donc aussi `verify_material_path` avant
+et après la lecture. Une autre racine au même chemin entraîne
+`material-project-instance-changed`. Une erreur finale empêche le succès
+et conserve une éventuelle erreur de lecture. Ces deux observations ne
+détectent pas un remplacement annulé dans l’intervalle.
+
+Le scénario isolé de relecture SQL prévoit deux racines ouvertes, un
+remplacement pendant la lecture, un refus dès l’entrée suivante et la reprise
+après restauration. Les deux recettes existantes couvrent ces sources dans
+leur inventaire déclaré. Aucun essai exécuté.
