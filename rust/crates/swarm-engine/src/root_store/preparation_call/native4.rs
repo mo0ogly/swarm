@@ -246,7 +246,7 @@ fn legacy_id(intent: &super::PreparationSend) -> String {
 /// missing, malformed or conflicting evidence without IO or data disclosure.
 /// Caller must establish custody, Root, principal and admission event. The
 /// returned linkage alone proves neither provenance nor permission to send.
-pub(super) fn verify_historical_intent(
+fn verify_historical_intent(
     turn: &crate::PreparationTurn,
     original: Option<&[u8]>,
     proposed: &[u8],
@@ -330,16 +330,26 @@ pub(super) fn lookup_event(
     super::finished(result, stmt.finalize().map_err(E::Sql))
 }
 
+/// Private inputs supplied together by the independent custodian. The
+/// receipt binding covers the subject, admission event and captured intent.
+/// Root is checked separately. Construction alone cannot prove custody.
+#[derive(Clone, Copy)]
+pub(super) struct HistoricalEvidence<'a> {
+    pub root: &'a RootInstanceIdentity,
+    pub original: &'a [u8],
+    pub receipt_binding: &'a Binding,
+}
+
 /// Read an existing native v3 turn under the caller's guarded immediate
 /// transaction. Require one historical slot, the original private send and
-/// an independently bound Root. A missing v3 envelope, inconsistent provider
+/// a matching binding and Root. A missing v3 envelope, inconsistent provider
 /// or different request fails closed. No turn, status or prompt is returned.
 /// This checks identity only, not eligibility, source custody, transition
 /// durability, reader rights or delivery. Never create or reserve on failure.
 pub(super) fn historical_link_in_tx(
     tx: &rusqlite::Connection,
     root: &RootInstanceIdentity,
-    original: Option<&[u8]>,
+    evidence: Option<HistoricalEvidence<'_>>,
     proposed: &[u8],
     principal: &str,
     admission_event: &str,
@@ -362,7 +372,21 @@ pub(super) fn historical_link_in_tx(
     {
         return Err(E::Refused("preparation-event-conflict"));
     }
-    verify_historical_intent(&turn, original, proposed, principal, admission_event)
+    let evidence = evidence.ok_or(E::Refused("preparation-original-intent-required"))?;
+    if evidence.root != root {
+        return Err(E::Refused("preparation-root-instance-changed"));
+    }
+    let link = verify_historical_intent(
+        &turn,
+        Some(evidence.original),
+        proposed,
+        principal,
+        admission_event,
+    )?;
+    if link.binding() != evidence.receipt_binding {
+        return Err(E::Refused("preparation-event-conflict"));
+    }
+    Ok(link)
 }
 
 #[cfg(test)]
@@ -1252,8 +1276,16 @@ mod tests {
             let tx = db
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .unwrap();
+            let evidence = HistoricalEvidence {
+                root: w.root,
+                original: raw,
+                receipt_binding: w.receipt_binding,
+            };
+            let check = |root: &RootInstanceIdentity, source, subject: &str, event: &str| {
+                historical_link_in_tx(&tx, root, source, raw, subject, event)
+            };
             let read = |root: &RootInstanceIdentity| {
-                historical_link_in_tx(&tx, root, Some(raw), raw, w.principal, w.admission_event)
+                check(root, Some(evidence), w.principal, w.admission_event)
             };
             assert!(matches!(
                 read(w.root),
@@ -1271,10 +1303,35 @@ mod tests {
                 .unwrap();
             assert_eq!(temporary, 0);
             super::super::save(&tx, &turn, &native, false).unwrap();
+            assert!(matches!(
+                check(w.root, None, w.principal, w.admission_event),
+                Err(E::Refused("preparation-original-intent-required"))
+            ));
+            for (subject, event) in [("other", w.admission_event), (w.principal, "other")] {
+                assert!(matches!(
+                    check(w.root, Some(evidence), subject, event),
+                    Err(E::Refused("preparation-event-conflict"))
+                ));
+            }
             let mut other = w.root.clone();
             other.database = (3, 5);
             assert!(matches!(
                 read(&other),
+                Err(E::Refused("preparation-root-instance-changed"))
+            ));
+            let foreign = HistoricalEvidence {
+                root: &other,
+                ..evidence
+            };
+            assert!(matches!(
+                historical_link_in_tx(
+                    &tx,
+                    w.root,
+                    Some(foreign),
+                    raw,
+                    w.principal,
+                    w.admission_event,
+                ),
                 Err(E::Refused("preparation-root-instance-changed"))
             ));
             assert_eq!(read(w.root).unwrap().turn_id(), w.turn.id);

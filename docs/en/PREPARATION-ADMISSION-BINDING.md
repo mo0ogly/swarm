@@ -317,3 +317,10 @@ Queries outside these paths remain outside the scope of this check.
 The preparation-calls-rust recipe includes the path-linked CLI and
 confidentiality test sources and both admission binding modules. Declared
 inputs do not establish actual compiler inputs, Cargo features or binary profile.
+
+The private historical reader requires the original intent, its source Root
+and the receipt binding together. It checks Root separately and compares the
+binding derived for the subject and admission event. Missing evidence, a foreign
+Root or conflicting binding fails without writes. The SQL scenario specifies
+these refusals and recovery. Independent custody remains required before public
+integration. No scenario has run for this change.

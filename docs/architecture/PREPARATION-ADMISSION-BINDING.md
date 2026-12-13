@@ -342,3 +342,10 @@ La recette preparation-calls-rust inclut les sources des tests CLI et de
 confidentialité chargés par attribut path, ainsi que les deux modules de
 liaison d’admission. L’inventaire déclaré ne certifie pas les entrées
 effectivement compilées, les fonctionnalités Cargo ou le profil du binaire.
+
+Le lecteur historique privé exige ensemble l’intention originale, la racine
+de sa source et la liaison du reçu. Il compare séparément la racine, puis la
+liaison recalculée pour le sujet et l’événement d’admission. Une preuve absente,
+une racine étrangère ou une liaison différente entraîne un refus sans écriture.
+Le scénario SQL prévoit ces écarts et une reprise. La provenance indépendante
+des entrées reste à établir avant tout raccord public. Aucun essai exécuté.
