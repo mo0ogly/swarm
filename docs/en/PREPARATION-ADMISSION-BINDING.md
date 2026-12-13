@@ -467,3 +467,20 @@ of the second turn or labels from another project must cause
 `blp-classification-required`. Omitting the empty revision must cause
 `blp-attribution-projection-mismatch`. Each refusal is followed by the complete
 control. The scenario has not run. Persistence and cutover remain unqualified.
+
+### Joint readback under the project policy
+
+The private entry point `verify_historical_readback_in_tx` reads Trust from
+the open directory using the existing `MAX_STATE` bound. A missing file
+remains a storage error. It validates the state and supported extensions,
+then requires the expected policy and Trust revisions. A policy bound to
+an earlier authority fails even when the supplied Trust revision matches
+the current file. It checks all turn mappings and classification groups,
+then rechecks Root identity. It returns no content.
+
+The caller must check the actor, retain the Trust lock acquired before the
+immediate transaction and supply independently sourced evidence. The isolated
+scenario covers inconsistent history, three revision mismatches, a missing
+group and a duplicate mapping, each followed by the valid control.
+Uncompiled and untested. Evidence persistence, recovery and the public
+path remain open.

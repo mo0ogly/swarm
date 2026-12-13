@@ -502,3 +502,21 @@ manquante au second tour ou issue d’un autre projet doit donner
 `blp-classification-required`. Omettre la révision vide doit donner
 `blp-attribution-projection-mismatch`. Chaque refus est suivi du témoin complet.
 Scénario non exécuté. La persistance et la bascule restent à qualifier.
+
+### Relecture conjointe sous la politique du projet
+
+Le point d’entrée privé `verify_historical_readback_in_tx` relit le fichier
+Trust depuis le répertoire ouvert avec la borne existante `MAX_STATE`.
+Une absence reste une erreur de stockage. Le lecteur valide l’état et ses
+extensions puis exige les révisions attendues de la politique et de Trust.
+Une politique liée à une ancienne autorité est refusée même si le numéro
+Trust fourni correspond au fichier courant. Le lecteur rapproche ensuite
+les correspondances de tous les tours et les groupes de classifications,
+puis vérifie à nouveau l’identité de la racine. Il ne restitue aucun contenu.
+
+L’appelant doit contrôler l’acteur, conserver le verrou Trust pris avant la
+transaction immédiate et fournir des pièces de provenance indépendante.
+Le scénario isolé prévoit une histoire incohérente, trois écarts de révision,
+un groupe manquant et une correspondance dupliquée, avec retour au témoin.
+Code non compilé, scénario non exécuté. La persistance des pièces, la reprise
+et le parcours public restent ouverts.

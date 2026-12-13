@@ -461,6 +461,60 @@ pub(super) struct HistoricalInput<'a> {
     pub admission_event: &'a str,
 }
 
+/// Bounded private readback for one preparation. The caller must retain the
+/// Trust lock acquired before the SQL transaction, check the actor
+/// and supply independently stored rows and the expected revision pair.
+pub(super) struct HistoricalReadback<'a> {
+    pub policy_revision: u64,
+    pub trust_revision: i64,
+    pub mappings: &'a [&'a [u8]],
+    pub groups: &'a [Vec<Vec<u8>>],
+}
+
+/// Recompute the SQL inventory and compare both readbacks under the caller's
+/// immediate transaction. Reject invalid or unsupported Trust state and stale
+/// revisions before row access. Read bounded Trust bytes from the bound
+/// directory without bootstrapping a missing file. The caller must already
+/// hold the Trust lock. Recheck Root identity after group validation.
+/// No disclosure, grant, persistent write or proof of custody of the inputs.
+pub(super) fn verify_historical_readback_in_tx(
+    store: &crate::root_store::RootStore,
+    binding: &crate::root_store::RootBinding,
+    preparation: &str,
+    inputs: &[HistoricalInput<'_>],
+    stored: HistoricalReadback<'_>,
+) -> Result<(), E> {
+    use super::super::trust_store::{MAX_STATE, STATE};
+    with_bound_root(store, binding, |_| {
+        let bytes = store
+            .directory
+            .read_bounded(STATE, MAX_STATE)
+            .map_err(E::Storage)?;
+        let failure = |e| E::Trust(Box::new(e));
+        let state = crate::trust::state::State::decode(&bytes).map_err(failure)?;
+        state.validate().map_err(failure)?;
+        state.require_supported().map_err(failure)?;
+        super::super::preparation_admission::current(
+            &state,
+            stored.policy_revision,
+            stored.trust_revision,
+        )?;
+        let history = state
+            .confidentiality
+            .as_ref()
+            .ok_or(E::Refused("blp-policy-required"))?;
+        let preview = verify_historical_inventory_in_tx(
+            store,
+            binding,
+            preparation,
+            inputs,
+            stored.mappings,
+            history,
+        )?;
+        preview.verify(stored.groups).map(|_| ())
+    })
+}
+
 /// Verify a nonempty all-v3 preparation against its complete main-table ID
 /// set under the caller's guarded immediate transaction. Recompute every row
 /// on that connection, then compare independently read mapping bytes. Reject
@@ -471,7 +525,7 @@ pub(super) struct HistoricalInput<'a> {
 /// for this Root path only. Return private revision groups, including withdrawals.
 /// Reject missing or ambiguous labels. Caller bounds total prompt bytes and
 /// must verify stored groups separately before relying on any correspondence.
-pub(super) fn verify_historical_inventory_in_tx<'h>(
+fn verify_historical_inventory_in_tx<'h>(
     store: &crate::root_store::RootStore,
     binding: &crate::root_store::RootBinding,
     preparation: &str,
@@ -1810,6 +1864,7 @@ mod tests {
             let remote_binding = other_store.bind_root().unwrap();
             let remote = remote_binding.instance().unwrap();
             assert_ne!(local.database, remote.database);
+            let trust_lock = store.directory.reserve_trust(true).unwrap();
             let tx = rusqlite::Transaction::new_unchecked(
                 &store.db,
                 rusqlite::TransactionBehavior::Immediate,
@@ -1949,6 +2004,70 @@ mod tests {
                 Err(E::Refused("blp-attribution-projection-mismatch"))
             ));
             preview.verify(labels).unwrap();
+            let mut state = crate::trust::state::State::initial();
+            state.revision = 1;
+            state.history.push(serde_json::json!({"revision": 1}));
+            state.confidentiality = Some(history.clone());
+            let publish_state = |state: &crate::trust::state::State| {
+                store
+                    .directory
+                    .publish(
+                        crate::root_store::trust_store::STATE,
+                        &serde_json::to_vec_pretty(state).unwrap(),
+                    )
+                    .unwrap();
+            };
+            publish_state(&state);
+            let check_readback =
+                |policy_revision, trust_revision, mappings: &[&[u8]], groups: &[Vec<Vec<u8>>]| {
+                    verify_historical_readback_in_tx(
+                        &store,
+                        &local_binding,
+                        "prep",
+                        &sources,
+                        HistoricalReadback {
+                            policy_revision,
+                            trust_revision,
+                            mappings,
+                            groups,
+                        },
+                    )
+                };
+            let control = || check_readback(2, 1, &complete, labels);
+            control().unwrap();
+            for (policy, trust) in [(1, 1), (2, 2)] {
+                assert!(matches!(
+                    check_readback(policy, trust, &complete, labels),
+                    Err(E::Refused("blp-policy-stale"))
+                ));
+                control().unwrap();
+            }
+            let mut corrupt = state.clone();
+            corrupt.history.clear();
+            publish_state(&corrupt);
+            assert!(matches!(control(), Err(E::Trust(_))));
+            publish_state(&state);
+            control().unwrap();
+            let mut advanced = state.clone();
+            advanced.revision = 2;
+            advanced.history.push(serde_json::json!({"revision": 2}));
+            publish_state(&advanced);
+            assert!(matches!(
+                check_readback(2, 2, &complete, labels),
+                Err(E::Refused("blp-policy-stale"))
+            ));
+            publish_state(&state);
+            control().unwrap();
+            assert!(matches!(
+                check_readback(2, 1, &complete, &labels[..1]),
+                Err(E::Refused("blp-attribution-projection-mismatch"))
+            ));
+            control().unwrap();
+            assert!(matches!(
+                check_readback(2, 1, &[original, original], labels),
+                Err(E::Refused("preparation-transition-mapping-mismatch"))
+            ));
+            control().unwrap();
             let (partial, _, _, partial_count) =
                 crate::root_store::preparation_prompt::label_fixture(
                     &[&producer_manifest],
@@ -2081,7 +2200,9 @@ mod tests {
                 .verify_readback(original)
                 .unwrap();
             inventory("prep", &sources, &complete).unwrap();
+            control().unwrap();
             tx.rollback().unwrap();
+            trust_lock.close().unwrap();
             remote_binding.close().unwrap();
             local_binding.close().unwrap();
             other_store.close().unwrap();
