@@ -340,6 +340,27 @@ pub(super) struct HistoricalEvidence<'a> {
     pub receipt_binding: &'a Binding,
 }
 
+/// Compare the connected store with retained directory and database handles
+/// around one private read. A failed initial check skips the read. A failed
+/// final check suppresses success and preserves any primary failure. The
+/// caller owns the binding and guards. This grants no rights or transaction.
+fn with_bound_root<T>(
+    store: &crate::root_store::RootStore,
+    binding: &crate::root_store::RootBinding,
+    read: impl FnOnce(&RootInstanceIdentity) -> Result<T, E>,
+) -> Result<T, E> {
+    let expected = binding.instance()?;
+    let observe = || {
+        if store.instance()? != expected {
+            return Err(E::Refused("preparation-root-instance-changed"));
+        }
+        Ok(())
+    };
+    observe()?;
+    let result = read(&expected);
+    super::finished(result, observe())
+}
+
 /// Bind a historical lookup to the caller's open Root and its own main
 /// writer transaction. The expected identity comes from a retained binding.
 /// Observe both descriptors before and after the read, retaining paired
@@ -353,23 +374,16 @@ pub(super) fn historical_link_in_tx(
     principal: &str,
     admission_event: &str,
 ) -> Result<Linkage, E> {
-    let expected = binding.instance()?;
-    let observe = || {
-        if store.instance()? != expected {
-            return Err(E::Refused("preparation-root-instance-changed"));
-        }
-        Ok(())
-    };
-    observe()?;
-    let result = compare_historical_row(
-        &store.db,
-        &expected,
-        evidence,
-        proposed,
-        principal,
-        admission_event,
-    );
-    super::finished(result, observe())
+    with_bound_root(store, binding, |expected| {
+        compare_historical_row(
+            &store.db,
+            expected,
+            evidence,
+            proposed,
+            principal,
+            admission_event,
+        )
+    })
 }
 
 /// Read an existing native v3 turn under the caller's guarded immediate
@@ -997,7 +1011,8 @@ mod tests {
         let root =
             crate::root_store::RootStore::initialize(dir.path(), &mut crate::SystemEnvironment)
                 .unwrap();
-        let instance = root.instance().unwrap();
+        let binding = root.bind_root().unwrap();
+        let instance = binding.instance().unwrap();
         with_fixture(|mut native, w| {
             native.insert(
                 "root".into(),
@@ -1026,7 +1041,7 @@ mod tests {
             let framed = crate::native_receipt::encode(&bytes).unwrap();
             let raw = ADMISSION_REQUEST;
             let verify = |store: &crate::root_store::RootStore, snapshot: &Snapshot<'_>, input: &str| {
-                expected.verify_stored(store, snapshot, "subject", input.as_bytes())
+                expected.verify_stored(store, &binding, snapshot, "subject", input.as_bytes())
             };
             let restore = || {
                 root.directory.publish(&name, &framed).unwrap();
@@ -1096,9 +1111,31 @@ mod tests {
                 verify(&other_root, &state, raw),
                 Err(E::Refused("preparation-root-instance-changed"))
             ));
+            let foreign_binding = other_root.bind_root().unwrap();
+            // The local store and receipt still agree. Only the borrowed
+            // binding differs. A copied receipt must also fail on its new Root.
+            verify(&root, &state, raw).unwrap();
+            assert!(matches!(
+                expected.verify_stored(&root, &foreign_binding, &state, "subject", raw.as_bytes()),
+                Err(E::Refused("preparation-root-instance-changed"))
+            ));
+            other_root.directory.publish(&name, &framed).unwrap();
+            assert!(other_root.directory.read_native_receipt(&name).unwrap() == bytes);
+            assert!(matches!(
+                expected.verify_stored(
+                    &other_root,
+                    &foreign_binding,
+                    &state,
+                    "subject",
+                    raw.as_bytes(),
+                ),
+                Err(E::Refused("preparation-root-instance-changed"))
+            ));
+            foreign_binding.close().unwrap();
             other_root.close().unwrap();
             verify(&root, &state, raw).unwrap();
         });
+        binding.close().unwrap();
         root.close().unwrap();
     }
     use crate::trust::confidentiality::slice_v2::SliceIndex;

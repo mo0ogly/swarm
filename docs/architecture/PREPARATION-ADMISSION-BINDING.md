@@ -234,6 +234,12 @@ reste ouvert. La version historique ne sert pas de repli.
 Sous la garde Trust que doit détenir l’appelant, `verify_stored` compare
 l’identité du répertoire et de la base connectée avant et après lecture.
 Il ouvre uniquement le nom recalculé, depuis le descripteur du répertoire.
+La garde commune `with_bound_root` exige les descripteurs ouverts du
+`RootBinding` détenu par l’appelant. Une liaison étrangère doit refuser la
+lecture même si la connexion et le reçu attendu concordent. Un reçu copié
+octet pour octet dans une seconde racine doit aussi être refusé lorsque la
+connexion et sa liaison concordent mais que la racine attendue diffère.
+Le scénario isolé prévoit ces deux refus et une reprise locale, sans exécution.
 Le cadrage natif SR1 contrôle la taille et l’intégrité du fichier. Son
 SHA-256 historique ne fournit ni identité BF25 ni authentification.
 

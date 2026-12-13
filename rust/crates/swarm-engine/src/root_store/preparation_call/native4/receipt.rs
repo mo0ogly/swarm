@@ -250,11 +250,13 @@ impl ExpectedReceipt {
     /// receipt before reading private storage. Reject changed policy bytes
     /// even at the same revision. The caller must establish independent
     /// custody of the request and current source rights. Check the connected
-    /// Root before and after the descriptor-relative read. Preserve storage
+    /// Root against the caller’s retained binding around the read. Require
+    /// the receipt to name that same Root before opening it. Preserve storage
     /// and final observation errors. No fallback, publication or permission.
     pub(in super::super) fn verify_stored(
         &self,
         root: &crate::root_store::RootStore,
+        binding: &crate::root_store::RootBinding,
         state: &Snapshot<'_>,
         principal: &str,
         request: &[u8],
@@ -272,26 +274,23 @@ impl ExpectedReceipt {
         {
             return Err(E::Refused("preparation-receipt2-mismatch"));
         }
-        let check_root = || {
-            if root.instance()? != self.root {
+        super::with_bound_root(root, binding, |expected| {
+            if expected != &self.root {
                 return Err(E::Refused("preparation-root-instance-changed"));
             }
-            Ok(())
-        };
-        check_root()?;
-        let name = self.filename()?;
-        let result = match root.directory.read_native_receipt(&name) {
-            Ok(raw) => self.verify_named(&name, &raw),
-            Err(e)
-                if e.operation == crate::local_storage::LocalStorageOperation::OpenFile
-                    && e.cleanup.is_none()
-                    && crate::root_store::absent(&e) =>
-            {
-                Err(E::Refused("blp-admission-not-found"))
+            let name = self.filename()?;
+            match binding.directory().read_native_receipt(&name) {
+                Ok(raw) => self.verify_named(&name, &raw),
+                Err(e)
+                    if e.operation == crate::local_storage::LocalStorageOperation::OpenFile
+                        && e.cleanup.is_none()
+                        && crate::root_store::absent(&e) =>
+                {
+                    Err(E::Refused("blp-admission-not-found"))
+                }
+                Err(e) => Err(E::Storage(e)),
             }
-            Err(e) => Err(E::Storage(e)),
-        };
-        crate::root_store::finished(result, check_root())
+        })
     }
 
     /// Serialize only for protected storage or comparison. Never log the bytes.

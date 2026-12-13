@@ -218,6 +218,11 @@ The historical version is never a fallback.
 With the caller holding the current Trust guard, `verify_stored` compares
 directory and connected database identity before and after the read.
 It opens only the recomputed name relative to the directory descriptor.
+The shared `with_bound_root` guard requires the caller’s open `RootBinding`
+descriptors. A foreign binding must fail even when the connected store and
+expected receipt agree. A byte-identical receipt copied into another root
+must also fail when the store and binding agree but the expected root differs.
+The isolated scenario specifies both refusals and local recovery. It has not run.
 Native SR1 framing checks file extent and integrity. Its historical SHA-256
 provides neither BF25 identity nor authentication.
 
