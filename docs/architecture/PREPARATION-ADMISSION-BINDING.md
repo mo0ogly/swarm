@@ -541,3 +541,16 @@ Le scénario isolé de relecture SQL prévoit deux racines ouvertes, un
 remplacement pendant la lecture, un refus dès l’entrée suivante et la reprise
 après restauration. Les deux recettes existantes couvrent ces sources dans
 leur inventaire déclaré. Aucun essai exécuté.
+
+### Identité du lecteur de la transition
+
+Pour la relecture privée, l’hôte fournit la source d’authentification et
+l’identité attendue du lecteur courant par une voie indépendante des pièces.
+Sous le verrou Trust, le lecteur authentifie cette source contre l’état
+relu avant d’accéder aux tours. Un sujet attendu vide ou différent entraîne
+un refus d’autorisation. Le scénario isolé prévoit une réattribution du
+même justificatif et une désactivation, avec restauration après chaque refus.
+
+Cette comparaison n’accorde aucun rôle, mandat ni droit de divulgation.
+Les acteurs historiques restent inchangés. Le contrôle de l’habilitation
+au point d’effet et les essais restent ouverts.

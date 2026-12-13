@@ -503,3 +503,16 @@ observations cannot detect a substitution reversed between checks.
 The isolated SQL scenario uses two open Roots, substitution during a read,
 rejection at the next entry and recovery after restoration. Both existing
 recipes list the relevant sources in their declared inventories. No test ran.
+
+### Transition reader identity
+
+For private readback the host supplies the authentication source and the
+expected current reader independently of the evidence. Under the Trust
+lock, the reader authenticates against the freshly loaded state before
+accessing turns. An empty or mismatched expected subject causes an
+authorization refusal. The isolated scenario covers reassignment of the
+same credential and a disabled identity, restoring the control after each.
+
+This comparison grants no role, mandate or disclosure right. Historical
+actors remain unchanged. Authorization at the point of effect and runtime
+checks are still outstanding.

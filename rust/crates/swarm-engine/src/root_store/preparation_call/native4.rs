@@ -473,7 +473,9 @@ pub(super) struct HistoricalReadback<'a> {
 }
 
 /// Compare historical evidence under a shared Trust lock followed by an
-/// immediate SQL transaction. Caller supplies an authorized writable Root
+/// immediate SQL transaction. Supply the trusted authentication source and
+/// independently expected current reader, distinct from historical subjects.
+/// Caller supplies an authorized writable Root
 /// with no existing Trust reservation or transaction. The lock file may be
 /// created. Always roll back this comparison and close the lock, retaining
 /// cleanup failures. No application write, dispatch or authorization grant.
@@ -482,6 +484,8 @@ pub(super) fn verify_historical_readback(
     binding: &crate::root_store::RootBinding,
     preparation: &str,
     inputs: &[HistoricalInput<'_>],
+    source: crate::trust::authentication::Source<'_>,
+    expected_reader: &str,
     stored: HistoricalReadback<'_>,
 ) -> Result<(), E> {
     if !store.writable {
@@ -499,7 +503,7 @@ pub(super) fn verify_historical_readback(
             )
             .map_err(E::Sql)?;
             let checked = verify_historical_readback_in_tx(
-                store, binding, preparation, inputs, stored,
+                store, binding, preparation, inputs, source, expected_reader, stored,
             );
             // Preserve the explicit rollback failure without a silent retry on Drop.
             tx.set_drop_behavior(rusqlite::DropBehavior::Ignore);
@@ -513,13 +517,16 @@ pub(super) fn verify_historical_readback(
 /// immediate transaction. Reject invalid or unsupported Trust state and stale
 /// revisions before row access. Read bounded Trust bytes from the bound
 /// directory without bootstrapping a missing file. The caller must already
-/// hold the Trust lock. Recheck Root identity after group validation.
+/// hold the Trust lock. Authenticate the expected reader against the same
+/// state before accessing turns. Recheck Root identity after group validation.
 /// No disclosure, grant, persistent write or proof of custody of the inputs.
 fn verify_historical_readback_in_tx(
     store: &crate::root_store::RootStore,
     binding: &crate::root_store::RootBinding,
     preparation: &str,
     inputs: &[HistoricalInput<'_>],
+    source: crate::trust::authentication::Source<'_>,
+    expected_reader: &str,
     stored: HistoricalReadback<'_>,
 ) -> Result<(), E> {
     use super::super::trust_store::{MAX_STATE, STATE};
@@ -532,6 +539,10 @@ fn verify_historical_readback_in_tx(
         let state = crate::trust::state::State::decode(&bytes).map_err(failure)?;
         state.validate().map_err(failure)?;
         state.require_supported().map_err(failure)?;
+        let reader = crate::trust::authentication::authenticated(&state, source).map_err(failure)?;
+        if expected_reader.is_empty() || reader.subject != expected_reader {
+            return Err(failure(crate::trust::TrustError::Authorization));
+        }
         super::super::preparation_admission::current(
             &state,
             stored.policy_revision,
@@ -2043,6 +2054,17 @@ mod tests {
             ));
             preview.verify(labels).unwrap();
             let mut state = crate::trust::state::State::initial();
+            let token = "synthetic-readback-credential";
+            let subject = "fixture-reader";
+            state.identities.push(crate::trust_types::TrustIdentity {
+                subject: subject.into(),
+                token_hash: crate::trust_types::token_hash(token),
+                enrollment_principal: None,
+                native_scope: None,
+                integrity: 1,
+                roles: Vec::new(),
+                disabled: false,
+            });
             state.revision = 1;
             state.history.push(serde_json::json!({"revision": 1}));
             state.confidentiality = Some(history.clone());
@@ -2063,6 +2085,8 @@ mod tests {
                         &local_binding,
                         "prep",
                         &sources,
+                        crate::trust::authentication::Source::Local(token),
+                        subject,
                         HistoricalReadback {
                             policy_revision,
                             trust_revision,
@@ -2073,6 +2097,21 @@ mod tests {
                 };
             let control = || check_readback(2, 1, &complete, labels);
             control().unwrap();
+            // Same credential, changed current mapping or withdrawn identity.
+            // Neither case may borrow a historical subject's authority.
+            let mut reassigned = state.clone();
+            reassigned.identities[0].subject = "different-reader".into();
+            let mut disabled = state.clone();
+            disabled.identities[0].disabled = true;
+            for changed in [&reassigned, &disabled] {
+                publish_state(changed);
+                assert!(matches!(
+                    control(),
+                    Err(E::Trust(cause)) if matches!(*cause, crate::trust::TrustError::Authorization)
+                ));
+                publish_state(&state);
+                control().unwrap();
+            }
             for (policy, trust) in [(1, 1), (2, 2)] {
                 assert!(matches!(
                     check_readback(policy, trust, &complete, labels),
@@ -2245,6 +2284,8 @@ mod tests {
                     &local_binding,
                     "prep",
                     &sources,
+                    crate::trust::authentication::Source::Local(token),
+                    subject,
                     HistoricalReadback {
                         policy_revision: 2,
                         trust_revision: 1,

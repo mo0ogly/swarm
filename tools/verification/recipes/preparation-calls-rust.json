@@ -25,6 +25,8 @@
     "rust/crates/swarm-engine/src/connected_database_identity.rs",
     "rust/crates/swarm-engine/src/local_storage.rs",
     "rust/crates/swarm-engine/src/root_store/trust_store.rs",
+    "rust/crates/swarm-engine/src/trust/authentication.rs",
+    "rust/crates/swarm-engine/src/trust_types.rs",
     "rust/crates/swarm-engine/src/trust/state.rs",
     "rust/crates/swarm-engine/src/trust/confidentiality.rs",
     "rust/crates/swarm-engine/src/trust/confidentiality/slice_v2.rs",
