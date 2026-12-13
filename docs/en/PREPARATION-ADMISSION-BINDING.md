@@ -140,3 +140,19 @@ A mismatch fails without v1 fallback. Public diagnostics expose a code.
 No writes or admission occur. Success establishes consistency with supplied
 inputs. Input authenticity, classification and native turn integration remain
 open.
+
+## C1b — Isolated check of the private Native 4 object
+
+The candidate reader `preparation_call::native4::verify_native4` compares
+the raw object with independent evidence supplied by its caller. It requires
+version 4, the v2 admission binding and v2 provenance. The requested level
+is explicit and empty for automatic routing. Root, policy, project and monitor
+notice must match compact producer bytes. This proposal represents an absent
+project or notice as a present null field. Missing or duplicate keys fail.
+
+Checks include the validated intent, principal, turn ID, revision, provider,
+question and prompt origins. Errors expose a code and retain private technical
+causes. No SQL access, read authority, receipt lookup or dispatch. Historical
+versions retain their reader. Integration awaits v2 capture and receipt,
+transition and authority checks. Recipe `preparation-native4` defined,
+three tests, zero executed.

@@ -151,3 +151,21 @@ Un écart entraîne un refus sans repli v1. Le diagnostic public expose un code.
 Aucune écriture ni admission. Un succès indique une cohérence avec les entrées
 fournies. Leur authenticité, la classification et le branchement du lecteur
 sur les tours natifs restent à établir.
+
+## C1b — Contrôle isolé de l’objet privé Native 4
+
+Le lecteur candidat `preparation_call::native4::verify_native4` compare
+l’objet brut à des témoins indépendants fournis par son appelant. Il exige
+la version 4, la liaison d’admission et la provenance v2. Le niveau demandé
+est explicite, vide en mode automatique. Racine, politique, projet et avis
+de surveillance doivent correspondre aux octets compacts du producteur.
+Pour cette proposition, projet et avis absents sont représentés par un
+champ présent à valeur null. Une clé manquante ou répétée entraîne un refus.
+
+La comparaison inclut l’intention vérifiée, le principal, l’identifiant du
+tour, la révision, le fournisseur, la question et les origines du texte.
+Les erreurs exposent un code et conservent leurs causes techniques privées.
+Aucun accès SQL, droit de lecture, recherche de reçu ni envoi. Les versions
+historiques gardent leur lecteur. Le branchement attend la capture et le
+reçu v2, la transition et les contrôles de droits. Recette
+`preparation-native4` définie, trois tests, zéro exécuté.

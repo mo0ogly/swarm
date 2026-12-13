@@ -1,4 +1,5 @@
 //! Explicit API/CLI text preparation admission and worker state. No Work dispatch.
+mod native4;
 use super::RootInstanceIdentity;
 use super::{
     finished,

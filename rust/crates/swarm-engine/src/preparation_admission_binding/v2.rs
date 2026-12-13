@@ -194,6 +194,16 @@ impl Linkage {
         principal: &str,
         admission_event: &str,
     ) -> Result<Self, crate::RootStoreError> {
+        Self::prepare_with_intent(raw, principal, admission_event).map(|(link, _)| link)
+    }
+    /// Return the same checked private intent alongside the linkage so native
+    /// readers can compare the actual row without decoding an untrusted copy.
+    /// No IO or grant. Preserve the public wrapper's validation failures.
+    fn prepare_with_intent(
+        raw: &[u8],
+        principal: &str,
+        admission_event: &str,
+    ) -> Result<(Self, crate::root_store::PreparationSend), crate::RootStoreError> {
         use crate::root_store::preparation_read::cause;
         strict_intent(raw).map_err(|e| cause("preparation-bf25-intent-invalid", e))?;
         let intent = crate::root_store::validated_send(raw)?;
@@ -210,12 +220,15 @@ impl Linkage {
             .map_err(|e| cause("preparation-bf25-turn-invalid", e))?;
         let join = intent_join_string(&binding.captured_intent)
             .map_err(|e| cause("preparation-bf25-join-invalid", e))?;
-        Ok(Self {
-            binding,
-            turn_id,
-            provider: intent.provider,
-            join,
-        })
+        Ok((
+            Self {
+                binding,
+                turn_id,
+                provider: intent.provider.clone(),
+                join,
+            },
+            intent,
+        ))
     }
     /// Borrow the private linkage for authorized encoding, without granting access.
     pub fn binding(&self) -> &Binding {
@@ -275,6 +288,18 @@ impl Linkage {
         admission_event: &str,
         admitted: &Binding,
     ) -> Result<Self, crate::RootStoreError> {
+        Self::from_envelope_with_intent(raw, principal, admission_event, admitted)
+            .map(|(link, _)| link)
+    }
+    /// Return the same checked private intent alongside the linkage so native
+    /// readers can compare the actual row without decoding an untrusted copy.
+    /// No IO or grant. Preserve the public wrapper's validation failures.
+    pub(crate) fn from_envelope_with_intent(
+        raw: &[u8],
+        principal: &str,
+        admission_event: &str,
+        admitted: &Binding,
+    ) -> Result<(Self, crate::root_store::PreparationSend), crate::RootStoreError> {
         use crate::root_store::preparation_read::cause;
         let invalid = |e| cause("preparation-bf25-envelope-invalid", e);
         if raw.iter().find(|c| !c.is_ascii_whitespace()) != Some(&b'{') {
@@ -285,13 +310,14 @@ impl Linkage {
         if wire.version != 2 {
             return Err(invalid(Error::Invalid));
         }
-        let link = Self::prepare(wire.intent.get().as_bytes(), principal, admission_event)?;
+        let (link, intent) =
+            Self::prepare_with_intent(wire.intent.get().as_bytes(), principal, admission_event)?;
         // Exact equality with the recomputed canonical ba2- identifier also
         // rejects alternate spellings and historical or wrong-domain keys.
         if wire.admission_id != link.binding.admission_id || admitted != &link.binding {
             return Err(invalid(Error::Mismatch));
         }
-        Ok(link)
+        Ok((link, intent))
     }
 }
 
