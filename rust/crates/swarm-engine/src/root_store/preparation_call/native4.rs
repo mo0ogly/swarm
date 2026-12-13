@@ -1348,6 +1348,39 @@ mod tests {
                 check(w.root, None, w.principal, w.admission_event),
                 Err(E::Refused("preparation-original-intent-required"))
             ));
+            // Synthetic decoy, not a valid command record. Even identical send
+            // bytes under the same event key in another journal cannot supply
+            // independently held evidence. Keep the decoy during recovery.
+            tx.execute_batch(
+                "CREATE TABLE main.preparation_commands(
+                    preparation_id TEXT NOT NULL, event_id TEXT NOT NULL,
+                    request BLOB NOT NULL, response BLOB NOT NULL,
+                    PRIMARY KEY(preparation_id,event_id))",
+            )
+            .unwrap();
+            assert_eq!(
+                tx.execute(
+                    "INSERT INTO main.preparation_commands VALUES(?1,?2,?3,X'')",
+                    rusqlite::params![intent.preparation_id, intent.event_id, &raw[..]],
+                )
+                .unwrap(),
+                1
+            );
+            assert_eq!(read(w.root).unwrap().turn_id(), w.turn.id);
+            assert!(matches!(
+                check(w.root, None, w.principal, w.admission_event),
+                Err(E::Refused("preparation-original-intent-required"))
+            ));
+            assert_eq!(read(w.root).unwrap().turn_id(), w.turn.id);
+            let unchanged: Vec<u8> = tx
+                .query_row(
+                    "SELECT request FROM main.preparation_commands
+                     WHERE preparation_id=?1 AND event_id=?2",
+                    rusqlite::params![intent.preparation_id, intent.event_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(unchanged.as_slice(), &raw[..]);
             for (subject, event) in [("other", w.admission_event), (w.principal, "other")] {
                 assert!(matches!(
                     check(w.root, Some(evidence), subject, event),

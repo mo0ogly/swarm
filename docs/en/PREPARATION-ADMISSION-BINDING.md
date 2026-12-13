@@ -361,3 +361,19 @@ Even on request failure it attempts restoration if the bytes still match
 the injected fault. It reports unexpected contents without replacing them
 and preserves both errors if recovery also fails. This requires an isolated
 single-writer fixture. It does not cover abrupt termination or concurrent writes.
+
+### Historical send provenance
+
+CLI and HTTP dialogue sends use `preparation_send_and_dispatch`.
+The `preparation_commands.request` column receives a `PreparationCommand`
+in `preparation_write::apply`. Matching preparation and event keys in this
+journal cannot establish custody of a `PreparationSend`. The v1 capture
+does not retain the send event, `capability_hash` and `model_policy_hash`
+as separate fields.
+
+The private SQL scenario `historical_sql_link_checks_root_and_recovers`
+deliberately places identical send bytes in a synthetic command row. It
+requires a valid control, rejection with `preparation-original-intent-required`
+when independent evidence is absent, recovery with evidence and unchanged
+decoy request bytes. This unexecuted scenario uses fixture-supplied evidence.
+Actual provenance and read authority remain open.

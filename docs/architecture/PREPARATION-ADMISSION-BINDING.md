@@ -388,3 +388,19 @@ octets correspondent encore à la faute injectée. Elle signale tout contenu
 inattendu sans le remplacer et conserve les deux erreurs si la restauration
 échoue aussi. Ces contrôles supposent une fixture isolée à écrivain unique.
 Ils ne couvrent ni un arrêt brutal du processus ni une écriture concurrente.
+
+### Provenance de l’envoi historique
+
+Les entrées CLI et HTTP de dialogue passent par `preparation_send_and_dispatch`.
+La colonne `preparation_commands.request` reçoit une `PreparationCommand`
+dans `preparation_write::apply`. Une correspondance de préparation et
+d’événement dans ce journal ne justifie donc pas la conversion d’un envoi
+`PreparationSend`. La capture v1 ne conserve pas séparément l’événement
+d’envoi, `capability_hash` et `model_policy_hash`.
+
+Le scénario SQL privé `historical_sql_link_checks_root_and_recovers` place
+volontairement les octets exacts de l’envoi dans une ligne synthétique de ce
+journal. Il exige un témoin valide, le refus `preparation-original-intent-required`
+sans preuve indépendante, puis la reprise avec preuve et la conservation des
+octets du leurre. Ce scénario non exécuté suppose une preuve fournie par le
+test. La provenance réelle et les droits de lecture restent à établir.
