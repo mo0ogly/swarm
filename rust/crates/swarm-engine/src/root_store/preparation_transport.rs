@@ -68,23 +68,9 @@ fn worker_transport_gate(
     }
     let mut matched = Vec::new();
     for name in root.directory.names().map_err(E::Storage)? {
-        // Only exact admission grammar names are candidates; anything else in
-        // the directory is not an admission receipt and stays unread.
-        let hash = std::str::from_utf8(&name)
-            .ok()
-            .and_then(|n| n.strip_suffix(".receipt"))
-            .and_then(|n| n.strip_prefix("blp-admission-"));
-        let Some(hash) = hash else { continue };
-        if hash.len() != 64 || !hash.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) {
+        let Some(admission) = super::preparation_admission::scan_entry(root, &name)? else {
             continue;
-        }
-        let name = format!("blp-admission-{hash}.receipt");
-        let bytes = root
-            .directory
-            .read_native_receipt(&name)
-            .map_err(|e| if absent(&e) { E::Refused("blp-admission-not-found") } else { E::Storage(e) })?;
-        let admission: Admission = serde_json::from_slice(&bytes)
-            .map_err(|e| super::preparation_read::cause("blp-admission-record-invalid", e))?;
+        };
         if admission.captured.preparation_id == custody.turn.preparation_id
             && admission.captured.provider == custody.turn.provider
             && admission.captured.request_hash == custody.turn.request_hash

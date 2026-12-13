@@ -725,7 +725,18 @@ host equal to `SupervisorIdentity::current()`
 prompt, provenance or nonce. The worker holds no principal: identity comes
 from the re-verified admission receipt.
 
-**Legacy path intact.** The scan looks through `names()` for names of exact
+**BF25 candidate, before filtering.** Dialogue and transport ignore only
+names outside the reserved `blp-admission-` prefix. The historical reader
+rejects malformed reserved names including non-UTF-8 bytes and unsupported
+versions including v2 until integration. It checks name, schema and receipt
+identity before filtering. Such a failure blocks this root’s scan even for
+another preparation. The diagnostic omits file names and identities.
+The zero-match path requires a successful scan. The `preparation-native4`
+recipe uses the external runner for both paths and requires an existing
+protected area. Outside this recipe, tests use the configured area when
+the variable is absent.
+
+**Historical path after validation.** The scan looks through `names()` for names of exact
 grammar `blp-admission-{64 lowercase hex}.receipt`. Zero match on the triple
 (preparation_id, provider, request_hash) → `Ok(())` before any Trust-state
 read: turns without admission pay nothing. A validly-formatted candidate

@@ -1,6 +1,6 @@
 //! Worker-side last-use transport gate on owned inert installations. No
 //! provider is contacted; no emission path exists behind this operation.
-//! Fixtures live under the repository fixture area (never /tmp) and every
+//! Fixtures live under the protected runner area or configured fixture area (never /tmp) and every
 //! refusal asserts the exact typed code.
 #![cfg(target_os = "linux")]
 use rusqlite::{params, Connection};
@@ -25,12 +25,21 @@ struct Fixture {
 }
 
 impl Fixture {
-    /// Initialize a real Root in the repository fixture area, enable the
+    /// Initialize a real Root in the protected runner area or configured fixture area, enable the
     /// preparation call, publish an owned inert provider pair and create one
     /// preparation with an explicit finite budget envelope.
     fn new(label: &str) -> Self {
-        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.swarm-fixtures");
-        std::fs::create_dir_all(&base).unwrap();
+        // The external runner checks the mount and holds it through child exit.
+        // Never create a missing supplied area or fall back on invalid input.
+        let base = match std::env::var_os("SWARM_PROTECTED_FIXTURE_AREA") {
+            Some(path) => {
+                let area = PathBuf::from(path);
+                assert!(area.is_absolute() && area.is_dir());
+                assert_eq!(area.canonicalize().unwrap(), area);
+                area
+            }
+            None => swarm_engine::fixture_area(),
+        };
         let path = base.join(format!(
             "blp-worker-gate-{label}-{}-{}",
             std::process::id(),
@@ -264,6 +273,17 @@ fn finish_legacy_turn(f: &Fixture) {
         before,
         "the zero-admission fast path must not reserve anything"
     );
+    // An unsupported reserved entry must not produce an empty legacy scan.
+    let bad = f.path.join(".swarm").join("blp-admission-malformed.receipt");
+    drop(fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&bad).unwrap());
+    let gate = || f.root.preparation_worker_transport_gate(
+        &legacy.id, &legacy_token, "https://example.invalid/v1", "fixed-model", &prompt,
+    );
+    assert!(matches!(gate(), Err(swarm_engine::RootStoreError::Refused("blp-admission-record-invalid"))));
+    assert_eq!(read_reservations(&f.path), before);
+    fs::remove_file(bad).unwrap();
+    gate().unwrap();
+    assert_eq!(read_reservations(&f.path), before);
     // End the legacy turn without inventing usage; only one active turn per
     // preparation is allowed.
     f.root

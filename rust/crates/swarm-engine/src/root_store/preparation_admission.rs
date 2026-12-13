@@ -87,6 +87,62 @@ pub(super) fn filename(id: &str) -> Result<String,E> {
     }
     Ok(format!("blp-admission-{hash}.receipt"))
 }
+/// Only entries outside the reserved byte prefix may be ignored. Until the
+/// transition reader is connected, even a canonical v2 name is unsupported
+/// here. Reject non-UTF8 reserved entries before any legacy empty-match path.
+fn historical_name(raw: &[u8]) -> Result<Option<&str>, E> {
+    use swarm_protection_contract::RECEIPT_RESERVED_PREFIX;
+    if !raw.starts_with(RECEIPT_RESERVED_PREFIX.as_bytes()) {
+        return Ok(None);
+    }
+    let invalid = || E::Refused("blp-admission-record-invalid");
+    let name = std::str::from_utf8(raw).map_err(|_| invalid())?;
+    let hash = name
+        .strip_prefix(RECEIPT_RESERVED_PREFIX)
+        .and_then(|tail| tail.strip_suffix(".receipt"))
+        .ok_or_else(invalid)?;
+    if filename(&format!("ba-{hash}")).map_err(|_| invalid())? != name {
+        return Err(invalid());
+    }
+    Ok(Some(name))
+}
+
+/// Read one directory entry for the historical dialogue and worker scans.
+/// Return None only outside the reserved namespace. A malformed name, missing
+/// or unreadable frame, unsupported schema or substituted admission ID fails
+/// the entire scan before filtering by preparation. No rights or writes.
+pub(super) fn scan_entry(root: &RootStore, raw: &[u8]) -> Result<Option<Admission>, E> {
+    let Some(name) = historical_name(raw)? else {
+        return Ok(None);
+    };
+    let bytes = root.directory.read_native_receipt(name).map_err(|e| {
+        if e.operation == crate::local_storage::LocalStorageOperation::OpenFile
+            && e.cleanup.is_none()
+            && absent(&e)
+        {
+            E::Refused("blp-admission-not-found")
+        } else {
+            E::Storage(e)
+        }
+    })?;
+    let admission: Admission = serde_json::from_slice(&bytes)
+        .map_err(|e| super::preparation_read::cause("blp-admission-record-invalid", e))?;
+    if admission.schema_version != 1
+        || filename(&admission.admission_id)
+            .map_err(|_| E::Refused("blp-admission-record-invalid"))?
+            != name
+        || admission.admission_id
+            != identity(
+                &admission.principal,
+                &admission.captured.preparation_id,
+                &admission.event_id,
+            )?
+    {
+        return Err(E::Refused("blp-admission-record-invalid"));
+    }
+    Ok(Some(admission))
+}
+
 /// Stable ordinary-staleness refusal code of `verify`'s policy-currency block
 /// (recorded trust revision, policy revision or policy digest no longer
 /// current). Shared with the dialogue reader's after-verify result adapter in
@@ -281,4 +337,32 @@ pub(super) fn execute(root: &RootStore, op: &str, raw: &[u8], source: Source<'_>
     finished(result,lock.close().map_err(E::Storage)).map_err(|primary|match publication {
         Some(publication)=>E::TrustPublished{primary:Box::new(primary),publication},None=>primary,
     })
+}
+
+/// A malformed reserved byte sequence must never become an empty scan.
+/// No IO. Restore a valid historical witness after each rejection.
+#[test]
+fn historical_name_refuses_reserved_variants() {
+    let hex = "0123456789abcdef".repeat(4);
+    let valid = format!("blp-admission-{hex}.receipt");
+    let check = || {
+        assert!(matches!(historical_name(valid.as_bytes()), Ok(Some(n)) if n == valid.as_str()));
+        assert!(matches!(historical_name(b"blp-admissio\xff"), Ok(None)));
+    };
+    check();
+    for bad in [
+        format!("blp-admission-{}.receipt", hex.to_uppercase()).into_bytes(),
+        format!("blp-admission-{}.receipt", &hex[..63]).into_bytes(),
+        format!("blp-admission-{hex}0.receipt").into_bytes(),
+        format!("blp-admission-{hex}.receiptx").into_bytes(),
+        format!("blp-admission-{hex}").into_bytes(),
+        b"blp-admission-\xff".to_vec(),
+        swarm_protection_contract::receipt_name(&[0u8; 64]).into_bytes(),
+    ] {
+        assert!(matches!(
+            historical_name(&bad),
+            Err(E::Refused("blp-admission-record-invalid"))
+        ));
+        check();
+    }
 }

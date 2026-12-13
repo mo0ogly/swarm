@@ -54,7 +54,7 @@ pub(super) fn read(db:&Connection,p:&Preparation,method:Option<&str>,root:&super
 /// beside the held material read); `p` is the already-stored preparation; `db`
 /// is the read snapshot. Decision order: (1) the uncontrolled SQL read runs
 /// first but its result is only a decision input — nothing is served before
-/// the verdict; (2) admit only names with the exact admission receipt grammar
+/// the verdict; (2) reject unsupported or malformed reserved receipt names
 /// and match each receipt's (provider, request_hash) against this
 /// preparation's recorded turns, reading receipt bytes fail-closed; (3) zero
 /// matched receipts is the legacy path — the read is served exactly as
@@ -116,22 +116,10 @@ pub(super) fn read_controlled(store:&super::RootStore,db:&Connection,p:&Preparat
 /// an intent actually recorded for THIS preparation. All refusal codes,
 /// three-pass recovery and limits are exactly the dialogue frontier's.
 pub(super) fn reader_verdict(store:&super::RootStore,db:&Connection,p:&Preparation,turns:&[PreparationTurn],reader_token:Option<&str>)->Result<(),E>{
-    // Admission scan keyed on this preparation's turns (BF-16a frontier):
-    // only exact grammar names are candidates; anything else in the
-    // directory is not an admission receipt and stays unread.
+    // Unsupported reserved names must never produce an empty legacy match.
     let mut matched=Vec::new();
     for name in store.directory.names().map_err(E::Storage)? {
-        let hash=std::str::from_utf8(&name)
-            .ok()
-            .and_then(|n|n.strip_suffix(".receipt"))
-            .and_then(|n|n.strip_prefix("blp-admission-"));
-        let Some(hash)=hash else {continue};
-        if hash.len()!=64 || !hash.bytes().all(|c|c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) {continue;}
-        let name=format!("blp-admission-{hash}.receipt");
-        let bytes=store.directory.read_native_receipt(&name)
-            .map_err(|e|if super::absent(&e){E::Refused("blp-admission-not-found")}else{E::Storage(e)})?;
-        let admission:super::preparation_admission::Admission=serde_json::from_slice(&bytes)
-            .map_err(|e|cause("blp-admission-record-invalid",e))?;
+        let Some(admission)=super::preparation_admission::scan_entry(store,&name)? else {continue};
         if admission.captured.preparation_id!=p.id {continue;}
         // The receipt must describe an intent actually recorded for THIS
         // preparation: provider and per-event request hash from the turn rows.
