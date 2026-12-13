@@ -526,3 +526,38 @@ after identity removal is insufficient. The generic refusal is
 This establishes neither physical identity nor a business mandate. The
 isolated scenario changes or disables the sender with unchanged policy,
 then restores the control. Uncompiled and untested.
+
+### BF25 — recovering v1 publication (unexecuted source)
+
+For new admissions the producer retains the consumed JSON intent and v1
+receipt body in the private Root. The `bf25-original-<id>.receipt` file
+contains sensitive data and excludes the authentication token. The producer
+creates it exclusively and reads back the retained bytes before publishing
+the ordinary receipt. The exclusive egress reservation precedes definitive
+authorization under Trust and excludes cooperating sends during publication.
+
+```mermaid
+flowchart TD
+  A[Authorized admission] --> B[Original synced and read back]
+  B --> C{Identical v1 receipt present}
+  C -->|Yes| D[Current consumer checks]
+  C -->|Missing| E[Refuse matching send]
+  E --> F[Recheck same admission and authority]
+  F -->|Identical bytes| B
+  F -->|Conflict| G[Refuse without replacement]
+  C -->|Different| G
+```
+
+After interruption, the send path before reservation, dialogue and worker
+refuse matching cases with `blp-admission-recovery-required`. Only an identical
+authorized submission can complete publication. Sync failure leaves durability
+uncertain. An unreadable companion cannot be scoped and blocks the read.
+The cost of scanning all originals in the Root remains unmeasured.
+
+Private historical inventory compares original, receipt, SQLite turn, provider
+source, settings, prompt and provenance. Legacy v1 receipts without originals
+remain readable but cannot prove migration. Both files share a trust boundary
+and lack independent protection against simultaneous rollback. External custody,
+historical assembly inputs, public v2 transition and prevention of duplicate
+recipient effects remain open. The Rust scenarios for corruption, interruption,
+conflict, recovery and missing originals have not run.

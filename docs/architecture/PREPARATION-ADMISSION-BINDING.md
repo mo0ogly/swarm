@@ -565,3 +565,41 @@ la réservation de sortie durant l’appel HTTP. Cette vérification ne prouve
 ni l’identité physique ni un mandat métier. Le scénario isolé modifie le
 titulaire ou le désactive à politique constante puis rétablit le témoin.
 Code non compilé, scénario non exécuté.
+
+### BF25 — reprise de la publication v1 (sources non exécutées)
+
+Pour une nouvelle admission, le producteur conserve dans le Root privé
+l’intention JSON effectivement consommée et le corps du reçu v1. Le fichier
+`bf25-original-<id>.receipt` contient des données sensibles. Il ne contient
+pas le jeton d’authentification. Sa création exclusive précède celle du reçu
+ordinaire. Le producteur relit les octets conservés avant de publier le reçu.
+La réservation exclusive de sortie précède la vérification définitive sous
+Trust et exclut les envois coopératifs pendant la publication.
+
+```mermaid
+flowchart TD
+  A[Admission autorisée] --> B[Original synchronisé et relu]
+  B --> C{Reçu v1 identique présent}
+  C -->|Oui| D[Contrôles courants du consommateur]
+  C -->|Absent| E[Refus de l'envoi correspondant]
+  E --> F[Même admission et droits revérifiés]
+  F -->|Octets identiques| B
+  F -->|Conflit| G[Refus sans remplacement]
+  C -->|Différent| G
+```
+
+Après interruption, l’envoi avant réservation, le dialogue et le worker
+refusent le cas correspondant avec `blp-admission-recovery-required`.
+Seule une nouvelle présentation identique et autorisée peut compléter la
+publication. Une erreur de synchronisation laisse la durabilité incertaine.
+Un fichier illisible empêche de déterminer son périmètre et bloque la lecture.
+Le parcours parcourt les originaux du Root, avec un coût à mesurer.
+
+L’inventaire historique privé confronte original, reçu, tour SQLite, source
+du fournisseur, paramètres, prompt et provenance. Une admission ancienne
+sans original reste lisible en v1 mais ne prouve pas la migration. Les deux
+fichiers partagent le même domaine de confiance, sans protection indépendante
+contre leur restauration simultanée. Il reste à qualifier la garde externe,
+les entrées historiques de l’assemblage, la transition publique v2 et
+l’absence de double effet chez le destinataire. Les scénarios Rust de reçu
+altéré, interruption, conflit, reprise et original absent restent à exécuter.

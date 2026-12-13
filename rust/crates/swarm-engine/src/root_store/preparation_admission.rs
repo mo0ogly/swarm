@@ -1,5 +1,6 @@
 //! Immutable authenticated pre-transport domains. No capsule is a legacy turn,
 //! worker request, budget reservation or provider-send capability.
+pub(super) mod custody;
 use super::{absent, finished, RootStore, RootStoreError as E, RootInstanceIdentity};
 use crate::trust::{self, authentication::{self, Source}, state::State};
 use serde::{Deserialize, Serialize};
@@ -161,6 +162,7 @@ pub(super) fn verify(root: &RootStore, state: &State, principal: &str, admission
         || admission.request_digest.len()!=64 || !admission.request_digest.bytes().all(|c|c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
     { return Err(E::Refused("blp-admission-record-invalid")); }
     if admission.root!=root.instance()? { return Err(E::Refused("preparation-root-instance-changed")); }
+    custody::check(root, admission)?;
     let entry=state.confidentiality.as_ref().ok_or(E::Refused("blp-policy-required"))?.current().map_err(failure)?;
     if admission.trust_revision!=state.revision || entry.trust_revision()!=state.revision
         || admission.policy_revision!=entry.revision()
@@ -314,9 +316,12 @@ pub(super) fn execute(root: &RootStore, op: &str, raw: &[u8], source: Source<'_>
                 let replay = super::preparation_call::validated_send(&intent_bytes)?;
                 admission.captured.verify_replay(&replay)?;
                 let bytes = metadata(&admission, count)?;
+                publication=Some("admission-durability-unknown");
+                root.directory.synchronize_existing(&name).map_err(E::Storage)?;
                 publication=Some("admission-replayed");return Ok(trust::TrustReply{bytes,publication});
             }
-            Err(e) if absent(&e)=>{}, Err(e)=>return Err(E::Storage(e)),
+            Err(e) if e.operation == crate::local_storage::LocalStorageOperation::OpenFile
+                && e.cleanup.is_none() && absent(&e)=>{}, Err(e)=>return Err(E::Storage(e)),
         }
         let captured=root.capture_admission_intent(&intent_bytes)?;
         let sources=captured.provenance.classifications(&captured.prompt,entry,root.root.as_os_str().as_encoded_bytes())?;
@@ -327,13 +332,19 @@ pub(super) fn execute(root: &RootStore, op: &str, raw: &[u8], source: Source<'_>
             classification:domain.output_classification().clone(),captured};
         let bytes=metadata(&admission,sources.len())?;
         let body=trust::encoded(&admission).map_err(failure)?;
-        let framed=crate::native_receipt::encode(&body).map_err(|e|super::preparation_read::cause("blp-admission-encode",e))?;
+        if root.instance()?!=initial { return Err(E::Refused("preparation-root-instance-changed")); }
+        let retained=custody::stage(root, &admission.admission_id, &intent_bytes, &body, &mut publication)?;
+        let framed=crate::native_receipt::encode(&retained).map_err(|e|super::preparation_read::cause("blp-admission-encode",e))?;
         if root.instance()?!=initial { return Err(E::Refused("preparation-root-instance-changed")); }
         if let Err(e)=root.directory.publish_new_with_fault(&name,&framed,crate::local_storage::AtomicStorageFault::None) {
             if e.publication==crate::PublicationState::RenamedDurabilityUnknown { publication=Some("admission-durability-unknown"); }
             return Err(E::Storage(e));
         }
         publication=Some("admission-recorded");
+        let (original, stored)=custody::original(root, &actor.subject, &intent.preparation_id, &admission.event_id)?;
+        if original.as_bytes()!=intent_bytes || trust::encoded(&stored).map_err(failure)?!=body {
+            return Err(E::Refused("blp-admission-record-invalid"));
+        }
         if root.instance()?!=initial { return Err(E::Refused("preparation-root-instance-changed")); }
         Ok(trust::TrustReply{bytes,publication})
     })();

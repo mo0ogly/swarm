@@ -304,8 +304,43 @@ fn worker_gate_refuses_unauthorized_and_passes_bound_sends() {
     // admission intent names event `intent`; request_hash is canonical over
     // the full send struct INCLUDING event_id, so only a turn sent with the
     // SAME event id matches the receipt.
-    bootstrap(&f);
+    let admitted = bootstrap(&f);
     let before = read_reservations(&f.path);
+    let id = admitted["admission_id"].as_str().unwrap();
+    let dir = f.path.join(".swarm");
+    let receipt = dir.join(format!("blp-admission-{}.receipt", id.strip_prefix("ba-").unwrap()));
+    let companion = dir.join(format!("bf25-original-{id}.receipt"));
+    let original = std::fs::read(&companion).unwrap();
+    let recorded = std::fs::read(&receipt).unwrap();
+    let retry = |intent: Value| call(&f.root, "blp-preparation-admit", json!({
+        "schema_version":1,"event_id":"admission","expected_revision":1,
+        "expected_trust_revision":1,"intent":intent
+    }), "fixture-sender-token");
+    assert_eq!(retry(f.request("intent")).unwrap(), admitted);
+    std::fs::write(&companion, b"broken frame").unwrap();
+    assert!(retry(f.request("intent")).is_err());
+    assert_eq!(std::fs::read(&companion).unwrap(), b"broken frame");
+    assert_eq!(std::fs::read(&receipt).unwrap(), recorded);
+    std::fs::write(&companion, &original).unwrap();
+    assert_eq!(retry(f.request("intent")).unwrap(), admitted);
+    // Simulate interruption between the two create-only publications.
+    std::fs::rename(&receipt, dir.join("held-admission")).unwrap();
+    let incomplete = serde_json::to_vec(&f.request("intent")).unwrap();
+    assert!(matches!(
+        f.root.preparation_send(&incomplete, &mut SystemEnvironment, Some("fixture-sender-token")),
+        Err(swarm_engine::RootStoreError::Refused("blp-admission-recovery-required"))
+    ));
+    assert_eq!(read_reservations(&f.path), before);
+    assert!(matches!(
+        retry(f.request("another-intent")),
+        Err(swarm_engine::RootStoreError::Refused("blp-admission-event-conflict"))
+    ));
+    assert!(!receipt.exists());
+    assert_eq!(std::fs::read(&companion).unwrap(), original);
+    assert_eq!(retry(f.request("intent")).unwrap(), admitted);
+    assert_eq!(std::fs::read(&receipt).unwrap(), recorded);
+    assert_eq!(std::fs::read(&companion).unwrap(), original);
+    assert_eq!(read_reservations(&f.path), before);
     // Admitted turn: SAME event id as the admission (`intent`), so the receipt
     // matches (preparation_id, provider, request_hash) exactly.
     let bound = serde_json::to_vec(&f.request("intent")).unwrap();
@@ -386,6 +421,15 @@ fn worker_gate_refuses_unauthorized_and_passes_bound_sends() {
     let gate = || f.root.preparation_worker_transport_gate(
         &turn.id, &token, "https://example.invalid/v1", "fixed-model", &prompt,
     );
+    gate().unwrap();
+    let pending = dir.join("interrupted-admission");
+    std::fs::rename(&receipt, &pending).unwrap();
+    let refused = gate();
+    std::fs::rename(&pending, &receipt).unwrap();
+    assert!(matches!(refused, Err(swarm_engine::RootStoreError::Refused(
+        "blp-admission-recovery-required"
+    ))));
+    gate().unwrap();
     for field in ["disabled", "subject"] {
         let mut changed: Value = serde_json::from_slice(&original).unwrap();
         let sender = changed["identities"].as_array_mut().unwrap().iter_mut()

@@ -594,13 +594,24 @@ fn verify_historical_inventory_in_tx<'h>(
             if intent.preparation_id != preparation {
                 return Err(mismatch());
             }
+            let (original, receipt) = super::super::preparation_admission::custody::original(
+                store, input.principal, preparation, input.admission_event,
+            )?;
+            let supplied = super::validated_send(input.evidence.original)?;
+            let retained = super::validated_send(original.as_bytes())?;
+            if crate::encode_model(&supplied).map_err(|e| cause("preparation-send-encode", e))?
+                != crate::encode_model(&retained).map_err(|e| cause("preparation-send-encode", e))?
+            {
+                return Err(E::Refused("preparation-event-conflict"));
+            }
             let (mapping, prompt) = historical_row_and_prompt(
                 &store.db,
                 root,
-                Some(input.evidence),
+                Some(HistoricalEvidence { original: original.as_bytes(), ..input.evidence }),
                 input.proposed,
                 input.principal,
                 input.admission_event,
+                Some(&receipt.captured),
             )?;
             rows.push(mapping);
             prompts.push(prompt);
@@ -679,7 +690,7 @@ fn compare_historical_row(
     principal: &str,
     admission_event: &str,
 ) -> Result<HistoricalMapping, E> {
-    historical_row_and_prompt(tx, root, evidence, proposed, principal, admission_event)
+    historical_row_and_prompt(tx, root, evidence, proposed, principal, admission_event, None)
         .map(|(mapping, _)| mapping)
 }
 
@@ -693,6 +704,7 @@ fn historical_row_and_prompt(
     proposed: &[u8],
     principal: &str,
     admission_event: &str,
+    admitted: Option<&super::AdmissionCapture>,
 ) -> Result<
     (
         HistoricalMapping,
@@ -760,6 +772,19 @@ fn historical_row_and_prompt(
         evidence.plan,
         evidence.data,
     )?;
+    // Inventory callers always supply the separately retained capture.
+    // The isolated identity-only helper cannot establish producer custody.
+    if let Some(capture) = admitted {
+        if capture.prompt != turn.prompt
+            || capture.provider_source != native.provider_source
+            || capture.settings_digest != native.settings_digest
+            || crate::encode_model(&capture.provenance)
+                .map_err(|e| cause("preparation-historical-manifest-encode", e))?
+                != stored.native.prompt_provenance.get().as_bytes()
+        {
+            return Err(E::Refused("preparation-event-conflict"));
+        }
+    }
     let mapping = MappingRow {
         root,
         principal,
@@ -2042,6 +2067,14 @@ mod tests {
                 )
             };
             let complete = [original, second.encoded()];
+            use crate::root_store::preparation_admission::custody::seed;
+            seed(&store, w.principal, w.admission_event, raw, &turn, &producer_manifest, w.settings_digest);
+            // A proposed second send and its mapping cannot replace a missing original.
+            assert!(matches!(
+                inventory("prep", &sources, &complete),
+                Err(E::Refused("preparation-original-intent-required"))
+            ));
+            seed(&store, w.principal, "admit2", second_raw, &second_turn, &manifest2, w.settings_digest);
             let preview = inventory("prep", &sources, &complete).unwrap();
             let labels = preview.rows();
             assert_eq!(labels.len(), 2);

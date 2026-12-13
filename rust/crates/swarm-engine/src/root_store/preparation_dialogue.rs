@@ -120,6 +120,11 @@ pub(super) fn reader_verdict(store:&super::RootStore,db:&Connection,p:&Preparati
     // Unsupported reserved names must never produce an empty legacy match.
     let mut matched=Vec::new();
     for name in store.directory.names().map_err(E::Storage)? {
+        super::preparation_admission::custody::pending(store, &name, |a| {
+            a.captured.preparation_id == p.id && turns.iter().any(|t| {
+                t.provider == a.captured.provider && t.request_hash == a.captured.request_hash
+            })
+        })?;
         let Some(admission)=super::preparation_admission::scan_entry(store,&name)? else {continue};
         if admission.captured.preparation_id!=p.id {continue;}
         // The receipt must describe an intent actually recorded for THIS

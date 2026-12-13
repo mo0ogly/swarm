@@ -832,6 +832,15 @@ impl RootStore {
         let r = validated_send(raw)?;
         let request_hash =
             hash(&crate::encode_model(&r).map_err(|e| cause("preparation-send-encode", e))?);
+        // A staged classified admission must never take the unclassified
+        // path or reserve a turn. The egress reader excludes its publisher.
+        for name in self.directory.names().map_err(E::Storage)? {
+            super::preparation_admission::custody::pending(self, &name, |a| {
+                a.captured.preparation_id == r.preparation_id
+                    && a.captured.provider == r.provider
+                    && a.captured.request_hash == request_hash
+            })?;
+        }
         let id = format!(
             "pt-{}",
             &hash(format!("{}\0{}", r.preparation_id, r.event_id).as_bytes())[..32]

@@ -82,6 +82,11 @@ fn worker_transport_gate(
     }
     let mut matched = Vec::new();
     for name in root.directory.names().map_err(E::Storage)? {
+        super::preparation_admission::custody::pending(root, &name, |a| {
+            a.captured.preparation_id == custody.turn.preparation_id
+                && a.captured.provider == custody.turn.provider
+                && a.captured.request_hash == custody.turn.request_hash
+        })?;
         let Some(admission) = super::preparation_admission::scan_entry(root, &name)? else {
             continue;
         };
