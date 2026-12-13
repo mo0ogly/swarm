@@ -413,3 +413,11 @@ The SQL scenario specifies a mutation per field, a duplicate key and recovery
 of the original row after restoration. It has not run. This projection writes
 nothing. The transition receipt must still bind project, policy, attributions,
 inventory and mapping uniqueness under current authority. No cutover occurs.
+
+For a nonempty batch of recomputed mappings, `verify_mapping_batch` checks
+the retained root and uniqueness of both historical and target keys. Each
+readback row must match exactly once in any order. The SQL scenario separates
+two events with identical messages, rejects replacement of the second row by
+the first and restores the pair. This in-memory check cannot detect an item
+omitted from both the supplied source set and the readback. Actual inventory
+completeness requires separate evidence. The scenario has not run.

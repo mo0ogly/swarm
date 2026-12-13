@@ -444,3 +444,12 @@ retour à la ligne initiale après restauration. Il reste à exécuter. Cette
 projection ne persiste rien. Le reçu de transition doit encore lier projet,
 politique, attributions, inventaire et unicité des correspondances à une
 autorité courante. Aucun changement de format actif.
+
+Pour un lot non vide de correspondances déjà recalculées, `verify_mapping_batch`
+contrôle la racine ouverte et l’unicité des anciennes et nouvelles clés.
+Chaque ligne relue doit correspondre exactement une fois, quel que soit
+l’ordre. Le scénario SQL distingue deux événements dont le message est
+identique, refuse le remplacement du second par le premier puis rétablit la
+paire. Ce contrôle en mémoire ne détecte pas un élément omis à la fois de
+la source fournie et de la relecture. L’exhaustivité de l’inventaire réel
+reste à établir séparément. Scénario non exécuté.

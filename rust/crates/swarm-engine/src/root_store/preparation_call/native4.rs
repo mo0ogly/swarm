@@ -383,6 +383,8 @@ struct MappingRow<'a> {
 
 /// Private projection from the verified row, never a dispatch or migration grant.
 pub(super) struct HistoricalMapping {
+    root: RootInstanceIdentity,
+    old_turn: String,
     link: Linkage,
     bytes: Vec<u8>,
 }
@@ -406,6 +408,44 @@ impl HistoricalMapping {
         }
         Ok(())
     }
+}
+
+/// Compare a nonempty, caller-bounded batch of independently derived rows
+/// with protected readback for one retained Root. Reject duplicate historical
+/// or target keys and require exact coverage independent of storage order.
+/// No IO or grant. The caller must separately prove inventory completeness,
+/// source custody, project, policy, transaction and freshness.
+pub(super) fn verify_mapping_batch(
+    binding: &crate::root_store::RootBinding,
+    expected: &[&HistoricalMapping],
+    stored: &[&[u8]],
+) -> Result<(), E> {
+    use std::collections::BTreeSet;
+    let mismatch = || E::Refused("preparation-transition-mapping-mismatch");
+    if expected.is_empty() || expected.len() != stored.len() {
+        return Err(mismatch());
+    }
+    let root = binding.instance()?;
+    let mut previous = BTreeSet::new();
+    let mut targets = BTreeSet::new();
+    let mut remaining = BTreeSet::new();
+    for row in expected {
+        if row.root != root {
+            return Err(E::Refused("preparation-root-instance-changed"));
+        }
+        if !previous.insert(row.old_turn.as_str())
+            || !targets.insert(row.turn_id())
+            || !remaining.insert(row.encoded())
+        {
+            return Err(mismatch());
+        }
+    }
+    for &bytes in stored {
+        if !remaining.remove(bytes) {
+            return Err(mismatch());
+        }
+    }
+    Ok(())
 }
 
 /// Bind a historical lookup to the caller's open Root and its own main
@@ -506,7 +546,12 @@ fn compare_historical_row(
     };
     let bytes = crate::encode_model(&mapping)
         .map_err(|e| cause("preparation-transition-mapping-encode", e))?;
-    Ok(HistoricalMapping { link, bytes })
+    Ok(HistoricalMapping {
+        root: root.clone(),
+        old_turn: turn.id,
+        link,
+        bytes,
+    })
 }
 
 #[cfg(test)]
@@ -1620,6 +1665,59 @@ mod tests {
             let mapping = linked(&local_binding, &local).unwrap();
             let original = mapping.encoded();
             mapping.verify_readback(original).unwrap();
+            let batch =
+                |stored: &[&[u8]]| verify_mapping_batch(&local_binding, &[&mapping], stored);
+            batch(&[original]).unwrap();
+            assert!(matches!(
+                verify_mapping_batch(&local_binding, &[], &[]),
+                Err(E::Refused("preparation-transition-mapping-mismatch"))
+            ));
+            assert!(matches!(
+                verify_mapping_batch(&remote_binding, &[&mapping], &[original]),
+                Err(E::Refused("preparation-root-instance-changed"))
+            ));
+            assert!(matches!(
+                verify_mapping_batch(&local_binding, &[&mapping, &mapping], &[original, original]),
+                Err(E::Refused("preparation-transition-mapping-mismatch"))
+            ));
+            for invalid in [&[][..], &[original, original][..], &[&original[1..]][..]] {
+                assert!(matches!(
+                    batch(invalid),
+                    Err(E::Refused("preparation-transition-mapping-mismatch"))
+                ));
+            }
+            batch(&[original]).unwrap();
+            // Two different send events may share the same visible message.
+            let second_raw = br#"{"version":1,"preparation_id":"prep","event_id":"send2","expected_revision":1,"provider":"api-test","message":"hello"}"#;
+            let (second_link, second_intent) =
+                Linkage::prepare_with_intent(second_raw, w.principal, "admit2").unwrap();
+            let mut second_turn = turn.clone();
+            second_turn.id = legacy_id(&second_intent);
+            second_turn.request_hash =
+                super::super::hash(&crate::encode_model(&second_intent).unwrap());
+            super::super::save(&tx, &second_turn, &native, true).unwrap();
+            let second = historical_link_in_tx(
+                &store,
+                &local_binding,
+                Some(HistoricalEvidence {
+                    root: &local,
+                    original: second_raw,
+                    receipt_binding: second_link.binding(),
+                }),
+                second_raw,
+                w.principal,
+                "admit2",
+            )
+            .unwrap();
+            let pair = |rows: &[&[u8]]| {
+                verify_mapping_batch(&local_binding, &[&mapping, &second], rows)
+            };
+            pair(&[second.encoded(), original]).unwrap();
+            assert!(matches!(
+                pair(&[original, original]),
+                Err(E::Refused("preparation-transition-mapping-mismatch"))
+            ));
+            pair(&[original, second.encoded()]).unwrap();
             let fields: BTreeMap<&str, &RawValue> = serde_json::from_slice(original).unwrap();
             assert_eq!(fields.len(), 14);
             assert_eq!(
