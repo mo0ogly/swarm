@@ -105,3 +105,21 @@ ou inconnus sont refusés avant la projection historique. L’événement
 d’admission vient du reçu vérifié et le principal de l’authentification.
 Le calcul compare aussi la liaison du reçu pour refuser une intention modifiée.
 Le consommateur doit encore comparer la capture autoritative complète.
+
+## C1b — Projection historique BF25 sous Linux
+
+`preparation_admission_binding::v2::project_historical_prompt_bf25` prend les
+octets du manifeste v1, le texte exact et les entrées historiques retrouvées
+indépendamment. L’appelant doit borner les entrées et protéger le résultat.
+La fonction reconstruit le texte et le manifeste canonique du producteur.
+À texte égal, déplacer la frontière entre projet et instructions change le
+manifeste et entraîne le refus `preparation-historical-manifest-mismatch`.
+Un JSON équivalent réencodé différemment est aussi refusé.
+
+Après vérification, le JSON privé v2 contient la référence BF25 du texte
+(domaine Prompt) et celle de chaque intervalle UTF-8 [début, fin) (Slice),
+avec origine et positions conservées. Les erreurs techniques gardent leur
+cause privée. Aucun texte ni manifeste dans les journaux. Aucun accès au
+stockage, envoi, reclassement BLP ou repli vers v1. Le producteur des
+nouveaux tours et la validation à l’émission restent à raccorder.
+Recette `preparation-bf25-projection` définie, deux tests, zéro exécuté.

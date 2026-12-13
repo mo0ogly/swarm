@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "id": "preparation-bf25-projection",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/swarm-engine/**/*",
+    "rust/crates/swarm-identity-contract/**/*",
+    "rust/crates/swarm-protection-contract/**/*",
+    "rust/crates/swarm-wire-json/**/*",
+    "tools/verification/recipe.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tools/verification/recipes/preparation-bf25-projection.json",
+    "docs/architecture/PREPARATION-ADMISSION-BINDING.md",
+    "docs/en/PREPARATION-ADMISSION-BINDING.md"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "historical-projection",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "root_store::preparation_prompt::bf25_tests::",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "running 2 tests",
+        "2 passed; 0 failed",
+        "bf25_projection_binds_exact_prompt_and_slices",
+        "bf25_projection_rechecks_canonical_history_and_origin_boundaries"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

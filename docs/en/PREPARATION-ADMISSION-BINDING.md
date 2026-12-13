@@ -96,3 +96,20 @@ fail before historical projection. The admission event comes from the verified
 receipt and the principal from authentication. The calculation also checks the
 receipt binding to reject changed intent. The consumer must still compare the
 entire authoritative capture.
+
+## C1b — Historical BF25 projection on Linux
+
+`preparation_admission_binding::v2::project_historical_prompt_bf25` takes
+v1 manifest bytes, the exact prompt and independently recovered historical
+inputs. The caller must bound inputs and protect the output. The function
+rebuilds the prompt and the producer’s canonical manifest. Even for identical
+text, shifting the boundary between project and instructions changes the
+manifest and returns `preparation-historical-manifest-mismatch`. Equivalent
+JSON encoded differently is also refused.
+
+After verification, private v2 JSON carries the BF25 reference for the prompt
+(Prompt domain) and each UTF-8 range [start, end) (Slice), retaining origin
+and offsets. Technical errors retain private causes. No prompt or manifest
+is logged. No storage access, dispatch, BLP reclassification or v1 fallback.
+New turn production and checks at dispatch still require integration.
+Recipe `preparation-bf25-projection` defined, two tests, zero executed.

@@ -1,6 +1,7 @@
 //! Linux-only, pure BF25 linkage. No receipt access, admission or dispatch.
 //! Caller must enforce the existing size limits before allocating and keep
 //! private fields and chained errors out of public diagnostics.
+pub use crate::root_store::project_historical_prompt_bf25;
 use std::fmt;
 use swarm_protection_contract::{
     canonical_id, digest, intent_join_string, parse_canonical_id, parse_intent_join, DigestDomain,

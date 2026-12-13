@@ -200,6 +200,155 @@ pub(super) fn assemble(project: Option<&str>, instructions: &str, plan: Option<&
     Ok((prompt, manifest))
 }
 
+/// Private replacement wire representation for verified historical provenance.
+/// References are produced only by the shared domain-specific BF25 encoder.
+#[derive(Serialize)]
+struct ProjectedPart<'a> {
+    origin: &'a Origin,
+    start: usize,
+    end: usize,
+    digest: Box<serde_json::value::RawValue>,
+}
+
+#[derive(Serialize)]
+struct ProjectedManifest<'a> {
+    schema_version: u32,
+    prompt_bytes: usize,
+    prompt_digest: Box<serde_json::value::RawValue>,
+    parts: Vec<ProjectedPart<'a>>,
+}
+
+/// Encode one exact prompt or slice as a nested reference object. Framing
+/// overflow, domain and serialization errors retain their private causes.
+fn bf25_reference(
+    domain: swarm_protection_contract::DigestDomain,
+    bytes: &[u8],
+) -> Result<Box<serde_json::value::RawValue>, E> {
+    use swarm_protection_contract::{digest, DigestReference};
+    let value =
+        digest(domain, &[bytes]).map_err(|e| cause("preparation-bf25-digest-invalid", e))?;
+    serde_json::value::RawValue::from_string(DigestReference::from_parts(domain, value).to_json())
+        .map_err(|e| cause("preparation-bf25-reference-encode", e))
+}
+
+impl Manifest {
+    /// Verify historical coverage, framing and old digests before recomputing
+    /// each typed reference over the actual UTF-8 bytes. No label, authority
+    /// or correspondence is published. Invalid history fails without fallback.
+    fn project_bf25(&self, prompt: &str) -> Result<Vec<u8>, E> {
+        use swarm_protection_contract::DigestDomain;
+        self.verify(prompt)?;
+        let mut parts = Vec::with_capacity(self.parts.len());
+        for part in &self.parts {
+            let text = prompt
+                .get(part.start..part.end)
+                .ok_or(E::Refused("preparation-prompt-provenance-invalid"))?;
+            parts.push(ProjectedPart {
+                origin: &part.origin,
+                start: part.start,
+                end: part.end,
+                digest: bf25_reference(DigestDomain::Slice, text.as_bytes())?,
+            });
+        }
+        let projected = ProjectedManifest {
+            schema_version: 2,
+            prompt_bytes: prompt.len(),
+            prompt_digest: bf25_reference(DigestDomain::Prompt, prompt.as_bytes())?,
+            parts,
+        };
+        crate::encode_model(&projected).map_err(|e| cause("preparation-bf25-manifest-encode", e))
+    }
+}
+
+/// Project an exact canonical v1 manifest from a historical native record to
+/// private v2 JSON. Caller must independently recover the trusted historical
+/// assembly inputs, enforce IO limits and restrict readers of the result.
+/// Refuse any byte, origin, range or serialization mismatch, including an
+/// equivalent but noncanonical source. No storage access, admission, signing,
+/// policy migration or dispatch. Not a producer for new native turns.
+pub fn project_historical_prompt_bf25(
+    historical: &[u8],
+    prompt: &str,
+    project: Option<&str>,
+    instructions: &str,
+    plan: Option<&str>,
+    data: &Value,
+) -> Result<Vec<u8>, E> {
+    let (rebuilt, witness) = assemble(project, instructions, plan, data)?;
+    let canonical = crate::encode_model(&witness)
+        .map_err(|e| cause("preparation-historical-manifest-encode", e))?;
+    if rebuilt != prompt || canonical.as_slice() != historical {
+        return Err(E::Refused("preparation-historical-manifest-mismatch"));
+    }
+    witness.project_bf25(prompt)
+}
+
+#[cfg(test)]
+mod bf25_tests {
+    use super::tests::data;
+    use super::*;
+    #[test]
+    fn bf25_projection_binds_exact_prompt_and_slices() {
+        use swarm_protection_contract::{digest, DigestDomain, DigestReference};
+        let reference = |domain, bytes: &[u8]| -> Value {
+            let value = digest(domain, &[bytes]).unwrap();
+            serde_json::from_str(&DigestReference::from_parts(domain, value).to_json()).unwrap()
+        };
+        for project in [None, Some("profil é\n")] {
+            for plan in [None, Some("contrat\n")] {
+                let (prompt, manifest) =
+                    assemble(project, "instructions\n", plan, &data()).unwrap();
+                let control = manifest.project_bf25(&prompt).unwrap();
+                let projection: Value = serde_json::from_slice(&control).unwrap();
+                let parts: Vec<Value> = manifest.parts.iter().map(|p| serde_json::json!({
+                "origin": &p.origin, "start": p.start, "end": p.end,
+                "digest": reference(DigestDomain::Slice, &prompt.as_bytes()[p.start..p.end])
+            })).collect();
+                assert_eq!(
+                    projection,
+                    serde_json::json!({
+                        "schema_version":2, "prompt_bytes":prompt.len(),
+                        "prompt_digest":reference(DigestDomain::Prompt,prompt.as_bytes()), "parts":parts
+                    })
+                );
+                let changed = prompt.replacen("échéance", "Échéance", 1);
+                assert_ne!(changed, prompt);
+                assert_eq!(changed.len(), prompt.len());
+                assert!(manifest.project_bf25(&changed).is_err());
+                assert_eq!(manifest.project_bf25(&prompt).unwrap(), control);
+                let mut alt = data();
+                alt["documents"]["besoin"] = serde_json::json!("Échéance");
+                let (rebuilt, fresh) = assemble(project, "instructions\n", plan, &alt).unwrap();
+                assert_eq!(rebuilt, changed);
+                assert_ne!(fresh.project_bf25(&changed).unwrap(), control);
+            }
+        }
+    }
+
+    #[test]
+    fn bf25_projection_rechecks_canonical_history_and_origin_boundaries() {
+        let input = data();
+        let (prompt, manifest) = assemble(Some("α"), "β", None, &input).unwrap();
+        let raw = crate::encode_model(&manifest).unwrap();
+        let project = |bytes: &[u8], text: &str| {
+            project_historical_prompt_bf25(bytes, text, Some("α"), "β", None, &input)
+        };
+        let expected = project(&raw, &prompt).unwrap();
+        // Identical prompt, differing origin boundaries: a prompt digest alone
+        // cannot tell which bytes came from the project versus the engine.
+        let (same, different) = assemble(None, "αβ", None, &input).unwrap();
+        assert_eq!(same, prompt);
+        different.verify(&prompt).unwrap();
+        assert!(project(&crate::encode_model(&different).unwrap(), &prompt).is_err());
+        let mut noncanonical = raw.clone();
+        noncanonical.push(b' ');
+        assert!(project(&noncanonical, &prompt).is_err());
+        assert!(project(&expected, &prompt).is_err());
+        assert!(project(&raw, &prompt.replace("α", "δ")).is_err());
+        assert_eq!(project(&raw, &prompt).unwrap(), expected);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,7 +394,7 @@ mod tests {
 
     /// All producer fields, including retained secrets as inert fixture text;
     /// no real data, identity or provider is involved.
-    fn data() -> Value {
+    pub(super) fn data() -> Value {
         serde_json::json!({"documents":{"besoin":"échéance"},"sources":[{"text":"source"}],
             "adopted_brief":null,"method":"apex","method_sources":["instructions"],
             "history":[{"question":"Q","answer":"A"}],"history_mode":"full",
