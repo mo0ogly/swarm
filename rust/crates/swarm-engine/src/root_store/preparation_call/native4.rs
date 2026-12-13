@@ -361,6 +361,53 @@ fn with_bound_root<T>(
     super::finished(result, observe())
 }
 
+/// Identity portion of one private transition entry. The outer receipt
+/// must separately bind project, policy, source labels and inventory.
+#[derive(serde::Serialize)]
+struct MappingRow<'a> {
+    root: &'a RootInstanceIdentity,
+    principal: &'a str,
+    preparation_id: &'a str,
+    revision: i64,
+    send_event: &'a str,
+    admission_event: &'a str,
+    admission_id: &'a str,
+    provider: &'a str,
+    provider_source: &'a str,
+    old_turn: &'a str,
+    old_request_hash: &'a str,
+    new_turn: &'a str,
+    new_intent: &'a str,
+    prompt: Box<RawValue>,
+}
+
+/// Private projection from the verified row, never a dispatch or migration grant.
+pub(super) struct HistoricalMapping {
+    link: Linkage,
+    bytes: Vec<u8>,
+}
+
+impl HistoricalMapping {
+    /// Target key for comparison only. The historical turn remains in place.
+    pub(super) fn turn_id(&self) -> &str {
+        self.link.turn_id()
+    }
+
+    /// Borrow the canonical identity row for protected staging. Do not log it.
+    pub(super) fn encoded(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// Compare bounded readback with the complete recomputed row. Reject even
+    /// duplicate fields or alternate encodings. No IO or freshness guarantee.
+    pub(super) fn verify_readback(&self, raw: &[u8]) -> Result<(), E> {
+        if raw != self.encoded() {
+            return Err(E::Refused("preparation-transition-mapping-mismatch"));
+        }
+        Ok(())
+    }
+}
+
 /// Bind a historical lookup to the caller's open Root and its own main
 /// writer transaction. The expected identity comes from a retained binding.
 /// Observe both descriptors before and after the read, retaining paired
@@ -373,7 +420,7 @@ pub(super) fn historical_link_in_tx(
     proposed: &[u8],
     principal: &str,
     admission_event: &str,
-) -> Result<Linkage, E> {
+) -> Result<HistoricalMapping, E> {
     with_bound_root(store, binding, |expected| {
         compare_historical_row(
             &store.db,
@@ -390,7 +437,7 @@ pub(super) fn historical_link_in_tx(
 /// transaction. Require one historical slot, the original private send and
 /// a matching binding and Root. A missing v3 envelope, inconsistent provider
 /// or different request fails closed. No turn, status or prompt is returned.
-/// The framed message must also match before returning the linkage.
+/// The framed message must also match before deriving the mapping.
 /// This checks identity only, not eligibility, source custody, transition
 /// durability, reader rights or delivery. Never create or reserve on failure.
 fn compare_historical_row(
@@ -400,7 +447,7 @@ fn compare_historical_row(
     proposed: &[u8],
     principal: &str,
     admission_event: &str,
-) -> Result<Linkage, E> {
+) -> Result<HistoricalMapping, E> {
     if !matches!(
         lookup_event(tx, proposed, principal, admission_event)?,
         EventSlot::Historical
@@ -438,7 +485,28 @@ fn compare_historical_row(
     if link.binding() != evidence.receipt_binding {
         return Err(E::Refused("preparation-event-conflict"));
     }
-    Ok(link)
+    let mapping = MappingRow {
+        root,
+        principal,
+        preparation_id: &turn.preparation_id,
+        revision: turn.revision,
+        send_event: &intent.event_id,
+        admission_event,
+        admission_id: link.binding().admission_id(),
+        provider: &turn.provider,
+        provider_source: &native.provider_source,
+        old_turn: &turn.id,
+        old_request_hash: &turn.request_hash,
+        new_turn: link.turn_id(),
+        new_intent: link.join(),
+        prompt: receipt::reference(
+            swarm_protection_contract::DigestDomain::Prompt,
+            &[turn.prompt.as_bytes()],
+        )?,
+    };
+    let bytes = crate::encode_model(&mapping)
+        .map_err(|e| cause("preparation-transition-mapping-encode", e))?;
+    Ok(HistoricalMapping { link, bytes })
 }
 
 #[cfg(test)]
@@ -1549,6 +1617,44 @@ mod tests {
             native.root = local.clone();
             super::super::save(&tx, &turn, &native, true).unwrap();
             assert_eq!(linked(&local_binding, &local).unwrap().turn_id(), w.turn.id);
+            let mapping = linked(&local_binding, &local).unwrap();
+            let original = mapping.encoded();
+            mapping.verify_readback(original).unwrap();
+            let fields: BTreeMap<&str, &RawValue> = serde_json::from_slice(original).unwrap();
+            assert_eq!(fields.len(), 14);
+            assert_eq!(
+                fields["old_turn"].get(),
+                serde_json::to_string(&turn.id).unwrap()
+            );
+            assert_eq!(
+                fields["new_turn"].get(),
+                serde_json::to_string(&w.turn.id).unwrap()
+            );
+            for value in fields.values() {
+                // Preserve field order, escapes and every unrelated byte.
+                let token = value.get().as_bytes();
+                let start = (token.as_ptr() as usize)
+                    .checked_sub(original.as_ptr() as usize)
+                    .unwrap();
+                assert_eq!(&original[start..start + token.len()], token);
+                assert_ne!(token, b"null");
+                let mut changed = original.to_vec();
+                changed.splice(start..start + token.len(), b"null".iter().copied());
+                assert!(matches!(
+                    mapping.verify_readback(&changed),
+                    Err(E::Refused("preparation-transition-mapping-mismatch"))
+                ));
+            }
+            let mut duplicate = original.to_vec();
+            duplicate.splice(1..1, br#""revision":1,"#.iter().copied());
+            assert!(matches!(
+                mapping.verify_readback(&duplicate),
+                Err(E::Refused("preparation-transition-mapping-mismatch"))
+            ));
+            linked(&local_binding, &local)
+                .unwrap()
+                .verify_readback(original)
+                .unwrap();
             native.root = remote.clone();
             super::super::save(&tx, &turn, &native, false).unwrap();
             assert_eq!(
@@ -1584,6 +1690,10 @@ mod tests {
             native.root = local.clone();
             super::super::save(&tx, &turn, &native, false).unwrap();
             assert_eq!(linked(&local_binding, &local).unwrap().turn_id(), w.turn.id);
+            linked(&local_binding, &local)
+                .unwrap()
+                .verify_readback(original)
+                .unwrap();
             tx.rollback().unwrap();
             remote_binding.close().unwrap();
             local_binding.close().unwrap();

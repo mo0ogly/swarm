@@ -58,7 +58,7 @@ fn nested(bytes: Vec<u8>) -> Result<Box<RawValue>, E> {
 }
 
 /// Hash only the shared typed producer's framed bytes. No historic digest.
-fn reference(domain: DigestDomain, fields: &[&[u8]]) -> Result<Box<RawValue>, E> {
+pub(super) fn reference(domain: DigestDomain, fields: &[&[u8]]) -> Result<Box<RawValue>, E> {
     let bytes = digest(domain, fields).map_err(|e| cause("preparation-receipt2-framing", e))?;
     nested(
         DigestReference::from_parts(domain, bytes)

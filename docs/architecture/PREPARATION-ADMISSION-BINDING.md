@@ -427,3 +427,20 @@ local, la ligne et la preuve désignent toutes deux la seconde racine.
 La comparaison seule doit réussir, la lecture liée à la connexion doit
 refuser sans changer la ligne, puis réussir après restauration. Ce scénario
 reste à exécuter. Cette vérification ne fournit ni l’original ni son mandat.
+
+### Correspondance privée d’un tour historique
+
+Après les contrôles du tour v3 et de l’original, `historical_link_in_tx`
+produit en mémoire une ligne canonique de 14 champs. Elle associe racine,
+principal, préparation, révision, événements d’envoi et d’admission, identifiant
+d’admission, fournisseur et source, ancien identifiant et empreinte de demande,
+nouvel identifiant et référence d’intention, puis la référence BF25 recalculée
+sur les octets du prompt. Le texte du prompt reste hors de la ligne.
+`verify_readback` exige les mêmes octets. Un écart rend
+`preparation-transition-mapping-mismatch` sans afficher la ligne.
+
+Le scénario SQL prévoit une altération par champ, une clé dupliquée et le
+retour à la ligne initiale après restauration. Il reste à exécuter. Cette
+projection ne persiste rien. Le reçu de transition doit encore lier projet,
+politique, attributions, inventaire et unicité des correspondances à une
+autorité courante. Aucun changement de format actif.

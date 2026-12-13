@@ -398,3 +398,18 @@ both the row and evidence name the second root. Row comparison alone must
 succeed while the connection-bound lookup must refuse without changing the
 row and then succeed after restoration. This scenario has not run. The
 identity check supplies neither the original send nor its authorization.
+
+### Private historical turn mapping
+
+After checking the v3 turn and original send, `historical_link_in_tx`
+produces a canonical 14-field row in memory. It binds root, principal,
+preparation, revision, send and admission events, admission ID, provider
+and source, historical ID and request hash, target ID and intent reference,
+and the BF25 reference recomputed over the prompt bytes. The prompt text
+stays out of the row. `verify_readback` requires identical bytes and returns
+`preparation-transition-mapping-mismatch` without displaying the row.
+
+The SQL scenario specifies a mutation per field, a duplicate key and recovery
+of the original row after restoration. It has not run. This projection writes
+nothing. The transition receipt must still bind project, policy, attributions,
+inventory and mapping uniqueness under current authority. No cutover occurs.
