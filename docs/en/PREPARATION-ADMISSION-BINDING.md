@@ -354,3 +354,10 @@ HTTP replay followed by a change to the captured revision alone, retaining the
 request and valid framing. It expects HTTP 500 and `blp-admission-record-invalid`
 without dispatch or changes to observed counters, then restores the receipt
 and checks CLI replay. This scenario has not run.
+
+The recipe requires Python assertions before creating its result directory.
+For all five mutations it reads back the bytes before and after refusal.
+Even on request failure it attempts restoration if the bytes still match
+the injected fault. It reports unexpected contents without replacing them
+and preserves both errors if recovery also fails. This requires an isolated
+single-writer fixture. It does not cover abrupt termination or concurrent writes.

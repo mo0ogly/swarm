@@ -34,6 +34,7 @@
         "PASS http-replay-before-revision-change",
         "PASS http-replay-rejects-inconsistent-revision",
         "PASS cli-replay-after-revision-restore",
+        "PASS receipt-restored-after-faults",
         "BLP_ADMISSION_PUBLIC_PASS",
         "BLP_ADMISSION_JOURNEY_SHA256"
       ],

@@ -380,3 +380,11 @@ valide, puis change uniquement la révision capturée en conservant la demande e
 un encadrement valide. Elle attend HTTP 500 et `blp-admission-record-invalid`,
 sans envoi ni changement des compteurs observés, puis restaure le reçu
 et vérifie le même rejeu en CLI. Ce scénario reste à exécuter.
+
+La recette exige les assertions Python actives avant de créer son dossier de
+résultats. Pour les cinq altérations, elle relit les octets avant et après le
+refus. Même si la requête échoue, elle tente de restaurer le reçu si les
+octets correspondent encore à la faute injectée. Elle signale tout contenu
+inattendu sans le remplacer et conserve les deux erreurs si la restauration
+échoue aussi. Ces contrôles supposent une fixture isolée à écrivain unique.
+Ils ne couvrent ni un arrêt brutal du processus ni une écriture concurrente.
