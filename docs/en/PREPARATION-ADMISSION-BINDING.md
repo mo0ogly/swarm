@@ -470,7 +470,7 @@ control. The scenario has not run. Persistence and cutover remain unqualified.
 
 ### Joint readback under the project policy
 
-The private entry point `verify_historical_readback_in_tx` reads Trust from
+The private entry point `verify_historical_readback` reads Trust from
 the open directory using the existing `MAX_STATE` bound. A missing file
 remains a storage error. It validates the state and supported extensions,
 then requires the expected policy and Trust revisions. A policy bound to
@@ -478,8 +478,14 @@ an earlier authority fails even when the supplied Trust revision matches
 the current file. It checks all turn mappings and classification groups,
 then rechecks Root identity. It returns no content.
 
-The caller must check the actor, retain the Trust lock acquired before the
-immediate transaction and supply independently sourced evidence. The isolated
+The caller must check the actor and supply independently sourced evidence.
+It provides a writable Root without an existing Trust reservation.
+The reader rejects an existing transaction before taking the shared Trust
+lock, then opens an immediate transaction. It requests rollback even on
+success, closes the lock and retains combined failures. The lock file may
+be created. If rollback fails, inspect connection state before reuse.
+The fixture checks preservation of a caller transaction and restoration
+of autocommit after rejection. The isolated
 scenario covers inconsistent history, three revision mismatches, a missing
 group and a duplicate mapping, each followed by the valid control.
 Uncompiled and untested. Evidence persistence, recovery and the public

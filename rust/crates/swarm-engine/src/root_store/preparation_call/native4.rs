@@ -461,14 +461,50 @@ pub(super) struct HistoricalInput<'a> {
     pub admission_event: &'a str,
 }
 
-/// Bounded private readback for one preparation. The caller must retain the
-/// Trust lock acquired before the SQL transaction, check the actor
-/// and supply independently stored rows and the expected revision pair.
+/// Bounded private readback for one preparation. The caller must check
+/// the actor and supply independently stored rows and expected revisions.
 pub(super) struct HistoricalReadback<'a> {
     pub policy_revision: u64,
     pub trust_revision: i64,
     pub mappings: &'a [&'a [u8]],
     pub groups: &'a [Vec<Vec<u8>>],
+}
+
+/// Compare historical evidence under a shared Trust lock followed by an
+/// immediate SQL transaction. Caller supplies an authorized writable Root
+/// with no existing Trust reservation or transaction. The lock file may be
+/// created. Always roll back this comparison and close the lock, retaining
+/// cleanup failures. No application write, dispatch or authorization grant.
+pub(super) fn verify_historical_readback(
+    store: &crate::root_store::RootStore,
+    binding: &crate::root_store::RootBinding,
+    preparation: &str,
+    inputs: &[HistoricalInput<'_>],
+    stored: HistoricalReadback<'_>,
+) -> Result<(), E> {
+    if !store.writable {
+        return Err(E::Refused("root-read-only"));
+    }
+    if !store.db.is_autocommit() {
+        return Err(E::Refused("preparation-transaction-already-active"));
+    }
+    with_bound_root(store, binding, |_| {
+        let lock = store.directory.reserve_trust(false).map_err(E::Storage)?;
+        let result = (|| {
+            let mut tx = rusqlite::Transaction::new_unchecked(
+                &store.db,
+                rusqlite::TransactionBehavior::Immediate,
+            )
+            .map_err(E::Sql)?;
+            let checked = verify_historical_readback_in_tx(
+                store, binding, preparation, inputs, stored,
+            );
+            // Preserve the explicit rollback failure without a silent retry on Drop.
+            tx.set_drop_behavior(rusqlite::DropBehavior::Ignore);
+            super::finished(checked, tx.rollback().map_err(E::Sql))
+        })();
+        super::finished(result, lock.close().map_err(E::Storage))
+    })
 }
 
 /// Recompute the SQL inventory and compare both readbacks under the caller's
@@ -477,7 +513,7 @@ pub(super) struct HistoricalReadback<'a> {
 /// directory without bootstrapping a missing file. The caller must already
 /// hold the Trust lock. Recheck Root identity after group validation.
 /// No disclosure, grant, persistent write or proof of custody of the inputs.
-pub(super) fn verify_historical_readback_in_tx(
+fn verify_historical_readback_in_tx(
     store: &crate::root_store::RootStore,
     binding: &crate::root_store::RootBinding,
     preparation: &str,
@@ -2201,8 +2237,44 @@ mod tests {
                 .unwrap();
             inventory("prep", &sources, &complete).unwrap();
             control().unwrap();
-            tx.rollback().unwrap();
+            let guarded = |groups: &[Vec<Vec<u8>>]| {
+                verify_historical_readback(
+                    &store,
+                    &local_binding,
+                    "prep",
+                    &sources,
+                    HistoricalReadback {
+                        policy_revision: 2,
+                        trust_revision: 1,
+                        mappings: &complete,
+                        groups,
+                    },
+                )
+            };
+            // Only the isolated fixture persists its two seed rows. Release
+            // the setup lock before exercising the reader-owned reservation.
+            tx.commit().unwrap();
             trust_lock.close().unwrap();
+            guarded(labels).unwrap();
+            assert!(store.db.is_autocommit());
+            let outer = rusqlite::Transaction::new_unchecked(
+                &store.db,
+                rusqlite::TransactionBehavior::Immediate,
+            )
+            .unwrap();
+            assert!(matches!(
+                guarded(labels),
+                Err(E::Refused("preparation-transaction-already-active"))
+            ));
+            assert!(!store.db.is_autocommit());
+            outer.rollback().unwrap();
+            guarded(labels).unwrap();
+            assert!(matches!(
+                guarded(&labels[..1]),
+                Err(E::Refused("blp-attribution-projection-mismatch"))
+            ));
+            assert!(store.db.is_autocommit());
+            guarded(labels).unwrap();
             remote_binding.close().unwrap();
             local_binding.close().unwrap();
             other_store.close().unwrap();

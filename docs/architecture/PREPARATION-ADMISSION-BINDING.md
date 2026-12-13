@@ -505,7 +505,7 @@ Scénario non exécuté. La persistance et la bascule restent à qualifier.
 
 ### Relecture conjointe sous la politique du projet
 
-Le point d’entrée privé `verify_historical_readback_in_tx` relit le fichier
+Le point d’entrée privé `verify_historical_readback` relit le fichier
 Trust depuis le répertoire ouvert avec la borne existante `MAX_STATE`.
 Une absence reste une erreur de stockage. Le lecteur valide l’état et ses
 extensions puis exige les révisions attendues de la politique et de Trust.
@@ -514,8 +514,14 @@ Trust fourni correspond au fichier courant. Le lecteur rapproche ensuite
 les correspondances de tous les tours et les groupes de classifications,
 puis vérifie à nouveau l’identité de la racine. Il ne restitue aucun contenu.
 
-L’appelant doit contrôler l’acteur, conserver le verrou Trust pris avant la
-transaction immédiate et fournir des pièces de provenance indépendante.
+L’appelant doit contrôler l’acteur et fournir des pièces de provenance indépendante.
+Il présente une racine accessible en écriture sans verrou Trust déjà détenu.
+Le lecteur refuse une transaction existante avant de prendre le verrou partagé
+Trust, puis ouvre une transaction immédiate. Il demande son annulation même
+après succès, ferme le verrou et conserve les erreurs cumulées. Le fichier
+de verrou peut être créé. En cas d’échec de l’annulation, l’état de la connexion
+doit être réexaminé avant réutilisation. La fixture prévoit la conservation
+d’une transaction étrangère et le retour à l’autocommit après refus.
 Le scénario isolé prévoit une histoire incohérente, trois écarts de révision,
 un groupe manquant et une correspondance dupliquée, avec retour au témoin.
 Code non compilé, scénario non exécuté. La persistance des pièces, la reprise
