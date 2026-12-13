@@ -71,28 +71,35 @@ try:
             assert expected and view.read_bytes() == expected
             # Keep the old inode live so even a same-byte replacement is visible.
             original = held.enter_context(view.open("rb"))
-        log = (output / (name + ".gdb")).open("x")
         stdout = output / (name + ".stdout")
         stderr = output / (name + ".stderr")
-        cmd = [
-            "gdb",
-            "-nx",
-            "-q",
-            "-ex",
+        run = f"run {shlex.join(cli[1:])} >{shlex.quote(str(stdout))} 2>{shlex.quote(str(stderr))}"
+        commands_gdb = [
             "set pagination off",
-            "-ex",
             "set confirm off",
-            "-ex",
             "rbreak reserve_work_reader",
-            "-ex",
-            *(["-ex", "ignore 1 1"] if mode == "resume-output" else []),
-            f"run {shlex.join(cli[1:])} >{shlex.quote(str(stdout))} 2>{shlex.quote(str(stderr))}",
-            "-ex",
-            "echo STOP_HERE\\n",
-            "--args",
-            *cli,
         ]
+        if mode == "resume-output":
+            commands_gdb.append("ignore 1 1")
+        commands_gdb.extend([run, "echo STOP_HERE\\n"])
+        cmd = ["gdb", "-nx", "-q"]
+        for command in commands_gdb:
+            cmd.extend(["-ex", command])
+        cmd.extend(["--args", *cli])
         (output / (name + ".argv")).write_text(json.dumps(cmd))
+        # Check the actual argv before launching. Only resume-output skips
+        # the publication stop. Keep the saved argv if this contract fails.
+        pairs = cmd[3:cmd.index("--args")]
+        count = 6 if mode == "resume-output" else 5
+        assert pairs[::2] == ["-ex"] * count and pairs[1::2] == [
+            "set pagination off",
+            "set confirm off",
+            "rbreak reserve_work_reader",
+            *(["ignore 1 1"] if mode == "resume-output" else []),
+            run,
+            "echo STOP_HERE\\n",
+        ], (mode, name)
+        log = (output / (name + ".gdb")).open("x")
         proc = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,

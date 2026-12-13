@@ -2276,6 +2276,13 @@ dossier. Ces variantes visent respectivement le retrait avant remplacement
 et après remplacement avant stdout. Elles comparent identité du fichier
 et contenu, puis demandent une nouvelle publication à un opérateur habilité.
 
+Avant de lancer GDB, le banc conserve les arguments puis vérifie la séquence
+exacte des paires `-ex` et commande. Le mode par défaut et `resume-file`
+utilisent cinq paires par processus. Seul `resume-output` en utilise six,
+avec `-ex "ignore 1 1"` entre le point d’arrêt et la paire de `run`.
+Une séquence incorrecte arrête le banc avant le lancement du débogueur.
+Ce contrôle ne prouve pas que le point d’arrêt visé a été atteint.
+
 ### Lecteur de reçus natifs SR2 (étape lecteur)
 
 Le lecteur proposé reconnaît SR1 et SR2 par leur magie exacte. SR1 conserve ses octets et son empreinte historique. SR2 : `SR2\n`, longueur u64 sur 20 chiffres ASCII décimaux, LF, 128 hex minuscules, LF et corps exact. SHA3-512 porte sur `SWARM-NATIVE-RECEIPT-SR2` suivi d’un NUL, des vingt chiffres, LF et du corps. Le lecteur ancré vérifie étendue avant allocation, EOF, stabilité et empreinte, sans repli de version ; les erreurs de lecture et fermeture restent sous le contrat existant de `LocalDirectory::read_native_receipt`. Le corps est ensuite validé par le lecteur métier. Les écrivains restent SR1 dans cette étape, et les archives ne sont pas réécrites. L’intégrité de trame ne crée aucune autorité. La recette `native-receipt-sr2-reader` cible les vecteurs indépendants et la lecture réelle CLI/HTTP ; aucune activation d’écrivain ni qualification installée n’est revendiquée par cette proposition.

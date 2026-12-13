@@ -2163,6 +2163,13 @@ withdrawal before replacement and after replacement before stdout respectively.
 They compare file identity and contents and then request republication by
 an authorized operator.
 
+Before launching GDB, the harness saves the arguments and checks the exact
+sequence of `-ex` and command pairs. The default mode and `resume-file`
+use five pairs per process. Only `resume-output` uses six, inserting
+`-ex "ignore 1 1"` between the breakpoint and the `run` pair.
+An invalid sequence stops the harness before debugger launch.
+This check alone cannot establish that the intended breakpoint was reached.
+
 ### SR2 native receipt reader (reader stage)
 
 The proposed reader recognizes SR1 and SR2 by their exact magic. SR1 retains its historical bytes and digest. SR2 consists of `SR2\n`, the u64 length as 20 ASCII decimal digits, LF, 128 lowercase hex digits, LF, and the exact body. SHA3-512 covers `SWARM-NATIVE-RECEIPT-SR2` followed by NUL, the twenty digits, LF, and the body. The anchored reader checks extent before allocation, EOF, stability and digest without version fallback; read and close errors remain under the existing `LocalDirectory::read_native_receipt` contract. The domain reader then validates the body. Writers remain SR1 during this stage and archives are never rewritten. Frame integrity grants no authority. The `native-receipt-sr2-reader` recipe targets independent vectors and actual CLI/HTTP reading; this proposal makes no writer activation or installed qualification claim.
