@@ -6,6 +6,9 @@
 //! A syntactically valid reference, hash or subject is never that evidence.
 //! The IO boundary must enforce its existing saved input-size policy before
 //! calling this allocating codec; no additional operator-policy cap is hidden here.
+#[cfg(target_os = "linux")]
+pub mod v2;
+
 use serde::{Deserialize, Serialize};
 use std::{error::Error, fmt};
 

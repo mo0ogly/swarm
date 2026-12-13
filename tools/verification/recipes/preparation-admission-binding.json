@@ -8,6 +8,7 @@
     ".cargo/storage-policy.json",
     "rust/crates/swarm-engine/**/*",
     "rust/crates/swarm-identity-contract/**/*",
+    "rust/crates/swarm-protection-contract/**/*",
     "rust/crates/swarm-wire-json/**/*",
     "tools/verification/recipe.py",
     "tools/verification/build_storage.py",
@@ -34,14 +35,14 @@
         "-p",
         "swarm-engine",
         "--lib",
-        "preparation_admission_binding::tests::",
+        "preparation_admission_binding::",
         "--",
         "--nocapture"
       ],
       "expected_exit": 0,
       "required_stdout": [
-        "running 9 tests",
-        "9 passed; 0 failed",
+        "running 12 tests",
+        "12 passed; 0 failed",
         "canonical_roundtrip_preserves_all_linkage_bytes",
         "missing_null_wrong_type_and_unknown_fields_refuse_then_recover",
         "duplicate_fields_including_escaped_names_refuse",
@@ -50,7 +51,10 @@
         "request_hash_rejects_noncanonical_values",
         "malformed_json_never_becomes_a_legacy_or_empty_success",
         "public_diagnostics_are_redacted_and_original_parser_cause_is_retained",
-        "complete_positional_arrays_refuse_without_erasing_named_duplicates"
+        "complete_positional_arrays_refuse_without_erasing_named_duplicates",
+        "v2_validated_identity_and_reordered_send",
+        "v2_replay_rejects_independent_substitutions",
+        "v2_strict_object_domains_and_redaction"
       ],
       "required_stderr": []
     }

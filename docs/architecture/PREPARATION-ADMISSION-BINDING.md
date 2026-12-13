@@ -73,3 +73,28 @@ est écrite dans la fixture Rust `preparation_calls` et reste à exécuter.
 
 
 Contre-exemple de revue conservé (raisonnement source, non exécuté) : un struct Serde dérivé accepte aussi un tableau positionnel complet. Le décodeur exige désormais une racine objet après les seuls espaces JSON, puis le parsing typé complet, sans intermédiaire Value qui effacerait les doublons. Une entrée non objet porte la catégorie structurelle Object sans cause de parseur ; une erreur de parsing effectivement rencontrée garde sa cause typée originale. Un neuvième test définit tableau complet, tableau entouré d’espaces et reprise avec objet valide espacé.
+
+## C1b / BF25 — Liaison v2, Linux uniquement
+
+Incrément de source non compilé, non testé et non activé. Le point d’entrée
+`preparation_admission_binding::v2::Linkage::prepare` reçoit les octets de
+l’intention interne, le principal préalablement authentifié et l’événement
+d’admission. Le validateur de l’envoi historique et son encodeur ordonné sont
+partagés. Les deux identifiants utilisent des événements distincts par rôle.
+La clé de tour `pt2-` dépend de la préparation et de l’événement d’envoi.
+La référence `ba2-` dépend du principal, de la préparation et de l’événement
+d’admission. Les deux valeurs sont complètes et séparées par domaine BF25.
+
+La liaison exige les quatre champs `version` (2), `admission_id`, `principal`
+et `captured_intent` (objet de référence BF25 de domaine Intent).
+`verify_record` rapproche la liaison privée, la clé de tour, le fournisseur et
+la référence d’intention décodée. Il refuse les formats historiques, les
+substitutions et les mélanges de domaines. Aucun repli vers C1a. Une erreur
+de format conserve sa cause privée quand elle existe. Seuls les diagnostics
+sûrs peuvent être rendus. Aucun journal, message console ou écran n’est émis
+par ce calcul pur.
+
+Avant émission restent à raccorder la validation stricte de l’enveloppe send,
+Native 4, manifeste 2, capture et reçu 2, droits courants et destination réelle,
+transition durable des anciennes références, reprise, refus, diagnostics des
+consommateurs et preuves indépendantes. Les parcours existants restent inchangés.

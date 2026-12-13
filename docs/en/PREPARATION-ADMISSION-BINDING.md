@@ -68,3 +68,24 @@ defined in the Rust `preparation_calls` fixture and awaits execution.
 
 
 Review counterexample retained (source reasoning, not executed): a derived Serde struct accepts a full positional array as well as a map. The decoder now first requires an object root after JSON whitespace, then performs its complete typed parse without a Value intermediate. This preserves duplicate detection. Non-object input has an Object structural violation without a parser cause; actual parser failures retain their original typed cause. A ninth test defines full positional arrays, padded arrays and recovery with a padded valid object.
+
+## C1b / BF25 — Linux-only v2 binding
+
+Uncompiled, untested, inactive source increment.
+`preparation_admission_binding::v2::Linkage::prepare` takes the inner intent
+bytes, independently authenticated principal and admission event. It reuses
+the existing send validator and ordered encoder. The full BF25 turn key
+`pt2-` uses preparation and send event. The separate `ba2-` admission key
+uses principal, preparation and admission event.
+
+The four required fields are `version` (2), `admission_id`, `principal` and
+`captured_intent` (BF25 Intent reference object). `verify_record` checks the
+private binding, turn key, provider and decoded intent reference. Historical
+forms, substitutions and mixed domains fail without fallback to C1a. Where
+available, the original private error is retained. Only safe diagnostics
+may be rendered. The pure calculation emits no logs, console or UI messages.
+
+Strict send envelope, Native 4, manifest 2, capture and receipt 2, current
+authority and actual destination, durable historical transition, recovery,
+refusals, consumer diagnostics and independent evidence remain open.
+Existing runtime paths are unchanged.

@@ -175,7 +175,7 @@ pub(super) fn gated_turn(root: &RootStore, id: &str, token: &str) -> Result<Turn
 
 /// Validate one legacy-compatible send intent for either producer consumer.
 /// No capture, mutation, classification or transport occurs on failure.
-fn validated_send(raw: &[u8]) -> Result<PreparationSend,E> {
+pub(crate) fn validated_send(raw: &[u8]) -> Result<PreparationSend,E> {
         let r = decode_send(raw)?;
         if r.version != 1
             || !crate::valid_preparation_key(&r.preparation_id)

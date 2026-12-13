@@ -4272,6 +4272,8 @@ mod preparation_call_budget;
 
 #[cfg(target_os = "linux")]
 mod preparation_call;
+#[cfg(target_os = "linux")]
+pub(crate) use preparation_call::validated_send;
 
 #[cfg(target_os = "linux")]
 mod preparation_confidentiality;
