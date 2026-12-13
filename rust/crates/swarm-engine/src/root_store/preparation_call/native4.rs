@@ -912,6 +912,8 @@ mod tests {
         });
     }
 
+    const ADMISSION_REQUEST: &str = r#"{"schema_version":2,"event_id":"admit","expected_revision":1,"expected_trust_revision":2,"intent":{"version":1,"preparation_id":"prep","event_id":"send","expected_revision":1,"provider":"api-test","message":"hello"}}"#;
+
     #[test]
     fn request2_matches_receipt_and_refuses_invalid_inputs() {
         with_receipt(|expected| {
@@ -922,7 +924,7 @@ mod tests {
                 entry_trust_revision: 2,
                 trust_revision: 2,
             };
-            let raw = r#"{"schema_version":2,"event_id":"admit","expected_revision":1,"expected_trust_revision":2,"intent":{"version":1,"preparation_id":"prep","event_id":"send","expected_revision":1,"provider":"api-test","message":"hello"}}"#;
+            let raw = ADMISSION_REQUEST;
             let fields: Fixture = serde_json::from_slice(&expected.encode().unwrap()).unwrap();
             let fields_intent = raw
                 .split_once("\"intent\":")
@@ -990,21 +992,54 @@ mod tests {
             let name = expected.filename().unwrap();
             let bytes = expected.encode().unwrap();
             let framed = crate::native_receipt::encode(&bytes).unwrap();
+            let raw = ADMISSION_REQUEST;
+            let verify = |store: &crate::root_store::RootStore, snapshot: &Snapshot<'_>, input: &str| {
+                expected.verify_stored(store, snapshot, "subject", input.as_bytes())
+            };
             let restore = || {
                 root.directory.publish(&name, &framed).unwrap();
-                expected.verify_stored(&root).unwrap();
+                verify(&root, &state, raw).unwrap();
             };
             restore();
-            root.directory.remove(&name).unwrap();
+            let changed = raw.replace("hello", " hello ");
+            let (same_id, _) = state.prepare_request(changed.as_bytes(), "subject").unwrap();
+            assert_eq!(
+                same_id.binding().admission_id(),
+                witness.receipt_binding.admission_id()
+            );
             assert!(matches!(
-                expected.verify_stored(&root),
+                verify(&root, &state, &changed),
+                Err(E::Refused("preparation-receipt2-mismatch"))
+            ));
+            verify(&root, &state, raw).unwrap();
+            let mut other_policy = fixture_policy();
+            other_policy.levels[0].name_fr = "Interne modifié".into();
+            let other_state = Snapshot {
+                policy: &other_policy,
+                revision: state.revision,
+                entry_trust_revision: state.entry_trust_revision,
+                trust_revision: state.trust_revision,
+            };
+            assert!(matches!(
+                verify(&root, &other_state, raw),
+                Err(E::Refused("preparation-receipt2-mismatch"))
+            ));
+            verify(&root, &state, raw).unwrap();
+            root.directory.remove(&name).unwrap();
+            // The request mismatch must not be masked by a missing receipt.
+            assert!(matches!(
+                verify(&root, &state, &changed),
+                Err(E::Refused("preparation-receipt2-mismatch"))
+            ));
+            assert!(matches!(
+                verify(&root, &state, raw),
                 Err(E::Refused("blp-admission-not-found"))
             ));
             restore();
             root.directory
                 .publish(&name, &framed[..framed.len() - 1])
                 .unwrap();
-            assert!(matches!(expected.verify_stored(&root), Err(E::Storage(_))));
+            assert!(matches!(verify(&root, &state, raw), Err(E::Storage(_))));
             restore();
             let mut foreign: Fixture = serde_json::from_slice(&bytes).unwrap();
             foreign.insert(
@@ -1015,7 +1050,7 @@ mod tests {
                 crate::native_receipt::encode(&serde_json::to_vec(&foreign).unwrap()).unwrap();
             root.directory.publish(&name, &wrong).unwrap();
             assert!(matches!(
-                expected.verify_stored(&root),
+                verify(&root, &state, raw),
                 Err(E::Refused("preparation-receipt2-mismatch"))
             ));
             restore();
@@ -1026,11 +1061,11 @@ mod tests {
             )
             .unwrap();
             assert!(matches!(
-                expected.verify_stored(&other_root),
+                verify(&other_root, &state, raw),
                 Err(E::Refused("preparation-root-instance-changed"))
             ));
             other_root.close().unwrap();
-            expected.verify_stored(&root).unwrap();
+            verify(&root, &state, raw).unwrap();
         });
         root.close().unwrap();
     }

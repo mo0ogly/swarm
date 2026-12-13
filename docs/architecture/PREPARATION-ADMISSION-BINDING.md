@@ -356,3 +356,11 @@ le découpage et les noms de champs. Un écart rend `preparation-event-conflict`
 Le scénario conserve la question affichée et remplace le prompt et son manifeste
 ensemble, puis restaure les deux. Ce contrôle interne ne prouve ni la garde de
 l’envoi complet ni le droit de le rejouer. Scénario non exécuté.
+
+Avant la lecture privée du reçu v2, `verify_stored` rapproche la demande
+d’admission complète, le sujet authentifié, les révisions et la référence de
+la politique du reçu attendu. Une modification du message à identifiant égal
+ou de la politique à révision égale entraîne `preparation-receipt2-mismatch`.
+Le scénario prévoit le retour aux entrées initiales après chaque refus.
+L’appelant doit encore établir la garde indépendante de la demande et les
+droits actuels sur les sources. Ce raccord privé reste sans essai exécuté.

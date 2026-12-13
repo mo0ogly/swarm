@@ -331,3 +331,11 @@ checks framing and field names. A mismatch returns `preparation-event-conflict`.
 The scenario holds the displayed question constant, changes prompt and manifest
 together, then restores both. This internal check proves neither custody of the
 full send nor replay authority. The scenario has not run.
+
+Before reading the private v2 receipt, `verify_stored` checks the complete
+admission request, authenticated subject, revisions and policy reference
+against the expected receipt. A changed message under the same ID or changed
+policy at the same revision yields `preparation-receipt2-mismatch`. The
+scenario returns to the original inputs after each refusal. Independent
+request custody and current source permissions remain caller obligations.
+This private path remains untested.

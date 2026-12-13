@@ -245,14 +245,33 @@ impl ExpectedReceipt {
         self.verify(raw)
     }
 
-    /// Under the caller's current Trust guard, compare one independently
-    /// reconstructed receipt to private framed storage. Check the connected
+    /// Under the caller's current Trust guard, bind the bounded original
+    /// admission request and authenticated principal to the reconstructed
+    /// receipt before reading private storage. Reject changed policy bytes
+    /// even at the same revision. The caller must establish independent
+    /// custody of the request and current source rights. Check the connected
     /// Root before and after the descriptor-relative read. Preserve storage
     /// and final observation errors. No fallback, publication or permission.
     pub(in super::super) fn verify_stored(
         &self,
         root: &crate::root_store::RootStore,
+        state: &Snapshot<'_>,
+        principal: &str,
+        request: &[u8],
     ) -> Result<(), E> {
+        let (link, request_ref) = state.prepare_request(request, principal)?;
+        let policy =
+            trust::encoded(state.policy).map_err(|e| cause("preparation-receipt2-policy", e))?;
+        let policy_ref = reference(DigestDomain::Policy, &[&policy])?;
+        if principal != self.wire.principal
+            || state.revision != self.wire.policy_revision
+            || state.trust_revision != self.wire.trust_revision
+            || link.binding().admission_id() != self.wire.admission_id
+            || request_ref.get() != self.wire.request_reference.get()
+            || policy_ref.get() != self.wire.policy_reference.get()
+        {
+            return Err(E::Refused("preparation-receipt2-mismatch"));
+        }
         let check_root = || {
             if root.instance()? != self.root {
                 return Err(E::Refused("preparation-root-instance-changed"));
