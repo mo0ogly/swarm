@@ -437,3 +437,17 @@ parent, a row changed after projection and recovery after restoration. It has
 not run. This comparison cannot establish coverage of other preparations or
 files, original custody or current authority. It publishes no receipt and does
 not cover a mixed-format transition.
+
+### Original historical assembly inputs
+
+The private mapping reader also requires the original context, instructions,
+optional plan and assembly data. It rebuilds the prompt and v1 manifest with
+the historical producer. It compares the text and the manifest bytes taken
+directly from the same SQL row body. Re-encoding the decoded manifest would
+mask representation changes. The ordinary reader keeps its signature and
+returns no additional SQL body.
+
+The scenario expects `preparation-historical-manifest-mismatch` for changed
+instructions and for one space added inside the manifest JSON object, with
+recovery after each restoration. It has not run. This comparison cannot
+certify the origin of the inputs provided by the caller.

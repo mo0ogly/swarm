@@ -336,6 +336,10 @@ pub(super) fn lookup_event(
 #[derive(Clone, Copy)]
 pub(super) struct HistoricalEvidence<'a> {
     pub root: &'a RootInstanceIdentity,
+    pub context: Option<&'a str>,
+    pub instructions: &'a str,
+    pub plan: Option<&'a str>,
+    pub data: &'a Value,
     pub original: &'a [u8],
     pub receipt_binding: &'a Binding,
 }
@@ -562,7 +566,8 @@ fn compare_historical_row(
         return Err(E::Refused("preparation-historical-turn-required"));
     }
     let intent = super::validated_send(proposed)?;
-    let (turn, native) = super::turn(tx, &legacy_id(&intent))?;
+    let (turn, native, body) = super::record_with_body(tx, &legacy_id(&intent))?;
+    let native = native.ok_or(E::Refused("preparation-call-private-invalid"))?;
     if &native.root != root {
         return Err(E::Refused("preparation-root-instance-changed"));
     }
@@ -592,6 +597,28 @@ fn compare_historical_row(
     if link.binding() != evidence.receipt_binding {
         return Err(E::Refused("preparation-event-conflict"));
     }
+    // Preserve the stored manifest token. Re-encoding a parsed manifest
+    // would hide a substituted representation before the byte comparison.
+    #[derive(Deserialize)]
+    struct StoredRow<'a> {
+        #[serde(rename = "_native", borrow)]
+        native: StoredNative<'a>,
+    }
+    #[derive(Deserialize)]
+    struct StoredNative<'a> {
+        #[serde(borrow)]
+        prompt_provenance: &'a RawValue,
+    }
+    let stored: StoredRow<'_> = serde_json::from_slice(&body)
+        .map_err(|e| cause("preparation-call-private-invalid", e))?;
+    super::super::preparation_prompt::historical_witness(
+        stored.native.prompt_provenance.get().as_bytes(),
+        &turn.prompt,
+        evidence.context,
+        evidence.instructions,
+        evidence.plan,
+        evidence.data,
+    )?;
     let mapping = MappingRow {
         root,
         principal,
@@ -1567,6 +1594,10 @@ mod tests {
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .unwrap();
             let evidence = HistoricalEvidence {
+                context: w.context,
+                instructions: w.instructions,
+                plan: w.plan,
+                data: w.data,
                 root: w.root,
                 original: raw,
                 receipt_binding: w.receipt_binding,
@@ -1587,6 +1618,36 @@ mod tests {
             )
             .unwrap();
             super::super::save(&tx, &turn, &native, true).unwrap();
+            assert_eq!(read(w.root).unwrap().turn_id(), w.turn.id);
+            let changed_instructions = format!("{} ", w.instructions);
+            let substituted = HistoricalEvidence {
+                instructions: &changed_instructions,
+                ..evidence
+            };
+            assert!(matches!(
+                check(w.root, Some(substituted), w.principal, w.admission_event),
+                Err(E::Refused("preparation-historical-manifest-mismatch"))
+            ));
+            assert_eq!(read(w.root).unwrap().turn_id(), w.turn.id);
+            // Keep the same parsed manifest but change its original wire bytes.
+            let mut spaced = super::super::encoded(&turn, &native).unwrap();
+            let marker = br#""prompt_provenance":{"#;
+            let position = spaced.windows(marker.len()).position(|v| v == marker).unwrap();
+            spaced.insert(position + marker.len(), b' ');
+            assert_eq!(
+                tx.execute(
+                    "UPDATE main.preparation_turns SET body=?1 WHERE id=?2",
+                    rusqlite::params![spaced, turn.id],
+                )
+                .unwrap(),
+                1
+            );
+            super::super::turn(&tx, &turn.id).unwrap();
+            assert!(matches!(
+                read(w.root),
+                Err(E::Refused("preparation-historical-manifest-mismatch"))
+            ));
+            super::super::save(&tx, &turn, &native, false).unwrap();
             assert_eq!(read(w.root).unwrap().turn_id(), w.turn.id);
             let temporary: i64 = tx
                 .query_row("SELECT COUNT(*) FROM temp.preparation_turns", [], |row| row.get(0))
@@ -1770,6 +1831,7 @@ mod tests {
                     root: &local,
                     original: second_raw,
                     receipt_binding: second_link.binding(),
+                    ..evidence
                 }),
                 second_raw,
                 w.principal,
@@ -1800,6 +1862,7 @@ mod tests {
                         root: &local,
                         original: second_raw,
                         receipt_binding: second_link.binding(),
+                        ..evidence
                     },
                     proposed: second_raw,
                     principal: w.principal,

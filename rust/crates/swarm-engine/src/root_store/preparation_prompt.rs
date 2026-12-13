@@ -428,7 +428,7 @@ pub(super) fn project_historical_labels<'h>(
 
 /// Compare all canonical historical bytes before either projection.
 /// Neither a supplied digest pair nor a prompt-only match is sufficient.
-fn historical_witness(
+pub(super) fn historical_witness(
     historical: &[u8],
     prompt: &str,
     project: Option<&str>,

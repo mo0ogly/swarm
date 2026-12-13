@@ -315,6 +315,13 @@ fn decode_present_native<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Optio
 /// decoded. Absence is observable historical data, never worker authority.
 /// SQL, body, codec and finalization failures are preserved; no mutation occurs.
 fn record(db: &Connection, id: &str) -> Result<(PreparationTurn, Option<Native>), E> {
+    record_with_body(db, id).map(|(turn, native, _)| (turn, native))
+}
+
+/// Return the verified row and its exact private SQL body from one read.
+/// Preserve record errors including statement finalization. The original
+/// bytes are for in-process checks only and must never reach diagnostics.
+fn record_with_body(db: &Connection, id: &str) -> Result<(PreparationTurn, Option<Native>, Vec<u8>), E> {
     let mut s = db
         .prepare("SELECT preparation_id,status,body FROM main.preparation_turns WHERE id=?1")
         .map_err(E::Sql)?;
@@ -347,7 +354,7 @@ fn record(db: &Connection, id: &str) -> Result<(PreparationTurn, Option<Native>)
             manifest.verify(&t.prompt)?;
         }
         t.status = status;
-        Ok((t, n))
+        Ok((t, n, raw))
     })();
     finished(result, s.finalize().map_err(E::Sql))
 }

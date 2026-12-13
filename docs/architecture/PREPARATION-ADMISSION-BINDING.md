@@ -471,3 +471,18 @@ parent, une ligne modifiée après projection et une reprise après restauration
 Il reste à exécuter. Cette comparaison ne prouve ni l’exhaustivité des autres
 préparations ou des fichiers, ni la provenance de l’original, ni l’autorité
 courante. Elle ne publie aucun reçu et ne couvre pas une transition mixte.
+
+### Entrées originales de l’assemblage historique
+
+Pour construire la correspondance, le lecteur privé exige aussi le contexte,
+les instructions, le plan éventuel et les données de l’assemblage initial.
+Il reconstruit le prompt et le manifeste v1 avec le producteur historique.
+Il compare le texte et les octets du manifeste extraits directement du corps
+de la même ligne SQL. Réencoder le manifeste décodé masquerait une différence
+de représentation. Le lecteur ordinaire conserve sa signature et ne renvoie
+aucun corps SQL supplémentaire.
+
+Le scénario prévoit le refus `preparation-historical-manifest-mismatch`
+pour des instructions modifiées puis pour un espace ajouté dans l’objet JSON
+du manifeste, avec reprise à chaque restauration. Il reste à exécuter. Cette
+comparaison ne certifie pas l’origine des entrées fournies par l’appelant.
