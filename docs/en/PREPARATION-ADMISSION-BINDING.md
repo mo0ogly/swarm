@@ -348,3 +348,9 @@ revision, provider, target, context mode, level, send digest and the framed
 message including whitespace. A mismatch stops replay before success is reported.
 Refusal does not rewrite the receipt. Replay input cannot serve as an independent
 original for BF25 migration. Runtime verification remains open.
+
+The isolated `blp-preparation-admission-public` recipe specifies a successful
+HTTP replay followed by a change to the captured revision alone, retaining the
+request and valid framing. It expects HTTP 500 and `blp-admission-record-invalid`
+without dispatch or changes to observed counters, then restores the receipt
+and checks CLI replay. This scenario has not run.

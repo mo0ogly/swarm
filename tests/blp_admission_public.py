@@ -14,7 +14,7 @@ from blp_attribution_history_cli import digest
 
 def main():
     """Qualify source attribution, authenticated immutable admission, refusal,
-    replay, framing/Root/label corruption recovery and policy revocation. The
+    replay, capture revision, framing/Root/label corruption recovery and policy revocation. The
     sentinel program proves no provider launch; counters prove no turn/budget
     reservation, beyond process exit. Retain every request/result before assert.
     """
@@ -128,6 +128,26 @@ def main():
         status,result,body=request_http('blp-preparation-admit',{**admission,'event_id':'http-admission'})
         check('http-real-domain-publication',status==200 and result['principal']=='sender' and result['output_classification']==label and b'PRIVATE_ADMISSION_INPUT' not in body)
         check('http-effect-reopens-through-cli',trust('blp-preparation-admit',{**admission,'event_id':'http-admission'},token='fixture-sender-token')==result)
+        # Keep the outer request digest and SR1 frame valid. Only the captured
+        # revision changes. Exercise replay itself, not the metadata-only lookup.
+        status,result,body=request_http('blp-preparation-admit',admission)
+        check('http-replay-before-revision-change',status==200 and result==accepted
+              and receipt.read_bytes()==original and b'PRIVATE_ADMISSION_INPUT' not in body)
+        altered=reframe(original,'source-revision')
+        if altered==original:raise AssertionError("revision mutation had no effect")
+        try:
+            publish(receipt,altered)
+            status,result,body=request_http('blp-preparation-admit',admission)
+            check('http-replay-rejects-inconsistent-revision',status==500
+                  and result['failure']['code']=='blp-admission-record-invalid'
+                  and b'PRIVATE_ADMISSION_INPUT' not in body and receipt.read_bytes()==altered
+                  and observed_state()==baseline and state.read_bytes()==before and not sentinel.exists())
+        finally:
+            publish(receipt,original)
+        check('cli-replay-after-revision-restore',
+              trust('blp-preparation-admit',admission,token='fixture-sender-token')==accepted
+              and receipt.read_bytes()==original and observed_state()==baseline
+              and state.read_bytes()==before and not sentinel.exists())
         # Valid control precedes every fault; restores use same-dir atomic publish.
         for name,mutate in [('truncated-frame',lambda raw:b'invalid owned frame'),('root-mismatch',lambda raw:reframe(raw,'root')),('label-downgrade',lambda raw:reframe(raw,'classification')),('invalid-stored-json',lambda raw:reframe(raw,'schema'))]:
             check('control-before-'+name,trust('blp-preparation-admission-show',show,token='fixture-sender-token')==accepted)
@@ -171,7 +191,8 @@ def reframe(raw,kind):
     """
     magic,length,sha,body=raw.split(b'\n',3);assert magic==b'SR1' and int(length)==len(body) and hashlib.sha256(body).hexdigest().encode()==sha
     value=json.loads(body)
-    if kind=='root':value['root']['directory'][1]+=1
+    if kind=='source-revision':value['captured']['source_revision']+=1
+    elif kind=='root':value['root']['directory'][1]+=1
     elif kind=='classification':value['classification']=dict(level='public',compartments=[])
     elif kind=='schema':value['schema_version']='STORED_SECRET'
     else:raise AssertionError(kind)

@@ -374,3 +374,9 @@ empreinte de l’envoi et message du prompt, espaces compris. Une divergence
 interrompt le rejeu avant le signal de succès. Le refus ne réécrit pas le reçu.
 La demande présentée pour le rejeu ne constitue pas un original indépendant
 pour migrer vers BF25. Vérification en exploitation encore ouverte.
+
+La recette isolée `blp-preparation-admission-public` prévoit un rejeu HTTP
+valide, puis change uniquement la révision capturée en conservant la demande et
+un encadrement valide. Elle attend HTTP 500 et `blp-admission-record-invalid`,
+sans envoi ni changement des compteurs observés, puis restaure le reçu
+et vérifie le même rejeu en CLI. Ce scénario reste à exécuter.
