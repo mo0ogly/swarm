@@ -276,3 +276,11 @@ rows cause refusal. It reads no body and writes nothing. The in-memory SQL
 test covers recovery to a single row after a conflict. Absence grants no
 reservation. The public path must still ensure a guarded immediate transaction,
 verify the durable transition receipt and exact intent, then check the reader.
+
+The private `verify_historical_intent` requires independent original send
+evidence. Both intents undergo strict decoding. JSON field order may differ,
+but canonical bytes must match, including message whitespace. The check binds
+the legacy key, hash, preparation, provider, revision, displayed question,
+context and target to the recorded turn. Missing originals refuse conversion.
+The caller still owes custody, Root, principal and admission event checks.
+There is no dispatch or active format change.

@@ -231,6 +231,50 @@ fn verified_inputs(
     ))
 }
 
+/// Reproduce the historical turn key, including its legacy truncation.
+/// Only for locating or checking a previously validated send, never a grant.
+fn legacy_id(intent: &super::PreparationSend) -> String {
+    format!(
+        "pt-{}",
+        &super::hash(format!("{}\0{}", intent.preparation_id, intent.event_id).as_bytes())[..32]
+    )
+}
+
+/// Compare an independently retained inner send to a proposed replay and
+/// a turn already checked by the historical reader. Compare canonical bytes
+/// before checking the legacy hash and the lossy display projection. Reject
+/// missing, malformed or conflicting evidence without IO or data disclosure.
+/// Caller must establish custody, Root, principal and admission event. The
+/// returned linkage alone proves neither provenance nor permission to send.
+pub(super) fn verify_historical_intent(
+    turn: &crate::PreparationTurn,
+    original: Option<&[u8]>,
+    proposed: &[u8],
+    principal: &str,
+    admission_event: &str,
+) -> Result<Linkage, E> {
+    let source = original.ok_or(E::Refused("preparation-original-intent-required"))?;
+    let (_, old) = Linkage::prepare_with_intent(source, principal, admission_event)?;
+    let (link, new) = Linkage::prepare_with_intent(proposed, principal, admission_event)?;
+    let encode = |intent: &super::PreparationSend| {
+        crate::encode_model(intent).map_err(|e| cause("preparation-send-encode", e))
+    };
+    let bytes = encode(&old)?;
+    if bytes != encode(&new)?
+        || turn.id != legacy_id(&old)
+        || turn.request_hash != super::hash(&bytes)
+        || turn.preparation_id != old.preparation_id
+        || turn.provider != old.provider
+        || Some(turn.revision) != old.expected_revision
+        || turn.question != crate::text::trim_space(&old.message)
+        || turn.context_mode != old.context_mode
+        || turn.target != old.target
+    {
+        return Err(E::Refused("preparation-event-conflict"));
+    }
+    Ok(link)
+}
+
 /// Presence only. No variant grants a reservation, replay or dispatch.
 pub(super) enum EventSlot {
     Empty,
@@ -253,10 +297,7 @@ pub(super) fn lookup_event(
         return Err(E::Refused("preparation-transaction-required"));
     }
     let (link, intent) = Linkage::prepare_with_intent(raw, principal, admission_event)?;
-    let legacy = format!(
-        "pt-{}",
-        &super::hash(format!("{}\0{}", intent.preparation_id, intent.event_id).as_bytes())[..32]
-    );
+    let legacy = legacy_id(&intent);
     let mut stmt = tx
         .prepare("SELECT id,preparation_id FROM preparation_turns WHERE id IN (?1,?2)")
         .map_err(E::Sql)?;
@@ -1057,5 +1098,49 @@ mod tests {
         .unwrap();
         assert!(matches!(read(), Ok(EventSlot::Current)));
         tx.rollback().unwrap();
+    }
+
+    #[test]
+    fn historical_intent_requires_original_and_recovers() {
+        let raw = br#"{"version":1,"preparation_id":"prep","event_id":"send","expected_revision":1,"provider":"api-test","message":" hello "}"#;
+        let reordered = br#"{"message":" hello ","provider":"api-test","version":1,"preparation_id":"prep","event_id":"send","expected_revision":1}"#;
+        let trimmed = br#"{"version":1,"preparation_id":"prep","event_id":"send","expected_revision":1,"provider":"api-test","message":"hello"}"#;
+        let intent = super::super::validated_send(raw).unwrap();
+        let mut turn = crate::PreparationTurn {
+            id: format!("pt-{}", &super::super::hash(b"prep\0send")[..32]),
+            preparation_id: "prep".into(),
+            request_hash: super::super::hash(&crate::encode_model(&intent).unwrap()),
+            provider: "api-test".into(),
+            revision: 1,
+            question: "hello".into(),
+            ..Default::default()
+        };
+        let check = |t: &crate::PreparationTurn, source: Option<&[u8]>, proposed: &[u8]| {
+            verify_historical_intent(t, source, proposed, "subject", "admit")
+        };
+        let ok = check(&turn, Some(raw), reordered).unwrap();
+        assert_eq!(
+            ok.turn_id(),
+            Linkage::prepare(raw, "subject", "admit").unwrap().turn_id()
+        );
+        assert!(matches!(
+            check(&turn, None, raw),
+            Err(E::Refused("preparation-original-intent-required"))
+        ));
+        assert!(matches!(
+            check(&turn, Some(raw), trimmed),
+            Err(E::Refused("preparation-event-conflict"))
+        ));
+        assert!(matches!(
+            check(&turn, Some(trimmed), trimmed),
+            Err(E::Refused("preparation-event-conflict"))
+        ));
+        turn.provider = "other".into();
+        assert!(matches!(
+            check(&turn, Some(raw), raw),
+            Err(E::Refused("preparation-event-conflict"))
+        ));
+        turn.provider = "api-test".into();
+        assert!(check(&turn, Some(raw), raw).is_ok());
     }
 }

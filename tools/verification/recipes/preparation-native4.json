@@ -45,8 +45,9 @@
       ],
       "expected_exit": 0,
       "required_stdout": [
-        "running 13 tests",
-        "13 passed; 0 failed",
+        "running 14 tests",
+        "14 passed; 0 failed",
+        "historical_intent_requires_original_and_recovers",
         "event_lookup_distinguishes_versions_and_recovers",
         "native4_requires_binding_and_provenance",
         "native4_rejects_substituted_receipt_root_and_prompt",

@@ -297,3 +297,12 @@ n’écrit rien. Le test SQLite en mémoire prévoit le retour à une seule lign
 après conflit. Une absence ne permet aucune réservation. Le raccord public
 doit encore garantir une transaction immédiate sous garde, vérifier le reçu
 durable de transition et l’intention exacte, puis contrôler le lecteur.
+
+Le contrôle privé `verify_historical_intent` exige une source indépendante de
+l’envoi initial. Les deux intentions passent par le lecteur strict. L’ordre
+des champs JSON peut varier, mais les octets canoniques doivent coïncider,
+espaces du message compris. Le contrôle rapproche ensuite la clé historique,
+l’empreinte, la préparation, le fournisseur, la révision, la question affichée,
+le contexte et la cible du tour relu. Sans original, la conversion est refusée.
+La garde de la source, le Root, le principal et l’événement d’admission restent
+à vérifier par l’appelant. Aucun envoi ni changement de format actif.
