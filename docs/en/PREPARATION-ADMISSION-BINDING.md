@@ -421,3 +421,19 @@ two events with identical messages, rejects replacement of the second row by
 the first and restores the pair. This in-memory check cannot detect an item
 omitted from both the supplied source set and the readback. Actual inventory
 completeness requires separate evidence. The scenario has not run.
+
+### Turn coverage for one v3 preparation
+
+The private candidate `verify_historical_inventory_in_tx` covers one nonempty
+preparation consisting entirely of native v3 turns. Under the caller’s guarded
+immediate transaction it recomputes mappings from current rows, checks supplied
+bytes and compares identifiers with `main.preparation_turns` for that preparation.
+Omitting a turn from both supplied lists leaves an unmatched SQL identifier
+and yields `preparation-transition-inventory-mismatch`. No row is changed.
+Read, SQL finalization and root observation errors remain distinguishable.
+
+The private scenario specifies a complete control, a shared omission, another
+parent, a row changed after projection and recovery after restoration. It has
+not run. This comparison cannot establish coverage of other preparations or
+files, original custody or current authority. It publishes no receipt and does
+not cover a mixed-format transition.

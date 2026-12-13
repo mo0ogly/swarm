@@ -448,6 +448,73 @@ pub(super) fn verify_mapping_batch(
     Ok(())
 }
 
+/// One bounded input for the pre-cutover inventory. The caller authenticates
+/// the subject and verifies independent custody before presenting the send.
+pub(super) struct HistoricalInput<'a> {
+    pub evidence: HistoricalEvidence<'a>,
+    pub proposed: &'a [u8],
+    pub principal: &'a str,
+    pub admission_event: &'a str,
+}
+
+/// Verify a nonempty all-v3 preparation against its complete main-table ID
+/// set under the caller's guarded immediate transaction. Recompute every row
+/// on that connection, then compare independently read mapping bytes. Reject
+/// foreign preparations before row access, missing or extra IDs and stale
+/// projections. Preserve SQL, finalization and binding errors. No writes,
+/// dispatch, grant, or guarantee about other preparations or external files.
+pub(super) fn verify_historical_inventory_in_tx(
+    store: &crate::root_store::RootStore,
+    binding: &crate::root_store::RootBinding,
+    preparation: &str,
+    inputs: &[HistoricalInput<'_>],
+    stored: &[&[u8]],
+) -> Result<(), E> {
+    let mismatch = || E::Refused("preparation-transition-inventory-mismatch");
+    if inputs.is_empty() || inputs.len() != stored.len() {
+        return Err(mismatch());
+    }
+    with_bound_root(store, binding, |root| {
+        let mut rows = Vec::new();
+        for input in inputs {
+            let intent = super::validated_send(input.proposed)?;
+            if intent.preparation_id != preparation {
+                return Err(mismatch());
+            }
+            rows.push(compare_historical_row(
+                &store.db,
+                root,
+                Some(input.evidence),
+                input.proposed,
+                input.principal,
+                input.admission_event,
+            )?);
+        }
+        let expected: Vec<_> = rows.iter().collect();
+        verify_mapping_batch(binding, &expected, stored)?;
+        let mut remaining: std::collections::BTreeSet<_> =
+            rows.iter().map(|row| row.old_turn.as_str()).collect();
+        let mut statement = store
+            .db
+            .prepare("SELECT id FROM main.preparation_turns WHERE preparation_id=?1")
+            .map_err(E::Sql)?;
+        let result = (|| {
+            let mut ids = statement.query([preparation]).map_err(E::Sql)?;
+            while let Some(row) = ids.next().map_err(E::Sql)? {
+                let id: String = row.get(0).map_err(E::Sql)?;
+                if !remaining.remove(id.as_str()) {
+                    return Err(mismatch());
+                }
+            }
+            if !remaining.is_empty() {
+                return Err(mismatch());
+            }
+            Ok(())
+        })();
+        super::finished(result, statement.finalize().map_err(E::Sql))
+    })
+}
+
 /// Bind a historical lookup to the caller's open Root and its own main
 /// writer transaction. The expected identity comes from a retained binding.
 /// Observe both descriptors before and after the read, retaining paired
@@ -1718,6 +1785,43 @@ mod tests {
                 Err(E::Refused("preparation-transition-mapping-mismatch"))
             ));
             pair(&[original, second.encoded()]).unwrap();
+            let sources = [
+                HistoricalInput {
+                    evidence: HistoricalEvidence {
+                        root: &local,
+                        ..evidence
+                    },
+                    proposed: raw,
+                    principal: w.principal,
+                    admission_event: w.admission_event,
+                },
+                HistoricalInput {
+                    evidence: HistoricalEvidence {
+                        root: &local,
+                        original: second_raw,
+                        receipt_binding: second_link.binding(),
+                    },
+                    proposed: second_raw,
+                    principal: w.principal,
+                    admission_event: "admit2",
+                },
+            ];
+            let inventory = |parent: &str, inputs: &[HistoricalInput<'_>], rows: &[&[u8]]| {
+                verify_historical_inventory_in_tx(&store, &local_binding, parent, inputs, rows)
+            };
+            let complete = [original, second.encoded()];
+            inventory("prep", &sources, &complete).unwrap();
+            // The supplied subset is internally consistent but misses a SQL row.
+            batch(&[original]).unwrap();
+            assert!(matches!(
+                inventory("prep", &sources[..1], &[original]),
+                Err(E::Refused("preparation-transition-inventory-mismatch"))
+            ));
+            assert!(matches!(
+                inventory("other", &sources, &complete),
+                Err(E::Refused("preparation-transition-inventory-mismatch"))
+            ));
+            inventory("prep", &sources, &[second.encoded(), original]).unwrap();
             let fields: BTreeMap<&str, &RawValue> = serde_json::from_slice(original).unwrap();
             assert_eq!(fields.len(), 14);
             assert_eq!(
@@ -1755,6 +1859,12 @@ mod tests {
                 .unwrap();
             native.root = remote.clone();
             super::super::save(&tx, &turn, &native, false).unwrap();
+            // A previously valid in-memory batch cannot vouch for a changed row.
+            pair(&complete).unwrap();
+            assert!(matches!(
+                inventory("prep", &sources, &complete),
+                Err(E::Refused("preparation-root-instance-changed"))
+            ));
             assert_eq!(
                 compare_historical_row(
                     &tx,
@@ -1792,6 +1902,7 @@ mod tests {
                 .unwrap()
                 .verify_readback(original)
                 .unwrap();
+            inventory("prep", &sources, &complete).unwrap();
             tx.rollback().unwrap();
             remote_binding.close().unwrap();
             local_binding.close().unwrap();

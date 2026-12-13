@@ -453,3 +453,21 @@ identique, refuse le remplacement du second par le premier puis rétablit la
 paire. Ce contrôle en mémoire ne détecte pas un élément omis à la fois de
 la source fournie et de la relecture. L’exhaustivité de l’inventaire réel
 reste à établir séparément. Scénario non exécuté.
+
+### Couverture des tours d’une préparation v3
+
+Le candidat privé `verify_historical_inventory_in_tx` traite une préparation
+non vide dont tous les tours sont au format natif v3. Sous la transaction
+immédiate et les gardes de l’appelant, il recalcule chaque correspondance à
+partir des lignes courantes, vérifie les octets fournis et rapproche les
+identifiants de ceux de `main.preparation_turns` pour cette préparation.
+Une omission commune aux deux listes fournies laisse un identifiant SQL sans
+correspondance et produit `preparation-transition-inventory-mismatch`.
+Le contrôle ne modifie aucune ligne. Les erreurs de lecture, de finalisation
+SQL et d’observation de la racine restent distinctes.
+
+Le scénario privé prévoit un témoin complet, une omission commune, un autre
+parent, une ligne modifiée après projection et une reprise après restauration.
+Il reste à exécuter. Cette comparaison ne prouve ni l’exhaustivité des autres
+préparations ou des fichiers, ni la provenance de l’original, ni l’autorité
+courante. Elle ne publie aucun reçu et ne couvre pas une transition mixte.
