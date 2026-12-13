@@ -2196,7 +2196,7 @@ compilation externe hors ligne).
 
 ## Lecture locale des vues Work sous BLP
 
-`work show WORK` et `task review-status WORK` partagent le même périmètre de
+`work show WORK`, `resume WORK` et `task review-status WORK` partagent le même périmètre de
 lecture, en JSON et en texte FR/EN. Dans une racine avec politique BLP, fournir
 le jeton local par `SWARM_TRUST_TOKEN` dans le seul processus lecteur. Ne pas
 le mettre en argument ni le transmettre au fournisseur. La session seule ne
@@ -2222,7 +2222,7 @@ ni l’intégrité, ni un diagnostic sur des étiquettes fournies ne confèrent 
 droit de lire. Les données déjà remises ne sont pas révocables.
 
 Le contrôle précède la projection puis se répète sous réservation Trust partagée
-jusqu’au flush. Un retrait validé avant cette seconde vérification interdit la
+jusqu’au flush. Un retrait validé avant la vérification de sortie interdit la
 sortie. Une sortie déjà engagée peut retarder un changement Trust si le lecteur
 est lent. Aucun verrou Work n’est conservé pendant l’émission. En cas d’erreur
 de sortie ou de libération, des octets ont pu partir. Le refus de lecture ne
@@ -2244,6 +2244,37 @@ l’empreinte, arrête ses deux lecteurs avant la réservation, applique le
 retrait, réattribue la classe inchangée et exige deux refus JSON sans sortie
 standard. Les identités sont fictives. Conserver les traces en privé.
 
+### Publication du résumé par resume WORK
+
+Raccord proposé, en attente de qualification. `resume WORK` utilise la même
+vue que `work show WORK` et publie aussi `.swarm/views/WORK.md`. Après
+contrôle initial du lecteur, la projection prend la réservation exclusive
+Work. Le moteur revalide les droits sous Trust partagé avant de remplacer
+le fichier. Un refus à ce stade laisse le fichier antérieur intact.
+Le moteur libère Trust puis Work et la CLI vérifie à nouveau les droits
+avant la sortie. Un refus à ce dernier contrôle laisse le résumé publié
+et stdout vide. Une erreur après renommage ne garantit aucun retour arrière.
+La liste `resume` sans identifiant et les rendus après mutation sont hors
+de ce raccord. Les droits système sur les fichiers restent nécessaires.
+
+```mermaid
+flowchart TD
+    A["Contrôle du lecteur avant projection"] -->|Autorisé| B["Work exclusif, calcul du résumé"]
+    A -->|Refus| F["Ancien fichier préservé, stdout vide"]
+    B --> C{"Trust partagé, publication autorisée ?"}
+    C -->|Non| F
+    C -->|Oui| D["Remplacement atomique du Markdown"]
+    D --> E["Libérer Trust puis Work"]
+    E --> G{"Nouveau contrôle Trust avant sortie"}
+    G -->|Refus| H["Résumé déjà publié, stdout vide"]
+    G -->|Autorisé| I["Fermer la base, écrire et vider la sortie sous Trust"]
+```
+
+Pour le banc GDB ci-dessus, ajouter séparément `resume-file` puis
+`resume-output` après le chemin du profil, chaque fois dans un nouveau
+dossier. Ces variantes visent respectivement le retrait avant remplacement
+et après remplacement avant stdout. Elles comparent identité du fichier
+et contenu, puis demandent une nouvelle publication à un opérateur habilité.
 
 ### Lecteur de reçus natifs SR2 (étape lecteur)
 

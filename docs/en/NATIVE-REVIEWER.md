@@ -2092,7 +2092,7 @@ build disk offline).
 
 ## Local Work views under BLP
 
-`work show WORK` and `task review-status WORK` share one read scope for JSON
+`work show WORK`, `resume WORK` and `task review-status WORK` share one read scope for JSON
 and FR/EN text. On a Root with BLP configured, pass the local credential via
 `SWARM_TRUST_TOKEN` to the reader process only. Keep it out of arguments and
 provider environments. A session alone grants no access. Roots without policy
@@ -2113,7 +2113,7 @@ attribute under each new policy revision and after storage migration. Integrity,
 admin status and supplied-label diagnostics never replace clearance.
 
 The reader checks access before projection and again under a shared Trust
-reservation through flush. Withdrawal committed before the second check blocks
+reservation through flush. Withdrawal committed before the output check blocks
 output. A slow sink can delay Trust changes after output starts. No Work lock
 is held through output. Output or release errors may follow visible bytes.
 A read refusal does not revoke service rights or accept any task. Other commands,
@@ -2132,6 +2132,36 @@ binary digest, stops both readers before reservation, applies withdrawal,
 rebinds the unchanged classification and requires two JSON refusals with
 empty stdout. Identities are synthetic. Keep the traces private.
 
+### Summary publication by resume WORK
+
+Proposed change awaiting qualification. `resume WORK` uses the same view as
+`work show WORK` and also publishes `.swarm/views/WORK.md`. After the initial
+reader check the engine projects under an exclusive Work reservation and
+rechecks under shared Trust before replacing the file. A refusal here
+leaves the previous file intact. The engine releases Trust then Work and
+the CLI rechecks access before output. A refusal at this point leaves the
+published summary in place with empty stdout. Errors after rename do not
+guarantee rollback. Bare `resume` listing and post-mutation rendering are
+outside this change. Filesystem protections remain necessary.
+
+```mermaid
+flowchart TD
+    A["Check reader before projection"] -->|Allowed| B["Exclusive Work, compute summary"]
+    A -->|Denied| F["Previous file preserved, empty stdout"]
+    B --> C{"Shared Trust, publication allowed?"}
+    C -->|No| F
+    C -->|Yes| D["Atomically replace Markdown"]
+    D --> E["Release Trust then Work"]
+    E --> G{"Fresh Trust check before output"}
+    G -->|Denied| H["Published summary remains, empty stdout"]
+    G -->|Allowed| I["Close store, write and flush under Trust"]
+```
+
+Append `resume-file` or `resume-output` after the profile path in the GDB
+command above, with a fresh output directory for each. These variants target
+withdrawal before replacement and after replacement before stdout respectively.
+They compare file identity and contents and then request republication by
+an authorized operator.
 
 ### SR2 native receipt reader (reader stage)
 

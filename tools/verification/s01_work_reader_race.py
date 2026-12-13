@@ -1,15 +1,18 @@
-"""SWARM2 read-only disclosure race. Use a fresh isolated fixture, stop both owned CLIs
-after rendering and before the release reservation. Revoke and rebind via public Trust;
-assert no payload escaped. No live state or test-only compiler features."""
+"""Exercise the two read-only views by default, or resume on a separate fresh Work.
+Use resume-file for withdrawal just before atomic publication, resume-output for
+withdrawal after publication but before stdout. Require a positive witness and
+an unchanged file across refusal. No live state or test-only compiler features."""
 
+from contextlib import ExitStack
 import hashlib, json, os, sys, subprocess, shlex
 from pathlib import Path
 from delivery_storage import admitted_evidence
 import runtime510_managed_nominal as n
 
-if not __debug__ or len(sys.argv) != 3:
+mode = sys.argv[3] if len(sys.argv) == 4 else "views"
+if not __debug__ or len(sys.argv) not in (3, 4) or mode not in ("views", "resume-file", "resume-output"):
     raise SystemExit(
-        "use python3 -B s01_work_reader_race.py FRESH_OUTPUT PROFILE_RESULT_JSON"
+        "use python3 -B s01_work_reader_race.py FRESH_OUTPUT PROFILE_RESULT_JSON [resume-file|resume-output]"
     )
 mount, base = admitted_evidence(Path(__file__).resolve().parents[2], writable=True)
 output = Path(sys.argv[1]).resolve()
@@ -43,15 +46,31 @@ def change(op, body):
 change("blp-object-attribute", n.work_attribute(f.root, f.work, 1))
 env = dict(f.environment, LC_ALL="C", SWARM_TRUST_TOKEN=n.READER)
 children = []
+held = ExitStack()
 try:
-    for args in [["work", "show"], ["task", "review-status"]]:
-        name = args[1]
+    commands = [["work", "show"], ["task", "review-status"]] if mode == "views" else [["resume"]]
+    for args in commands:
+        name = args[-1]
         cli = [str(binary), *args, f.work, "--root", str(f.root), "--json"]
+        if mode != "views":
+            for lang in ("fr", "en"):
+                positive = subprocess.run(
+                    [*cli[:-1], "--lang", lang], env=env, capture_output=True, stdin=subprocess.DEVNULL
+                )
+                (output / (lang + ".positive")).write_bytes(positive.stdout)
+                assert positive.returncode == 0 and positive.stdout and not positive.stderr
+                assert positive.stdout == (f.root / ".swarm" / "views" / (f.work + ".md")).read_bytes() + b"\n"
         before = subprocess.run(
             cli, env=env, capture_output=True, stdin=subprocess.DEVNULL
         )
         assert before.returncode == 0 and f.work in before.stdout.decode()
         (output / (name + ".positive")).write_bytes(before.stdout)
+        if mode != "views":
+            view = f.root / ".swarm" / "views" / (f.work + ".md")
+            expected = json.loads(before.stdout)["resume_markdown"].encode()
+            assert expected and view.read_bytes() == expected
+            # Keep the old inode live so even a same-byte replacement is visible.
+            original = held.enter_context(view.open("rb"))
         log = (output / (name + ".gdb")).open("x")
         stdout = output / (name + ".stdout")
         stderr = output / (name + ".stderr")
@@ -66,6 +85,7 @@ try:
             "-ex",
             "rbreak reserve_work_reader",
             "-ex",
+            *(["-ex", "ignore 1 1"] if mode == "resume-output" else []),
             f"run {shlex.join(cli[1:])} >{shlex.quote(str(stdout))} 2>{shlex.quote(str(stderr))}",
             "-ex",
             "echo STOP_HERE\\n",
@@ -92,6 +112,10 @@ try:
                 break
         assert hit and stdout.read_bytes() == b"", name
         print("held", name, flush=True)
+    if mode != "views":
+        at_stop = held.enter_context(view.open("rb"))
+        assert os.path.sameopenfile(original.fileno(), at_stop.fileno()) == (mode == "resume-file")
+        assert at_stop.read() == expected
     data = change("blp-show", {})
     policy = data["record"]["history"][-1]["policy"]
     policy["clearances"]["fixture-reader"] = dict(level="public", compartments=[])
@@ -119,8 +143,31 @@ try:
         assert "work-reader-access-denied" in error["failure"][
             "causes"
         ] and f.work not in str(error)
-        print("PASS late withdrawal", name)
+        if mode != "views":
+            assert os.path.samestat(os.fstat(at_stop.fileno()), view.stat())
+            assert view.read_bytes() == expected
+            for lang in ("fr", "en"):
+                denied = subprocess.run(
+                    [*cli[:-1], "--lang", lang], env=env, capture_output=True, stdin=subprocess.DEVNULL
+                )
+                (output / (lang + ".stderr")).write_bytes(denied.stderr)
+                (output / (lang + ".stdout")).write_bytes(denied.stdout)
+                assert denied.returncode == 2 and not denied.stdout and denied.stderr
+                assert f.work.encode() not in denied.stderr
+                assert os.path.samestat(os.fstat(at_stop.fileno()), view.stat())
+                assert view.read_bytes() == expected
+            recovery = subprocess.run(
+                cli, env=dict(env, SWARM_TRUST_TOKEN=n.ADMIN),
+                capture_output=True, stdin=subprocess.DEVNULL
+            )
+            (output / "recovery.stdout").write_bytes(recovery.stdout)
+            (output / "recovery.stderr").write_bytes(recovery.stderr)
+            assert recovery.returncode == 0 and not recovery.stderr
+            assert not os.path.samestat(os.fstat(at_stop.fileno()), view.stat())
+            assert view.read_bytes() == json.loads(recovery.stdout)["resume_markdown"].encode()
+        print("PASS late withdrawal", name, mode)
 finally:
+    held.close()
     for proc, log, name in children:
         if proc.poll() is None:
             proc.communicate("quit\n")
