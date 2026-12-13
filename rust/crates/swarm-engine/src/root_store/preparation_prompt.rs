@@ -387,8 +387,8 @@ pub fn project_historical_prompt_bf25(
 /// supplies the Root project path (distinct from prompt context), complete
 /// policy history and original assembly inputs. Returns private rows grouped
 /// by revision, not an admission or an authorization to publish them.
-pub(super) fn project_historical_labels(
-    history: &crate::trust::confidentiality::Record,
+pub(super) fn project_historical_labels<'h>(
+    history: &'h crate::trust::confidentiality::Record,
     root_project: &[u8],
     historical: &[u8],
     prompt: &str,
@@ -396,7 +396,7 @@ pub(super) fn project_historical_labels(
     instructions: &str,
     plan: Option<&str>,
     data: &Value,
-) -> Result<Vec<Vec<Vec<u8>>>, E> {
+) -> Result<crate::trust::confidentiality::slice_v2::HistoricalPreview<'h>, E> {
     let witness = historical_witness(historical, prompt, project, instructions, plan, data)?;
     witness.verify(prompt)?;
     crate::trust::confidentiality::slice_v2::project(
@@ -597,15 +597,49 @@ mod bf25_tests {
                 "policy":policy,"attributions":attrs
             })
         };
-        let mut history: crate::trust::confidentiality::Record =
+        let history: crate::trust::confidentiality::Record =
             serde_json::from_value(serde_json::json!({
                 "schema_version":1,"history":[entry(1,labels),entry(2,vec![])]
             }))
             .unwrap();
-        let run = |h: &crate::trust::confidentiality::Record, path: &[u8], raw: &[u8]| {
-            project_historical_labels(h, path, raw, &prompt, Some("α"), "β", None, &input)
+        let run = |path: &[u8], raw: &[u8]| {
+            project_historical_labels(&history, path, raw, &prompt, Some("α"), "β", None, &input)
         };
-        let rows = run(&history, b"/p", &original).unwrap();
+        let preview = run(b"/p", &original).unwrap();
+        let rows = preview.rows().to_vec();
+        let check = |rows: &[Vec<Vec<u8>>]| preview.verify(rows).map(|_| ());
+        check(&rows).unwrap();
+        let first = prompt
+            .as_bytes()
+            .get(manifest.parts[0].start..manifest.parts[0].end)
+            .unwrap();
+        use swarm_protection_contract::{digest, DigestDomain, DigestReference};
+        let key = DigestReference::from_parts(
+            DigestDomain::Slice,
+            digest(DigestDomain::Slice, &[first]).unwrap(),
+        );
+        let mut initial = history.clone();
+        initial.history.truncate(1);
+        let active = project_historical_labels(
+            &initial,
+            b"/p",
+            &original,
+            &prompt,
+            Some("α"),
+            "β",
+            None,
+            &input,
+        )
+        .unwrap();
+        let index = active.verify(active.rows()).unwrap();
+        assert!(index.resolve(&policy, 1, b"/p", &key).unwrap().level == "internal");
+        assert!(matches!(
+            preview
+                .verify(&rows)
+                .unwrap()
+                .resolve(&policy, 2, b"/p", &key),
+            Err(E::Refused("blp-classification-required"))
+        ));
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].len(), keys.len());
         assert!(rows[1].is_empty());
@@ -618,12 +652,39 @@ mod bf25_tests {
                     && item.get("canonical_digest").is_none()
             );
         }
-        assert!(run(&history, b"/q", &original).is_err());
+        let mut duplicate = rows.clone();
+        duplicate[0].push(rows[0][0].clone());
+        let mut changed = rows.clone();
+        changed[0][0] = std::str::from_utf8(&rows[0][0])
+            .unwrap()
+            .replacen(r#""actor":"admin""#, r#""actor":"other""#, 1)
+            .into_bytes();
+        let other: Value = serde_json::from_slice(&changed[0][0]).unwrap();
+        assert!(other["actor"] == "other");
+        for bad in [rows[..1].to_vec(), duplicate, changed] {
+            assert!(matches!(
+                check(&bad),
+                Err(E::Refused("blp-attribution-projection-mismatch"))
+            ));
+            check(&rows).unwrap();
+        }
+        assert!(run(b"/q", &original).is_err());
         let (_, alternate) = assemble(None, "αβ", None, &input).unwrap();
-        assert!(run(&history, b"/p", &crate::encode_model(&alternate).unwrap()).is_err());
-        assert!(run(&history, b"/p", &original).unwrap() == rows);
-        history.history.remove(0);
-        assert!(run(&history, b"/p", &original).is_err());
+        assert!(run(b"/p", &crate::encode_model(&alternate).unwrap()).is_err());
+        run(b"/p", &original).unwrap().verify(&rows).unwrap();
+        let mut broken = history.clone();
+        broken.history.remove(0);
+        assert!(project_historical_labels(
+            &broken,
+            b"/p",
+            &original,
+            &prompt,
+            Some("α"),
+            "β",
+            None,
+            &input
+        )
+        .is_err());
     }
 
     #[test]

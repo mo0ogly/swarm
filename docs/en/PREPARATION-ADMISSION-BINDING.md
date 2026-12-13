@@ -262,3 +262,10 @@ An old row grants no current rights. This in-memory operation rewrites no
 record and establishes neither source completeness nor durable transition.
 The recipe covers changed origins with equal text, distinct line endings,
 a foreign project and recovery on the original inputs.
+
+The preview borrows the verified historical record. Before indexing rows
+read back, it requires byte equality with the expected projection in order,
+including empty groups. The projection test covers an omitted final revision,
+a repeated row and a change to the actor alone. It distinguishes an initial
+label from refusal after withdrawal. The resulting index cannot certify
+record freshness or authorization at the point of effect.

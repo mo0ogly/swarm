@@ -281,3 +281,11 @@ ne donne aucun droit courant. Cette opération en mémoire ne réécrit aucun
 registre et ne prouve ni l’exhaustivité des sources ni une transition durable.
 La recette prévoit un changement d’origine à texte égal, des fins de ligne
 distinctes, un projet étranger et une reprise sur les données initiales.
+
+La prévisualisation conserve une référence au registre historique vérifié.
+Avant d’indexer les lignes relues, elle exige leur égalité octet par octet
+avec la projection attendue, dans le même ordre et avec les mêmes groupes
+vides. Le test de projection prévoit l’omission de la dernière révision,
+une ligne répétée et la substitution de l’acteur seul. Il distingue le droit
+initial du refus après retrait. L’index obtenu ne certifie pas la fraîcheur
+du registre ni la possession d’une autorisation au point d’effet.

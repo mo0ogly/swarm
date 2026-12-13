@@ -183,16 +183,53 @@ fn map_bytes(raw: &[u8]) -> Result<(String, DigestReference), E> {
     ))
 }
 
+/// Private projection tied to the exact borrowed historical policy entries.
+/// No public constructor or deserializer may accept expected rows from storage.
+/// The caller still owes independent custody of the original record and inputs.
+pub(crate) struct HistoricalPreview<'a> {
+    history: &'a super::Record,
+    rows: Vec<Vec<Vec<u8>>>,
+}
+
+impl<'a> HistoricalPreview<'a> {
+    /// Borrow the expected private rows in revision and original entry order.
+    /// No publication, authorization, logging or storage access.
+    pub(crate) fn rows(&self) -> &[Vec<Vec<u8>>] {
+        &self.rows
+    }
+
+    /// Check bounded candidate rows against the reconstructed bytes, including
+    /// empty revisions and all actor metadata, before indexing. Never accept
+    /// a supplied policy or infer current access from a past classification.
+    /// This proves equality within the supplied projection, not authenticity.
+    pub(crate) fn verify(&self, candidate: &[Vec<Vec<u8>>]) -> Result<SliceIndex<'a>, E> {
+        if candidate.len() != self.history.history.len() || candidate != self.rows.as_slice() {
+            return Err(E::Refused("blp-attribution-projection-mismatch"));
+        }
+        let rows: Vec<Vec<&[u8]>> = candidate
+            .iter()
+            .map(|group| group.iter().map(Vec::as_slice).collect())
+            .collect();
+        let history: &'a super::Record = self.history;
+        SliceIndex::history(
+            history
+                .history
+                .iter()
+                .zip(&rows)
+                .map(|(entry, group)| (&entry.policy, entry.revision, group.as_slice())),
+        )
+    }
+}
 /// Build a private, ordered preview for a verified historical prompt only.
 /// Caller supplies all verified producer slices, protected project and record.
 /// Duplicate bytes coalesce. Refuse ambiguous mappings, malformed history
 /// and any slice with no attribution in any revision. No current authority,
 /// writes, or implicit transfer of a withdrawn label to a later revision.
-pub(crate) fn project<'a>(
-    history: &super::Record,
+pub(crate) fn project<'a, 'h>(
+    history: &'h super::Record,
     project: &[u8],
     slices: impl IntoIterator<Item = &'a [u8]>,
-) -> Result<Vec<Vec<Vec<u8>>>, E> {
+) -> Result<HistoricalPreview<'h>, E> {
     history.validate().map_err(|e| E::Trust(Box::new(e)))?;
     let mut keys = HashMap::new();
     let mut targets = HashMap::new();
@@ -248,7 +285,7 @@ pub(crate) fn project<'a>(
     if seen.len() != keys.len() {
         return Err(E::Refused("blp-classification-required"));
     }
-    Ok(out)
+    Ok(HistoricalPreview { history, rows: out })
 }
 
 #[test]
