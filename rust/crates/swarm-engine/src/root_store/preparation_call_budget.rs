@@ -1,3 +1,4 @@
+//! SQL references here target main explicitly, independent of temporary namesakes.
 //! root_store/preparation_call_budget.rs — preparation AI call budget
 //! reservation over `preparation_reservations`, executed inside the
 //! caller-owned transaction (no `BEGIN`/`COMMIT` here). This establishes no
@@ -31,16 +32,16 @@ const WITNESS_UNMATCHED: &str = "preparation-budget-witness-unmatched";
 
 // Exact Go preparation reservation grouping, including planning_calls. `?1`
 // lets ledger_sum bind both union branches without regrouping floating sums.
-const PREPARATION_USED_ROWS: &str = "SELECT amount FROM preparation_reservations WHERE preparation_id=? AND state IN ('reserved','estimated')";
-const PREPARATION_USED_SUM: &str = "SELECT coalesce(sum(amount),0) FROM preparation_reservations WHERE preparation_id=? AND state IN ('reserved','estimated')";
-const AGENT_ASSIST_ROWS: &str = "SELECT amount FROM reservations WHERE work_id=?1 AND state IN ('reserved','estimated') UNION ALL SELECT amount FROM assist_reservations WHERE work_id=?1 AND state IN ('reserved','estimated')";
-const AGENT_ASSIST_SUM: &str = "SELECT coalesce(sum(amount),0) FROM (SELECT amount FROM reservations WHERE work_id=?1 AND state IN ('reserved','estimated') UNION ALL SELECT amount FROM assist_reservations WHERE work_id=?1 AND state IN ('reserved','estimated'))";
-const PREPARATION_WORK_ROWS: &str = "SELECT work_amount FROM preparation_reservations WHERE work_id=? AND state IN ('reserved','estimated')";
-const PREPARATION_WORK_SUM: &str = "SELECT coalesce(sum(work_amount),0) FROM preparation_reservations WHERE work_id=? AND state IN ('reserved','estimated')";
+const PREPARATION_USED_ROWS: &str = "SELECT amount FROM main.preparation_reservations WHERE preparation_id=? AND state IN ('reserved','estimated')";
+const PREPARATION_USED_SUM: &str = "SELECT coalesce(sum(amount),0) FROM main.preparation_reservations WHERE preparation_id=? AND state IN ('reserved','estimated')";
+const AGENT_ASSIST_ROWS: &str = "SELECT amount FROM main.reservations WHERE work_id=?1 AND state IN ('reserved','estimated') UNION ALL SELECT amount FROM main.assist_reservations WHERE work_id=?1 AND state IN ('reserved','estimated')";
+const AGENT_ASSIST_SUM: &str = "SELECT coalesce(sum(amount),0) FROM (SELECT amount FROM main.reservations WHERE work_id=?1 AND state IN ('reserved','estimated') UNION ALL SELECT amount FROM main.assist_reservations WHERE work_id=?1 AND state IN ('reserved','estimated'))";
+const PREPARATION_WORK_ROWS: &str = "SELECT work_amount FROM main.preparation_reservations WHERE work_id=? AND state IN ('reserved','estimated')";
+const PREPARATION_WORK_SUM: &str = "SELECT coalesce(sum(work_amount),0) FROM main.preparation_reservations WHERE work_id=? AND state IN ('reserved','estimated')";
 const PLANNING_ROWS: &str =
-    "SELECT estimate FROM planning_calls WHERE work_id=? AND state!='released'";
+    "SELECT estimate FROM main.planning_calls WHERE work_id=? AND state!='released'";
 const PLANNING_SUM: &str =
-    "SELECT coalesce(sum(estimate),0) FROM planning_calls WHERE work_id=? AND state!='released'";
+    "SELECT coalesce(sum(estimate),0) FROM main.planning_calls WHERE work_id=? AND state!='released'";
 
 /// Witness of the one `reserved` row written by [`reserve`]. Its amounts are
 /// recorded reserves, never measured or actual cost, and possession grants no
@@ -136,7 +137,7 @@ pub(super) fn reserve(
         }
     }
     let mut statement = db
-        .prepare("INSERT INTO preparation_reservations(turn_id,preparation_id,work_id,amount,work_amount,state) VALUES(?,?,?,?,?,'reserved')")
+        .prepare("INSERT INTO main.preparation_reservations(turn_id,preparation_id,work_id,amount,work_amount,state) VALUES(?,?,?,?,?,'reserved')")
         .map_err(RootStoreError::Sql)?;
     let inserted = statement
         .execute(params![turn, p.id, p.work_id, amount, work_amount])
@@ -165,7 +166,7 @@ pub(super) fn verify(db: &Connection, witness: &Witness) -> Result<(), RootStore
 fn verify_state(db: &Connection, witness: &Witness, state: &str) -> Result<(), RootStoreError> {
     require_transaction(db)?;
     let mut statement = db
-        .prepare("SELECT count(*) FROM preparation_reservations WHERE turn_id=? AND preparation_id=? AND work_id=? AND amount=? AND work_amount=? AND state=?")
+        .prepare("SELECT count(*) FROM main.preparation_reservations WHERE turn_id=? AND preparation_id=? AND work_id=? AND amount=? AND work_amount=? AND state=?")
         .map_err(RootStoreError::Sql)?;
     let matched = statement
         .query_row(
@@ -190,27 +191,32 @@ fn verify_state(db: &Connection, witness: &Witness, state: &str) -> Result<(), R
 /// Moves the witnessed reservation from `reserved` to `estimated`; the caller
 /// must invoke it before any possible provider contact. This function itself
 /// performs no network, process, permission or provider action. Refuses when
-/// the turn row is missing or not `running` (Go: "interrupted") and when the
+/// the turn belongs to a different preparation, is missing or is not `running` (Go: "interrupted") and when the
 /// exact reserved witness row does not change exactly one row — already
 /// `estimated` or `released`, missing, or drifted. Afterwards the reservation
 /// is never automatically released, even without provider usage.
 pub(super) fn mark_attempt(db: &Connection, witness: &Witness) -> Result<(), RootStoreError> {
     require_transaction(db)?;
     let mut statement = db
-        .prepare("SELECT status FROM preparation_turns WHERE id=?")
+        .prepare("SELECT status,preparation_id FROM main.preparation_turns WHERE id=?")
         .map_err(RootStoreError::Sql)?;
     let status = statement
-        .query_row(params![witness.turn], |row| row.get::<_, String>(0))
+        .query_row(params![witness.turn], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
         .map_err(|error| match error {
             rusqlite::Error::QueryReturnedNoRows => RootStoreError::Refused(TURN_MISSING),
             other => RootStoreError::Sql(other),
         });
-    let status = finished(status, statement.finalize().map_err(RootStoreError::Sql))?;
+    let (status, parent) = finished(status, statement.finalize().map_err(RootStoreError::Sql))?;
+    if parent != witness.prep {
+        return Err(RootStoreError::Refused(WITNESS_UNMATCHED));
+    }
     if status != "running" {
         return Err(RootStoreError::Refused(TURN_NOT_RUNNING));
     }
     let mut statement = db
-        .prepare("UPDATE preparation_reservations SET state='estimated' WHERE turn_id=? AND preparation_id=? AND work_id=? AND amount=? AND work_amount=? AND state='reserved'")
+        .prepare("UPDATE main.preparation_reservations SET state='estimated' WHERE turn_id=? AND preparation_id=? AND work_id=? AND amount=? AND work_amount=? AND state='reserved'")
         .map_err(RootStoreError::Sql)?;
     let changed = statement
         .execute(params![
@@ -243,7 +249,7 @@ pub(super) fn verify_settlement(db: &Connection, s: &Settlement) -> Result<(), R
 /// after triggers. Caller rechecks returned witness after its remaining writes.
 pub(super) fn release_unstarted(db: &Connection, turn: &str) -> Result<Settlement, RootStoreError> {
     require_transaction(db)?;
-    let mut statement=db.prepare("SELECT r.preparation_id,r.work_id,r.amount,r.work_amount,r.state FROM preparation_reservations r JOIN preparation_turns t ON t.id=r.turn_id AND t.preparation_id=r.preparation_id WHERE r.turn_id=?1").map_err(RootStoreError::Sql)?;
+    let mut statement=db.prepare("SELECT r.preparation_id,r.work_id,r.amount,r.work_amount,r.state FROM main.preparation_reservations r JOIN main.preparation_turns t ON t.id=r.turn_id AND t.preparation_id=r.preparation_id WHERE r.turn_id=?1").map_err(RootStoreError::Sql)?;
     let row = statement
         .query_row([turn], |r| {
             Ok((
@@ -268,7 +274,7 @@ pub(super) fn release_unstarted(db: &Connection, turn: &str) -> Result<Settlemen
         return Err(RootStoreError::Refused(RESERVATION_STATE));
     }
     let expected = if state == "reserved" {
-        let mut statement=db.prepare("UPDATE preparation_reservations SET state='released' WHERE turn_id=? AND state='reserved'").map_err(RootStoreError::Sql)?;
+        let mut statement=db.prepare("UPDATE main.preparation_reservations SET state='released' WHERE turn_id=? AND state='reserved'").map_err(RootStoreError::Sql)?;
         let changed = statement.execute([turn]).map_err(RootStoreError::Sql);
         if finished(changed, statement.finalize().map_err(RootStoreError::Sql))? != 1 {
             return Err(RootStoreError::Refused(RESERVATION_STATE));
@@ -308,6 +314,35 @@ mod tests {
         verify_state(&db, &w, "estimated").unwrap();
         assert!(mark_attempt(&db, &w).is_err());
     }
+    /// Reuse one reservation across a parent mismatch and recovery. The
+    /// temporary copies retain the original valid terms throughout.
+    #[test]
+    fn main_turn_parent_required_before_estimation() {
+        let db = fixture();
+        let p = Preparation { id: "prep".into(), ..Default::default() };
+        let w = reserve(&db, &p, "turn").unwrap();
+        verify(&db, &w).unwrap();
+        db.execute_batch(
+            "CREATE TEMP TABLE preparation_turns AS SELECT * FROM main.preparation_turns;
+             CREATE TEMP TABLE preparation_reservations AS SELECT * FROM main.preparation_reservations;
+             UPDATE main.preparation_turns SET preparation_id='other' WHERE id='turn';",
+        ).unwrap();
+        assert!(matches!(
+            mark_attempt(&db, &w),
+            Err(RootStoreError::Refused(WITNESS_UNMATCHED))
+        ));
+        verify(&db, &w).unwrap();
+        db.execute("UPDATE main.preparation_turns SET preparation_id='prep' WHERE id='turn'", []).unwrap();
+        let current = existing(&db, &p, "turn").unwrap();
+        mark_attempt(&db, &current).unwrap();
+        release_unstarted(&db, "turn").unwrap();
+        verify_state(&db, &w, "estimated").unwrap();
+        for (schema, expected) in [("main", "estimated"), ("temp", "reserved")] {
+            let sql = format!("SELECT state FROM {schema}.preparation_reservations WHERE turn_id='turn'");
+            assert_eq!(db.query_row(&sql, [], |row| row.get::<_, String>(0)).unwrap(), expected);
+        }
+    }
+
     #[test]
     fn prep_limit_and_corrupt_ledger_refuse_without_insert() {
         let db = fixture();
@@ -367,7 +402,7 @@ pub(super) fn existing(
     id: &str,
 ) -> Result<Witness, RootStoreError> {
     require_transaction(db)?;
-    let mut s=db.prepare("SELECT preparation_id,work_id,amount,work_amount FROM preparation_reservations WHERE turn_id=? AND state='reserved'").map_err(RootStoreError::Sql)?;
+    let mut s=db.prepare("SELECT preparation_id,work_id,amount,work_amount FROM main.preparation_reservations WHERE turn_id=? AND state='reserved'").map_err(RootStoreError::Sql)?;
     let w = s
         .query_row([id], |r| {
             Ok(Witness {

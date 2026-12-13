@@ -305,3 +305,11 @@ insertion, update and readback explicitly target `main.preparation_turns`.
 The historical scenario introduces an empty temporary namesake and checks
 that insertion leaves it untouched. Other tables and connection privileges
 remain unqualified.
+
+Eight neighbouring turn queries also use SQLite main in dialogue, proposal,
+reads, historical recovery and both budget modules. Release joins the turn and
+reservation in that database. Before moving reserved to estimated, mark_attempt
+requires the same preparation ID. A mismatch returns preparation-budget-witness-unmatched
+before estimation. The preparation-calls-rust scenario restores the parent on
+the same reservation with two temporary namesakes. No budget limits change.
+Queries outside these paths remain outside the scope of this check.

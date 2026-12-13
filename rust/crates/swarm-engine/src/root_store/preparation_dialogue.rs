@@ -1,3 +1,4 @@
+//! SQL references here target main explicitly, independent of temporary namesakes.
 //! Dialogue projection, never a process supervisor or provider runner.
 use super::{RootStoreError as E,finished,preparation_read::{body,cause}};
 use crate::{Preparation,PreparationTurn};
@@ -21,7 +22,7 @@ pub(crate) const ACCESS_DENIED: &str = "blp-dialogue-access-denied";
 /// Private prompt text is dropped and its DTO cannot serialize it. SQL/codec/
 /// allocation/finalization failures retain original causes; no truncation/cap.
 pub(super) fn read(db:&Connection,p:&Preparation,method:Option<&str>,root:&super::RootInstanceIdentity)->Result<Vec<PreparationTurn>,E>{
-    let mut statement=db.prepare("SELECT id,preparation_id,status,body FROM preparation_turns WHERE preparation_id=?1 ORDER BY rowid").map_err(E::Sql)?;
+    let mut statement=db.prepare("SELECT id,preparation_id,status,body FROM main.preparation_turns WHERE preparation_id=?1 ORDER BY rowid").map_err(E::Sql)?;
     let result=(||{
         let mut rows=statement.query([&p.id]).map_err(E::Sql)?;
         let mut out=Vec::new();

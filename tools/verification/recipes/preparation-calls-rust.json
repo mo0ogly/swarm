@@ -56,7 +56,10 @@
     "tests/fixture_area.py",
     "rust/crates/swarm-engine/examples/memory_source_fixture.rs",
     "rust/crates/swarm-engine/src/root_store/preparation_call_legacy.rs",
-    "rust/crates/swarm-engine/src/root_store/preparation_prompt.rs"
+    "rust/crates/swarm-engine/src/root_store/preparation_prompt.rs",
+    "rust/crates/swarm-engine/src/root_store/preparation_budget.rs",
+    "rust/crates/swarm-engine/src/root_store/preparation_call/native4.rs",
+    "rust/crates/swarm-engine/src/root_store/preparation_call/native4/receipt.rs"
   ],
   "environment": {
     "CARGO_INCREMENTAL": "0",
@@ -178,8 +181,8 @@
       ],
       "expected_exit": 0,
       "required_stdout": [
-        "running 18 tests",
-        "test result: ok. 18 passed; 0 failed",
+        "running 38 tests",
+        "test result: ok. 38 passed; 0 failed",
         "test root_store::preparation_call::level_tests::levels_normalize_routing_without_inventing_a_choice ... ok",
         "test root_store::preparation_call::level_tests::private_versions_refuse_ambiguous_or_api_explicit_level ... ok",
         "test root_store::preparation_call::level_tests::v1_encoding_omits_new_field_and_v2_retains_exact_request ... ok",
@@ -197,7 +200,27 @@
         "test root_store::preparation_call::legacy::tests::amended_preserves_private_unknown_and_ordered_fields ... ok",
         "test root_store::preparation_call::legacy::tests::explicit_null_native_refuses_legacy_fallback ... ok",
         "test root_store::preparation_call::confidentiality_tests::captured_source_reuses_caller_transaction_and_refuses_corruption ... ok",
-        "test root_store::preparation_call::confidentiality_tests::recorded_sources_authentication_join_refusal_and_recovery ... ok"
+        "test root_store::preparation_call::confidentiality_tests::recorded_sources_authentication_join_refusal_and_recovery ... ok",
+        "test root_store::preparation_call::cli::level_tests::preparation_cli_parent_projects_workspace_helper_diagnostic ... ok",
+        "test root_store::preparation_call::cli::level_tests::preparation_cli_cleanup_respects_retained_workspace_identity ... ok",
+        "test root_store::preparation_call::cli::level_tests::preparation_cli_workspace_witness_codec_refuses_invalid_format ... ok",
+        "test root_store::preparation_call::cli::level_tests::preparation_cli_workspace_witness_keeps_channel_failure_distinct_from_absence ... ok",
+        "test root_store::preparation_call_budget::tests::main_turn_parent_required_before_estimation ... ok",
+        "test root_store::preparation_call::native4::tests::native4_checks_public_row_and_subject ... ok",
+        "test root_store::preparation_call::native4::tests::native4_requires_binding_and_provenance ... ok",
+        "test root_store::preparation_call::native4::tests::native4_rejects_substituted_receipt_root_and_prompt ... ok",
+        "test root_store::preparation_call::native4::tests::capture2_refuses_missing_null_and_duplicate_fields ... ok",
+        "test root_store::preparation_call::native4::tests::capture2_checks_all_eleven_components_and_recovers ... ok",
+        "test root_store::preparation_call::native4::tests::receipt2_binds_policy_request_and_classification ... ok",
+        "test root_store::preparation_call::native4::tests::receipt2_rejects_malformed_and_replays_original ... ok",
+        "test root_store::preparation_call::native4::tests::receipt2_refuses_wrong_name_and_recovers ... ok",
+        "test root_store::preparation_call::native4::tests::request2_matches_receipt_and_refuses_invalid_inputs ... ok",
+        "test root_store::preparation_call::native4::tests::receipt2_reads_private_frame_and_recovers ... ok",
+        "test root_store::preparation_call::native4::tests::slice2_rejects_mixed_and_ambiguous_rows ... ok",
+        "test root_store::preparation_call::native4::tests::slice2_remembers_prior_label_but_not_prior_access ... ok",
+        "test root_store::preparation_call::native4::tests::event_lookup_distinguishes_versions_and_recovers ... ok",
+        "test root_store::preparation_call::native4::tests::historical_intent_requires_original_and_recovers ... ok",
+        "test root_store::preparation_call::native4::tests::historical_sql_link_checks_root_and_recovers ... ok"
       ],
       "required_stderr": []
     },

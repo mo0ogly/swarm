@@ -1,3 +1,4 @@
+//! SQL references here target main explicitly, independent of temporary namesakes.
 //! Historical preparation estimates and provider declarations, never invoices.
 use super::{budget_history, finished, preparation_read::cause, RootStoreError as E};
 use crate::{Budget, GoFloat, Preparation, Usage};
@@ -62,7 +63,7 @@ pub(super) fn read(
 ) -> Result<PreparationBudgetView, E> {
     let budget = p.budget.as_deref().cloned().unwrap_or_else(Budget::default);
     crate::validate_budget(&budget).map_err(|e| cause("preparation-budget-stored-invalid", e))?;
-    let mut statement=db.prepare("SELECT amount,state FROM preparation_reservations WHERE preparation_id=?1 AND state IN ('reserved','estimated')").map_err(E::Sql)?;
+    let mut statement=db.prepare("SELECT amount,state FROM main.preparation_reservations WHERE preparation_id=?1 AND state IN ('reserved','estimated')").map_err(E::Sql)?;
     let totals = (|| {
         let mut reserved = 0.0;
         let mut estimated = 0.0;
@@ -86,7 +87,7 @@ pub(super) fn read(
         budget,reserved_usd:GoFloat(reserved),committed_estimate_usd:GoFloat(estimated),actual_cost_usd:None,
         policy:"Enveloppe estimative, pas une facture. Réservation avant envoi ; estimation engagée dès qu’un appel peut avoir démarré. Le coût rapporté et les jetons ne couvrent que les échanges qui les fournissent."
     },work:None,turns:0,usage_turns:0,cost_turns:0,input_tokens:0,output_tokens:0};
-    let mut statement=db.prepare("SELECT id,status,CAST(body AS BLOB) FROM preparation_turns WHERE preparation_id=?1 ORDER BY id").map_err(E::Sql)?;
+    let mut statement=db.prepare("SELECT id,status,CAST(body AS BLOB) FROM main.preparation_turns WHERE preparation_id=?1 ORDER BY id").map_err(E::Sql)?;
     let turns = (|| {
         let mut rows = statement.query([&p.id]).map_err(E::Sql)?;
         while let Some(row) = rows.next().map_err(E::Sql)? {

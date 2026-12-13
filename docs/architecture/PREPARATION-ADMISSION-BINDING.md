@@ -327,3 +327,13 @@ lecture du corps, insertion, mise à jour et relecture ciblent explicitement
 `main.preparation_turns`. La recette historique prévoit une table temporaire
 homonyme vide et vérifie que l’insertion ne la touche pas. Cette contrainte
 de nommage ne qualifie ni les autres tables ni les droits de la connexion.
+
+Les huit requêtes voisines sur les tours utilisent aussi le schéma SQLite
+`main` dans le dialogue, la proposition, les lectures, la reprise historique
+et les deux modules de budget. La jointure de libération associe tour et
+réservation dans cette même base. Avant de passer de reserved à estimated,
+mark_attempt exige le même identifiant de préparation. Une divergence refuse
+avec preparation-budget-witness-unmatched avant débit estimé. La recette
+preparation-calls-rust prévoit le retour au bon parent sur la même réservation
+en présence de deux tables temporaires homonymes. Aucun seuil budgétaire modifié.
+Ce contrôle local ne garantit pas les requêtes des autres sous-systèmes.

@@ -1,3 +1,4 @@
+//! SQL references here target main explicitly, independent of temporary namesakes.
 //! Stored preparation documents and current method observations.
 //! These reads never adopt a plan, authorize a launch or mutate preparation data.
 use super::{RootStore, RootStoreError as E};
@@ -66,7 +67,7 @@ fn preparation(row: &rusqlite::Row<'_>) -> Result<Preparation, E> {
 }
 /// Select one known row with parameterized SQL; no default ID or creation.
 pub(super) fn stored(db: &rusqlite::Connection, id: &str) -> Result<Preparation, E> {
-    let mut statement = db.prepare("SELECT id,work_id,revision,body FROM preparations WHERE id=?1").map_err(E::Sql)?;
+    let mut statement = db.prepare("SELECT id,work_id,revision,body FROM main.preparations WHERE id=?1").map_err(E::Sql)?;
     let result = (|| {
         let mut rows = statement.query([id]).map_err(E::Sql)?;
         let row = rows.next().map_err(E::Sql)?.ok_or(E::Refused("preparation-not-found"))?;
@@ -174,7 +175,7 @@ impl RootStore {
     /// and the whole list refuses before serving any byte.
     pub fn preparation_list(&self, reader_token: Option<&str>) -> Result<PreparationReadObservation<PreparationList>, E> {
         self.preparation_observed(|db, policy, causes| {
-            let mut statement = db.prepare("SELECT id,work_id,revision,body FROM preparations ORDER BY rowid DESC LIMIT ?1").map_err(E::Sql)?;
+            let mut statement = db.prepare("SELECT id,work_id,revision,body FROM main.preparations ORDER BY rowid DESC LIMIT ?1").map_err(E::Sql)?;
             let result = (|| {
                 let mut rows = statement.query([sql_limit(policy.list_limit)?]).map_err(E::Sql)?;
                 let mut preparations = Vec::new();
@@ -301,7 +302,7 @@ impl RootStore {
         self.preparation_observed(|db, policy, causes| {
             let mut p = stored(db, id)?; self.preparation_project(&mut p, policy, causes)?;
             super::preparation_dialogue::reader_verdict(self, db, &p, &recorded_turn_keys(db, &p)?, reader_token)?;
-            let mut statement = db.prepare("SELECT kind,revision,body FROM preparation_documents WHERE preparation_id=?1 AND kind=?2 AND revision<?3 ORDER BY revision DESC LIMIT ?4").map_err(E::Sql)?;
+            let mut statement = db.prepare("SELECT kind,revision,body FROM main.preparation_documents WHERE preparation_id=?1 AND kind=?2 AND revision<?3 ORDER BY revision DESC LIMIT ?4").map_err(E::Sql)?;
             let result = (|| {
                 let mut rows = statement.query(rusqlite::params![id, kind, before.unwrap_or(i64::MAX), sql_limit(policy.history_limit)?]).map_err(E::Sql)?;
                 let mut documents = Vec::new();
@@ -332,7 +333,7 @@ impl RootStore {
 /// frontiers inside their write transaction — same decision input, same
 /// zero-serve guarantee.
 pub(super) fn recorded_turn_keys(db:&rusqlite::Connection,p:&Preparation)->Result<Vec<crate::PreparationTurn>,E>{
-    let mut statement=db.prepare("SELECT id,preparation_id,status,body FROM preparation_turns WHERE preparation_id=?1 ORDER BY rowid").map_err(E::Sql)?;
+    let mut statement=db.prepare("SELECT id,preparation_id,status,body FROM main.preparation_turns WHERE preparation_id=?1 ORDER BY rowid").map_err(E::Sql)?;
     let result=(||{
         let mut rows=statement.query([&p.id]).map_err(E::Sql)?;
         let mut out=Vec::new();
