@@ -246,3 +246,19 @@ The `preparation-native4` recipe specifies rejection and recovery with the
 original inputs. The isolated reader cannot establish completeness or actor
 identity. The historical record remains unchanged. Protected record integration,
 cross-format mappings, the transaction and destination checks remain open.
+
+### Historical classification projection (candidate source)
+
+`project_historical_labels` rebuilds the text and original manifest from
+producer inputs. An origin change fails even for identical text. For each
+verified slice the reader recomputes the historical digest and BF25 reference
+over the same bytes. Ambiguous mappings within this set fail. Identical
+repetitions share an attribution for the same project and revision.
+
+The private projection keeps rows grouped by revision, including empty
+groups, preserving actor, timestamp, reason, project and classification.
+A slice with no attribution anywhere in the supplied history fails.
+An old row grants no current rights. This in-memory operation rewrites no
+record and establishes neither source completeness nor durable transition.
+The recipe covers changed origins with equal text, distinct line endings,
+a foreign project and recovery on the original inputs.

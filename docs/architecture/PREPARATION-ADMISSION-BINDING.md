@@ -264,3 +264,20 @@ entrées initiales. Le lecteur isolé ne prouve ni l’exhaustivité des lignes
 fournies, ni l’identité de l’acteur. Le registre historique reste inchangé.
 Le raccord au registre protégé, les correspondances entre formats, la
 transaction et la vérification à destination restent ouverts.
+
+### Projection historique des classifications (source candidate)
+
+`project_historical_labels` reconstruit le texte et son manifeste original
+à partir des entrées du producteur. Une différence d’origine refuse même
+si le texte est identique. Pour chaque tranche vérifiée, le lecteur recalcule
+l’ancienne empreinte et la référence BF25 sur les mêmes octets. Il refuse
+toute correspondance ambiguë dans cet ensemble. Les répétitions identiques
+partagent une attribution pour le même projet et la même révision.
+
+La projection privée conserve les lignes par révision, y compris les groupes
+vides, avec acteur, date, motif, projet et classification. Elle refuse une
+tranche sans attribution dans tout l’historique fourni. Une ancienne ligne
+ne donne aucun droit courant. Cette opération en mémoire ne réécrit aucun
+registre et ne prouve ni l’exhaustivité des sources ni une transition durable.
+La recette prévoit un changement d’origine à texte égal, des fins de ligne
+distinctes, un projet étranger et une reprise sur les données initiales.

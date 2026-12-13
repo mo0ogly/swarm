@@ -379,14 +379,55 @@ pub fn project_historical_prompt_bf25(
     plan: Option<&str>,
     data: &Value,
 ) -> Result<Vec<u8>, E> {
+    historical_witness(historical, prompt, project, instructions, plan, data)?.project_bf25(prompt)
+}
+
+/// Rebuild the historical producer layout and verify its original bytes
+/// before projecting only the matching attributions. The protected caller
+/// supplies the Root project path (distinct from prompt context), complete
+/// policy history and original assembly inputs. Returns private rows grouped
+/// by revision, not an admission or an authorization to publish them.
+pub(super) fn project_historical_labels(
+    history: &crate::trust::confidentiality::Record,
+    root_project: &[u8],
+    historical: &[u8],
+    prompt: &str,
+    project: Option<&str>,
+    instructions: &str,
+    plan: Option<&str>,
+    data: &Value,
+) -> Result<Vec<Vec<Vec<u8>>>, E> {
+    let witness = historical_witness(historical, prompt, project, instructions, plan, data)?;
+    witness.verify(prompt)?;
+    crate::trust::confidentiality::slice_v2::project(
+        history,
+        root_project,
+        witness
+            .parts
+            .iter()
+            .map(|p| &prompt.as_bytes()[p.start..p.end]),
+    )
+}
+
+/// Compare all canonical historical bytes before either projection.
+/// Neither a supplied digest pair nor a prompt-only match is sufficient.
+fn historical_witness(
+    historical: &[u8],
+    prompt: &str,
+    project: Option<&str>,
+    instructions: &str,
+    plan: Option<&str>,
+    data: &Value,
+) -> Result<Manifest, E> {
     let (rebuilt, witness) = assemble(project, instructions, plan, data)?;
     let canonical = crate::encode_model(&witness)
         .map_err(|e| cause("preparation-historical-manifest-encode", e))?;
     if rebuilt != prompt || canonical.as_slice() != historical {
         return Err(E::Refused("preparation-historical-manifest-mismatch"));
     }
-    witness.project_bf25(prompt)
+    Ok(witness)
 }
+
 
 /// Strict private BF25 read path. Keep nested JSON raw until each level has
 /// checked object shape, so sequence decoding and duplicate collapse cannot
@@ -521,6 +562,70 @@ pub use reader::verify_prompt_bf25;
 mod bf25_tests {
     use super::tests::data;
     use super::*;
+    #[test]
+    fn historical_labels_preserve_metadata_and_absence() {
+        let input = data();
+        let (prompt, manifest) = assemble(Some("α"), "β", None, &input).unwrap();
+        let original = crate::encode_model(&manifest).unwrap();
+        let policy = swarm_confidentiality::Policy {
+            schema_version: 1,
+            levels: vec![swarm_confidentiality::Level {
+                id: "internal".into(),
+                name_fr: "Interne".into(),
+                name_en: "Internal".into(),
+            }],
+            compartments: vec![],
+            clearances: Default::default(),
+            preparation_quarantine: false,
+            provider_internet_denied: false,
+        };
+        let stamp = "2026-01-01T00:00:00Z";
+        let keys: std::collections::BTreeSet<_> = manifest.parts.iter().map(|p| &p.sha256).collect();
+        let labels: Vec<_> = keys
+            .iter()
+            .map(|key| {
+                serde_json::json!({
+                    "canonical_digest":key,"project_path":[47,112],"policy_revision":1,
+                    "level":"internal","compartments":[],"actor":"admin","at":stamp,"reason":"evidence"
+                })
+            })
+            .collect();
+        let entry = |revision: u64, attrs: Vec<Value>| {
+            serde_json::json!({
+                "revision":revision,"trust_revision":1,"event_id":format!("e{revision}"),
+                "actor":"admin","at":stamp,"reason":"policy","policy_digest":crate::trust::digest(&policy).unwrap(),
+                "policy":policy,"attributions":attrs
+            })
+        };
+        let mut history: crate::trust::confidentiality::Record =
+            serde_json::from_value(serde_json::json!({
+                "schema_version":1,"history":[entry(1,labels),entry(2,vec![])]
+            }))
+            .unwrap();
+        let run = |h: &crate::trust::confidentiality::Record, path: &[u8], raw: &[u8]| {
+            project_historical_labels(h, path, raw, &prompt, Some("α"), "β", None, &input)
+        };
+        let rows = run(&history, b"/p", &original).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].len(), keys.len());
+        assert!(rows[1].is_empty());
+        for row in &rows[0] {
+            let item: Value = serde_json::from_slice(row).unwrap();
+            assert!(item["actor"] == "admin" && item["reason"] == "evidence" && item["at"] == stamp);
+            assert!(
+                item["policy_revision"] == 1
+                    && item["level"] == "internal"
+                    && item.get("canonical_digest").is_none()
+            );
+        }
+        assert!(run(&history, b"/q", &original).is_err());
+        let (_, alternate) = assemble(None, "αβ", None, &input).unwrap();
+        assert!(run(&history, b"/p", &crate::encode_model(&alternate).unwrap()).is_err());
+        assert!(run(&history, b"/p", &original).unwrap() == rows);
+        history.history.remove(0);
+        assert!(run(&history, b"/p", &original).is_err());
+    }
+
     #[test]
     fn bf25_reader_rejects_duplicate_and_positional_fields() {
         let input = data();

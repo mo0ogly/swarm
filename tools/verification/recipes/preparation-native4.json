@@ -149,6 +149,64 @@
         "worker_gate_refuses_changed_admitted_history"
       ],
       "required_stderr": []
+    },
+    {
+      "id": "historical-slice-mapping",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "trust::confidentiality::slice_v2::historical_mapping_preserves_exact_bytes",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "running 1 test",
+        "1 passed; 0 failed",
+        "trust::confidentiality::slice_v2::historical_mapping_preserves_exact_bytes"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "historical-prompt-labels",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "root_store::preparation_prompt::bf25_tests::historical_labels_preserve_metadata_and_absence",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "running 1 test",
+        "1 passed; 0 failed",
+        "root_store::preparation_prompt::bf25_tests::historical_labels_preserve_metadata_and_absence"
+      ],
+      "required_stderr": []
     }
   ]
 }

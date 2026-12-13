@@ -1,5 +1,5 @@
 //! Candidate-only validation for the Slice subset of BF25 attributions.
-//! No persistence, policy cutover, historical conversion or authority grant.
+//! No persistence, policy cutover, automatic conversion or authority grant.
 use crate::{root_store::preparation_read::cause, RootStoreError as E};
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -8,7 +8,7 @@ use swarm_confidentiality::{Classification, Policy};
 use swarm_protection_contract::{DigestDomain, DigestReference};
 use time::OffsetDateTime;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 struct Wire<'a> {
     attribution_version: u32,
@@ -169,4 +169,100 @@ impl<'a> SliceIndex<'a> {
             .cloned()
             .ok_or(E::Refused("blp-classification-required"))
     }
+}
+
+/// Recompute both keys on exactly one historical slice. Never use this for
+/// new admissions. No key proves historical custody or a right to disclose.
+fn map_bytes(raw: &[u8]) -> Result<(String, DigestReference), E> {
+    use swarm_protection_contract::digest;
+    let domain = DigestDomain::Slice;
+    let typed = digest(domain, &[raw]).map_err(|e| cause("preparation-bf25-digest-invalid", e))?;
+    Ok((
+        crate::trust::hash(raw),
+        DigestReference::from_parts(domain, typed),
+    ))
+}
+
+/// Build a private, ordered preview for a verified historical prompt only.
+/// Caller supplies all verified producer slices, protected project and record.
+/// Duplicate bytes coalesce. Refuse ambiguous mappings, malformed history
+/// and any slice with no attribution in any revision. No current authority,
+/// writes, or implicit transfer of a withdrawn label to a later revision.
+pub(crate) fn project<'a>(
+    history: &super::Record,
+    project: &[u8],
+    slices: impl IntoIterator<Item = &'a [u8]>,
+) -> Result<Vec<Vec<Vec<u8>>>, E> {
+    history.validate().map_err(|e| E::Trust(Box::new(e)))?;
+    let mut keys = HashMap::new();
+    let mut targets = HashMap::new();
+    for bytes in slices {
+        if bytes.is_empty() {
+            return Err(E::Refused("blp-history-invalid"));
+        }
+        let (old, new) = map_bytes(bytes)?;
+        if keys
+            .insert(old, (new, bytes))
+            .is_some_and(|(_, prior)| prior != bytes)
+            || targets
+                .insert(new, bytes)
+                .is_some_and(|prior| prior != bytes)
+        {
+            return Err(E::Refused("blp-attribution-conflict"));
+        }
+    }
+    if keys.is_empty() {
+        return Err(E::Refused("blp-classification-required"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for entry in &history.history {
+        let mut rows = Vec::new();
+        for a in &entry.attributions {
+            if a.project_path != project {
+                continue;
+            }
+            let Some((new, _)) = keys.get(&a.canonical_digest) else {
+                continue;
+            };
+            let reference = RawValue::from_string(new.to_json())
+                .map_err(|e| cause("blp-history-invalid", e))?;
+            let wire = Wire {
+                attribution_version: 2,
+                canonical_reference: &reference,
+                project_path: a.project_path.clone(),
+                policy_revision: a.policy_revision,
+                level: a.level.clone(),
+                compartments: a.compartments.clone(),
+                actor: a.actor.clone(),
+                at: a.at.clone(),
+                reason: a.reason.clone(),
+            };
+            let encoded = serde_json::to_vec(&wire).map_err(|e| cause("blp-history-invalid", e))?;
+            decode(&encoded, &entry.policy, entry.revision)?;
+            seen.insert(*new);
+            rows.push(encoded);
+        }
+        out.push(rows);
+    }
+    if seen.len() != keys.len() {
+        return Err(E::Refused("blp-classification-required"));
+    }
+    Ok(out)
+}
+
+#[test]
+fn historical_mapping_preserves_exact_bytes() {
+    let (hex, reference) = map_bytes(b"abc").unwrap();
+    assert!(hex == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    assert!(
+        reference
+            == DigestReference::from_parts(
+                DigestDomain::Slice,
+                swarm_protection_contract::digest(DigestDomain::Slice, &[b"abc"]).unwrap()
+            )
+    );
+    let (a, b) = map_bytes(b"abc\r\n").unwrap();
+    let (c, d) = map_bytes(b"abc\n").unwrap();
+    assert!(a != c && b != d);
 }
