@@ -284,3 +284,10 @@ the legacy key, hash, preparation, provider, revision, displayed question,
 context and target to the recorded turn. Missing originals refuse conversion.
 The caller still owes custody, Root, principal and admission event checks.
 There is no dispatch or active format change.
+
+The private `historical_link_in_tx` checks both keys and reads the native v3
+turn in the same transaction. It requires the expected Root, consistent
+provider source, requested level and intent witness. The test covers a missing
+row, a changed database identity in the synthetic Root and recovery on the original Root with stored
+byte readback. This check decides neither turn status nor replay eligibility.
+It publishes nothing and creates no reservation.

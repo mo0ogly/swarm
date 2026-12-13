@@ -324,6 +324,41 @@ pub(super) fn lookup_event(
     super::finished(result, stmt.finalize().map_err(E::Sql))
 }
 
+/// Read an existing native v3 turn under the caller's guarded immediate
+/// transaction. Require one historical slot, the original private send and
+/// an independently bound Root. A missing v3 envelope, inconsistent provider
+/// or different request fails closed. No turn, status or prompt is returned.
+/// This checks identity only, not eligibility, source custody, transition
+/// durability, reader rights or delivery. Never create or reserve on failure.
+pub(super) fn historical_link_in_tx(
+    tx: &rusqlite::Connection,
+    root: &RootInstanceIdentity,
+    original: Option<&[u8]>,
+    proposed: &[u8],
+    principal: &str,
+    admission_event: &str,
+) -> Result<Linkage, E> {
+    if !matches!(
+        lookup_event(tx, proposed, principal, admission_event)?,
+        EventSlot::Historical
+    ) {
+        return Err(E::Refused("preparation-historical-turn-required"));
+    }
+    let intent = super::validated_send(proposed)?;
+    let (turn, native) = super::turn(tx, &legacy_id(&intent))?;
+    if &native.root != root {
+        return Err(E::Refused("preparation-root-instance-changed"));
+    }
+    if native.version != 3
+        || native.provider_source.is_empty()
+        || native.provider_source != turn.provider_digest
+        || native.request_level != requested_level(&intent.level)?
+    {
+        return Err(E::Refused("preparation-event-conflict"));
+    }
+    verify_historical_intent(&turn, original, proposed, principal, admission_event)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1142,5 +1177,65 @@ mod tests {
         ));
         turn.provider = "api-test".into();
         assert!(check(&turn, Some(raw), raw).is_ok());
+    }
+
+    #[test]
+    fn historical_sql_link_checks_root_and_recovers() {
+        with_fixture(|_, w| {
+            let raw = br#"{"version":1,"preparation_id":"prep","event_id":"send","expected_revision":1,"provider":"api-test","message":"hello"}"#;
+            let intent = super::super::validated_send(raw).unwrap();
+            let (prompt, manifest) = crate::root_store::preparation_prompt::assemble(
+                w.context,
+                w.instructions,
+                w.plan,
+                w.data,
+            )
+            .unwrap();
+            let mut turn = w.turn.clone();
+            turn.prompt = prompt;
+            turn.id = legacy_id(&intent);
+            turn.request_hash = super::super::hash(&crate::encode_model(&intent).unwrap());
+            turn.status = "interrupted".into();
+            let native = super::super::Native {
+                version: 3,
+                root: w.root.clone(),
+                nonce: w.nonce.into(),
+                settings_digest: w.settings_digest.into(),
+                provider_source: w.provider_source.into(),
+                request_level: String::new(),
+                prompt_provenance: Some(manifest),
+                project: None,
+                policy: w.policy.clone(),
+                monitor: None,
+            };
+            let mut db = rusqlite::Connection::open_in_memory().unwrap();
+            db.execute_batch("CREATE TABLE preparation_turns(id TEXT PRIMARY KEY,preparation_id TEXT NOT NULL,status TEXT NOT NULL,body BLOB NOT NULL)").unwrap();
+            let tx = db
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .unwrap();
+            let read = |root: &RootInstanceIdentity| {
+                historical_link_in_tx(&tx, root, Some(raw), raw, w.principal, w.admission_event)
+            };
+            assert!(matches!(
+                read(w.root),
+                Err(E::Refused("preparation-historical-turn-required"))
+            ));
+            super::super::save(&tx, &turn, &native, true).unwrap();
+            assert_eq!(read(w.root).unwrap().turn_id(), w.turn.id);
+            let mut other = w.root.clone();
+            other.database = (3, 5);
+            assert!(matches!(
+                read(&other),
+                Err(E::Refused("preparation-root-instance-changed"))
+            ));
+            assert_eq!(read(w.root).unwrap().turn_id(), w.turn.id);
+            super::super::verify_record(
+                &tx,
+                &turn,
+                &super::super::encoded(&turn, &native).unwrap(),
+            )
+            .unwrap();
+            tx.rollback().unwrap();
+        });
     }
 }

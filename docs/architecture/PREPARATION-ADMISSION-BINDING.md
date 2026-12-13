@@ -306,3 +306,10 @@ l’empreinte, la préparation, le fournisseur, la révision, la question affich
 le contexte et la cible du tour relu. Sans original, la conversion est refusée.
 La garde de la source, le Root, le principal et l’événement d’admission restent
 à vérifier par l’appelant. Aucun envoi ni changement de format actif.
+
+La lecture privée `historical_link_in_tx` rapproche les deux clés et relit le
+tour natif v3 sous la même transaction. Elle exige le Root attendu, une source
+fournisseur cohérente, le niveau demandé et le témoin d’intention. Le test
+prévoit une ligne absente, un changement d’identité de base dans le Root synthétique puis le retour au Root
+initial avec relecture des octets stockés. Ce contrôle ne décide ni du statut
+du tour ni de sa reprise. Il ne publie rien et ne crée aucune réservation.
