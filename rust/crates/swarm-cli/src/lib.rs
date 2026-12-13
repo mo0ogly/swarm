@@ -715,6 +715,7 @@ mod admin_budget;
 #[cfg(target_os = "linux")]
 mod task_validation;
 mod task_review;
+mod work_reader;
 #[cfg(target_os = "linux")]
 mod task_model;
 #[cfg(target_os = "linux")]
@@ -1454,9 +1455,19 @@ fn execute_work(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
     } else {
         swarm_engine::WorkViewLanguage::French
     };
+    if kind == "work.show" {
+        return work_reader::serve(a, out, id, |store| {
+            let view = store.inspect_work_view(id, language).map_err(|e| CliError::Root(Box::new(e)))?;
+            if a.json {
+                swarm_engine::encode_work_view(&view).map_err(CliError::View)
+            } else {
+                Ok(format!("{}\n", view.resume_markdown).into_bytes())
+            }
+        });
+    }
     let root_error = |e| CliError::Root(Box::new(e));
     let mut store =
-        swarm_engine::RootStore::open(std::path::Path::new(&a.root), !matches!(kind,"work.show"|"graph.preview"))
+        swarm_engine::RootStore::open(std::path::Path::new(&a.root), kind!="graph.preview")
             .map_err(root_error)?;
     let mut committed = None;
     let mut exit_status = 0;
@@ -1495,11 +1506,7 @@ fn execute_work(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
         } else {
             (id.to_owned(), None)
         };
-        let view = if kind == "work.show" {
-            store.inspect_work_view(&selected, language)
-        } else {
-            store.render_work_view(&selected, revision, language)
-        }
+        let view = store.render_work_view(&selected, revision, language)
         .map_err(root_error)?;
         if a.json {
             swarm_engine::encode_work_view(&view).map_err(CliError::View)

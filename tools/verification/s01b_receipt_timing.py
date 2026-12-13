@@ -43,6 +43,7 @@ sys.path.insert(0, str(REPOSITORY / 'tests'))
 import rust_agent_model_route as fixture
 import rust_native_http_cli as native
 from rust_native_task_validation import invoke
+from runtime510_managed_nominal import view_environment
 
 
 def main():
@@ -70,7 +71,7 @@ def main():
     # revision (task-validation-revision-conflict) and the server stopped
     # (web-conductor-after-http; that run is retained). Planning is therefore
     # paused first through the normal public operation, so the Work is at rest.
-    code, shown = invoke(binary, root, out, 'work-before-pause', ['work', 'show', a.work], None, environment=environment)
+    code, shown = invoke(binary, root, out, 'work-before-pause', ['work', 'show', a.work], None, environment=view_environment(['work', 'show'], environment))
     assert code == 0, shown
     if not shown['work']['planning'].get('paused'):
         code, paused = invoke(binary, root, out, 'planning-pause', ['planning', 'pause', a.work], dict(schema_version=1,
@@ -90,7 +91,7 @@ def main():
         def revision():
             """Read the Work's own revision by its normal CLI (not the planning route's)."""
             reads[0] += 1
-            code, shown = invoke(binary, root, out, 'work-%04d' % reads[0], ['work', 'show', a.work], None, environment=environment)
+            code, shown = invoke(binary, root, out, 'work-%04d' % reads[0], ['work', 'show', a.work], None, environment=view_environment(['work', 'show'], environment))
             assert code == 0, shown
             return shown['work']['revision']
 

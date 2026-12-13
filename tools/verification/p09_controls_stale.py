@@ -64,6 +64,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rust_agent_model_route as fixture
 from rust_planning_worker_public_flow import pending
 from rust_native_task_validation import invoke
+from runtime510_managed_nominal import view_environment
 from rust_native_managed_reviewer import provider_program
 import runtime510_masked_baseline as base
 from s01a_candidate_bench import watch_program
@@ -135,7 +136,7 @@ def main():
     try:
         def call(label, args):
             """Retain one successful public call."""
-            code, reply = invoke(binary, root, out, label, args, None, environment=environment)
+            code, reply = invoke(binary, root, out, label, args, None, environment=view_environment(args, environment))
             assert code == 0, (label, code, reply)
             return reply
 

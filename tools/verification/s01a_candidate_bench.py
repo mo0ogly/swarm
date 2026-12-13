@@ -9,6 +9,7 @@ the owning process stops or dies. Then the real ``mission watch`` runs.
 
 Cases (``--case``), each on its own prepared Work:
 
+- ``withdraw-reader``: reclassify the reader before B, requiring empty refusals and operator recovery.
 - ``ready-departed``: killed entering publication. Original complete, register
   ready, no intention, owner gone. Expected: lot B reviewed by the watch, lot A
   untouched, then lot A reconciled by the existing public operation.
@@ -124,6 +125,7 @@ import rust_agent_model_route as fixture
 from rust_mission_report_relay import rows
 from rust_planning_worker_public_flow import pending
 from rust_native_task_validation import invoke
+from runtime510_managed_nominal import view_environment
 from rust_native_managed_reviewer import provider_program
 from rust_native_reviewer import finance
 import runtime510_masked_baseline as base
@@ -242,6 +244,78 @@ def stopped_under_debugger(binary, root, work, request, environment, out, locati
     return process
 
 
+def withdraw_reader(binary, root, work, out, environment, review, journal):
+    """Test both representations before and after a real policy withdrawal.
+
+    This inert Work stays classified secret/billing. Only the observer loses
+    clearance. The operator retains read access. Fail on any leaked stdout,
+    unexpected diagnostic, changed Work or unverified control before injection.
+    Return the newly attributed journal for the subsequent watch drift check.
+    """
+    import runtime510_managed_nominal as nominal
+    path = root / '.swarm/trust-actions.json'
+    admin = nominal.ADMIN
+    reader = nominal.READER
+    def trust(name, op, body, token):
+        """Keep both CLI channels and supply the synthetic credential only to Trust."""
+        code, reply = invoke(binary, root, out, name, ['trust', op], body,
+                             environment=dict(environment, SWARM_TRUST_TOKEN=token))
+        return code, reply
+
+    def read(prefix, token, error=None):
+        """Read the exact output channel in text and JSON. A refusal must disclose nothing."""
+        observed = {}
+        for cmd in (['work', 'show'], ['task', 'review-status']):
+            for mode in (['--json'], ['--lang', 'fr'], ['--lang', 'en']):
+                name = prefix + '-' + cmd[1] + '-' + mode[-1].strip('-')
+                argv = [str(binary), *cmd, work, '--root', str(root), *mode]
+                r = subprocess.run(argv, capture_output=True, stdin=subprocess.DEVNULL,
+                                   env=dict(environment, SWARM_TRUST_TOKEN=token))
+                fixture.publish(out / (name + '.stdout'), r.stdout)
+                fixture.publish(out / (name + '.stderr'), r.stderr)
+                fixture.publish(out / (name + '.json'), dict(argv=argv, exit=r.returncode))
+                if error:
+                    assert r.returncode != 0 and not r.stdout and r.stderr, name
+                    assert all(x.encode() not in r.stderr for x in (review, work, admin, reader)), name
+                    if mode == ['--json']:
+                        assert error in json.loads(r.stderr)['failure']['causes'], name
+                else:
+                    assert r.returncode == 0 and r.stdout and not r.stderr, name
+                    if mode == ['--json'] or cmd[0] == 'task':
+                        assert review.encode() in r.stdout, name
+                    observed[(cmd[1], mode[-1])] = r.stdout
+        return observed
+
+    witness = read('granted', reader)
+    read('anonymous', '', 'work-reader-authentication-required')
+    read('unknown', 'synthetic-unknown-reader', 'authorization_required')
+    read('low', nominal.LOW, 'work-reader-access-denied')
+    assert path.read_bytes() == journal
+    code, shown = trust('current-policy', 'blp-show', {}, admin)
+    assert code == 0
+    policy = shown['record']['history'][-1]['policy']
+    assert policy['clearances']['fixture-reader'] == nominal.LABEL
+    policy['clearances']['fixture-reader'] = dict(level='public', compartments=[])
+    code, _ = trust('withdraw', 'blp-policy-apply', dict(schema_version=1,
+        event_id='withdraw-reader', expected_revision=1, expected_trust_revision=1,
+        reason='Withdraw the test observer before disclosure', policy=policy), admin)
+    assert code == 0
+    read('unattributed', admin, 'work-reader-attribution-required')
+    attribute = nominal.work_attribute(root, work, 2)
+    code, _ = trust('i1-denied', 'blp-object-attribute', attribute, reader)
+    assert code != 0
+    code, _ = trust('rebind', 'blp-object-attribute', attribute, admin)
+    assert code == 0
+    current = path.read_bytes()
+    assert current != journal and read('control-after', admin) == witness
+    read('revoked', reader, 'work-reader-access-denied')
+    assert read('recovered', admin) == witness and current == path.read_bytes()
+    fixture.publish(out / 'withdrawal.json', dict(work=work, review=review,
+        before=fixture.digest(journal), after=fixture.digest(current), observer_refused=True,
+        operator_unchanged=True, modes=['json', 'fr', 'en']))
+    return current
+
+
 def main():
     """Run the positive journey on the prepared Work and retain every observation.
 
@@ -254,7 +328,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ['binary', 'sources', 'source-inventory', 'previous', 'output']:
         p.add_argument('--' + name, type=Path, required=True)
-    p.add_argument('--case', choices=['ready-departed', 'engaged', 'live-owner', 'awaiting-original', 'claim-retired', 'claim-recheck', 'controls-altered', 'auto-ready', 'auto-engaged', 'auto-changed-settings', 'settings-changed-ready', 'settings-changed-engaged', 'guards-no-effect', 'retire-refused-ready'], default='ready-departed')
+    p.add_argument('--case', choices=['withdraw-reader', 'ready-departed', 'engaged', 'live-owner', 'awaiting-original', 'claim-retired', 'claim-recheck', 'controls-altered', 'auto-ready', 'auto-engaged', 'auto-changed-settings', 'settings-changed-ready', 'settings-changed-engaged', 'guards-no-effect', 'retire-refused-ready'], default='ready-departed')
     a = p.parse_args()
     binary = a.binary.resolve(strict=True); previous = a.previous.resolve(strict=True); out = a.output.resolve()
     out.mkdir(mode=0o700, exist_ok=False)
@@ -268,7 +342,7 @@ def main():
     try:
         def call(label, args, value=None, success=True):
             """Retain one public call and require the announced success or refusal."""
-            code, reply = invoke(binary, root, out, label, args, value, environment=environment)
+            code, reply = invoke(binary, root, out, label, args, value, environment=view_environment(args, environment))
             assert (code == 0) == success, (label, code, reply)
             return reply
 
@@ -390,6 +464,8 @@ def main():
             assert a_register[0][0] == 'ready' and a_register[0][1] == 2 and a_register[0][3] is None, a_register
         fixture.publish(out / 'a-stopped.json', dict(case=a.case, review_id=a_review['id'], register=a_register, job=job_before))
 
+        if a.case == 'withdraw-reader':
+            journal = withdraw_reader(binary, root, work, out, environment, a_review['id'], journal)
         b_probe = intent('candidate-b-witness', lots['b'])
         b_protocol = call('b-inputs-witness', ['task', 'review-inputs', work], b_probe)['managed_protocol']
         assert [t['task'] for t in b_protocol['context']['tasks']] == [lots['b']]
@@ -639,7 +715,7 @@ def main():
             published = sorted(n for n in set(published_tree) - set(guarded_tree) if n.startswith('.swarm/') and not sidecar(n))
             fixture.publish(out / 'published-files.json', published)
             assert published, 'the complete reconciliation must create its public files'
-        elif a.case == 'ready-departed':
+        elif a.case in ('ready-departed', 'withdraw-reader'):
             reviewed(watch('watch'), a_register)
             assert watches[-1]['a_state'] == 'running' and watches[-1]['a_job'] == job_before and watches[-1]['a_review_record_unchanged']
             assert watches[-1]['a_selector_events'] == [PASS_EVENT], watches[-1]
