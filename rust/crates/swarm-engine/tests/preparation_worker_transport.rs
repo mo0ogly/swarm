@@ -1,5 +1,5 @@
 //! Worker-side last-use transport gate on owned inert installations. No
-//! provider is contacted; no emission path exists behind this operation.
+//! provider should be contacted. A workspace blocker guards the CLI cases.
 //! Fixtures live under the protected runner area or configured fixture area (never /tmp) and every
 //! refusal asserts the exact typed code.
 #![cfg(target_os = "linux")]
@@ -18,6 +18,7 @@ use swarm_engine::{
 };
 
 struct Fixture {
+    provider: &'static str,
     root: RootStore,
     path: PathBuf,
     db: Connection,
@@ -107,15 +108,15 @@ impl Fixture {
             .unwrap()
             .value;
         let db = Connection::open(path.join(".swarm/state.db")).unwrap();
-        Self { root, path, db, preparation }
+        Self { root, path, db, preparation, provider: "api-local" }
     }
 
     /// Bind a fresh explicit send intent to the current saved capability.
     fn request(&self, event: &str) -> Value {
         let cap = self.root.preparation_call_capabilities().unwrap();
-        let provider = cap.providers.iter().find(|p| p.name == "api-local").unwrap();
+        let provider = cap.providers.iter().find(|p| p.name == self.provider).unwrap();
         json!({"version":1,"preparation_id":self.preparation.id,"expected_revision":self.preparation.revision,
-            "event_id":event,"provider":"api-local","capability_hash":provider.digest,"message":"Owned fixture"})
+            "event_id":event,"provider":self.provider,"capability_hash":provider.digest,"message":"Owned fixture"})
     }
 
     /// Register this test's actual kernel identity in synthetic private data.
@@ -422,6 +423,13 @@ fn worker_gate_refuses_unauthorized_and_passes_bound_sends() {
         &turn.id, &token, "https://example.invalid/v1", "fixed-model", &prompt,
     );
     gate().unwrap();
+    // Even the bound HTTP witness cannot authorize a different transport.
+    let blocker = f.path.join("preparation-cli");
+    fs::write(&blocker, b"no helper").unwrap();
+    let cli = || f.root.preparation_worker_run_cli(&turn.id, &token);
+    assert!(matches!(cli(), Err(swarm_engine::RootStoreError::Refused(
+        "blp-cli-destination-unverified"
+    ))));
     // Keep prompt, principal and receipt fixed. A valid legacy envelope
     // without provenance must not authorize this classified v3 turn.
     let saved: Vec<u8> = f.db.query_row(
@@ -458,8 +466,13 @@ fn worker_gate_refuses_unauthorized_and_passes_bound_sends() {
         sender[field] = if field == "disabled" { json!(true) } else { json!("different-sender") };
         std::fs::write(&trust, serde_json::to_vec(&changed).unwrap()).unwrap();
         let refused = gate();
+        let cli_refused = cli();
         std::fs::write(&trust, &original).unwrap();
         assert!(codes(refused.unwrap_err()).contains("blp-access-denied"));
+        assert!(matches!(cli_refused, Err(swarm_engine::RootStoreError::Refused("blp-access-denied"))));
+        assert!(matches!(cli(), Err(swarm_engine::RootStoreError::Refused(
+            "blp-cli-destination-unverified"
+        ))));
         gate().unwrap();
     }
     // No reservation was created by any gate observation: exactly the rows
@@ -476,6 +489,89 @@ fn worker_gate_refuses_unauthorized_and_passes_bound_sends() {
     let fixture_path = f.path.clone();
     f.close();
     std::fs::remove_dir_all(&fixture_path).ok();
+}
+
+/// Claim a real CLI turn with inert fixture metadata. Missing original,
+/// interrupted publication and restored evidence must never reach the
+/// workspace. A file blocks directory creation even if the gate regresses.
+#[test]
+fn worker_cli_refuses_unattributed_destination_before_workspace() {
+    let mut f = Fixture::new("cli");
+    f.provider = "fixture";
+    let executable = f.path.join("claude");
+    fs::write(&executable, b"#!/bin/sh\nexit 1\n").unwrap();
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+    let catalogue = json!({"schema_version":1,"providers":{"fixture":{
+        "command":executable,"args":["--model","fixture-standard"],
+        "model_policy":{"version":1,"billing":"external","work_level":"standard",
+            "page_level":"simple","levels":{
+                "simple":{"model":"fixture-simple","effort":""},
+                "standard":{"model":"fixture-standard","effort":""},
+                "exigeant":{"model":"fixture-frontier","effort":""}
+            }}
+    }}});
+    let dir = f.path.join(".swarm");
+    fs::write(dir.join("providers.json"), serde_json::to_vec(&catalogue).unwrap()).unwrap();
+    settings(&f.root, |s| s.agent_allow_unverified_provider_context = Some(SettingCount(1)));
+    let admitted = bootstrap(&f);
+    let id = admitted["admission_id"].as_str().unwrap();
+    let companion = dir.join(format!("bf25-original-{id}.receipt"));
+    let receipt = dir.join(format!("blp-admission-{}.receipt", id.strip_prefix("ba-").unwrap()));
+    let bound = serde_json::to_vec(&f.request("intent")).unwrap();
+    let turn = f.root.preparation_send(&bound, &mut SystemEnvironment, Some("fixture-sender-token")).unwrap();
+    let token = f.register(&turn.id);
+    assert!(matches!(f.root.preparation_worker_claim(&turn.id, &token).unwrap(),
+        swarm_engine::PreparationWorkerRequest::Cli(_)));
+    let before = read_reservations(&f.path);
+    let blocker = f.path.join("preparation-cli");
+    fs::write(&blocker, b"no helper").unwrap();
+    let run = || f.root.preparation_worker_run_cli(&turn.id, &token);
+    let denied = || assert!(matches!(run(), Err(swarm_engine::RootStoreError::Refused(
+        "blp-cli-destination-unverified"
+    ))));
+    denied();
+    let hidden = dir.join("held-for-recovery");
+    for (file, expected) in [
+        (&companion, "preparation-original-intent-required"),
+        (&receipt, "blp-admission-recovery-required"),
+    ] {
+        fs::rename(file, &hidden).unwrap();
+        let result = run();
+        fs::rename(&hidden, file).unwrap();
+        assert!(matches!(result, Err(swarm_engine::RootStoreError::Refused(code)) if code == expected));
+        denied();
+    }
+    assert_eq!(fs::read(&blocker).unwrap(), b"no helper");
+    assert_eq!(read_reservations(&f.path), before);
+    let Err(swarm_engine::RootStoreError::Refused(code)) = run() else {
+        panic!("expected an explicit CLI refusal");
+    };
+    let failed = f.root.preparation_worker_finish(
+        &turn.id, None, None, code, &mut SystemEnvironment,
+    ).unwrap();
+    assert_eq!(failed.status, "failed");
+    assert_eq!(failed.error, "blp-cli-destination-unverified");
+    assert!(failed.answer.is_none());
+    // Changing only the event cannot declassify the preceding turn.
+    let next = serde_json::to_vec(&f.request("next-event")).unwrap();
+    let later = f.root.preparation_send(
+        &next, &mut SystemEnvironment, Some("fixture-sender-token"),
+    ).unwrap();
+    let next_token = f.register(&later.id);
+    assert!(matches!(f.root.preparation_worker_claim(&later.id, &next_token).unwrap(),
+        swarm_engine::PreparationWorkerRequest::Cli(_)));
+    let Err(swarm_engine::RootStoreError::Refused(code)) =
+        f.root.preparation_worker_run_cli(&later.id, &next_token)
+    else {
+        panic!("expected refusal for protected history");
+    };
+    assert_eq!(code, "blp-cli-destination-unverified");
+    f.root.preparation_worker_finish(
+        &later.id, None, None, code, &mut SystemEnvironment,
+    ).unwrap();
+    let path = f.path.clone();
+    f.close();
+    fs::remove_dir_all(path).unwrap();
 }
 
 /// Matching request identity is insufficient when the real producer has

@@ -168,6 +168,18 @@ pub(super) struct TurnCustody {
 }
 
 impl TurnCustody {
+    /// Project the same verified row for worker and helper, dropping the
+    /// private nonce. Pure conversion, never a registration or a grant.
+    fn from_record(t: PreparationTurn, n: Native) -> Self {
+        Self {
+            request_level: n.request_level,
+            settings_digest: n.settings_digest,
+            provider_source: n.provider_source,
+            provenance: n.prompt_provenance,
+            turn: t,
+        }
+    }
+
     /// Compare a matching verified admission with the actual worker row.
     /// Require the same typed provenance even for identical prompt text.
     /// A legacy envelope cannot stand in for a classified send. Encoding
@@ -199,6 +211,13 @@ impl TurnCustody {
 /// gate observes only a turn the calling process itself registered. No state
 /// changes; every read/decode/token cause propagates unchanged.
 pub(super) fn gated_turn(root: &RootStore, id: &str, token: &str) -> Result<TurnCustody, E> {
+    let (t, n) = registered_turn(root, id, token)?;
+    Ok(TurnCustody::from_record(t, n))
+}
+
+/// Read the running row under the material guard for the calling worker.
+/// Refuse stale registration, nonce or Root before using private policy.
+fn registered_turn(root: &RootStore, id: &str, token: &str) -> Result<(PreparationTurn, Native), E> {
     let identity = crate::SupervisorIdentity::current()
         .map_err(|e| cause("preparation-worker-identity", e))?;
     let (t, n) = turn(&root.db, id)?;
@@ -213,13 +232,7 @@ pub(super) fn gated_turn(root: &RootStore, id: &str, token: &str) -> Result<Turn
     if n.root != root.instance()? {
         return Err(E::Refused("preparation-root-instance-changed"));
     }
-    Ok(TurnCustody {
-        request_level: n.request_level.clone(),
-        settings_digest: n.settings_digest.clone(),
-        provider_source: n.provider_source,
-        provenance: n.prompt_provenance,
-        turn: t,
-    })
+    Ok((t, n))
 }
 
 /// Validate one legacy-compatible send intent for either producer consumer.

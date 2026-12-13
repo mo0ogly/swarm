@@ -80,24 +80,69 @@ fn worker_transport_gate(
     if custody.turn.prompt != prompt {
         return Err(E::Refused("preparation-transport-prompt-mismatch"));
     }
+    authorize_transport(root, &custody, Transport::Http { base_url, model })
+}
+
+#[derive(Clone, Copy)]
+enum Transport<'a> {
+    Http { base_url: &'a str, model: &'a str },
+    Cli,
+}
+
+/// Recheck a registered worker or its verified parent under the caller's
+/// egress reservation. CLI has no authenticated recipient binding. Refuse
+/// protected data before preparing stdin, preserving receipt and Trust errors.
+pub(super) fn cli_gate(
+    root: &RootStore,
+    custody: &super::preparation_call::TurnCustody,
+) -> Result<(), E> {
+    authorize_transport(root, custody, Transport::Cli)
+}
+
+/// Match producer evidence and revalidate the sender, capture and settings.
+/// Only HTTP can currently prove a classified destination. No provider IO,
+/// grants or budget writes. An interrupted publication cannot select legacy.
+fn authorize_transport(
+    root: &RootStore,
+    custody: &super::preparation_call::TurnCustody,
+    transport: Transport<'_>,
+) -> Result<(), E> {
+    let cli = matches!(transport, Transport::Cli);
+    let history = if cli {
+        let p = super::preparation_read::stored(&root.db, &custody.turn.preparation_id)?;
+        super::preparation_read::recorded_turn_keys(&root.db, &p)?
+    } else {
+        Vec::new()
+    };
+    let exact = |a: &Admission| {
+        a.captured.preparation_id == custody.turn.preparation_id
+            && a.captured.provider == custody.turn.provider
+            && a.captured.request_hash == custody.turn.request_hash
+    };
+    let historical = |a: &Admission| {
+        a.captured.preparation_id == custody.turn.preparation_id
+            && history.iter().any(|t| {
+                t.provider == a.captured.provider && t.request_hash == a.captured.request_hash
+            })
+    };
     let mut matched = Vec::new();
+    let mut protected_history = false;
     for name in root.directory.names().map_err(E::Storage)? {
-        super::preparation_admission::custody::pending(root, &name, |a| {
-            a.captured.preparation_id == custody.turn.preparation_id
-                && a.captured.provider == custody.turn.provider
-                && a.captured.request_hash == custody.turn.request_hash
-        })?;
+        super::preparation_admission::custody::pending(root, &name, |a| exact(a) || historical(a))?;
         let Some(admission) = super::preparation_admission::scan_entry(root, &name)? else {
             continue;
         };
-        if admission.captured.preparation_id == custody.turn.preparation_id
-            && admission.captured.provider == custody.turn.provider
-            && admission.captured.request_hash == custody.turn.request_hash
-        {
+        if exact(&admission) {
             matched.push(admission);
+        } else if historical(&admission) {
+            protected_history = true;
         }
     }
     if matched.is_empty() {
+        // A new event can carry an earlier classified answer in its prompt.
+        if protected_history {
+            return Err(E::Refused("blp-cli-destination-unverified"));
+        }
         // Legacy fast path: nothing classified was admitted for this exact
         // intent; proceed without reading any Trust state.
         return Ok(());
@@ -128,10 +173,28 @@ fn worker_transport_gate(
             super::preparation_admission::verify(root, &state, &admission.principal, admission)?;
             require_current_sender(&state, &admission.principal)?;
             custody.check_capture(&admission.captured)?;
+            if cli {
+                if matched.first().is_some_and(|first| first.principal != admission.principal) {
+                    return Err(E::Refused("blp-access-denied"));
+                }
+                super::preparation_admission::custody::original(
+                    root,
+                    &admission.principal,
+                    &custody.turn.preparation_id,
+                    &admission.event_id,
+                )?;
+                if admission.captured.settings_digest != custody.settings_digest {
+                    return Err(E::Refused("blp-transport-settings-changed"));
+                }
+            }
         }
         if custody.settings_digest != current_settings_digest(root)? {
             return Err(E::Refused("blp-transport-settings-changed"));
         }
+        let Transport::Http { base_url, model } = transport else {
+            // Neither executable identity nor an HTTP grant identifies a CLI account.
+            return Err(E::Refused("blp-cli-destination-unverified"));
+        };
         let (destination, provider_source) =
             resolve_destination(root, &custody.turn.provider, Some(base_url), Some(model))?;
         for admission in &matched {

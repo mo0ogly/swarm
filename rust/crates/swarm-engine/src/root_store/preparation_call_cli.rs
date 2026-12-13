@@ -327,7 +327,7 @@ impl std::error::Error for HelperFailure {
             .map(|e| e as &(dyn std::error::Error + 'static))
     }
 }
-/// Promote only fixed workspace diagnostic codes from the already validated
+/// Promote only fixed workspace and authorization codes from the already validated
 /// private helper frame. Other failures keep the existing generic code. The
 /// typed frame and OS cause remain chained for diagnosis in all cases.
 fn helper_failure(frame: crate::agent_execution_gate::GateFailure) -> E {
@@ -337,6 +337,11 @@ fn helper_failure(frame: crate::agent_execution_gate::GateFailure) -> E {
         }
         "preparation-cli-workspace-witness-invalid" => "preparation-cli-workspace-witness-invalid",
         "preparation-cli-workspace-identity-changed" => "preparation-cli-workspace-identity-changed",
+        "blp-cli-destination-unverified" => "blp-cli-destination-unverified",
+        "blp-access-denied" => "blp-access-denied",
+        "blp-admission-recovery-required" => "blp-admission-recovery-required",
+        "preparation-original-intent-required" => "preparation-original-intent-required",
+        "blp-preparation-provenance-required" => "blp-preparation-provenance-required",
         _ => "preparation-cli-helper",
     };
     let io = frame.io_errno.map(io::Error::from_raw_os_error);
@@ -486,6 +491,8 @@ impl RootStore {
     /// Stream/controller/close/wait failures retain their original typed causes.
     /// A current quarantine reservation covers this whole controlled operation;
     /// enabling quarantine waits for it, and no classified-send right is inferred.
+    /// Revalidate the sender before workspace creation. Classified requests
+    /// and protected history refuse until a CLI recipient can be attributed.
     pub fn preparation_worker_run_cli(
         &self,
         id: &str,
@@ -504,16 +511,19 @@ impl RootStore {
         if !self.preparation_worker_continue(id)? {
             return Err(E::Refused("preparation-call-interrupted"));
         }
-        let (_, n) = turn(&self.db, id)?;
-        if token != hash(n.nonce.as_bytes()) {
-            return Err(E::Refused("preparation-worker-registration-mismatch"));
-        }
+        let (t, n) = super::super::material_path::with_material_read(self, || {
+            registered_turn(self, id, token)
+        })?;
+        let policy = n.policy.clone();
+        let custody = TurnCustody::from_record(t, n);
+        super::super::preparation_transport::cli_gate(self, &custody)?;
+        drop(custody);
         let now = Instant::now();
-        let deadline = if n.policy.timeout == 0 {
+        let deadline = if policy.timeout == 0 {
             None
         } else {
             Some(
-                now.checked_add(Duration::from_secs(n.policy.timeout))
+                now.checked_add(Duration::from_secs(policy.timeout))
                     .ok_or(E::Refused("preparation-call-deadline-representation"))?,
             )
         };
@@ -566,11 +576,11 @@ impl RootStore {
             token,
             workspace_identity,
             next: now,
-            period: Duration::from_millis(n.policy.observation),
+            period: Duration::from_millis(policy.observation),
         };
         let mut output = Output(crate::PreparationCliOutput::new(
-            n.policy.response,
-            n.policy.event,
+            policy.response,
+            policy.event,
         ));
         let mut stderr = io::sink();
         let run = crate::validation_run::run_controlled_command(
@@ -638,7 +648,8 @@ impl RootStore {
     }
     /// Consume a private gate in the helper whose actual parent is the registered
     /// worker. Recheck Root/settings/provider bytes immediately before direct exec.
-    /// Provider stdin is sealed, argv/environment explicit; cwd is an owned private
+    /// Sender and provenance checks precede stdin preparation. Protected CLI
+    /// data refuses without a bound recipient. Provider stdin is sealed, argv/environment explicit; cwd is an owned private
     /// temporary directory. This proves requested flags, not effective confinement.
     /// Successful exec never returns; caller must exit on error. No raw PID adoption.
     fn preparation_cli_prepare(
@@ -697,6 +708,12 @@ impl RootStore {
         if (observed.dev(), observed.ino()) != expected_workspace {
             return Err(E::Refused("preparation-cli-workspace-identity-changed"));
         }
+        let internet_denied = self.provider_internet_denied_snapshot()?;
+        // Bind the last check to the verified parent's exact row, not to
+        // the helper PID. No prompt bytes enter PreparedExec on refusal.
+        let custody = TurnCustody::from_record(t, n);
+        super::super::preparation_transport::cli_gate(self, &custody)?;
+        let t = &custody.turn;
         let prepared = crate::native_provider_exec::PreparedExec::prepare(
             &provider,
             &environment,
@@ -706,11 +723,11 @@ impl RootStore {
         .with_workspace_identity(expected_workspace)
         // Frozen engine-read operator policy: this helper's own store snapshot
         // decides the additive kernel refusal the exec point will pose.
-        .with_internet_denied(self.provider_internet_denied_snapshot()?);
+        .with_internet_denied(internet_denied);
         // One final freshness observation; pathname executable replacement remains
         // the same unverified-host limitation as the existing native exec transport.
         let result = self
-            .preparation_selected_provider_level(&t.provider, &settings.values, &n.request_level)
+            .preparation_selected_provider_level(&t.provider, &settings.values, &custody.request_level)
             .and_then(|(_, d)| {
                 if d == digest {
                     Ok(())
@@ -790,7 +807,7 @@ pub fn execute_preparation_cli_gate(
 #[cfg(test)]
 mod level_tests {
     use super::*;
-    /// The parent projects only recognized workspace codes from its typed
+    /// The parent projects only recognized workspace and authorization codes from its typed
     /// helper diagnostics, while preserving the original cause of other failures.
     #[test]
     fn preparation_cli_parent_projects_workspace_helper_diagnostic() {
@@ -801,6 +818,11 @@ mod level_tests {
             ),
             ("preparation-cli-workspace-witness-invalid", "preparation-cli-workspace-witness-invalid"),
             ("preparation-cli-workspace-identity-changed", "preparation-cli-workspace-identity-changed"),
+            ("blp-cli-destination-unverified", "blp-cli-destination-unverified"),
+            ("blp-access-denied", "blp-access-denied"),
+            ("blp-admission-recovery-required", "blp-admission-recovery-required"),
+            ("preparation-original-intent-required", "preparation-original-intent-required"),
+            ("blp-preparation-provenance-required", "blp-preparation-provenance-required"),
             ("preparation-cli-exit-failed", "preparation-cli-helper"),
         ] {
             let frame = crate::agent_execution_gate::diagnostic(&E::Refused(helper_code));

@@ -573,3 +573,36 @@ cause. The isolated scenario replaces a v3 envelope with v1 lacking
 provenance, expects refusal, restores the bytes and checks recovery.
 The unmatched path remains unchanged. Uncompiled source, unexecuted
 scenario, no provider effect established.
+
+### BF25 — checks before handing text to a CLI provider
+
+The parent checks the registered turn before creating a workspace. The helper
+checks its parent and repeats the gate on the row supplying the text to
+`PreparedExec`. The parent's egress reservation remains required. For an exact
+admission, the engine rechecks policy, active sender, provenance and settings
+under the Trust lock and requires the original witness with its receipt.
+An HTTP grant identifies no CLI account. Executable and arguments alone
+cannot authenticate that recipient.
+
+```mermaid
+flowchart TD
+    A[Turn and process identity] --> B{Admission or protected history}
+    B -->|Exact admission| C[Check sender and origin]
+    C -->|Missing evidence or withdrawal| D[Refuse with cause]
+    C -->|Valid evidence| E[Refuse unverified CLI recipient]
+    B -->|History only| E
+    B -->|No match| F[Existing CLI checks]
+```
+
+Restoring both records still yields `blp-cli-destination-unverified`.
+Verify recipient attribution before a new decision. Never remove receipts
+or retry automatically. An original alone yields `blp-admission-recovery-required`.
+A receipt alone yields `preparation-original-intent-required` for the exact turn.
+The worker passes safe codes to turn settlement. An attempted charge remains
+estimated. Loss of both records is indistinguishable here from unmatched
+legacy input. Resolving that limitation requires an independent reference.
+
+The planned `blp-preparation-worker-gate` recipe covers an inert provider,
+sender withdrawal, missing records, recovery and a new event.
+`preparation-calls-rust` covers helper error projection. These cases establish
+neither actual execution nor a positive CLI grant.

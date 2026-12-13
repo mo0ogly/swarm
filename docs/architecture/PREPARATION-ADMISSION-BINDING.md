@@ -616,3 +616,37 @@ Le scénario isolé remplace une enveloppe v3 par une v1 sans provenance,
 attend le refus puis restaure les octets et vérifie la reprise. Le parcours
 sans admission correspondante reste inchangé. Sources non compilées,
 scénario non exécuté, aucun effet chez un fournisseur établi.
+
+### BF25 — contrôle avant remise au fournisseur CLI
+
+Le parent vérifie le tour enregistré avant de créer le répertoire de travail.
+Le processus auxiliaire vérifie son parent puis applique le même contrôle au
+tour dont il va remettre le texte à `PreparedExec`. La réservation de sortie
+du parent reste nécessaire. Pour une admission exacte, le moteur relit sous
+verrou Trust la politique, le titulaire actif, la provenance, les paramètres
+et exige le témoin original avec son reçu. Une autorisation HTTP ne désigne
+aucun compte CLI. Le programme et ses arguments ne suffisent pas à le prouver.
+
+```mermaid
+flowchart TD
+    A[Tour et identité du processus] --> B{Admission ou historique protégé}
+    B -->|Admission exacte| C[Contrôler titulaire et origine]
+    C -->|Pièce manquante ou retrait| D[Refus avec cause]
+    C -->|Pièces valides| E[Refus faute de destinataire CLI vérifié]
+    B -->|Historique seul| E
+    B -->|Aucune correspondance| F[Contrôles CLI existants]
+```
+
+Le refus `blp-cli-destination-unverified` intervient même après restauration
+des pièces. Vérifier l'attribution du destinataire avant toute nouvelle
+décision. Ne pas supprimer les reçus ni réessayer automatiquement. Un original
+isolé entraîne `blp-admission-recovery-required`. Un reçu seul exige
+`preparation-original-intent-required` pour le tour exact. Le worker transmet
+les codes sûrs à la clôture du tour. Une tentative déjà comptée reste estimée.
+L'absence simultanée des deux pièces ne se distingue pas ici d'un tour ancien
+sans correspondance. Cette limite exige une référence indépendante.
+
+Recette prévue dans `blp-preparation-worker-gate`, avec fournisseur inerte,
+retrait du titulaire, pièces manquantes, restauration et nouvel événement.
+La projection des erreurs de l'auxiliaire relève de `preparation-calls-rust`.
+Ces cas ne prouvent ni l'exécution réelle ni une autorisation positive CLI.
