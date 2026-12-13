@@ -4286,7 +4286,9 @@ mod preparation_transport;
 #[cfg(target_os = "linux")]
 mod preparation_prompt;
 #[cfg(target_os = "linux")]
-pub use preparation_prompt::{assemble_prompt_bf25, project_historical_prompt_bf25};
+pub use preparation_prompt::{
+    assemble_prompt_bf25, project_historical_prompt_bf25, verify_prompt_bf25,
+};
 #[cfg(target_os = "linux")]
 mod provider_network;
 #[cfg(target_os = "linux")]

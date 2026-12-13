@@ -123,5 +123,20 @@ and protect outputs. Missing or unknown fields, empty instructions or encoding
 errors prevent partial output. The result grants no authority.
 
 Recipe `preparation-bf25-projection` includes the six historical tests and
-three BF25 tests, including a byte comparison of both paths for the same
+five BF25 tests, including a byte comparison of both paths for the same
 inputs. Zero executed. Actual turns still use the historical producer.
+
+## C1b — Strict v2 manifest reader
+
+`preparation_admission_binding::v2::verify_prompt_bf25` takes raw JSON, the
+exact prompt and independently recovered inputs. The caller bounds inputs
+and protects private causes. The reader accepts reordered JSON members.
+It rejects arrays in place of objects, duplicates, unknown or missing fields
+and null values. Only a data origin carries a field name. Slice order matters.
+The reader rebuilds text, ranges and origins, then recomputes Prompt and Slice
+digests without using unverified offsets.
+
+A mismatch fails without v1 fallback. Public diagnostics expose a code.
+No writes or admission occur. Success establishes consistency with supplied
+inputs. Input authenticity, classification and native turn integration remain
+open.

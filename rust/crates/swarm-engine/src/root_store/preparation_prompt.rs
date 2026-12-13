@@ -388,10 +388,257 @@ pub fn project_historical_prompt_bf25(
     witness.project_bf25(prompt)
 }
 
+/// Strict private BF25 read path. Keep nested JSON raw until each level has
+/// checked object shape, so sequence decoding and duplicate collapse cannot
+/// turn a malformed witness into a valid one.
+mod reader {
+    use super::*;
+    use serde_json::value::RawValue;
+    use swarm_protection_contract::{digest, DigestDomain, DigestReference};
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct WireManifest {
+        schema_version: u32,
+        prompt_bytes: usize,
+        prompt_digest: Box<RawValue>,
+        parts: Vec<Box<RawValue>>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct WirePart {
+        origin: Box<RawValue>,
+        start: usize,
+        end: usize,
+        digest: Box<RawValue>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct WireOrigin {
+        kind: String,
+        #[serde(default, deserialize_with = "present_field")]
+        field: Option<String>,
+    }
+
+    /// Omission is valid only for fixed origins. An explicit null is never
+    /// omission. Keep serde's original error for any non-string input.
+    fn present_field<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+        String::deserialize(d).map(Some)
+    }
+
+    /// Require one JSON object before typed decoding. No intermediate map
+    /// can discard repeated (including escaped) keys. Keep causes private.
+    fn object<T: serde::de::DeserializeOwned>(raw: &[u8]) -> Result<T, E> {
+        require_object(raw)?;
+        serde_json::from_slice(raw).map_err(|e| cause("preparation-bf25-manifest-decode", e))
+    }
+
+    /// Disallow positional structs. The subsequent decoder checks all bytes.
+    fn require_object(raw: &[u8]) -> Result<(), E> {
+        if raw.iter().find(|c| !c.is_ascii_whitespace()) != Some(&b'{') {
+            return Err(E::Refused("preparation-bf25-object-required"));
+        }
+        Ok(())
+    }
+
+    /// Recompute one reference over the independently reconstructed bytes.
+    /// No digest supplied by the caller selects the domain or source range.
+    fn check_reference(raw: &RawValue, domain: DigestDomain, bytes: &[u8]) -> Result<(), E> {
+        let wire = raw.get().as_bytes();
+        require_object(wire)?;
+        let actual = DigestReference::from_json_for_domain(wire, domain)
+            .map_err(|e| cause("preparation-bf25-reference-invalid", e))?;
+        let expected =
+            digest(domain, &[bytes]).map_err(|e| cause("preparation-bf25-digest-invalid", e))?;
+        if actual.value() != &expected {
+            return Err(E::Refused("preparation-bf25-reference-mismatch"));
+        }
+        Ok(())
+    }
+
+    /// Match the exact producer role and require a field only for data.
+    /// Unit origins cannot silently absorb additional metadata.
+    fn matches_origin(wire: &WireOrigin, origin: &Origin) -> bool {
+        let (kind, field) = match origin {
+            Origin::ProjectContext => ("project_context", None),
+            Origin::EngineInstructions => ("engine_instructions", None),
+            Origin::PlanContract => ("plan_contract", None),
+            Origin::DataFraming => ("data_framing", None),
+            Origin::PreparationData { field } => ("preparation_data", Some(field.as_str())),
+        };
+        wire.kind == kind && wire.field.as_deref() == field
+    }
+
+    /// Check a v2 manifest against the exact prompt and independently recovered
+    /// producer inputs. Caller bounds inputs and protects private errors.
+    /// Require the full ordered layout, strict origins and typed references.
+    /// Invalid data returns an error without fallback, IO or mutation. Success
+    /// establishes byte consistency only, never classification or admission.
+    pub fn verify_prompt_bf25(
+        raw: &[u8],
+        prompt: &str,
+        project: Option<&str>,
+        instructions: &str,
+        plan: Option<&str>,
+        data: &Value,
+    ) -> Result<(), E> {
+        let manifest: WireManifest = object(raw)?;
+        let mismatch = || E::Refused("preparation-bf25-manifest-mismatch");
+        if manifest.schema_version != 2 || manifest.prompt_bytes != prompt.len() {
+            return Err(mismatch());
+        }
+        let (rebuilt, segments) = layout(project, instructions, plan, data)?;
+        if rebuilt != prompt || manifest.parts.len() != segments.len() {
+            return Err(mismatch());
+        }
+        check_reference(
+            &manifest.prompt_digest,
+            DigestDomain::Prompt,
+            prompt.as_bytes(),
+        )?;
+        for (raw, segment) in manifest.parts.iter().zip(segments) {
+            let part: WirePart = object(raw.get().as_bytes())?;
+            let origin: WireOrigin = object(part.origin.get().as_bytes())?;
+            if part.start != segment.start
+                || part.end != segment.end
+                || !matches_origin(&origin, &segment.origin)
+            {
+                return Err(mismatch());
+            }
+            let text = prompt
+                .get(segment.start..segment.end)
+                .ok_or_else(mismatch)?;
+            check_reference(&part.digest, DigestDomain::Slice, text.as_bytes())?;
+        }
+        Ok(())
+    }
+}
+pub use reader::verify_prompt_bf25;
+
 #[cfg(test)]
 mod bf25_tests {
     use super::tests::data;
     use super::*;
+    #[test]
+    fn bf25_reader_rejects_duplicate_and_positional_fields() {
+        let input = data();
+        let (prompt, raw) = assemble_prompt_bf25(None, "instructions", None, &input).unwrap();
+        let verify =
+            |bytes: &[u8]| verify_prompt_bf25(bytes, &prompt, None, "instructions", None, &input);
+        verify(&raw).unwrap();
+        let text = std::str::from_utf8(&raw).unwrap();
+        // Equal values ensure a last-key-wins decoder would accept the mutation.
+        for (key, twin) in [
+            (r#""schema_version":2"#, r#""\u0073chema_version":2"#),
+            (r#""start":0"#, r#""start":0"#),
+            (r#""version":1"#, r#""version":1"#),
+            (
+                r#""kind":"engine_instructions""#,
+                r#""kind":"engine_instructions""#,
+            ),
+        ] {
+            let changed = text.replacen(key, &format!("{key},{twin}"), 1);
+            assert_ne!(changed, text);
+            assert!(verify(changed.as_bytes()).is_err());
+            verify(&raw).unwrap();
+        }
+        let control: Value = serde_json::from_slice(&raw).unwrap();
+        for (path, keys) in [
+            (
+                "",
+                &["schema_version", "prompt_bytes", "prompt_digest", "parts"][..],
+            ),
+            ("/parts/0", &["origin", "start", "end", "digest"][..]),
+            ("/parts/0/origin", &["kind"][..]),
+            (
+                "/prompt_digest",
+                &["version", "algorithm", "domain", "value"][..],
+            ),
+        ] {
+            let mut bad = control.clone();
+            let original = control.pointer(path).unwrap();
+            *bad.pointer_mut(path).unwrap() =
+                Value::Array(keys.iter().map(|key| original[*key].clone()).collect());
+            assert_ne!(bad, control);
+            assert!(matches!(
+                verify(&serde_json::to_vec(&bad).unwrap()),
+                Err(E::Refused("preparation-bf25-object-required"))
+            ));
+            verify(&raw).unwrap();
+        }
+    }
+
+    #[test]
+    fn bf25_reader_requires_exact_domains_layout_and_inputs() {
+        let input = data();
+        let (prompt, raw) = assemble_prompt_bf25(Some("α"), "β", Some("π"), &input).unwrap();
+        let read = |bytes: &[u8]| verify_prompt_bf25(bytes, &prompt, Some("α"), "β", Some("π"), &input);
+        read(&raw).unwrap();
+        let original: Value = serde_json::from_slice(&raw).unwrap();
+        let reordered = format!(
+            r#"{{"parts":{},"prompt_digest":{},"prompt_bytes":{},"schema_version":2}}"#,
+            original["parts"],
+            original["prompt_digest"],
+            prompt.len()
+        );
+        assert_ne!(raw.as_slice(), reordered.as_bytes());
+        read(reordered.as_bytes()).unwrap();
+        for (path, value) in [
+            ("/schema_version", serde_json::json!(1)),
+            ("/prompt_bytes", serde_json::json!(prompt.len() + 1)),
+            ("/parts/0/end", serde_json::json!(1)),
+            (
+                "/parts/0/origin/kind",
+                serde_json::json!("engine_instructions"),
+            ),
+            (
+                "/parts/0/origin",
+                serde_json::json!({"kind":"project_context","field":null}),
+            ),
+            (
+                "/parts/0/origin",
+                serde_json::json!({"kind":"project_context","other":"private-marker"}),
+            ),
+            ("/parts/0/digest", original["prompt_digest"].clone()),
+            ("/parts/0/digest", original["parts"][1]["digest"].clone()),
+            ("/prompt_digest", original["parts"][0]["digest"].clone()),
+            ("/prompt_digest", Value::Null),
+            ("/parts/0/digest/algorithm", serde_json::json!("sha256")),
+        ] {
+            let mut bad = original.clone();
+            *bad.pointer_mut(path).unwrap() = value;
+            assert_ne!(bad, original);
+            let err = read(&serde_json::to_vec(&bad).unwrap()).unwrap_err();
+            assert!(!err.to_string().contains("private-marker"));
+        }
+        let mut relabeled = original.clone();
+        let field = relabeled["parts"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|part| part["origin"]["kind"] == "preparation_data")
+            .and_then(|part| part.pointer_mut("/origin/field"))
+            .expect("fixture contains a data origin");
+        assert!(DATA_FIELDS.contains(&field.as_str().unwrap()));
+        *field = serde_json::json!("invalid");
+        assert!(matches!(
+            read(&serde_json::to_vec(&relabeled).unwrap()),
+            Err(E::Refused("preparation-bf25-manifest-mismatch"))
+        ));
+        let mut truncated = original.clone();
+        assert!(truncated["parts"].as_array_mut().unwrap().pop().is_some());
+        assert!(read(&serde_json::to_vec(&truncated).unwrap()).is_err());
+        assert!(verify_prompt_bf25(&raw, &prompt, None, "αβ", Some("π"), &input).is_err());
+        let mut changed = input.clone();
+        changed["user_message"] = serde_json::json!("other");
+        assert!(verify_prompt_bf25(&raw, &prompt, Some("α"), "β", Some("π"), &changed).is_err());
+        let (_, legacy) = assemble(Some("α"), "β", Some("π"), &input).unwrap();
+        assert!(read(&crate::encode_model(&legacy).unwrap()).is_err());
+        read(&raw).unwrap();
+    }
+
     #[test]
     fn bf25_new_prompt_matches_verified_history() {
         // Valid history, UTF-8-heavy fixture, optional fields absent and present.

@@ -133,5 +133,21 @@ Un champ absent ou inconnu, une instruction vide ou une erreur d’encodage
 empêche tout retour partiel. Aucun droit ne découle du résultat.
 
 La recette `preparation-bf25-projection` inclut les six tests historiques et
-trois tests BF25, dont la comparaison octet par octet des deux voies à entrées
+cinq tests BF25, dont la comparaison octet par octet des deux voies à entrées
 identiques. Zéro exécuté. Les tours réels restent sur le producteur historique.
+
+## C1b — Lecture stricte du manifeste v2
+
+`preparation_admission_binding::v2::verify_prompt_bf25` prend le JSON brut,
+le texte exact et les entrées retrouvées indépendamment. L’appelant borne les
+entrées et protège les causes privées. Le lecteur accepte un ordre différent
+des champs JSON. Il refuse les tableaux à la place des objets, les doublons,
+les clés inconnues, les champs manquants et les valeurs nulles. Seule une
+origine de données porte le nom de son champ. La séquence des tranches reste
+ordonnée. Le lecteur reconstruit le texte, les plages et les origines, puis
+recalcule les empreintes Prompt et Slice sans utiliser une plage non vérifiée.
+
+Un écart entraîne un refus sans repli v1. Le diagnostic public expose un code.
+Aucune écriture ni admission. Un succès indique une cohérence avec les entrées
+fournies. Leur authenticité, la classification et le branchement du lecteur
+sur les tours natifs restent à établir.
