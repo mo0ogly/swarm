@@ -379,6 +379,24 @@ fn worker_gate_refuses_unauthorized_and_passes_bound_sends() {
     f.root
         .preparation_worker_transport_gate(&turn.id, &token, "https://example.invalid/v1", "fixed-model", &prompt)
         .unwrap();
+    // Fault injection in the isolated fixture only. Keep the same policy,
+    // revision, clearance, capture and destination to isolate sender currency.
+    let trust = f.path.join(".swarm/trust-actions.json");
+    let original = std::fs::read(&trust).unwrap();
+    let gate = || f.root.preparation_worker_transport_gate(
+        &turn.id, &token, "https://example.invalid/v1", "fixed-model", &prompt,
+    );
+    for field in ["disabled", "subject"] {
+        let mut changed: Value = serde_json::from_slice(&original).unwrap();
+        let sender = changed["identities"].as_array_mut().unwrap().iter_mut()
+            .find(|id| id["subject"] == "sender").unwrap();
+        sender[field] = if field == "disabled" { json!(true) } else { json!("different-sender") };
+        std::fs::write(&trust, serde_json::to_vec(&changed).unwrap()).unwrap();
+        let refused = gate();
+        std::fs::write(&trust, &original).unwrap();
+        assert!(codes(refused.unwrap_err()).contains("blp-access-denied"));
+        gate().unwrap();
+    }
     // No reservation was created by any gate observation: exactly the rows
     // the classified turn wrote, never a gate row.
     assert_eq!(

@@ -516,3 +516,13 @@ same credential and a disabled identity, restoring the control after each.
 This comparison grants no role, mandate or disclosure right. Historical
 actors remain unchanged. Authorization at the point of effect and runtime
 checks are still outstanding.
+
+### Sender at the worker’s final HTTP check
+
+For every matching admission the worker requires one active sender identity
+in the same Trust state used to verify labels. A clearance left behind
+after identity removal is insufficient. The generic refusal is
+`blp-access-denied`. The CLI retains the egress reservation through HTTP IO.
+This establishes neither physical identity nor a business mandate. The
+isolated scenario changes or disables the sender with unchanged policy,
+then restores the control. Uncompiled and untested.

@@ -47,6 +47,20 @@ impl RootStore {
     }
 }
 
+/// Require one unambiguous, enabled mapping for the recorded sender under
+/// the current Trust reservation. A clearance alone is not a live identity.
+/// This is a necessary check only. No credential, role or mandate is issued.
+fn require_current_sender(state: &State, subject: &str) -> Result<(), E> {
+    let mut identities = state.identities.iter().filter(|id| id.subject == subject);
+    if subject.is_empty()
+        || !matches!(identities.next(), Some(id) if !id.disabled)
+        || identities.next().is_some()
+    {
+        return Err(E::Refused("blp-access-denied"));
+    }
+    Ok(())
+}
+
 /// Gate body under the caller's shared egress reservation. The turn custody
 /// read runs under the material guard and checks the actual transport prompt.
 /// The receipt scan admits only names
@@ -107,6 +121,7 @@ fn worker_transport_gate(
         // refuses instead of authorizing. No token grants any principal.
         for admission in &matched {
             super::preparation_admission::verify(root, &state, &admission.principal, admission)?;
+            require_current_sender(&state, &admission.principal)?;
             if admission.captured.source_revision != custody.turn.revision
                 || admission.captured.prompt != prompt
             {

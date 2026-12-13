@@ -554,3 +554,14 @@ même justificatif et une désactivation, avec restauration après chaque refus.
 Cette comparaison n’accorde aucun rôle, mandat ni droit de divulgation.
 Les acteurs historiques restent inchangés. Le contrôle de l’habilitation
 au point d’effet et les essais restent ouverts.
+
+### Titulaire au dernier contrôle HTTP du worker
+
+Pour chaque admission correspondante, le worker exige une identité unique
+et active du titulaire dans le même état Trust que la vérification des
+attributions. Une habilitation conservée après retrait de l’identité ne
+suffit pas. Le refus générique est `blp-access-denied`. La CLI conserve
+la réservation de sortie durant l’appel HTTP. Cette vérification ne prouve
+ni l’identité physique ni un mandat métier. Le scénario isolé modifie le
+titulaire ou le désactive à politique constante puis rétablit le témoin.
+Code non compilé, scénario non exécuté.
