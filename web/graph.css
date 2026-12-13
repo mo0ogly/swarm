@@ -192,6 +192,12 @@ dialog.native-graph-dialog { inset:0; margin:0; padding:0; width:100vw; max-widt
 .native-graph-editor label { display:grid; gap:6px; min-width:0; }
 .native-graph-editor input,.native-graph-editor textarea,.native-graph-editor select { width:100%; min-width:0; box-sizing:border-box; }
 .native-graph-editor select[multiple],.native-graph-editor textarea { min-height:100px; }
+.native-graph-editor #task-field-help { min-width:0; overflow-wrap:anywhere; }
+.native-graph-editor #task-field-help summary { cursor:pointer; font-weight:600; }
+.native-graph-editor #task-field-help > * + * { margin-block-start:.75rem; }
+.native-graph-editor #task-field-help code { display:block; white-space:pre-wrap; }
+.native-graph-editor #task-field-help label:has(input[type=checkbox]) { display:flex; align-items:baseline; flex-wrap:wrap; }
+.native-graph-editor #task-field-help input[type=checkbox] { width:auto; }
 .native-graph-editor #native-graph-progress { margin:0; min-height:1.5em; }
 
 .native-graph-studio .graph-task-open { cursor:pointer; }

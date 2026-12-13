@@ -1,6 +1,6 @@
-# Field proposals — proposed N0
+# Field proposals in Swarm
 
-Status: materialized SOURCE_WIP in the working checkout, not wired or tested.
+Source status. The graph uses N0 for manual import. Compilation and browser checks are pending.
 New API: web/field-proposals.js. N0 adds no browser or HTTP integration.
 
 The consumer supplies an explicit allowlist of authorized descriptive fields:
@@ -86,3 +86,25 @@ The fr-etat scenario holds one capabilities read before opening help.
 The selector and draft button must remain disabled when the response arrives.
 Reopening help must allow a fresh selection. This case does not simulate
 a server-side permission withdrawal.
+
+## Graph — add or edit a task
+
+Open “Task help and suggestions” for guidance and an optional generic prompt.
+The link opens Preparation in a separate tab without copying mission data.
+Use a dedicated preparation and check the documents and engine before sending.
+The graph makes no AI calls and cannot attest the origin of pasted text.
+
+Paste for example `{"title":"Verify the invoice","deliverable":"Verification report"}`.
+Either field alone is sufficient. Duplicate or unknown keys, blank values
+and line breaks are rejected. Preview shows literal text. Check each value
+to insert. Even one existing space protects an input. Only selected empty
+fields change. Identifiers, criteria and dependencies stay manual. Saving
+or adding to the draft remains a separate action.
+
+Editing, closing help or submitting the form invalidates the preview.
+Review the content and preview again. If the graph has been replaced,
+preserve edits and reopen the task. Local revision does not prove current
+permission. The server still checks writes. Manual input and guidance remain
+available if the module fails to load. The rust-graph-business scenario covers
+refusal, recovery and no implicit submission on creation, and preservation of
+an existing title during editing. Workspace preview cannot qualify embedded assets.

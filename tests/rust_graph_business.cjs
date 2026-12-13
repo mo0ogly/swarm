@@ -7,7 +7,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
 const cfg=JSON.parse(fs.readFileSync(0,'utf8')),checks=[],errors=[],httpErrors=[],expected=[],diagnostics=[];
 fs.mkdirSync(cfg.output,{mode:0o700});
 function check(name,value){assert(value,name);checks.push(name);console.log('PASS '+name)}
-async function overlay(page){if(cfg.workspace_preview){await page.setRequestInterception(true);page.on('request',r=>{const source={'/cockpit-native-graph.js':'web/cockpit-native-graph.js','/i18n-en.js':'web/i18n-en.js','/graph.css':'web/graph.css'}[new URL(r.url()).pathname];if(source)r.respond({status:200,contentType:source.endsWith('.css')?'text/css':'application/javascript',body:fs.readFileSync(source)});else r.continue()})}}
+async function overlay(page){if(cfg.workspace_preview){await page.setRequestInterception(true);page.on('request',r=>{const source={'/cockpit-native-graph.js':'web/cockpit-native-graph.js','/i18n-en.js':'web/i18n-en.js','/graph.css':'web/graph.css','/task-field-help.js':'web/task-field-help.js','/field-proposals.js':'web/field-proposals.js'}[new URL(r.url()).pathname];if(source)r.respond({status:200,contentType:source.endsWith('.css')?'text/css':'application/javascript',body:fs.readFileSync(source)});else r.continue()})}}
 (async()=>{
  const browser=await puppeteer.launch({headless:true,executablePath:process.env.CHROME_BIN||'/opt/google/chrome/chrome',timeout:0,protocolTimeout:0,args:['--no-sandbox']});
  try{for(const lang of ['fr','en'])for(const theme of ['etat','sombre']){
@@ -32,8 +32,36 @@ async function overlay(page){if(cfg.workspace_preview){await page.setRequestInte
   async function inspect(){await page.click('#native-graph-batch-inspect');await settled()}
   async function apply(){await page.click('#native-graph-batch-apply');await settled()}
   async function undo(){await page.click('#native-graph-batch-undo');await settled();test('undo-engine-preview',await page.$eval('#native-graph-batch-preview',e=>!e.hidden)&&!await page.$eval('#native-graph-batch-apply',e=>e.disabled));await apply()}
+  // A local preview never submits. Mixed protected keys fail as a whole.
+  const posts=[];
+  const track=r=>{if(r.method()==='POST')posts.push(new URL(r.url()).pathname)};
+  page.on('request',track);
+  await page.click('#pilot-add-task');await page.click('#task-field-help>summary');
+  await page.waitForSelector('#task-help-answer');
+  await fill('#task-help-answer',JSON.stringify({title:'Draft',id:'invalid'}));
+  await page.click('#task-help-review');
+  test('help-rejects-protected-key',await page.$eval('#task-help-status',e=>!!e.textContent)&&!await page.$('#task-field-help input'));
+  await fill('#task-help-answer','{"title":"first","title":"last"}');
+  await page.click('#task-help-review');
+  test('help-refuses-duplicate',await page.$eval('#task-help-status',e=>!!e.textContent)&&!await page.$('#task-field-help input'));
+  await fill('#task-help-answer',JSON.stringify({title:'Draft',deliverable:'Report'}));
+  await page.click('#task-help-review');
+  await page.click('#task-field-help input[value="title"]');
+  await page.type('#native-graph-id','x');await page.keyboard.press('Backspace');
+  test('help-invalidates-even-after-undo',await page.$eval('#task-help-apply',e=>e.disabled));
+  await page.type('#native-graph-deliverable',' ');
+  await page.click('#task-help-review');
+  test('help-preserves-space',await page.$eval('#task-field-help input[value="deliverable"]',e=>e.disabled));
+  await page.click('#task-field-help input[value="title"]');await page.click('#task-help-apply');
+  test('help-local-selection',await page.$eval('#native-graph-title',e=>e.value==='Draft')&&
+   await page.$eval('#native-graph-deliverable',e=>e.value===' ')&&!posts.length);
+  page.off('request',track);await page.keyboard.press('Escape');await editorClosed();
   // Standalone duplication preserves the recorded task and resets identity.
-  await page.click('.graph-task-open[data-task="a"]');await page.evaluate(()=>{window.businessDuplicateCounts=[];window.businessDuplicateObserver=new MutationObserver(()=>window.businessDuplicateCounts.push(document.querySelectorAll('#native-graph-id').length));window.businessDuplicateObserver.observe(document.body,{childList:true,subtree:true})});await page.click('#native-graph-duplicate');await page.waitForFunction(()=>{const e=document.querySelector('#native-graph-id');return e?.closest('dialog')?.open&&!e.readOnly});test('clone-id-empty-and-editable',await page.$eval('#native-graph-id',e=>e.value===''&&!e.readOnly));test('clone-no-overlapping-form-identities',await page.evaluate(()=>{window.businessDuplicateObserver.disconnect();const valid=window.businessDuplicateCounts.every(n=>n<=1);delete window.businessDuplicateObserver;delete window.businessDuplicateCounts;return valid}));test('clone-definition-only',await page.$eval('#native-graph-title',e=>e.value)==='PRIVATE analyst '+label);await page.type('#native-graph-id','clone-'+label);await page.click('#native-graph-save');await editorClosed();const standalone=await read();test('standalone-clone-recorded',standalone.revision===3&&standalone.tasks.some(t=>t.id==='clone-'+label&&t.status==='todo'&&!t.gate&&!(t.attempts||[]).length));
+  await page.click('.graph-task-open[data-task="a"]');
+  await page.click('#task-field-help>summary');await page.waitForSelector('#task-help-answer');
+  await fill('#task-help-answer',JSON.stringify({title:'Overwrite'}));await page.click('#task-help-review');
+  test('help-edit-keeps-title',await page.$eval('#task-field-help input[value="title"]',e=>e.disabled)&&await page.$eval('#native-graph-title',e=>e.value==='PRIVATE analyst '+label));
+  await page.click('#task-field-help>summary');await page.evaluate(()=>{window.businessDuplicateCounts=[];window.businessDuplicateObserver=new MutationObserver(()=>window.businessDuplicateCounts.push(document.querySelectorAll('#native-graph-id').length));window.businessDuplicateObserver.observe(document.body,{childList:true,subtree:true})});await page.click('#native-graph-duplicate');await page.waitForFunction(()=>{const e=document.querySelector('#native-graph-id');return e?.closest('dialog')?.open&&!e.readOnly});test('clone-id-empty-and-editable',await page.$eval('#native-graph-id',e=>e.value===''&&!e.readOnly));test('clone-no-overlapping-form-identities',await page.evaluate(()=>{window.businessDuplicateObserver.disconnect();const valid=window.businessDuplicateCounts.every(n=>n<=1);delete window.businessDuplicateObserver;delete window.businessDuplicateCounts;return valid}));test('clone-definition-only',await page.$eval('#native-graph-title',e=>e.value)==='PRIVATE analyst '+label);await page.type('#native-graph-id','clone-'+label);await page.click('#native-graph-save');await editorClosed();const standalone=await read();test('standalone-clone-recorded',standalone.revision===3&&standalone.tasks.some(t=>t.id==='clone-'+label&&t.status==='todo'&&!t.gate&&!(t.attempts||[]).length));
   await open();test('translated-workbench',await page.$eval('#native-graph-batch-title',e=>e.textContent)===(lang==='en'?'Multi-task draft':'Brouillon multi-tâches'));test('apply-disabled-without-preview',await page.$eval('#native-graph-batch-apply',e=>e.disabled));
   // A creation must never silently become an update, including an ID already
   // present only in this draft. The form and previous proposals must survive.

@@ -1,6 +1,6 @@
-# Propositions de champs — N0 proposé
+# Propositions de champs dans Swarm
 
-État : SOURCE_WIP matérialisée dans le checkout de travail, non raccordée et non testée.
+État du code source. Le graphe utilise N0 pour un import manuel. Compilation et vérification navigateur en attente.
 API nouvelle : web/field-proposals.js. Aucun raccord navigateur/HTTP dans N0.
 
 Le consommateur fournit une liste explicite de champs descriptifs autorisés :
@@ -90,3 +90,27 @@ Le scénario fr-etat retient une lecture de capacités avant d’ouvrir l’aide
 Le sélecteur et le bouton de préparation doivent rester désactivés à la
 réception de la réponse. Rouvrir l’aide doit permettre un nouveau choix.
 Ce cas ne simule pas un retrait de droit côté serveur.
+
+## Graphe — ajouter ou modifier une tâche
+
+Dans « Aide et suggestions pour la tâche », lisez les conseils puis, au besoin,
+copiez la consigne générique. Le lien ouvre Préparation dans un onglet séparé,
+sans recopier la mission. Choisissez une préparation dédiée, vérifiez les
+documents et le moteur avant tout envoi. Le graphe ne lance pas d’appel IA
+et ne peut pas attester l’origine du texte collé.
+
+Collez par exemple `{"title":"Vérifier la facture","deliverable":"Rapport de vérification"}`.
+Un seul de ces deux champs suffit. Refuser les clés répétées ou étrangères,
+les valeurs vides et les sauts de ligne. L’aperçu affiche le texte littéral.
+Cochez chaque valeur à insérer. Même un espace existant protège la saisie.
+Seuls les champs vides choisis changent. Identifiant, critères et liens restent
+manuels. Enregistrer ou ajouter au brouillon reste une action séparée.
+
+Une édition, une fermeture de l’aide ou un envoi du formulaire invalide
+l’aperçu. Vérifiez le contenu puis relancez l’aperçu. Si le graphe a été
+remplacé, rouvrez la tâche après avoir préservé vos saisies. La révision
+locale ne prouve aucun droit actuel. Le serveur contrôle toujours l’écriture.
+Si le module ne charge pas, la saisie manuelle et les conseils restent disponibles.
+La recette rust-graph-business couvre les refus, la reprise et la non-soumission
+en création, ainsi que la protection du titre en édition. L’option de
+prévisualisation du workspace ne qualifie pas les ressources embarquées.

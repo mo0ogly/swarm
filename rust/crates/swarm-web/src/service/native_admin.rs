@@ -14,6 +14,8 @@ pub(super) fn resource<B>(r: &Request<B>) -> bool {
 /// not a public directory, credential-bearing runtime file or external resource.
 fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     match path {
+        "/task-field-help.js"=>Some(("application/javascript; charset=utf-8",include_bytes!("../../../../../web/task-field-help.js"))),
+        "/field-proposals.js"=>Some(("application/javascript; charset=utf-8",include_bytes!("../../../../../web/field-proposals.js"))),
         "/project-profile.js"=>Some(("application/javascript; charset=utf-8",include_bytes!("../../../../../web/project-profile.js"))),
         "/prephase-templates.js"=>Some(("application/javascript; charset=utf-8",include_bytes!("../../../../../web/prephase-templates.js"))),
         "/preparation-work-graph.js"=>Some(("application/javascript; charset=utf-8",include_bytes!("../../../../../web/preparation-work-graph.js"))),

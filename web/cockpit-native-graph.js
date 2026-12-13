@@ -688,6 +688,27 @@
     const error=document.createElement('p');error.className='notice alert';error.setAttribute('role','alert');error.hidden=true;body.append(error);
     const footer=document.createElement('footer'),save=document.createElement('button');save.type='submit';save.className='primary';save.id='native-graph-save';save.textContent=t('Enregistrer');footer.append(save);form.append(header,body,footer);dialog.append(form);document.body.append(dialog);
     let pending=false,duplicateButton=null;
+    // Local guidance stays usable if the optional proposal module cannot load.
+    const panel=document.createElement('details'),summary=document.createElement('summary');
+    panel.id='task-field-help';summary.textContent=t('Aide et suggestions pour la tâche');
+    const guide=document.createElement('p'),effect=document.createElement('p'),loading=document.createElement('p');
+    guide.textContent=t('Donnez un titre précis, par exemple « Vérifier la facture ». Indiquez le livrable attendu et un critère observable par ligne. Sélectionnez les tâches qui doivent finir avant celle-ci.');
+    effect.textContent=task?t('L’identifiant est fixe. Pour changer le titre ou le livrable, modifiez le champ ou videz-le avant de demander une suggestion.'):t('Choisissez un identifiant unique. Les suggestions ne changent ni les prérequis ni les critères.');
+    loading.setAttribute('role','status');panel.append(summary,guide,effect,loading);body.prepend(panel);
+    const editorView=container().graphView;
+    let mounted=false;
+    panel.addEventListener('toggle',async()=>{
+      if(!panel.open||mounted)return;
+      mounted=true;loading.textContent=t('Chargement des suggestions locales…');
+      try{
+        const {mountTaskHelp}=await import('/task-field-help.js');
+        if(!dialog.open)return;
+        mountTaskHelp({panel,form,fields,dependencies,work,t,blocked:()=>pending||save.disabled||!dialog.open||container().graphView!==editorView});
+        loading.remove();
+      }catch{
+        mounted=false;loading.textContent=t('Suggestions indisponibles. Fermez puis rouvrez cette aide ou poursuivez la saisie manuelle.');
+      }
+    });
     if(options.stage){save.textContent=t('Ajouter au brouillon');notice.textContent=t('Cette étape prépare le brouillon. Seule l’application explicite du lot modifiera le plan.');}
     if(task&&!options.stage){const duplicate=document.createElement('button');duplicateButton=duplicate;duplicate.type='button';duplicate.id='native-graph-duplicate';duplicate.textContent=t('Dupliquer la tâche');duplicate.addEventListener('click',()=>{dialog.addEventListener('close',()=>editTask(work,null,task.depends,{seed:taskDefinition(task)}),{once:true});dialog.close()});footer.prepend(duplicate)}
     dialog.addEventListener('cancel',e=>{if(pending)e.preventDefault()});

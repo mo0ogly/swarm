@@ -25,7 +25,7 @@ def main():
     args = parser.parse_args()
     binary, out = args.binary.resolve(), args.output.resolve()
     out.mkdir(parents=True, mode=0o700, exist_ok=False)
-    sources = ['tests/rust_graph_business.py', 'tests/rust_graph_business.cjs', 'web/cockpit-native-graph.js', 'web/graph.css', 'web/i18n-en.js']
+    sources = ['tests/rust_graph_business.py', 'tests/rust_graph_business.cjs', 'web/cockpit-native-graph.js', 'web/graph.css', 'web/i18n-en.js', 'web/task-field-help.js', 'web/field-proposals.js']
     before = {name: hashlib.sha256(Path(name).read_bytes()).hexdigest() for name in sources}
     retained.publish(out / 'inputs-before.json', before)
     for i, name in enumerate(sources):
@@ -45,7 +45,7 @@ def main():
     primary = None
     try:
         server.capture_async(out / 'server.jsonl')
-        cfg = dict(address=server.address, key=server.key, works=works, output=str(out / 'browser'), workspace_preview=args.workspace_preview, assets={('/'+Path(name).name): before[name] for name in ['web/cockpit-native-graph.js', 'web/graph.css', 'web/i18n-en.js']})
+        cfg = dict(address=server.address, key=server.key, works=works, output=str(out / 'browser'), workspace_preview=args.workspace_preview, assets={('/'+Path(name).name): before[name] for name in ['web/cockpit-native-graph.js', 'web/graph.css', 'web/i18n-en.js', 'web/task-field-help.js', 'web/field-proposals.js']})
         with (out / 'browser.stdout').open('xb') as stdout, (out / 'browser.stderr').open('xb') as stderr:
             result = subprocess.run(['node', 'tests/rust_graph_business.cjs'], input=json.dumps(cfg).encode(), stdout=stdout, stderr=stderr)
         retained.publish(out / 'browser-result.json', dict(argv=['node','tests/rust_graph_business.cjs'],returncode=result.returncode, global_watchdog=None, variant=args.variant))
