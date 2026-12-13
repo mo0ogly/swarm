@@ -41,11 +41,13 @@
       ],
       "expected_exit": 0,
       "required_stdout": [
-        "running 3 tests",
-        "3 passed; 0 failed",
+        "running 5 tests",
+        "5 passed; 0 failed",
         "native4_requires_binding_and_provenance",
         "native4_rejects_substituted_receipt_root_and_prompt",
-        "native4_checks_public_row_and_subject"
+        "native4_checks_public_row_and_subject",
+        "capture2_refuses_missing_null_and_duplicate_fields",
+        "capture2_checks_all_eleven_components_and_recovers"
       ],
       "required_stderr": []
     }

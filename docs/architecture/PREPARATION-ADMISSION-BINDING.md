@@ -168,4 +168,25 @@ Les erreurs exposent un code et conservent leurs causes techniques privées.
 Aucun accès SQL, droit de lecture, recherche de reçu ni envoi. Les versions
 historiques gardent leur lecteur. Le branchement attend la capture et le
 reçu v2, la transition et les contrôles de droits. Recette
-`preparation-native4` définie, trois tests, zéro exécuté.
+`preparation-native4` définie, cinq tests, zéro exécuté.
+
+## C1b — Comparaison de la capture d’admission v2
+
+Une fois le tour et sa provenance vérifiés, le lecteur privé Native 4
+construit une capture attendue. L’appelant doit lui opposer la capture
+brute du reçu indépendant, après contrôle de taille. Le champ obligatoire
+`capture_version` vaut 2. Les onze composantes requises sont l’identifiant
+de préparation, la révision source, le fournisseur, sa source, le niveau,
+la cible, le mode de contexte, la référence d’intention, l’empreinte des
+réglages, le texte et sa provenance.
+
+`intent_reference` désigne la référence BF25 du domaine Intent, issue de la
+jointure vérifiée. Le manifeste v2 doit conserver ses octets exacts, même
+si son lecteur séparé accepte des champs réordonnés. Tout écart entraîne
+un refus sans repli. Seul le code est public. La capture encodée contient
+le texte privé et doit rester hors des diagnostics.
+
+La recette `preparation-native4` ajoute deux tests de refus et reprise.
+L’accès au reçu, les droits courants, la classification et la comparaison
+en transaction avant réservation restent à raccorder. La comparaison seule
+ne permet ni renouvellement ni émission.

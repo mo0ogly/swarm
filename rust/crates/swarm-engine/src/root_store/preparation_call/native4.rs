@@ -54,11 +54,85 @@ fn matches_bytes(raw: &RawValue, expected: &impl serde::Serialize) -> Result<boo
     Ok(raw.get().as_bytes() == bytes.as_slice())
 }
 
+/// Private candidate wire format. Keep nested values raw until their own
+/// checks to preserve duplicate keys and exact provenance bytes.
+#[derive(serde::Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CaptureWire {
+    capture_version: u32,
+    preparation_id: String,
+    source_revision: i64,
+    provider: String,
+    provider_source: String,
+    request_level: String,
+    target: String,
+    context_mode: String,
+    intent_reference: Box<RawValue>,
+    settings_digest: String,
+    prompt: String,
+    provenance: Box<RawValue>,
+}
+
+/// Expected lineage derived only after checking the native object and turn.
+/// Not a receipt, an authorization or evidence of current classification.
+pub(super) struct ExpectedCapture {
+    wire: CaptureWire,
+    intent: swarm_protection_contract::DigestReference,
+}
+
+impl ExpectedCapture {
+    /// Encode the private witness for an authorized caller only. Retains the
+    /// verified manifest bytes and a typed Intent object. Encoding failures
+    /// retain the cause and never produce an empty success. No storage IO.
+    pub(super) fn encode(&self) -> Result<Vec<u8>, E> {
+        crate::encode_model(&self.wire).map_err(|e| cause("preparation-capture2-encode", e))
+    }
+
+    /// Check a bounded raw capture against all eleven independently verified
+    /// fields. Compare the intent by typed value and provenance byte for byte.
+    /// No legacy retry, policy decision, change of authority or storage IO.
+    pub(super) fn verify(&self, raw: &[u8]) -> Result<(), E> {
+        use swarm_protection_contract::{DigestDomain, DigestReference};
+        let mismatch = || E::Refused("preparation-capture2-mismatch");
+        if raw.iter().find(|c| !c.is_ascii_whitespace()) != Some(&b'{') {
+            return Err(mismatch());
+        }
+        let candidate: CaptureWire =
+            serde_json::from_slice(raw).map_err(|e| cause("preparation-capture2-invalid", e))?;
+        let expected = &self.wire;
+        if candidate.capture_version != 2
+            || candidate.preparation_id != expected.preparation_id
+            || candidate.source_revision != expected.source_revision
+            || candidate.provider != expected.provider
+            || candidate.provider_source != expected.provider_source
+            || candidate.request_level != expected.request_level
+            || candidate.target != expected.target
+            || candidate.context_mode != expected.context_mode
+            || candidate.settings_digest != expected.settings_digest
+            || candidate.prompt != expected.prompt
+            || candidate.provenance.get() != expected.provenance.get()
+            || !candidate.intent_reference.get().starts_with('{')
+        {
+            return Err(mismatch());
+        }
+        let reference = DigestReference::from_json_for_domain(
+            candidate.intent_reference.get().as_bytes(),
+            DigestDomain::Intent,
+        )
+        .map_err(|e| cause("preparation-capture2-intent-invalid", e))?;
+        if reference != self.intent {
+            return Err(mismatch());
+        }
+        Ok(())
+    }
+}
+
 /// Verify exactly one v4 object using a v2 send, receipt binding and manifest.
 /// The SQL caller must select this version explicitly, preserve duplicate keys,
 /// validate custody and transport policy, and refuse errors without historical
-/// fallback. Returns consistency only. No IO, lookup, admission or dispatch.
-pub(super) fn verify_native4(raw: &[u8], w: &Witness<'_>) -> Result<(), E> {
+/// fallback. Returns expected capture fields for comparison with an independent
+/// receipt. No IO, lookup, admission or dispatch.
+pub(super) fn verify_native4(raw: &[u8], w: &Witness<'_>) -> Result<ExpectedCapture, E> {
     let invalid = || E::Refused("preparation-native4-mismatch");
     if raw.iter().find(|c| !c.is_ascii_whitespace()) != Some(&b'{') {
         return Err(invalid());
@@ -118,7 +192,29 @@ pub(super) fn verify_native4(raw: &[u8], w: &Witness<'_>) -> Result<(), E> {
         w.instructions,
         w.plan,
         w.data,
-    )
+    )?;
+    // verify_record has already compared this join to the recomputed binding.
+    let reference = swarm_protection_contract::parse_intent_join(&w.turn.request_hash)
+        .map_err(|e| cause("preparation-capture2-join-invalid", e))?;
+    let intent_reference = RawValue::from_string(reference.to_json())
+        .map_err(|e| cause("preparation-capture2-intent-encode", e))?;
+    Ok(ExpectedCapture {
+        intent: reference,
+        wire: CaptureWire {
+            capture_version: 2,
+            preparation_id: intent.preparation_id,
+            source_revision: w.turn.revision,
+            provider: intent.provider,
+            provider_source: n.provider_source,
+            request_level: n.request_level,
+            target: intent.target,
+            context_mode: intent.context_mode,
+            intent_reference,
+            settings_digest: n.settings_digest,
+            prompt: w.turn.prompt.clone(),
+            provenance: n.prompt_provenance,
+        },
+    })
 }
 
 #[cfg(test)]
@@ -207,7 +303,14 @@ mod tests {
             turn = (*w.turn).clone();
             turn.provider_digest = "other".into();
             assert!(verify_native4(&raw, &Witness { turn: &turn, ..*w }).is_err());
-            assert!(verify_native4(&raw, &Witness { principal: "other", ..*w }).is_err());
+            assert!(verify_native4(
+                &raw,
+                &Witness {
+                    principal: "other",
+                    ..*w
+                }
+            )
+            .is_err());
             verify_native4(&raw, w).unwrap();
         });
     }
@@ -261,10 +364,144 @@ mod tests {
                     .unwrap();
                 let changed = serde_json::to_vec(&valid).unwrap();
                 assert_ne!(original, changed);
-                let error = verify_native4(&changed, w).unwrap_err();
+                let error = verify_native4(&changed, w)
+                    .err()
+                    .expect("substitution must fail");
                 assert!(!error.to_string().contains("private-marker"));
                 valid.insert(key.into(), old);
                 verify_native4(&serde_json::to_vec(&valid).unwrap(), w).unwrap();
+            }
+        });
+    }
+    #[test]
+    fn capture2_refuses_missing_null_and_duplicate_fields() {
+        with_fixture(|valid, w| {
+            let expected = verify_native4(&serde_json::to_vec(&valid).unwrap(), w).unwrap();
+            let raw = expected.encode().unwrap();
+            expected.verify(&raw).unwrap();
+
+            // RawValue keeps nested values byte-identical when we rebuild the object.
+            let base: Fixture = serde_json::from_slice(&raw).unwrap();
+
+            expected
+                .verify(&serde_json::to_vec(&base).unwrap())
+                .unwrap();
+            const FIELDS: [&str; 12] = [
+                "capture_version",
+                "preparation_id",
+                "source_revision",
+                "provider",
+                "provider_source",
+                "request_level",
+                "target",
+                "context_mode",
+                "intent_reference",
+                "settings_digest",
+                "prompt",
+                "provenance",
+            ];
+
+            for field in FIELDS {
+                let mut missing: Fixture = serde_json::from_slice(&raw).unwrap();
+                assert!(
+                    missing.remove(field).is_some(),
+                    "{field} absent from fixture"
+                );
+                assert!(
+                    expected
+                        .verify(&serde_json::to_vec(&missing).unwrap())
+                        .is_err(),
+                    "missing {field} was accepted"
+                );
+
+                let mut nulled = missing;
+                nulled.insert(
+                    field.to_string(),
+                    RawValue::from_string("null".to_string()).unwrap(),
+                );
+                assert!(
+                    expected
+                        .verify(&serde_json::to_vec(&nulled).unwrap())
+                        .is_err(),
+                    "null {field} was accepted"
+                );
+            }
+
+            // "\u0063apture_version" unescapes to "capture_version": a duplicate key
+            // invisible to byte-level matching. Injected right after the top-level '{'.
+            let brace = raw
+                .iter()
+                .position(|&b| b == b'{')
+                .expect("capture2 encodes as a JSON object");
+            let injected: &[u8] = br#""\u0063apture_version":2,"#;
+            let duplicated: Vec<u8> = [&raw[..=brace], injected, &raw[brace + 1..]].concat();
+            assert!(
+                expected.verify(&duplicated).is_err(),
+                "escaped duplicate capture_version was accepted"
+            );
+
+            let mut positional: Fixture = serde_json::from_slice(&raw).unwrap();
+            let intent: Value = serde_json::from_str(positional["intent_reference"].get()).unwrap();
+            let array = serde_json::json!([
+                intent["version"],
+                intent["algorithm"],
+                intent["domain"],
+                intent["value"]
+            ]);
+            positional.insert(
+                "intent_reference".into(),
+                RawValue::from_string(array.to_string()).unwrap(),
+            );
+            assert!(expected
+                .verify(&serde_json::to_vec(&positional).unwrap())
+                .is_err());
+            assert!(serde_json::from_slice::<Value>(&duplicated).is_ok());
+            // Recovery: after all refusals the verifier still accepts the pristine encoding.
+            expected.verify(&raw).unwrap();
+        });
+    }
+    #[test]
+    fn capture2_checks_all_eleven_components_and_recovers() {
+        with_fixture(|valid, w| {
+            let expected = verify_native4(&serde_json::to_vec(&valid).unwrap(), w).unwrap();
+            let raw = expected.encode().unwrap();
+            expected.verify(&raw).unwrap();
+            let mut fields: Fixture = serde_json::from_slice(&raw).unwrap();
+            assert_eq!(fields.len(), 12);
+            // Keep both replacement witnesses internally valid. A different
+            // admitted intention or another manifest is still not this capture.
+            let other=Linkage::prepare(br#"{"version":1,"preparation_id":"prep","event_id":"send","expected_revision":1,"provider":"api-test","message":"changed"}"#,"subject","admit").unwrap();
+            let reference = swarm_protection_contract::parse_intent_join(other.join())
+                .unwrap()
+                .to_json();
+            let (_, manifest) = assemble_prompt_bf25(None, "different", None, w.data).unwrap();
+            let manifest = std::str::from_utf8(&manifest).unwrap();
+            for (key, value) in [
+                ("capture_version", "1"),
+                ("preparation_id", r#""other""#),
+                ("source_revision", "2"),
+                ("provider", r#""api-other""#),
+                ("provider_source", r#""new-source""#),
+                ("request_level", r#""standard""#),
+                ("target", r#""brief""#),
+                ("context_mode", r#""recent""#),
+                ("intent_reference", reference.as_str()),
+                ("settings_digest", r#""new-settings""#),
+                ("prompt", r#""private-marker""#),
+                ("provenance", manifest),
+            ] {
+                let original = fields
+                    .insert(key.into(), RawValue::from_string(value.into()).unwrap())
+                    .unwrap();
+                assert_ne!(original.get(), value);
+                let error = expected
+                    .verify(&serde_json::to_vec(&fields).unwrap())
+                    .unwrap_err();
+                assert!(matches!(error, E::Refused("preparation-capture2-mismatch")));
+                fields.insert(key.into(), original);
+                expected
+                    .verify(&serde_json::to_vec(&fields).unwrap())
+                    .unwrap();
             }
         });
     }

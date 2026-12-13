@@ -155,4 +155,24 @@ question and prompt origins. Errors expose a code and retain private technical
 causes. No SQL access, read authority, receipt lookup or dispatch. Historical
 versions retain their reader. Integration awaits v2 capture and receipt,
 transition and authority checks. Recipe `preparation-native4` defined,
-three tests, zero executed.
+five tests, zero executed.
+
+## C1b — Comparing a v2 admission capture
+
+Once the turn and provenance have been checked, the private Native 4 reader
+builds an expected capture. The caller must compare it with the independent
+receipt’s bounded raw capture. Mandatory `capture_version` is 2. The eleven
+required components are preparation ID, source revision, provider, provider
+source, level, target, context mode, intent reference, settings digest,
+prompt and provenance.
+
+`intent_reference` holds the BF25 Intent reference from the verified join.
+The v2 manifest must retain its exact bytes even though its separate reader
+accepts reordered members. Any mismatch fails without fallback. Only the
+code is public. Encoded captures contain the private prompt and must stay
+out of diagnostics.
+
+Recipe `preparation-native4` adds two refusal and recovery tests. Receipt
+lookup, current rights, classification and comparison inside the transaction
+before reservation still require integration. Comparison alone authorizes
+neither renewal nor dispatch.
