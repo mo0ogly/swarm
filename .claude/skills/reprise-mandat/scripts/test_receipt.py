@@ -2,6 +2,7 @@
 import hashlib
 import json
 import sqlite3
+from contextlib import closing
 import unittest
 from unittest.mock import patch
 
@@ -38,7 +39,7 @@ class ReceiptTests(unittest.TestCase):
         acknowledge(journal, status["claim"], status["receipt_sha256"], "fixture return")
         self.assertEqual(inspect(job)["next_check"], "review_remaining_criteria")
         self.assertNotIn("fixture return", str(inspect(job)))
-        with sqlite3.connect(journal) as db:
+        with closing(sqlite3.connect(journal)) as db, db:
             db.execute("UPDATE attempts SET revision = revision + 1")
         with self.assertRaises(RecoveryError):
             inspect(job)

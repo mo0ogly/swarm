@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+from contextlib import closing
 import sqlite3
 import subprocess
 import sys
@@ -74,7 +75,7 @@ class LaunchTests(unittest.TestCase):
         self.manifest.write_text(json.dumps(self.data | overrides))
         return register(self.spool, self.manifest)
 
-    def fixture(self, initial_exit, include_receipt=False, *, start_codex_turn=True):
+    def fixture(self, initial_exit, include_receipt=False, *, start_codex_turn=True, crash=False):
         """Return a launcher with a native held child and synthetic CLI JSON events."""
         def launch(argv, *, cwd, stdin, stdout, stderr, start_new_session):
             """Model a new CLI and its single native resume; never start a client."""
@@ -115,8 +116,73 @@ class LaunchTests(unittest.TestCase):
             self.addCleanup(child.wait)
             self.addCleanup(child.stdin.close)
             self.addCleanup(child.stdout.close)
-            return ChildFixture(child, argv)
+            wrapped = ChildFixture(child, argv)
+            if crash:
+                # Model wait status without deliberately dumping a client core.
+                def waited():
+                    """Reap the disposable process and model a negative signal return."""
+                    return -child.wait()
+                wrapped.wait = waited
+            return wrapped
         return launch
+
+    def test_registered_crash(self):
+        """One kernel-attested crash may resume each client without a Stop or an operator call."""
+        for rev, client in enumerate(("codex","claude"), 1):
+            with self.subTest(client=client):
+                self.launches.clear()
+                job = self.register(client=client, revision=rev, recovery="kernel-crash-v1")
+                session_dir = self.root / "projects" / "test"
+                session_dir.mkdir(parents=True,exist_ok=True)
+                def fault(pid):
+                    """Generate a dedicated synthetic persisted user record before exit."""
+                    if client == "claude":
+                        (session_dir / (self.session + ".jsonl")).write_text(json.dumps({
+                            "type":"user","sessionId":self.session,"cwd":str(self.project),
+                            "message":{"content":self.data["request"]}}))
+                    return 11
+                with patch.dict("os.environ", CLAUDE_CONFIG_DIR=str(self.root)), patch("launch.kernel_crash", side_effect=fault), \
+                     patch("launch.select.select", side_effect=AssertionError("waited for Stop")):
+                    run(job, launcher=self.fixture(11, crash=True))
+                self.assertEqual(len(self.launches), 2)
+                self.assertEqual(inspect(job)["delivery"], "received")
+                with self.assertRaises(RecoveryError):
+                    run(job, launcher=self.fixture(11))
+
+    def test_partial_or_uncertain_start(self):
+        """Neither partial output nor a missing Claude prompt permits automatic confirmation."""
+        from launch import clean_start, read_manifest
+        job = self.register()
+        session = "6a4b60b1-ead0-40e6-a30f-68220f3c1cf6"
+        mandate = read_manifest(job / "manifest.json").mandate(session)
+        trace = job / "initial.jsonl"
+        events = [{"type":"thread.started", "thread_id":session},{"type":"turn.started"}]
+        trace.write_text("".join(json.dumps(e)+"\n" for e in events))
+        self.assertTrue(clean_start(mandate, trace))
+        for extra in ({"type":"item.completed", "item":{"type":"agent_message","text":"partial"}},
+                      {"type":"turn.failed"}, {"type":"error"}):
+            trace.write_text("".join(json.dumps(e)+"\n" for e in events+[extra]))
+            self.assertFalse(clean_start(mandate, trace))
+        other = self.register(client="claude",revision=2)
+        claude = read_manifest(other / "manifest.json").mandate(session)
+        trace.write_text(json.dumps({"type":"system","subtype":"init","session_id":session}))
+        with patch.dict("os.environ", CLAUDE_CONFIG_DIR=str(self.root)):
+            self.assertFalse(clean_start(claude, trace))
+
+    def test_crash_policy(self):
+        """Only kernel-reported fatal faults qualify; ambiguous stops and mismatches fail closed."""
+        import os, signal
+        from types import SimpleNamespace
+        from launch import kernel_crash
+        with self.assertRaises(RecoveryError):
+            self.register(recovery=True)
+        for code, sig, expected in [(os.CLD_DUMPED,signal.SIGSEGV,11),
+                                    (os.CLD_KILLED,signal.SIGKILL,None),
+                                    (os.CLD_EXITED,11,None),
+                                    (os.CLD_DUMPED,signal.SIGQUIT,None),
+                                    (os.CLD_KILLED,signal.SIGTERM,None)]:
+            with patch("launch.os.waitid",return_value=SimpleNamespace(si_pid=101,si_code=code,si_status=sig)):
+                self.assertEqual(kernel_crash(101),expected)
 
     def test_inspect_distinguishes_local_result_and_operator_pause(self):
         """Inspection preserves a prior result and never claims a new attempt."""
@@ -203,7 +269,7 @@ class LaunchTests(unittest.TestCase):
                 raw = (job / claim / "stdout.jsonl").read_bytes()
                 self.assertEqual(hashlib.sha256(raw).hexdigest(), receipt)
                 self.assertEqual(inspect(job)["next_check"], "verify_requester_receipt")
-                with sqlite3.connect(journal) as db:
+                with closing(sqlite3.connect(journal)) as db, db:
                     before = db.execute(
                         "SELECT session, revision, state, acknowledgement FROM attempts"
                     ).fetchone()

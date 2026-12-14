@@ -23,7 +23,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from operation import (
-    HeldProcess, InitialOutcome, Mandate, RecoveryError, codex_model_args, recover, resume_argv,
+    read_events, HeldProcess, InitialOutcome, Mandate, RecoveryError, codex_model_args, recover, resume_argv,
     interrupted_trace_digest, receipt_stream_digest, unique_fields, verify_receipt,
 )
 from reprise import connect, record
@@ -62,7 +62,7 @@ def read_manifest(path):
     if len(raw) > 16384:
         raise RecoveryError("manifest is too large")
     data = json.loads(raw, object_pairs_hook=unique_fields)
-    if not isinstance(data, dict) or not FIELDS <= data.keys() <= FIELDS | {"model"}:
+    if not isinstance(data, dict) or not FIELDS <= data.keys() <= FIELDS | {"model", "recovery"}:
         raise RecoveryError("manifest fields do not match the contract")
     for key in FIELDS - {"revision"}:
         value = data[key]
@@ -71,6 +71,8 @@ def read_manifest(path):
             raise RecoveryError(f"invalid manifest field: {key}")
     if data["client"] not in ("codex", "claude") or data["scope"] != "read-only":
         raise RecoveryError("unsupported client or scope")
+    if "recovery" in data and data["recovery"] != "kernel-crash-v1":
+        raise RecoveryError("unsupported recovery policy")
     if "model" in data:
         codex_model_args(data["client"], data["model"])
     if type(data["revision"]) is not int or data["revision"] <= 0 or data["revision"] > 2**63-1:
@@ -363,11 +365,62 @@ def control(job, action, trace_sha256=None, reference=None):
                 os.close(fd)
 
 
+def kernel_crash(pid):
+    """Observe a held child's kernel core-dump status before reaping it.
+
+    Leave exit collection to Popen. Only synchronous fault classes are eligible.
+    This does not read core contents, identify a sender or prove a root cause.
+    """
+    info = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+    faults = (signal.SIGSEGV, signal.SIGBUS, signal.SIGILL, signal.SIGFPE)
+    if info.si_pid == pid and info.si_code == os.CLD_DUMPED and info.si_status in faults:
+        return int(info.si_status)
+    return None
+
+
+def clean_start(mandate, trace):
+    """Require a persisted Claude prompt or a started Codex turn before auto recovery.
+
+    Use only the registered session. No readable output, tool, duplicate prompt
+    or uncertain schema qualifies. Failure leaves explicit reconciliation in place.
+    """
+    try:
+        events = read_events(mandate, trace.read_bytes())
+        if mandate.client == "codex":
+            return [e["type"] for e in events] == ["thread.started", "turn.started"]
+        if any(e.get("type") != "system" or e.get("subtype") not in
+               ("init", "commands_changed", "thinking_tokens") for e in events):
+            return False
+        config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+        paths = list((config / "projects").glob("*/" + mandate.session + ".jsonl"))
+        if len(paths) != 1 or paths[0].resolve(strict=True) != paths[0]:
+            return False
+        prompts = []
+        with paths[0].open(encoding="utf-8") as source:
+            for line in source:
+                item = json.loads(line, object_pairs_hook=unique_fields)
+                if not isinstance(item, dict):
+                    return False
+                if item.get("type") == "user":
+                    if (item.get("sessionId") != mandate.session or item.get("isMeta")
+                            or item.get("cwd") != str(mandate.project)):
+                        return False
+                    prompts.append(item["message"]["content"])
+                elif item.get("type") not in ("session-owner", "queue-operation", "attachment",
+                                               "data-flow-records", "atis-latch"):
+                    return False
+        return prompts == [mandate.request]
+    except (OSError, KeyError, TypeError, ValueError, RecoveryError):
+        return False
+
+
 def run(job, *, launcher=subprocess.Popen):
     """Hold the new native child; reconcile and resume at most once if approved.
 
     Durable status and receipts survive the invoking terminal. No existing
     session is requested at initial launch. Errors never permit a second run.
+    Only an explicitly enrolled crash policy can reconcile a pre-output
+    kernel fault automatically. Ambiguous interruptions require confirmation.
     The launcher injection is used only by the isolated fixture.
     """
     job = private_dir(job)
@@ -428,6 +481,9 @@ def run(job, *, launcher=subprocess.Popen):
                                "ready", "registered mandate " + req.digest)
                     write_json(status, {"phase": "running", "session": session, "pid": child.pid})
             os.fsync(out.fileno())
+        fault = None
+        if held is not None and req.fields.get("recovery") == "kernel-crash-v1":
+            fault = kernel_crash(child.pid)
         code = child.wait()
         if session is None:
             raise RecoveryError("initial native session was not identified")
@@ -445,6 +501,11 @@ def run(job, *, launcher=subprocess.Popen):
                 raise RecoveryError("task is paused or withdrawn")
             write_json(status, {"phase": "awaiting_reconciliation", "session": session,
                                 "initial_sha256": initial_digest, "initial_exit": code})
+        if fault is not None and code == -fault and clean_start(mandate, initial):
+            # The normal control transaction rechecks the approved revision,
+            # status and digest. A concurrent pause or withdrawal wins.
+            control(job, "confirm", initial_digest,
+                    "kernel-crash-v1 CLD_DUMPED signal=" + str(fault))
         while True:
             decision = snapshot(job, req)
             if decision["state"] in FORBIDDEN_STATES:

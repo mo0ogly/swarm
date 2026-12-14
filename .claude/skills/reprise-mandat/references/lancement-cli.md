@@ -1,6 +1,6 @@
 # CONT-LAUNCH r1 · tâche CLI inscrite
 
-Le lanceur traite une nouvelle tâche de lecture seule, dédiée à la qualification d’une remise sans outils. Le demandeur, l’exécutant et la révision figurent dans le manifeste. Le superviseur conserve la garde de son processus. Il peut traiter une reprise unique, dans la même session, après réconciliation explicite de l’interruption. Le paquet inclut les octets exacts de CONT-OPERATION r1 et de la commande de lecture CONT-RECOVERY utilisée par ce candidat.
+Le lanceur traite une nouvelle tâche de lecture seule, dédiée à la qualification d’une remise sans outils. Le demandeur, l’exécutant et la révision figurent dans le manifeste. Le superviseur conserve la garde de son processus. Il peut traiter une reprise unique, dans la même session, après réconciliation de l’interruption selon la politique inscrite.
 
 ## Manifeste et inscription
 
@@ -64,9 +64,35 @@ Une trace modifiée, une entrée ambiguë ou un journal de reprise absent impose
 
 Régression ciblée sur stockage autorisé avec `python3 -B -m unittest -v test_receipt` depuis `scripts/`. Les enfants Python simulent les clients. La relecture de traces natives existantes reste distincte d’une exécution neuve.
 
+## Reprise automatique sans Stop sous Linux
+
+Pour une nouvelle tâche CLI dédiée, le titulaire peut autoriser une seule reprise de lecture sans outil en inscrivant `"recovery": "kernel-crash-v1"` dans le manifeste **avant** l’inscription. Réserver le budget des deux appels et vérifier l’absence de remise par un autre canal. Utiliser uniquement pour un résultat textuel sans effet externe et sous supervision exclusive. Une tâche déjà lancée, une édition, une session Desktop ou un mandat partagé ne sont pas adoptés. L’absence de ce champ conserve la confirmation explicite. Toute autre valeur est refusée.
+
+Le parent doit rester vivant. Il observe l’enfant avant sa collecte avec `waitid(WEXITED | WNOWAIT)`. La politique exige le même PID, `CLD_DUMPED` et le même signal à la collecte, parmi SIGSEGV, SIGBUS, SIGILL et SIGFPE. Cette observation ne prouve ni la cause du signal ni l’existence d’un fichier core. Aucun contenu de core n’est lu. L’opérateur utilise les contrôles de pause et de retrait pour annuler. Ne pas inscrire ce mode si les signaux de faute servent de commandes d’arrêt.
+
+Codex doit avoir publié exactement le début de session et de tour. Claude Code doit avoir produit uniquement les événements système initiaux admis et conservé la demande exacte, unique, dans la session du projet. Toute incertitude sur ce prérequis laisse la reprise à rapprocher. Une réponse partielle, un outil, une sortie normale, une interruption clavier, SIGTERM, SIGKILL ou la seule absence de Stop ne déclenchent pas cette confirmation automatique. Une trace terminale ou invalide bloque la reprise. La confirmation lie l’empreinte initiale sous verrou. Le contrôle final relit les droits du mandat inscrit, le binaire, la session et la révision avant la revendication unique. Aucun changement de modèle, d’autorité ou de délai. Sans reçu final exact, rapprocher une éventuelle revendication existante avant toute décision. Ne pas exécuter une nouvelle fois la même inscription.
+
+```mermaid
+flowchart TD
+    A[Enfant CLI inscrit] --> B{Sortie normale ?}
+    B -->|Oui| C[Vérifier le reçu]
+    B -->|Non| D{Interruption sans effet connu et trace valide ?}
+    D -->|Non| E[Blocage et rapprochement]
+    D -->|Oui| F{Politique explicite, faute et début vérifiés ?}
+    F -->|Non| G[Attendre la décision du superviseur]
+    F -->|Oui| H[Confirmer la trace sous verrou]
+    G -->|Confirmation vérifiée| H
+    H --> I{Même mandat actif et aucune revendication ?}
+    I -->|Oui| J[Reprendre une fois la même session]
+    I -->|Non| E
+    J --> C
+```
+
+**EN** · For an explicitly enrolled, exclusively supervised read-only CLI task, opt into one same-session recovery with `"recovery": "kernel-crash-v1"`. Linux must report a matching core-dump fault and a clean start without output. A signal alone, an absent Stop or a lost supervisor never grants a retry. Other interruptions still require reconciliation. No adoption of existing sessions or tool work. The tests simulate the kernel report without crashing a real user process.
+
 ## Réconciliation d’une interruption
 
-Si le processus détenu s’arrête anormalement sans fin native ni reçu attendu détecté, le worker publie `awaiting_reconciliation` avec l’identifiant natif, le code de sortie et le SHA-256 de `initial.jsonl`. Il attend un événement local sur une FIFO. Il n’ouvre aucune nouvelle session pendant cette attente et n’applique aucun délai arbitraire. Si le reçu est déjà visible, si le processus initial n’a pu être enrôlé vivant ou si le flux initial est incohérent, le worker publie `blocked` et ne reprend rien. Pour Codex, la trace doit établir le début d’un seul tour natif. L’événement `thread.started` fournit un identifiant mais n’établit pas à lui seul que le client sait relire la session. Si le client refuse de la retrouver, conserver le refus et la revendication ; le superviseur ne doit pas créer automatiquement une autre session. Après une interruption confirmée et sans reçu initial, le lanceur joint à la demande de reprise le texte exact du mandat de lecture seule. La session peut exister avant que sa demande initiale soit sauvegardée. L’autorité provient du manifeste approuvé, lié par son empreinte et revérifié sous verrou. Le texte ne donne aucun droit d’écriture ou nouvel accès.
+Si le processus détenu s’arrête anormalement sans fin native ni reçu attendu détecté, le worker publie `awaiting_reconciliation` avec l’identifiant natif, le code de sortie et le SHA-256 de `initial.jsonl`. Hors confirmation automatique vérifiée, il attend un événement local sur une FIFO. Il n’ouvre aucune nouvelle session pendant cette attente et n’applique aucun délai arbitraire. Si le reçu est déjà visible, si le processus initial n’a pu être enrôlé vivant ou si le flux initial est incohérent, le worker publie `blocked` et ne reprend rien. Pour Codex, la trace doit établir le début d’un seul tour natif. L’événement `thread.started` fournit un identifiant mais n’établit pas à lui seul que le client sait relire la session. Si le client refuse de la retrouver, conserver le refus et la revendication ; le superviseur ne doit pas créer automatiquement une autre session. Après une interruption confirmée et sans reçu initial, le lanceur joint à la demande de reprise le texte exact du mandat de lecture seule. La session peut exister avant que sa demande initiale soit sauvegardée. L’autorité provient du manifeste approuvé, lié par son empreinte et revérifié sous verrou. Le texte ne donne aucun droit d’écriture ou nouvel accès.
 
 Après avoir rapproché le flux initial du reçu chez le demandeur, l’opérateur confirme uniquement une interruption involontaire sans remise. Il relit aussi le mandat courant, les pauses, les retraits, les droits, le budget et l’exclusivité. La référence est une preuve datée et courte, sans donnée sensible. Dans le candidat de durcissement, l’absence de reçu et l’empreinte initiale sont établies sur les mêmes octets. Sous le verrou de décision et avant de revendiquer la reprise, le worker revalide le flux et refuse tout digest différent de celui confirmé. Le reçu final est également contrôlé et empreint à partir d’une seule lecture. Ce changement protège la cohérence de la preuve publiée. Le spool privé reste requis. Un contrôle absent, illisible ou incohérent refuse le lancement ou la reprise. Si l’écriture du statut bloqué échoue, le candidat conserve l’erreur initiale et ajoute la cause du défaut de persistance. Le dernier statut visible peut être ancien : rapprocher le journal et le reçu avant toute action. En cas de doute, l’opérateur peut clore le passage par pause ou retrait. Les contrôles et la création du processus se sérialisent avec le même verrou local.
 

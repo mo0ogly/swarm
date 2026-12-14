@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+from contextlib import closing
 import sqlite3
 import subprocess
 from uuid import UUID, uuid4
@@ -270,7 +271,7 @@ def claim(journal, mandate):
     """Commit one attempt per decision and exclude a second claimant per session."""
     token = str(uuid4())
     try:
-        with sqlite3.connect(journal) as db:
+        with closing(sqlite3.connect(journal)) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS attempts (project TEXT, session TEXT, task TEXT, "
                        "revision INTEGER, token TEXT UNIQUE, state TEXT, receipt TEXT, acknowledgement TEXT, "
                        "PRIMARY KEY(project,session,task,revision))")
@@ -325,7 +326,7 @@ def recover(held, ledger, journal, evidence_dir, admission, *,
         with path.open("rb") as stream:
             os.fsync(stream.fileno())
     digest = verify_receipt(mandate, stdout, returncode)
-    with sqlite3.connect(journal) as db:
+    with closing(sqlite3.connect(journal)) as db, db:
         updated = db.execute(
             "UPDATE attempts SET state='received', receipt=? WHERE token=? AND state='claimed'",
             (digest, token),
@@ -339,7 +340,7 @@ def acknowledge(journal, token, digest, requester_receipt):
     """Record an independently checked requester receipt and release the scope."""
     if not requester_receipt.strip():
         raise RecoveryError("requester receipt is required")
-    with sqlite3.connect(journal) as db:
+    with closing(sqlite3.connect(journal)) as db, db:
         updated = db.execute(
             "UPDATE attempts SET state='delivered', acknowledgement=? "
             "WHERE token=? AND receipt=? AND state='received'",
