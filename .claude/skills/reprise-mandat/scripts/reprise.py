@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import stat
 import sys
 
 STATES = ('ready', 'human', 'external', 'withdrawn', 'delivered')
@@ -195,12 +196,54 @@ def hook(path, payload):
         db.close()
 
 
+def pending(path, project, session):
+    """Read outstanding decisions for one resolved cwd and exact session.
+
+    Return a point-in-time view without evidence text. A missing register is
+    an empty view; I/O and SQLite errors propagate. The register uses rollback
+    journaling. Reject WAL databases to avoid creating or updating sidecars.
+    """
+    result = {"register": "absent", "ready": [], "human": [], "external": []}
+    try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            raise sqlite3.DatabaseError("register is not a regular file")
+        with path.open("rb") as source:
+            header = source.read(20)
+    except FileNotFoundError:
+        # A dangling symlink is an inaccessible register, not an empty scope.
+        if path.is_symlink():
+            raise
+        return result
+
+    if header[:16] != b"SQLite format 3\x00" or len(header) != 20:
+        raise sqlite3.DatabaseError("invalid SQLite header")
+    if header[18:20] != b"\x01\x01":
+        raise sqlite3.DatabaseError("unsupported SQLite journal format for read-only inspection")
+    db = sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)
+    try:
+        rows = db.execute(
+            "SELECT task,rev,state,available FROM tasks WHERE project=? AND session=? "
+            "AND state IN ('ready','human','external') ORDER BY task",
+            (project, session),
+        )
+        for task, revision, state, available in rows:
+            result[state].append({
+                "task": task, "revision": revision, "available": bool(available)
+            })
+    finally:
+        db.close()
+    result["register"] = "present"
+    return result
+
+
 def main():
-    """Accept hook JSON on stdin or persist an explicit coordinator record for the current directory."""
+    """Dispatch the hook, decision writer or read-only current-directory inspection."""
     os.umask(0o077)
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest='mode',required=True)
     sub.add_parser('hook')
+    inquiry = sub.add_parser("pending", help="inspect decisions for the current directory")
+    inquiry.add_argument("--session", required=True, help="exact launcher session ID")
     p=sub.add_parser('record')
     for key in ('session','task','evidence'):p.add_argument('--'+key,required=True)
     p.add_argument('--revision',required=True,type=int);p.add_argument('--state',required=True,choices=STATES)
@@ -209,5 +252,14 @@ def main():
         db=connect(state_path())
         try:record(db,str(Path.cwd().resolve()),a.session,a.task,a.revision,a.state,a.evidence)
         finally:db.close()
+    elif a.mode == "pending":
+        if not a.session.strip():
+            inquiry.error("--session must contain a session ID")
+        try:
+            result = pending(state_path(), str(Path.cwd().resolve()), a.session)
+        except (OSError, sqlite3.Error) as error:
+            reason = error.strerror if isinstance(error, OSError) else str(error)
+            parser.exit(1, f"pending: cannot read register: {reason}\n")
+        print(json.dumps(result, ensure_ascii=False))
     else:print(json.dumps(hook(state_path(),json.load(sys.stdin)),ensure_ascii=False))
 if __name__=='__main__':main()

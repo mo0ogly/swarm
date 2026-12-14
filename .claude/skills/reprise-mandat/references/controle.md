@@ -41,3 +41,15 @@ Un Stop ne peut prolonger qu’un tour dont le client traite encore cet événem
 La table turn_checks est créée à la première utilisation sur le chemin normal. La base existante reste compatible et les erreurs SQLite remontent au lanceur. Aucun fichier de transcription n’est lu. Le contrôle ne crée aucun droit, ne réveille pas un client fermé, et ne déclenche aucun travail à lui seul. Pour qualifier un client, rapprocher une trace native et le résultat réellement rendu au demandeur.
 
 Recette isolée depuis scripts, avec TMPDIR sur un volume de test autorisé : /usr/bin/python3 -B -m unittest -v. Les cas historiques reproduisent l’invalidation d’une révision prête et contrôlent les états de pause, de retrait et d’attente externe. Les appels concurrents couvrent le registre initialement absent et la séparation des sessions et des répertoires. La suite portable vérifie aussi le rejeu, le retard et la nouvelle révision prête sur des bases temporaires. La vérification des points d’entrée de chaque lanceur relève de sa recette d’intégration.
+
+## Retrouver les tâches en attente
+
+Depuis le répertoire réel de la discussion, exécuter :
+
+    python3 ~/.codex/skills/reprise-mandat/scripts/reprise.py pending --session IDENTIFIANT_REEL
+
+Utiliser l’identifiant natif de la discussion Codex ou Claude Code. La commande sélectionne le répertoire courant résolu et l’identifiant exact, selon la même clé que l’écriture du registre. Elle retourne un objet JSON avec les clés `register`, `ready`, `human` et `external`. `register` vaut `present` ou `absent`. Chaque tableau est trié par identifiant de tâche et contient des objets avec `task`, `revision` et `available` (booléen de disponibilité du rappel). Les références de preuve restent dans le registre. Les états `delivered` et `withdrawn` sont exclus.
+
+Une tâche `ready` dont `available` vaut `false` reste visible. Ce cas couvre un rappel consommé ou invalidé. La lecture ne distingue pas ces causes et ne prouve aucun résultat. Avant de reprendre, rapprocher la révision du dernier mandat et des reçus, vérifier les droits et s’assurer qu’aucun autre exécutant n’agit sur la même attribution. `human` indique une décision attendue, `external` un événement attendu.
+
+Sur base absente, la commande renvoie les trois tableaux vides avec `register: "absent"`, sans créer le registre ni son répertoire. Elle ouvre la base existante en lecture seule. Une base illisible, corrompue, au schéma incompatible ou en mode WAL produit un code 1, un diagnostic sur stderr et aucune sortie JSON. La prise en charge ciblée du registre à journal de rollback évite les fichiers auxiliaires WAL. Les arguments invalides produisent le code 2. La commande conserve les décisions et la disponibilité des rappels et ne lance aucune tâche.
