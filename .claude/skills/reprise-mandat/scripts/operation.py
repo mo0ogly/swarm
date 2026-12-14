@@ -138,30 +138,7 @@ class HeldProcess:
         trace never admits a recovery claim. The check is necessary, while
         native resume can still refuse an unavailable session.
         """
-        mandate = self.mandate
-        try:
-            raw = self.initial_stdout.read_bytes()
-            events = read_events(mandate, raw)
-            if mandate.client == "codex":
-                sessions = [event["thread_id"] for event in events if event["type"] == "thread.started"]
-                messages = [event["item"]["text"] for event in events if event["type"] == "item.completed"
-                            and event["item"]["type"] == "agent_message"]
-                terminal = any(event["type"] in ("turn.completed", "turn.failed", "error")
-                               for event in events)
-                if events[0]["type"] != "thread.started":
-                    raise RecoveryError("initial Codex turn is not uniquely started")
-            else:
-                sessions = [event["session_id"] for event in events
-                            if event["type"] == "system" and event.get("subtype") == "init"]
-                messages = [block["text"] for event in events if event["type"] == "assistant"
-                            for block in event["message"]["content"] if block["type"] == "text"]
-                terminal = any(event["type"] == "result" for event in events)
-            found = any(text.strip() == mandate.expected_receipt for text in messages)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-            raise RecoveryError("initial receipt is indeterminate") from error
-        if sessions != [mandate.session] or terminal or found:
-            raise RecoveryError("initial session or receipt requires reconciliation")
-        return hashlib.sha256(raw).hexdigest()
+        return interrupted_trace_digest(self.mandate, self.initial_stdout)
 
     def verify_interrupted(self):
         """Require observed abnormal exit of the held child and an empty group."""
@@ -173,6 +150,37 @@ class HeldProcess:
         except ProcessLookupError:
             return
         raise RecoveryError("the held process group still exists")
+
+
+def interrupted_trace_digest(mandate, path):
+    """Hash a dedicated interrupted trace matching this exact session.
+
+    Reject malformed or terminal events, tools and prior receipts. This
+    read-only check does not attest process exit or grant permission to retry.
+    """
+    try:
+        raw = path.read_bytes()
+        events = read_events(mandate, raw)
+        if mandate.client == "codex":
+            sessions = [event["thread_id"] for event in events if event["type"] == "thread.started"]
+            messages = [event["item"]["text"] for event in events if event["type"] == "item.completed"
+                        and event["item"]["type"] == "agent_message"]
+            terminal = any(event["type"] in ("turn.completed", "turn.failed", "error")
+                           for event in events)
+            if events[0]["type"] != "thread.started":
+                raise RecoveryError("initial Codex turn is not uniquely started")
+        else:
+            sessions = [event["session_id"] for event in events
+                        if event["type"] == "system" and event.get("subtype") == "init"]
+            messages = [block["text"] for event in events if event["type"] == "assistant"
+                        for block in event["message"]["content"] if block["type"] == "text"]
+            terminal = any(event["type"] == "result" for event in events)
+        found = any(text.strip() == mandate.expected_receipt for text in messages)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        raise RecoveryError("initial receipt is indeterminate") from error
+    if sessions != [mandate.session] or terminal or found:
+        raise RecoveryError("initial session or receipt requires reconciliation")
+    return hashlib.sha256(raw).hexdigest()
 
 
 def codex_model_args(client, model):

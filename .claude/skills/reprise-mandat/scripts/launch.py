@@ -24,7 +24,7 @@ if __name__ == "__main__":
 
 from operation import (
     HeldProcess, InitialOutcome, Mandate, RecoveryError, codex_model_args, recover, resume_argv,
-    receipt_stream_digest, unique_fields, verify_receipt,
+    interrupted_trace_digest, receipt_stream_digest, unique_fields, verify_receipt,
 )
 from reprise import connect, record
 
@@ -191,11 +191,11 @@ def read_status(path):
     return status
 
 
-def delivery_state(job, req, status):
+def delivery_state(job, req, status, decision):
     """Recheck a stored result under the operator lock, without starting a client.
 
     The historical exit status is implicit in result. Verify the retained bytes
-    and, for resumed work, the exact attempt in the private read-only journal.
+    and, for resumed work, the confirmed interruption and exact journal entry.
     A recorded acknowledgement is neither user approval nor live transport proof.
     """
     resumed = status.get("resumed")
@@ -216,9 +216,14 @@ def delivery_state(job, req, status):
             raise RecoveryError("stored receipt digest mismatch")
         journal = job / "attempts.sqlite"
         if not resumed:
+            if decision["state"] == "confirmed":
+                raise RecoveryError("initial result conflicts with an interruption confirmation")
             if journal.exists() or journal.is_symlink():
                 raise RecoveryError("initial result conflicts with recovery journal")
             return "local"
+        if decision["state"] != "confirmed":
+            raise RecoveryError("initial confirmation unavailable for resumed result")
+        check_initial_trace(job, req, session, decision["initial_sha256"])
         if journal.is_symlink() or not journal.is_file():
             raise RecoveryError("missing or invalid recovery journal")
         with closing(sqlite3.connect(journal.as_uri() + "?mode=ro", uri=True)) as db:
@@ -239,6 +244,38 @@ def delivery_state(job, req, status):
     raise RecoveryError("receipt and recovery journal disagree")
 
 
+def check_interruption(job, req, status):
+    """Reconcile a waiting status with one retained trace under the job lock.
+
+    Refuse inconsistent exit, session or bytes before confirming or reporting
+    the next step. This does not claim work or establish supervisor liveness.
+    """
+    session = status.get("session")
+    if (set(status) != {"phase", "session", "initial_sha256", "initial_exit"}
+            or status["phase"] != "awaiting_reconciliation"
+            or type(status["initial_exit"]) is not int or status["initial_exit"] == 0):
+        raise RecoveryError("inconsistent interruption status")
+    check_initial_trace(job, req, session, status["initial_sha256"])
+
+
+def check_initial_trace(job, req, session, digest):
+    """Verify one canonical session and its uninterrupted evidence chain.
+
+    Read only the original file under the private job lock. Refuse missing,
+    redirected, inconsistent or altered bytes without launching a client.
+    """
+    trace = job / "initial.jsonl"
+    try:
+        if not isinstance(session, str) or str(UUID(session)) != session:
+            raise RecoveryError("invalid interruption identity")
+        if trace.resolve(strict=True) != trace or not trace.is_file():
+            raise RecoveryError("invalid initial stream path")
+        if interrupted_trace_digest(req.mandate(session), trace) != digest:
+            raise RecoveryError("interrupted trace digest mismatch")
+    except (OSError, ValueError) as error:
+        raise RecoveryError("cannot reconcile interrupted trace") from error
+
+
 def inspect(job):
     """Report the stored phase and the next check without launching or claiming.
 
@@ -248,7 +285,8 @@ def inspect(job):
     job = private_dir(job)
     req = read_manifest(job / "manifest.json")
     with locked(job):
-        decision = snapshot(job, req)["state"]
+        current = snapshot(job, req)
+        decision = current["state"]
         status = read_status(job / "status.json")
         phase = status.get("phase")
         actions = {
@@ -271,8 +309,14 @@ def inspect(job):
                 raise RecoveryError("worker status digest is invalid")
         next_check = actions[phase]
         extra = {}
+        if phase == "awaiting_reconciliation":
+            check_interruption(job, req, status)
+            if decision == "confirmed":
+                if current["initial_sha256"] != status["initial_sha256"]:
+                    raise RecoveryError("confirmation and interrupted trace disagree")
+                next_check = "check_supervisor"
         if phase == "result":
-            extra["delivery"] = delivery_state(job, req, status)
+            extra["delivery"] = delivery_state(job, req, status, current)
             if extra["delivery"] == "delivered":
                 next_check = "review_remaining_criteria"
         if decision in FORBIDDEN_STATES and phase in ("registered", "awaiting_reconciliation"):
@@ -298,6 +342,7 @@ def control(job, action, trace_sha256=None, reference=None):
                     or trace_sha256 != status.get("initial_sha256")
                     or not isinstance(reference, str) or not reference.strip() or len(reference) > 256):
                 raise RecoveryError("cannot confirm this interruption")
+            check_interruption(job, req, status)
             decision = {"state": "confirmed", "manifest_sha256": req.digest,
                         "initial_sha256": trace_sha256, "reference": reference}
         else:

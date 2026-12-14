@@ -44,7 +44,19 @@ Recette isolée depuis scripts, avec TMPDIR sur un volume de test autorisé : /u
 
 ## Retrouver les tâches en attente
 
-Depuis le répertoire réel de la discussion, exécuter :
+Pour une attribution déjà enregistrée, renseigner le chemin absolu tiré du mandat, indépendamment du répertoire courant. Exécuter depuis ce projet avec la session native.
+
+    /usr/bin/python3 -I -B ~/.codex/skills/reprise-mandat/scripts/reprise.py pending --expect-project "$PROJET_ATTRIBUE" --session "$SESSION"
+
+Quand l’attribution est précise, ajouter `--expect-task "$TACHE" --expect-revision "$REVISION"` à cette commande. La révision doit être un entier positif. Le champ `expected_state` expose l’état de cette seule révision dans la même lecture, y compris `delivered` ou `withdrawn`. Une autre tâche de la session ne suffit jamais. Une révision manquante ou remplacée donne le code 1 sans JSON. Un groupe d’options incomplet donne le code 2. Relire le mandat actuel avant toute décision, sans réinscrire la révision périmée.
+
+Le mode strict refuse avec le code 1 un autre répertoire, une base absente ou une paire projet/session inconnue. Une paire dont toutes les décisions sont closes peut renvoyer des listes vides. Dans les deux modes, une tâche dupliquée ou invalide, une révision non positive, un état inconnu ou une disponibilité incohérente empêchent la lecture. Rapprocher alors manuellement le mandat et les reçus. Aucun autre projet n’est interrogé pour retrouver une décision.
+
+Les contrôles `UserPromptSubmit` et `Stop` rapportent les effectifs par état et le nombre de tâches avec rappel encore disponible après traitement, sans nom de tâche ni preuve. Une soumission inédite invalide les rappels des tâches prêtes même si une décision est incohérente et signale alors le défaut. Dans ce cas un Stop admissible échoue avant consommation. Une erreur de lecture SQLite remonte au lanceur. Un répertoire sans décision donne une consigne de vérification du périmètre. Aucun contrôle ne redémarre un client disparu.
+
+For an existing assignment, pass the independently known absolute path to `--expect-project` and the exact session to `--session`. Unknown scope or inconsistent rows require manual reconciliation. Counts include open work without reminders. A withdrawn or suspended task stays inactive.
+
+Pour découvrir un registre éventuellement absent, exécuter depuis le répertoire réel de la discussion
 
     python3 ~/.codex/skills/reprise-mandat/scripts/reprise.py pending --session IDENTIFIANT_REEL
 
@@ -68,6 +80,21 @@ python3 -I -B ~/.codex/skills/reprise-mandat/scripts/detached.py submit \
 Le retour de soumission identifie l'unité de service et le répertoire de preuves. Lire `worker-result.json` et les sorties `worker.stdout` et `worker.stderr` pour établir la fin de la commande. Si `worker-started.json` existe sans résultat, rapprocher l'état du processus et les reçus avant toute autre tentative. Un deuxième lancement dans un dossier déjà commencé est refusé. Le lanceur déporte la durée de vie de la commande. Le programme supervisé reste responsable de l'identité de la session, des droits, de la décision de reprise et du reçu chez le demandeur.
 
 ### Passer d’une remise à la suite
+
+Partir du dernier mandat et du suivi du projet. Avant la délégation, noter le projet, le répertoire, la session, la tâche, la révision, le propriétaire, le candidat et le résultat attendu. Au retour, ajouter le tour, le dernier effet observé, la preuve et l’étape manquante. Les identifiants de tâches restent dans le suivi privé.
+
+| Observation | Action du coordinateur | Preuve pour changer d’état |
+| --- | --- | --- |
+| Registre vide ou rappel consommé | Relire le mandat et vérifier le projet, la session et les reçus de même révision | Attribution rapprochée ou écart identifié |
+| Accusé seul ou exécution en cours | Suivre le tour attribué, traiter les autres suites autorisées | Résultat complet du même tour ou refus explicite |
+| Interruption sans Stop | Vérifier le propriétaire, le processus et les effets avant toute tentative. Pour une commande inscrite, suivre [la procédure CLI](lancement-cli.md) | Session et trace initiales, cause de reprise, tentative unique et reçu corrélé |
+| Résultat reçu | Vérifier le candidat, la portée, les échecs et les critères ouverts. Transmettre uniquement le complément nécessaire | Verdict sur la révision exacte et message visible chez le demandeur |
+| Dépendance bloquée | Consigner le responsable, la pièce manquante et le changement observable. Choisir la prochaine action indépendante déjà autorisée | Pièce nouvelle ou précondition corrigée, sans répétition à l’identique |
+| Aucun travail technique restant | Relire la fiche, le registre et les remises. Présenter les critères couverts et les limites | Validation finale du titulaire quand elle est requise |
+
+Si une observation manque, indiquer « indéterminé ». Un réveil planifié, une consigne humaine et une reprise causée par un hook ont des origines distinctes. Ne jamais provoquer une interruption pour satisfaire la preuve. Ne créer aucun superviseur, droit, budget ou rappel supplémentaire à partir de cette table.
+
+**EN —** Link each decision to its project, exact revision, owner, session and expected receipt. Check the original turn before any retry. If an effect is uncertain, reconcile it and continue independent authorized work. Record the result in the requester’s thread and distinguish human input, scheduled wakeups and verified hook events.
 
 Le rappel Stop indique le nombre de tâches prêtes, en attente humaine ou en attente externe dans le répertoire et la session courants. Le nombre de tâches prêtes inclut celles dont le rappel a été consommé. Les identifiants, les textes de preuve et les autres sessions restent absents de la réponse. Les règles de déclenchement et de dédoublonnage restent celles décrites ci-dessus.
 

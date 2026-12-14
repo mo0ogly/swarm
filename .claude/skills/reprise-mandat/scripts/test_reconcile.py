@@ -1,0 +1,210 @@
+"""Exercise scoped recovery without calling providers, live hooks or active registries."""
+from contextlib import closing
+import hashlib
+import json
+import os
+import sqlite3
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import test_launch
+from launch import RecoveryError, control, inspect, run, write_json
+from reprise import connect, hook, record
+
+
+class ScopeTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.project = self.root / "projet délégué"
+        self.project.mkdir()
+        self.db = self.root / ".local/state/swarm-continuity/decisions.sqlite3"
+
+    def query(self, directory, session="current", strict=True, extra=()):
+        """Read a disposable home through the actual CLI and return both streams."""
+        argv = [sys.executable, "-I", "-B", str(Path(__file__).with_name("reprise.py")),
+                "pending", "--session", session]
+        if strict:
+            argv += ["--expect-project", str(self.project)]
+        return subprocess.run(argv + list(extra), cwd=directory, env={**os.environ, "HOME": str(self.root)},
+                              text=True, capture_output=True)
+
+    def test_exact_revision_or_no_result(self):
+        """A different task or stale revision cannot prove the expected handback."""
+        with closing(connect(self.db)) as db:
+            for name, state in [("review", "external"), ("other", "ready")]:
+                record(db, str(self.project), "current", name, 1, state, "PRIVATE")
+            args = ["--expect-task", "review", "--expect-revision", "1"]
+            answer = self.query(self.project, extra=args)
+            self.assertEqual(answer.returncode, 0, answer.stderr)
+            self.assertEqual(json.loads(answer.stdout)["expected_state"], "external")
+            record(db, str(self.project), "current", "review", 2, "withdrawn", "PRIVATE")
+        for bad in [args, ["--expect-task", "missing", "--expect-revision", "1"]]:
+            fail = self.query(self.project, extra=bad)
+            self.assertEqual((fail.returncode, fail.stdout), (1, ""))
+            self.assertNotIn("PRIVATE", fail.stderr)
+        self.assertEqual(self.query(self.project, extra=args[:2]).returncode, 2)
+        new = self.query(self.project, extra=args[:-1] + ["2"])
+        self.assertEqual(json.loads(new.stdout)["expected_state"], "withdrawn")
+        self.assertNotIn("PRIVATE", new.stdout)
+
+    def test_scoped_read(self):
+        """Missing or foreign scope must not resemble a completed mandate."""
+        missing = self.query(self.project)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertFalse(self.db.exists())
+        with closing(connect(self.db)) as db:
+            record(db, str(self.project), "current", "review", 1, "external", "PRIVATE")
+            record(db, str(self.root), "current", "PRIVATE", 1, "human", "PRIVATE")
+        snapshot = self.db.read_bytes()
+        valid = self.query(self.project)
+        self.assertEqual(valid.returncode, 0, valid.stderr)
+        self.assertEqual(json.loads(valid.stdout)["external"][0]["task"], "review")
+        for result in (self.query(self.root), self.query(self.project, "unknown")):
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, "")
+            self.assertNotIn("PRIVATE", result.stderr)
+        self.assertEqual(self.db.read_bytes(), snapshot)
+        with closing(connect(self.db)) as db:
+            record(db, str(self.project), "current", "review", 2, "delivered", "PRIVATE")
+        self.assertEqual(json.loads(self.query(self.project).stdout)["external"], [])
+
+    def test_reject_inconsistent_rows(self):
+        """Bad rows in this scope cannot silently disappear or become available."""
+        with closing(connect(self.db)) as db:
+            record(db, str(self.project), "current", "review", 1, "external", "PRIVATE")
+            self.assertEqual(self.query(self.project, strict=False).returncode, 0)
+            for state, rev, available in [("unknown", 1, 0), ("external", 2, 1),
+                                          ("ready", 0, 0), ("ready", 3, 2)]:
+                with db:
+                    db.execute("UPDATE tasks SET state=?,rev=?,available=?", (state, rev, available))
+                with self.subTest(state=state, rev=rev):
+                    bad = self.query(self.project, strict=False)
+                    self.assertEqual(bad.returncode, 1)
+                    self.assertFalse(bad.stdout)
+                    self.assertNotIn("PRIVATE", bad.stderr)
+
+
+class HookTests(unittest.TestCase):
+    def setUp(self):
+        """Create a valid two-task control plus a foreign session, all disposable."""
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.db = Path(temp.name) / "ledger"
+        self.conn = connect(self.db)
+        self.addCleanup(self.conn.close)
+        self.stop = dict(hook_event_name="Stop", session_id="s", cwd=temp.name,
+                         turn_id="first", stop_hook_active=False)
+        self.submit = self.stop | dict(hook_event_name="UserPromptSubmit")
+        for task, state in [("private-a", "ready"), ("private-b", "external")]:
+            record(self.conn, temp.name, "s", task, 1, state, "secret")
+        record(self.conn, temp.name, "other", "private-c", 1, "ready", "secret")
+
+    def test_submit_and_stop_keep_all_open_work_visible(self):
+        """Summarize pending decisions before and after consuming one reminder."""
+        reply = hook(self.db, self.submit)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("1 prête(s), 0 en attente humaine, 1 en attente externe", reply)
+        self.assertEqual(hook(self.db, self.submit), {})
+        record(self.conn, self.stop["cwd"], "s", "private-d", 1, "ready", "secret")
+        stop = hook(self.db, self.stop)["reason"]
+        self.assertIn("2 prête(s)", stop)
+        self.assertIn("rappel disponible après contrôle : 0", stop)
+        for token in ("secret", "private-"):
+            self.assertNotIn(token, reply + stop)
+        self.assertEqual(hook(self.db, self.stop), {})
+
+    def test_inconsistent_scope_preserves_stop_and_human_invalidation(self):
+        """A new prompt still invalidates readiness, an invalid Stop spends nothing."""
+        with self.conn:
+            self.conn.execute("UPDATE tasks SET state='broken' WHERE task='private-b'")
+        reply = hook(self.db, self.submit)["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Registre incohérent", reply)
+        self.assertEqual(self.conn.execute("SELECT available FROM tasks WHERE task='private-a'").fetchone(), (0,))
+        record(self.conn, self.stop["cwd"], "s", "private-d", 1, "ready", "secret")
+        with self.assertRaisesRegex(sqlite3.DatabaseError, "inconsistent decision"):
+            hook(self.db, self.stop)
+        self.assertEqual(self.conn.execute("SELECT available FROM tasks WHERE task='private-d'").fetchone(), (1,))
+        self.assertEqual(self.conn.execute("SELECT pending FROM identified_turns").fetchone(), (1,))
+        record(self.conn, self.stop["cwd"], "s", "private-b", 2, "withdrawn", "fixed")
+        self.assertEqual(hook(self.db, self.stop)["decision"], "block")
+        self.assertFalse(hook(self.db, self.stop))
+
+
+class ReconciliationTests(unittest.TestCase):
+    def setUp(self):
+        fx = test_launch.LaunchTests()
+        fx.setUp()
+        self.addCleanup(fx.doCleanups)
+        self.job = fx.register()
+        self.trace = self.job / "initial.jsonl"
+        session = "6a4b60b1-ead0-40e6-a30f-68220f3c1cf6"
+        self.raw = (json.dumps({"type":"thread.started", "thread_id":session}) +
+                    '\n{"type":"turn.started"}\n').encode()
+        self.trace.write_bytes(self.raw)
+        self.sha = hashlib.sha256(self.raw).hexdigest()
+        self.status = dict(phase="awaiting_reconciliation", session=session,
+                           initial_exit=-9, initial_sha256=self.sha)
+        write_json(self.job / "status.json", self.status)
+        self.assertEqual(inspect(self.job)["next_check"], "reconcile_initial_trace")
+
+    def test_confirmation_transition(self):
+        """An existing confirmation waits for the worker and never requests a second one."""
+        control(self.job, "confirm", self.sha, "independent fixture")
+        self.assertEqual(inspect(self.job)["next_check"], "check_supervisor")
+        self.trace.write_bytes(self.raw + b"\n")
+        with self.assertRaises(RecoveryError):
+            inspect(self.job)
+        self.trace.write_bytes(self.raw)
+        with self.assertRaises(RecoveryError):
+            control(self.job, "confirm", self.sha, "repeat")
+        control(self.job, "withdrawn")
+        self.assertEqual(inspect(self.job)["next_check"], "respect_operator_decision")
+
+    def test_check_before_confirmation(self):
+        """Refuse ambiguous claims before mutating the decision, then allow repaired input."""
+        before = (self.job / "control.json").read_bytes()
+        for bad in [dict(initial_exit=0), dict(initial_exit=True), dict(session="wrong"),
+                    dict(initial_sha256="0"*64), dict(extra=1), {}]:
+            with self.subTest(bad=bad):
+                self.trace.write_bytes(self.raw if bad else self.raw + b"\n")
+                write_json(self.job / "status.json", self.status | bad)
+                with self.assertRaises(RecoveryError):
+                    inspect(self.job)
+                with self.assertRaises(RecoveryError):
+                    control(self.job, "confirm", self.sha, "fixture")
+                self.assertEqual((self.job / "control.json").read_bytes(), before)
+                self.assertFalse((self.job / "attempts.sqlite").exists())
+        self.trace.write_bytes(self.raw)
+        control(self.job, "confirm", self.sha, "fresh fixture review")
+        self.assertEqual(inspect(self.job)["decision"], "confirmed")
+
+
+class FinalTraceTests(unittest.TestCase):
+    def test_receipt_requires_initial_bytes(self):
+        """A valid final stream cannot cover a lost or altered initial trace."""
+        fx = test_launch.LaunchTests()
+        fx.setUp()
+        self.addCleanup(fx.doCleanups)
+        job = fx.register()
+
+        def confirm(*_):
+            """Supply the fixture operator decision when the child exits."""
+            status = json.loads((job / "status.json").read_text())
+            control(job, "confirm", status["initial_sha256"], "fixture")
+
+        with patch("launch.select.select", side_effect=confirm):
+            run(job, launcher=fx.fixture(9))
+        self.assertEqual(inspect(job)["delivery"], "received")
+        initial = job / "initial.jsonl"
+        original = initial.read_bytes()
+        initial.write_bytes(original + b"\n")
+        with self.assertRaises(RecoveryError):
+            inspect(job)
+        initial.write_bytes(original)
+        self.assertEqual(inspect(job)["delivery"], "received")
+        self.assertEqual(len(fx.launches), 2)

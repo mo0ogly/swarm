@@ -46,6 +46,12 @@ Le fichier `status.json` publie l’état. Avec `phase=result`, `receipt_sha256`
 
 La commande `launch.py inspect "$JOB"` lit sous verrou l’inscription, la décision et la phase. Une phase `running` demande de vérifier le processus détenu par le superviseur. Ni lancement ni rappel ne découlent de cette lecture. Une pause ou un retrait reste applicable.
 
+En phase `awaiting_reconciliation`, `inspect` et `control … confirm` rapprochent le statut, un code de sortie entier non nul, la session et les octets du flux initial. Après confirmation, `check_supervisor` demande de vérifier le processus sans confirmer une seconde fois. Pour un résultat repris, la lecture exige encore le flux initial lié à la confirmation, le reçu final et la tentative exacte. Si une pause ou un retrait a remplacé la confirmation, préserver la décision et rapprocher manuellement les preuves. Une divergence laisse les originaux intacts et interdit de conclure à une livraison vérifiée.
+
+For resumed results, inspection checks both the confirmed initial trace and the final receipt. Missing confirmation or inconsistent evidence requires reconciliation. Never repeat a claim or infer worker liveness from a stored phase.
+
+Contrôle ciblé sur espace isolé admis depuis `scripts` avec `python3 -B -m unittest -v test_reconcile test_receipt`. Les preuves historiques des clients se relisent avec `inspect` sans exécuter de nouveau client.
+
 En phase `result`, le superviseur relit le flux natif et compare son empreinte au statut. Pour une reprise, il ouvre le journal existant en lecture seule et rapproche projet, session, tâche, révision, tentative et empreinte. Il ne révèle ni la réponse ni la référence privée de remise.
 
 | Champ `delivery` | Suite |

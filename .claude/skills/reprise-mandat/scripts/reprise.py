@@ -171,24 +171,59 @@ def delegation_check(db, scope, event, payload, turn_id):
     return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": PARENT_CHECK}}
 
 
-def outstanding_summary(db, scope):
-    """Summarize outstanding decisions inside the Stop transaction.
+class InvalidDecision(sqlite3.DatabaseError):
+    """One local decision violates the writer contract. Never include its contents."""
 
-    Count ready tasks even after their reminder has been consumed. Return
-    counts for this scope only, with no task IDs, private evidence or writes.
-    SQLite read errors propagate, leaving the Stop transaction uncommitted.
+
+def scoped_tasks(db, scope, expected=None):
+    """Read and validate one project/session without reading evidence text.
+
+    Return the public pending view and whether even a closed row exists.
+    If given a task/revision pair, return its state in the same snapshot,
+    including closed decisions. Reject missing matches and inconsistent rows.
     """
-    counts = dict(db.execute(
-        "SELECT state, COUNT(*) FROM tasks WHERE project=? AND session=? "
-        "AND state IN ('ready','human','external') GROUP BY state",
+    result = {"register": "present", "ready": [], "human": [], "external": []}
+    rows = db.execute(
+        "SELECT task,rev,state,available FROM tasks WHERE project=? AND session=? "
+        "ORDER BY task",
         scope,
-    ))
+    )
+    seen = set()
+    for task, revision, state, available in rows:
+        if (not isinstance(task, str) or not task.strip() or task in seen
+                or type(revision) is not int or revision < 1 or state not in STATES
+                or type(available) is not int or available not in (0, 1)
+                or (available and state != "ready")):
+            raise InvalidDecision("inconsistent decision in current scope")
+        seen.add(task)
+        if expected == (task, revision):
+            result["expected_state"] = state
+        if state in ("withdrawn", "delivered"):
+            continue
+        result[state].append({
+            "task": task, "revision": revision, "available": bool(available)
+        })
+    if expected is not None and "expected_state" not in result:
+        raise InvalidDecision("expected task revision not found in current scope")
+    return result, bool(seen)
+
+
+def outstanding_summary(db, scope):
+    """Return post-control counts without task IDs or proof text.
+
+    Include ready decisions without reminders. Propagate read errors so a
+    failed Stop cannot silently claim work. This function performs no writes.
+    """
+    tasks, known = scoped_tasks(db, scope)
+    count = sum(item["available"] for item in tasks["ready"])
+    context = "" if known else " Aucune décision trouvée pour ce répertoire et cette session. Vérifie le périmètre attribué."
     return (
-        f" Registre de cette discussion : {counts.get('ready', 0)} prête(s), "
-        f"{counts.get('human', 0)} en attente humaine, "
-        f"{counts.get('external', 0)} en attente externe. "
-        "Les tâches prêtes incluent les rappels déjà consommés. "
-        "Le registre ne remplace pas le rapprochement du mandat et des reçus."
+        f" Registre de cette discussion : {len(tasks['ready'])} prête(s), "
+        f"{len(tasks['human'])} en attente humaine, "
+        f"{len(tasks['external'])} en attente externe. "
+        f"Nombre de tâches avec rappel disponible après contrôle : {count}. "
+        "Rapproche toutes les tâches ouvertes de leurs reçus, même sans rappel. "
+        "Ne relance pas une action dont le résultat reste incertain." + context
     )
 
 
@@ -196,7 +231,8 @@ def hook(path, payload):
     """Handle a native event for an absolute cwd and nonempty session ID.
 
     A submission invalidates old readiness and schedules one mandate check.
-    Stop claims it transactionally, optionally consuming a ready revision.
+    Submit preserves invalidation even if an inconsistent decision requires
+    manual review. Stop validates the scope before claiming a ready revision.
     An empty scope without a submission gets one initial check. Invalid and
     already-continued events leave the database alone. SQLite errors propagate.
     Identified events reject replay and a Stop for a different pending turn.
@@ -244,8 +280,15 @@ def hook(path, payload):
                 )
                 if turn_id is not None:
                     db.execute("INSERT INTO identified_turns VALUES (?,?,?,1)", (*scope, turn_id))
+                try:
+                    scoped_tasks(db, scope)
+                except InvalidDecision:
+                    # Human instructions supersede reminders even during reconciliation.
+                    summary = " Registre incohérent. Vérifie manuellement le mandat et les reçus avant toute reprise."
+                else:
+                    summary = None
                 db.execute(
-                    "UPDATE tasks SET available=0 WHERE project=? AND session=? AND available=1",
+                    "UPDATE tasks SET available=0 WHERE project=? AND session=? AND available=1 AND state='ready'",
                     scope,
                 )
                 db.execute(
@@ -255,7 +298,7 @@ def hook(path, payload):
                 )
                 db.execute("DELETE FROM late_ready WHERE project=? AND session=?", scope)
                 return {"hookSpecificOutput": {
-                    "hookEventName": "UserPromptSubmit", "additionalContext": RECONCILE
+                    "hookEventName": "UserPromptSubmit", "additionalContext": RECONCILE + (summary or outstanding_summary(db, scope))
                 }}
 
             check = db.execute(
@@ -267,6 +310,7 @@ def hook(path, payload):
             ).fetchone()
             if identified == (0,) or (pending_turn is not None and pending_turn != (turn_id,)):
                 return {}
+            scoped_tasks(db, scope)  # Reject corrupt rows before an empty or consumed Stop.
             if turn_id is None and check == (0,):
                 task = db.execute(
                     "SELECT tasks.task FROM late_ready JOIN tasks USING (project,session,task,rev) "
@@ -313,13 +357,21 @@ def hook(path, payload):
         db.close()
 
 
-def pending(path, project, session):
+def pending(path, project, session, *, expect_project=None, expected=None):
     """Read outstanding decisions for one resolved cwd and exact session.
 
     Return a point-in-time view without evidence text. A missing register is
-    an empty view; I/O and SQLite errors propagate. The register uses rollback
-    journaling. Reject WAL databases to avoid creating or updating sidecars.
+    an empty view only for discovery. With an assigned absolute project,
+    require matching cwd and at least one decision, even if already closed.
+    An optional exact task/revision requires this strict scope and returns
+    expected_state. Reject inconsistent scoped rows and WAL without writing.
     """
+    if expected is not None and expect_project is None:
+        raise InvalidDecision("exact revision requires an assigned project")
+    if expect_project is not None:
+        assigned_project = Path(expect_project)
+        if not assigned_project.is_absolute() or str(assigned_project.resolve(strict=True)) != project:
+            raise sqlite3.DatabaseError("unexpected project directory")
     result = {"register": "absent", "ready": [], "human": [], "external": []}
     try:
         if not stat.S_ISREG(path.stat().st_mode):
@@ -328,7 +380,7 @@ def pending(path, project, session):
             header = source.read(20)
     except FileNotFoundError:
         # A dangling symlink is an inaccessible register, not an empty scope.
-        if path.is_symlink():
+        if path.is_symlink() or expect_project is not None:
             raise
         return result
 
@@ -338,18 +390,11 @@ def pending(path, project, session):
         raise sqlite3.DatabaseError("unsupported SQLite journal format for read-only inspection")
     db = sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)
     try:
-        rows = db.execute(
-            "SELECT task,rev,state,available FROM tasks WHERE project=? AND session=? "
-            "AND state IN ('ready','human','external') ORDER BY task",
-            (project, session),
-        )
-        for task, revision, state, available in rows:
-            result[state].append({
-                "task": task, "revision": revision, "available": bool(available)
-            })
+        result, known = scoped_tasks(db, (project, session), expected)
+        if expect_project is not None and not known:
+            raise sqlite3.DatabaseError("no decision for the assigned project and session")
     finally:
         db.close()
-    result["register"] = "present"
     return result
 
 
@@ -361,6 +406,9 @@ def main():
     sub.add_parser('hook')
     inquiry = sub.add_parser("pending", help="inspect decisions for the current directory")
     inquiry.add_argument("--session", required=True, help="exact launcher session ID")
+    inquiry.add_argument("--expect-project", help="require assigned absolute cwd and known session")
+    inquiry.add_argument("--expect-task", help="require the assigned task and revision")
+    inquiry.add_argument("--expect-revision", type=int, help="exact positive decision revision")
     p=sub.add_parser('record')
     for key in ('session','task','evidence'):p.add_argument('--'+key,required=True)
     p.add_argument('--revision',required=True,type=int);p.add_argument('--state',required=True,choices=STATES)
@@ -372,8 +420,15 @@ def main():
     elif a.mode == "pending":
         if not a.session.strip():
             inquiry.error("--session must contain a session ID")
+        expected = None
+        if a.expect_task is not None or a.expect_revision is not None:
+            if (not a.expect_project or not (a.expect_task or "").strip()
+                    or a.expect_revision is None or a.expect_revision < 1):
+                inquiry.error("provide --expect-project, --expect-task and positive --expect-revision together")
+            expected = (a.expect_task, a.expect_revision)
         try:
-            result = pending(state_path(), str(Path.cwd().resolve()), a.session)
+            result = pending(state_path(), str(Path.cwd().resolve()), a.session,
+                             expect_project=a.expect_project, expected=expected)
         except (OSError, sqlite3.Error) as error:
             reason = error.strerror if isinstance(error, OSError) else str(error)
             parser.exit(1, f"pending: cannot read register: {reason}\n")
