@@ -1,0 +1,93 @@
+"""Private acceptance criteria remain independent of the two operational lists."""
+import json
+import unittest
+from reprise import hook, record
+import test_plan_check as plans
+
+
+class CriteriaTests(unittest.TestCase):
+    """Use a disposable home and the CLI, without calling a live client."""
+    cli, write, check = plans.PlanTests.cli, plans.PlanTests.write, plans.PlanTests.check
+
+    def setUp(self):
+        plans.PlanTests.setUp(self)
+        self.write(self.a)
+        record(self.db,*self.scope,'private-A',1,'external','owner evidence')
+        self.cli('bind-plan','--file',str(self.note))
+        self.criteria = self.root / "private-criteria.md"
+        self.row = dict(self.b, task="private-criterion", state="required", result="private result")
+        self.contract(self.row)
+
+    def contract(self,*rows):
+        """Keep expected outcomes outside the action plan, on the same project and session."""
+        data = dict(version=1,project=self.scope[0],session=self.scope[1],criteria=rows)
+        self.criteria.write_text("```reprise-criteria\n"+json.dumps(data)+"\n```\n")
+        self.criteria.chmod(0o600)
+
+    def pin(self, *args, code=0):
+        """Commit a reviewed criteria block only via the public command."""
+        return self.cli("bind-criteria","--file",str(self.criteria),*args,code=code)
+
+    def test_missing_and_hooks(self):
+        self.assertTrue(self.check()['wait_allowed'])
+        self.pin()
+        v=self.cli('pending','--next','--require-wait',code=3)
+        self.assertIn('result_not_planned',str(v['plan_check']))
+        self.assertEqual(v['continuation'],'review_open_results')
+        for event in ('UserPromptSubmit','Stop'):
+            reply=str(hook(self.path,dict(self.stop,hook_event_name=event,turn_id='case')))
+            self.assertIn('résultat attendu',reply)
+            for s in ('private-criterion','private result','owner-B','proof-B'):
+                self.assertNotIn(s,reply)
+        self.assertFalse(hook(self.path,dict(self.stop,turn_id='case')))
+
+    def test_return_requires_receipt(self):
+        self.pin()
+        record(self.db,*self.scope,self.row['task'],1,'ready','mandate')
+        self.cli('handoff','--task',self.row['task'],'--revision','1','--receipt','actual')
+        self.assertFalse(self.check()['wait_allowed'])
+        self.contract(dict(self.row,state="delivered",receipt="wrong"))
+        self.pin("--previous-sha256",self.check()["criteria_sha256"],code=1)
+        self.contract(dict(self.row,state="delivered",revision=2,receipt="wrong"))
+        self.pin('--previous-sha256',self.check()['criteria_sha256'])
+        self.assertIn('result_receipt_mismatch',str(self.check()))
+        self.contract(dict(self.row,state="delivered",revision=2,receipt="actual"))
+        self.pin('--previous-sha256',self.check()['criteria_sha256'])
+        self.assertTrue(self.check()['wait_allowed'])
+
+    def test_no_wait_on_substituted_hold(self):
+        """A matching external dependency cannot silently replace a required result."""
+        self.contract(dict(self.a, state="required", result="independent proof"))
+        self.pin()
+        v=self.cli("pending","--next","--require-wait",code=3)
+        self.assertIn("result_unconfirmed", str(v["plan_check"]))
+        self.assertFalse(v["ready"])
+
+    def test_external_only_if_exact(self):
+        self.contract(dict(self.a,result='outside'))
+        self.pin()
+        self.assertTrue(self.check()['wait_allowed'])
+        for key in ('trigger','owner'):
+            self.write(dict(self.a,**{key:'drift'}))
+            self.assertIn('result_dependency_mismatch',str(self.check()))
+        self.write(self.a)
+        self.assertTrue(self.check()['wait_allowed'])
+
+    def test_loss_or_revision_change(self):
+        old=self.pin()['criteria_sha256']
+        self.contract(dict(self.a,result='outside'))
+        self.assertFalse(self.check()['wait_allowed'])
+        self.pin(code=1)
+        self.pin('--previous-sha256','a'*64,code=1)
+        self.pin('--previous-sha256',old)
+        self.assertTrue(self.check()['wait_allowed'])
+        self.criteria.unlink()
+        self.assertFalse(self.check()['wait_allowed'])
+
+    def test_malformed_or_foreign(self):
+        for rows in [(self.row,self.row), (dict(self.row,revision=True),), (dict(self.row,result=' '),), ()]:
+            self.contract(*rows)
+            self.pin(code=1)
+        self.contract(self.row)
+        self.criteria.write_text(self.criteria.read_text().replace('"local"', '"another"'))
+        self.pin(code=1)

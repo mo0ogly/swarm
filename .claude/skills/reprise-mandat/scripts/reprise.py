@@ -13,7 +13,7 @@ if __name__ == "__main__":
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from plan_check import bind_plan, compare_plan, plan_hint
+from plan_check import bind_criteria, bind_plan, compare_plan, plan_hint
 from reviews import review
 
 STATES = ('ready', 'human', 'external', 'withdrawn', 'delivered')
@@ -542,6 +542,8 @@ def follow_up(view):
         ],
         "deferred": [{"task": row["task"], "revision": row["revision"]} for row in view["human"]],
         "continuation": ("review_ready_now" if unclaimed else "reconcile_reserved_review" if reserved
+                         else "review_open_results" if any(item["check"].startswith("result_")
+                             for item in view.get("plan_check", {}).get("checks", []))
                          else "identify_plan_actions"
                          if view.get("plan_check", {}).get("checks") else "compare_plan_and_assignments"),
         "final_check": "reconcile_project_and_requester",
@@ -676,6 +678,10 @@ def main():
     for field in ("expect-project", "session", "file"):
         link.add_argument("--" + field, required=True)
     link.add_argument("--previous", help="exact previously bound path when replacing it")
+    criteria = sub.add_parser("bind-criteria", help="pin reviewed result criteria separately from the action plan")
+    for field in ("expect-project", "session", "file"):
+        criteria.add_argument("--" + field, required=True)
+    criteria.add_argument("--previous-sha256", help="prior result contract digest required for replacement")
     inquiry = sub.add_parser("pending", help="inspect decisions for the current directory")
     inquiry.add_argument("--session", required=True, help="exact launcher session ID")
     inquiry.add_argument("--expect-project", help="require assigned absolute cwd and known session")
@@ -721,6 +727,19 @@ def main():
         except (OSError, sqlite3.Error, ValueError, RuntimeError) as error:
             parser.exit(1, f"{a.mode}: {type(error).__name__}. Check mandate, owner, receipt and current state. Do not resend.\n")
         print(json.dumps(result), flush=True)
+    elif a.mode == "bind-criteria":
+        try:
+            scope = (str(Path.cwd().resolve()), a.session)
+            if a.expect_project != scope[0] or not a.session.strip():
+                criteria.error("exact project and session required")
+            db = sqlite3.connect(state_path().absolute().as_uri() + "?mode=rw", uri=True)
+            try:
+                digest = bind_criteria(db, scope, a.file, a.previous_sha256)
+            finally:
+                db.close()
+        except (OSError, sqlite3.Error, ValueError, RuntimeError) as error:
+            parser.exit(1, f"bind-criteria: {type(error).__name__}. Check scope, plan, outcome source and prior digest.\n")
+        print(json.dumps({"criteria_sha256": digest}), flush=True)
     elif a.mode == "bind-plan":
         try:
             scope = (str(Path.cwd().resolve()), a.session)

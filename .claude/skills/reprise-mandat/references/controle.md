@@ -75,6 +75,33 @@ Le contrôle strict est obligatoire avant une déclaration d’attente. Sans cet
 
 **EN** · Bind a single owner-controlled Markdown plan explicitly to the exact project and session. Derive open actions from the mandate, independent work and receipts. Before declaring a wait, use `pending --next --require-wait`. Exit 3 requires reconciliation of missing actions, inconsistent revisions, ready work or an unavailable plan. Exit 0 only covers the declared waiting rows. Verify new facts independently. Hooks expose counts and guidance only. The plan never creates authority or reactivates a withdrawn decision.
 
+## Lier les résultats attendus
+
+Le mandat prime. Décomposer la demande en résultats observables, y compris les travaux possibles pendant une attente. Une panne naturelle et une reprise sur banc sont deux critères. Une démonstration du protocole et un affichage dans le client en sont deux autres. Une liste de tâches cohérente ne garantit pas la couverture de ces critères.
+
+Dans une autre note privée que le plan, utiliser un bloc JSON `reprise-criteria` par projet et session selon l’exemple. Un identifiant de tâche distinct par résultat. Éviter les secrets. Le contrôle ne lit aucun autre texte de la note comme instruction.
+
+```reprise-criteria
+{"version":1,"project":"/chemin/absolu","session":"session-attribuee","criteria":[
+  {"task":"controle","revision":1,"owner":"coordinateur","trigger":"demande initiale","state":"required","result":"relecture du dossier sur banc"},
+  {"task":"observation","revision":1,"owner":"observateur","trigger":"incident réel sur le parcours désigné","state":"external","result":"retour au demandeur après incident"}
+]}
+```
+
+Une fois le plan lié et le mandat vérifié, utiliser la CLI depuis le répertoire du projet.
+
+    cli=(/usr/bin/python3 -IB "$HOME/.codex/skills/reprise-mandat/scripts/reprise.py")
+    scope=(--session "$SESSION" --expect-project "$PWD")
+    "${cli[@]}" bind-criteria "${scope[@]}" --file "$NOTE"
+    "${cli[@]}" pending "${scope[@]}" --next --require-wait
+
+- `required` conserve le résultat ouvert, même si les deux listes l’oublient ou si une attente a remplacé la tâche. Vérifier la dernière instruction, le titulaire et les effets avant de poursuivre, sans réarmer une révision.
+- `external` et `human` n’autorisent l’attente pour ce critère que si la décision et le plan correspondent à la révision, avec responsable et déclencheur du plan identiques à ceux de la fiche. Une restriction plus récente prévaut toujours.
+- `delivered` exige le champ supplémentaire `receipt` et la révision de livraison N+1. Confirmer le résultat au bon niveau de preuve et son retour dans le fil avant de rapprocher le reçu de handoff. Un titre, un état de processus ou une ligne sans reçu ne suffisent pas.
+- Si le contrat change, examiner l’écart avec la demande d’origine et la dernière consigne. Conserver l’historique puis relier la version revue avec `bind-criteria` et `--previous-sha256` suivi de l’empreinte antérieure vérifiée. Le condensat concerne le JSON normalisé, pas le reste de la note. Une modification non rapprochée refuse l’attente. Ne jamais approuver mécaniquement une suppression ou modifier le périmètre pour obtenir le code 0.
+
+Le code 3 demande un rapprochement. Les rappels restent génériques, aucun texte du dossier ni identifiant du résultat n’est transmis au hook. L’absence de lien conserve la compatibilité avec les anciens plans et impose une relecture manuelle du mandat. Le contrôle local ne prouve ni l’exhaustivité des consignes capturées, ni le contenu ou l’authenticité d’un reçu, ni un démarrage autonome du client.
+
 ## Retrouver les tâches en attente
 
 Pour une attribution déjà enregistrée, renseigner le chemin absolu tiré du mandat, indépendamment du répertoire courant. Exécuter depuis ce projet avec la session native.

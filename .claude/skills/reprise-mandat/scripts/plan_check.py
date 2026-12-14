@@ -3,13 +3,14 @@
 A plan is a discovery aid. It cannot grant permissions, create decisions,
 consume reminders or issue commands. Hooks receive only aggregate guidance.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
 import sqlite3
 import stat
 
-from reviews import review_checks
+from reviews import delivered, known, review_checks
 
 
 class PlanError(ValueError):
@@ -26,7 +27,7 @@ def unique(pairs):
     return result
 
 
-def read_plan(filename, scope):
+def read_block(filename, scope, kind):
     """Read one versioned block from an explicitly chosen private local Markdown note.
 
     Require a stable regular owner-controlled file and the exact project/session.
@@ -45,17 +46,103 @@ def read_plan(filename, scope):
         if (not os.path.samestat(info, after) or info.st_mtime_ns != after.st_mtime_ns
                 or info.st_ctime_ns != after.st_ctime_ns or info.st_size != after.st_size):
             raise PlanError("plan changed during read")
-    marker = "```reprise-plan"
+    marker = "```reprise-" + ("plan" if kind == "actions" else kind)
     if lines.count(marker) != 1:
         raise PlanError("expected one plan block")
     start = lines.index(marker) + 1
     end = lines.index("```", start)
     plan = json.loads("\n".join(lines[start:end]), object_pairs_hook=unique)
-    if (not isinstance(plan, dict) or set(plan) != {"version", "project", "session", "actions"}
+    if (not isinstance(plan, dict) or set(plan) != {"version", "project", "session", kind}
             or type(plan["version"]) is not int or plan["version"] != 1
             or (plan["project"], plan["session"]) != scope
-            or not isinstance(plan["actions"], list) or not plan["actions"]):
+            or not isinstance(plan[kind], list) or not plan[kind]):
         raise PlanError("incomplete or foreign plan")
+    return plan
+
+
+def read_criteria(filename, scope):
+    """Validate a separate local outcome block. Its text never grants execution rights."""
+    data = read_block(filename, scope, "criteria")
+    digest = hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    criteria = {}
+    for row in data["criteria"]:
+        fields = {"task", "revision", "owner", "trigger", "state", "result"}
+        if isinstance(row, dict) and row.get("state") == "delivered":
+            fields.add("receipt")
+        if (not isinstance(row, dict) or set(row) != fields
+                or type(row["revision"]) is not int or not 1 <= row["revision"] < 2**63
+                or not all(isinstance(row[k], str) and row[k].strip() == row[k] and row[k]
+                           and row[k].isprintable() for k in fields - {"revision"})
+                or row["state"] not in ("required", "delivered", "human", "external")
+                or row["task"] in criteria or ("receipt" in row and row["revision"] < 2)):
+            raise PlanError("invalid or duplicate outcome")
+        criteria[row["task"]] = row
+    return criteria, digest
+
+
+def bind_criteria(db, scope, filename, previous):
+    """Pin reviewed outcome content by scope. Compare the old pin under a write lock.
+
+    No task, hook or permission changes. Fail closed on missing plan, same file,
+    stale caller, or unreadable content. Identical replays leave the row intact.
+    """
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        plan = db.execute("SELECT path FROM project_plans WHERE project=? AND session=?", scope).fetchone()
+        if not plan or os.path.samefile(plan[0], filename):
+            raise PlanError("independent plan required")
+        read_plan(plan[0], scope)
+        _, digest = read_criteria(filename, scope)
+        db.execute("CREATE TABLE IF NOT EXISTS result_sources (project TEXT NOT NULL, "
+                   "session TEXT NOT NULL, path TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(project,session))")
+        old = db.execute("SELECT path,digest FROM result_sources WHERE project=? AND session=?", scope).fetchone()
+        if old != (filename, digest):
+            if (old[1] if old else None) != previous:
+                raise PlanError("stale criteria binding")
+            db.execute("INSERT OR REPLACE INTO result_sources VALUES (?,?,?,?)", (*scope, filename, digest))
+    return digest
+
+
+def result_checks(db, scope, plan_path, plan, rows):
+    """Reconcile the pinned outcomes before waiting, independently of dispatch.
+
+    Return private task references and the stored digest only. Changed or missing
+    inputs prevent waiting, never create permission or invalidate verified receipts.
+    """
+    if not known(db, "result_sources"):
+        return [], {}
+    pin = db.execute("SELECT path,digest FROM result_sources WHERE project=? AND session=?", scope).fetchone()
+    if not pin:
+        return [], {}
+    path, digest = pin
+    info = {"criteria_sha256": digest}
+    try:
+        criteria, actual = read_criteria(path, scope)
+        if os.path.samefile(plan_path, path) or digest != actual:
+            raise PlanError("review outcome contract change")
+    except (OSError, ValueError, TypeError, RuntimeError):
+        return [{"check": "result_source_changed"}], info
+    checks = []
+    for task, row in criteria.items():
+        revision, state = row["revision"], row["state"]
+        if state == "delivered":
+            if delivered(db, scope, task, revision, row["receipt"]):
+                continue
+            code = "result_receipt_mismatch"
+        elif state in ("human", "external"):
+            if (rows.get(task) == (revision, state) and task in plan
+                    and all(plan[task][k] == row[k] for k in ("revision", "state", "owner", "trigger"))):
+                continue
+            code = "result_dependency_mismatch"
+        else:
+            code = "result_not_planned" if task not in plan and task not in rows else "result_unconfirmed"
+        checks.append(dict(task=task, revision=revision, check=code))
+    return checks, info
+
+
+def read_plan(filename, scope):
+    """Parse the original action block without accepting invalid or duplicate rows."""
+    plan = read_block(filename, scope, "actions")
     actions = {}
     for row in plan["actions"]:
         if (not isinstance(row, dict) or set(row) != {"task", "revision", "state", "owner", "trigger"}
@@ -131,7 +218,9 @@ def compare_plan(db, scope):
     reserved = {r["task"] for r in reviews if r["check"] == "check_owner_turn_no_resend"}
     checks = [r for r in checks if r["check"] != "review_ready" or r["task"] not in reserved]
     checks.extend(reviews)
-    return {"status": "review" if checks else "matched_waits", "checks": checks,
+    outcomes, info = result_checks(db, scope, binding[0], plan, rows)
+    checks.extend(outcomes)
+    return {**info, "status": "review" if checks else "matched_waits", "checks": checks,
             "waiting": waiting, "wait_allowed": bool(waiting) and not checks}
 
 
@@ -150,7 +239,13 @@ def plan_hint(view):
     elif n:
         result = f"{n} action(s) à identifier ou à rapprocher dans le plan."
     else:
-        result = "Attentes concordantes dans le périmètre déclaré. Vérifier aussi les nouveaux faits."
+        result = "Listes rapprochées. Vérifier les demandes récentes, les résultats encore dus et les nouvelles preuves."
+    if any(reason.startswith("result_") for reason in reasons):
+        result += (" Un résultat attendu manque ou sa preuve est à vérifier. Relire le mandat, "
+                   "traiter les suites autorisées et vérifier le reçu exact avant toute attente. "
+                   "Une condition modifiée doit être examinée, jamais approuvée automatiquement.")
+    elif "criteria_sha256" not in view and view["status"] == "matched_waits":
+        result += " Aucun critère indépendant lié. Confronter les demandes du fil aux preuves avant d’attendre."
     if "reconcile_owner_before_reserving" in reasons:
         result += (" Revue en attente du même destinataire. Vérifier la réservation précédente "
                    "et le reçu dans son fil avant toute nouvelle attribution. "
