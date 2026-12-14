@@ -16,7 +16,10 @@ class Reprise(unittest.TestCase):
     def task(self,key,state,rev=1):
         record(self.db,self.tmp.name,'s',key,rev,state,'receipt-'+str(rev))
     def test_build_hold_with_ready_independent_review(self):
-        self.task('build','human');self.task('PR','external');self.task('P7','withdrawn');self.assertEqual(hook(self.path,self.event),{})
+        """Check an unbound plan once, then honor only a genuinely new reminder."""
+        self.task('build','human');self.task('PR','external');self.task('P7','withdrawn')
+        self.assertIn('Plan non lié', hook(self.path,self.event)['reason'])
+        self.assertEqual(hook(self.path,self.event),{})
         self.task('review','ready');self.assertEqual(hook(self.path,self.event)['decision'],'block')
         self.assertEqual(self.db.execute("SELECT state FROM tasks WHERE task='build'").fetchone(),('human',))
     def test_stop_reports_outstanding_work_without_leaking_evidence(self):
@@ -85,7 +88,10 @@ class Reprise(unittest.TestCase):
         self.assertEqual(sum(bool(v) for v in outcomes),1)
         self.assertEqual(hook(self.path,self.event),{})
     def test_absent_store_and_new_revision(self):
+        """Always inspect open dependencies once without unblocking them."""
         self.assertIn('Contrôle de fin de tour',hook(self.path.with_name('absent'),self.event)['reason'])
-        self.task('review','external');self.assertEqual(hook(self.path,self.event),{})
+        self.task('review','external')
+        self.assertIn('--require-wait', hook(self.path,self.event)['reason'])
+        self.assertEqual(hook(self.path,self.event),{})
         self.task('review','ready',2);self.assertIn('decision',hook(self.path,self.event))
 if __name__=='__main__':unittest.main(verbosity=2)

@@ -29,7 +29,7 @@ Le registre utilise le répertoire résolu et l’identifiant natif de session. 
 | Cas | Rappel et effet sur le registre |
 | --- | --- |
 | Premier Stop valide pour le contrôle en attente | Un rappel. S’il existe plusieurs tâches disponibles, la transaction sélectionne la première par identifiant de tâche et consomme uniquement sa disponibilité. Le rappel demande de relire toutes les suites du mandat. |
-| Sans identifiant, aucun contrôle antérieur et aucune soumission observée | Sans historique de tâche, le premier Stop admissible peut demander un contrôle général. Avec un historique, un rappel exige une tâche prête disponible. |
+| Sans identifiant, aucun contrôle antérieur et aucune soumission observée | Le premier Stop admissible demande un contrôle général si le registre est vide, si une tâche est encore ouverte ou si un plan a été lié. Un historique entièrement retiré ou livré sans plan reste silencieux. |
 | Tour identifié déjà contrôlé | Aucun rejeu pour cet identifiant. Un autre tour identifié admissible peut consommer une tâche encore disponible, même sans nouvelle soumission. |
 | Sans identifiant, contrôle déjà effectué | Un rappel devient possible si une nouvelle révision prête a été enregistrée après le contrôle. Ce rappel sélectionne une tâche et efface les marques du lot. Les autres tâches gardent leur disponibilité mais ne rouvrent pas le contrôle avec leurs anciennes marques. |
 | Retrait ou remplacement avant Stop | La marque de la révision supplantée disparaît. Le retrait laisse la tâche indisponible. Une autre tâche prête peut toujours être sélectionnée. |
@@ -41,6 +41,39 @@ Un Stop ne peut prolonger qu’un tour dont le client traite encore cet événem
 La table turn_checks est créée à la première utilisation sur le chemin normal. La base existante reste compatible et les erreurs SQLite remontent au lanceur. Aucun fichier de transcription n’est lu. Le contrôle ne crée aucun droit, ne réveille pas un client fermé, et ne déclenche aucun travail à lui seul. Pour qualifier un client, rapprocher une trace native et le résultat réellement rendu au demandeur.
 
 Recette isolée depuis scripts, avec TMPDIR sur un volume de test autorisé : /usr/bin/python3 -B -m unittest -v. Les cas historiques reproduisent l’invalidation d’une révision prête et contrôlent les états de pause, de retrait et d’attente externe. Les appels concurrents couvrent le registre initialement absent et la séparation des sessions et des répertoires. La suite portable vérifie aussi le rejeu, le retard et la nouvelle révision prête sur des bases temporaires. La vérification des points d’entrée de chaque lanceur relève de sa recette d’intégration.
+
+## Identifier les suites du plan
+
+Le coordinateur recense les actions encore ouvertes à partir du mandat, du plan de référence et des remises en cours. Séparer chaque branche indépendante, notamment la revue de source, la compilation et la livraison. Mettre à jour la fiche dès qu’une attribution, une décision ou une preuve change. Ne jamais produire la liste en copiant uniquement le registre des rappels.
+
+Dans une fiche locale choisie par le coordinateur, décrire les actions du périmètre dans un seul bloc JSON délimité par une ligne de trois accents graves suivis de `reprise-plan` et une ligne de trois accents graves pour le fermer. Le fichier Markdown doit appartenir à l’utilisateur, sans droit d’écriture du groupe ni des autres utilisateurs. Utiliser un chemin absolu canonique sans lien symbolique. Aucune exploration automatique du coffre. Pour plusieurs sessions, utiliser une fiche par périmètre et relier les fiches au suivi commun.
+
+Exemple à adapter au répertoire résolu, à la session réelle et aux décisions de la discussion.
+
+```reprise-plan
+{"version":1,"project":"/projets/exemple","session":"session-exemple","actions":[
+  {"task":"A","revision":4,"state":"external","owner":"Coordination","trigger":"Réception de la décision externe et de sa preuve"},
+  {"task":"B","revision":1,"state":"candidate","owner":"Relecture","trigger":"Vérifier la remise du candidat exact sur la source attribuée"}
+]}
+```
+
+Les identifiants sont uniques et les révisions positives. `candidate` indique une action à examiner. Pour une attribution prête déjà inscrite, reprendre sa révision. `human` et `external` exigent une attente justifiée et une décision correspondante au registre. Après retrait ou remise vérifiée, conserver la preuve dans l’historique, retirer la ligne du bloc ouvert et vérifier les suites. Un bloc vide ne justifie ni attente ni clôture.
+
+Lier explicitement la fiche depuis le répertoire du projet. Une nouvelle liaison au même chemin est sans effet. Un déplacement exige `--previous` suivi du chemin précédent. La commande mémorise uniquement le chemin dans le registre local de ce projet et de cette session. Le bloc est relu à chaque contrôle. Aucune commande ne s’exécute depuis le texte.
+
+    /usr/bin/python3 -IB ~/.codex/skills/reprise-mandat/scripts/reprise.py bind-plan --expect-project "$PWD" --session "$SESSION" --file "$FICHE"
+    /usr/bin/python3 -IB ~/.codex/skills/reprise-mandat/scripts/reprise.py pending --expect-project "$PWD" --session "$SESSION" --next --require-wait
+
+| Résultat | Action du coordinateur |
+| --- | --- |
+| Code 3, `unbound` ou `unreadable_or_invalid` | Lier ou réparer la fiche après contrôle du mandat. En attendant, identifier les actions manuellement. |
+| Code 3, `review` | Lire `plan_check.checks`. Examiner les actions absentes dans les deux sens, les révisions divergentes et les tâches prêtes même après consommation du rappel. Confirmer l’attribution et la disponibilité du propriétaire, les effets, les pauses et les droits. Poursuivre ce qui est admissible. |
+| Code 0 avec `--require-wait` | Seules des attentes concordantes existent dans le périmètre déclaré. Vérifier encore les sources et les nouveaux retours. Une omission commune aux deux listes reste indétectable. |
+| Code 1 ou 2 | Erreur de lecture ou d’utilisation. Ne pas déduire une absence de travail. |
+
+Le contrôle strict est obligatoire avant une déclaration d’attente. Sans cette option, `pending --next` reste une inspection et conserve son code habituel. La CLI affiche les identifiants privés. Les hooks UserPromptSubmit et Stop ne renvoient que le nombre d’écarts et la procédure. Ils conservent les protections contre les doublons. Une soumission humaine, un retrait ou une suspension prévaut toujours. Un client peut ignorer le rappel ou ne jamais émettre Stop. Aucun processus n’est réveillé par ce contrôle.
+
+**EN** · Bind a single owner-controlled Markdown plan explicitly to the exact project and session. Derive open actions from the mandate, independent work and receipts. Before declaring a wait, use `pending --next --require-wait`. Exit 3 requires reconciliation of missing actions, inconsistent revisions, ready work or an unavailable plan. Exit 0 only covers the declared waiting rows. Verify new facts independently. Hooks expose counts and guidance only. The plan never creates authority or reactivates a withdrawn decision.
 
 ## Retrouver les tâches en attente
 

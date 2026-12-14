@@ -4,6 +4,8 @@ description: Reprendre une tâche déjà autorisée, rendre son résultat ou jus
 ---
 # Reprise sous mandat
 
+**Avant toute attente dans un chantier suivi**, [identifier les suites du plan](references/controle.md#identifier-les-suites-du-plan) dans la fiche de référence et vérifier `pending --next --require-wait`. Traiter chaque écart, même si `ready` est vide. Comparer aussi les dernières demandes et les retours du fil. Une tâche absente du registre exige une vérification d’attribution. Continuer les branches indépendantes autorisées. Conserver pour chaque blocage le responsable, la pièce manquante et le fait qui permettra la reprise. Ne pas solliciter une relance de l’utilisateur.
+
 À chaque reprise, remise ou revue, suivre la [décision selon les preuves disponibles](references/controle.md#passer-dune-remise-à-la-suite). Relire la dernière décision humaine, identifier la tâche exacte et vérifier le retour chez son demandeur. Enchaîner les suites autorisées, y compris les tâches indépendantes.
 
 Consigner le responsable, la révision, la décision et la condition de reprise. [Différer ou passer une validation humaine](references/controle.md#différer-ou-passer-une-validation-humaine) selon le mandat. Une décision explicite et vérifiée peut couvrir plusieurs validations du titulaire dans le mandat et la portée décidés, jusqu’à restriction ou retrait. Vérifier la dernière décision avec `gates.py show` et préserver les droits des tiers. Poursuivre sans seconde confirmation si les autres conditions sont réunies. Aucun silence, hook ou rappel ne crée de dispense.

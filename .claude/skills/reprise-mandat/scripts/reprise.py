@@ -7,6 +7,14 @@ import sqlite3
 import stat
 import sys
 
+if __name__ == "__main__":
+    # -I omits the trusted sibling directory. Never import from the project cwd.
+    # Configured hooks use -I without -B. Keep transient bytecode off the host.
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from plan_check import bind_plan, compare_plan, plan_hint
+
 STATES = ('ready', 'human', 'external', 'withdrawn', 'delivered')
 REMINDER = ("Relire le dernier mandat et la fiche Obsidian du projet. Une tâche avait été "
             "déclarée prête. Vérifier sa révision, les droits et les préconditions avant "
@@ -254,6 +262,7 @@ def outstanding_summary(db, scope):
         f"Nombre de tâches avec rappel disponible après contrôle : {count}. "
         "Rapproche toutes les tâches ouvertes de leurs reçus, même sans rappel. "
         "Ne relance pas une action dont le résultat reste incertain." + context
+        + plan_hint(compare_plan(db, scope))
     )
 
 
@@ -270,7 +279,8 @@ def hook(path, payload):
     submission or request one check without a task. Child and Agent return
     events have their own replay protection. Without a turn ID, only a new decision recorded after a
     consumed check can open another reminder. The reply carries guidance
-    only and confers no authority.
+    only and confers no authority. Open decisions or a bound plan require
+    a first reconciliation even when no ready reminder is available.
     """
     event = payload.get("hook_event_name")
     session = payload.get("session_id")
@@ -341,7 +351,7 @@ def hook(path, payload):
             ).fetchone()
             if identified == (0,) or (pending_turn is not None and pending_turn != (turn_id,)):
                 return {}
-            scoped_tasks(db, scope)  # Reject corrupt rows before an empty or consumed Stop.
+            view, known = scoped_tasks(db, scope)  # Validate even a consumed Stop.
             if turn_id is None and check == (0,):
                 task = db.execute(
                     "SELECT tasks.task FROM late_ready JOIN tasks USING (project,session,task,rev) "
@@ -358,10 +368,9 @@ def hook(path, payload):
             if turn_id is None and task is None and check == (0,):
                 return {}
             if turn_id is None and task is None and check is None:
-                history = db.execute(
-                    "SELECT 1 FROM tasks WHERE project=? AND session=? LIMIT 1", scope
-                ).fetchone()
-                if history is not None:
+                # Only a wholly closed, unbound history may skip the initial check.
+                if (known and not any(view[key] for key in ("ready", "human", "external"))
+                        and compare_plan(db, scope)["status"] == "unbound"):
                     return {}
 
             db.execute(
@@ -454,7 +463,8 @@ def pending(path, project, session, *, expect_project=None, expected=None, from_
     require matching cwd and at least one decision, even if already closed.
     An optional exact task/revision requires this strict scope and returns
     expected_state. With from_handoff verify its recorded predecessor in
-    the same snapshot. Strict recovery can pin a receipt and a successor from
+    the same snapshot. Discovery also compares a bound plan to all open tasks.
+    Strict recovery can pin a receipt and a successor from
     the original request. Discovery returns private open links in a known scope.
     Reject inconsistent scoped rows and WAL without writing.
     """
@@ -503,6 +513,8 @@ def pending(path, project, session, *, expect_project=None, expected=None, from_
                 result["receipt_matched"] = True
         if discover:
             result["open_links"] = open_links(db, (project, session))
+            result["plan_check"] = compare_plan(db, (project, session))
+            known = known or result["plan_check"]["status"] != "unbound"
         if expect_project is not None and not known:
             raise sqlite3.DatabaseError("no decision for the assigned project and session")
     finally:
@@ -515,7 +527,8 @@ def follow_up(view):
 
     Every ready task remains visible after reminder consumption. Deferring a
     human choice neither mutates it nor establishes dependency independence.
-    No client is launched. The operator must still review project and receipts.
+    No client is launched. Report plan omissions before declaring a wait.
+    The operator must still review project and receipts.
     """
     checks = {"ready": "recheck_authority_and_effects", "external": "read_owner_receipt"}
     return {
@@ -524,7 +537,8 @@ def follow_up(view):
             for group, check in checks.items() for row in view[group]
         ],
         "deferred": [{"task": row["task"], "revision": row["revision"]} for row in view["human"]],
-        "continuation": ("review_ready_now" if view["ready"] else "compare_plan_and_assignments"),
+        "continuation": ("review_ready_now" if view["ready"] else "identify_plan_actions"
+                         if view.get("plan_check", {}).get("checks") else "compare_plan_and_assignments"),
         "final_check": "reconcile_project_and_requester",
     }
 
@@ -636,18 +650,27 @@ def handoff(path, expected_project, session, task, revision, receipt, *,
             after, _ = scoped_tasks(db, key[:2], (task, revision + 1))
             if after["expected_state"] != "delivered":
                 raise InvalidDecision("handback did not persist")
-            return {"delivered_revision": revision + 1, **follow_up(after),
+            after["plan_check"] = compare_plan(db, key[:2])
+            return {"delivered_revision": revision + 1, "plan_check": after["plan_check"], **follow_up(after),
                     **successor(db, key[:2], task, revision + 1)}
     finally:
         db.close()
 
 
 def main():
-    """Dispatch the hook, decision writer or read-only current-directory inspection."""
+    """Dispatch hooks, decisions, explicit plan binding or scoped read-only inspection.
+
+    --require-wait emits the private comparison and exits 3 on unresolved work.
+    This never starts a task or infers permission from the plan.
+    """
     os.umask(0o077)
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest='mode',required=True)
     sub.add_parser('hook')
+    link = sub.add_parser("bind-plan", help="link an explicit Markdown plan to this session")
+    for field in ("expect-project", "session", "file"):
+        link.add_argument("--" + field, required=True)
+    link.add_argument("--previous", help="exact previously bound path when replacing it")
     inquiry = sub.add_parser("pending", help="inspect decisions for the current directory")
     inquiry.add_argument("--session", required=True, help="exact launcher session ID")
     inquiry.add_argument("--expect-project", help="require assigned absolute cwd and known session")
@@ -656,6 +679,8 @@ def main():
     inquiry.add_argument("--expect-follow-task", help="also require the originally assigned successor")
     inquiry.add_argument("--expect-revision", type=int, help="exact positive decision revision")
     inquiry.add_argument("--next", action="store_true", help="show checks separately from deferred decisions")
+    inquiry.add_argument("--require-wait", action="store_true",
+                         help="return 3 unless every planned and open task is accounted for and waiting")
     inquiry.add_argument("--from-handoff", action="store_true",
                          help="require the exact current delivery and its recorded handoff")
     inquiry.add_argument("--defer", action="store_true", help="defer an exact human decision without mutation")
@@ -669,7 +694,20 @@ def main():
     for key in ('session','task','evidence'):p.add_argument('--'+key,required=True)
     p.add_argument('--revision',required=True,type=int);p.add_argument('--state',required=True,choices=STATES)
     a=parser.parse_args()
-    if a.mode=='record':
+    if a.mode == "bind-plan":
+        try:
+            scope = (str(Path.cwd().resolve()), a.session)
+            if a.expect_project != scope[0] or not a.session.strip():
+                link.error("exact project and session required")
+            db = connect(state_path())
+            try:
+                bind_plan(db, scope, a.file, a.previous)
+            finally:
+                db.close()
+        except (OSError, sqlite3.Error, ValueError, RuntimeError) as error:
+            parser.exit(1, f"bind-plan: {type(error).__name__}. Check scope, path, owner, block and prior binding.\n")
+        print(json.dumps({"bound": True}))
+    elif a.mode=='record':
         db=connect(state_path())
         try:record(db,str(Path.cwd().resolve()),a.session,a.task,a.revision,a.state,a.evidence)
         finally:db.close()
@@ -702,6 +740,8 @@ def main():
             inquiry.error("--defer requires the assigned project, task and revision")
         if a.next and not a.expect_project:
             inquiry.error("--next requires --expect-project")
+        if a.require_wait and not a.next:
+            inquiry.error("--require-wait requires --next")
         try:
             result = pending(state_path(), str(Path.cwd().resolve()), a.session,
                              expect_project=a.expect_project, expected=expected, from_handoff=a.from_handoff,
@@ -715,5 +755,7 @@ def main():
             reason = error.strerror if isinstance(error, OSError) else str(error)
             parser.exit(1, f"pending: cannot read register: {reason}\n")
         print(json.dumps(result, ensure_ascii=False))
+        if a.require_wait and not result["plan_check"]["wait_allowed"]:
+            parser.exit(3, "pending: waiting not established. Reconcile plan_check and independent work.\n")
     else:print(json.dumps(hook(state_path(),json.load(sys.stdin)),ensure_ascii=False))
 if __name__=='__main__':main()
