@@ -3014,7 +3014,7 @@ Biba G05.2 now has a native RootStore consumer with current retained authority, 
 
 The pin is decoded before private IO. The shared path holds both sources' descriptors through all reads and rechecks: private ancestors, regular 0600/euid/single-link files, NOFOLLOW/NONBLOCK, descriptor/name equality, exactly 32 bytes, unchanged mtime/ctime. Every acquired resource closes exactly once even after refusal; primary and cleanup causes remain in `Error::Joined`. A failed close returns no key. Buffers are `Zeroizing`, with underlying key destruction following the enabled libraries; OS/compiler copies, swap/disk and hostile same-UID access remain outside the guarantee.
 
-Same path/inode, hard/symbolic links, wrong length, identical seeds and mismatched pin are refused. Distinct files or values never prove independent entropy. `ProtectedHybridSigner` provides no `Debug`, `Clone`, serialization, seed export or public arbitrary-signing method. Only its public identity is exposed; no unused internal private-key accessor is added ahead of a controlled consumer. Public diagnostics remain safe codes with typed causes retained.
+Same path/inode, hard/symbolic links, wrong length, identical seeds and mismatched pin are refused. Distinct files or values never prove independent entropy. `ProtectedHybridSigner` provides no `Debug`, `Clone`, serialization, seed export or public arbitrary-signing method. The internal C07 consumer borrows the key under reservation. Typed causes stay private.
 
 Isolated qualification:19 custody tests (8 historical + 11 hybrid),13 authenticated-startup tests and19 simulated storage regressions pass in `paea-protected-signer`; Rustdoc passes with `-D warnings`. Evidence: `/run/media/fpizzi/SWARM2/swarm-evidence/root00-h3-qualified-qy_gj6s0/recipe-03/result.json`. Recipe sources stayed stable and external caches/fixtures were admitted. This step does not wire H1/H2/H4, accounts, journals or Admin: consumer logs/console/UX, rotation/withdrawal and runtime qualification remain open. No real key, installation or global acceptance is established.
 
@@ -3027,7 +3027,7 @@ Decoding uses a `PUBLIC_KEY_BYTES` buffer, a protocol representation bound rathe
 
 A syntactically valid pin is data, nothing more: it approves nothing, authenticates nobody, designates no current authority and never replaces the independently approved pin the caller must supply and compare itself. No implicit conversion from `Pins`, no serialization, no signature endpoint, no IO, no key generation, no new KDF, domain, suite or wire schema. `Pins` and the existing codecs stay byte-identical.
 
-The type is wired to nothing: not declarations, exports, checkpoints, journals, startup or admission. No version or scheme is adopted and no wire schema is fixed by this change. H3 is not closed; H1, H2, H4 and withdrawal A/B remain open. The maintained `tools/verification/recipes/paea-hybrid-authority-pin.json` defines seven new-type tests (including bounded-buffer refusal and recovery) and nine historical-codec regressions; executed results, profiles and reviews are retained in the qualification DAT, separately from open runtime criteria.
+At initial delivery the type was isolated. See the C07 proposal path below. No version or scheme is adopted and no wire schema is fixed by this change. H3 is not closed; H1, H2, H4 and withdrawal A/B remain open. The maintained `tools/verification/recipes/paea-hybrid-authority-pin.json` defines seven new-type tests (including bounded-buffer refusal and recovery) and nine historical-codec regressions; executed results, profiles and reviews are retained in the qualification DAT, separately from open runtime criteria.
 
 ## Enrollment journal — cause retention under explicit cancellation (H1H3-JOURNAL, prerequisite A)
 
@@ -3046,7 +3046,7 @@ The maintained recipe also checks nine journal regressions, three retained-handl
 
 A purely in-memory contract, with no change to the historical v1 code apart from the additive `pub mod current;` declaration in `rust/crates/swarm-enrollment-state/src/lib.rs` and three locked dependencies in `swarm-enrollment-state` (`swarm-enrollment-config`, `swarm-hybrid-signature`, `sha3 = "=0.12.0"`): two new files, `current/mod.rs` (public types: `Authority` built from the public reexport `swarm_enrollment_config::AuthorityPin` and then the existing `VerifyingKey::from_bytes`, the distinct `Head` with no implicit conversion from the legacy or config head, `VerifiedProposal` with private fields and documented getters, and `Error`) and `current/wire.rs` (the closed codec and the internal test battery). The codec signs and verifies only the closed `swarm-enrollment-change-v2` frame: swarm-wire-json typed Go-JSON encoding with byte-for-byte canonical re-encode equality (duplicates and unknown members refused by serde at parse; order, whitespace, alternate spellings and non-canonical HTML escaping refused by the byte comparison), preserved v1 rules (identifier non-empty after trimming and free of control characters, operation enroll or revoke, empty revocation body), canonical unpadded base64url body and signature with the strict decoder's typed cause retained, full public bytes of the raw key checked against the expected pin before anything is signed, the hybrid Ed25519 + ML-DSA-65 signature called exactly once over the exact domain `swarm-enrollment-change-v2\0change\0` and the canonical empty-signature copy of the frame (never a double prefix), `key_id = SHA3-512("swarm-enrollment-key-v2\0" || full public bytes)` and predicted head `SHA3-512("swarm-enrollment-event-v2\0" || exact canonical signed frame bytes)` as 128 lowercase hex digits, a fixed refusal order (shape and canonicality, protocol and context, dual crypto, then the chain against the independent base never compared before the signature: a sequence mutated without re-signing is a crypto refusal, a correctly signed frame for another valid base is a head refusal), fixed-label diagnostics carrying no supplied data, and serde/base64/hybrid causes retained through `source()`. The head returned by `VerifiedProposal::next_head()` is a prediction only; hash equality is never proof of authorship and never a right.
 
-This module is wired to nothing: no SQLite, no filesystem, no hooks, no transaction, no ProtectedHybridSigner, no business adapter, no service, no CLI, no admission of the current module, no migration, no installation, no site acceptance. B2 (storage and close) and B3 (the full business-to-SQLite path) are not delivered; H1, H3 and the 15 old findings are not closed; no implementation, execution or recipe acceptance is inferred from this text. The dedicated recipe `tools/verification/recipes/enrollment-current-wire.json` describes an external run (build_storage.py, empty environment, no absolute fixture path) of the twelve pure tests of the `current` module with deterministic synthetic seeds; the tests were not executed by the proposal author, and the executed results, profiles and reviews remain the root's responsibility in the qualification DAT.
+At initial delivery the module was isolated. See the C07 proposal path below. B2 (storage and close) and B3 (the full business-to-SQLite path) are not delivered; H1, H3 and the 15 old findings are not closed; no implementation, execution or recipe acceptance is inferred from this text. The dedicated recipe `tools/verification/recipes/enrollment-current-wire.json` describes an external run (build_storage.py, empty environment, no absolute fixture path) of the twelve pure tests of the `current` module with deterministic synthetic seeds; the tests were not executed by the proposal author, and the executed results, profiles and reviews remain the root's responsibility in the qualification DAT.
 
 Signature decoding uses a `SIGNATURE_BYTES` protocol-sized buffer: capacity refusal preserves `DecodeSliceError::OutputSliceTooSmall`, syntax errors retain their base64 cause, then length and hybrid validation apply. Body size remains variable. `Head::Debug` redacts the digest, whose public classification is not established. SHA3 uses `default-features = false` and `zeroize`. The recipe now expects twelve tests, including signing-key/pin mismatch, capacity refusal and recovery; executed results remain separate from this specification.
 
@@ -3078,3 +3078,32 @@ Source-only namespace refinement: reject MAIN views at journal names and MAIN/TE
 
 
 Foreign-key source guard (13 December 2026, UNCOMPILED/UNTESTED): the shared v1/v2 schema admission now rejects MAIN foreign keys declared by or referring to either journal table, regardless of the connection enforcement setting. Fixed SQL joins main.sqlite_master with read-only pragma_foreign_key_list(owner.name, main); the main schema is an explicit function argument, not an implicit lookup. Errors remain typed SQLite causes, not empty success. Unrelated foreign keys remain admissible. Two additional source tests cover inbound ON UPDATE CASCADE with enforcement on/off, no journal/unrelated mutation, recovery, unrelated relations, outgoing journal relations and byte preservation. Fourteen tests are defined, zero executed. This does not certify arbitrary schemas, virtual tables, file ownership, or actual bundled/runtime features. The official PRAGMA function contract and FK actions were read at https://www.sqlite.org/pragma.html#pragfunc and https://www.sqlite.org/foreignkeys.html#fk_actions ; retained dependency source libsqlite3-sys0.38.2/sqlite3/sqlite3.c declares SQLite3.53.2, not evidence that this code was compiled or exercised.
+
+## C07 — Hybrid proposal and isolated rotation
+
+Explicit Rust startup `authenticated_startup::hybrid::open` reads both private files via `load_hybrid`. Trusted callers supply a `current::Authority` derived from the independent full pin, the project, the open grant journal, grant ID and enrollment sequence. Requests cannot select keys. Legacy `open_lifecycle` keeps its v3 declaration and classical signature. No fallback between formats.
+
+The signed grant body contains the prefix `swarm-enrollment-signing-grant-v1\0swarm-enrollment-change-v2\0`, full raw pin, 32-byte project and i64 base sequence. The base digest text, operation, identifier and raw body follow, each prefixed with its u64 byte length. Integers are big endian. The v1 journal envelope signs grant ID and generation. The issuer must establish authority and head freshness independently of storage.
+
+`Signer::propose` holds the `BoundJournal::with_active` reservation across exact comparison, signing and dual v2 verification. Ed25519 and ML-DSA-65 cover identical canonical bytes with the same domain prefix. Stale heads, withdrawal, context mismatch, cryptographic or completion errors release no proposal. Keep typed causes private. A proposal neither consumes rights nor publishes anything.
+
+[Linux recipe](../../tools/verification/recipes/pq01-isolated-c07.json) requires admitted storage and an empty 0700 `SWARM_PROTECTED_FIXTURE_AREA`. The synthetic preparer exits with expected code 42 after preview and before cutover. The driver compares reloaded events with the issuer’s originals, checks the initial head and replays the atomic batch. Divergence precludes automatic recovery. Historical verification uses the original pin. Register rollback protection, failure during publication, persistent hybrid personal enrollment, operational backups and deployment remain open.
+
+```mermaid
+sequenceDiagram
+    participant A as Signer A
+    participant J as BoundJournal
+    participant B as Signer B
+    A->>J: with_active A (1)
+    J-->>A: v2 OK
+    B->>J: with_active B (1)
+    J-->>B: Missing
+    J->>J: apply_batch revoke A + enroll B (3)
+    A->>J: with_active A (3)
+    J-->>A: Revoked
+    B->>J: with_active B (3)
+    J-->>B: v2 OK
+    J->>J: revoke B (4)
+    B->>J: with_active B (4)
+    J-->>B: Revoked
+```
