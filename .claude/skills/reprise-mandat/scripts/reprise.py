@@ -13,7 +13,8 @@ if __name__ == "__main__":
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from plan_check import bind_criteria, bind_plan, compare_plan, plan_hint
+import desktop_evidence as desktop
+from plan_check import bind_criteria, bind_plan, compare_plan, plan_hint, require_desktop_return
 from reviews import review
 
 STATES = ('ready', 'human', 'external', 'withdrawn', 'delivered')
@@ -95,6 +96,7 @@ def record(db, project, session, task, rev, state, evidence):
 
     Replays leave the task and its marker alone. Reject conflicts and stale
     revisions. A superseding decision removes the previous marker atomically.
+    A protected Desktop delivery needs a reviewed handoff, never a status edit.
     """
     if not all(isinstance(v,str) and v.strip() for v in (project,session,task,evidence)) or type(rev) is not int or rev<1 or state not in STATES:
         raise ValueError('Invalid task, session, revision, state or evidence reference')
@@ -103,6 +105,8 @@ def record(db, project, session, task, rev, state, evidence):
         key=(project,session,task)
         old=db.execute('SELECT rev,state,evidence FROM tasks WHERE project=? AND session=? AND task=?',key).fetchone()
         if old==(rev,state,evidence):return
+        if state == "delivered" and task in desktop.protected(db, key[:2]):
+            raise ValueError("Use handoff with the verified Desktop receipt")
         if old and old[0]>=rev:raise ValueError('Stale or conflicting revision')
         db.execute('INSERT OR REPLACE INTO tasks VALUES (?,?,?,?,?,?,?)',(*key,rev,state,evidence,int(state=='ready')))
         db.execute("DELETE FROM late_ready WHERE project=? AND session=? AND task=?", key)
@@ -534,10 +538,12 @@ def follow_up(view):
     checks = {"ready": "recheck_authority_and_effects", "external": "read_owner_receipt"}
     reserved = {r["task"]: r["check"] for r in view.get("plan_check", {}).get("checks", [])
                 if r["check"] == "check_owner_turn_no_resend"}
+    desktop_open = view.get("plan_check", {}).get("desktop_open", [])
     unclaimed = any(row["task"] not in reserved for row in view["ready"])
     return {
         "next_checks": [
-            {"task": row["task"], "revision": row["revision"], "check": reserved.get(row["task"], check)}
+            {"task": row["task"], "revision": row["revision"], "check": reserved.get(row["task"], "verify_authenticated_desktop"
+             if group == "external" and row["task"] in desktop_open else check)}
             for group, check in checks.items() for row in view[group]
         ],
         "deferred": [{"task": row["task"], "revision": row["revision"]} for row in view["human"]],
@@ -610,6 +616,8 @@ def handoff(path, expected_project, session, task, revision, receipt, *,
     not proof of receipt authenticity, acceptance or authority to run work.
     Optional follow_task and follow_evidence must identify a fresh and
     separately authorized next action. Both changes commit or neither does.
+    When Desktop evidence is required, validate its reviewed pin and message
+    before writing either change. Failure leaves the prior decision intact.
     """
     project = str(Path.cwd().resolve())
     target = Path(expected_project)
@@ -632,6 +640,10 @@ def handoff(path, expected_project, session, task, revision, receipt, *,
             state = view["expected_state"]
             if state not in ("ready", "external"):
                 raise InvalidDecision("current decision does not permit handback")
+            try:
+                require_desktop_return(db, key, revision, receipt)
+            except (OSError, ValueError, TypeError, RuntimeError) as error:
+                raise InvalidDecision("Check pinned authenticated Desktop evidence") from error
             prior, = db.execute(
                 "SELECT evidence FROM tasks WHERE project=? AND session=? AND task=?", key
             ).fetchone()
@@ -755,8 +767,12 @@ def main():
         print(json.dumps({"bound": True}))
     elif a.mode=='record':
         db=connect(state_path())
-        try:record(db,str(Path.cwd().resolve()),a.session,a.task,a.revision,a.state,a.evidence)
-        finally:db.close()
+        try:
+            record(db,str(Path.cwd().resolve()),a.session,a.task,a.revision,a.state,a.evidence)
+        except ValueError as error:
+            parser.exit(1, f"record: {error}. Check the revision and the required handoff.\n")
+        finally:
+            db.close()
     elif a.mode == "handoff":
         try:
             if (a.follow_task is None) != (a.follow_evidence is None):

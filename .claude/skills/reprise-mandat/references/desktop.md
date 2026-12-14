@@ -23,3 +23,28 @@ Le contrôle lit uniquement les fichiers indiqués. Le code 2 signale un refus a
 ## Lever la réserve sur le fil
 
 Retrouver dans le parcours public du client isolé le même fil et la même révision, le travail resté ouvert, le déclencheur du nouveau tour sans message humain ni Stop, sa première action utile et un reçu unique visible chez le demandeur. Sans ces témoins, conserver native_thread=unverified. Ne jamais copier le profil de travail pour faciliter cet essai.
+
+## Exiger la preuve graphique
+
+Appliquer ce contrôle lorsque le mandat porte sur la reprise automatique dans une **fenêtre authentifiée**. Avant l’essai, ajouter `"proof":"authenticated_desktop"` au résultat concerné dans le bloc indépendant [reprise-criteria](controle.md#lier-les-résultats-attendus). Relier ce bloc avec `bind-criteria`. Conserver cette protection sur les révisions suivantes. Le nom de tâche reste protégé même après retrait. Le retrait explicite de la décision permet de retirer la ligne du document. La rupture du lien, une modification du fichier ou l’absence de source imposent un rapprochement.
+
+- Pour une attente externe exacte, `pending --next` indique `verify_authenticated_desktop`. Le code 0 de `--require-wait` concerne seulement la légitimité de l’attente. Les hooks rappellent les vérifications, sans diffuser les données privées ni provoquer de redémarrage.
+- Vérifier le client, le serveur **de la fenêtre**, la commande et leur chaîne de parenté dans chaque génération. Conserver les identifiants avec un temps de démarrage comparable. Une liste des descendants instantanée peut omettre des auxiliaires réattribués au système. Contrôler tout le groupe isolé avant la seconde ouverture. Vérifier le même fil par une source indépendante du marqueur de la commande.
+- Observer d’abord la reprise sans aucune entrée. Un lien ouvert, un message de poursuite, un Stop ou un changement de fil impose de qualifier séparément le mécanisme observé. Une trace lacunaire garde le critère ouvert. Authentification interactive dans un profil de test distinct uniquement. Exclure sessions, secrets et cookies des preuves.
+- Une fois les originaux revus indépendamment, conserver la référence du message visible unique dans `receipt`, passer le critère en `delivered` à N+1, joindre `trace` puis relier le bloc avec le précédent condensat vérifié. La décision du registre reste à N jusqu’à `handoff` de la tâche à N avec ce reçu exact. Vérifier le retour à N+1 avant de retirer l’action du plan. `record` ne peut pas déclarer cette livraison. Un échec conserve la décision et n’autorise aucun rejeu.
+
+### Forme de la trace relue
+
+Le champ `trace` est une synthèse privative des observations du relecteur. Les références et les empreintes des originaux doivent être contrôlées indépendamment. Le script vérifie la cohérence structurelle. Il ne consulte aucun compte, ne valide aucune signature et ne constate pas lui-même l’affichage. La revue et le message visible sont deux références distinctes.
+
+| Champs | Valeur exigée |
+| --- | --- |
+| `task`, `revision`, `thread`, `before`, `after` | Identifiant du lot, N, fil de laboratoire observé, tour interrompu, tour repris distinct |
+| `input_sha256`, `archive_sha256`, `review` | Empreintes en minuscules de l’entrée et de l’archive vérifiée, référence de revue indépendante |
+| `first`, `second` | Deux générations décrites ci-dessous |
+| `messages`, `visible` | Liste du seul identifiant de reçu et booléen vrai |
+| `previous_group_empty`, `complete_trace`, `source`, `human`, `stop` | Groupe éteint et trace complète attestés, origine `automatic`, aucune relance humaine ni Stop, deux booléens faux |
+
+Chaque génération contient les PID positifs `client`, `server`, `worker` et la chaîne `ancestry` allant de la commande au client via le serveur, sans cycle. Ajouter `start` croissant, `authenticated` vrai, `profile` sous forme de référence non sensible identique, le même `thread`, la même `input_sha256` et `turn` égal au tour de la génération. Utiliser uniquement des observations attestées. Le [test synthétique](../scripts/test_authenticated.py) précise la forme et les refus.
+
+**EN** · Pin the authenticated Desktop outcome separately. Observe both command-to-server-to-window chains, complete shutdown, the same authenticated profile, thread and input, a distinct automatic turn without Stop or a human prompt and exactly one visible message. Review the original evidence independently before binding the delivery at N+1 and handing back revision N. Structural checks cannot prove the evidence authentic. Unrelated work remains available.

@@ -3,6 +3,7 @@
 A plan is a discovery aid. It cannot grant permissions, create decisions,
 consume reminders or issue commands. Hooks receive only aggregate guidance.
 """
+import desktop_evidence as desktop
 import hashlib
 import json
 import os
@@ -69,13 +70,19 @@ def read_criteria(filename, scope):
         fields = {"task", "revision", "owner", "trigger", "state", "result"}
         if isinstance(row, dict) and row.get("state") == "delivered":
             fields.add("receipt")
+        if isinstance(row, dict) and row.get("proof") == desktop.KIND:
+            fields.add("proof")
+            if row.get("state") == "delivered":
+                fields.add("trace")
         if (not isinstance(row, dict) or set(row) != fields
                 or type(row["revision"]) is not int or not 1 <= row["revision"] < 2**63
                 or not all(isinstance(row[k], str) and row[k].strip() == row[k] and row[k]
-                           and row[k].isprintable() for k in fields - {"revision"})
+                           and row[k].isprintable() for k in fields - {"revision", "trace"})
                 or row["state"] not in ("required", "delivered", "human", "external")
                 or row["task"] in criteria or ("receipt" in row and row["revision"] < 2)):
             raise PlanError("invalid or duplicate outcome")
+        if "trace" in fields:
+            desktop.validate(row)
         criteria[row["task"]] = row
     return criteria, digest
 
@@ -92,7 +99,8 @@ def bind_criteria(db, scope, filename, previous):
         if not plan or os.path.samefile(plan[0], filename):
             raise PlanError("independent plan required")
         read_plan(plan[0], scope)
-        _, digest = read_criteria(filename, scope)
+        criteria, digest = read_criteria(filename, scope)
+        desktop.bind(db, scope, criteria)
         db.execute("CREATE TABLE IF NOT EXISTS result_sources (project TEXT NOT NULL, "
                    "session TEXT NOT NULL, path TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(project,session))")
         old = db.execute("SELECT path,digest FROM result_sources WHERE project=? AND session=?", scope).fetchone()
@@ -101,6 +109,22 @@ def bind_criteria(db, scope, filename, previous):
                 raise PlanError("stale criteria binding")
             db.execute("INSERT OR REPLACE INTO result_sources VALUES (?,?,?,?)", (*scope, filename, digest))
     return digest
+
+
+def require_desktop_return(db, key, revision, receipt):
+    """Inside the handoff transaction, require a current pinned review before writing."""
+    scope, task = key[:2], key[2]
+    if task not in desktop.protected(db, scope):
+        return
+    binding = db.execute("SELECT path,digest FROM result_sources WHERE project=? AND session=?", scope).fetchone()
+    if binding:
+        rows, actual = read_criteria(binding[0], scope)
+        row = rows.get(task, {})
+        if (actual == binding[1] and row.get("proof") == desktop.KIND
+                and row.get("state") == "delivered" and row["revision"] == revision + 1
+                and row["receipt"] == receipt):
+            return
+    raise PlanError("Desktop evidence required")
 
 
 def result_checks(db, scope, plan_path, plan, rows):
@@ -123,6 +147,10 @@ def result_checks(db, scope, plan_path, plan, rows):
     except (OSError, ValueError, TypeError, RuntimeError):
         return [{"check": "result_source_changed"}], info
     checks = []
+    opened = [task for task, row in criteria.items() if row.get("proof") == desktop.KIND
+              and not (row["state"] == "delivered" and delivered(db, scope, task, row["revision"], row["receipt"]))]
+    if opened:
+        info["desktop_open"] = opened
     for task, row in criteria.items():
         revision, state = row["revision"], row["state"]
         if state == "delivered":
@@ -246,6 +274,12 @@ def plan_hint(view):
                    "Une condition modifiée doit être examinée, jamais approuvée automatiquement.")
     elif "criteria_sha256" not in view and view["status"] == "matched_waits":
         result += " Aucun critère indépendant lié. Confronter les demandes du fil aux preuves avant d’attendre."
+    if view.get("desktop_open"):
+        result += (" Reprise en fenêtre authentifiée encore à prouver. Vérifier le même fil, "
+                   "les deux chaînes client, serveur et commande, la disparition du groupe initial, "
+                   "la cause de reprise sans Stop ni relance humaine et le reçu visible unique. "
+                   "Ne jamais recopier une session ni interrompre les travaux actifs. "
+                   "Poursuivre les autres suites autorisées.")
     if "reconcile_owner_before_reserving" in reasons:
         result += (" Revue en attente du même destinataire. Vérifier la réservation précédente "
                    "et le reçu dans son fil avant toute nouvelle attribution. "
