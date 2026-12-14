@@ -15,3 +15,5 @@ Une soumission valide ouvre un contrôle de fin de tour. Une décision prête pe
 Si un rappel a été consommé sans remise, utiliser [la lecture des tâches en attente](references/controle.md#retrouver-les-tâches-en-attente). Depuis le répertoire réel de la discussion, identifier la révision à rapprocher du dernier mandat et des reçus. La disponibilité du rappel ne détermine pas les droits de reprise.
 
 Pour une commande déjà autorisée qui doit survivre à la fermeture du terminal, consulter le [lancement en service utilisateur](references/controle.md#garder-une-tâche-active-après-fermeture-du-terminal). Le résultat du service et la remise de la tâche sont vérifiés séparément.
+
+Pour une nouvelle tâche CLI explicitement inscrite en lecture seule, suivre [la procédure de lancement et de reprise](references/lancement-cli.md). Une reprise demande le rapprochement du journal et du mandat en vigueur.
