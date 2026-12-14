@@ -91,9 +91,34 @@ pas échoué.
 Limite : cette décision ne passe pas par l’émetteur structuré à niveaux ; sa
 trace est l’événement `task.update` et l’entrée `restarts` de la tâche.
 
-Les contrôles relancés appliquent les réglages enregistrés de leur propre
-exécution : un délai trop court se corrige dans les réglages
-(`validation_default_timeout_seconds`), pas par cette réouverture.
+Les contrôles relancés gardent leur `timeout_seconds`. Cette valeur est figée
+dans chaque contrôle à son rattachement : `validation_default_timeout_seconds`
+ne remplit que les contrôles rattachés ensuite, et cette réouverture ne la
+change pas.
+
+Ce délai couvre la commande du contrôle, pas sa préparation. Le moteur lance
+d’abord un auxiliaire privé (`_validation_gate`) qui rouvre la racine,
+réobserve le candidat et prépare le confinement I0. Le délai démarre quand le
+canal privé de cet auxiliaire se ferme, au lancement réel de la commande ou à
+la fin de l’auxiliaire. Le moteur constate cette fermeture à sa prochaine
+observation : au plus un intervalle de supervision enregistré
+(`agent_supervision_poll_interval_ms`) plus la durée d’une vérification
+périodique du propriétaire et de la source, qui réobserve le candidat. Ce retard
+allonge seulement la fenêtre de la commande. Il retarde aussi d’autant l’arrêt
+d’une commande trop longue.
+
+La préparation a sa propre borne, le réglage Admin
+`validation_preparation_timeout_seconds` (600 s à l’installation), compté du
+début du contrôle jusqu’au lancement de la commande. Le moteur constate
+l’expiration à sa prochaine observation, avec le même retard possible ; le contrôle
+échoue alors avec le refus `task-validation-preparation-expired` et son groupe de
+processus est arrêté. Sans plafond, ou sur une installation ancienne qui n’a pas
+encore adopté ce réglage, seule une interruption arrête la préparation : la
+vérification périodique ne détecte qu’un changement, pas une lenteur. La durée
+murale enregistrée couvre toujours préparation et commande. Avant ce correctif, le délai démarrait avant
+la préparation : sur un candidat de 1,1 Go (BIBA T1.06 et T2.04), une commande
+de 0,1 s dépassait 60 s.
+
 Le rattachement ne déclenche aucune exécution. Un conducteur de mission déjà
 autorisé peut sélectionner cette soumission pour un contrôle ultérieur.
 

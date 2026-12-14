@@ -38,7 +38,7 @@ mod tests {
     fn installation_default_is_manual_at_the_current_schema() {
         let s = EngineSettingsValues::installation_defaults().unwrap();
         s.validate().unwrap();
-        assert_eq!(s.schema_version(), 55);
+        assert_eq!(s.schema_version(), 56);
         assert_eq!(s.review_departed_owner_reconciliation.map(|mode| mode.0), Some(0));
         assert!(!s.review_departed_owner_reconciliation_automatic().unwrap());
     }

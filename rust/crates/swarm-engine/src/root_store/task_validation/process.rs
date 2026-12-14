@@ -10,7 +10,9 @@ use super::{
 };
 use crate::{
     root_store::{finished, RootStore, RootStoreError as E},
-    validation_run::{run_controlled_command, run_validation_control_using, OwnedProcessControl},
+    validation_run::{
+        run_controlled_command, run_validation_control_using, CommandDeadline, OwnedProcessControl,
+    },
     ValidationRun, ValidationRunError,
 };
 use rustix::process::Signal;
@@ -227,7 +229,8 @@ pub(super) struct Observation {
     pub reaped_status: Option<std::process::ExitStatus>,
 }
 /// Root-owned live process guard. Poll/grace/drain use the captured persisted
-/// policy; the control's original contractual deadline belongs to the runner.
+/// policy. The control's contractual duration (`limit`) is armed from the first
+/// observed end of helper preparation (`armed`), not from the helper spawn.
 struct Control<'a> {
     store: &'a mut RootStore,
     job: &'a Job,
@@ -245,6 +248,17 @@ struct Control<'a> {
     leader_done: bool,
     killed: bool,
     interruption: Option<E>,
+    /// Contractual control duration received from the shared runner.
+    limit: Option<Duration>,
+    /// Deadline armed when the gate channel reached end of file: the helper
+    /// executed the command or ended. Observed at the next `observe`, so it may
+    /// start up to one saved poll interval plus one periodic owner/source
+    /// check after the actual exec.
+    armed: Option<Instant>,
+    /// Saved preparation bound (`validation_preparation_timeout_seconds`),
+    /// counted from the start of the run until the gate channel's end of file.
+    /// None means no bound: unbounded setting or historical document.
+    prepare_until: Option<Instant>,
 }
 impl Control<'_> {
     /// Consume only the owned private helper endpoint. Allocation/IO failures
@@ -355,6 +369,7 @@ impl OwnedProcessControl for Control<'_> {
     fn next_wake(&self) -> Option<Instant> {
         [
             Some(self.next),
+            if self.eof { None } else { self.prepare_until },
             self.drain,
             if self.killed { None } else { self.kill },
         ]
@@ -374,9 +389,25 @@ impl OwnedProcessControl for Control<'_> {
         (|| {
             self.read_gate()?;
             let now = Instant::now();
+            // The helper's CLOEXEC gate endpoint closes at exec (or at helper
+            // exit after a diagnostic frame). Either way its preparation is
+            // over: the contractual duration starts here, never before.
+            if self.eof && self.armed.is_none() {
+                if let Some(limit) = self.limit {
+                    self.armed = Some(
+                        now.checked_add(limit)
+                            .ok_or(E::Refused("task-validation-duration-unrepresentable"))?,
+                    );
+                }
+            }
             if !self.leader_done && self.interruption.is_none() && self.store.interruption.as_ref().map(crate::ExecutionInterrupt::reason).transpose().map_err(|e|caused("task-validation-interrupt-observation",e))?.flatten().is_some(){
                 self.interruption=Some(E::Refused("task-validation-execution-interrupted"));
                 self.kill=Some(after(now,self.policy.term_grace_ms.0)?);return Ok(Some(Signal::TERM));
+            }
+            // Preparation over its saved bound refuses with owned cleanup of
+            // the whole group; it is not reported as the control's timeout.
+            if !self.eof && self.prepare_until.is_some_and(|d| now >= d) {
+                return Err(E::Refused("task-validation-preparation-expired"));
             }
             if self.drain.is_some_and(|d| now >= d) {
                 return Err(E::Refused("task-validation-output-drain-expired"));
@@ -401,10 +432,32 @@ impl OwnedProcessControl for Control<'_> {
         })()
         .map_err(io::Error::other)
     }
+    /// Contractual deadline in force: none while the helper still prepares
+    /// (opening the Root, re-observing the candidate source, preparing the I0
+    /// confinement), then the control's duration from the observed end of that
+    /// preparation. The preparation's own saved bound is enforced in `observe`
+    /// as a typed refusal, never as this contractual deadline.
+    fn command_deadline(&self) -> CommandDeadline {
+        match (self.limit, self.armed) {
+            (_, Some(at)) => CommandDeadline::At(at),
+            (Some(_), None) => CommandDeadline::Preparing,
+            (None, None) => CommandDeadline::Runner,
+        }
+    }
 }
 /// Execute one exact preauthorized slot via the same binary's private helper.
 /// Actual start/wait/output are handled by the existing owned-process primitive;
-/// normalized target preparation/capture/deadline/results are shared. A safe
+/// normalized target preparation/capture/deadline/results are shared. The
+/// control's `timeout_seconds` covers its command only: it is armed when the
+/// supervisor observes the helper's gate channel at end of file (exec or helper
+/// end), so Root opening, candidate re-observation and I0 preparation no longer
+/// consume it. That observation happens at the next `observe`: up to one saved
+/// poll interval plus one periodic owner/source check after the exec, which
+/// only lengthens the command's window. Preparation has its own saved bound,
+/// `validation_preparation_timeout_seconds` (refusal
+/// `task-validation-preparation-expired`); unbounded or historical settings
+/// leave it to interruption only. The recorded wall duration still spans
+/// helper preparation and command. A safe
 /// private gate frame, interruption or descriptor failure cannot become PASS.
 /// Return original cleanup/ownership errors and observed slot/grant metadata;
 /// outer Err is reserved for setup before the owned-process primitive. Once
@@ -436,6 +489,18 @@ pub(super) fn run(
         .values
         .agent_execution_policy()
         .map_err(E::Settings)?;
+    // Bound the helper's preparation separately from the command's deadline,
+    // before any descriptor exists so a refusal needs no channel cleanup.
+    let prepare_until = settings
+        .values
+        .validation_preparation_timeout()
+        .map_err(E::Settings)?
+        .map(|bound| {
+            Instant::now()
+                .checked_add(bound)
+                .ok_or(E::Refused("task-validation-duration-unrepresentable"))
+        })
+        .transpose()?;
     let (left, right) =
         UnixStream::pair().map_err(|e| caused("task-validation-channel-create", e))?;
     if let Err(e) = left.set_nonblocking(true) {
@@ -471,11 +536,15 @@ pub(super) fn run(
         leader_done: false,
         killed: false,
         interruption: None,
+        limit: None,
+        armed: None,
+        prepare_until,
     };
     let mut reaped_status = None;
     let control_root = managed.map(|s| s.workspace()).unwrap_or_else(|| root.clone());
     let mut result =
-        run_validation_control_using(&control_root, control, &settings, |_, deadline, output| {
+        run_validation_control_using(&control_root, control, &settings, |_, deadline, limit, output| {
+            supervisor.limit = Some(limit);
             let observed = run_controlled_command(
                 command,
                 Stdio::from(std::os::fd::OwnedFd::from(right)),

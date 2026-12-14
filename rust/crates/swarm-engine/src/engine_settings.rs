@@ -16,7 +16,8 @@ use std::{collections::BTreeSet, error::Error, fmt};
 /// v53 adds explicit staged limits for the P01 output budget.
 /// v54 adds the pinned definition publication key.
 /// v55 adds the reconciliation mode of a review whose owner has departed.
-const SETTINGS_SCHEMA_MAX: i64 = 55;
+/// v56 adds the preparation bound of a validation control's private helper.
+const SETTINGS_SCHEMA_MAX: i64 = 56;
 /// Highest settings schema this engine reads and writes. An observation of
 /// the running build for compatibility checks, never a setting or a permission.
 pub fn engine_settings_schema_max() -> i64 {
@@ -1082,6 +1083,11 @@ pub struct EngineSettingsValues {
     /// without any new reviewer call. Historical absence means `0`.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_count")]
     pub review_departed_owner_reconciliation: Option<SettingCount>,
+    /// v56: bound in seconds on a validation control's preparation, from the
+    /// start of the control's run until the command starts. Null is unbounded;
+    /// historical absence is unbounded too and adopts no default.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_cap")]
+    pub validation_preparation_timeout_seconds: Option<SettingCap>,
 }
 /// Preserve legacy absence separately from a validated explicit set; null and
 /// unknown phase names refuse. No task mutation, IO or authorization occurs.
@@ -1215,6 +1221,7 @@ impl EngineSettingsValues {
         self.p01_output_limits()?;
         self.definition_publication_key()?;
         self.review_departed_owner_reconciliation_automatic()?;
+        self.validation_preparation_timeout()?;
         if self.has_web_access_policy() {
             // A legacy Ed25519-only authority key keeps the document readable;
             // every consumer of the policy still refuses it.
@@ -1634,6 +1641,9 @@ impl EngineSettingsValues {
     /// Return the complete declared settings version, preserving historical
     /// absence. This does not adopt defaults, mutate history or grant authority.
     pub fn schema_version(&self) -> i64 {
+        if self.validation_preparation_timeout_seconds.is_some() {
+            return 56;
+        }
         if self.review_departed_owner_reconciliation.is_some() {
             return 55;
         }
@@ -2742,6 +2752,7 @@ pub use web_access::{WebAccessMode, WebAccessPolicy};
 
 mod definition_publication;
 mod review_reconciliation;
+mod validation_preparation;
 mod p01_output;
 pub use p01_output::P01OutputLimits;
 
