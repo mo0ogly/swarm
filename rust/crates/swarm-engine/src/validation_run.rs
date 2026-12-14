@@ -224,6 +224,26 @@ pub(crate) trait OwnedProcessControl {
     /// Inspect caller state before polling; None continues, TERM/KILL request a
     /// real owned-group signal. Other signals and IO failures refuse with cleanup.
     fn observe(&mut self) -> io::Result<Option<Signal>>;
+    /// Contractual deadline actually in force, read after each `observe`.
+    /// The default keeps the runner argument, so existing callers are unchanged.
+    /// A gated helper returns `Preparing` until it has observed the end of its
+    /// own preparation, then `At` the deadline armed from that observation.
+    /// `Preparing` arms no contractual deadline: interruption, the caller's
+    /// periodic authority checks and its stop timers still apply. This method
+    /// grants no authority and never reports a deadline as exceeded itself.
+    fn command_deadline(&self) -> CommandDeadline {
+        CommandDeadline::Runner
+    }
+}
+/// Origin of the contractual deadline applied by the owned-process runner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CommandDeadline {
+    /// Use the deadline the caller passed to the runner (legacy behavior).
+    Runner,
+    /// The controlled command has not started yet; no contractual deadline.
+    Preparing,
+    /// The controlled command started; this monotonic deadline applies.
+    At(Instant),
 }
 struct Observation {
     deadline: bool,
@@ -276,7 +296,14 @@ fn observe(
             }
         }
         let now = Instant::now();
-        let remaining = deadline.map(|d| d.saturating_duration_since(now));
+        // A controller may move the contractual origin to the observed command
+        // start; without a controller the runner argument is used as before.
+        let effective = match control.as_ref().map(|c| c.command_deadline()) {
+            None | Some(CommandDeadline::Runner) => deadline,
+            Some(CommandDeadline::Preparing) => None,
+            Some(CommandDeadline::At(at)) => Some(at),
+        };
+        let remaining = effective.map(|d| d.saturating_duration_since(now));
         if remaining.is_some_and(|d| d.is_zero()) {
             state.deadline = true;
             break;
@@ -683,13 +710,16 @@ pub fn run_validation_control(
     control: &ValidationControl,
     settings: &EngineSettingsDocument,
 ) -> Result<ValidationRun, ValidationRunError> {
-    run_validation_control_using(root, control, settings, |command, deadline, output| {
+    run_validation_control_using(root, control, settings, |command, deadline, _, output| {
         run_owned_command(command, Some(deadline), output, None)
     })
 }
 /// Share normalization, saved capture/deadline and observed result construction
 /// with an internal protected transport. The adapter receives the normalized
-/// command, contractual deadline and actual draining collector; it must return
+/// command, the contractual deadline measured from this call, the contractual
+/// duration (`timeout_seconds`) and the actual draining collector. A gated
+/// adapter may re-arm that same duration from the observed command start
+/// through `OwnedProcessControl::command_deadline`; it must return
 /// an observed owned-process result or retain its real cleanup/ownership error.
 /// It creates no authorization by accepting these data. Root callers still owe
 /// current source/actor checks and private admission before any command exec.
@@ -702,6 +732,7 @@ pub(crate) fn run_validation_control_using(
     execute: impl FnOnce(
         Command,
         Instant,
+        Duration,
         &mut crate::ValidationOutput,
     ) -> Result<OwnedProcessRun, ValidationRunError>,
 ) -> Result<ValidationRun, ValidationRunError> {
@@ -731,8 +762,9 @@ pub(crate) fn run_validation_control_using(
     let started = Instant::now();
     let seconds = u64::try_from(c.timeout_seconds)
         .map_err(|e| ValidationRunError::new("deadline-representation", e))?;
+    let limit = Duration::from_secs(seconds);
     let deadline = started
-        .checked_add(Duration::from_secs(seconds))
+        .checked_add(limit)
         .ok_or_else(|| {
             ValidationRunError::new(
                 "deadline-representation",
@@ -746,7 +778,7 @@ pub(crate) fn run_validation_control_using(
         .ok_or_else(|| ValidationRunError::new("command", io::Error::other("missing command")))?;
     let mut command = Command::new(&args[0]);
     command.args(&args[1..]).current_dir(dir);
-    let process = match execute(command, deadline, &mut output) {
+    let process = match execute(command, deadline, limit, &mut output) {
         Ok(process) => process,
         Err(mut error) => {
             error.captured = Some(Box::new(output));
@@ -1398,6 +1430,91 @@ print('READY',flush=True)
                 }
             }
         }
+    }
+    /// Fixture-only controller standing for a gated helper: it reports
+    /// `Preparing` until `prepare_until`, then arms `limit` from the instant it
+    /// observed that end, like the native control transport. `default` keeps
+    /// the trait default (`Runner`) as the legacy witness. Wakes are explicit
+    /// fixture coordinates, not a product polling policy.
+    struct ArmingControl {
+        default: bool,
+        prepare_until: Instant,
+        limit: Duration,
+        armed: Option<Instant>,
+        tick: Duration,
+    }
+    impl OwnedProcessControl for ArmingControl {
+        fn started(&mut self, _pid: u32) -> io::Result<()> {
+            Ok(())
+        }
+        fn next_wake(&self) -> Option<Instant> {
+            Some(Instant::now() + self.tick)
+        }
+        fn observe(&mut self) -> io::Result<Option<Signal>> {
+            let now = Instant::now();
+            if self.armed.is_none() && now >= self.prepare_until {
+                self.armed = Some(now + self.limit);
+            }
+            Ok(None)
+        }
+        fn command_deadline(&self) -> CommandDeadline {
+            match (self.default, self.armed) {
+                (true, _) => CommandDeadline::Runner,
+                (false, None) => CommandDeadline::Preparing,
+                (false, Some(at)) => CommandDeadline::At(at),
+            }
+        }
+    }
+    /// Reproducer of the BIBA T1.06/T2.04 timeouts (14 December 2026): the
+    /// contractual deadline used to start before the gated helper's preparation.
+    /// Same command and runner deadline: the legacy origin times out, the
+    /// observed-start origin lets the command finish, and an armed deadline
+    /// still stops a command that really exceeds its own duration.
+    #[test]
+    fn controlled_deadline_starts_at_observed_command_start() {
+        let command = |seconds: &str| {
+            let mut command = Command::new("python3");
+            command.args(["-c", &format!("import time; time.sleep({seconds}); print('DONE')")]);
+            command
+        };
+        let tick = Duration::from_millis(20);
+        let run = |seconds: &str, default: bool, prepare: Duration, limit: Duration, runner: Duration| {
+            let begin = Instant::now();
+            let mut control = ArmingControl {
+                default,
+                prepare_until: begin + prepare,
+                limit,
+                armed: None,
+                tick,
+            };
+            let mut output = Vec::new();
+            let result = run_controlled_command(
+                command(seconds),
+                Stdio::null(),
+                Some(begin + runner),
+                &mut output,
+                None,
+                Some(&mut control),
+            )
+            .unwrap();
+            (result, output, begin.elapsed(), control.armed)
+        };
+        // Legacy witness: the runner deadline (200 ms) expires during the
+        // 400 ms "preparation" and kills a 600 ms command.
+        let (legacy, output, _, _) = run("0.6", true, Duration::from_millis(400),
+            Duration::from_secs(1), Duration::from_millis(200));
+        assert!(legacy.timed_out && output.is_empty());
+        // Same inputs, deadline armed at the observed end of preparation.
+        let (armed, output, _, at) = run("0.6", false, Duration::from_millis(400),
+            Duration::from_secs(1), Duration::from_millis(200));
+        assert!(!armed.timed_out && armed.usage.status.success(), "{:?}", armed.usage.status);
+        assert_eq!(output, b"DONE\n");
+        assert!(at.is_some());
+        // Once armed, the contractual duration still stops an overlong command.
+        let (stopped, output, elapsed, _) = run("5", false, Duration::from_millis(100),
+            Duration::from_millis(300), Duration::from_millis(200));
+        assert!(stopped.timed_out && output.is_empty());
+        assert!(elapsed < Duration::from_secs(3), "{elapsed:?}");
     }
     /// Fixture-only controller: an actual absolute kernel timer wakes either
     /// common owned-child poll hook; a closed socket exercises rejection for both.
