@@ -117,6 +117,35 @@ class ReturnTests(unittest.TestCase):
             cwd=cwd or self.project, env={**os.environ, "HOME": str(self.project)},
             capture_output=True, text=True)
 
+    def test_return_link(self):
+        """Check exact recorded transition without exposing evidence or replaying it."""
+        self.assertEqual(self.finish().returncode, 0)
+        def inspect_link(task="transport", rev=2):
+            """Read this fixture with the installed-style strict CLI."""
+            return subprocess.run(
+                [sys.executable, "-IB", str(Path(__file__).with_name("reprise.py")),
+                 "pending", "--session", "scope", "--expect-project", str(self.project),
+                 "--expect-task", task, "--expect-revision", str(rev), "--from-handoff", "--next"],
+                cwd=self.project, env={**os.environ, "HOME": str(self.project)},
+                capture_output=True, text=True)
+        before = self.path.read_bytes()
+        good = inspect_link()
+        self.assertEqual(good.returncode, 0, good.stderr)
+        view = json.loads(good.stdout)
+        self.assertEqual(view["handoff_from_revision"], 1)
+        self.assertEqual(view["expected_state"], "delivered")
+        self.assertIn("review", [r["task"] for r in view["next_checks"]])
+        self.assertNotIn("private", good.stdout)
+        self.assertEqual(self.path.read_bytes(), before)
+        record(self.db, str(self.project), "scope", "ci", 2, "delivered", "manual")
+        for bad in [inspect_link("ci"), inspect_link(rev=1), inspect_link("review",1)]:
+            self.assertEqual((bad.returncode,bad.stdout), (1,""))
+        with self.db:
+            self.db.execute("UPDATE verified_returns SET receipt='private mismatch'")
+        bad = inspect_link()
+        self.assertEqual((bad.returncode,bad.stdout), (1,""))
+        self.assertNotIn("private", bad.stderr)
+
     def test_return_and_replay(self):
         """Show independent tasks even with consumed reminders, preserving the original."""
         first = self.finish()
@@ -224,6 +253,10 @@ class HookTests(unittest.TestCase):
         record(self.conn, self.stop["cwd"], "s", "private-d", 1, "ready", "secret")
         stop = hook(self.db, self.stop)["reason"]
         self.assertIn("2 prête(s)", stop)
+        for text in (reply, stop):
+            self.assertIn("pending --next", text)
+            self.assertIn("autre mandat", text)
+            self.assertIn("--from-handoff", text)
         self.assertIn("rappel disponible après contrôle : 0", stop)
         for token in ("secret", "private-"):
             self.assertNotIn(token, reply + stop)

@@ -112,6 +112,16 @@ Dès réception d’une remise, confronter le candidat, la révision, le verdict
 3. La commande exige un registre existant. Une transaction SQLite relit la révision sous verrou et n’accepte que `ready` ou `external`. Elle conserve l’ancienne décision et les références dans `verified_returns`, inscrit `delivered` à la révision suivante et retire la seule marque concernée. La limite de révision est celle de l’entier signé SQLite. Un conflit, un doublon ou une erreur pendant la transaction ne valide aucune remise. Après erreur ou perte de la sortie, relire la révision persistée et le reçu avant de décider. Ne jamais incrémenter à l’aveugle.
 4. Reprendre chaque élément de `next_checks`. Pour `recheck_authority_and_effects`, vérifier les droits et les effets avant d’engager la suite, même si le rappel est consommé. Pour `read_owner_receipt`, lire le tour attribué avant tout renvoi. Les attentes humaines figurent séparément dans `deferred`. `final_check` impose le rapprochement du projet et du demandeur même quand la liste est vide. Ces indications ne portent aucune décision de métier et ne lancent rien.
 
+### Relire une remise
+
+Après une sortie perdue ou un changement de tour, vérifier la livraison courante depuis le répertoire du coordinateur avec la session qui a enregistré la remise. Ne pas recopier une attente d’un mandat vers un autre. Les identifiants restent dans la lecture privée du registre. Le hook ne les affiche pas.
+
+    /usr/bin/python3 -I -B ~/.codex/skills/reprise-mandat/scripts/reprise.py pending --next --expect-project "$PROJET_ATTRIBUE" --session "$SESSION" --expect-task "$TACHE" --expect-revision "$REVISION_LIVREE" --from-handoff
+
+Pour une attribution r1 livrée en r2, demander 2. Attendre `expected_state=delivered` et `handoff_from_revision=1`. Une transaction de lecture compare le reçu courant au retour enregistré et vérifie que la référence antérieure était distincte. Un état livré saisi manuellement, une association absente, altérée ou dépassée échouent sans JSON (code 1). Options manquantes ou association avec `--defer` donnent le code 2. Une ancienne attribution retirée ou remplacée ne doit pas être réarmée. Comparer les pièces originales et le retour effectif au demandeur avant toute décision. Sans fait nouveau, éviter de répéter un bilan. Aucune modification du registre, relance, validation technique ou signature de preuve par cette lecture.
+
+**EN** · Read the current delivery revision with `pending --next --from-handoff` and the exact assignment scope. The previous revision is reported only for a matching recorded transition. Check original evidence and subsequent decisions independently. Counts can include unrelated work. Do not retry an uncertain effect.
+
 **EN** · After independently checking the result in the requester’s thread, use `handoff` with the current assignment revision. The local ledger preserves the old assignment and returns all outstanding checks. Re-read persisted state after any lost response. No automatic retry or acceptance.
 
 ### Différer ou passer une validation humaine

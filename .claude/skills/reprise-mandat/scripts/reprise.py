@@ -220,12 +220,19 @@ def scoped_tasks(db, scope, expected=None):
 def outstanding_summary(db, scope):
     """Return post-control counts without task IDs or proof text.
 
-    Include ready decisions without reminders. Propagate read errors so a
+    Direct known sessions to private scoped checks. Include ready decisions without reminders. Propagate read errors so a
     failed Stop cannot silently claim work. This function performs no writes.
     """
     tasks, known = scoped_tasks(db, scope)
     count = sum(item["available"] for item in tasks["ready"])
     context = "" if known else " Aucune décision trouvée pour ce répertoire et cette session. Vérifie le périmètre attribué."
+    if known:
+        context = (
+            " Ces comptes peuvent concerner un autre mandat. Lis pending --next avec "
+            "--expect-project et --session dans le périmètre attribué. Après handoff, "
+            "ajoute --expect-task, --expect-revision de livraison et --from-handoff. "
+            "Vérifie le reçu original. Sans changement, ne répète ni effet ni bilan."
+        )
     return (
         f" Registre de cette discussion : {len(tasks['ready'])} prête(s), "
         f"{len(tasks['human'])} en attente humaine, "
@@ -367,15 +374,43 @@ def hook(path, payload):
         db.close()
 
 
-def pending(path, project, session, *, expect_project=None, expected=None):
+def handoff_origin(db, scope, expected, state):
+    """Check a recorded N to N+1 handoff in the caller's read transaction.
+
+    Return only the assignment revision. Missing, replaced or inconsistent
+    links fail closed. Local consistency cannot attest the original receipt.
+    """
+    task, revision = expected
+    if state != "delivered" or revision < 2:
+        raise InvalidDecision("expected a current delivered revision")
+    rows = db.execute(
+        "SELECT h.prior_state,h.prior_evidence,h.receipt,t.evidence "
+        "FROM verified_returns h JOIN tasks t USING(project,session,task) "
+        "WHERE h.project=? AND h.session=? AND h.task=? AND h.rev=? AND t.rev=?",
+        (*scope, task, revision - 1, revision),
+    ).fetchall()
+    if len(rows) != 1:
+        raise InvalidDecision("expected one recorded handoff")
+    prior, original, receipt, current = rows[0]
+    if (prior not in ("ready", "external") or receipt != current
+            or not all(isinstance(v, str) and v.strip() for v in (original, receipt))
+            or original.strip() == receipt.strip()):
+        raise InvalidDecision("inconsistent recorded handoff")
+    return revision - 1
+
+
+def pending(path, project, session, *, expect_project=None, expected=None, from_handoff=False):
     """Read outstanding decisions for one resolved cwd and exact session.
 
     Return a point-in-time view without evidence text. A missing register is
     an empty view only for discovery. With an assigned absolute project,
     require matching cwd and at least one decision, even if already closed.
     An optional exact task/revision requires this strict scope and returns
-    expected_state. Reject inconsistent scoped rows and WAL without writing.
+    expected_state. With from_handoff verify its recorded predecessor in
+    the same snapshot. Reject inconsistent scoped rows and WAL without writing.
     """
+    if from_handoff and expected is None:
+        raise InvalidDecision("handoff requires an exact delivered revision")
     if expected is not None and expect_project is None:
         raise InvalidDecision("exact revision requires an assigned project")
     if expect_project is not None:
@@ -400,7 +435,11 @@ def pending(path, project, session, *, expect_project=None, expected=None):
         raise sqlite3.DatabaseError("unsupported SQLite journal format for read-only inspection")
     db = sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)
     try:
+        db.execute("BEGIN")
         result, known = scoped_tasks(db, (project, session), expected)
+        if from_handoff:
+            result["handoff_from_revision"] = handoff_origin(
+                db, (project, session), expected, result["expected_state"])
         if expect_project is not None and not known:
             raise sqlite3.DatabaseError("no decision for the assigned project and session")
     finally:
@@ -491,6 +530,8 @@ def main():
     inquiry.add_argument("--expect-task", help="require the assigned task and revision")
     inquiry.add_argument("--expect-revision", type=int, help="exact positive decision revision")
     inquiry.add_argument("--next", action="store_true", help="show checks separately from deferred decisions")
+    inquiry.add_argument("--from-handoff", action="store_true",
+                         help="require the exact current delivery and its recorded handoff")
     inquiry.add_argument("--defer", action="store_true", help="defer an exact human decision without mutation")
     returned = sub.add_parser("handoff", help="record an independently verified receipt once")
     for field in ("expect-project", "session", "task", "receipt"):
@@ -520,13 +561,15 @@ def main():
                     or a.expect_revision is None or a.expect_revision < 1):
                 inquiry.error("provide --expect-project, --expect-task and positive --expect-revision together")
             expected = (a.expect_task, a.expect_revision)
+        if a.from_handoff and (expected is None or a.defer):
+            inquiry.error("--from-handoff requires an exact delivery without --defer")
         if a.defer and expected is None:
             inquiry.error("--defer requires the assigned project, task and revision")
         if a.next and not a.expect_project:
             inquiry.error("--next requires --expect-project")
         try:
             result = pending(state_path(), str(Path.cwd().resolve()), a.session,
-                             expect_project=a.expect_project, expected=expected)
+                             expect_project=a.expect_project, expected=expected, from_handoff=a.from_handoff)
             if a.defer and result.get("expected_state") != "human":
                 raise InvalidDecision("only a current human decision can be deferred")
             if a.next or a.defer:
