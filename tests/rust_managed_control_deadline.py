@@ -203,7 +203,10 @@ def run(binary, producer, profile, output, projection_probe):
                 except OSError:
                     continue
                 if b"_validation_gate" in argv and marker in argv:
-                    os.kill(int(entry.name), signal.SIGSTOP)
+                    try:
+                        os.kill(int(entry.name), signal.SIGSTOP)
+                    except ProcessLookupError:
+                        continue
                     held.append(int(entry.name))
                     return
             time.sleep(0.005)
