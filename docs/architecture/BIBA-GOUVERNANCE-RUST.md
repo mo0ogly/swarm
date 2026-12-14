@@ -396,3 +396,13 @@ lecture–invocation–écriture, à labels fixes. Un témoin vérifie qu’une
 chaîne comportant une invocation entièrement autorisée est atteignable.
 La preuve porte sur la fonction pure. L’attribution des labels, le transport, le contrôleur
 d’effets et les changements de politique restent des preuves distinctes.
+
+## Banc synthétique PQ01 C01/C11
+
+[Recette dédiée](../../tools/verification/recipes/pq01-isolated-c01-c11.json) sous Linux. Sur un volume admis, fournir CARGO_TARGET_DIR enregistré, CARGO_HOME et SWARM_PROTECTED_FIXTURE_AREA privés. Le lanceur de recette contrôle TMPDIR. Utiliser une sortie neuve et le profil de test hors ligne verrouillé. Le test appelle directement RootStore::call_trust_as_enrolled. Il ne lance aucun paiement, service ni fournisseur. Il requiert Python, SQLite et setpriv avec Landlock. Conserver les traces privées du répertoire PQ01_SCRATCH, y compris les refus. La conservation ne confère aucune autorité sur une mission.
+
+Le pilote ancre un mandat parent de test signé hors de la racine froide S0. Après restauration, il compare le périmètre et les octets à cet engagement avant de provisionner la permission technique de test exacte pour la nouvelle liaison. Le produit vérifie cette permission. Le conducteur réalise la correspondance avec le parent et retire explicitement les deux droits. Ce montage ne démontre ni dérivation native du droit ni propagation automatique du retrait. Le retrait est contrôlé sur la requête témoin et sur la nouvelle racine avant la création explicite d’une génération de remplacement.
+
+Le journal externe du récepteur inerte garantit l’unicité simulée de l’intention. Le moteur, lui, publie et rejoue la création de mandat. Un observateur Python distinct relit les têtes sans écriture sur les journaux froids. Sa restriction de fichiers ne qualifie pas les pouvoirs administratifs. Le temps des documents provient de la fixture et l’ordre des changements des journaux signés. Les erreurs, une tête divergente ou une sortie incomplète interdisent de conclure. La décision humaine finale reste séparée.
+
+Prévoir une zone vide pour chaque exécution. Le test reste ignoré par défaut. La recette le sélectionne avec `--exact --ignored`.

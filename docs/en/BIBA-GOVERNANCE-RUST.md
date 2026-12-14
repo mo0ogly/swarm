@@ -310,3 +310,13 @@ read–invoke–write chains with fixed labels. A coverage check establishes tha
 a chain including invocation can be fully allowed. The proof covers the pure
 function. Label attribution, transport,
 effect mediation and policy transitions require separate evidence.
+
+## PQ01 C01/C11 synthetic bench
+
+[Dedicated Linux recipe](../../tools/verification/recipes/pq01-isolated-c01-c11.json). Supply a registered CARGO_TARGET_DIR and private CARGO_HOME and SWARM_PROTECTED_FIXTURE_AREA on admitted storage. The recipe runner checks TMPDIR. Use fresh output and the locked offline test profile. The test directly calls RootStore::call_trust_as_enrolled. It starts no payment, service or provider. Python, SQLite and setpriv with Landlock are required. Retain private PQ01_SCRATCH traces including failures. Retention gives no mission authority.
+
+The driver anchors a signed test parent outside the cold Root S0. After restoration it compares scope and bytes with that commitment before provisioning the exact test permission for the fresh binding. The product checks this permission. The driver maps the parent and explicitly withdraws both rights. This does not establish native derivation or automatic revocation propagation. Check withdrawal on the positive request and on the new Root before explicitly creating a replacement generation.
+
+The external inert receiver models unique intent. The engine publishes and replays mandate creation. A separate Python observer reads cold journal heads without writing. Its filesystem restrictions do not qualify administrative privileges. Document time comes from the fixture and ordering from signed journals. Errors, a different head or incomplete output prevent acceptance. Final human approval is separate.
+
+Provide an empty fixture area per run. The test is ignored by default. The recipe selects it with `--exact --ignored`.
