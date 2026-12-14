@@ -17,3 +17,5 @@ Si un rappel a été consommé sans remise, utiliser [la lecture des tâches en 
 Pour une commande déjà autorisée qui doit survivre à la fermeture du terminal, consulter le [lancement en service utilisateur](references/controle.md#garder-une-tâche-active-après-fermeture-du-terminal). Le résultat du service et la remise de la tâche sont vérifiés séparément.
 
 Pour une nouvelle tâche CLI explicitement inscrite en lecture seule, suivre [la procédure de lancement et de reprise](references/lancement-cli.md). Une reprise demande le rapprochement du journal et du mandat en vigueur.
+
+Pour une [délégation](references/controle.md#délégations-et-remise-au-parent), rapprocher la révision confiée et le résultat reçu. Poursuivre les étapes inachevées autorisées sans rejouer un effet ni lever une pause.

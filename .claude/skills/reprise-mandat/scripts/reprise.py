@@ -31,28 +31,40 @@ def state_path():
     return Path.home()/'.local/state/swarm-continuity/decisions.sqlite3'
 
 def connect(path):
-    """Open the local transactional register, creating it privately on first use."""
+    """Return an open local ledger with its core schema initialized atomically.
+
+    Create the private parent if missing. Roll back incomplete initialization,
+    close the connection on failure and propagate the original SQLite error.
+    The caller owns the returned connection and starts its own transaction.
+    """
     path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
     conn=sqlite3.connect(path)
-    conn.execute('CREATE TABLE IF NOT EXISTS tasks (project TEXT, session TEXT, task TEXT, rev INTEGER, state TEXT, evidence TEXT, available INTEGER, PRIMARY KEY(project,session,task))')
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS turn_checks ("
-        "project TEXT, session TEXT, pending INTEGER NOT NULL, PRIMARY KEY(project,session))"
-    )
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS identified_turns ("
-        "project TEXT, session TEXT, turn_id TEXT, pending INTEGER NOT NULL, "
-        "PRIMARY KEY(project,session,turn_id))"
-    )
-    conn.execute(
-        "CREATE UNIQUE INDEX IF NOT EXISTS one_pending_identified_turn "
-        "ON identified_turns(project,session) WHERE pending=1"
-    )
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS late_ready ("
-        "project TEXT, session TEXT, task TEXT, rev INTEGER NOT NULL, "
-        "PRIMARY KEY(project,session,task))"
-    )
+    try:
+        # One commit for cold start, including concurrent first hook calls.
+        with conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute('CREATE TABLE IF NOT EXISTS tasks (project TEXT, session TEXT, task TEXT, rev INTEGER, state TEXT, evidence TEXT, available INTEGER, PRIMARY KEY(project,session,task))')
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS turn_checks ("
+                "project TEXT, session TEXT, pending INTEGER NOT NULL, PRIMARY KEY(project,session))"
+            )
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS identified_turns ("
+                "project TEXT, session TEXT, turn_id TEXT, pending INTEGER NOT NULL, "
+                "PRIMARY KEY(project,session,turn_id))"
+            )
+            conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS one_pending_identified_turn "
+                "ON identified_turns(project,session) WHERE pending=1"
+            )
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS late_ready ("
+                "project TEXT, session TEXT, task TEXT, rev INTEGER NOT NULL, "
+                "PRIMARY KEY(project,session,task))"
+            )
+    except BaseException:
+        conn.close()
+        raise
     return conn
 
 def record(db, project, session, task, rev, state, evidence):
@@ -79,6 +91,80 @@ def record(db, project, session, task, rev, state, evidence):
             )
 
 
+
+CHILD_CHECK = (
+    "Contrôle de la tâche déléguée. Vérifie uniquement le mandat reçu et son résultat. "
+    "Si une étape autorisée reste inachevée, poursuis-la maintenant et rends le résultat "
+    "final au parent. Respecte pause, retrait, limites et droits. Ne redélègue pas, "
+    "ne répète aucun effet. Une suspension locale laisse avancer les autres tâches "
+    "indépendantes autorisées. Si tout est livré ou bloqué, termine."
+)
+PARENT_CHECK = (
+    "En cas de délégation, vérifie la remise avant de conclure. Une étape intermédiaire "
+    "ne clôt pas la tâche. Si nécessaire, poursuis toi-même la suite autorisée avec "
+    "les éléments disponibles, sans relancer le délégué ni répéter un effet. "
+    "Respecte toute pause, tout retrait et les limites du mandat."
+)
+
+
+def delegation_check(db, scope, event, payload, turn_id):
+    """Claim one native child/return check inside the caller's transaction.
+
+    Key by resolved project, session, event, turn if supplied, and native ID.
+    No prompt, response, transcript or parent task is read or changed. SQLite
+    errors propagate. The first handback is withheld once per agent and
+    replays of that same call remain denied. A claim proves a decision, not delivery or permission.
+    """
+    early = event == "PreToolUse"
+    child = early or event == "SubagentStop"
+    if early:
+        call = payload.get("tool_use_id")
+        if (payload.get("tool_name") != "SubagentHandback"
+                or not isinstance(call, str) or not call.strip()):
+            return {}
+    elif child:
+        kind = payload.get("agent_type")
+        if not isinstance(kind, str) or not kind.strip():
+            return {}
+    elif payload.get("tool_name") != "Agent":
+        return {}
+    identity = payload.get("agent_id" if child else "tool_use_id")
+    if not isinstance(identity, str) or not identity.strip():
+        return {}
+    db.execute(
+        "CREATE TABLE IF NOT EXISTS delegation_checks ("
+        "project TEXT NOT NULL, session TEXT NOT NULL, event TEXT NOT NULL, "
+        "turn TEXT NOT NULL, identity TEXT NOT NULL, "
+        "PRIMARY KEY(project,session,event,turn,identity))"
+    )
+    # Handback precedes Stop in Claude auto mode. Share one child check.
+    key = (*scope, "SubagentStop" if early else event, turn_id or "", identity)
+    claimed = db.execute(
+        "INSERT INTO delegation_checks VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",
+        key,
+    )
+    if early:
+        attempt = (*scope, event, turn_id or "", json.dumps([identity, call]))
+        if claimed.rowcount == 1:
+            db.execute("INSERT INTO delegation_checks VALUES(?,?,?,?,?)", attempt)
+        elif not db.execute(
+            "SELECT 1 FROM delegation_checks WHERE project=? AND session=? AND event=? "
+            "AND turn=? AND identity=?", attempt,
+        ).fetchone():
+            return {}
+        return {"hookSpecificOutput": {
+            "hookEventName": event, "permissionDecision": "deny",
+            "permissionDecisionReason": CHILD_CHECK + " Ce premier envoi est retenu avant "
+            "livraison. Vérifie chaque tâche indépendante, y compris si une autre est "
+            "suspendue, puis rends le bilan final par un nouvel appel SubagentHandback.",
+        }}
+    if claimed.rowcount != 1:
+        return {}
+    if child:
+        return {"decision": "block", "reason": CHILD_CHECK}
+    return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": PARENT_CHECK}}
+
+
 def hook(path, payload):
     """Handle a native event for an absolute cwd and nonempty session ID.
 
@@ -88,7 +174,8 @@ def hook(path, payload):
     already-continued events leave the database alone. SQLite errors propagate.
     Identified events reject replay and a Stop for a different pending turn.
     A fresh identified Stop may consume a new ready revision without a
-    submission. Without a turn ID, only a new decision recorded after a
+    submission or request one check without a task. Child and Agent return
+    events have their own replay protection. Without a turn ID, only a new decision recorded after a
     consumed check can open another reminder. The reply carries guidance
     only and confers no authority.
     """
@@ -99,9 +186,9 @@ def hook(path, payload):
         return {}
     if not isinstance(cwd, str) or not Path(cwd).is_absolute():
         return {}
-    if event not in ("Stop", "UserPromptSubmit"):
+    if event not in ("Stop", "UserPromptSubmit", "SubagentStop", "PostToolUse", "PreToolUse"):
         return {}
-    if event == "Stop" and payload.get("stop_hook_active") is not False:
+    if event in ("Stop", "SubagentStop") and payload.get("stop_hook_active") is not False:
         return {}
 
     turn_id = payload.get("turn_id")
@@ -112,6 +199,8 @@ def hook(path, payload):
     try:
         with db:
             db.execute("BEGIN IMMEDIATE")
+            if event in ("SubagentStop", "PostToolUse", "PreToolUse"):
+                return delegation_check(db, scope, event, payload, turn_id)
             identified = None
             if turn_id is not None:
                 identified = db.execute(
@@ -164,9 +253,9 @@ def hook(path, payload):
                     "AND available=1 AND state='ready' ORDER BY task LIMIT 1",
                     scope,
                 ).fetchone()
-            if task is None and check == (0,):
+            if turn_id is None and task is None and check == (0,):
                 return {}
-            if task is None and check is None:
+            if turn_id is None and task is None and check is None:
                 history = db.execute(
                     "SELECT 1 FROM tasks WHERE project=? AND session=? LIMIT 1", scope
                 ).fetchone()
@@ -191,7 +280,7 @@ def hook(path, payload):
                     (*scope, task[0]),
                 )
                 return {"decision": "block", "reason": REMINDER + " " + RECONCILE}
-            return {"decision": "block", "reason": "Contrôle de fin de tour. " + RECONCILE}
+            return {"decision": "block", "reason": "Contrôle de fin de tour. " + RECONCILE + " " + PARENT_CHECK}
     finally:
         db.close()
 

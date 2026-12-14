@@ -29,7 +29,7 @@ Le registre utilise le répertoire résolu et l’identifiant natif de session. 
 | Cas | Rappel et effet sur le registre |
 | --- | --- |
 | Premier Stop valide pour le contrôle en attente | Un rappel. S’il existe plusieurs tâches disponibles, la transaction sélectionne la première par identifiant de tâche et consomme uniquement sa disponibilité. Le rappel demande de relire toutes les suites du mandat. |
-| Aucun contrôle antérieur et aucune soumission observée | Sans historique de tâche, le premier Stop admissible peut demander un contrôle général. Avec un historique, un rappel exige une tâche prête disponible. |
+| Sans identifiant, aucun contrôle antérieur et aucune soumission observée | Sans historique de tâche, le premier Stop admissible peut demander un contrôle général. Avec un historique, un rappel exige une tâche prête disponible. |
 | Tour identifié déjà contrôlé | Aucun rejeu pour cet identifiant. Un autre tour identifié admissible peut consommer une tâche encore disponible, même sans nouvelle soumission. |
 | Sans identifiant, contrôle déjà effectué | Un rappel devient possible si une nouvelle révision prête a été enregistrée après le contrôle. Ce rappel sélectionne une tâche et efface les marques du lot. Les autres tâches gardent leur disponibilité mais ne rouvrent pas le contrôle avec leurs anciennes marques. |
 | Retrait ou remplacement avant Stop | La marque de la révision supplantée disparaît. Le retrait laisse la tâche indisponible. Une autre tâche prête peut toujours être sélectionnée. |
@@ -66,3 +66,38 @@ python3 -I -B ~/.codex/skills/reprise-mandat/scripts/detached.py submit \
 ```
 
 Le retour de soumission identifie l'unité de service et le répertoire de preuves. Lire `worker-result.json` et les sorties `worker.stdout` et `worker.stderr` pour établir la fin de la commande. Si `worker-started.json` existe sans résultat, rapprocher l'état du processus et les reçus avant toute autre tentative. Un deuxième lancement dans un dossier déjà commencé est refusé. Le lanceur déporte la durée de vie de la commande. Le programme supervisé reste responsable de l'identité de la session, des droits, de la décision de reprise et du reçu chez le demandeur.
+
+### Délégations et remise au parent
+
+Configuration utilisateur commune à tous les répertoires où les hooks sont chargés et approuvés. Utiliser la même commande que Stop pour SubagentStop dans les deux clients. Pour Claude Code ajouter PostToolUse avec le matcher ^Agent$ et la même commande. Préserver les autres déclarations. Dans Codex vérifier chaque nouvelle définition par /hooks. Une session déjà ouverte peut conserver l’ancienne configuration.
+
+- Un Stop identifié inédit sans soumission peut demander un contrôle même après un contrôle antérieur. Un autre tour identifié encore en attente reste prioritaire. Sans identifiant, conserver les protections historiques. Un rappel demande de vérifier le travail autorisé, sans accorder de droits.
+- SubagentStop exige agent_id, agent_type non vide et stop_hook_active faux. Un contrôle par répertoire résolu, session, événement, tour éventuel et identifiant natif. Une reprise du même agent sans nouvel identifiant de tour ne rouvre pas ce contrôle. Un agent interne nommé peut aussi recevoir le rappel. Ne poursuivre que le mandat reçu.
+- PostToolUse pour Agent côté Claude fournit au parent un contexte par appel identifié, y compris si une remise précoce a déjà eu lieu. Pour un enfant en arrière-plan, attendre le résultat réel. Le parent rapproche les preuves avant de poursuivre. Ne pas prendre un accusé de démarrage pour un résultat.
+- La table delegation_checks ne conserve que les clés de dédoublonnage. Les décisions des enfants ne consomment aucune tâche du parent. Une erreur SQLite remonte au client. Une décision enregistrée ne prouve ni lecture ni résultat. En cas de doute, réconcilier la même révision avant toute nouvelle action.
+
+Le coordinateur reste responsable de rapprocher mandat, état des effets, résultat et reçu du demandeur. Aucun redémarrage de processus par ces hooks. Pour une interruption sans événement, voir le lanceur de lecture seule. La reprise d’écriture interrompue n’est pas qualifiée.
+
+### Delegations and handback
+
+Use the trusted Stop command for SubagentStop in both clients and for Claude PostToolUse matching ^Agent$. A fresh identified Stop can request one check without a user submission. Child and parent return keys are distinct from task readiness. Reconcile early reports, completion, permissions and effects before continuing. A reminder is neither a receipt nor permission to retry. Without an event the hooks cannot restart a process. Interrupted writes remain unqualified.
+
+#### Remise anticipée de Claude Code
+
+Ajouter à PreToolUse le matcher ^SubagentHandback$ sur la même commande. Pour un enfant identifié, le contrôle intervient au premier de deux événements, SubagentHandback avant remise ou SubagentStop avant arrêt. Si la remise arrive en premier, le script refuse ce premier appel et son rejeu exact, afin de faire vérifier le mandat. Il laisse le nouvel appel sous les contrôles normaux du client. Ce refus attendu peut être visible et entraîner un tour de modèle supplémentaire, même si le rapport était déjà complet. La vérification est une consigne, sans validation automatique du fond. Aucun outil métier n’est visé par ce refus. Sans identifiant exploitable ou si le client ignore les hooks, aucune garantie de reprise.
+
+Déploiement et retrait. Vérifier la commande réelle et la confiance de chaque nouvelle entrée Codex via /hooks. Pour retirer ce raccord, supprimer uniquement les entrées ajoutées de la commande de reprise sur SubagentStop, PreToolUse/SubagentHandback et PostToolUse/Agent, puis restaurer le script précédent vérifié sans modifier le registre. Vérifier dans une nouvelle session. Les preuves existantes restent consultables.
+
+#### Early handback in Claude Code
+
+Match ^SubagentHandback$ in PreToolUse with the same command. An identified child gets a single check at the first opportunity. If handback comes first, its first call and exact replays are denied to request review. A fresh call proceeds through normal client policy. This may cost an extra model turn even for complete reports. No automatic verification of the content or recovery after process loss is implied.
+
+#### Recette de vérification / Verification
+
+Dans scripts, lancer `python3 -B -m unittest -v test_delegation test_reprise test_turn test_command test_pending` avec un répertoire temporaire admis. Comparer les journaux enfant et parent sur un calcul incomplet, puis avec A suspendue et B autorisée dans un second dossier. Vérifier une seule continuation, le résultat de B et aucune réponse pour A. Ne pas répéter une délégation inter-fils sans mandat.
+
+Use an admitted temporary root for the named tests. Check both child and parent transcripts for a partial calculation and a second independent task with the first suspended. Require one continuation and the authorized result only. Inter-thread delivery needs a separate authorized observation.
+
+**Initialisation concurrente.** Le schéma de base est créé en une transaction SQLite. Un conflit de schéma remonte et annule les créations partielles. Un disque durablement indisponible peut toujours empêcher la décision. Aucun allongement de délai ni relance aveugle.
+
+**Concurrent initialization.** One SQLite transaction initializes the core schema. Conflicts roll back partial creation and propagate to the caller. Prolonged storage unavailability can still prevent a decision. No timeout change or blind retry.

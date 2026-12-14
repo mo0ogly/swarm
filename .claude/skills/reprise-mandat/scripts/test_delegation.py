@@ -1,0 +1,90 @@
+"""Regression cases for thread-to-thread delivery and native children."""
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import tempfile
+import unittest
+
+from reprise import hook, connect, record
+
+
+class Delegation(unittest.TestCase):
+    def setUp(self):
+        """Use a private register and a prior completed human turn."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "ledger"
+        self.stop = dict(cwd=tmp.name, session_id="parent", turn_id="first",
+                         hook_event_name="Stop", stop_hook_active=False)
+        self.child = self.stop | dict(hook_event_name="SubagentStop", agent_id="child",
+                                      agent_type="worker")
+        hook(self.path, self.stop | dict(hook_event_name="UserPromptSubmit"))
+        self.assertEqual(hook(self.path, self.stop)["decision"], "block")
+
+    def test_interthread_once(self):
+        """A new identified stop without human submit gets exactly one check."""
+        event = self.stop | dict(turn_id="delegated")
+        with ThreadPoolExecutor(4) as pool:
+            result = list(pool.map(lambda _: hook(self.path,event), range(4)))
+        self.assertEqual(sum(r.get("decision") == "block" for r in result), 1)
+        self.assertFalse(hook(self.path,event))
+
+    def test_child_cannot_spend_parent(self):
+        """A child reminder leaves an independent parent revision available."""
+        with connect(self.path) as db:
+            record(db,self.stop["cwd"],"parent","other",1,"ready","allowed")
+            self.assertEqual(hook(self.path,self.child).get("decision"),"block")
+            self.assertFalse(hook(self.path,self.child))
+            self.assertEqual(db.execute("SELECT available FROM tasks").fetchone(),(1,))
+        self.assertIn("déclarée prête",hook(self.path,self.stop | dict(turn_id="next"))["reason"])
+
+    def test_scope_and_loop(self):
+        """Claude has no turn ID. Isolate siblings and refuse invalid/internal events."""
+        event = self.child.copy()
+        del event["turn_id"]
+        for patch in (dict(agent_id=""),dict(agent_type=""),dict(stop_hook_active=True),
+                      dict(stop_hook_active=None),dict(agent_id=[])):
+            self.assertFalse(hook(self.path,event | patch))
+        for patch in ({},dict(agent_id="sibling"),dict(session_id="other"),dict(cwd="/")):
+            self.assertEqual(hook(self.path,event | patch).get("decision"),"block")
+            self.assertFalse(hook(self.path,event | patch))
+
+    def test_parent_context(self):
+        """Only Agent returns provide reconciliation guidance. Never echo the result."""
+        event = dict(cwd=self.stop["cwd"],session_id="parent",hook_event_name="PostToolUse",
+                     tool_name="Agent",tool_use_id="tool1",tool_response="SECRET")
+        result = hook(self.path,event)
+        self.assertEqual(result["hookSpecificOutput"]["hookEventName"],"PostToolUse")
+        self.assertNotIn("SECRET",str(result))
+        self.assertFalse(hook(self.path,event | dict(tool_name="Read")))
+        self.assertFalse(hook(self.path,event))
+
+    def test_early_handback(self):
+        """Check before a Claude native handback and never request two passes."""
+        child = self.child.copy()
+        del child["turn_id"]
+        pre = child | dict(hook_event_name="PreToolUse", tool_name="SubagentHandback",
+                           tool_use_id="first", tool_input={"message":"SECRET"})
+        self.assertFalse(hook(self.path,pre | dict(tool_name="Read")))
+        self.assertFalse(hook(self.path,pre | dict(agent_id=None)))
+        first = hook(self.path,pre)
+        self.assertEqual(first["hookSpecificOutput"]["permissionDecision"],"deny")
+        self.assertNotIn("SECRET",str(first))
+        self.assertEqual(hook(self.path,pre),first)
+        self.assertFalse(hook(self.path,pre | dict(tool_use_id="second")))
+        self.assertFalse(hook(self.path,child))
+        self.assertEqual(hook(self.path,child | dict(agent_id="other"))["decision"],"block")
+        self.assertFalse(hook(self.path,pre | dict(agent_id="other")))
+
+    def test_incomplete_schema_rolls_back(self):
+        """Keep a conflicting legacy table intact without creating a partial ledger."""
+        import sqlite3
+        broken = self.path.with_name("incompatible")
+        with sqlite3.connect(broken) as db:
+            db.execute("CREATE TABLE identified_turns (legacy TEXT)")
+            db.execute("INSERT INTO identified_turns VALUES ('kept')")
+        with self.assertRaises(sqlite3.OperationalError):
+            connect(broken)
+        with sqlite3.connect(broken) as db:
+            self.assertEqual(db.execute("SELECT * FROM identified_turns").fetchall(), [("kept",)])
+            self.assertEqual(db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall(),
+                             [("identified_turns",)])
