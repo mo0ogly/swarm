@@ -31,6 +31,27 @@ def delivered(db, scope, task, rev, receipt=None):
                 row[0].strip() != row[1].strip() and (receipt is None or receipt == row[0]))
 
 
+def occupied_owners(db, scope):
+    """Return owners whose prior reservation still needs reconciliation.
+
+    Read the current transaction only. A missing row or an unverified label
+    cannot release an owner. A current withdrawal ends this mandate, without
+    proving remote inactivity. The coordinator must still check the real turn.
+    Propagate database errors so they never become an empty set of owners.
+    """
+    occupied = set()
+    for owner, task, rev, version, state in db.execute(
+            "SELECT o.owner,o.task,o.rev,t.rev,t.state FROM review_obligations o "
+            "LEFT JOIN tasks t USING(project,session,task) "
+            "WHERE o.project=? AND o.session=? AND o.claimed_turn IS NOT NULL", scope):
+        if version is not None and version >= rev and state == "withdrawn":
+            continue
+        if state == "delivered" and version > rev and delivered(db, scope, task, version):
+            continue
+        occupied.add(owner)
+    return occupied
+
+
 def review_checks(db, scope, plan, rows):
     """Discover omissions and unconfirmed sends without returning the private route.
 
@@ -40,8 +61,9 @@ def review_checks(db, scope, plan, rows):
     if not known(db, "review_obligations"):
         return []
     checks = []
-    for task, rev, parent, delivery, receipt, claimed in db.execute(
-            "SELECT task,rev,parent,delivery,receipt,claimed_turn FROM review_obligations "
+    occupied = occupied_owners(db, scope)
+    for task, rev, parent, delivery, receipt, claimed, owner in db.execute(
+            "SELECT task,rev,parent,delivery,receipt,claimed_turn,owner FROM review_obligations "
             "WHERE project=? AND session=? ORDER BY task", scope):
         current = rows.get(task)
         if current:
@@ -50,7 +72,7 @@ def review_checks(db, scope, plan, rows):
                 continue
             if state == "delivered" and version > rev and delivered(db, scope, task, version):
                 continue
-            if claimed is not None and current == (rev, "ready"):
+            if claimed is not None and state == "ready":
                 code = "check_owner_turn_no_resend"
             elif state == "ready" and version >= rev:
                 continue  # The ordinary plan check already reports this work.
@@ -62,6 +84,8 @@ def review_checks(db, scope, plan, rows):
             continue  # Existing plan assignment must be reconciled first.
         elif not delivered(db, scope, parent, delivery, receipt):
             code = "reconcile_predecessor"
+        elif owner in occupied:
+            code = "reconcile_owner_before_reserving"
         else:
             code = "missing_review_in_both"
         checks.append(dict(task=task, revision=rev, check=code))
@@ -108,10 +132,8 @@ def review(db, scope, args, compare):
         view = compare(db, scope)
         require(dict(task=args.task, revision=args.revision, check="missing_review_in_both")
                 in view["checks"])
-        require(not db.execute("SELECT 1 FROM review_obligations o JOIN tasks t "
-                               "USING(project,session,task) WHERE o.project=? AND o.session=? "
-                               "AND o.owner=? AND o.claimed_turn IS NOT NULL AND "
-                               "t.state NOT IN ('delivered','withdrawn')", (*scope, args.owner)).fetchone())
+        # Recheck under the write lock even if a caller supplied a stale comparison.
+        require(args.owner not in occupied_owners(db, scope))
         changed = db.execute("UPDATE review_obligations SET claimed_turn=? WHERE project=? "
                              "AND session=? AND task=? AND claimed_turn IS NULL", (args.idle_turn, *key))
         require(changed.rowcount == 1)

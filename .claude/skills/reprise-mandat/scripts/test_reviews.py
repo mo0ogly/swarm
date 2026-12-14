@@ -38,6 +38,60 @@ class ReviewTests(unittest.TestCase):
             args[args.index('--' + k) + 1] = v
         return self.cli('reserve-review', *args, '--idle-turn', 'last', code=code)
 
+    def next_review(self, code, owner="private-child"):
+        """Attempt distinct work against the same prior return on the disposable ledger."""
+        pins = list(self.pins)
+        pins[pins.index("--task")+1] = "second"
+        pins[pins.index("--owner")+1] = owner
+        pins[pins.index("--request-sha256")+1] = "b"*64
+        self.cli("expect-review", *pins)
+        return self.cli("reserve-review", *pins, "--idle-turn", "newest", code=code)
+
+    def test_owner_after_return(self):
+        self.assertTrue(self.reserve()["reserved"])
+        self.cli("handoff", "--task", "missing", "--revision", "1", "--receipt", "delivery")
+        self.assertTrue(self.next_review(0)["reserved"])
+
+    def test_owner_after_label(self):
+        self.assertTrue(self.reserve()["reserved"])
+        record(self.db, *self.scope, "missing", 2, "delivered", "mere label")
+        self.next_review(1)
+        self.assertIn("reconcile_owner_before_reserving", str(self.check()["checks"]))
+
+        from reprise import hook
+        hint = str(hook(self.path, dict(self.stop, hook_event_name="UserPromptSubmit")))
+        self.assertIn("réservation précédente", hint)
+        self.assertNotIn("private-child", hint)
+        self.assertNotIn("reserve-review", hint)
+
+    def test_owner_released_only_after_reconciliation(self):
+        self.assertTrue(self.reserve()["reserved"])
+        self.next_review(1)
+        self.cli("handoff", "--task", "missing", "--revision", "1", "--receipt", "delivery")
+        self.assertTrue(self.next_review(0)["reserved"])
+
+    def test_owner_after_withdrawal(self):
+        self.assertTrue(self.reserve()["reserved"])
+        record(self.db, *self.scope, "missing", 2, "withdrawn", "withdrawal")
+        self.assertTrue(self.next_review(0)["reserved"])
+        self.assertFalse(self.reserve()["reserved"])
+
+    def test_owner_after_row_loss(self):
+        self.assertTrue(self.reserve()["reserved"])
+        with self.db:
+            self.db.execute("DELETE FROM tasks WHERE project=? AND session=? AND task='missing'", self.scope)
+        self.next_review(1)
+        self.assertIn("check_owner_turn_no_resend", str(self.check()["checks"]))
+
+    def test_ready_after_claim(self):
+        self.assertTrue(self.reserve()["reserved"])
+        record(self.db, *self.scope, "missing", 2, "ready", "new evidence")
+        self.write(self.a, dict(self.b, task="missing", owner="private-child", revision=2))
+        pending = self.cli("pending", "--next", "--require-wait", code=3)
+        self.assertEqual(pending["continuation"], "reconcile_reserved_review")
+        self.assertNotIn("review_ready", str(pending))
+        self.assertTrue(self.next_review(0, "another-child")["reserved"])
+
     def test_detect_reserve_restore(self):
         self.cli('pending', '--next', '--require-wait', code=3)
         self.assertFalse(self.cli('expect-review', *self.pins)['created'])

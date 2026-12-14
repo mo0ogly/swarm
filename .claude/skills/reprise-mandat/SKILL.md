@@ -6,7 +6,7 @@ description: Reprendre une tâche déjà autorisée, rendre son résultat ou jus
 
 **Avant toute attente dans un chantier suivi**, [identifier les suites du plan](references/controle.md#identifier-les-suites-du-plan) dans la fiche de référence et vérifier `pending --next --require-wait`. Traiter chaque écart, même si `ready` est vide. Comparer aussi les dernières demandes et les retours du fil. Une tâche absente du registre exige une vérification d’attribution. Continuer les branches indépendantes autorisées. Conserver pour chaque blocage le responsable, la pièce manquante et le fait qui permettra la reprise. Ne pas solliciter une relance de l’utilisateur.
 
-Après toute remise, [retrouver et réattribuer les revues oubliées](references/revues.md) à partir du mandat et du reçu indépendant. Dès qu’une revue autorisée manque aux deux listes, contrôler le fil, réserver une seule fois et transmettre dans le même tour. En cas d’envoi incertain, rechercher son résultat sans renvoyer.
+Après toute remise, [retrouver et réattribuer les revues oubliées](references/revues.md) à partir du mandat et du reçu indépendant. Dès qu’une revue autorisée manque aux deux listes, contrôler le fil, réserver une seule fois et transmettre dans le même tour. Une réservation non résolue impose de rapprocher le tour avant de réattribuer au même destinataire, même après changement de révision. En cas d’envoi incertain, rechercher son résultat sans renvoyer.
 
 À chaque reprise, remise ou revue, suivre la [décision selon les preuves disponibles](references/controle.md#passer-dune-remise-à-la-suite). Relire la dernière décision humaine, identifier la tâche exacte et vérifier le retour chez son demandeur. Enchaîner les suites autorisées, y compris les tâches indépendantes.
 

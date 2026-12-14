@@ -151,6 +151,10 @@ def plan_hint(view):
         result = f"{n} action(s) à identifier ou à rapprocher dans le plan."
     else:
         result = "Attentes concordantes dans le périmètre déclaré. Vérifier aussi les nouveaux faits."
+    if "reconcile_owner_before_reserving" in reasons:
+        result += (" Revue en attente du même destinataire. Vérifier la réservation précédente "
+                   "et le reçu dans son fil avant toute nouvelle attribution. "
+                   "Poursuivre les autres suites indépendantes autorisées.")
     if "check_owner_turn_no_resend" in reasons:
         result += " Attribution déjà réservée. Retrouver son tour et sa remise, aucun second envoi."
     return (" " + result + " Avant de conclure à une attente, vérifier pending --next --require-wait. "
