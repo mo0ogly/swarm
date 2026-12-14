@@ -5,6 +5,7 @@
 /// Exact human-authorized Trust action callback, distinct from configuration.
 pub mod trust_action;
 mod held_action;
+pub mod parent;
 /// Exact PAEA effect capability; separate from Trust command permissions.
 pub mod paea_action;
 use crate::{decode, Error as DocumentError};
@@ -103,6 +104,8 @@ pub enum Error {
     State,
     Document(DocumentError),
     Authority(state::Error),
+    /// Independent parent failure, including a possible earlier child refusal.
+    Parent { cause: state::Error, inner: Option<Box<Error>> },
     Storage {
         cause: config::Error,
         effect_unknown: bool,
@@ -147,6 +150,7 @@ impl Error {
             Self::State => "state",
             Self::Document(e) => e.code(),
             Self::Authority(e) => e.code(),
+            Self::Parent { .. } => "trust-parent",
             Self::Storage { cause, .. } => cause.code(),
             Self::AfterStorage { .. } => "authority-after-storage",
             Self::AuthorityRefusal { .. } => "authority-with-refusal",
@@ -181,6 +185,7 @@ impl std::error::Error for Error {
         match self {
             Self::Document(e) => Some(e),
             Self::Authority(e) => Some(e),
+            Self::Parent { cause, .. } => Some(cause),
             Self::Storage { cause, .. } => Some(cause),
             Self::AfterStorage { cause, .. } | Self::AuthorityRefusal { cause, .. } => Some(cause),
             Self::Close {

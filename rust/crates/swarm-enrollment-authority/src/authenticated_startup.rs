@@ -127,6 +127,20 @@ fn personal_inputs(
 pub fn open(ctx: &Context, path: &str, pin: &str) -> Result<(AuthenticatedControl, Head), Error> {
     open_inner(ctx, path, pin, Hooks::default())
 }
+/// Open the existing protected composition with a parent for Trust calls.
+/// The independently provisioned parent stays pinned across calls. Its owner
+/// must supply a fresh head at use and close the parent after all users close.
+/// Bootstrap errors retain the same cleanup branches as direct startup.
+pub fn open_with_parent(
+    ctx: &Context,
+    path: &str,
+    pin: &str,
+    parent: std::sync::Arc<control::parent::Parent>,
+) -> Result<(AuthenticatedControl, Head), Error> {
+    let (mut auth, head) = open(ctx, path, pin)?;
+    auth.parent = Some(parent);
+    Ok((auth, head))
+}
 /// Disposable post-close EIO injection only; absent from the normal profile.
 #[derive(Default)]
 struct Hooks {

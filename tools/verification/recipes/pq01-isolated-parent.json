@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "id": "pq01-isolated-parent",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    "rust/crates/*/Cargo.toml",
+    "rust/crates/*/src/**/*",
+    "rust/crates/swarm-engine/config/**/*",
+    "rust/crates/swarm-cli/tests/trust_enrollment.rs",
+    "rust/crates/swarm-cli/tests/pq01/driver.rs",
+    "rust/crates/swarm-enrollment-authority/tests/common/authenticated_fixture.rs",
+    "tests/pq01_observe.py",
+    "tests/fixture_area.py",
+    "tools/rust-migration/cutover_snapshot.py",
+    "tools/verification/verify_native_profile.py",
+    "tools/verification/recipe.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "tools/verification/recipes/pq01-isolated-parent.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "parent-only",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-cli",
+        "--test",
+        "trust_enrollment",
+        "pq01::parent_only",
+        "--",
+        "--exact",
+        "--ignored",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "running 1 test",
+        "PARENT_VALID recorded both_permissions_active",
+        "PARENT_HELD competing_writer_refused late_replay_retained",
+        "PARENT_ONLY revoked fresh_and_replay no_action stale_and_missing_denied",
+        "PARENT_RESTORED business_active receipt=1",
+        "effects=1 no_redelivery",
+        "test pq01::parent_only ... ok",
+        "1 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

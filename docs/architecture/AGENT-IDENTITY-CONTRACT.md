@@ -3391,3 +3391,29 @@ sequenceDiagram
     B->>J: with_active B (4)
     J-->>B: Revoked
 ```
+
+## PQ01 — Retrait indépendant du parent Trust
+
+Pour une délégation, l’émetteur inscrit dans un journal signé distinct le corps canonique produit par `Parent::intent`. Il couvre le principal humain complet, le plan du Work, le projet métier, la révision Trust, l’opération et l’empreinte des octets demandés. La permission enfant `trust-delegated-v1/<tag>/trust-action/…` ajoute la liaison physique exacte. Le tag SHA-256 couvre le domaine `trust-parent-source-v1` terminé par NUL, la clé publique et le projet du journal parent (32 octets chacun), la génération i64 en grand-boutiste et l’identifiant UTF-8. L’émetteur doit exclure tout droit direct équivalent si le retrait doit être déterminant.
+
+Le démarrage protégé ouvre le journal existant hors de S0 via `Parent::open`, conserve son propriétaire et appelle `authenticated_startup::open_with_parent`. À chaque usage, il fournit la tête fraîche indépendante avec `Context::with_parent_head`. Sous identité personnelle authentifiée, la réservation du parent couvre le contrôle métier exact et le rappel RootStore jusqu’à la publication. Le plan, la révision et les contrôles Trust existants restent applicables. Une tête absente, périmée ou un retrait interdisent le rappel. En cas d’erreur tardive, examiner séparément `Parent.cause`, `inner` et le résultat métier avant toute décision de reprise. Fermer explicitement le parent après ses utilisateurs.
+
+[Recette synthétique](../../tools/verification/recipes/pq01-isolated-parent.json) sous Linux, stockage admis et zone privée vide. Deux restaurations partagent un droit métier actif avec deux permissions exactes. Seul le parent est retiré. Une troisième restauration précède le rapprochement du reçu simulé hors S0, sans nouvelle livraison. Le raccord est une API Rust explicite. Le démarrage direct historique, les mandats locaux, les transports et PAEA ne migrent pas automatiquement. La protection de la source, son indépendance physique, la fraîcheur externe et le paiement réel restent à qualifier.
+
+```mermaid
+sequenceDiagram
+    participant H as AuthenticatedControl
+    participant P as Parent
+    participant G as Control
+    participant T as RootStore
+    H->>P: with_active
+    alt Parent OK
+        P->>G: exact_action
+        G->>T: trust_as_enrolled
+        T-->>G: TrustReply / Error
+        G-->>P: Use
+        P-->>H: Use
+    else Revoked
+        P-->>H: Parent Revoked, action None
+    end
+```

@@ -3107,3 +3107,29 @@ sequenceDiagram
     B->>J: with_active B (4)
     J-->>B: Revoked
 ```
+
+## PQ01 — Independent Trust parent withdrawal
+
+For delegation the issuer stores the canonical `Parent::intent` body in a separate signed journal. It covers the full human principal, Work plan, business project, Trust revision, operation and exact request digest. The child permission `trust-delegated-v1/<tag>/trust-action/…` adds the exact physical binding. The SHA-256 tag covers the NUL-terminated `trust-parent-source-v1` domain, parent journal public key and project (32 bytes each), big-endian i64 generation and UTF-8 identifier. Issuers must exclude equivalent direct rights when withdrawal must be decisive.
+
+Protected startup opens the existing journal outside S0 with `Parent::open`, keeps its owner and calls `authenticated_startup::open_with_parent`. Supply an independently fresh head via `Context::with_parent_head` on each use. Under personal authentication, the parent reservation spans the exact business check and RootStore callback through publication. Existing plan, revision and Trust checks still apply. A missing or stale head or withdrawal prevents callback invocation. On late failure inspect `Parent.cause`, `inner` and the business outcome separately before recovery. Explicitly close the parent after all users finish.
+
+[Linux synthetic recipe](../../tools/verification/recipes/pq01-isolated-parent.json) requires admitted storage and an empty private fixture area. Two restored Roots share an active business grant with two exact permissions. Only the parent is withdrawn. A third restore precedes reconciliation of the simulated receipt outside S0 without redelivery. This explicit Rust API does not automatically migrate direct startup, local mandates, transports or PAEA. Source protection, physical separation, external freshness and real payments remain unqualified.
+
+```mermaid
+sequenceDiagram
+    participant H as AuthenticatedControl
+    participant P as Parent
+    participant G as Control
+    participant T as RootStore
+    H->>P: with_active
+    alt Parent OK
+        P->>G: exact_action
+        G->>T: trust_as_enrolled
+        T-->>G: TrustReply / Error
+        G-->>P: Use
+        P-->>H: Use
+    else Revoked
+        P-->>H: Parent Revoked, action None
+    end
+```

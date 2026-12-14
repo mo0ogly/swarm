@@ -15,11 +15,18 @@ pub struct Context {
     pub(crate) personal: personal::Context,
     business: state::Context,
     configuration: store::Context,
+    parent_head: Option<Head>,
 }
 impl Context {
     /// Fresh uncanceled contexts for one operation; starts no worker/watchdog.
     pub fn new() -> Self {
         Self::default()
+    }
+    /// Attach the independently supplied current parent head. Never take
+    /// this value from a request or adopt a restored SQLite snapshot.
+    pub fn with_parent_head(mut self, head: Head) -> Self {
+        self.parent_head = Some(head);
+        self
     }
     /// Mark all consumers canceled. Returned observations still determine known
     /// effects; cancellation does not roll back an already published configuration.
@@ -42,13 +49,14 @@ pub type Outcome =
 pub struct AuthenticatedControl {
     pub(crate) personal: personal::Coordinator,
     control: Control,
+    pub(crate) parent: Option<std::sync::Arc<control::parent::Parent>>,
 }
 impl AuthenticatedControl {
     /// Take ownership of trusted independently provisioned sources. No IO,
     /// authentication or implicit first-caller adoption. Protected startup must
     /// verify root custody and separate lexical/physical journal domains.
     pub fn new(personal: personal::Coordinator, control: Control) -> Self {
-        Self { personal, control }
+        Self { personal, control, parent: None }
     }
     /// Validate/fsync/release personal witness, verify actual current password
     /// account, bind principal/install to this control, then execute under current
@@ -75,7 +83,7 @@ impl AuthenticatedControl {
             })
     }
     /// Authenticate the configured current personal account, then hold the signed
-    /// exact action grant through callback and authority completion. A RootStore
+    /// parent (when configured) and exact action grant through callback and authority completion. A RootStore
     /// consumer must compare root/request/plan/revision before use. This creates
     /// no identity, role or transport; after-use errors retain the complete result.
     pub fn with_trust_action<T, E>(
@@ -92,13 +100,18 @@ impl AuthenticatedControl {
         match self
             .personal
             .with_authenticated(&ctx.personal, password, |proof| {
-                Ok::<_, std::convert::Infallible>(self.control.trust_action(
-                    proof,
-                    &ctx.business,
-                    head,
-                    request,
-                    f,
-                ))
+                Ok::<_, std::convert::Infallible>(match (&self.parent, &ctx.parent_head) {
+                    (Some(parent), Some(expected)) => self.control.delegated(
+                        proof, &ctx.business, head, request, parent, expected, f,
+                    ),
+                    (None, None) => self.control.trust_action(
+                        proof, &ctx.business, head, request, &request.permission(), f,
+                    ),
+                    _ => crate::trust_action::Use {
+                        authority: Err(control::Error::Binding),
+                        action: None,
+                    },
+                })
             }) {
             Ok(Ok(result)) => Ok(result),
             Ok(Err(never)) => match never {},

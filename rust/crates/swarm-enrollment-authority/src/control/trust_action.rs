@@ -179,16 +179,18 @@ mod tests {
 impl Control {
     /// Crate-only composition: caller must hold the configured current personal
     /// source throughout this call. Exact permission/time are rechecked before
-    /// callback and expiry afterwards; authority completion errors retain action.
+    /// callback using only the internally derived direct or delegated permission,
+    /// then expiry afterwards; authority completion errors retain action.
     pub(crate) fn trust_action<T, E>(
         &self,
         proof: &credentials::Proof<'_>,
         ctx: &Context,
         head: &Head,
         request: &Request,
+        permission: &Permission,
         f: impl for<'a> FnOnce(&Identity<'a>) -> Result<T, E>,
     ) -> Use<T, E> {
-        self.exact_action(proof, ctx, head, &request.permission(), |document| {
+        self.exact_action(proof, ctx, head, permission, |document| {
             f(&Identity {
                 document,
                 request,
