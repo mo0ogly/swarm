@@ -398,6 +398,64 @@ def pending(path, project, session, *, expect_project=None, expected=None):
     return result
 
 
+def handoff(path, expected_project, session, task, revision, receipt):
+    """Record an operator-verified handback and return outstanding checks.
+
+    Requires a previously inspected private ledger and a ready or external
+    revision in this exact directory. Under a writer reservation archive the
+    prior assignment and advance once. Reject stale, duplicate or ambiguous
+    input, rolling back all writes. The reference is an operator assertion,
+    not proof of receipt authenticity, acceptance or authority to run work.
+    """
+    project = str(Path.cwd().resolve())
+    target = Path(expected_project)
+    if (not target.is_absolute() or str(target.resolve(strict=True)) != project
+            or not all(isinstance(s, str) and s.strip() for s in (session, task, receipt))
+            or type(revision) is not int or not 1 <= revision < 2**63 - 1
+            or path.is_symlink() or not path.is_file()):
+        raise InvalidDecision("invalid handback scope or input")
+    key = (project, session, task)
+    db = sqlite3.connect(path.absolute().as_uri() + "?mode=rw", uri=True)
+    try:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            view, _ = scoped_tasks(db, key[:2], (task, revision))
+            state = view["expected_state"]
+            if state not in ("ready", "external"):
+                raise InvalidDecision("current decision does not permit handback")
+            prior, = db.execute(
+                "SELECT evidence FROM tasks WHERE project=? AND session=? AND task=?", key
+            ).fetchone()
+            if not isinstance(prior, str) or not prior.strip() or prior.strip() == receipt.strip():
+                raise InvalidDecision("a distinct handback reference is required")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS verified_returns (project TEXT, session TEXT, "
+                "task TEXT, rev INTEGER, prior_state TEXT, prior_evidence TEXT, receipt TEXT, "
+                "PRIMARY KEY(project,session,task,rev))"
+            )
+            db.execute("INSERT INTO verified_returns VALUES (?,?,?,?,?,?,?)",
+                       (*key, revision, state, prior, receipt))
+            changed = db.execute(
+                "UPDATE tasks SET state='delivered',rev=?,evidence=?,available=0 "
+                "WHERE project=? AND session=? AND task=? AND rev=? AND state=?",
+                (revision + 1, receipt, *key, revision, state),
+            )
+            if changed.rowcount != 1:
+                raise InvalidDecision("handback did not match exactly one task")
+            db.execute("DELETE FROM late_ready WHERE project=? AND session=? AND task=?", key)
+            after, _ = scoped_tasks(db, key[:2], (task, revision + 1))
+            if after["expected_state"] != "delivered":
+                raise InvalidDecision("handback did not persist")
+            checks = {"ready": "recheck_authority_and_effects", "external": "read_owner_receipt",
+                      "human": "await_authorized_decision"}
+            return {"delivered_revision": revision + 1, "next_checks": [
+                {"task": row["task"], "revision": row["revision"], "check": check}
+                for group, check in checks.items() for row in after[group]
+            ], "final_check": "reconcile_project_and_requester"}
+    finally:
+        db.close()
+
+
 def main():
     """Dispatch the hook, decision writer or read-only current-directory inspection."""
     os.umask(0o077)
@@ -409,6 +467,10 @@ def main():
     inquiry.add_argument("--expect-project", help="require assigned absolute cwd and known session")
     inquiry.add_argument("--expect-task", help="require the assigned task and revision")
     inquiry.add_argument("--expect-revision", type=int, help="exact positive decision revision")
+    returned = sub.add_parser("handoff", help="record an independently verified receipt once")
+    for field in ("expect-project", "session", "task", "receipt"):
+        returned.add_argument("--" + field, required=True)
+    returned.add_argument("--revision", type=int, required=True, help="current assignment revision")
     p=sub.add_parser('record')
     for key in ('session','task','evidence'):p.add_argument('--'+key,required=True)
     p.add_argument('--revision',required=True,type=int);p.add_argument('--state',required=True,choices=STATES)
@@ -417,6 +479,13 @@ def main():
         db=connect(state_path())
         try:record(db,str(Path.cwd().resolve()),a.session,a.task,a.revision,a.state,a.evidence)
         finally:db.close()
+    elif a.mode == "handoff":
+        try:
+            result = handoff(state_path(), a.expect_project, a.session, a.task, a.revision, a.receipt)
+        except (OSError, sqlite3.Error) as error:
+            reason = str(error) if isinstance(error, InvalidDecision) else type(error).__name__
+            parser.exit(1, f"handoff: {reason}. Reconcile before any retry.\n")
+        print(json.dumps(result, ensure_ascii=False))
     elif a.mode == "pending":
         if not a.session.strip():
             inquiry.error("--session must contain a session ID")

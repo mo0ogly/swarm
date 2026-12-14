@@ -18,4 +18,4 @@ Pour une commande déjà autorisée qui doit survivre à la fermeture du termina
 
 Pour une nouvelle tâche CLI explicitement inscrite en lecture seule, suivre [la procédure de lancement et de reprise](references/lancement-cli.md). Une reprise demande le rapprochement du journal et du mandat en vigueur.
 
-Pour une [délégation](references/controle.md#délégations-et-remise-au-parent), rapprocher la révision confiée et le résultat reçu. Poursuivre les étapes inachevées autorisées sans rejouer un effet ni lever une pause.
+Pour une [délégation](references/controle.md#délégations-et-remise-au-parent), rapprocher la révision confiée et le résultat reçu. Après vérification du retour chez le demandeur, utiliser [handoff](references/controle.md#consigner-un-retour-vérifié) puis traiter les contrôles restants. Ne jamais rejouer un effet ni lever une pause sur la seule foi du registre.

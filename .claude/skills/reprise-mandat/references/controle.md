@@ -102,6 +102,18 @@ Dès réception d’une remise, confronter le candidat, la révision, le verdict
 
 **EN —** The Stop reminder exposes only aggregate counts for the current project and session. Ready includes already-consumed reminders. After a verified handback, evaluate and take the next authorized action in the same turn. Keep final human acceptance, blocked dependencies and intermediate results distinct.
 
+### Consigner un retour vérifié
+
+1. Retrouver la révision **en cours** avec `pending --expect-project … --session … --expect-task … --expect-revision …`. Vérifier l’attribution d’origine. Lire le résultat complet, confronter le candidat et les preuves, puis vérifier le reçu visible dans le fil du demandeur. Sans preuve, garder la tâche ouverte.
+2. Depuis le répertoire attribué, inscrire une référence courte et non sensible. Le script ne vérifie pas lui-même le contenu d’un fil.
+
+       /usr/bin/python3 -I -B ~/.codex/skills/reprise-mandat/scripts/reprise.py handoff --expect-project "$PROJET_ATTRIBUE" --session "$SESSION" --task "$TACHE" --revision "$REVISION" --receipt "$REFERENCE_VERIFIEE"
+
+3. La commande exige un registre existant. Une transaction SQLite relit la révision sous verrou et n’accepte que `ready` ou `external`. Elle conserve l’ancienne décision et les références dans `verified_returns`, inscrit `delivered` à la révision suivante et retire la seule marque concernée. La limite de révision est celle de l’entier signé SQLite. Un conflit, un doublon ou une erreur pendant la transaction ne valide aucune remise. Après erreur ou perte de la sortie, relire la révision persistée et le reçu avant de décider. Ne jamais incrémenter à l’aveugle.
+4. Reprendre chaque élément de `next_checks`. Pour `recheck_authority_and_effects`, vérifier les droits et les effets avant d’engager la suite, même si le rappel est consommé. Pour `read_owner_receipt`, lire le tour attribué avant tout renvoi. Pour `await_authorized_decision`, vérifier la pièce ou la décision nouvelle. `final_check` impose le rapprochement du projet et du demandeur même quand la liste est vide. Ces indications ne portent aucune décision de métier et ne lancent rien.
+
+**EN** · After independently checking the result in the requester’s thread, use `handoff` with the current assignment revision. The local ledger preserves the old assignment and returns all outstanding checks. Re-read persisted state after any lost response. No automatic retry or acceptance.
+
 ### Délégations et remise au parent
 
 Configuration utilisateur commune à tous les répertoires où les hooks sont chargés et approuvés. Utiliser la même commande que Stop pour SubagentStop dans les deux clients. Pour Claude Code ajouter PostToolUse avec le matcher ^Agent$ et la même commande. Préserver les autres déclarations. Dans Codex vérifier chaque nouvelle définition par /hooks. Une session déjà ouverte peut conserver l’ancienne configuration.

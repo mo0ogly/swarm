@@ -1,5 +1,6 @@
 """Exercise scoped recovery without calling providers, live hooks or active registries."""
 from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -88,6 +89,82 @@ class ScopeTests(unittest.TestCase):
                     self.assertEqual(bad.returncode, 1)
                     self.assertFalse(bad.stdout)
                     self.assertNotIn("PRIVATE", bad.stderr)
+
+
+class ReturnTests(unittest.TestCase):
+    """Reconcile a verified external handback with other outstanding work."""
+
+    def setUp(self):
+        """Create disposable assignments whose evidence must never be echoed."""
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.project = Path(temp.name).resolve()
+        self.path = self.project / ".local/state/swarm-continuity/decisions.sqlite3"
+        self.db = connect(self.path)
+        self.addCleanup(self.db.close)
+        for task,state in [("transport","external"), ("review","ready"),
+                           ("owner","human"), ("closed","withdrawn"), ("ci","external")]:
+            record(self.db, str(self.project), "scope", task, 1, state, "private assignment")
+        with self.db:
+            self.db.execute("UPDATE tasks SET available=0")
+
+    def finish(self, task="transport", reference="verified private receipt", cwd=None):
+        """Submit one fixture acknowledgement through the real CLI."""
+        return subprocess.run(
+            [sys.executable, "-I", "-B", str(Path(__file__).with_name("reprise.py")),
+             "handoff", "--session", "scope", "--expect-project", str(self.project),
+             "--task", task, "--revision", "1", "--receipt", reference],
+            cwd=cwd or self.project, env={**os.environ, "HOME": str(self.project)},
+            capture_output=True, text=True)
+
+    def test_return_and_replay(self):
+        """Show independent tasks even with consumed reminders, preserving the original."""
+        first = self.finish()
+        self.assertEqual(first.returncode, 0, first.stderr)
+        report = json.loads(first.stdout)
+        self.assertEqual(report["delivered_revision"], 2)
+        self.assertEqual({(item["task"], item["check"]) for item in report["next_checks"]},
+                         {("review","recheck_authority_and_effects"), ("ci","read_owner_receipt"),
+                          ("owner","await_authorized_decision")})
+        self.assertNotIn("private", first.stdout)
+        self.assertEqual(self.db.execute("SELECT available FROM tasks WHERE task='review'").fetchone(), (0,))
+        self.assertEqual(self.db.execute("SELECT prior_evidence FROM verified_returns").fetchall(),
+                         [("private assignment",)])
+        before = self.path.read_bytes()
+        for ret in [self.finish(), self.finish(reference="different"), self.finish("owner"),
+                    self.finish("closed"), self.finish("ci", cwd=self.project.parent)]:
+            self.assertEqual((ret.returncode, ret.stdout), (1, ""))
+            self.assertNotIn("private", ret.stderr)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_refuse_newer_decision_and_broken_scope(self):
+        """Late receipts and incomplete next steps cannot consume an assignment."""
+        record(self.db, str(self.project), "scope", "transport", 2, "withdrawn", "withdrawal")
+        self.assertEqual(self.finish().returncode, 1)
+        with self.db:
+            self.db.execute("UPDATE tasks SET state='broken' WHERE task='review'")
+        self.assertEqual(self.finish("ci").returncode, 1)
+        self.assertEqual(self.db.execute("SELECT state,rev FROM tasks WHERE task='ci'").fetchone(),
+                         ("external", 1))
+
+    def test_one_concurrent_return_and_late_error_rollback(self):
+        """Rollback a late write error, then let only one of two operators win."""
+        with self.db:
+            self.db.execute("DROP TABLE late_ready")
+        failed = self.finish()
+        self.assertEqual((failed.returncode, failed.stdout), (1, ""))
+        self.assertEqual(self.db.execute("SELECT state,rev FROM tasks WHERE task='transport'").fetchone(),
+                         ("external", 1))
+        self.assertIsNone(self.db.execute(
+            "SELECT name FROM sqlite_master WHERE name='verified_returns'").fetchone())
+        with closing(connect(self.path)):
+            pass
+        with ThreadPoolExecutor(2) as pool:
+            outcomes = list(pool.map(lambda ref: self.finish(reference=ref), ["first", "second"]))
+        self.assertEqual(sorted(r.returncode for r in outcomes), [0, 1])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM verified_returns").fetchone(), (1,))
+        self.assertEqual(self.db.execute("SELECT state,rev FROM tasks WHERE task='transport'").fetchone(),
+                         ("delivered", 2))
 
 
 class HookTests(unittest.TestCase):
