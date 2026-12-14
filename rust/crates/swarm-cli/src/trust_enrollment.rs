@@ -58,7 +58,7 @@ fn line(out: &mut dyn Write, value: &impl serde::Serialize) -> Result<(), N> {
 /// Validate all fixed CLI shape before Root/input IO. The declaration is chosen
 /// by the local operator, never HTTP. Preparation publishes an exact permission,
 /// then stdin supplies an independently acquired declaration pin and (call only)
-/// password. No grant/account is automatically issued and no watchdog is added.
+/// password. V2 also requires a private parent declaration line. No grant/account is automatically issued and no watchdog is added.
 pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
     let serve = a.pos.get(1).is_some_and(|s| s == "enrollment-serve");
     if !(if serve { 4..=5 } else { 4..=4 }).contains(&a.pos.len())
@@ -141,20 +141,68 @@ fn run(
             .into())
         }
     };
-    let cut = HEADER.len() + 64;
-    if packet.len() < cut + 1
-        || !packet.starts_with(HEADER)
-        || packet[cut] != b'\n'
-        || (serve && packet.len() != cut + 1)
-        || (!serve && packet.len() == cut + 1)
-    {
+    // v2 carries one protected JSON line before the existing password suffix.
+    // Malformed delegation never selects the direct startup path.
+    let delegated = packet.starts_with(b"swarm-trust-source-v2\n");
+    let end = HEADER.len() + 64;
+    if packet.get(end) != Some(&b'\n') || (!delegated && !packet.starts_with(HEADER)) {
         return Err(failed(store, Some(prepared), N::Refused("trust-enrollment-frame")).into());
     }
-    let pin = match std::str::from_utf8(&packet[HEADER.len()..cut]) {
+    let pin = match std::str::from_utf8(&packet[HEADER.len()..end]) {
         Ok(p) if swarm_identity_contract::digest(p.as_bytes()) => p,
         _ => return Err(failed(store, Some(prepared), N::Refused("trust-enrollment-pin")).into()),
     };
-    let identity = match TrustEnrollmentSource::open(prepared, &a.pos[3], pin) {
+    let mut start = end + 1;
+    let declaration = if delegated {
+        let Some(n) = packet[start..].iter().position(|&b| b == b'\n') else {
+            return Err(failed(
+                store,
+                Some(prepared),
+                N::Refused("trust-enrollment-parent-frame"),
+            )
+            .into());
+        };
+        let Ok(d) = serde_json::from_slice(&packet[start..start + n]) else {
+            return Err(failed(
+                store,
+                Some(prepared),
+                N::Refused("trust-enrollment-parent-frame"),
+            )
+            .into());
+        };
+        start += n + 1;
+        Some(d)
+    } else {
+        None
+    };
+    if serve != (packet.len() == start) {
+        return Err(failed(store, Some(prepared), N::Refused("trust-enrollment-frame")).into());
+    }
+    let opened = if let Some(d) = declaration {
+        let feed = match swarm_enrollment_authority::control::parent::feed::Feed::open(
+            Path::new(&a.root),
+            d,
+        ) {
+            Ok(feed) => feed,
+            Err(e) => {
+                return Err(failed(
+                    store,
+                    Some(prepared),
+                    source(swarm_web::TrustEnrollmentSourceError {
+                        parent: Some(e),
+                        startup: None,
+                        authority_close: None,
+                        request_close: None,
+                    }),
+                )
+                .into())
+            }
+        };
+        TrustEnrollmentSource::open_delegated(prepared, &a.pos[3], pin, feed)
+    } else {
+        TrustEnrollmentSource::open(prepared, &a.pos[3], pin)
+    };
+    let identity = match opened {
         Ok(s) => s,
         Err(e) => return Err(failed(store, None, source(e)).into()),
     };
@@ -204,7 +252,7 @@ fn run(
         result.map(|_| 0).map_err(Into::into)
     } else {
         let result = identity
-            .call(&store, operation.as_str(), raw, &packet[cut + 1..])
+            .call(&store, operation.as_str(), raw, &packet[start..])
             .map_err(root);
         drop(packet);
         let publication = result.as_ref().ok().and_then(|r| r.publication);

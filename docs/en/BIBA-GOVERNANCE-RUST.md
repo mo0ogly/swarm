@@ -262,7 +262,7 @@ running instance.
 G05.3 binds one prepared intent per trusted launcher: `trust enrollment-call
 OPERATION ABSOLUTE_DECLARATION --input REQUEST` or `trust enrollment-serve
 OPERATION ABSOLUTE_DECLARATION [ADDRESS] --input REQUEST`. The public JSONL
-`trust-enrollment-prepared` event exposes the exact permission to provision
+`trust-enrollment-prepared` event exposes the exact direct v1 permission to provision
 separately, without issuing it. The process retains the witness throughout.
 Private stdin then carries `swarm-trust-source-v1\n`, the 64-character SHA256
 pin, `\n`, and the password for `enrollment-call` only, until EOF. Server mode
@@ -270,6 +270,44 @@ accepts no startup password: each call supplies `Authorization: Enrollment`
 followed by unpadded base64url password bytes. Only the existing administered
 loopback transport is provided. This server launches no mission conductor;
 HTTP never selects declaration paths or pins.
+
+**PQ01 delegation for both commands.** Private launchers can select
+`swarm-trust-source-v2\n<PIN_SHA256_64>\n<PARENT_JSON>\n` with the same suffix
+as v1. One JSON line carries `directory` (canonical absolute private 0700
+directory disjoint from the Root), `key` and `project` (32-byte arrays),
+`id` and `generation`. The issuer reconstructs `Request` from the operation
+and prepared Root and request digests. Grant only `Parent::permission(&request)`.
+The advertised direct permission cannot substitute for this binding. The v2
+server rejects Bearer and missing credentials for this mutation. Direct
+`show` reads remain separate.
+
+The operator keeps `parent.sqlite` (0600, single link) and an independent
+`head.json` checkpoint (exact `serde_json::to_vec(&head)` bytes) outside S0.
+Each call rereads the checkpoint. Missing or stale checkpoints block action.
+Recover the verified checkpoint from the authority without inferring it from
+a restored journal. Parent withdrawal also denies replay. No HTTP field sets
+the checkpoint. Trusted launchers and directory ownership are prerequisites.
+Same-UID substitution and joint rollback of both sources remain out of scope.
+
+```mermaid
+sequenceDiagram
+    participant L as Private launcher
+    participant T as CLI or HTTP
+    participant P as Parent outside S0
+    participant R as Restored Trust
+    L->>T: v2 frame and prepared binding
+    T->>P: Read checkpoint and verify parent
+    alt Active parent and exact grant
+        T->>R: Controlled action or replay
+    else Withdrawal or unknown freshness
+        T-->>T: Reject before action
+    end
+```
+
+The isolated `pq01-isolated-transport` recipe uses separate S0 restorations,
+per-preparation permissions and a harness-fed inert receiver. The last restore
+checks cold state. Neither payment delivery nor automatic operational recovery
+is established.
 
 Preparation has no queue, implicit deadline or restart adoption. A new instance
 requires a new retained witness and exact grant. Saved transport policy still

@@ -90,6 +90,13 @@ impl TrustEnrollmentCallError {
                 ),
             )) => "authorization_required",
             Self::Authority(Use { authority: Err(swarm_enrollment_authority::control::Error::Permission), action: None }) => "authorization_required",
+            // Only a verified revoked parent before callback is a permission denial.
+            // Stale checkpoints and late failures retain the authority error class.
+            Self::Authority(Use {
+                authority: Err(swarm_enrollment_authority::control::Error::Parent {
+                    cause: swarm_enrollment_state::Error::Revoked, inner: None,
+                }), action: None,
+            }) => "authorization_required",
             Self::Personal(_) => "trust-enrollment-personal",
             Self::Authority(_) => "trust-enrollment-authority",
             Self::Action(error) => error.code(),

@@ -4,7 +4,8 @@ use http::{Method, Request};
 use swarm_engine::RootStore;
 impl NativeHttpService {
     /// Decode only fixed operations behind Host/session/CSRF admission. No input
-    /// selects a root, executable, URL or integrity authority. Close failures
+    /// selects a root, executable, URL or integrity authority. Delegated
+    /// Trust sources reject direct credentials for this action path. Close failures
     /// preserve the exact known trust publication, never a successful empty body.
     /// Object attribution is an explicit mutating I3/admin control intent whose
     /// bearer, revisions and label are checked by the existing engine producer.
@@ -108,6 +109,8 @@ impl NativeHttpService {
                 URL_SAFE_NO_PAD.decode_vec(encoded, &mut password).map_err(|_|HttpServiceError::Refused("trust-enrollment-credential"))?;
                 if password.is_empty() { return Err(HttpServiceError::Refused("trust-enrollment-credential")); }
                 source.call(&store,op,r.body(),password.as_slice()).map_err(|e|root("trust-enrollment-command",e))?
+            } else if self.trust_enrollment.as_ref().is_some_and(|s| s.delegated()) {
+                return Err(HttpServiceError::Refused("trust-enrollment-required"));
             } else if authorization.is_empty() || authorization.starts_with("Bearer ") {
                 store.trust_as_principal(op, r.body(), authorization.strip_prefix("Bearer ").unwrap_or(""))
                     .map_err(|e| root("trust-command", e))?

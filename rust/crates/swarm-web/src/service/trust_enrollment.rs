@@ -5,6 +5,10 @@ use swarm_enrollment_authority::{
     authenticated_control::{AuthenticatedControl, CloseError, Context},
     authenticated_startup,
 };
+use swarm_enrollment_authority::{
+    control::{self, parent::feed::Feed},
+    trust_action::Use,
+};
 use swarm_enrollment_state::Head;
 
 /// Own one explicitly prepared exact intent and its independently pinned source.
@@ -14,10 +18,12 @@ pub struct TrustEnrollmentSource {
     prepared: TrustEnrollmentRequest,
     authority: AuthenticatedControl,
     head: Head,
+    feed: Option<Feed>,
 }
 /// Startup/close causes are independent; close failure is never authentication.
 /// No path, pin, password or private nested diagnostic is formatted.
 pub struct TrustEnrollmentSourceError {
+    pub parent: Option<control::Error>,
     pub startup: Option<authenticated_startup::Error>,
     pub authority_close: Option<CloseError>,
     pub request_close: Option<RootStoreError>,
@@ -27,6 +33,9 @@ impl TrustEnrollmentSourceError {
     pub fn branches(&self) -> Vec<&(dyn Error + 'static)> {
         let mut causes: Vec<&(dyn Error + 'static)> = Vec::new();
         if let Some(e) = &self.startup {
+            causes.push(e);
+        }
+        if let Some(e) = &self.parent {
             causes.push(e);
         }
         if let Some(e) = &self.authority_close {
@@ -59,6 +68,10 @@ impl TrustEnrollmentSource {
     pub(super) fn check_root(&self, root: &RootStore) -> Result<(), RootStoreError> {
         self.prepared.check_root(root)
     }
+    /// A delegated source may never retry a Trust action with a direct credential.
+    pub(super) fn delegated(&self) -> bool {
+        self.feed.is_some()
+    }
     /// Public startup observation only; this does not authenticate the next call
     /// or promise that its account/grant remains current. Contains no body/secret.
     pub(super) fn capability(&self) -> serde_json::Value {
@@ -72,15 +85,42 @@ impl TrustEnrollmentSource {
         declaration: &str,
         pin: &str,
     ) -> Result<Self, TrustEnrollmentSourceError> {
-        match authenticated_startup::open(&swarm_enrollment_state::Context::new(), declaration, pin)
-        {
+        Self::open_source(prepared, declaration, pin, None)
+    }
+    /// Consume the independently protected feed, never a request-selected
+    /// checkpoint. On failure close the prepared request and the parent.
+    pub fn open_delegated(
+        prepared: TrustEnrollmentRequest,
+        declaration: &str,
+        pin: &str,
+        feed: Feed,
+    ) -> Result<Self, TrustEnrollmentSourceError> {
+        Self::open_source(prepared, declaration, pin, Some(feed))
+    }
+    /// Pin exactly one mode until drain. Neither failure branch retries direct.
+    fn open_source(
+        prepared: TrustEnrollmentRequest,
+        declaration: &str,
+        pin: &str,
+        feed: Option<Feed>,
+    ) -> Result<Self, TrustEnrollmentSourceError> {
+        let ctx = swarm_enrollment_state::Context::new();
+        let startup = match &feed {
+            Some(source) => {
+                authenticated_startup::open_with_parent(&ctx, declaration, pin, source.parent())
+            }
+            None => authenticated_startup::open(&ctx, declaration, pin),
+        };
+        match startup {
             Ok((authority, head)) => Ok(Self {
                 prepared,
                 authority,
                 head,
+                feed,
             }),
             Err(startup) => Err(TrustEnrollmentSourceError {
                 startup: Some(startup),
+                parent: feed.and_then(|source| source.close().err()),
                 authority_close: None,
                 request_close: prepared.close().err(),
             }),
@@ -107,23 +147,37 @@ impl TrustEnrollmentSource {
         {
             return Err(RootStoreError::Refused("trust-enrollment-operation"));
         }
+        let mut context = Context::new();
+        if let Some(feed) = &self.feed {
+            let parent_head = feed.head().map_err(|error| {
+                RootStoreError::TrustEnrollment(Box::new(
+                    swarm_engine::TrustEnrollmentCallError::Authority(Use {
+                        authority: Err(error),
+                        action: None,
+                    }),
+                ))
+            })?;
+            context = context.with_parent_head(parent_head);
+        }
         root.call_trust_as_enrolled(
             &self.prepared,
             &self.authority,
-            &Context::new(),
+            &context,
             &self.head,
             password,
             raw,
         )
         .map_err(|e| RootStoreError::TrustEnrollment(Box::new(e)))
     }
-    /// Close both owners after all requests drain; retain both independent causes.
+    /// Close all owners after requests drain and preserve independent causes.
     /// This neither revokes the signed grant nor removes persisted account data.
     pub fn close(self) -> Result<(), TrustEnrollmentSourceError> {
         let authority_close = self.authority.close().err();
         let request_close = self.prepared.close().err();
-        if authority_close.is_some() || request_close.is_some() {
+        let parent = self.feed.and_then(|feed| feed.close().err());
+        if parent.is_some() || authority_close.is_some() || request_close.is_some() {
             Err(TrustEnrollmentSourceError {
+                parent,
                 startup: None,
                 authority_close,
                 request_close,

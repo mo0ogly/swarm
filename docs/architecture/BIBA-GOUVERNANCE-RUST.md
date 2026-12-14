@@ -346,7 +346,7 @@ leur livraison sont suivies dans le plan G05.3, distinctement de l’instance se
 Le raccord G05.3 utilise une intention préparée unique par lanceur de confiance :
 `trust enrollment-call OPERATION DECLARATION_ABSOLUE --input REQUETE` ou
 `trust enrollment-serve OPERATION DECLARATION_ABSOLUE [ADRESSE] --input REQUETE`.
-La sortie JSONL `trust-enrollment-prepared` contient le droit exact à faire
+La sortie JSONL `trust-enrollment-prepared` contient le droit direct v1 exact à faire
 provisionner séparément ; elle ne crée pas ce droit. Le processus conserve son
 témoin pendant cette étape. L’entrée privée doit ensuite contenir les octets
 `swarm-trust-source-v1\n`, le pin SHA256 de 64 caractères, `\n`, puis le mot de
@@ -355,6 +355,45 @@ aucun mot de passe au startup : chaque appel utilise `Authorization: Enrollment`
 suivi du mot de passe encodé base64url sans padding. HTTPS externe n’est pas
 fourni ; le transport reste le loopback administré existant. Le lanceur serveur
 n’exécute aucun conducteur de mission. Aucun chemin/pin n’est accepté par HTTP.
+
+**Délégation PQ01 sur les deux commandes.** Le lanceur privé peut choisir
+`swarm-trust-source-v2\n<PIN_SHA256_64>\n<JSON_PARENT>\n` puis le même suffixe
+que pour v1. Une seule ligne JSON contient `directory` (chemin absolu canonique
+privé 0700, disjoint de la Root), `key` et `project` (chacun 32 octets sous
+forme de tableau), `id` et `generation`. L’émetteur reconstruit `Request` à
+partir de l’opération et des empreintes de Root et de requête préparées. Il
+accorde uniquement `Parent::permission(&request)`. Le droit direct annoncé ne
+remplace pas cette liaison. Le serveur v2 refuse un Bearer ou l’absence de
+justificatif pour cette mutation. La lecture directe `show` reste distincte.
+
+L’opérateur maintient hors S0 le journal `parent.sqlite` (0600, lien unique)
+et le point de contrôle indépendant `head.json` (octets exacts de
+`serde_json::to_vec(&head)`). Chaque appel relit ce dernier. Une tête absente
+ou périmée bloque l’action. Rétablir la tête vérifiée auprès de l’autorité,
+sans la déduire du journal restauré. Le retrait du parent interdit également
+le rejeu. Aucun champ HTTP ne fournit cette tête. La protection suppose un
+lanceur et des répertoires maîtrisés. Elle ne couvre ni un remplacement par le
+même UID ni un retour arrière simultané des deux sources.
+
+```mermaid
+sequenceDiagram
+    participant L as Lanceur privé
+    participant T as CLI ou HTTP
+    participant P as Parent hors S0
+    participant R as Trust restauré
+    L->>T: Trame v2 et liaison préparée
+    T->>P: Relire la tête et vérifier le parent
+    alt Parent actif et droit exact
+        T->>R: Action ou rejeu sous contrôle
+    else Retrait ou fraîcheur inconnue
+        T-->>T: Refus avant action
+    end
+```
+
+La recette isolée `pq01-isolated-transport` utilise plusieurs restaurations
+de S0, des droits propres à chaque préparation et un récepteur inerte alimenté
+par le banc. La dernière restauration contrôle l’état à froid. Elle ne prouve
+ni l’émission d’un paiement ni une reprise automatique en exploitation.
 
 La préparation n’a ni file d’attente, ni délai implicite, ni restauration après
 redémarrage : une nouvelle instance exige un nouveau témoin et un nouveau droit
