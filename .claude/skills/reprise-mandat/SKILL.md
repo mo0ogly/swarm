@@ -14,6 +14,8 @@ Avant de rendre la main dans une discussion de travail, même si le registre est
 
 Une soumission valide ouvre un contrôle de fin de tour. Une décision prête peut aussi permettre un rappel ultérieur, selon la présence d’un identifiant de tour. Le [contrat des rappels](references/controle.md#rappels-par-tour-et-révisions-prêtes) précise ce que la transaction consomme et quand un autre rappel est possible. Le hook ne change ni l’autorité ni l’état du mandat. Il agit dans un client qui émet `Stop`. Après chaque remise, rapproche le candidat et le reçu, puis engage dans le même tour la prochaine étape autorisée. Une validation de lot laisse ouverts les critères restants du projet.
 
+Après un arrêt, [identifier ce qui a été interrompu](references/trace-reprise.md) et contrôler la chronologie. Vérifier ce qui a déjà été écrit avant de reprendre l’étape manquante. Distinguer commande, tour et application. Un effet incertain interdit de le répéter.
+
 Après interruption, lire [les tâches en attente](references/controle.md#retrouver-les-tâches-en-attente) avec `pending --next`, le projet absolu attribué et la session exacte. Même après consommation du rappel, `open_links` aide à retrouver la remise initiale. [Comparer le reçu et la suite au mandat original](references/controle.md#retrouver-la-remise-après-perte-de-contexte) avant de poursuivre. En cas d’écart, rapprocher manuellement la branche concernée et traiter les autres tâches autorisées. Ne pas réarmer une révision.
 
 Pour une commande déjà autorisée qui doit survivre à la fermeture du terminal, consulter le [lancement en service utilisateur](references/controle.md#garder-une-tâche-active-après-fermeture-du-terminal). Le résultat du service et la remise de la tâche sont vérifiés séparément.
