@@ -3,9 +3,9 @@ use super::{nonnegative, refuse, EngineSettingsError, EngineSettingsValues, Sett
 use std::time::Duration;
 
 impl EngineSettingsValues {
-    /// Return the saved bound on a control's preparation, from the helper
-    /// spawn until its command actually starts (Root opening, candidate
-    /// re-observation, I0 confinement). `None` means no bound: a historical
+    /// Return the saved bound on a control's preparation, from the start of
+    /// the control's run until its command actually starts (supervisor
+    /// registration, Root opening, candidate re-observation, I0 confinement). `None` means no bound: a historical
     /// document without this field or an explicit null. Zero and negative
     /// values are refused (`settings-validation-preparation-timeout-invalid`).
     /// This bound is distinct from the control's own `timeout_seconds`, which

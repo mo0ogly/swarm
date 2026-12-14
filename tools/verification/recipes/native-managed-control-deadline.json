@@ -33,7 +33,8 @@
       "required_stdout": [
         "PASS managed-control-deadline-excludes-helper-preparation",
         "PASS managed-control-deadline-still-stops-overlong-command",
-        "PASS managed-control-preparation-bound-is-a-validated-setting"
+        "PASS managed-control-preparation-bound-is-a-validated-setting",
+        "PASS managed-control-preparation-expiry-refuses-and-kills-helper"
       ],
       "required_stderr": []
     }

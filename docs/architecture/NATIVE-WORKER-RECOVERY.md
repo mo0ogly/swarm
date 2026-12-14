@@ -109,8 +109,9 @@ d’une commande trop longue.
 
 La préparation a sa propre borne, le réglage Admin
 `validation_preparation_timeout_seconds` (600 s à l’installation), compté du
-début du contrôle jusqu’au lancement de la commande. À l’expiration, le contrôle
-échoue avec le refus `task-validation-preparation-expired` et son groupe de
+début du contrôle jusqu’au lancement de la commande. Le moteur constate
+l’expiration à sa prochaine observation, avec le même retard possible ; le contrôle
+échoue alors avec le refus `task-validation-preparation-expired` et son groupe de
 processus est arrêté. Sans plafond, ou sur une installation ancienne qui n’a pas
 encore adopté ce réglage, seule une interruption arrête la préparation : la
 vérification périodique ne détecte qu’un changement, pas une lenteur. La durée

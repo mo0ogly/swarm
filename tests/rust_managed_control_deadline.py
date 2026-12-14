@@ -13,8 +13,10 @@ Two controls with `timeout_seconds: 1` run in one native validation:
 stopped by its own deadline, well before its 5 s end. Before the fix both
 fail. The separate preparation bound is then checked as an operator setting
 (installation value 600 s, zero refused by the public preview). Its expiry is
-not exercised here: this fixture's preparation (about 1.2 s) is too close to
-the 1 s minimum for a deterministic case. Workers, report and submission come from native public commands, as in
+then made deterministic: after the operator reopening, a one-second bound is
+applied and the private helper is held with SIGSTOP before its exec, so the
+validation must refuse with `task-validation-preparation-expired` and the
+held helper must be killed and reaped. Workers, report and submission come from native public commands, as in
 `rust_managed_controls_reopen.py`; only a legacy human/no-controls policy is
 seeded in the isolated fixture. No live Root, paid model or global watchdog.
 """
@@ -25,7 +27,10 @@ import os
 from pathlib import Path
 import sqlite3
 from contextlib import closing
+import signal
 import tempfile
+import threading
+import time
 from types import SimpleNamespace
 
 import rust_agent_model_route as fixture
@@ -163,6 +168,61 @@ def run(binary, producer, profile, output, projection_probe):
     assert code != 0 and "settings-validation-preparation-timeout-invalid" in json.dumps(refused), refused
     assert require("settings-after-refusal", ["engine-settings", "show"]) == settings
     print("PASS managed-control-preparation-bound-is-a-validated-setting", flush=True)
+
+    # Expiry: reopen the failed controls, set a one-second preparation bound
+    # through the public preview/apply flow, then hold the helper with SIGSTOP
+    # before its exec. Its preparation can only expire: typed refusal, no PASS,
+    # and the stopped helper is killed and reaped with its group.
+    blocked = show("before-reopen")
+    require("reopen", ["task", "update", work], dict(
+        schema_version=1, event_id="reopen-for-preparation-expiry", expected_revision=blocked["revision"],
+        id="task", status="submitted", confirm_contract_revision=True,
+        expected_contract=contract(task_of(blocked)),
+        contract_revision_reason="Reopen controls to exercise the preparation bound."))
+    bounded = dict(change, event_id="preparation-timeout-one",
+                   reason="One-second preparation bound for the expiry case",
+                   values={**settings["values"], "validation_preparation_timeout_seconds": "1"})
+    preview = require("settings-preview-one", ["engine-settings", "preview"], bounded)
+    bounded["preview_token"] = preview["preview_token"]
+    require("settings-apply-one", ["engine-settings", "apply"], bounded)
+    applied = require("settings-show-one", ["engine-settings", "show"])
+    assert str(applied["values"]["validation_preparation_timeout_seconds"]) == "1", applied["values"]
+
+    held = []
+    done = threading.Event()
+
+    def hold_helper():
+        """SIGSTOP the first private gate helper of this fixture Root."""
+        marker = str(root).encode()
+        while not done.is_set() and not held:
+            for entry in Path("/proc").iterdir():
+                if not entry.name.isdigit():
+                    continue
+                try:
+                    argv = (entry / "cmdline").read_bytes().split(b"\0")
+                except OSError:
+                    continue
+                if b"_validation_gate" in argv and marker in argv:
+                    os.kill(int(entry.name), signal.SIGSTOP)
+                    held.append(int(entry.name))
+                    return
+            time.sleep(0.005)
+
+    state = show("before-expiry")
+    request = dict(schema_version=1, event_id="deadline-expiry", expected_revision=state["revision"],
+                   task_id="task")
+    require("candidate-expiry", ["task", "validation-candidate", work], request)
+    watcher = threading.Thread(target=hold_helper, daemon=True)
+    watcher.start()
+    code, value = call("validate-expiry", ["task", "validate", work], request)
+    done.set()
+    watcher.join()
+    assert held, "no private gate helper observed"
+    assert code != 0 and "task-validation-preparation-expired" in json.dumps(value), value
+    assert not Path(f"/proc/{held[0]}").exists(), held
+    expired = task_of(show("after-expiry"))
+    assert expired["status"] == "blocked" and expired["blocker"] == "controls-failed-or-incomplete", expired
+    print("PASS managed-control-preparation-expiry-refuses-and-kills-helper", flush=True)
 
 
 if __name__ == "__main__":

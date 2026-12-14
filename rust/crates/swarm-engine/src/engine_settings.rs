@@ -1084,7 +1084,7 @@ pub struct EngineSettingsValues {
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_count")]
     pub review_departed_owner_reconciliation: Option<SettingCount>,
     /// v56: bound in seconds on a validation control's preparation, from the
-    /// private helper spawn until the command starts. Null is unbounded;
+    /// start of the control's run until the command starts. Null is unbounded;
     /// historical absence is unbounded too and adopts no default.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_cap")]
     pub validation_preparation_timeout_seconds: Option<SettingCap>,

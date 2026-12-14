@@ -105,7 +105,8 @@ much the stop of an overlong command.
 
 Preparation has its own bound, the Admin setting
 `validation_preparation_timeout_seconds` (600 s at installation), counted from
-the start of the control until the command starts. When it expires the control
+the start of the control until the command starts. The engine notices expiry at
+its next observation, with the same possible delay; the control then
 fails with the refusal `task-validation-preparation-expired` and its process
 group is stopped. Without a cap, or on an older installation that has not yet
 adopted this setting, only an interruption stops preparation: the periodic check
