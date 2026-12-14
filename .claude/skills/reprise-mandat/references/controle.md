@@ -53,3 +53,16 @@ Utiliser l’identifiant natif de la discussion Codex ou Claude Code. La command
 Une tâche `ready` dont `available` vaut `false` reste visible. Ce cas couvre un rappel consommé ou invalidé. La lecture ne distingue pas ces causes et ne prouve aucun résultat. Avant de reprendre, rapprocher la révision du dernier mandat et des reçus, vérifier les droits et s’assurer qu’aucun autre exécutant n’agit sur la même attribution. `human` indique une décision attendue, `external` un événement attendu.
 
 Sur base absente, la commande renvoie les trois tableaux vides avec `register: "absent"`, sans créer le registre ni son répertoire. Elle ouvre la base existante en lecture seule. Une base illisible, corrompue, au schéma incompatible ou en mode WAL produit un code 1, un diagnostic sur stderr et aucune sortie JSON. La prise en charge ciblée du registre à journal de rollback évite les fichiers auxiliaires WAL. Les arguments invalides produisent le code 2. La commande conserve les décisions et la disponibilité des rappels et ne lance aucune tâche.
+
+
+## Garder une tâche active après fermeture du terminal
+
+Le lanceur `scripts/detached.py` soumet une commande déjà autorisée au gestionnaire de services utilisateur Linux. Il demande un montage ext4 en écriture, son UUID exact, une réserve en octets et un répertoire privé neuf sous ce montage. Il tient un descripteur du volume pendant l'enfant et enregistre ses sorties et son code de retour dans le répertoire choisi.
+
+```bash
+python3 -I -B ~/.codex/skills/reprise-mandat/scripts/detached.py submit \
+  --mount "$VOLUME" --uuid "$VOLUME_UUID" --evidence "$PREUVES" \
+  --reserve-bytes "$RESERVE_OCTETS" -- /chemin/absolu/commande argument
+```
+
+Le retour de soumission identifie l'unité de service et le répertoire de preuves. Lire `worker-result.json` et les sorties `worker.stdout` et `worker.stderr` pour établir la fin de la commande. Si `worker-started.json` existe sans résultat, rapprocher l'état du processus et les reçus avant toute autre tentative. Un deuxième lancement dans un dossier déjà commencé est refusé. Le lanceur déporte la durée de vie de la commande. Le programme supervisé reste responsable de l'identité de la session, des droits, de la décision de reprise et du reçu chez le demandeur.
