@@ -125,7 +125,8 @@ class ReturnTests(unittest.TestCase):
         self.assertEqual(report["delivered_revision"], 2)
         self.assertEqual({(item["task"], item["check"]) for item in report["next_checks"]},
                          {("review","recheck_authority_and_effects"), ("ci","read_owner_receipt"),
-                          ("owner","await_authorized_decision")})
+                          })
+        self.assertEqual(report["deferred"], [{"task":"owner", "revision":1}])
         self.assertNotIn("private", first.stdout)
         self.assertEqual(self.db.execute("SELECT available FROM tasks WHERE task='review'").fetchone(), (0,))
         self.assertEqual(self.db.execute("SELECT prior_evidence FROM verified_returns").fetchall(),
@@ -136,6 +137,39 @@ class ReturnTests(unittest.TestCase):
             self.assertEqual((ret.returncode, ret.stdout), (1, ""))
             self.assertNotIn("private", ret.stderr)
         self.assertEqual(self.path.read_bytes(), before)
+
+    def test_defer_then_independent_return_and_later_decision(self):
+        """A waits, B finishes, no duplicate prompt, only a new decision reopens A."""
+        for task in ("transport", "ci"):
+            record(self.db, str(self.project), "scope", task, 2, "delivered", "verified")
+        stop = dict(hook_event_name="Stop", cwd=str(self.project), session_id="scope",
+                    turn_id="current", stop_hook_active=False)
+        argv = [sys.executable, "-I", "-B", str(Path(__file__).with_name("reprise.py")),
+                "pending", "--session", "scope", "--expect-project", str(self.project),
+                "--expect-task", "owner", "--expect-revision", "1", "--defer"]
+        def plan():
+            """Query only this temporary assignment through the CLI."""
+            return subprocess.run(argv, cwd=self.project, env={**os.environ,"HOME":str(self.project)},
+                                  text=True, capture_output=True)
+        snapshot = self.path.read_bytes()
+        skipped = plan()
+        self.assertEqual(skipped.returncode, 0, skipped.stderr)
+        self.assertEqual(self.path.read_bytes(), snapshot)
+        view = json.loads(skipped.stdout)
+        self.assertEqual([x["task"] for x in view["next_checks"]], ["review"])
+        self.assertEqual(view["deferred"], [{"task":"owner","revision":1}])
+        self.assertIn("Passer", hook(self.path,stop)["reason"])
+        self.assertEqual(hook(self.path, stop), {})
+        closed = json.loads(self.finish("review").stdout)
+        self.assertFalse(closed["next_checks"])
+        self.assertEqual(closed["deferred"], view["deferred"])
+        self.assertEqual(hook(self.path, stop), {})
+        record(self.db, str(self.project), "scope", "owner", 2, "ready", "new decision revalidated")
+        self.assertEqual(plan().returncode, 1)
+        argv[-2] = "2"
+        self.assertEqual(plan().returncode, 1)
+        self.assertEqual(self.db.execute("SELECT task,rev FROM tasks WHERE available=1").fetchall(),
+                         [("owner",2)])
 
     def test_refuse_newer_decision_and_broken_scope(self):
         """Late receipts and incomplete next steps cannot consume an assignment."""
@@ -194,6 +228,18 @@ class HookTests(unittest.TestCase):
         for token in ("secret", "private-"):
             self.assertNotIn(token, reply + stop)
         self.assertEqual(hook(self.db, self.stop), {})
+
+    def test_decision_guidance_and_duplicate_handback(self):
+        """Check human escalation guidance on fresh and delegated turns without re-sending."""
+        for event in [self.stop,
+                      self.stop | dict(hook_event_name="PostToolUse", tool_name="Agent",
+                                       tool_use_id="child", tool_response="private_result")]:
+            with self.subTest(event=event["hook_event_name"]):
+                result = hook(self.db, event)
+                self.assertIn("gates.py show", str(result))
+                self.assertIn("sans fait nouveau", str(result))
+                self.assertNotIn("private_result", str(result))
+                self.assertEqual(hook(self.db, event), {})
 
     def test_inconsistent_scope_preserves_stop_and_human_invalidation(self):
         """A new prompt still invalidates readiness, an invalid Stop spends nothing."""

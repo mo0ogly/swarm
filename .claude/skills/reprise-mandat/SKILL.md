@@ -6,7 +6,7 @@ description: Reprendre une tâche déjà autorisée, rendre son résultat ou jus
 
 À chaque reprise, remise ou revue, suivre la [décision selon les preuves disponibles](references/controle.md#passer-dune-remise-à-la-suite). Relire la dernière décision humaine, identifier la tâche exacte et vérifier le retour chez son demandeur. Enchaîner les suites autorisées, y compris les tâches indépendantes.
 
-Inscrire dans la fiche de suivi du projet le responsable, la révision, la décision, la dépendance et le fait qui autorisera la reprise. Enregistrer les tâches suivies avec la procédure du [contrôle de fin de tour](references/controle.md). Vérifier toute évolution sur le parcours concerné.
+Consigner le responsable, la révision, la décision et la condition de reprise. [Différer ou passer une validation humaine](references/controle.md#différer-ou-passer-une-validation-humaine) selon le mandat. Une dispense explicite et vérifiée vaut pour cette seule validation. Poursuivre sans seconde confirmation si les autres conditions sont réunies. Aucun silence, hook ou rappel ne crée de dispense.
 
 Avant de rendre la main dans une discussion de travail, même si le registre est vide, retrouver le dernier mandat dans le fil, ouvrir la fiche correspondante dans le référentiel de suivi et rapprocher les tâches attribuées des reçus de même révision. Poursuivre les suites encore autorisées et possibles dans le tour, puis rendre la preuve au demandeur. Respecter toute pause, échéance ou décision plus récente. Si toutes les suites attendent, préciser le propriétaire et l’événement attendu.
 

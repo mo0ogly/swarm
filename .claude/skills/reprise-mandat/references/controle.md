@@ -110,9 +110,33 @@ Dès réception d’une remise, confronter le candidat, la révision, le verdict
        /usr/bin/python3 -I -B ~/.codex/skills/reprise-mandat/scripts/reprise.py handoff --expect-project "$PROJET_ATTRIBUE" --session "$SESSION" --task "$TACHE" --revision "$REVISION" --receipt "$REFERENCE_VERIFIEE"
 
 3. La commande exige un registre existant. Une transaction SQLite relit la révision sous verrou et n’accepte que `ready` ou `external`. Elle conserve l’ancienne décision et les références dans `verified_returns`, inscrit `delivered` à la révision suivante et retire la seule marque concernée. La limite de révision est celle de l’entier signé SQLite. Un conflit, un doublon ou une erreur pendant la transaction ne valide aucune remise. Après erreur ou perte de la sortie, relire la révision persistée et le reçu avant de décider. Ne jamais incrémenter à l’aveugle.
-4. Reprendre chaque élément de `next_checks`. Pour `recheck_authority_and_effects`, vérifier les droits et les effets avant d’engager la suite, même si le rappel est consommé. Pour `read_owner_receipt`, lire le tour attribué avant tout renvoi. Pour `await_authorized_decision`, vérifier la pièce ou la décision nouvelle. `final_check` impose le rapprochement du projet et du demandeur même quand la liste est vide. Ces indications ne portent aucune décision de métier et ne lancent rien.
+4. Reprendre chaque élément de `next_checks`. Pour `recheck_authority_and_effects`, vérifier les droits et les effets avant d’engager la suite, même si le rappel est consommé. Pour `read_owner_receipt`, lire le tour attribué avant tout renvoi. Les attentes humaines figurent séparément dans `deferred`. `final_check` impose le rapprochement du projet et du demandeur même quand la liste est vide. Ces indications ne portent aucune décision de métier et ne lancent rien.
 
 **EN** · After independently checking the result in the requester’s thread, use `handoff` with the current assignment revision. The local ledger preserves the old assignment and returns all outstanding checks. Re-read persisted state after any lost response. No automatic retry or acceptance.
+
+### Différer ou passer une validation humaine
+
+**Différer** est automatique dans `handoff` et dans `pending --next` avec projet et session exacts. La variante `pending --defer` exige aussi `--expect-task` et `--expect-revision` et vérifie que la décision attendue est toujours humaine. Ces lectures ne changent aucune ligne. Conserver dans le suivi le titulaire, la portée, la dépendance et son événement de reprise. Traiter les tâches indépendantes après vérification de leur autonomie. Si aucune suite ne reste possible, finir le tour sans exiger une réponse. Une question déjà transmise ne doit pas revenir sans fait nouveau.
+
+**Passer** exige une instruction explicite du titulaire. Une seule décision peut couvrir toutes ses validations dans un mandat et un périmètre définis. Vérifier la source originale et les droits en dehors du script. Ne jamais déduire une dispense d’une consigne de méthode, d’un silence, d’une étiquette de rôle ou d’un hook. La mention d’un auteur n’authentifie personne. Le coordinateur reste responsable de rapprocher les instructions plus récentes du registre avant chaque effet.
+
+1. Depuis le répertoire de référence, lire la décision durable, même après redémarrage ou transmission. La clé associe projet résolu, mandat stable et titulaire. Un autre répertoire, y compris un autre checkout, ne reprend pas cette clé automatiquement. Pour une transmission, le coordinateur retrouve le projet de référence sans copier les droits. Utiliser uniquement des identifiants et références non sensibles, visibles sur la ligne de commande.
+
+       G="$HOME/.codex/skills/reprise-mandat/scripts/gates.py"
+       python3 -I -B "$G" show --expect-project "$PROJET_ATTRIBUE" --mandate "$MANDAT" --author "$TITULAIRE"
+
+2. Consigner une seule fois la décision vérifiée. La version antérieure est celle retournée par `show`, zéro pour une première décision. La portée est un identifiant exact et stable, sans joker ni héritage de préfixe. Un mandat ne possède qu’une portée active par titulaire. Pour la restreindre, remplacer la portée par une plus étroite avec une instruction nouvelle. Pour retirer la dispense, utiliser `revoke` au lieu de `allow` avec la portée courante et la référence du retrait. Le retrait ou la restriction humaine prime immédiatement. Une nouvelle version suspend les anciennes applications encore courantes et conserve les remises et décisions ultérieures. Un travail déjà en cours doit être rapproché séparément.
+
+       python3 -I -B "$G" allow --expect-project "$PROJET_ATTRIBUE" --mandate "$MANDAT" --author "$TITULAIRE" --scope "$PORTEE" --previous "$VERSION" --instruction-ref "$INSTRUCTION" --authority-ref "$HABILITATION"
+
+3. À chaque attente humaine relevant de ce titulaire, vérifier la portée et l’état des effets puis appliquer la décision existante sans nouvelle sollicitation. La référence de validation correspond exactement au champ evidence de la ligne human. Elle désigne une occurrence unique. Ne jamais présenter comme sienne une décision d’un tiers. Le registre historique ne contient pas l’identité du titulaire de chaque ligne. Le coordinateur doit la vérifier dans la pièce d’origine.
+
+       python3 -I -B "$G" skip --expect-project "$PROJET_ATTRIBUE" --mandate "$MANDAT" --author "$TITULAIRE" --scope "$PORTEE" --session "$SESSION" --task "$TACHE" --revision "$REVISION" --gate-ref "$REFERENCE_VALIDATION" --checks-ref "$CONTROLES"
+
+4. Si une pièce technique ou externe manque, utiliser `--blocked-ref "$PIECE_MANQUANTE"` à la place de `--checks-ref`. La transaction relit la politique et l’attente, puis consigne une application dans `human_waivers` liée à `human_policies`. La tâche passe à la révision suivante en `ready` après revalidation ou `external` s’il manque la pièce. Pour la suite autorisée, avancer sans seconde confirmation. Après une erreur, relire la décision et la tâche avant toute reprise. Le script ne crée aucun droit, ne qualifie aucun contrôle et ne lance pas un client. Un hook guide le coordinateur, sans interpréter les mots d’une conversation.
+5. Pour une décision hors mandat, rechercher les pièces, préparer une recommandation motivée et ses conséquences, puis vérifier le reçu du demandeur avant tout autre envoi. Ne pas solliciter la personne sans fait nouveau. Si seule une décision différée subsiste, le tour peut se terminer.
+
+**EN** · One explicit instruction can cover the owner's human gates throughout a named mandate. Consult the current policy on each handover, validate ownership and scope independently and apply it once per gate, without asking again. A newer restriction or revocation takes priority. Deferral leaves human gates intact. No hook authenticates an instruction or overrides a third party or technical check.
 
 ### Délégations et remise au parent
 

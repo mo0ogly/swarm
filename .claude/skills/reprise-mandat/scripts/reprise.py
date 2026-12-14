@@ -95,6 +95,15 @@ def record(db, project, session, task, rev, state, evidence):
 
 
 
+SKIP_DECISIONS = (
+    " Passer / skip : retrouve la décision explicite dans gates.py show. Vérifie le périmètre, "
+    "le titulaire et les retraits. Applique une dispense valable sans redemander confirmation, "
+    "puis poursuis si les autres contrôles passent. Ne contourne aucun droit de tiers. "
+    "Tranche dans ton mandat. Diffère toute décision hors mandat "
+    "avec son responsable et sa condition de retour. Suspends seulement la suite dépendante. "
+    "Poursuis les travaux indépendants autorisés. Sans autre suite, termine le tour sans "
+    "exiger une réponse. Ne sollicite pas à nouveau sans fait nouveau. Aucun accord implicite."
+)
 CHILD_CHECK = (
     "Contrôle de la tâche déléguée. Vérifie uniquement le mandat reçu et son résultat. "
     "Si une étape autorisée reste inachevée, poursuis-la maintenant et rends le résultat "
@@ -102,7 +111,7 @@ CHILD_CHECK = (
     "ne répète aucun effet. Après chaque résultat, vérifie la prochaine action de ton mandat. "
     "Une suspension locale laisse avancer les autres tâches indépendantes autorisées. "
     "Si tout est livré ou bloqué, indique la preuve ou le fait qui permettra la reprise."
-)
+) + SKIP_DECISIONS
 PARENT_CHECK = (
     "En cas de délégation, vérifie la remise avant de conclure. Une étape intermédiaire "
     "ne clôt pas la tâche. Si nécessaire, poursuis toi-même la suite autorisée avec "
@@ -110,7 +119,7 @@ PARENT_CHECK = (
     "Distingue accusé, remise vérifiée et fin de l'objectif. Dès que la remise est vérifiée, "
     "rapproche la prochaine action de ses préconditions et engage-la si elle est autorisée. "
     "Respecte toute pause, tout retrait et les limites du mandat."
-)
+) + SKIP_DECISIONS
 
 
 def delegation_check(db, scope, event, payload, turn_id):
@@ -298,7 +307,8 @@ def hook(path, payload):
                 )
                 db.execute("DELETE FROM late_ready WHERE project=? AND session=?", scope)
                 return {"hookSpecificOutput": {
-                    "hookEventName": "UserPromptSubmit", "additionalContext": RECONCILE + (summary or outstanding_summary(db, scope))
+                    "hookEventName": "UserPromptSubmit",
+                    "additionalContext": RECONCILE + SKIP_DECISIONS + (summary or outstanding_summary(db, scope))
                 }}
 
             check = db.execute(
@@ -398,6 +408,24 @@ def pending(path, project, session, *, expect_project=None, expected=None):
     return result
 
 
+def follow_up(view):
+    """Partition a validated snapshot into checks and deferred decisions.
+
+    Every ready task remains visible after reminder consumption. Deferring a
+    human choice neither mutates it nor establishes dependency independence.
+    No client is launched. The operator must still review project and receipts.
+    """
+    checks = {"ready": "recheck_authority_and_effects", "external": "read_owner_receipt"}
+    return {
+        "next_checks": [
+            {"task": row["task"], "revision": row["revision"], "check": check}
+            for group, check in checks.items() for row in view[group]
+        ],
+        "deferred": [{"task": row["task"], "revision": row["revision"]} for row in view["human"]],
+        "final_check": "reconcile_project_and_requester",
+    }
+
+
 def handoff(path, expected_project, session, task, revision, receipt):
     """Record an operator-verified handback and return outstanding checks.
 
@@ -446,12 +474,7 @@ def handoff(path, expected_project, session, task, revision, receipt):
             after, _ = scoped_tasks(db, key[:2], (task, revision + 1))
             if after["expected_state"] != "delivered":
                 raise InvalidDecision("handback did not persist")
-            checks = {"ready": "recheck_authority_and_effects", "external": "read_owner_receipt",
-                      "human": "await_authorized_decision"}
-            return {"delivered_revision": revision + 1, "next_checks": [
-                {"task": row["task"], "revision": row["revision"], "check": check}
-                for group, check in checks.items() for row in after[group]
-            ], "final_check": "reconcile_project_and_requester"}
+            return {"delivered_revision": revision + 1, **follow_up(after)}
     finally:
         db.close()
 
@@ -467,6 +490,8 @@ def main():
     inquiry.add_argument("--expect-project", help="require assigned absolute cwd and known session")
     inquiry.add_argument("--expect-task", help="require the assigned task and revision")
     inquiry.add_argument("--expect-revision", type=int, help="exact positive decision revision")
+    inquiry.add_argument("--next", action="store_true", help="show checks separately from deferred decisions")
+    inquiry.add_argument("--defer", action="store_true", help="defer an exact human decision without mutation")
     returned = sub.add_parser("handoff", help="record an independently verified receipt once")
     for field in ("expect-project", "session", "task", "receipt"):
         returned.add_argument("--" + field, required=True)
@@ -495,9 +520,17 @@ def main():
                     or a.expect_revision is None or a.expect_revision < 1):
                 inquiry.error("provide --expect-project, --expect-task and positive --expect-revision together")
             expected = (a.expect_task, a.expect_revision)
+        if a.defer and expected is None:
+            inquiry.error("--defer requires the assigned project, task and revision")
+        if a.next and not a.expect_project:
+            inquiry.error("--next requires --expect-project")
         try:
             result = pending(state_path(), str(Path.cwd().resolve()), a.session,
                              expect_project=a.expect_project, expected=expected)
+            if a.defer and result.get("expected_state") != "human":
+                raise InvalidDecision("only a current human decision can be deferred")
+            if a.next or a.defer:
+                result.update(follow_up(result))
         except (OSError, sqlite3.Error) as error:
             reason = error.strerror if isinstance(error, OSError) else str(error)
             parser.exit(1, f"pending: cannot read register: {reason}\n")
