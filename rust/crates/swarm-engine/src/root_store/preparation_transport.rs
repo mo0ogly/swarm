@@ -23,7 +23,9 @@ impl RootStore {
     /// echoed like the last-use transport decision, closing the claim→send
     /// TOCTOU. `prompt` is the exact string passed to the transport. It must
     /// match the owned turn before any receipt lookup. With no receipt matching
-    /// (preparation_id, provider, request_hash), no Trust state is read.
+    /// (preparation_id, provider, request_hash), protected history requires
+    /// a new admission before HTTP. Only an unmatched preparation with no
+    /// protected history takes the legacy path. History read errors propagate.
     /// With at least one matching receipt, the full admission capsule is
     /// re-verified — principal taken from the producer-written record, never
     /// supplied; instance, revisions, policy digest, every source re-join and
@@ -108,12 +110,10 @@ fn authorize_transport(
     transport: Transport<'_>,
 ) -> Result<(), E> {
     let cli = matches!(transport, Transport::Cli);
-    let history = if cli {
-        let p = super::preparation_read::stored(&root.db, &custody.turn.preparation_id)?;
-        super::preparation_read::recorded_turn_keys(&root.db, &p)?
-    } else {
-        Vec::new()
-    };
+    // A changed event or provider does not erase the preparation's history.
+    // Use the same producer keys as the dialogue reader for both transports.
+    let p = super::preparation_read::stored(&root.db, &custody.turn.preparation_id)?;
+    let history = super::preparation_read::recorded_turn_keys(&root.db, &p)?;
     let exact = |a: &Admission| {
         a.captured.preparation_id == custody.turn.preparation_id
             && a.captured.provider == custody.turn.provider
@@ -141,10 +141,12 @@ fn authorize_transport(
     if matched.is_empty() {
         // A new event can carry an earlier classified answer in its prompt.
         if protected_history {
-            return Err(E::Refused("blp-cli-destination-unverified"));
+            return Err(E::Refused(match transport {
+                Transport::Http { .. } => "blp-transport-admission-required",
+                Transport::Cli => "blp-cli-destination-unverified",
+            }));
         }
-        // Legacy fast path: nothing classified was admitted for this exact
-        // intent; proceed without reading any Trust state.
+        // No visible receipt matches the current turn or its preparation history.
         return Ok(());
     }
     // Classified send path: mirror the last-use transport decision.

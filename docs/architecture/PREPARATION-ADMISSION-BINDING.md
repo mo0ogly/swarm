@@ -613,8 +613,15 @@ Un même texte ne suffit pas. Une provenance absente entraîne
 `blp-preparation-provenance-required`, une divergence de ces champs
 `blp-transport-source-changed`. Les erreurs d’encodage gardent leur cause.
 Le scénario isolé remplace une enveloppe v3 par une v1 sans provenance,
-attend le refus puis restaure les octets et vérifie la reprise. Le parcours
-sans admission correspondante reste inchangé. Sources non compilées,
+attend le refus puis restaure les octets et vérifie la reprise. Si le tour HTTP ne possède pas d’admission exacte mais qu’un
+tour enregistré de cette préparation possède un reçu, le moteur refuse
+avant la construction de la requête avec `blp-transport-admission-required`.
+Un autre événement ou fournisseur ne suffit pas à autoriser cet historique.
+Une publication incomplète détectée reste prioritaire. Rapprocher les pièces
+puis soumettre une intention autorisée avec sa propre admission, sans
+rejouer automatiquement. En l’absence de correspondance et après lecture
+réussie, le parcours historique subsiste. La perte simultanée des deux
+pièces reste indétectable sans référence indépendante. Sources non compilées,
 scénario non exécuté, aucun effet chez un fournisseur établi.
 
 ### BF25 — contrôle avant remise au fournisseur CLI

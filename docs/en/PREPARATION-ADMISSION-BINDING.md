@@ -571,7 +571,14 @@ Missing provenance yields `blp-preparation-provenance-required`, differing
 fields yield `blp-transport-source-changed`. Encoding errors keep their
 cause. The isolated scenario replaces a v3 envelope with v1 lacking
 provenance, expects refusal, restores the bytes and checks recovery.
-The unmatched path remains unchanged. Uncompiled source, unexecuted
+When an HTTP turn has no exact admission but a recorded
+turn in this preparation has a receipt, the gate refuses before request
+construction with `blp-transport-admission-required`. A new event or provider
+cannot authorize that history. Detected incomplete publication still takes
+precedence. Reconcile evidence, then submit an authorized intent with its
+own admission. Never retry automatically. A successful scan with no matches
+retains the legacy path. Loss of both records remains undetectable without
+an independent reference. Uncompiled source, unexecuted
 scenario, no provider effect established.
 
 ### BF25 — checks before handing text to a CLI provider

@@ -293,7 +293,8 @@ fn finish_legacy_turn(f: &Fixture) {
 }
 
 /// The worker-side gate reuses the shared admission/destination decision for the
-/// turn it owns. The legacy zero-admission path stays byte-identical (straight
+/// turn it owns. A new event with protected history needs its own admission.
+/// The legacy zero-admission path still passes with no protected history (straight
 /// Ok); an admitted but unattributed destination refuses; a tampered token
 /// refuses custody; a matching attribution authorizes with nothing reserved.
 #[test]
@@ -486,6 +487,39 @@ fn worker_gate_refuses_unauthorized_and_passes_bound_sends() {
     f.root
         .preparation_worker_finish(&turn.id, None, None, "fixture-no-contact", &mut environment)
         .unwrap();
+
+    // Same preparation and attributed endpoint, new intent without its own
+    // admission. Only the prior recorded turn matches the protected receipt.
+    let unadmitted = serde_json::to_vec(&f.request("new-transport")).unwrap();
+    let later = f.root.preparation_send(
+        &unadmitted, &mut environment, Some("fixture-sender-token"),
+    ).unwrap();
+    let later_token = f.register(&later.id);
+    let later_prompt = f.claim_prompt(&later.id, &later_token);
+    let before_gate = read_reservations(&f.path);
+    let check = || f.root.preparation_worker_transport_gate(
+        &later.id, &later_token, "https://example.invalid/v1", "fixed-model", &later_prompt,
+    );
+    let Err(swarm_engine::RootStoreError::Refused(code)) = check() else {
+        panic!("expected an explicit HTTP refusal for protected history");
+    };
+    assert_eq!(code, "blp-transport-admission-required");
+    fs::rename(&receipt, &pending).unwrap();
+    let interrupted = check();
+    fs::rename(&pending, &receipt).unwrap();
+    assert!(matches!(interrupted, Err(swarm_engine::RootStoreError::Refused(
+        "blp-admission-recovery-required"
+    ))));
+    assert!(matches!(check(), Err(swarm_engine::RootStoreError::Refused(
+        "blp-transport-admission-required"
+    ))));
+    assert_eq!(read_reservations(&f.path), before_gate);
+    let refused = f.root.preparation_worker_finish(
+        &later.id, None, None, code, &mut environment,
+    ).unwrap();
+    assert_eq!(refused.status, "failed");
+    assert_eq!(refused.error, code);
+    assert!(refused.answer.is_none());
     let fixture_path = f.path.clone();
     f.close();
     std::fs::remove_dir_all(&fixture_path).ok();
