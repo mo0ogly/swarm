@@ -2,13 +2,15 @@
 import hashlib
 import json
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from launch import RecoveryError, control, register, run
+from launch import RecoveryError, control, inspect, register, run
+from operation import acknowledge
 
 
 class ReleasableStream:
@@ -72,7 +74,7 @@ class LaunchTests(unittest.TestCase):
         self.manifest.write_text(json.dumps(self.data | overrides))
         return register(self.spool, self.manifest)
 
-    def fixture(self, initial_exit, include_receipt=False):
+    def fixture(self, initial_exit, include_receipt=False, *, start_codex_turn=True):
         """Return a launcher with a native held child and synthetic CLI JSON events."""
         def launch(argv, *, cwd, stdin, stdout, stderr, start_new_session):
             """Model a new CLI and its single native resume; never start a client."""
@@ -98,8 +100,10 @@ class LaunchTests(unittest.TestCase):
 
             self.assertNotIn("--resume", argv)
             self.assertNotIn("resume", argv)
-            final = ([{"type": "item.completed", "item": {"type": "agent_message", "text": "EXPECTED"}}]
-                     if include_receipt else [])
+            final = [{"type": "turn.started"}] if not is_claude and start_codex_turn else []
+            if include_receipt:
+                final.append({"type": "item.completed",
+                              "item": {"type": "agent_message", "text": "EXPECTED"}})
             if initial_exit == 0:
                 final.append({"type": "turn.completed"})
             code = ("import sys; print(sys.argv[1], flush=True); sys.stdin.read(); "
@@ -113,6 +117,46 @@ class LaunchTests(unittest.TestCase):
             self.addCleanup(child.stdout.close)
             return ChildFixture(child, argv)
         return launch
+
+    def test_inspect_distinguishes_local_result_and_operator_pause(self):
+        """Inspection preserves a prior result and never claims a new attempt."""
+        job = self.register()
+        self.assertEqual(inspect(job)["next_check"], "check_initial_launch_eligibility")
+        control(job, "paused")
+        self.assertEqual(inspect(job)["next_check"], "respect_operator_decision")
+        job = self.register(revision=2)
+        run(job, launcher=self.fixture(0, include_receipt=True))
+        result = inspect(job)
+        self.assertEqual(result["phase"], "result")
+        self.assertEqual(result["next_check"], "verify_requester_receipt")
+        self.assertFalse((job / "attempts.sqlite").exists())
+
+    def test_model_is_pinned_for_initial_and_resume_without_global_config(self):
+        """One Codex model from the manifest appears in both command lines."""
+        for overrides in ({"model": None}, {"model": "--config"}, {"model": "bad model"},
+                          {"model": "a" * 129}, {"model": "gpt-6.2-sol", "client": "claude"}):
+            with self.subTest(overrides=overrides), self.assertRaisesRegex(
+                RecoveryError, "invalid explicit Codex model"
+            ):
+                self.register(**overrides)
+
+        job = self.register(model="gpt-6.2-sol")
+
+        def wake(*args):
+            """Reconcile the simulated interruption without a second inscription."""
+            status = json.loads((job / "status.json").read_text())
+            control(job, "confirm", status["initial_sha256"], "fixture assessment")
+            return [], [], []
+
+        with patch("launch.select.select", side_effect=wake):
+            run(job, launcher=self.fixture(9))
+        initial, resumed = self.launches
+        for command in (initial, resumed):
+            self.assertEqual(command[command.index("--model") + 1], "gpt-6.2-sol")
+        self.assertNotIn("resume", initial)
+        self.assertIn("resume", resumed)
+        self.assertEqual(initial[-1], self.data["request"])
+        self.assertTrue(resumed[-1].endswith(self.data["request"]))
 
     def test_validate_register_and_refuse_second_start(self):
         """A narrow checked manifest reserves one directory and one initial execution."""
@@ -153,8 +197,54 @@ class LaunchTests(unittest.TestCase):
                 self.assertTrue(result["resumed"])
                 self.assertEqual(result["session"], self.session)
                 self.assertEqual(len(self.launches), 2)
-                self.assertTrue((job / result["claim"] / "stdout.jsonl").is_file())
-                self.assertTrue((job / "attempts.sqlite").is_file())
+                claim = result["claim"]
+                receipt = result["receipt_sha256"]
+                journal = job / "attempts.sqlite"
+                raw = (job / claim / "stdout.jsonl").read_bytes()
+                self.assertEqual(hashlib.sha256(raw).hexdigest(), receipt)
+                self.assertEqual(inspect(job)["next_check"], "verify_requester_receipt")
+                with sqlite3.connect(journal) as db:
+                    before = db.execute(
+                        "SELECT session, revision, state, acknowledgement FROM attempts"
+                    ).fetchone()
+                    self.assertEqual(before, (self.session, rev, "received", None))
+                    with self.assertRaises(RecoveryError):
+                        acknowledge(journal, claim, "0" * 64, "fixture requester receipt")
+                    acknowledge(journal, claim, receipt, "fixture requester receipt")
+                    after = db.execute(
+                        "SELECT session, revision, state, acknowledgement FROM attempts"
+                    ).fetchone()
+                    self.assertEqual(after, (self.session, rev, "delivered", "fixture requester receipt"))
+                    with self.assertRaises(RecoveryError):
+                        acknowledge(journal, claim, receipt, "duplicate acknowledgement")
+
+    def test_codex_thread_id_without_started_turn_is_not_recoverable(self):
+        """An ID alone must not open reconciliation or create a recovery claim."""
+        job = self.register()
+        with self.assertRaisesRegex(RecoveryError, "initial Codex turn is not uniquely started"):
+            run(job, launcher=self.fixture(9, start_codex_turn=False))
+        self.assertEqual(len(self.launches), 1)
+        self.assertFalse((job / "attempts.sqlite").exists())
+        self.assertEqual(json.loads((job / "status.json").read_text())["phase"], "blocked")
+
+    def test_changed_confirmed_trace_never_claims_recovery(self):
+        """Refuse even valid initial events if the confirmed bytes changed."""
+        job = self.register()
+
+        def wake(*args):
+            """Confirm the original trace, then replace it with a different valid trace."""
+            status = json.loads((job / "status.json").read_text())
+            control(job, "confirm", status["initial_sha256"], "fixture assessment")
+            with (job / "initial.jsonl").open("ab") as trace:
+                trace.write(b"\n")
+            return [], [], []
+
+        with patch("launch.select.select", side_effect=wake):
+            with self.assertRaisesRegex(RecoveryError, "initial trace changed"):
+                run(job, launcher=self.fixture(9))
+        self.assertEqual(len(self.launches), 1)
+        self.assertFalse((job / "attempts.sqlite").exists())
+        self.assertEqual(json.loads((job / "status.json").read_text())["phase"], "blocked")
 
     def test_pause_or_withdraw_never_launches_resume(self):
         """Operator decisions unblock the wait without granting retry."""

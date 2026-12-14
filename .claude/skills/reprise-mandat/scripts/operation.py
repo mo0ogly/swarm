@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 from uuid import UUID, uuid4
@@ -14,6 +15,60 @@ from reprise import pending
 
 class RecoveryError(RuntimeError):
     """The supervisor must reconcile the failed or uncertain attempt."""
+
+
+def unique_fields(items):
+    """Reject duplicate keys at any depth before using evidence or decisions."""
+    data = dict(items)
+    if len(data) != len(items):
+        raise RecoveryError("duplicate record field")
+    return data
+
+
+def read_events(mandate, raw):
+    """Decode a dedicated no-tool transcript or require manual reconciliation.
+
+    Apply identical identity and tool checks before recovery and at receipt.
+    No client is launched. The trace cannot attest unreported external effects.
+    """
+    events = [json.loads(line, object_pairs_hook=unique_fields)
+              for line in raw.decode("utf-8").split("\n") if line.strip()]
+    if not events or any(not isinstance(e, dict) for e in events):
+        raise RecoveryError("missing or malformed native events")
+    if mandate.client == "codex":
+        started = False
+        for event in events:
+            kind = event.get("type")
+            if event.get("thread_id", mandate.session) != mandate.session:
+                raise RecoveryError("foreign Codex session")
+            if kind == "turn.started":
+                if started:
+                    raise RecoveryError("ambiguous Codex turn")
+                started = True
+            elif kind in ("item.started", "item.updated", "item.completed"):
+                item = event.get("item")
+                if not started or not isinstance(item, dict) or item.get("type") not in (
+                        "reasoning", "agent_message"):
+                    raise RecoveryError("unapproved item in Codex trace")
+            elif kind not in ("thread.started", "turn.completed", "turn.failed", "error"):
+                raise RecoveryError("unknown Codex event")
+        if not started:
+            raise RecoveryError("initial Codex turn is not uniquely started")
+    elif mandate.client == "claude":
+        for event in events:
+            if event.get("session_id", mandate.session) != mandate.session:
+                raise RecoveryError("foreign Claude session")
+            if event.get("type") in ("assistant", "user"):
+                content = event.get("message", {}).get("content")
+                if not isinstance(content, list) or any(
+                        not isinstance(b, dict) or b.get("type") not in
+                        ("text", "thinking", "redacted_thinking") for b in content):
+                    raise RecoveryError("unapproved block in Claude trace")
+            elif event.get("type") not in ("system", "result", "rate_limit_event"):
+                raise RecoveryError("unknown Claude event")
+    else:
+        raise RecoveryError("unsupported client")
+    return events
 
 
 class InitialOutcome(Enum):
@@ -37,6 +92,8 @@ class Mandate:
     owner: str
     requester: str
     expected_receipt: str
+    model: str | None = None
+    request: str | None = None
 
 
 @dataclass(frozen=True)
@@ -75,16 +132,24 @@ class HeldProcess:
         return cls(mandate, child, initial_stdout.resolve(strict=True))
 
     def verify_initial_receipt_absent(self):
-        """Check owned initial stdout after exit. Reject any completed or ambiguous run."""
+        """Return the digest of the started initial turn's checked trace.
+
+        Codex can expose a thread ID before any turn has started. That partial
+        trace never admits a recovery claim. The check is necessary, while
+        native resume can still refuse an unavailable session.
+        """
         mandate = self.mandate
         try:
-            events = [json.loads(line) for line in self.initial_stdout.read_text().splitlines() if line.strip()]
+            raw = self.initial_stdout.read_bytes()
+            events = read_events(mandate, raw)
             if mandate.client == "codex":
                 sessions = [event["thread_id"] for event in events if event["type"] == "thread.started"]
                 messages = [event["item"]["text"] for event in events if event["type"] == "item.completed"
                             and event["item"]["type"] == "agent_message"]
                 terminal = any(event["type"] in ("turn.completed", "turn.failed", "error")
                                for event in events)
+                if events[0]["type"] != "thread.started":
+                    raise RecoveryError("initial Codex turn is not uniquely started")
             else:
                 sessions = [event["session_id"] for event in events
                             if event["type"] == "system" and event.get("subtype") == "init"]
@@ -96,6 +161,7 @@ class HeldProcess:
             raise RecoveryError("initial receipt is indeterminate") from error
         if sessions != [mandate.session] or terminal or found:
             raise RecoveryError("initial session or receipt requires reconciliation")
+        return hashlib.sha256(raw).hexdigest()
 
     def verify_interrupted(self):
         """Require observed abnormal exit of the held child and an empty group."""
@@ -109,6 +175,19 @@ class HeldProcess:
         raise RecoveryError("the held process group still exists")
 
 
+def codex_model_args(client, model):
+    """Validate a task-scoped Codex model identifier and encode fixed CLI options.
+
+    This checks syntax and client, not model availability or entitlement. No
+    arbitrary options or provider overrides can enter via the identifier.
+    """
+    if client != "codex" or not isinstance(model, str) or not re.fullmatch(
+        r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}", model
+    ):
+        raise RecoveryError("invalid explicit Codex model")
+    return ["--model", model]
+
+
 def resume_argv(mandate):
     """Verify the pinned entry executable and use the explicit native resume ID."""
     executable = mandate.executable
@@ -119,9 +198,19 @@ def resume_argv(mandate):
             raise RecoveryError("CLI executable changed")
     prompt = ("Reprends la dernière demande autorisée dans cette session. "
               "Qualification de lecture seule : n’utilise aucun outil et rends uniquement le reçu attendu.")
+    if mandate.request is not None:
+        if (not isinstance(mandate.request, str) or not mandate.request.strip()
+                or len(mandate.request) > 4096 or "\0" in mandate.request):
+            raise RecoveryError("invalid registered read-only request")
+        # A thread can be recoverable before its original prompt is persisted.
+        # This is the exact read-only request hashed by the approved manifest.
+        prompt += "\n\nDemande approuvée enregistrée :\n" + mandate.request
+    model_args = codex_model_args(mandate.client, mandate.model) if mandate.model is not None else []
     if mandate.client == "codex":
-        return [str(executable), "-s", "read-only", "exec",
+        return [str(executable), "-s", "read-only", *model_args, "exec",
                 "--skip-git-repo-check", "--json", "resume", mandate.session, prompt]
+    if mandate.client != "claude":
+        raise RecoveryError("unsupported client")
     return [str(executable), "--print", "--verbose", "--output-format", "stream-json",
             "--tools", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
             "--resume", mandate.session, prompt]
@@ -130,43 +219,43 @@ def resume_argv(mandate):
 def verify_receipt(mandate, stdout, returncode):
     """Require native success, the exact resumed ID and the expected final result."""
     if returncode != 0:
-        raise RecoveryError("resumed CLI did not exit successfully")
+        raise RecoveryError(f"CLI did not exit successfully (code {returncode})")
+    return receipt_stream_digest(mandate, stdout)
+
+
+def receipt_stream_digest(mandate, stdout):
+    """Validate retained session, output and tool restrictions on the same bytes.
+
+    Return the stream digest or raise RecoveryError. This read-only check does
+    not infer the process exit code or acknowledge delivery to the requester.
+    """
     try:
-        events = [json.loads(line) for line in stdout.read_text().splitlines() if line.strip()]
-        if not events or any(not isinstance(event, dict) for event in events):
-            raise ValueError("non-object event")
+        raw = stdout.read_bytes()
+        events = read_events(mandate, raw)
         if mandate.client == "codex":
             sessions = [event.get("thread_id") for event in events if event["type"] == "thread.started"]
             endings = [event["type"] for event in events
                        if event["type"] in ("turn.completed", "turn.failed", "error")]
-            items = [event["item"] for event in events
-                     if event["type"] in ("item.started", "item.updated", "item.completed")]
             messages = [event["item"]["text"] for event in events if event["type"] == "item.completed"
                         and event["item"]["type"] == "agent_message"]
             matched = (events[0]["type"] == "thread.started"
                        and events[-1]["type"] == "turn.completed"
                        and sessions == [mandate.session] and endings == ["turn.completed"]
-                       and messages and messages[-1].strip() == mandate.expected_receipt
-                       and all(item["type"] in ("reasoning", "agent_message") for item in items))
+                       and messages and messages[-1].strip() == mandate.expected_receipt)
         else:
             results = [event for event in events if event["type"] == "result"]
             sessions = [event.get("session_id") for event in events
                         if event["type"] == "system" and event.get("subtype") == "init"]
-            tool_used = any(block.get("type") in ("tool_use", "tool_result")
-                            for event in events if event["type"] in ("assistant", "user")
-                            for block in event.get("message", {}).get("content", [])
-                            if isinstance(block, dict))
             matched = (events[-1]["type"] == "result" and sessions == [mandate.session]
-                       and len(results) == 1 and not tool_used
+                       and len(results) == 1
                        and results[0]["session_id"] == mandate.session
                        and results[0]["subtype"] == "success" and not results[0].get("is_error")
                        and results[0]["result"].strip() == mandate.expected_receipt)
-    except (ValueError, KeyError, TypeError, AttributeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
         raise RecoveryError("invalid native receipt stream") from error
     if not matched:
         raise RecoveryError("native session, tool restriction or receipt did not match")
-    with stdout.open("rb") as source:
-        return hashlib.file_digest(source, "sha256").hexdigest()
+    return hashlib.sha256(raw).hexdigest()
 
 
 def claim(journal, mandate):
@@ -186,14 +275,17 @@ def claim(journal, mandate):
     return token
 
 
-def recover(held, ledger, journal, evidence_dir, admission, *, launcher=subprocess.Popen):
+def recover(held, ledger, journal, evidence_dir, admission, *,
+            confirmed_initial_sha256=None, launcher=subprocess.Popen):
     """Recover one held session. Leave an unresolved claim on any later failure.
 
     The caller supplies a trusted admission context bound to the exact mandate.
     It must enforce fresh pause, rights, owner, requester, budget and exclusive
     session ownership through child creation, raising on denial. Its yielded
     InitialOutcome must attest an involuntary interruption without a receipt. Its lifetime
-    ends before waiting for the child. No retries or approval bypass.
+    ends before waiting for the child. When an operator confirmed a specific
+    trace digest, the same bytes must pass receipt-absence validation before
+    claiming the attempt. No retries or approval bypass.
     """
     mandate = held.mandate
     if journal.resolve() == ledger.resolve() or (journal.exists() and ledger.exists()
@@ -205,7 +297,10 @@ def recover(held, ledger, journal, evidence_dir, admission, *, launcher=subproce
             raise RecoveryError("initial run is not confirmed as interrupted without receipt")
         argv = resume_argv(mandate)
         held.verify_interrupted()
-        held.verify_initial_receipt_absent()
+        checked_initial_sha256 = held.verify_initial_receipt_absent()
+        if (confirmed_initial_sha256 is not None
+                and checked_initial_sha256 != confirmed_initial_sha256):
+            raise RecoveryError("initial trace changed")
         decisions = pending(ledger, str(mandate.project), mandate.session)
         if not any(row["task"] == mandate.task and row["revision"] == mandate.revision
                    for row in decisions["ready"]):

@@ -21,8 +21,11 @@ RECONCILE = (
     "retraits, budgets, échéances et propriétaires. Une note seule ne donne aucun droit. "
     "Avant tout bilan, examiner les prochaines actions que la réponse allait proposer à Fabrice. "
     "Exécuter soi-même toute action déjà attribuée, autorisée et possible, et rendre le résultat. "
+    "Après chaque résultat, actualiser la décision et examiner la suite dans ce même tour. "
+    "Une validation de lot ne vaut pas clôture du projet. Une validation humaine finale "
+    "attendue ne suspend pas la préparation autorisée. "
     "Une preuve externe manquante bloque seulement la tâche qui en dépend. "
-    "Si tout est livré ou dépend d'une décision ou d'un événement, terminer."
+    "Si tout est livré ou bloqué, indiquer le responsable et le fait qui permettra la reprise."
 )
 
 
@@ -96,13 +99,16 @@ CHILD_CHECK = (
     "Contrôle de la tâche déléguée. Vérifie uniquement le mandat reçu et son résultat. "
     "Si une étape autorisée reste inachevée, poursuis-la maintenant et rends le résultat "
     "final au parent. Respecte pause, retrait, limites et droits. Ne redélègue pas, "
-    "ne répète aucun effet. Une suspension locale laisse avancer les autres tâches "
-    "indépendantes autorisées. Si tout est livré ou bloqué, termine."
+    "ne répète aucun effet. Après chaque résultat, vérifie la prochaine action de ton mandat. "
+    "Une suspension locale laisse avancer les autres tâches indépendantes autorisées. "
+    "Si tout est livré ou bloqué, indique la preuve ou le fait qui permettra la reprise."
 )
 PARENT_CHECK = (
     "En cas de délégation, vérifie la remise avant de conclure. Une étape intermédiaire "
     "ne clôt pas la tâche. Si nécessaire, poursuis toi-même la suite autorisée avec "
     "les éléments disponibles, sans relancer le délégué ni répéter un effet. "
+    "Distingue accusé, remise vérifiée et fin de l'objectif. Dès que la remise est vérifiée, "
+    "rapproche la prochaine action de ses préconditions et engage-la si elle est autorisée. "
     "Respecte toute pause, tout retrait et les limites du mandat."
 )
 
@@ -163,6 +169,27 @@ def delegation_check(db, scope, event, payload, turn_id):
     if child:
         return {"decision": "block", "reason": CHILD_CHECK}
     return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": PARENT_CHECK}}
+
+
+def outstanding_summary(db, scope):
+    """Summarize outstanding decisions inside the Stop transaction.
+
+    Count ready tasks even after their reminder has been consumed. Return
+    counts for this scope only, with no task IDs, private evidence or writes.
+    SQLite read errors propagate, leaving the Stop transaction uncommitted.
+    """
+    counts = dict(db.execute(
+        "SELECT state, COUNT(*) FROM tasks WHERE project=? AND session=? "
+        "AND state IN ('ready','human','external') GROUP BY state",
+        scope,
+    ))
+    return (
+        f" Registre de cette discussion : {counts.get('ready', 0)} prête(s), "
+        f"{counts.get('human', 0)} en attente humaine, "
+        f"{counts.get('external', 0)} en attente externe. "
+        "Les tâches prêtes incluent les rappels déjà consommés. "
+        "Le registre ne remplace pas le rapprochement du mandat et des reçus."
+    )
 
 
 def hook(path, payload):
@@ -279,8 +306,9 @@ def hook(path, payload):
                     "UPDATE tasks SET available=0 WHERE project=? AND session=? AND task=?",
                     (*scope, task[0]),
                 )
-                return {"decision": "block", "reason": REMINDER + " " + RECONCILE}
-            return {"decision": "block", "reason": "Contrôle de fin de tour. " + RECONCILE + " " + PARENT_CHECK}
+            summary = outstanding_summary(db, scope)
+            prefix = REMINDER if task is not None else "Contrôle de fin de tour."
+            return {"decision": "block", "reason": prefix + " " + RECONCILE + " " + PARENT_CHECK + summary}
     finally:
         db.close()
 

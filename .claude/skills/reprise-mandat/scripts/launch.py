@@ -16,14 +16,15 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 if __name__ == "__main__":
     # Isolated Python deliberately omits the script directory from sys.path.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from operation import (
-    HeldProcess, InitialOutcome, Mandate, RecoveryError, recover, resume_argv, verify_receipt,
+    HeldProcess, InitialOutcome, Mandate, RecoveryError, codex_model_args, recover, resume_argv,
+    receipt_stream_digest, unique_fields, verify_receipt,
 )
 from reprise import connect, record
 
@@ -45,7 +46,8 @@ class Request:
         data = self.fields
         return Mandate(data["client"], Path(data["executable"]), data["binary_sha256"],
                        Path(data["project"]), session, data["task"], data["revision"],
-                       data["owner"], data["requester"], data["expected_receipt"])
+                       data["owner"], data["requester"], data["expected_receipt"],
+                       data.get("model"), data["request"])
 
     @property
     def key(self):
@@ -59,15 +61,8 @@ def read_manifest(path):
         raw = source.read(16385)
     if len(raw) > 16384:
         raise RecoveryError("manifest is too large")
-    def unique_fields(items):
-        """Reject conflicting duplicate manifest keys before validation."""
-        data = dict(items)
-        if len(data) != len(items):
-            raise RecoveryError("duplicate manifest field")
-        return data
-
     data = json.loads(raw, object_pairs_hook=unique_fields)
-    if not isinstance(data, dict) or set(data) != FIELDS:
+    if not isinstance(data, dict) or not FIELDS <= data.keys() <= FIELDS | {"model"}:
         raise RecoveryError("manifest fields do not match the contract")
     for key in FIELDS - {"revision"}:
         value = data[key]
@@ -76,6 +71,8 @@ def read_manifest(path):
             raise RecoveryError(f"invalid manifest field: {key}")
     if data["client"] not in ("codex", "claude") or data["scope"] != "read-only":
         raise RecoveryError("unsupported client or scope")
+    if "model" in data:
+        codex_model_args(data["client"], data["model"])
     if type(data["revision"]) is not int or data["revision"] <= 0 or data["revision"] > 2**63-1:
         raise RecoveryError("invalid revision")
     if not re.fullmatch(r"[a-f0-9]{64}", data["binary_sha256"]):
@@ -158,11 +155,130 @@ def register(spool, manifest):
 
 
 def snapshot(job, req):
-    """Read the operator control and reject a different registered manifest."""
-    decision = json.loads((job / "control.json").read_text())
+    """Read a decision for this exact registration. Invalid records refuse."""
+    try:
+        decision = json.loads((job / "control.json").read_text(), object_pairs_hook=unique_fields)
+    except (OSError, ValueError) as error:
+        raise RecoveryError("operator control could not be read") from error
+    if not isinstance(decision, dict):
+        raise RecoveryError("operator control is not an object")
     if decision.get("manifest_sha256") != req.digest or job.name != req.key:
         raise RecoveryError("registered manifest identity does not match")
+    state = decision.get("state")
+    fields = {"state", "manifest_sha256"}
+    if state == "confirmed":
+        fields.update(("initial_sha256", "reference"))
+        digest = decision.get("initial_sha256")
+        reference = decision.get("reference")
+        if (not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest)
+                or not isinstance(reference, str) or not reference.strip() or len(reference) > 256):
+            raise RecoveryError("operator confirmation is invalid")
+    elif state not in ("approved", "paused", "withdrawn"):
+        raise RecoveryError("operator control state is invalid")
+    if set(decision) != fields:
+        raise RecoveryError("operator control fields do not match the state")
     return decision
+
+
+def read_status(path):
+    """Read one unambiguous status object or refuse without changing the job."""
+    try:
+        status = json.loads(path.read_text(), object_pairs_hook=unique_fields)
+    except (OSError, ValueError) as error:
+        raise RecoveryError("worker status could not be read") from error
+    if not isinstance(status, dict):
+        raise RecoveryError("worker status is not an object")
+    return status
+
+
+def delivery_state(job, req, status):
+    """Recheck a stored result under the operator lock, without starting a client.
+
+    The historical exit status is implicit in result. Verify the retained bytes
+    and, for resumed work, the exact attempt in the private read-only journal.
+    A recorded acknowledgement is neither user approval nor live transport proof.
+    """
+    resumed = status.get("resumed")
+    session = status.get("session")
+    fields = {"phase", "session", "resumed", "receipt_sha256"}
+    if type(resumed) is not bool or set(status) != fields | ({"claim"} if resumed else set()):
+        raise RecoveryError("inconsistent result fields")
+    try:
+        for value in [session] + ([status["claim"]] if resumed else []):
+            if not isinstance(value, str) or str(UUID(value)) != value:
+                raise RecoveryError("invalid result identity")
+        trace = job / status["claim"] / "stdout.jsonl" if resumed else job / "initial.jsonl"
+        if trace.resolve(strict=True) != trace or not trace.is_file():
+            raise RecoveryError("invalid result stream path")
+        mandate = req.mandate(session)
+        digest = receipt_stream_digest(mandate, trace)
+        if digest != status["receipt_sha256"]:
+            raise RecoveryError("stored receipt digest mismatch")
+        journal = job / "attempts.sqlite"
+        if not resumed:
+            if journal.exists() or journal.is_symlink():
+                raise RecoveryError("initial result conflicts with recovery journal")
+            return "local"
+        if journal.is_symlink() or not journal.is_file():
+            raise RecoveryError("missing or invalid recovery journal")
+        with closing(sqlite3.connect(journal.as_uri() + "?mode=ro", uri=True)) as db:
+            rows = db.execute(
+                "SELECT state, acknowledgement FROM attempts WHERE project=? AND session=? "
+                "AND task=? AND revision=? AND token=? AND receipt=?",
+                (str(mandate.project), session, mandate.task, mandate.revision,
+                 status["claim"], digest),
+            ).fetchall()
+    except (OSError, ValueError, sqlite3.Error) as error:
+        raise RecoveryError("cannot reconcile stored receipt") from error
+    if rows == [("received", None)]:
+        return "received"
+    if len(rows) == 1:
+        state, reference = rows[0]
+        if state == "delivered" and isinstance(reference, str) and reference.strip():
+            return "delivered"
+    raise RecoveryError("receipt and recovery journal disagree")
+
+
+def inspect(job):
+    """Report the stored phase and the next check without launching or claiming.
+
+    Phase is a durable observation, never process liveness or requester delivery.
+    Read under the operator lock and reject ambiguous or mismatched records.
+    """
+    job = private_dir(job)
+    req = read_manifest(job / "manifest.json")
+    with locked(job):
+        decision = snapshot(job, req)["state"]
+        status = read_status(job / "status.json")
+        phase = status.get("phase")
+        actions = {
+            "registered": "check_initial_launch_eligibility",
+            "starting": "check_supervisor",
+            "running": "check_supervisor",
+            "awaiting_reconciliation": "reconcile_initial_trace",
+            "resuming": "check_claim_and_receipt",
+            "result": "verify_requester_receipt",
+            "blocked": "reconcile_blocked_attempt",
+        }
+        if not isinstance(phase, str) or phase not in actions:
+            raise RecoveryError("worker phase is invalid")
+        if phase == "registered" and status.get("manifest_sha256") != req.digest:
+            raise RecoveryError("registered status does not match the manifest")
+        if phase in ("awaiting_reconciliation", "result"):
+            key = "initial_sha256" if phase == "awaiting_reconciliation" else "receipt_sha256"
+            digest = status.get(key)
+            if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+                raise RecoveryError("worker status digest is invalid")
+        next_check = actions[phase]
+        extra = {}
+        if phase == "result":
+            extra["delivery"] = delivery_state(job, req, status)
+            if extra["delivery"] == "delivered":
+                next_check = "review_remaining_criteria"
+        if decision in FORBIDDEN_STATES and phase in ("registered", "awaiting_reconciliation"):
+            next_check = "respect_operator_decision"
+        return {"task": req.fields["task"], "revision": req.fields["revision"],
+                "phase": phase, "decision": decision, "next_check": next_check, **extra}
 
 
 def control(job, action, trace_sha256=None, reference=None):
@@ -176,10 +292,11 @@ def control(job, action, trace_sha256=None, reference=None):
         if action in FORBIDDEN_STATES:
             decision = {"state": action, "manifest_sha256": req.digest}
         elif action == "confirm":
-            status = json.loads((job / "status.json").read_text())
+            status = read_status(job / "status.json")
             if (decision["state"] != "approved" or status.get("phase") != "awaiting_reconciliation"
+                    or not isinstance(trace_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", trace_sha256)
                     or trace_sha256 != status.get("initial_sha256")
-                    or not reference or not reference.strip() or len(reference) > 256):
+                    or not isinstance(reference, str) or not reference.strip() or len(reference) > 256):
                 raise RecoveryError("cannot confirm this interruption")
             decision = {"state": "confirmed", "manifest_sha256": req.digest,
                         "initial_sha256": trace_sha256, "reference": reference}
@@ -221,7 +338,7 @@ def run(job, *, launcher=subprocess.Popen):
         with locked(job):
             if snapshot(job, req)["state"] != "approved":
                 raise RecoveryError("initial launch is not authorized")
-            if json.loads(status.read_text()).get("phase") != "registered":
+            if read_status(status) != {"phase": "registered", "manifest_sha256": req.digest}:
                 raise RecoveryError("this registered job has already started")
             candidate, resume_command = verified_launcher(req)
             # Both adapters place the explicit resume flag, ID and prompt at the end.
@@ -277,9 +394,7 @@ def run(job, *, launcher=subprocess.Popen):
         if held is None:
             raise RecoveryError("no live process enrollment; recovery is unsafe")
         held.verify_interrupted()
-        held.verify_initial_receipt_absent()
-        with initial.open("rb") as source:
-            initial_digest = hashlib.file_digest(source, "sha256").hexdigest()
+        initial_digest = held.verify_initial_receipt_absent()
         with locked(job):
             if snapshot(job, req)["state"] != "approved":
                 raise RecoveryError("task is paused or withdrawn")
@@ -302,13 +417,13 @@ def run(job, *, launcher=subprocess.Popen):
                 if (exact != mandate or current["state"] != "confirmed"
                         or current.get("initial_sha256") != initial_digest):
                     raise RecoveryError("recovery authorization changed")
-                with initial.open("rb") as source:
-                    if hashlib.file_digest(source, "sha256").hexdigest() != initial_digest:
-                        raise RecoveryError("initial trace changed")
                 write_json(status, {"phase": "resuming", "session": session})
                 yield InitialOutcome.INTERRUPTED_WITHOUT_RECEIPT
 
-        token, digest = recover(held, ledger, attempts, job, admitted, launcher=launcher)
+        token, digest = recover(
+            held, ledger, attempts, job, admitted,
+            confirmed_initial_sha256=initial_digest, launcher=launcher,
+        )
         write_json(status, {"phase": "result", "session": session, "resumed": True,
                             "claim": token, "receipt_sha256": digest})
     except (OSError, ValueError, sqlite3.Error, RecoveryError) as error:
@@ -319,16 +434,19 @@ def run(job, *, launcher=subprocess.Popen):
             except ProcessLookupError:
                 pass
         if phase != "registered":
-            last = json.loads(status.read_text())
-            write_json(status, {**last, "previous_phase": last["phase"],
-                                "phase": "blocked", "diagnostic": str(error)})
+            try:
+                last = read_status(status)
+                write_json(status, {**last, "previous_phase": last["phase"],
+                                    "phase": "blocked", "diagnostic": str(error)})
+            except (OSError, ValueError, KeyError, TypeError, RecoveryError) as reporting_error:
+                error.add_note(f"Could not persist blocked status: {reporting_error}")
         raise
     finally:
         os.close(notify)
 
 
 def main():
-    """Expose registration, worker and operator control without managing services."""
+    """Expose registration, read-only inspection, worker and operator control."""
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -337,6 +455,8 @@ def main():
     inscription.add_argument("manifest", type=Path)
     worker = commands.add_parser("run")
     worker.add_argument("job", type=Path)
+    inspection = commands.add_parser("inspect")
+    inspection.add_argument("job", type=Path)
     operator = commands.add_parser("control")
     operator.add_argument("job", type=Path)
     operator.add_argument("action", choices=("paused", "withdrawn", "confirm"))
@@ -348,6 +468,8 @@ def main():
             print(register(args.spool, args.manifest))
         elif args.command == "run":
             run(args.job)
+        elif args.command == "inspect":
+            print(json.dumps(inspect(args.job)))
         else:
             control(args.job, args.action, args.trace_sha256, args.reference)
     except (OSError, ValueError, sqlite3.Error, RecoveryError) as error:

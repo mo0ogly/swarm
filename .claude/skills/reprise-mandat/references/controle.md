@@ -67,6 +67,14 @@ python3 -I -B ~/.codex/skills/reprise-mandat/scripts/detached.py submit \
 
 Le retour de soumission identifie l'unité de service et le répertoire de preuves. Lire `worker-result.json` et les sorties `worker.stdout` et `worker.stderr` pour établir la fin de la commande. Si `worker-started.json` existe sans résultat, rapprocher l'état du processus et les reçus avant toute autre tentative. Un deuxième lancement dans un dossier déjà commencé est refusé. Le lanceur déporte la durée de vie de la commande. Le programme supervisé reste responsable de l'identité de la session, des droits, de la décision de reprise et du reçu chez le demandeur.
 
+### Passer d’une remise à la suite
+
+Le rappel Stop indique le nombre de tâches prêtes, en attente humaine ou en attente externe dans le répertoire et la session courants. Le nombre de tâches prêtes inclut celles dont le rappel a été consommé. Les identifiants, les textes de preuve et les autres sessions restent absents de la réponse. Les règles de déclenchement et de dédoublonnage restent celles décrites ci-dessus.
+
+Dès réception d’une remise, confronter le candidat, la révision, le verdict et le reçu au mandat. Noter la suite autorisée dans le même tour et l’engager si ses préconditions sont satisfaites. Une acceptation intermédiaire conserve les autres critères ouverts. Pour une validation finale requise, poursuivre les travaux intermédiaires autorisés et présenter les preuves sur la révision exacte à la fin.
+
+**EN —** The Stop reminder exposes only aggregate counts for the current project and session. Ready includes already-consumed reminders. After a verified handback, evaluate and take the next authorized action in the same turn. Keep final human acceptance, blocked dependencies and intermediate results distinct.
+
 ### Délégations et remise au parent
 
 Configuration utilisateur commune à tous les répertoires où les hooks sont chargés et approuvés. Utiliser la même commande que Stop pour SubagentStop dans les deux clients. Pour Claude Code ajouter PostToolUse avec le matcher ^Agent$ et la même commande. Préserver les autres déclarations. Dans Codex vérifier chaque nouvelle définition par /hooks. Une session déjà ouverte peut conserver l’ancienne configuration.

@@ -19,6 +19,27 @@ class Reprise(unittest.TestCase):
         self.task('build','human');self.task('PR','external');self.task('P7','withdrawn');self.assertEqual(hook(self.path,self.event),{})
         self.task('review','ready');self.assertEqual(hook(self.path,self.event)['decision'],'block')
         self.assertEqual(self.db.execute("SELECT state FROM tasks WHERE task='build'").fetchone(),('human',))
+    def test_stop_reports_outstanding_work_without_leaking_evidence(self):
+        """One Stop reports remaining work, including a consumed ready record."""
+        self.task("private-ready", "ready")
+        self.task("private-human", "human")
+        self.task("private-external", "external")
+        self.task("private-delivered", "delivered")
+        with self.db:
+            self.db.execute("UPDATE tasks SET available=0 WHERE task='private-ready'")
+        record(self.db, self.tmp.name, "other", "other-task", 1, "ready", "other evidence")
+        event = self.event | {"turn_id": "review-turn"}
+        reply = hook(self.path, event)
+        self.assertEqual(reply["decision"], "block")
+        self.assertIn("1 prête(s), 1 en attente humaine, 1 en attente externe", reply["reason"])
+        self.assertIn("Dès que la remise est vérifiée", reply["reason"])
+        self.assertNotIn("private-", reply["reason"])
+        self.assertNotIn("receipt-", reply["reason"])
+        self.assertEqual(hook(self.path, event), {})
+        self.assertEqual(self.db.execute(
+            "SELECT state,available FROM tasks WHERE task='private-ready'"
+        ).fetchone(), ("ready", 0))
+
     def test_duplicate_delivery_and_repeated_stop(self):
         self.task('review','ready');hook(self.path,self.event);self.task('review','ready')
         self.assertEqual(hook(self.path,self.event),{})
