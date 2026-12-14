@@ -11,6 +11,10 @@
     "rust/crates/swarm-engine/src/validation_run.rs",
     "rust/crates/swarm-engine/src/root_store/task_validation/process.rs",
     "rust/crates/swarm-engine/src/root_store/task_validation/biba.rs",
+    "rust/crates/swarm-engine/src/engine_settings.rs",
+    "rust/crates/swarm-engine/src/engine_settings/validation_preparation.rs",
+    "rust/crates/swarm-engine/config/engine-settings.json",
+    "rust/crates/swarm-engine/config/engine-settings-catalog.json",
     "rust/crates/swarm-engine/examples/identity_plan_probe.rs",
     "docs/architecture/NATIVE-WORKER-RECOVERY.md",
     "docs/en/NATIVE-WORKER-RECOVERY.md",
@@ -28,7 +32,8 @@
       "expected_exit": 0,
       "required_stdout": [
         "PASS managed-control-deadline-excludes-helper-preparation",
-        "PASS managed-control-deadline-still-stops-overlong-command"
+        "PASS managed-control-deadline-still-stops-overlong-command",
+        "PASS managed-control-preparation-bound-is-a-validated-setting"
       ],
       "required_stderr": []
     }

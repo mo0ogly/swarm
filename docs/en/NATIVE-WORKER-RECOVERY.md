@@ -97,11 +97,20 @@ The deadline covers the control's command, not its preparation. The engine
 first starts a private helper (`_validation_gate`) that reopens the Root,
 re-observes the candidate and prepares I0 confinement. The deadline starts
 when that helper's private channel closes, at the actual command start or at
-the helper's end. The engine observes it at the saved supervision interval
-(`agent_supervision_poll_interval_ms`), so the command may get up to one extra
-interval. Preparation is still stopped by an interruption or by the periodic
-owner and source check; it has no deadline of its own. The recorded wall
-duration still spans preparation and command. Before this fix the deadline
+the helper's end. The engine notices that closure at its next observation: at
+most one saved supervision interval (`agent_supervision_poll_interval_ms`) plus
+the duration of one periodic owner and source check, which re-observes the
+candidate. This delay only lengthens the command's window. It also delays by as
+much the stop of an overlong command.
+
+Preparation has its own bound, the Admin setting
+`validation_preparation_timeout_seconds` (600 s at installation), counted from
+the start of the control until the command starts. When it expires the control
+fails with the refusal `task-validation-preparation-expired` and its process
+group is stopped. Without a cap, or on an older installation that has not yet
+adopted this setting, only an interruption stops preparation: the periodic check
+detects a change, not slowness. The recorded wall duration still spans
+preparation and command. Before this fix the deadline
 started before preparation: on a 1.1 GB candidate (BIBA T1.06 and T2.04), a
 0.1 s command exceeded 60 s.
 

@@ -11,7 +11,10 @@ fixture that preparation already takes about 1.2 s (PR 273 evidence), so a
 Two controls with `timeout_seconds: 1` run in one native validation:
 `fits` (sleeps 0.5 s) must pass; `overlong` (sleeps 5 s) must still be
 stopped by its own deadline, well before its 5 s end. Before the fix both
-fail. Workers, report and submission come from native public commands, as in
+fail. The separate preparation bound is then checked as an operator setting
+(installation value 600 s, zero refused by the public preview). Its expiry is
+not exercised here: this fixture's preparation (about 1.2 s) is too close to
+the 1 s minimum for a deterministic case. Workers, report and submission come from native public commands, as in
 `rust_managed_controls_reopen.py`; only a legacy human/no-controls policy is
 seeded in the isolated fixture. No live Root, paid model or global watchdog.
 """
@@ -141,10 +144,25 @@ def run(binary, producer, profile, output, projection_probe):
     print(f"PASS managed-control-deadline-excludes-helper-preparation wall_ms={fits['wall_duration_ms']}",
           flush=True)
     assert overlong["executed"] and not overlong["passed"] and overlong["exit_code"] == -1, overlong
+    assert overlong["summary"] == "délai de 1s dépassé", overlong
     assert overlong["wall_duration_ms"] < 5000, overlong
     assert [f["control_id"] for f in record["failures"]] == ["overlong"], record["failures"]
     print(f"PASS managed-control-deadline-still-stops-overlong-command wall_ms={overlong['wall_duration_ms']}",
           flush=True)
+
+    # The preparation bound is an operator setting: installation value, typed
+    # refusal of zero through the public preview, and no change on refusal.
+    settings = require("settings-show", ["engine-settings", "show"])
+    assert settings["schema_version"] == 56, settings["schema_version"]
+    assert str(settings["values"]["validation_preparation_timeout_seconds"]) == "600", settings["values"]
+    change = dict(schema_version=settings["schema_version"], event_id="preparation-timeout-zero",
+                  expected_revision=settings["revision"], reason="Refuse a zero preparation bound",
+                  values={**settings["values"], "validation_preparation_timeout_seconds": "0"},
+                  preview_token="")
+    code, refused = call("settings-preview-zero", ["engine-settings", "preview"], change)
+    assert code != 0 and "settings-validation-preparation-timeout-invalid" in json.dumps(refused), refused
+    assert require("settings-after-refusal", ["engine-settings", "show"]) == settings
+    print("PASS managed-control-preparation-bound-is-a-validated-setting", flush=True)
 
 
 if __name__ == "__main__":
