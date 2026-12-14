@@ -46,6 +46,13 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(sum(r['reserved'] for r in outcomes), 1)
         self.assertFalse(self.reserve()['reserved'])
         self.assertIn('check_owner_turn_no_resend', str(self.check()['checks']))
+        self.write(self.a, dict(self.b, task='missing', owner='private-child'))
+        pending = self.cli('pending', '--next', '--require-wait', code=3)
+        check = [dict(task='missing', revision=1, check='check_owner_turn_no_resend')]
+        self.assertEqual(pending['plan_check']['checks'], check)
+        self.assertEqual([x for x in pending['next_checks'] if x['task'] == 'missing'], check)
+        self.assertEqual(pending['continuation'], 'reconcile_reserved_review')
+        self.write(self.a)
         self.cli('handoff', '--task', 'missing', '--revision', '1', '--receipt', 'delivery')
         self.assertTrue(self.cli('pending', '--next', '--require-wait')['plan_check']['wait_allowed'])
         self.assertFalse(self.reserve()['reserved'])

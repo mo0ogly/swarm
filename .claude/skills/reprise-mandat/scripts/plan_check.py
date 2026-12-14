@@ -126,7 +126,11 @@ def compare_plan(db, scope):
     for task, (rev, state) in rows.items():
         if task not in plan and state not in ("delivered", "withdrawn"):
             checks.append({"task": task, "revision": rev, "check": "missing_from_plan"})
-    checks.extend(review_checks(db, scope, plan, rows))
+    reviews = review_checks(db, scope, plan, rows)
+    # A claim supersedes the generic ready hint, never a conflicting plan state.
+    reserved = {r["task"] for r in reviews if r["check"] == "check_owner_turn_no_resend"}
+    checks = [r for r in checks if r["check"] != "review_ready" or r["task"] not in reserved]
+    checks.extend(reviews)
     return {"status": "review" if checks else "matched_waits", "checks": checks,
             "waiting": waiting, "wait_allowed": bool(waiting) and not checks}
 

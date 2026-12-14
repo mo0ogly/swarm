@@ -528,17 +528,21 @@ def follow_up(view):
 
     Every ready task remains visible after reminder consumption. Deferring a
     human choice neither mutates it nor establishes dependency independence.
-    No client is launched. Report plan omissions before declaring a wait.
+    No client is launched. Report omissions and reconcile existing claims without resending.
     The operator must still review project and receipts.
     """
     checks = {"ready": "recheck_authority_and_effects", "external": "read_owner_receipt"}
+    reserved = {r["task"]: r["check"] for r in view.get("plan_check", {}).get("checks", [])
+                if r["check"] == "check_owner_turn_no_resend"}
+    unclaimed = any(row["task"] not in reserved for row in view["ready"])
     return {
         "next_checks": [
-            {"task": row["task"], "revision": row["revision"], "check": check}
+            {"task": row["task"], "revision": row["revision"], "check": reserved.get(row["task"], check)}
             for group, check in checks.items() for row in view[group]
         ],
         "deferred": [{"task": row["task"], "revision": row["revision"]} for row in view["human"]],
-        "continuation": ("review_ready_now" if view["ready"] else "identify_plan_actions"
+        "continuation": ("review_ready_now" if unclaimed else "reconcile_reserved_review" if reserved
+                         else "identify_plan_actions"
                          if view.get("plan_check", {}).get("checks") else "compare_plan_and_assignments"),
         "final_check": "reconcile_project_and_requester",
     }
