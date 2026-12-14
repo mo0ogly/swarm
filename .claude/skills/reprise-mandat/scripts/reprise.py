@@ -25,6 +25,8 @@ RECONCILE = (
     "Une validation de lot ne vaut pas clôture du projet. Une validation humaine finale "
     "attendue ne suspend pas la préparation autorisée. "
     "Une preuve externe manquante bloque seulement la tâche qui en dépend. "
+    "Pour une suite neuve déjà autorisée et vérifiée, utilise handoff --follow-task "
+    "avec --follow-evidence lors de la remise. Relis la décision actuelle avant tout effet. "
     "Si tout est livré ou bloqué, indiquer le responsable et le fait qui permettra la reprise."
 )
 
@@ -70,6 +72,15 @@ def connect(path):
         raise
     return conn
 
+def mark_late_ready(db, key, revision):
+    """Mark a new ready decision after a consumed check, within the caller's transaction."""
+    db.execute(
+        "INSERT INTO late_ready SELECT ?,?,?,? FROM turn_checks "
+        "WHERE project=? AND session=? AND pending=0",
+        (*key, revision, *key[:2]),
+    )
+
+
 def record(db, project, session, task, rev, state, evidence):
     """Persist an explicit decision and mark a new ready revision after a check.
 
@@ -87,11 +98,7 @@ def record(db, project, session, task, rev, state, evidence):
         db.execute('INSERT OR REPLACE INTO tasks VALUES (?,?,?,?,?,?,?)',(*key,rev,state,evidence,int(state=='ready')))
         db.execute("DELETE FROM late_ready WHERE project=? AND session=? AND task=?", key)
         if state == "ready":
-            db.execute(
-                "INSERT INTO late_ready SELECT ?,?,?,? FROM turn_checks "
-                "WHERE project=? AND session=? AND pending=0",
-                (*key, rev, project, session),
-            )
+            mark_late_ready(db, key, rev)
 
 
 
@@ -118,7 +125,8 @@ PARENT_CHECK = (
     "les éléments disponibles, sans relancer le délégué ni répéter un effet. "
     "Distingue accusé, remise vérifiée et fin de l'objectif. Dès que la remise est vérifiée, "
     "rapproche la prochaine action de ses préconditions et engage-la si elle est autorisée. "
-    "Respecte toute pause, tout retrait et les limites du mandat."
+    "Respecte toute pause, tout retrait et les limites du mandat. "
+    "Si une suite est déjà attribuée, vérifie son état sans créer de doublon. "
 ) + SKIP_DECISIONS
 
 
@@ -233,6 +241,11 @@ def outstanding_summary(db, scope):
             "ajoute --expect-task, --expect-revision de livraison et --from-handoff. "
             "Vérifie le reçu original. Sans changement, ne répète ni effet ni bilan."
         )
+    if tasks["ready"]:
+        context += " Traite les suites prêtes après vérification, même si le rappel est consommé."
+    elif tasks["external"] or tasks["human"]:
+        context += (" Aucune suite prête inscrite. Rapproche le plan des tâches indépendantes "
+                    "omises avant de conclure à une attente. Ne répète pas un contrôle inchangé.")
     return (
         f" Registre de cette discussion : {len(tasks['ready'])} prête(s), "
         f"{len(tasks['human'])} en attente humaine, "
@@ -440,6 +453,7 @@ def pending(path, project, session, *, expect_project=None, expected=None, from_
         if from_handoff:
             result["handoff_from_revision"] = handoff_origin(
                 db, (project, session), expected, result["expected_state"])
+            result.update(successor(db, (project, session), *expected))
         if expect_project is not None and not known:
             raise sqlite3.DatabaseError("no decision for the assigned project and session")
     finally:
@@ -461,11 +475,62 @@ def follow_up(view):
             for group, check in checks.items() for row in view[group]
         ],
         "deferred": [{"task": row["task"], "revision": row["revision"]} for row in view["human"]],
+        "continuation": ("review_ready_now" if view["ready"] else "compare_plan_and_assignments"),
         "final_check": "reconcile_project_and_requester",
     }
 
 
-def handoff(path, expected_project, session, task, revision, receipt):
+def successor(db, scope, task, revision):
+    """Read the recorded successor of a delivery in the same scope and snapshot.
+
+    Older deliveries can have no link. Refuse orphaned or contradictory links.
+    Report current state separately so that withdrawal always wins.
+    """
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='handoff_links'").fetchone():
+        return {}
+    rows = db.execute(
+        "SELECT h.child,t.rev,t.state FROM handoff_links h LEFT JOIN tasks t ON "
+        "t.project=h.project AND t.session=h.session AND t.task=h.child "
+        "WHERE h.project=? AND h.session=? AND h.task=? AND h.delivery=?",
+        (*scope, task, revision),
+    ).fetchall()
+    if not rows:
+        return {}
+    if len(rows) != 1:
+        raise InvalidDecision("ambiguous successor")
+    child, current, state = rows[0]
+    if (not isinstance(child, str) or not child.strip() or child == task
+            or type(current) is not int or current < 1 or state not in STATES
+            or (current == 1 and state != "ready")):
+        raise InvalidDecision("inconsistent successor")
+    return {"successor": {"task": child, "revision": 1,
+                          "current_revision": current, "state": state}}
+
+
+def append_successor(db, scope, task, delivery, child, mandate):
+    """Append a fresh, explicitly assigned action inside the handoff transaction.
+
+    Never overwrite another decision, infer authorization, run work or commit.
+    Revision one is the initial record for a new ID. A failed insert aborts
+    the caller's transaction, including its receipt and any reminder.
+    """
+    if db.execute("SELECT 1 FROM tasks WHERE project=? AND session=? AND task=?",
+                  (*scope, child)).fetchone():
+        raise InvalidDecision("successor already exists, reconcile its current decision")
+    db.execute("CREATE TABLE IF NOT EXISTS handoff_links ("
+               "project TEXT NOT NULL, session TEXT NOT NULL, task TEXT NOT NULL, "
+               "delivery INTEGER NOT NULL, child TEXT NOT NULL, "
+               "PRIMARY KEY(project,session,task,delivery), UNIQUE(project,session,child))")
+    db.execute("INSERT INTO handoff_links VALUES(?,?,?,?,?)", (*scope, task, delivery, child))
+    db.execute("INSERT INTO tasks VALUES(?,?,?,1,'ready',?,1)", (*scope, child, mandate))
+    mark_late_ready(db, (*scope, child), 1)
+    if successor(db, scope, task, delivery).get("successor") != {
+            "task": child, "revision": 1, "current_revision": 1, "state": "ready"}:
+        raise InvalidDecision("new successor not recorded")
+
+
+def handoff(path, expected_project, session, task, revision, receipt, *,
+            follow_task=None, follow_evidence=None):
     """Record an operator-verified handback and return outstanding checks.
 
     Requires a previously inspected private ledger and a ready or external
@@ -473,6 +538,8 @@ def handoff(path, expected_project, session, task, revision, receipt):
     prior assignment and advance once. Reject stale, duplicate or ambiguous
     input, rolling back all writes. The reference is an operator assertion,
     not proof of receipt authenticity, acceptance or authority to run work.
+    Optional follow_task and follow_evidence must identify a fresh and
+    separately authorized next action. Both changes commit or neither does.
     """
     project = str(Path.cwd().resolve())
     target = Path(expected_project)
@@ -481,6 +548,11 @@ def handoff(path, expected_project, session, task, revision, receipt):
             or type(revision) is not int or not 1 <= revision < 2**63 - 1
             or path.is_symlink() or not path.is_file()):
         raise InvalidDecision("invalid handback scope or input")
+    if follow_task is not None or follow_evidence is not None:
+        if (not all(isinstance(s, str) and s.strip() and s == s.strip()
+                    for s in (follow_task, follow_evidence))
+                or follow_task == task.strip() or follow_evidence == receipt.strip()):
+            raise InvalidDecision("expected a fresh task and a separate mandate reference")
     key = (project, session, task)
     db = sqlite3.connect(path.absolute().as_uri() + "?mode=rw", uri=True)
     try:
@@ -510,10 +582,13 @@ def handoff(path, expected_project, session, task, revision, receipt):
             if changed.rowcount != 1:
                 raise InvalidDecision("handback did not match exactly one task")
             db.execute("DELETE FROM late_ready WHERE project=? AND session=? AND task=?", key)
+            if follow_task is not None:
+                append_successor(db, key[:2], task, revision + 1, follow_task, follow_evidence)
             after, _ = scoped_tasks(db, key[:2], (task, revision + 1))
             if after["expected_state"] != "delivered":
                 raise InvalidDecision("handback did not persist")
-            return {"delivered_revision": revision + 1, **follow_up(after)}
+            return {"delivered_revision": revision + 1, **follow_up(after),
+                    **successor(db, key[:2], task, revision + 1)}
     finally:
         db.close()
 
@@ -537,6 +612,8 @@ def main():
     for field in ("expect-project", "session", "task", "receipt"):
         returned.add_argument("--" + field, required=True)
     returned.add_argument("--revision", type=int, required=True, help="current assignment revision")
+    returned.add_argument("--follow-task", help="new ID of an explicitly authorized next action")
+    returned.add_argument("--follow-evidence", help="distinct non-secret reference to its mandate")
     p=sub.add_parser('record')
     for key in ('session','task','evidence'):p.add_argument('--'+key,required=True)
     p.add_argument('--revision',required=True,type=int);p.add_argument('--state',required=True,choices=STATES)
@@ -547,7 +624,10 @@ def main():
         finally:db.close()
     elif a.mode == "handoff":
         try:
-            result = handoff(state_path(), a.expect_project, a.session, a.task, a.revision, a.receipt)
+            if (a.follow_task is None) != (a.follow_evidence is None):
+                returned.error("provide both --follow-task and --follow-evidence")
+            result = handoff(state_path(), a.expect_project, a.session, a.task, a.revision, a.receipt,
+                             follow_task=a.follow_task, follow_evidence=a.follow_evidence)
         except (OSError, sqlite3.Error) as error:
             reason = str(error) if isinstance(error, InvalidDecision) else type(error).__name__
             parser.exit(1, f"handoff: {reason}. Reconcile before any retry.\n")
