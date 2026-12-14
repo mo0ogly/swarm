@@ -1,5 +1,6 @@
 """Regression cases for thread-to-thread delivery and native children."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 import tempfile
 import unittest
@@ -30,7 +31,7 @@ class Delegation(unittest.TestCase):
 
     def test_child_cannot_spend_parent(self):
         """A child reminder leaves an independent parent revision available."""
-        with connect(self.path) as db:
+        with closing(connect(self.path)) as db, db:
             record(db,self.stop["cwd"],"parent","other",1,"ready","allowed")
             self.assertEqual(hook(self.path,self.child).get("decision"),"block")
             self.assertFalse(hook(self.path,self.child))
@@ -79,12 +80,12 @@ class Delegation(unittest.TestCase):
         """Keep a conflicting legacy table intact without creating a partial ledger."""
         import sqlite3
         broken = self.path.with_name("incompatible")
-        with sqlite3.connect(broken) as db:
+        with closing(sqlite3.connect(broken)) as db, db:
             db.execute("CREATE TABLE identified_turns (legacy TEXT)")
             db.execute("INSERT INTO identified_turns VALUES ('kept')")
         with self.assertRaises(sqlite3.OperationalError):
             connect(broken)
-        with sqlite3.connect(broken) as db:
+        with closing(sqlite3.connect(broken)) as db, db:
             self.assertEqual(db.execute("SELECT * FROM identified_turns").fetchall(), [("kept",)])
             self.assertEqual(db.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall(),
                              [("identified_turns",)])

@@ -68,7 +68,7 @@ Lier explicitement la fiche depuis le répertoire du projet. Une nouvelle liaiso
 | --- | --- |
 | Code 3, `unbound` ou `unreadable_or_invalid` | Lier ou réparer la fiche après contrôle du mandat. En attendant, identifier les actions manuellement. |
 | Code 3, `review` | Lire `plan_check.checks`. Examiner les actions absentes dans les deux sens, les révisions divergentes et les tâches prêtes même après consommation du rappel. Confirmer l’attribution et la disponibilité du propriétaire, les effets, les pauses et les droits. Poursuivre ce qui est admissible. |
-| Code 0 avec `--require-wait` | Seules des attentes concordantes existent dans le périmètre déclaré. Vérifier encore les sources et les nouveaux retours. Une omission commune aux deux listes reste indétectable. |
+| Code 0 avec `--require-wait` | Seules des attentes concordantes existent dans le périmètre déclaré. Vérifier encore les sources et les nouveaux retours. Une [revue attendue enregistrée séparément](revues.md) reste détectable si elle manque aux deux listes. Vérifier aussi les obligations absentes des trois sources. |
 | Code 1 ou 2 | Erreur de lecture ou d’utilisation. Ne pas déduire une absence de travail. |
 
 Le contrôle strict est obligatoire avant une déclaration d’attente. Sans cette option, `pending --next` reste une inspection et conserve son code habituel. La CLI affiche les identifiants privés. Les hooks UserPromptSubmit et Stop ne renvoient que le nombre d’écarts et la procédure. Ils conservent les protections contre les doublons. Une soumission humaine, un retrait ou une suspension prévaut toujours. Un client peut ignorer le rappel ou ne jamais émettre Stop. Aucun processus n’est réveillé par ce contrôle.

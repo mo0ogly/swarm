@@ -14,6 +14,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from plan_check import bind_plan, compare_plan, plan_hint
+from reviews import review
 
 STATES = ('ready', 'human', 'external', 'withdrawn', 'delivered')
 REMINDER = ("Relire le dernier mandat et la fiche Obsidian du projet. Une tâche avait été "
@@ -193,7 +194,7 @@ def delegation_check(db, scope, event, payload, turn_id):
         return {}
     if child:
         return {"decision": "block", "reason": CHILD_CHECK}
-    return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": PARENT_CHECK}}
+    return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": PARENT_CHECK + plan_hint(compare_plan(db, scope))}}
 
 
 class InvalidDecision(sqlite3.DatabaseError):
@@ -693,8 +694,30 @@ def main():
     p=sub.add_parser('record')
     for key in ('session','task','evidence'):p.add_argument('--'+key,required=True)
     p.add_argument('--revision',required=True,type=int);p.add_argument('--state',required=True,choices=STATES)
+    for operation in ("expect-review", "reserve-review"):
+        entry = sub.add_parser(operation, help="pin or exclusively reserve a missing, authorized review")
+        for field in ("expect-project", "session", "task", "owner", "after-task",
+                      "after-receipt", "mandate", "request-sha256"):
+            entry.add_argument("--" + field, required=True)
+        for field in ("revision", "after-revision"):
+            entry.add_argument("--" + field, required=True, type=int)
+        if operation == "reserve-review":
+            entry.add_argument("--idle-turn", required=True, help="last checked completed owner turn")
     a=parser.parse_args()
-    if a.mode == "bind-plan":
+    if a.mode in ("expect-review", "reserve-review"):
+        try:
+            scope = (str(Path.cwd().resolve()), a.session)
+            if a.expect_project != scope[0] or not a.session.strip():
+                parser.error("exact project and session required")
+            db = sqlite3.connect(state_path().absolute().as_uri() + "?mode=rw", uri=True)
+            try:
+                result = review(db, scope, a, compare_plan)
+            finally:
+                db.close()
+        except (OSError, sqlite3.Error, ValueError, RuntimeError) as error:
+            parser.exit(1, f"{a.mode}: {type(error).__name__}. Check mandate, owner, receipt and current state. Do not resend.\n")
+        print(json.dumps(result), flush=True)
+    elif a.mode == "bind-plan":
         try:
             scope = (str(Path.cwd().resolve()), a.session)
             if a.expect_project != scope[0] or not a.session.strip():

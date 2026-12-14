@@ -9,6 +9,8 @@ from pathlib import Path
 import sqlite3
 import stat
 
+from reviews import review_checks
+
 
 class PlanError(ValueError):
     """The supplied plan cannot justify waiting. Messages contain no document data."""
@@ -124,6 +126,7 @@ def compare_plan(db, scope):
     for task, (rev, state) in rows.items():
         if task not in plan and state not in ("delivered", "withdrawn"):
             checks.append({"task": task, "revision": rev, "check": "missing_from_plan"})
+    checks.extend(review_checks(db, scope, plan, rows))
     return {"status": "review" if checks else "matched_waits", "checks": checks,
             "waiting": waiting, "wait_allowed": bool(waiting) and not checks}
 
@@ -131,7 +134,12 @@ def compare_plan(db, scope):
 def plan_hint(view):
     """Give the hook a count and a mandatory procedure, never plan text or IDs."""
     n = len(view["checks"])
-    if view["status"] == "unbound":
+    reasons = {item["check"] for item in view["checks"]}
+    if "missing_review_in_both" in reasons:
+        result = ("Revue attendue absente du plan et des tâches. Le coordinateur vérifie le mandat, "
+                  "le reçu et le dernier tour du destinataire puis utilise reserve-review. "
+                  "Sur réservation neuve uniquement, transmettre la revue exacte, suivre et intégrer la réponse.")
+    elif view["status"] == "unbound":
         result = "Plan non lié. Recenser les suites du plan, les responsables et les déclencheurs, puis utiliser bind-plan."
     elif view["status"] == "unreadable_or_invalid":
         result = "Plan illisible ou incohérent. Vérifier la fiche et les attributions manuellement."
@@ -139,6 +147,8 @@ def plan_hint(view):
         result = f"{n} action(s) à identifier ou à rapprocher dans le plan."
     else:
         result = "Attentes concordantes dans le périmètre déclaré. Vérifier aussi les nouveaux faits."
+    if "check_owner_turn_no_resend" in reasons:
+        result += " Attribution déjà réservée. Retrouver son tour et sa remise, aucun second envoi."
     return (" " + result + " Avant de conclure à une attente, vérifier pending --next --require-wait. "
             "En cas de refus, lire plan_check.checks et rechercher chaque suite indépendante dans le mandat. "
             "Vérifier propriétaire, droits, révision, preuves et absence de doublon puis poursuivre toute action admissible. "
