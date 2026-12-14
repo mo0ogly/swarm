@@ -124,6 +124,22 @@ Avec `pending --next`, `continuation=review_ready_now` demande de vérifier les 
 
 **EN** · After verifying the receipt and an independently authorized, fresh next step, pass both follow options to commit them together. On lost output, check the exact delivered revision with `pending --from-handoff --next` and inspect the successor’s current state before acting. A failed insert rolls back both steps. Never revive an existing task or infer permission from this link. If no ready item is recorded, check the independent assignments in the plan. Recovery still requires a running client or an authorized wake-up.
 
+### Retrouver la remise après perte de contexte
+
+Depuis le répertoire attribué, retrouver les liens encore ouverts sans connaître l’identifiant du parent.
+
+    /usr/bin/python3 -IB ~/.codex/skills/reprise-mandat/scripts/reprise.py pending --next --expect-project "$PROJET_ATTRIBUE" --session "$SESSION"
+
+Dans `open_links`, relever `parent` et `delivery` pour retrouver le reçu original chez le demandeur. Vérifier aussi `child`, `state` et `current_revision` dans le plan. Si `parent_current=false`, la décision du parent a changé. Réexaminer la dépendance avant toute action. Une suite retirée ou livrée disparaît de cette liste. Une liste vide laisse les autres attributions et les remises historiques à vérifier.
+
+Prendre la référence non sensible du reçu et l’identifiant de la suite dans les pièces originales indépendantes du registre. Ne jamais les déduire du seul lien affiché. Les arguments d’une commande peuvent être visibles localement.
+
+    /usr/bin/python3 -IB ~/.codex/skills/reprise-mandat/scripts/reprise.py pending --next --expect-project "$PROJET_ATTRIBUE" --session "$SESSION" --expect-task "$TACHE" --expect-revision "$REVISION_LIVREE" --from-handoff --expect-receipt "$REFERENCE_VERIFIEE" --expect-follow-task "$SUITE_ATTRIBUEE"
+
+Omettre la dernière option si aucune suite n'était attendue. Dans ce cas seul le reçu est comparé, examiner toute suite inattendue. `receipt_matched=true` atteste une égalité de références dans la même lecture, sans authentifier la pièce. Contrôler séparément le mandat courant, les effets et l’absence de doublon. Une référence différente, une suite demandée absente ou remplacée, ou un lien orphelin imposent un rapprochement manuel (code 1, aucun JSON). Une combinaison incomplète donne le code 2. Continuer les actions indépendantes dont les préconditions sont établies. La lecture ne réactive rien.
+
+**EN** · Discover active successors in `pending --next` via `open_links`. A replaced parent requires reconciliation. Supply the original non-secret receipt reference with `--expect-receipt` and the assigned next ID with `--expect-follow-task` on an exact `--from-handoff` read. Never copy those expectations from the ledger itself. Matching references do not authenticate evidence or authorize an effect. On mismatch, preserve the original and continue unrelated authorized work.
+
 ### Relire une remise
 
 Après une sortie perdue ou un changement de tour, vérifier la livraison courante depuis le répertoire du coordinateur avec la session qui a enregistré la remise. Ne pas recopier une attente d’un mandat vers un autre. Les identifiants restent dans la lecture privée du registre. Le hook ne les affiche pas.

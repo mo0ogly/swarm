@@ -237,9 +237,10 @@ def outstanding_summary(db, scope):
     if known:
         context = (
             " Ces comptes peuvent concerner un autre mandat. Lis pending --next avec "
-            "--expect-project et --session dans le périmètre attribué. Après handoff, "
-            "ajoute --expect-task, --expect-revision de livraison et --from-handoff. "
-            "Vérifie le reçu original. Sans changement, ne répète ni effet ni bilan."
+            "--expect-project et --session. Retrouve la remise via open_links. "
+            "Vérifie --from-handoff avec --expect-task, --expect-revision de livraison, "
+            "--expect-receipt et, si prévue, --expect-follow-task à partir du mandat original. "
+            "Un lien seul ne vaut pas preuve. Sans changement, ne répète ni effet ni bilan."
         )
     if tasks["ready"]:
         context += " Traite les suites prêtes après vérification, même si le rappel est consommé."
@@ -387,11 +388,12 @@ def hook(path, payload):
         db.close()
 
 
-def handoff_origin(db, scope, expected, state):
+def handoff_origin(db, scope, expected, state, expected_receipt=None):
     """Check a recorded N to N+1 handoff in the caller's read transaction.
 
     Return only the assignment revision. Missing, replaced or inconsistent
-    links fail closed. Local consistency cannot attest the original receipt.
+    links fail closed. Optionally compare an independently supplied reference
+    exactly, without echoing it. This does not authenticate the receipt itself.
     """
     task, revision = expected
     if state != "delivered" or revision < 2:
@@ -409,10 +411,42 @@ def handoff_origin(db, scope, expected, state):
             or not all(isinstance(v, str) and v.strip() for v in (original, receipt))
             or original.strip() == receipt.strip()):
         raise InvalidDecision("inconsistent recorded handoff")
+    if expected_receipt is not None and receipt != expected_receipt:
+        raise InvalidDecision("unexpected handoff receipt reference")
     return revision - 1
 
 
-def pending(path, project, session, *, expect_project=None, expected=None, from_handoff=False):
+def open_links(db, scope):
+    """Locate open successors after context loss in the caller's read snapshot.
+
+    Only return scoped IDs and revisions. Mark superseded parents for manual
+    reconciliation. These pointers never prove a receipt or authorize a retry.
+    Legacy ledgers have no links. Reject malformed or dangling rows.
+    """
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='handoff_links'").fetchone():
+        return []
+    links = []
+    rows = db.execute(
+        "SELECT h.task,h.delivery,h.child,p.rev,p.state,c.rev,c.state "
+        "FROM handoff_links h LEFT JOIN tasks p ON p.project=h.project "
+        "AND p.session=h.session AND p.task=h.task LEFT JOIN tasks c "
+        "ON c.project=h.project AND c.session=h.session AND c.task=h.child "
+        "WHERE h.project=? AND h.session=? ORDER BY h.task,h.delivery", scope)
+    for parent, delivery, child, rev, state, current, child_state in rows:
+        if (type(delivery) is not int or delivery < 2 or rev is None or rev < delivery
+                or current is None or parent == child or (current == 1 and child_state != "ready")
+                or (rev == delivery and state != "delivered")):
+            raise InvalidDecision("inconsistent handoff link")
+        if child_state in ("withdrawn", "delivered"):
+            continue
+        links.append({"parent": parent, "delivery": delivery, "child": child,
+                      "current_revision": current, "state": child_state,
+                      "parent_current": rev == delivery})
+    return links
+
+
+def pending(path, project, session, *, expect_project=None, expected=None, from_handoff=False,
+            expected_receipt=None, expected_child=None, discover=False):
     """Read outstanding decisions for one resolved cwd and exact session.
 
     Return a point-in-time view without evidence text. A missing register is
@@ -420,10 +454,19 @@ def pending(path, project, session, *, expect_project=None, expected=None, from_
     require matching cwd and at least one decision, even if already closed.
     An optional exact task/revision requires this strict scope and returns
     expected_state. With from_handoff verify its recorded predecessor in
-    the same snapshot. Reject inconsistent scoped rows and WAL without writing.
+    the same snapshot. Strict recovery can pin a receipt and a successor from
+    the original request. Discovery returns private open links in a known scope.
+    Reject inconsistent scoped rows and WAL without writing.
     """
     if from_handoff and expected is None:
         raise InvalidDecision("handoff requires an exact delivered revision")
+    if discover and expect_project is None:
+        raise InvalidDecision("link discovery requires an assigned project")
+    if expected_receipt is not None or expected_child is not None:
+        if (not from_handoff or not isinstance(expected_receipt, str) or not expected_receipt.strip()
+                or (expected_child is not None and
+                    (not isinstance(expected_child, str) or not expected_child.strip()))):
+            raise InvalidDecision("strict recovery requires a receipt and a recorded handoff")
     if expected is not None and expect_project is None:
         raise InvalidDecision("exact revision requires an assigned project")
     if expect_project is not None:
@@ -452,8 +495,14 @@ def pending(path, project, session, *, expect_project=None, expected=None, from_
         result, known = scoped_tasks(db, (project, session), expected)
         if from_handoff:
             result["handoff_from_revision"] = handoff_origin(
-                db, (project, session), expected, result["expected_state"])
+                db, (project, session), expected, result["expected_state"], expected_receipt)
             result.update(successor(db, (project, session), *expected))
+            if expected_child is not None and result.get("successor", {}).get("task") != expected_child:
+                raise InvalidDecision("unexpected or absent handoff successor")
+            if expected_receipt is not None:
+                result["receipt_matched"] = True
+        if discover:
+            result["open_links"] = open_links(db, (project, session))
         if expect_project is not None and not known:
             raise sqlite3.DatabaseError("no decision for the assigned project and session")
     finally:
@@ -603,6 +652,8 @@ def main():
     inquiry.add_argument("--session", required=True, help="exact launcher session ID")
     inquiry.add_argument("--expect-project", help="require assigned absolute cwd and known session")
     inquiry.add_argument("--expect-task", help="require the assigned task and revision")
+    inquiry.add_argument("--expect-receipt", help="compare a non-secret original handoff reference")
+    inquiry.add_argument("--expect-follow-task", help="also require the originally assigned successor")
     inquiry.add_argument("--expect-revision", type=int, help="exact positive decision revision")
     inquiry.add_argument("--next", action="store_true", help="show checks separately from deferred decisions")
     inquiry.add_argument("--from-handoff", action="store_true",
@@ -643,13 +694,19 @@ def main():
             expected = (a.expect_task, a.expect_revision)
         if a.from_handoff and (expected is None or a.defer):
             inquiry.error("--from-handoff requires an exact delivery without --defer")
+        if a.expect_receipt is not None and (not a.from_handoff or not a.expect_receipt.strip()):
+            inquiry.error("--expect-receipt requires --from-handoff and a nonempty reference")
+        if a.expect_follow_task is not None and (a.expect_receipt is None or not a.expect_follow_task.strip()):
+            inquiry.error("--expect-follow-task requires --expect-receipt and a nonempty task")
         if a.defer and expected is None:
             inquiry.error("--defer requires the assigned project, task and revision")
         if a.next and not a.expect_project:
             inquiry.error("--next requires --expect-project")
         try:
             result = pending(state_path(), str(Path.cwd().resolve()), a.session,
-                             expect_project=a.expect_project, expected=expected, from_handoff=a.from_handoff)
+                             expect_project=a.expect_project, expected=expected, from_handoff=a.from_handoff,
+                             expected_receipt=a.expect_receipt, expected_child=a.expect_follow_task,
+                             discover=a.next)
             if a.defer and result.get("expected_state") != "human":
                 raise InvalidDecision("only a current human decision can be deferred")
             if a.next or a.defer:

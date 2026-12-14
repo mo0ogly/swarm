@@ -115,3 +115,66 @@ class ChainTests(unittest.TestCase):
             self.db.execute("UPDATE handoff_links SET child='absent'")
         broken = run(*pending)
         self.assertEqual((broken.returncode,broken.stdout),(1,""))
+
+    def query(self, *args, code=0):
+        """Read a disposable scope through a fresh CLI and enforce private diagnostics."""
+        run = subprocess.run(
+            [sys.executable, "-IB", str(Path(__file__).with_name("reprise.py")),
+             "pending", "--session", "local", "--expect-project", self.project, "--next", *args],
+            env={**os.environ, "HOME": str(self.root)}, capture_output=True, text=True)
+        self.assertNotIn("private", run.stdout + run.stderr)
+        self.assertEqual(run.returncode, code, run.stderr)
+        if code:
+            self.assertEqual(run.stdout, "")
+            return None
+        return json.loads(run.stdout)
+
+    def test_find_parent_after_context_loss(self):
+        """Recover an open chain without remembering the parent or consuming reminders."""
+        self.assertEqual(self.query()["open_links"], [])
+        self.finish()
+        record(self.db, self.project, "other", "F", 1, "ready", "foreign")
+        handoff(self.path, self.project, "other", "F", 1, "private receipt",
+                follow_task="G", follow_evidence="foreign")
+        before = self.path.read_bytes()
+        self.assertEqual(self.query()["open_links"], [
+            dict(parent="A", delivery=2, child="B", current_revision=1,
+                 state="ready", parent_current=True)])
+        self.assertEqual(before, self.path.read_bytes())
+        record(self.db, *self.scope, "A", 3, "withdrawn", "pause")
+        self.assertFalse(self.query()["open_links"][0]["parent_current"])
+        record(self.db, *self.scope, "B", 2, "withdrawn", "pause")
+        self.assertEqual(self.query()["open_links"], [])
+
+    def test_pin_receipt_and_successor(self):
+        """Reject a substituted link even if it points to another valid ready task."""
+        self.finish()
+        args = ["--expect-task", "A", "--expect-revision", "2", "--from-handoff"]
+        pins = ["--expect-receipt", "private receipt", "--expect-follow-task", "B"]
+        before = self.path.read_bytes()
+        self.assertTrue(self.query(*args, *pins)["receipt_matched"])
+        self.query(*args, "--expect-receipt", "private other", code=1)
+        self.query(*args, "--expect-follow-task", "B", code=2)
+        self.query(*pins, code=2)
+        self.assertEqual(before, self.path.read_bytes())
+        record(self.db, *self.scope, "C", 1, "ready", "another assignment")
+        with self.db:
+            self.db.execute("UPDATE handoff_links SET child='C'")
+        self.query(*args, *pins, code=1)
+        with self.db:
+            self.db.execute("DELETE FROM handoff_links")
+        self.query(*args, *pins, code=1)
+        self.assertNotIn("successor", self.query(*args))
+
+    def test_dangling_and_consumed(self):
+        """Consumed reminders remain discoverable, broken pointers cannot yield success."""
+        self.finish()
+        response = hook(self.path, self.stop)
+        self.assertIn("open_links", response["reason"])
+        self.assertNotIn("private", response["reason"])
+        view = self.query()
+        self.assertFalse(view["ready"][0]["available"])
+        self.assertEqual(view["open_links"][0]["child"], "B")
+        with self.db:
+            self.db.execute("UPDATE handoff_links SET child='missing'")
+        self.query(code=1)
