@@ -23,3 +23,5 @@ Pour une commande déjà autorisée qui doit survivre à la fermeture du termina
 Pour une nouvelle tâche CLI explicitement inscrite en lecture seule, suivre [la procédure de lancement et de reprise](references/lancement-cli.md). Une reprise demande le rapprochement du journal et du mandat en vigueur.
 
 Pour une [délégation](references/controle.md#délégations-et-remise-au-parent), rapprocher la révision confiée et le résultat reçu. Après vérification du retour chez le demandeur, utiliser [handoff](references/controle.md#consigner-un-retour-vérifié) et [consigner simultanément toute suite neuve déjà autorisée](references/controle.md#conserver-la-suite-dès-la-remise). Relire la décision courante et poursuivre dans le tour, même sans rappel. Ne jamais rejouer un effet ni lever une pause sur la seule foi du registre.
+
+Pour un [redémarrage complet de Desktop](references/desktop.md), vérifier séparément la fenêtre, le serveur, l’auteur du reçu et le retour effectif dans le même fil.
