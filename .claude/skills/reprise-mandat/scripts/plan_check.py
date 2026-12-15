@@ -62,6 +62,26 @@ def read_block(filename, scope, kind):
     return plan
 
 
+def validate_start(start):
+    """Check the shape of an external startup declaration without accessing its references.
+
+    A notice records presentation only. A start reference remains subject to review.
+    No field is a command, permission, delivery receipt or proof of recovery.
+    """
+    if not isinstance(start, dict):
+        raise PlanError("invalid start declaration")
+    if start.get("phase") == "needs_operator":
+        fields = {"phase", "operator", "event"}
+        if "notice" in start:
+            fields.add("notice")
+    elif start.get("phase") == "started":
+        fields = {"phase", "event", "evidence"}
+    else:
+        raise PlanError("unknown start phase")
+    if set(start) != fields or not all(desktop.reference(v) for v in start.values()):
+        raise PlanError("invalid start declaration")
+
+
 def read_criteria(filename, scope):
     """Validate a separate local outcome block. Its text never grants execution rights."""
     data = read_block(filename, scope, "criteria")
@@ -78,10 +98,13 @@ def read_criteria(filename, scope):
         if isinstance(row, dict) and row.get("state") == "external" and "watch" in row:
             wait_watch.validate(row["watch"])
             fields.add("watch")
+            if "startup" in row:
+                validate_start(row["startup"])
+                fields.add("startup")
         if (not isinstance(row, dict) or set(row) != fields
                 or type(row["revision"]) is not int or not 1 <= row["revision"] < 2**63
                 or not all(isinstance(row[k], str) and row[k].strip() == row[k] and row[k]
-                           and row[k].isprintable() for k in fields - {"revision", "trace", "watch"})
+                           and row[k].isprintable() for k in fields - {"revision", "trace", "watch", "startup"})
                 or row["state"] not in ("required", "delivered", "human", "external")
                 or row["task"] in criteria or ("receipt" in row and row["revision"] < 2)):
             raise PlanError("invalid or duplicate outcome")
@@ -138,7 +161,8 @@ def result_checks(db, scope, plan_path, plan, rows):
 
     Return private task references and the stored digest only. Changed or missing
     inputs and changed producer or journal identities prevent waiting. They never
-    create permission or invalidate verified receipts.
+    create permission or invalidate verified receipts. A watched Desktop needs an
+    explicit start assessment. A changed witness takes priority over an old phase.
     """
     if not known(db, "result_sources"):
         return [], {}
@@ -162,8 +186,20 @@ def result_checks(db, scope, plan_path, plan, rows):
         revision, state = row["revision"], row["state"]
         if "watch" in row:
             info.setdefault("observed_waits", []).append(task)
-            checks.extend(dict(task=task, revision=revision, check=reason)
-                          for reason in wait_watch.changes(row["watch"]))
+            changes = wait_watch.changes(row["watch"])
+            checks.extend(dict(task=task, revision=revision, check=reason) for reason in changes)
+            start = row.get("startup")
+            if not changes and (start or row.get("proof") == desktop.KIND):
+                ref = dict(task=task, revision=revision)
+                if start is None:
+                    checks.append(dict(ref, check="result_start_unclassified"))
+                elif start["phase"] == "needs_operator":
+                    if "notice" not in start:
+                        checks.append(dict(ref, check="result_start_notice_missing"))
+                    else:
+                        info.setdefault("awaiting_start", []).append(ref)
+                else:
+                    info.setdefault("start_reported", []).append(ref)
         if state == "delivered":
             if delivered(db, scope, task, revision, row["receipt"]):
                 continue
@@ -259,7 +295,8 @@ def compare_plan(db, scope):
     checks.extend(reviews)
     outcomes, info = result_checks(db, scope, binding[0], plan, rows)
     checks.extend(outcomes)
-    return {**info, "status": "review" if checks else "matched_waits", "checks": checks,
+    status = "awaiting_start" if info.get("awaiting_start") else "matched_waits"
+    return {**info, "status": "review" if checks else status, "checks": checks,
             "waiting": waiting, "wait_allowed": bool(waiting) and not checks}
 
 
@@ -291,6 +328,15 @@ def plan_hint(view):
     elif view.get("observed_waits"):
         result += (" Producteurs et journaux identifiés sans changement observé. "
                    "Leur présence ne prouve aucune progression. Vérifier le déclencheur et les suites indépendantes.")
+    if "result_start_unclassified" in reasons:
+        result += (" Démarrage non établi. Vérifier la première action utile et qui peut la réaliser. "
+                   "Ne pas confondre le lancement de la fenêtre avec celui de la tâche.")
+    if "result_start_notice_missing" in reasons:
+        result += (" Vérifier si le geste initial indispensable a déjà été indiqué au titulaire. "
+                   "Retrouver sa référence avant tout envoi. Ne pas solliciter une seconde fois.")
+    if view.get("awaiting_start"):
+        result += (" Démarrage non confirmé. Geste initial déjà indiqué. Vérifier le premier signal "
+                   "sans réitérer la demande. Poursuivre les autres suites autorisées.")
     if view.get("desktop_open"):
         result += (" Reprise en fenêtre authentifiée encore à prouver. Vérifier le même fil, "
                    "les deux chaînes client, serveur et commande, la disparition du groupe initial, "

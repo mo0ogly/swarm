@@ -533,21 +533,27 @@ def follow_up(view):
     Every ready task remains visible after reminder consumption. Deferring a
     human choice neither mutates it nor establishes dependency independence.
     No client is launched. Report omissions and reconcile existing claims without resending.
-    Flag changed live witnesses for reconciliation before interpreting a receipt.
+    Flag changed live witnesses before interpreting a receipt. Distinguish an
+    announced external start dependency from a live receipt or a ready action.
     The operator must still review project and receipts.
     """
     checks = {"ready": "recheck_authority_and_effects", "external": "read_owner_receipt"}
     reserved = {r["task"]: r["check"] for r in view.get("plan_check", {}).get("checks", [])
                 if r["check"] == "check_owner_turn_no_resend"}
-    desktop_open = view.get("plan_check", {}).get("desktop_open", [])
-    invalidated = {r["task"] for r in view.get("plan_check", {}).get("checks", [])
-                   if r["check"] in ("result_producer_lost", "result_journal_changed", "result_journal_unavailable")}
+    plan = view.get("plan_check", {})
+    external = {task: "verify_authenticated_desktop" for task in plan.get("desktop_open", [])}
+    for ref in plan.get("awaiting_start", []):
+        external[ref["task"]] = "check_first_event_no_resend"
+    for item in plan.get("checks", []):
+        if item["check"] in ("result_start_unclassified", "result_start_notice_missing"):
+            external[item["task"]] = "reconcile_start_and_notice"
+        elif item["check"] in ("result_producer_lost", "result_journal_changed", "result_journal_unavailable"):
+            external[item["task"]] = "reconcile_producer_and_receipt"
     unclaimed = any(row["task"] not in reserved for row in view["ready"])
     return {
         "next_checks": [
-            {"task": row["task"], "revision": row["revision"], "check": reserved.get(row["task"], "reconcile_producer_and_receipt"
-             if group == "external" and row["task"] in invalidated else "verify_authenticated_desktop"
-             if group == "external" and row["task"] in desktop_open else check)}
+            {"task": row["task"], "revision": row["revision"],
+             "check": reserved.get(row["task"], external.get(row["task"], check) if group == "external" else check)}
             for group, check in checks.items() for row in view[group]
         ],
         "deferred": [{"task": row["task"], "revision": row["revision"]} for row in view["human"]],
@@ -555,7 +561,8 @@ def follow_up(view):
                          else "review_open_results" if any(item["check"].startswith("result_")
                              for item in view.get("plan_check", {}).get("checks", []))
                          else "identify_plan_actions"
-                         if view.get("plan_check", {}).get("checks") else "compare_plan_and_assignments"),
+                         if plan.get("checks") else "await_initial_event_no_resend"
+                         if plan.get("awaiting_start") else "compare_plan_and_assignments"),
         "final_check": "reconcile_project_and_requester",
     }
 

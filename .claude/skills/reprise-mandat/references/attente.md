@@ -12,6 +12,19 @@ Utiliser cette procédure quand une tâche déjà attribuée dépend d’un proc
 3. Après comparaison avec le témoin d’origine, placer l’objet JSON retourné dans le champ facultatif `watch` du critère `external` exact du bloc `reprise-criteria`. Conserver les autres champs, y compris `proof`. Relire l’événement pour écarter un changement pendant la préparation. [Lier les résultats attendus](controle.md#lier-les-résultats-attendus) avec l’ancienne empreinte vérifiée. Le lien refuse une référence déjà périmée. Ne jamais actualiser le témoin pour effacer une alerte.
 4. Appeler `pending --next --require-wait` avec le projet et la session exacts. Comparer les résultats aux nouvelles demandes, travaux indépendants et reçus hors registre. `observed_waits` indique les critères munis du témoin. Une attente cohérente au moment de la lecture ne démontre ni progrès, ni fin, ni fonctionnement futur. L’absence de mouvement ne justifie aucun redémarrage arbitraire.
 
+## Avant le premier événement
+
+Un banc prêt ne prouve aucun démarrage. À la première observation, chercher la commande de la tâche dans le fil attribué, puis ses traces et son premier résultat. Si le coordinateur peut agir dans son mandat, il le fait. Si le titulaire doit intervenir personnellement, décrire le geste indispensable et comment reconnaître le premier événement. Une dispense de validation personnelle ne fournit pas une session authentifiée.
+
+Pour un critère externe avec `watch` et `proof` égal à `authenticated_desktop`, documenter le démarrage dans le champ `startup` du critère. Ce champ est facultatif pour les autres attentes avec `watch`. Son absence pour le banc graphique surveillé provoque `result_start_unclassified` et le code 3. Conserver la référence des journaux, sans la renouveler pour contourner un changement.
+
+- Avant la première preuve, si un geste extérieur est indispensable, indiquer `phase` valant `needs_operator`, `operator` (rôle compétent) et `event` (premier fait observable). Sans `notice`, le code 3 et `result_start_notice_missing` demandent de chercher le message déjà transmis. S’il manque réellement, le coordinateur le présente une seule fois.
+- Ajouter à `notice` la référence non sensible du message vérifié dans le fil. L’état `awaiting_start` et la suite `check_first_event_no_resend` signalent la dépendance. Ils permettent d’attendre si aucune autre action n’est prête. Le message ne prouve ni lecture par son destinataire, ni exécution.
+- Dès qu’un journal change ou qu’un producteur manque, la vérification des effets et du reçu prime. Ne jamais en déduire une réussite ou une autorisation de rejouer. Après rapprochement indépendant avec le mandat, pour une nouvelle phase externe avérée, remplacer le bloc par `phase` valant `started`, `event` et `evidence` (référence du premier travail utile) et justifier le nouveau témoin. `start_reported` est une déclaration, sans valeur de livraison.
+- À la livraison, retirer ensemble `startup` et `watch` du critère. La preuve complète du redémarrage, la revue et le reçu restent exigés. Chaque évolution passe par la liaison explicite du nouveau critère avec l’ancienne empreinte vérifiée.
+
+Les valeurs sont des chaînes non vides et imprimables sans espace en bordure. Le programme contrôle leur structure. Le coordinateur vérifie le contenu et l’attribution des pièces dans le parcours d’origine. Les hooks n’affichent ni référence du message, ni identité, ni texte de la demande. Le contrôle ne suggère aucune attente globale quand une branche indépendante est prête.
+
 ## Quand le témoin change
 
 Le code 3 refuse de conclure à l’attente. Examiner tous les motifs de `plan_check.checks`. Les hooks signalent le problème sans recopier de chemin ni d’identifiant. Le diagnostic privé `reconcile_producer_and_receipt` demande une vérification dans cet ordre.
@@ -27,3 +40,5 @@ Le contrôle compare le domaine de démarrage et l’espace de PID, les PID et l
 ## English
 
 For a known local producer, attach a reviewed `watch` snapshot to its pinned external criterion. A changed journal or unverified process invalidates waiting on the next check. Inspect receipts first, then reconcile the exact revision, owner and effects. Continue independent work. Never renew a baseline to silence a warning. A stable snapshot establishes neither progress nor acceptance. This check creates no scheduler or automatic restart.
+
+A watched Desktop must distinguish a required operator gesture, the first observed event and verified recovery. Record an existing notice once. Reconcile any producer or journal change before trusting an earlier phase. A reported start does not prove delivery.
