@@ -233,10 +233,11 @@ def verify_receipt(mandate, stdout, returncode):
 
 
 def receipt_stream_digest(mandate, stdout):
-    """Validate retained session, output and tool restrictions on the same bytes.
+    """Hash a dedicated receipt-only stream after checking the whole transcript.
 
-    Return the stream digest or raise RecoveryError. This read-only check does
-    not infer the process exit code or acknowledge delivery to the requester.
+    Repeated identical completed assistant texts are valid for one terminal
+    event. Reject contradictory or malformed evidence with RecoveryError. No
+    writes, exit-code inference, acknowledgement or permission to resubmit.
     """
     try:
         raw = stdout.read_bytes()
@@ -249,21 +250,31 @@ def receipt_stream_digest(mandate, stdout):
                         and event["item"]["type"] == "agent_message"]
             matched = (events[0]["type"] == "thread.started"
                        and events[-1]["type"] == "turn.completed"
-                       and sessions == [mandate.session] and endings == ["turn.completed"]
-                       and messages and messages[-1].strip() == mandate.expected_receipt)
+                       and sessions == [mandate.session] and endings == ["turn.completed"])
         else:
-            results = [event for event in events if event["type"] == "result"]
-            sessions = [event.get("session_id") for event in events
-                        if event["type"] == "system" and event.get("subtype") == "init"]
-            matched = (events[-1]["type"] == "result" and sessions == [mandate.session]
-                       and len(results) == 1
-                       and results[0]["session_id"] == mandate.session
-                       and results[0]["subtype"] == "success" and not results[0].get("is_error")
-                       and results[0]["result"].strip() == mandate.expected_receipt)
+            messages = []
+            initialized = False
+            for event in events:
+                if event["type"] == "system" and event.get("subtype") == "init":
+                    if initialized or event.get("session_id") != mandate.session:
+                        raise RecoveryError("ambiguous Claude initialization; reconcile the attempt")
+                    initialized = True
+                elif event["type"] == "assistant":
+                    if not initialized:
+                        raise RecoveryError("Claude response before initialization; reconcile the attempt")
+                    messages.extend(block["text"] for block in event["message"]["content"]
+                                    if block["type"] == "text")
+            result = events[-1]
+            matched = (initialized and result["type"] == "result"
+                       and sum(event["type"] == "result" for event in events) == 1
+                       and result.get("session_id") == mandate.session
+                       and result.get("subtype") == "success" and result.get("is_error", False) is False)
+            messages.append(result.get("result"))
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-        raise RecoveryError("invalid native receipt stream") from error
-    if not matched:
-        raise RecoveryError("native session, tool restriction or receipt did not match")
+        raise RecoveryError("invalid native receipt stream; reconcile the attempt") from error
+    if not matched or not messages or not all(
+            isinstance(text, str) and text.strip() == mandate.expected_receipt for text in messages):
+        raise RecoveryError("inconsistent native receipt; reconcile the attempt without resubmitting")
     return hashlib.sha256(raw).hexdigest()
 
 

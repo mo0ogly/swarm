@@ -42,6 +42,17 @@ La commande directe `launch.py run JOB` est également utilisable par un supervi
 
 Le fichier `status.json` publie l’état. Avec `phase=result`, `receipt_sha256` est le SHA-256 du flux natif ayant satisfait le contrôle du reçu. Le flux est `initial.jsonl` pour une fin ordinaire, ou `$JOB/CLAIM/stdout.jsonl` après reprise. Le demandeur et l’auteur de la décision restent ceux du manifeste. Le statut prouve un résultat local vérifié. Le transport du résultat jusqu’au demandeur et son accusé restent à la charge de l’appelant.
 
+### Vérifier le reçu unique demandé
+
+Le contrat de cette commande dédiée exige une réponse limitée au reçu inscrit. Pour accepter un flux local, le lecteur compare chaque texte achevé de l’assistant au reçu après retrait des espaces de bord. Deux répétitions identiques restent compatibles avec un seul événement terminal. Un dernier texte juste ne corrige jamais une contradiction antérieure. Le SHA-256 couvre toujours le flux original entier.
+
+- **Codex** exige un début de session, un tour et au moins un `item.completed` de type `agent_message`. Chaque texte terminé doit concorder. Seul un `turn.completed` unique en fin de flux clôt le tour. Un fragment de progression ne suffit pas comme résultat.
+- **Claude Code** peut émettre des événements système avant `init`. Après cette initialisation unique, chaque bloc `text` de l’assistant doit concorder avec le reçu. Les blocs de réflexion et le texte synthétique de l’utilisateur ne sont pas des réponses. Le dernier événement doit être l’unique `result`, de la même session, de sous-type `success`, avec le reçu attendu. Si `is_error` est présent, il doit être le booléen `false`. Le résultat terminal peut porter seul le reçu.
+
+En cas d’ambiguïté, `run` conserve le flux et bloque la tentative. Un résultat historique contradictoire provoque un refus de `inspect` (code 1, diagnostic sur stderr, aucun résultat sur stdout). Ne pas modifier le flux, acquitter ni rejouer. Rapprocher l’original, la tentative et le message reçu par le demandeur. Aucun de ces contrôles ne prouve une reprise Desktop.
+
+**EN** · This receipt-only CLI checks every completed Codex assistant message and every Claude assistant text block against the registered receipt. Identical repetitions are compatible with one successful terminal event. Claude system hooks may precede initialization. A synthetic user message never serves as a receipt. A contradictory prefix, malformed text or ambiguous terminal result requires reconciliation without resubmission. Verified local bytes do not establish delivery to the requester.
+
 ### Lecture par le superviseur
 
 La commande `launch.py inspect "$JOB"` lit sous verrou l’inscription, la décision et la phase. Une phase `running` demande de vérifier le processus détenu par le superviseur. Ni lancement ni rappel ne découlent de cette lecture. Une pause ou un retrait reste applicable.
