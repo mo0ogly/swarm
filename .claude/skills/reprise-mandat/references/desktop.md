@@ -396,11 +396,24 @@ capacités distinctes. Elles reçoivent le FD d’annulation comme premier argum
   uniquement la phase de `Unconfirmed` et rapprocher l’original sans renvoi.
   L’hôte habilité et l’observation Desktop réelle restent à établir.
 
-Les [lecteurs](../scripts/test_desktop_reader.py) et le
+Les [lecteurs](../scripts/test_desktop_reader.py), le
+[pont](../scripts/test_desktop_bridge.py) et le
 [pilote](../scripts/test_desktop_pipeline.py) partagent la préparation de la
-recette. Chaque tentative réserve un nouveau dossier privé sous le temporaire
-admis du lanceur. Le worker et le pilote utilisent son sous-dossier `tmp`
-pour les trois variables temporaires. Le témoin reste dans un dossier privé
+recette. Avant création, `fixture` exige un même chemin canonique pour
+`TMPDIR`, `TMP` et `TEMP`. `desktop_controller.roots` vérifie le montage,
+l’UUID de SWARM2, les racines admises et la réserve. Un lien, une base hors
+du volume ou des variables divergentes imposent le refus sans repli.
+Chaque tentative réserve un nouveau dossier privé sous le temporaire admis
+du lanceur. Les enfants utilisent son sous-dossier `tmp` pour les trois
+variables. Dans le test du pont, le serveur et son worker travaillent sous
+`work`, le lecteur et l’observateur sous `tmp`. Le test compare les dossiers
+courants et le descripteur du volume des quatre processus via `/proc` avant
+chaque échange. Après le cas valide, il redirige uniquement la vue de `TEMP`
+dans le test et exige un refus avant création ou lancement.
+
+Le pont exerce le canal `state` sans publier de témoin. Les six connexions
+sont exercées ensemble par le scénario intégré du pilote. Quand le pilote
+publie, le témoin reste dans un dossier privé
 neuf sous `swarm-evidence/`, même après refus. La sortie de recette indique
 `fixture` et `directory` relatif au volume, puis `retained` et, si présent,
 `sha256` après synchronisation et relecture. Une référence initiale seule
@@ -426,8 +439,16 @@ An uncooperative call can delay shutdown. No built-in deadline or forced stop.
 On Unconfirmed retain only the safe phase and reconcile originals without
 replay. Actual Desktop capabilities and authenticated observation remain open.
 
-Reader and pipeline fixtures use fresh private attempt directories. Worker
-and pipeline temp variables point to the attempt's own tmp directory. Published
+Reader, bridge and pipeline fixtures require matching canonical TMPDIR, TMP
+and TEMP before creation. The shared guard checks the SWARM2 mount, UUID,
+approved roots and free space. Reject symlinks, wrong volumes and inconsistent
+paths without fallback. Each attempt gets a fresh private tmp directory for
+all three child variables. In the bridge test the server and worker run in
+work, the observer and reader in tmp. Before each exchange the test checks
+all four working directories and inherited volume descriptors via /proc.
+After a valid run, redirect only the test's TEMP view and require refusal
+before directory creation or launch. The bridge exercises state without
+publishing a witness. The integrated pipeline covers all six connections. Published
 files survive failure under swarm-evidence. Recipe stdout identifies the case
 and volume-relative directory, then retention and the digest when present
 after sync and reread. A locator alone requires inspection. Fixture retention
