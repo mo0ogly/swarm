@@ -4,6 +4,7 @@
   "inputs": [
     ".claude/skills/reprise-mandat/scripts/desktop_bridge.py",
     ".claude/skills/reprise-mandat/scripts/desktop_capture.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_controller.py",
     ".claude/skills/reprise-mandat/scripts/desktop_driver.py",
     ".claude/skills/reprise-mandat/scripts/desktop_pipeline.py",
     ".claude/skills/reprise-mandat/scripts/desktop_reader.py",
@@ -85,7 +86,8 @@
       "required_stdout": [],
       "required_stderr": [
         "test_capture_and_loss",
-        "Ran 1 test in ",
+        "test_receipt_framing",
+        "Ran 2 tests in ",
         "\nOK\n"
       ]
     }

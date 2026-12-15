@@ -268,6 +268,87 @@ receipt or repeat publication. The regression uses simulated providers.
 The authorized Desktop controller still has to supply fresh public reads and
 independently authenticated measurements for all three roles.
 
+#### Réception par l’hôte / Host receipt
+
+[API Linux](../scripts/desktop_controller.py) · [cas de régression](../scripts/test_desktop_pipeline.py).
+L’hôte habilité importe le module depuis le dossier de scripts de confiance.
+Exemple de correspondance pour la recette Swarm, avec des objets déjà admis.
+
+```python
+from pathlib import Path
+from desktop_controller import Storage, capture, Unconfirmed
+
+mount = Path("/run/media/fpizzi/SWARM2")
+policy = Storage(mount=mount, uuid="569185ea-9043-4407-a987-83c4bb83ac22",
+                 temporary_root=mount / "tmp", temporary=private_tmp,
+                 evidence_root=mount / "swarm-evidence", reserve_bytes=10 << 30)
+ack = capture(objects=(volume, folder, work, checkpoint, program),
+              providers=(observe_public, observe_generation,
+                         reread_public, reread_generation,
+                         state_public, state_generation),
+              cancel_fd=cancel_fd, storage=policy, admission=admission,
+              binding=binding, host_id=host_id, observe=independent_read)
+```
+
+- L’hôte épingle l’identité de l’hôte Desktop, les droits, la tentative, les
+  fournisseurs et l’affectation indépendamment. Il prête cinq FD et un FD
+  d’annulation distinct, tous supérieurs à 2. Il en transfère six autres sous
+  forme de sockets dans un tuple, consommées même sur refus. Aucun double
+  conservé côté appelant. Maintenir ouverts les objets prêtés jusqu’au
+  rapprochement. L’hôte fournit les chemins absolus canoniques et la réserve
+  effective, identique dans `admission`, au moins 10 Gio sur les deux volumes.
+- Le volume est la racine du montage ext4 rw. Vérifier UUID, périphérique,
+  numéro de montage Linux et identité des dossiers. Créer sous les deux racines
+  distinctes un temporaire privé neuf `private_tmp` et un dossier privé vide
+  d’observation hors profil. L’hôte surveille les réserves, l’isolement et les
+  changements de support. Fixer `TMPDIR`, `TMP`, `TEMP` au temporaire admis.
+  Le contrôleur les fixe aussi pour le pilote et ses enfants, sans repli.
+  Les captures du banc restent sous la racine de preuves. Leur présence dans
+  un dossier privé ne qualifie ni l’identité ni le reçu.
+- L’API vérifie l’affectation et le stockage, précharge un seul paquet sans
+  blocage, puis démarre le pilote. Cet ordre est déterministe. Le premier
+  `initial.poll()` du pilote attend déjà les données. Aucune course initiale
+  démontrée. Le canal privé de retour reste interne. L’API exige un seul paquet
+  complet, EOF, sortie 0 et concordance exacte des champs et de l’empreinte.
+- Rendre le FD d’annulation lisible durablement ou fermer son pair en cas de
+  perte ou d’expiration. Le contrôleur ferme le canal de commande avant
+  d’attendre le pilote sur erreur. Après le retour normal, `independent_read(cancel_fd)`
+  doit mesurer la génération à nouveau, respecter l’annulation et fournir un
+  nouvel objet complet sans utiliser l’accusé ni copier l’admission. L’API
+  compare les octets puis appelle `desktop_witness.confirm` sur l’original.
+  L’indépendance réelle reste à établir par l’hôte. Aucun délai interne.
+- Sur `Unconfirmed`, conserver la phase, les originaux et l’incertitude.
+  Aucun renvoi, aucune création de reçu de remplacement. Ne pas exporter
+  les exceptions internes ni les données privées. La recette simule les
+  fournisseurs et la vérification finale. Une confirmation de fichier ne
+  démontre aucune reprise Desktop.
+
+**EN** · The authorized Linux host supplies the storage policy shown above
+for Swarm. It independently admits the identity, scope, attempt and providers.
+Lend five pinned descriptors and one dedicated level-triggered cancellation FD.
+Transfer six connected sockets in the shown order, with no retained duplicates.
+All FDs must be distinct and above 2. The API consumes the sockets even on
+refusal. Hold borrowed objects through reconciliation.
+
+Use the ext4 rw mount root, canonical paths, distinct scratch and evidence
+roots, a fresh private temporary directory and an empty private evidence
+folder outside the profile. Match the admission reserve, at least 10 GiB on
+host and output. Check UUID, device and mount identity. The host supervises
+isolation and free space continuously. Set TMPDIR, TMP and TEMP explicitly.
+The controller passes the same private path to children without fallback.
+
+Nonblocking preloading before launch establishes deterministic ordering.
+The original initial poll already waits for input. No startup race was
+demonstrated. Require one complete matching packet, EOF and exit 0. Signal
+cancellation persistently or close its peer on loss or expiry. On failure,
+close control before waiting. After normal return the host must independently
+sample again via independent_read(cancel_fd), honor cancellation and return a
+fresh observation without copying admission. The controller checks canonical
+bytes and calls desktop_witness.confirm on the retained original. No built-in
+deadline. On Unconfirmed retain the phase and original evidence without
+retry or reconstruction. Private fixture directories and simulated providers
+cannot establish authenticated receipt or Desktop recovery.
+
 ## Publication et relecture par le conducteur
 
 Le module [desktop_witness.py](../scripts/desktop_witness.py) fournit les contrôles suivants au pilote extérieur. Il ne lance pas Desktop. Le pilote doit avoir vérifié le support, l’espace, l’isolation, le mandat et l’absence de tentative concurrente. Il ouvre un dossier privé neuf hors du profil, le synchronise dans son parent et garde son descripteur pendant tout le protocole. Le laboratoire ne doit pas pouvoir y écrire.
