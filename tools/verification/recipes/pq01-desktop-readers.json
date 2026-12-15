@@ -5,9 +5,11 @@
     ".claude/skills/reprise-mandat/scripts/desktop_bridge.py",
     ".claude/skills/reprise-mandat/scripts/desktop_capture.py",
     ".claude/skills/reprise-mandat/scripts/desktop_driver.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_pipeline.py",
     ".claude/skills/reprise-mandat/scripts/desktop_reader.py",
     ".claude/skills/reprise-mandat/scripts/desktop_witness.py",
     ".claude/skills/reprise-mandat/scripts/test_desktop_bridge.py",
+    ".claude/skills/reprise-mandat/scripts/test_desktop_pipeline.py",
     ".claude/skills/reprise-mandat/scripts/test_desktop_reader.py",
     ".claude/skills/reprise-mandat/scripts/wait_watch.py",
     "tests/fixture_area.py",
@@ -61,6 +63,28 @@
       "required_stdout": [],
       "required_stderr": [
         "test_controller_to_capture",
+        "Ran 1 test in ",
+        "\nOK\n"
+      ]
+    },
+    {
+      "id": "desktop-pipeline",
+      "command": [
+        "python3",
+        "-IB",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".claude/skills/reprise-mandat/scripts",
+        "-p",
+        "test_desktop_pipeline.py",
+        "-v"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [],
+      "required_stderr": [
+        "test_capture_and_loss",
         "Ran 1 test in ",
         "\nOK\n"
       ]

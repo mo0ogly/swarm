@@ -192,6 +192,82 @@ without retry (generic stderr, exit 1). No stdout. Normal exit is no receipt.
 The source regression uses simulated providers with the capture consumer.
 Actual controller integration and the live running-command shape remain open.
 
+#### Capture intégrée sur Linux / Integrated Linux capture
+
+[Lanceur source](../scripts/desktop_pipeline.py) · [régression à exécuter sous garde](../scripts/test_desktop_pipeline.py).
+Depuis la racine de la skill, pour une seule tentative déjà admise, le contrôleur
+transmet douze descripteurs ouverts, distincts et supérieurs à 2 dans cet ordre.
+
+```sh
+python3 -IB scripts/desktop_pipeline.py \
+  "$VOLUME" "$DIRECTORY" "$WORK" "$CHECKPOINT" "$EXECUTABLE" "$CONTROL" \
+  "$OBSERVE_PUBLIC" "$OBSERVE_GENERATION" "$REREAD_PUBLIC" "$REREAD_GENERATION" \
+  "$STATE_PUBLIC" "$STATE_GENERATION"
+```
+
+1. Épingler le volume et le dossier privé vide hors profil selon la règle
+   SWARM2 ci-dessus, puis les trois objets du lecteur Linux. Garder les objets
+   jusqu’au rapprochement. Le contrôleur vérifie le montage, la réserve et
+   l’isolement pendant toute la tentative. Le lanceur impose au moins 10 Gio
+   sur l’hôte et le volume, conserve la garde et la transmet à chaque enfant.
+2. Fournir sept connexions privées bloquantes Unix `SOCK_SEQPACKET`. Fermer
+   les doubles inutiles. Le destinataire unique envoie sur `CONTROL` un paquet
+   JSON UTF-8 de 65 536 octets maximum contenant exactement `admission` (objet
+   du pilote), `binding` (objet du lecteur) et `host_id` (hôte non vide).
+   Avant de lancer les enfants, comparer exactement les types et valeurs de
+   `task`, `revision`, `attempt`, `step` de `binding.observation` et de
+   `thread`, `turn`, `profile`, `input_sha256` de son champ `first` aux huit
+   clés de `admission.assignment`. Un booléen ne vaut jamais une révision.
+   Une concordance ne confère aucun droit.
+3. Le lanceur démarre un observateur et un lecteur du pont par rôle. Chaque
+   observateur reçoit ses deux sources indépendantes du protocole v1. Seuls
+   les lecteurs reçoivent les trois objets locaux. Aucun enfant ne reçoit
+   `CONTROL` ou le descripteur du dossier de publication. Le pilote conserve
+   ses contrôles tardifs. Il interroge successivement `state`, `observe`,
+   `state`, publie une fois, puis interroge `state`, `reread`, `state`,
+   confirme et interroge encore `state`.
+4. Garder `CONTROL` ouvert dans les deux sens sans autre envoi. À perte de
+   source ou expiration, fermer le canal pour annuler. Le lanceur surveille
+   cette fermeture pendant les échanges et coupe les trois connexions du
+   pilote. Il ferme les connexions locales avant d’attendre les enfants.
+   Aucun délai implicite. Une source silencieuse exige l’annulation externe.
+   Une coupure concurrente ne garantit pas l’absence d’écriture.
+5. Après confirmation, sortie normale des six enfants et nouveau contrôle de
+   stockage, un seul paquet JSON d’accusé peut revenir sur `CONTROL`. Aucun
+   accusé sur stdout. Exiger aussi la sortie 0 et la vérification indépendante
+   de l’original. Refus ou incertitude donnent un diagnostic générique et une
+   sortie 1. Sur perte du retour, conserver même un fichier partiel, rapprocher
+   l’identité et les octets sans recréer l’accusé ni republier ailleurs.
+
+**EN** · Use the command above once per independently admitted attempt.
+Pass twelve distinct inherited FDs above 2 in the shown order. Hold the
+verified SWARM2 volume, empty private evidence directory and three pinned
+reader objects through reconciliation. The controller owns mount identity,
+isolation and continuous storage supervision. The launcher checks at least
+10 GiB free on host and volume and passes the volume guard to all children.
+
+Use seven connected private blocking Unix sequenced packet sockets. Close
+unused duplicates. The sole recipient sends one UTF-8 JSON packet up to 65,536
+bytes on CONTROL with exactly admission, binding and nonblank host_id. Before
+spawning, require the exact eight assignment keys, types and values listed
+above from the validated observation and first generation. A boolean revision
+fails. Matching inputs grant no authority. Each role gets its own bridge reader
+and observer with separate v1 PUBLIC and GENERATION providers. Only readers
+inherit the three local objects. No child gets CONTROL or the evidence folder
+FD. The capture driver retains its later checks and sole publication path.
+
+Keep CONTROL open in both directions without further input. Close it on
+expiry or loss to cancel even silent exchanges. The launcher shuts down pilot
+links on cancellation and closes local links before waiting for children.
+There is no internal deadline. After confirmation, six clean exits and a final
+storage check, expect one JSON acknowledgement on CONTROL, no stdout, exit 0
+and independent verification. Refusal or uncertainty yields generic stderr
+and exit 1. Cancellation can race publication. Preserve partial files and
+reconcile original identity and bytes on lost replies. Never regenerate a
+receipt or repeat publication. The regression uses simulated providers.
+The authorized Desktop controller still has to supply fresh public reads and
+independently authenticated measurements for all three roles.
+
 ## Publication et relecture par le conducteur
 
 Le module [desktop_witness.py](../scripts/desktop_witness.py) fournit les contrôles suivants au pilote extérieur. Il ne lance pas Desktop. Le pilote doit avoir vérifié le support, l’espace, l’isolation, le mandat et l’absence de tentative concurrente. Il ouvre un dossier privé neuf hors du profil, le synchronise dans son parent et garde son descripteur pendant tout le protocole. Le laboratoire ne doit pas pouvoir y écrire.
