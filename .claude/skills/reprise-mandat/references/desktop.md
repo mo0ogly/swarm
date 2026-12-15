@@ -6,6 +6,17 @@ La recette distingue trois questions. L’interface et son serveur ont-ils redé
 
 Réserver une instance de laboratoire explicitement attribuée. Refuser tout partage avec le profil de travail, son serveur, ses identifiants, ses bus ou son affichage. Isoler les espaces de noms Linux, le réseau, les fichiers temporaires et le dossier utilisateur. Contrôler le lanceur et les empreintes des trois fichiers installés avant et après. Ne viser aucun PID fourni par l’opérateur. Le conducteur ne peut interrompre que son propre enfant isolé après un témoin positif. Il doit constater la disparition du groupe entier avant la seconde ouverture. Un arrêt involontaire en exploitation relève du [protocole de trace](trace-reprise.md).
 
+## Conserver le premier témoin hors du banc
+
+Avant toute recette autorisée, vérifier le propriétaire, le mandat et la révision, l’identité de tentative neuve, la portée de l’isolement et le sort des effets antérieurs. Si une tentative antérieure est incertaine, rapprocher le fil et le récepteur sans rejouer. Un réveil, une commande déjà transmise ou une fenêtre visible ne prouvent aucun début de travail.
+
+1. L’observateur extérieur relie l’identifiant du fil constaté sur le parcours public, le tour, la tâche et la révision, la tentative, l’empreinte de l’entrée et la première action inachevée à la chaîne client, serveur et commande de la génération initiale. Conserver les identités de processus avec leur génération et l’ordre des événements. Exclure les secrets.
+2. Sur le support de preuve autorisé, hors du profil jetable, conserver ce témoin sans écraser un précédent. Synchroniser fichier et dossier, puis rouvrir et comparer les octets et les identifiants. Le conducteur doit obtenir l’accusé de cette relecture pour la même tentative **avant** une fermeture contrôlée. Un simple message écrit en sortie standard ne suffit pas. Si cet échange manque, ne pas programmer de fermeture. En observation naturelle, ne jamais provoquer l’incident.
+3. Le coordinateur rapproche le témoin avec le mandat. Il peut lier sa référence et la fiche du responsable concerné parmi les [fiches associées](attente.md#fiches-associées). La détection d’une modification impose la relecture. Elle n’authentifie pas les pièces.
+4. Si le banc disparaît, vérifier les derniers événements encore disponibles et l’état du récepteur. Distinguer « interruption avant premier témoin », « commande commencée », « reprise automatique » et « reçu visible ». Conserver l’incertitude si la fin du processus et un signal de travail sont simultanés. Si le fil initial est introuvable, ne pas créer un doublon.
+
+Ces conditions décrivent la recette à réaliser. Le script de comparaison et le rappel ne ferment ni ne redémarrent un client. Ils ne prouvent pas la durabilité du témoin ni l’indépendance du lecteur.
+
 ## Rapprocher les pièces
 
 Le conducteur produit un journal JSONL continu. Le premier événement controller contient fresh, profile (périphérique et inode), binaries (chemins et SHA-256), ns (pid, net, ipc, mnt, user). Pour chaque génération, contrôler isolated, started, visible (fenêtre liée au processus et serveur identifié), checkpoint puis exited et reaped. En seconde génération receipt remplace checkpoint. Le dernier événement est complete. Les temps monotones sont en nanosecondes. Vérifier indépendamment la provenance des pièces, l’absence de travail concurrent et les mesures de confinement. Les identifiants de namespaces recyclés donnent une trace insuffisante. Un PID local peut se répéter.

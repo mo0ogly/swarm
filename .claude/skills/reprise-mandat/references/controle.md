@@ -270,3 +270,15 @@ Use an admitted temporary root for the named tests. Check both child and parent 
 **Initialisation concurrente.** Le schéma de base est créé en une transaction SQLite. Un conflit de schéma remonte et annule les créations partielles. Un disque durablement indisponible peut toujours empêcher la décision. Aucun allongement de délai ni relance aveugle.
 
 **Concurrent initialization.** One SQLite transaction initializes the core schema. Conflicts roll back partial creation and propagate to the caller. Prolonged storage unavailability can still prevent a decision. No timeout change or blind retry.
+
+## Vérifier le tour du demandeur
+
+Pour une continuité à prouver, relever l’identifiant du tour sur le parcours public du demandeur, avant de consulter le registre. Utiliser le répertoire et la session attribués. Ne pas prendre le dernier tour connu du registre comme valeur attendue.
+
+    /usr/bin/python3 -IB "$scripts/reprise.py" pending --session "$session" --expect-project "$PWD" --next --require-wait --expect-turn "$tour"
+
+Le champ privé `turn_marker` décrit seulement la ligne du triplet projet, session, tour. `pending` signifie qu’un contrôle est inscrit et ouvert. `cleared_or_superseded` indique un marqueur fermé ou remplacé par une autre soumission. Aucun des deux ne démontre à lui seul un rappel Stop, une continuation ou une livraison.
+
+Sans ligne exacte, y compris avec un registre ancien sans table des tours, `unobserved` ajoute `reconcile_unobserved_turn` et interdit de conclure à l’attente sur cette seule lecture (code 3). Une erreur de lecture reste une erreur. Relire le tour, les consignes, le propriétaire, les effets et le reçu. Poursuivre les suites admissibles et conserver l’origine de la reprise comme indéterminée si le client ne fournit pas de trace. Ne pas déclencher le hook ni réarmer une révision pour obtenir le marqueur. L’absence de marqueur ne vaut ni panne établie ni autorisation de réémettre.
+
+Sans option de tour, le contrôle garde la portée du plan. Pour les clients sans identifiant de tour, rapprocher manuellement les preuves. Une demande humaine ou un réveil programmé reste distinct d’une continuation causée par Stop.

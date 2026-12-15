@@ -42,3 +42,17 @@ Le contrôle compare le domaine de démarrage et l’espace de PID, les PID et l
 For a known local producer, attach a reviewed `watch` snapshot to its pinned external criterion. A changed journal or unverified process invalidates waiting on the next check. Inspect receipts first, then reconcile the exact revision, owner and effects. Continue independent work. Never renew a baseline to silence a warning. A stable snapshot establishes neither progress nor acceptance. This check creates no scheduler or automatic restart.
 
 A watched Desktop must distinguish a required operator gesture, the first observed event and verified recovery. Record an existing notice once. Reconcile any producer or journal change before trusting an earlier phase. A reported start does not prove delivery.
+
+## Fiches associées
+
+Une remise peut arriver sur une fiche secondaire alors que le plan et le registre restent identiques. Lire les mises à jour de chaque source autorisée, y compris les ajouts après le tableau de tête. Identifier le propriétaire et la tentative. Rapprocher la sortie, l’état de l’exécution et le reçu de cette même tentative. Une sortie vide ne prouve ni arrêt ni succès. Suivre la tentative active, sans la renvoyer. Si le propriétaire reste externe, poursuivre les contrôles de lecture autorisés et les branches indépendantes.
+
+Pour surveiller ce décalage à chaque contrôle, ajouter au niveau racine du bloc `reprise-criteria` la clé facultative `sources`. C’est un objet non vide associant chaque chemin canonique autorisé à son empreinte de métadonnées. Depuis le répertoire des scripts, obtenir la valeur pour une fiche locale régulière, détenue par le compte et non modifiable par le groupe ou les autres.
+
+    /usr/bin/python3 -IB -c 'import json,sys,os;sys.path.insert(0,os.getcwd());import wait_watch;print(json.dumps({p:wait_watch.identity(p) for p in sys.argv[1:]}))' "$fiche"
+
+Relire la fiche et vérifier la stabilité de la référence avant de [lier les critères](controle.md#lier-les-résultats-attendus). Exclure les deux notes qui portent le plan et les critères. Garder les références antérieures pour les chemins inchangés. Vérifier tout retrait de source contre le mandat. Le contrôle observe les métadonnées sans charger le texte. Il n’explore pas le coffre et ne lance aucune tâche.
+
+Une source changée ou inaccessible impose le code 3 de `pending --next --require-wait`. Lire `result_input_changed` ou `result_input_unavailable` et retrouver la fiche par `source_index` (position à partir de 1 dans les chemins triés par Python). Relire le contenu et les résultats originaux avant de décider. Si une nouvelle tentative est attribuée, la consigner avec le reçu attendu et le témoin du producteur quand il est disponible. Mettre à jour la projection et vérifier sa relecture avant de réviser la référence. Une source perdue ne peut être ignorée pour rétablir l’attente.
+
+Une empreinte stable ne prouve ni le contenu ni son authenticité. Sans `sources`, le contrôle historique reste limité aux entrées déclarées. Une alerte ne réveille pas un client fermé. Le rappel ne divulgue aucun chemin et ne confère aucun droit.

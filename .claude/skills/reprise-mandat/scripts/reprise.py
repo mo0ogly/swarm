@@ -459,8 +459,26 @@ def open_links(db, scope):
     return links
 
 
+def observe_turn(db, scope, turn):
+    """Report only the exact turn marker in this read snapshot.
+
+    An absent or legacy row requires manual reconciliation. A cleared marker
+    may also mean supersession. No marker proves a Stop or work resumption.
+    Never disclose another session or manufacture an event.
+    """
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='identified_turns'").fetchone():
+        return "unobserved"
+    rows = db.execute("SELECT pending FROM identified_turns WHERE project=? AND session=? AND turn_id=?",
+                      (*scope, turn)).fetchall()
+    if not rows:
+        return "unobserved"
+    if len(rows) != 1 or type(rows[0][0]) is not int or rows[0][0] not in (0, 1):
+        raise InvalidDecision("inconsistent turn marker")
+    return "pending" if rows[0][0] else "cleared_or_superseded"
+
+
 def pending(path, project, session, *, expect_project=None, expected=None, from_handoff=False,
-            expected_receipt=None, expected_child=None, discover=False):
+            expected_receipt=None, expected_child=None, discover=False, expect_turn=None):
     """Read outstanding decisions for one resolved cwd and exact session.
 
     Return a point-in-time view without evidence text. A missing register is
@@ -471,8 +489,14 @@ def pending(path, project, session, *, expect_project=None, expected=None, from_
     the same snapshot. Discovery also compares a bound plan to all open tasks.
     Strict recovery can pin a receipt and a successor from
     the original request. Discovery returns private open links in a known scope.
+    With expect_turn, expose the exact marker independently of task readiness.
+    Missing attribution requires reconciliation and cannot justify waiting.
     Reject inconsistent scoped rows and WAL without writing.
     """
+    if expect_turn is not None and (not discover or not isinstance(expect_turn, str)
+                                    or not expect_turn or not expect_turn.isprintable()
+                                    or expect_turn.strip() != expect_turn):
+        raise InvalidDecision("exact turn requires discovery and a nonempty ID")
     if from_handoff and expected is None:
         raise InvalidDecision("handoff requires an exact delivered revision")
     if discover and expect_project is None:
@@ -520,6 +544,13 @@ def pending(path, project, session, *, expect_project=None, expected=None, from_
             result["open_links"] = open_links(db, (project, session))
             result["plan_check"] = compare_plan(db, (project, session))
             known = known or result["plan_check"]["status"] != "unbound"
+            if expect_turn is not None:
+                marker = observe_turn(db, (project, session), expect_turn)
+                result["turn_marker"] = marker
+                if marker == "unobserved":
+                    view = result["plan_check"]
+                    view["checks"].append({"check": "reconcile_unobserved_turn"})
+                    view.update(status="review", wait_allowed=False)
         if expect_project is not None and not known:
             raise sqlite3.DatabaseError("no decision for the assigned project and session")
     finally:
@@ -708,6 +739,7 @@ def main():
     inquiry = sub.add_parser("pending", help="inspect decisions for the current directory")
     inquiry.add_argument("--session", required=True, help="exact launcher session ID")
     inquiry.add_argument("--expect-project", help="require assigned absolute cwd and known session")
+    inquiry.add_argument("--expect-turn", help="compare only the assigned turn marker, without claiming a Stop")
     inquiry.add_argument("--expect-task", help="require the assigned task and revision")
     inquiry.add_argument("--expect-receipt", help="compare a non-secret original handoff reference")
     inquiry.add_argument("--expect-follow-task", help="also require the originally assigned successor")
@@ -813,13 +845,15 @@ def main():
             inquiry.error("--defer requires the assigned project, task and revision")
         if a.next and not a.expect_project:
             inquiry.error("--next requires --expect-project")
+        if a.expect_turn is not None and (not a.next or not a.expect_turn.strip()):
+            inquiry.error("--expect-turn requires --next and a nonempty turn ID")
         if a.require_wait and not a.next:
             inquiry.error("--require-wait requires --next")
         try:
             result = pending(state_path(), str(Path.cwd().resolve()), a.session,
                              expect_project=a.expect_project, expected=expected, from_handoff=a.from_handoff,
                              expected_receipt=a.expect_receipt, expected_child=a.expect_follow_task,
-                             discover=a.next)
+                             discover=a.next, expect_turn=a.expect_turn)
             if a.defer and result.get("expected_state") != "human":
                 raise InvalidDecision("only a current human decision can be deferred")
             if a.next or a.defer:

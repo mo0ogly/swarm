@@ -33,7 +33,8 @@ def read_block(filename, scope, kind):
     """Read one versioned block from an explicitly chosen private local Markdown note.
 
     Require a stable regular owner-controlled file and the exact project/session.
-    Reject malformed or repeated rows. Do not follow links or interpret prose.
+    Only criteria may carry source metadata. Reject malformed or repeated
+    rows. Do not follow links or interpret prose.
     """
     path = Path(filename)
     if not path.is_absolute() or path.suffix != ".md" or path.resolve(strict=True) != path:
@@ -54,7 +55,10 @@ def read_block(filename, scope, kind):
     start = lines.index(marker) + 1
     end = lines.index("```", start)
     plan = json.loads("\n".join(lines[start:end]), object_pairs_hook=unique)
-    if (not isinstance(plan, dict) or set(plan) != {"version", "project", "session", kind}
+    fields = {"version", "project", "session", kind}
+    if kind == "criteria" and isinstance(plan, dict) and "sources" in plan:
+        fields.add("sources")
+    if (not isinstance(plan, dict) or set(plan) != fields
             or type(plan["version"]) is not int or plan["version"] != 1
             or (plan["project"], plan["session"]) != scope
             or not isinstance(plan[kind], list) or not plan[kind]):
@@ -83,7 +87,7 @@ def validate_start(start):
 
 
 def read_criteria(filename, scope):
-    """Validate a separate local outcome block. Its text never grants execution rights."""
+    """Return outcomes, digest and optional metadata pins without consulting any linked path."""
     data = read_block(filename, scope, "criteria")
     digest = hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     criteria = {}
@@ -111,14 +115,42 @@ def read_criteria(filename, scope):
         if "trace" in fields:
             desktop.validate(row)
         criteria[row["task"]] = row
-    return criteria, digest
+    sources = data.get("sources", {})
+    if "sources" in data and (type(sources) is not dict or not sources):
+        raise PlanError("invalid source list")
+    for path, fingerprint in sources.items():
+        if (not isinstance(path, str) or not path.isprintable() or not Path(path).is_absolute()
+                or str(Path(path)) != path or ".." in Path(path).parts
+                or type(fingerprint) is not list or len(fingerprint) != 5
+                or any(type(n) is not int for n in fingerprint)):
+            raise PlanError("invalid source reference")
+    return criteria, digest, sources
+
+
+def source_checks(sources):
+    """Compare owner-approved local file metadata after pin verification.
+
+    Report private one-based positions without exposing paths. Never read file
+    contents, refresh pins, infer completion or authorize a retry.
+    """
+    checks = []
+    for index, path in enumerate(sorted(sources), 1):
+        try:
+            if wait_watch.identity(path) == sources[path]:
+                continue
+            reason = "result_input_changed"
+        except (OSError, ValueError, RuntimeError, OverflowError):
+            reason = "result_input_unavailable"
+        checks.append({"source_index": index, "check": reason})
+    return checks
 
 
 def bind_criteria(db, scope, filename, previous):
     """Pin reviewed outcome content by scope. Compare the old pin under a write lock.
 
-    Verify declared external witnesses before binding. No task or permission changes. Fail closed on missing plan, same file,
-    stale caller, or unreadable content. Identical replays leave the row intact.
+    Check the independent sources and producer witnesses before binding.
+    Stale pins, invalid input and aliases fail without changing decisions.
+    Exact replays do not replace the row.
     """
     with db:
         db.execute("BEGIN IMMEDIATE")
@@ -126,7 +158,10 @@ def bind_criteria(db, scope, filename, previous):
         if not plan or os.path.samefile(plan[0], filename):
             raise PlanError("independent plan required")
         read_plan(plan[0], scope)
-        criteria, digest = read_criteria(filename, scope)
+        criteria, digest, sources = read_criteria(filename, scope)
+        if source_checks(sources) or any(os.path.samefile(filename, path) or os.path.samefile(plan[0], path)
+                                         for path in sources):
+            raise PlanError("independent source missing or changed")
         if any(wait_watch.changes(row["watch"]) for row in criteria.values() if "watch" in row):
             raise PlanError("wait witness changed")
         desktop.bind(db, scope, criteria)
@@ -147,7 +182,7 @@ def require_desktop_return(db, key, revision, receipt):
         return
     binding = db.execute("SELECT path,digest FROM result_sources WHERE project=? AND session=?", scope).fetchone()
     if binding:
-        rows, actual = read_criteria(binding[0], scope)
+        rows, actual, _ = read_criteria(binding[0], scope)
         row = rows.get(task, {})
         if (actual == binding[1] and row.get("proof") == desktop.KIND
                 and row.get("state") == "delivered" and row["revision"] == revision + 1
@@ -160,7 +195,7 @@ def result_checks(db, scope, plan_path, plan, rows):
     """Reconcile the pinned outcomes before waiting, independently of dispatch.
 
     Return private task references and the stored digest only. Changed or missing
-    inputs and changed producer or journal identities prevent waiting. They never
+    inputs, linked file changes and changed producer identities prevent waiting. They never
     create permission or invalidate verified receipts. A watched Desktop needs an
     explicit start assessment. A changed witness takes priority over an old phase.
     """
@@ -172,12 +207,13 @@ def result_checks(db, scope, plan_path, plan, rows):
     path, digest = pin
     info = {"criteria_sha256": digest}
     try:
-        criteria, actual = read_criteria(path, scope)
+        criteria, actual, sources = read_criteria(path, scope)
         if os.path.samefile(plan_path, path) or digest != actual:
             raise PlanError("review outcome contract change")
     except (OSError, ValueError, TypeError, RuntimeError):
         return [{"check": "result_source_changed"}], info
-    checks = []
+    checks = source_checks(sources)
+    info["independent_sources"] = len(sources)
     opened = [task for task, row in criteria.items() if row.get("proof") == desktop.KIND
               and not (row["state"] == "delivered" and delivered(db, scope, task, row["revision"], row["receipt"]))]
     if opened:
@@ -301,7 +337,7 @@ def compare_plan(db, scope):
 
 
 def plan_hint(view):
-    """Give the hook a count and a mandatory procedure, never plan text or IDs."""
+    """Give the hook generic instructions on source drift, without paths, plan text or IDs."""
     n = len(view["checks"])
     reasons = {item["check"] for item in view["checks"]}
     if "missing_review_in_both" in reasons:
@@ -322,6 +358,12 @@ def plan_hint(view):
                    "Une condition modifiée doit être examinée, jamais approuvée automatiquement.")
     elif "criteria_sha256" not in view and view["status"] == "matched_waits":
         result += " Aucun critère indépendant lié. Confronter les demandes du fil aux preuves avant d’attendre."
+    if reasons & {"result_input_changed", "result_input_unavailable"}:
+        result += (" Fiche associée modifiée ou indisponible. Retrouver la révision, le responsable, "
+                   "le travail actif et le reçu avant toute attente. Ne rien renvoyer ni remplacer la référence.")
+    elif not view.get("independent_sources"):
+        result += (" Les fiches associées ne sont pas suivies automatiquement. Lire leurs dernières "
+                   "remises et les travaux en cours même si les listes concordent.")
     if reasons & {"result_journal_changed", "result_producer_lost", "result_journal_unavailable"}:
         result += (" Attente invalidée. Examiner en priorité le journal et le reçu du même tour, "
                    "puis le producteur et ses effets avant toute reprise. Ne pas relancer à l’aveugle.")
@@ -338,7 +380,8 @@ def plan_hint(view):
         result += (" Démarrage non confirmé. Geste initial déjà indiqué. Vérifier le premier signal "
                    "sans réitérer la demande. Poursuivre les autres suites autorisées.")
     if view.get("desktop_open"):
-        result += (" Reprise en fenêtre authentifiée encore à prouver. Vérifier le même fil, "
+        result += (" Reprise en fenêtre authentifiée encore à prouver. Exiger le premier témoin relu hors du banc. "
+                   "En cas de perte, rapprocher le fil et le récepteur sans rejouer. Vérifier le même fil, "
                    "les deux chaînes client, serveur et commande, la disparition du groupe initial, "
                    "la cause de reprise sans Stop ni relance humaine et le reçu visible unique. "
                    "Ne jamais recopier une session ni interrompre les travaux actifs. "
