@@ -54,7 +54,12 @@ class CriteriaTests(unittest.TestCase):
         return self.cli("bind-criteria","--file",str(self.criteria),*args,code=code)
 
     def test_missing_and_hooks(self):
-        self.assertTrue(self.check()['wait_allowed'])
+        """Require APEX even on a matching wait before any handoff or open criterion."""
+        before = self.cli("pending", "--next", "--require-wait")
+        self.assertTrue(before["plan_check"]["wait_allowed"])
+        self.assertIn("APEX", before["apex_check"])
+        self.assertIn("PARENT-SUITE v1", before["apex_check"])
+        self.assertNotIn("private-A", before["apex_check"])
         self.pin()
         v=self.cli('pending','--next','--require-wait',code=3)
         self.assertIn('result_not_planned',str(v['plan_check']))

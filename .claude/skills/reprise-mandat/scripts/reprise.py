@@ -597,7 +597,9 @@ def follow_up(view):
     Flag changed live witnesses before interpreting a receipt. Distinguish an
     announced external start dependency from a live receipt or a ready action.
     Scope waits to this session and surface linked source changes before
-    ordinary waits. Surface outdated APEX reviews without echoing evidence.
+    ordinary waits. Always return the APEX instruction, including when there
+    are no open items. It reports no verdict. Surface outdated assessments
+    without echoing evidence.
     Retain reserved or ready work and private omission checks.
     An omission never grants execution. The operator must review the mandate,
     actual owners, effects and receipts even when every declared wait matches.
@@ -640,6 +642,7 @@ def follow_up(view):
                          else "identify_plan_actions"
                          if plan.get("checks") else "await_initial_event_no_resend"
                          if plan.get("awaiting_start") else "compare_plan_and_assignments"),
+        "apex_check": APEX_CHECK,
         "final_check": "reconcile_project_and_requester",
     }
 

@@ -66,6 +66,10 @@ Les hooks de soumission et de fin de tour donnent cette consigne, ainsi que les 
 
 ### Contrôle de la remise
 
+Chaque réponse de suivi produite par `pending --next` et `handoff` contient la consigne `apex_check`, même si les listes sont vides ou concordantes. Cette consigne commune ne contient aucun identifiant du dossier. Elle ne constitue pas un verdict. La vérification des preuves reste nécessaire, y compris si `wait_allowed` vaut vrai.
+
+**EN** · Every follow-up from `pending --next` and `handoff` includes the same `apex_check` instruction, even on an empty or matching list. It records no evidence or verdict.
+
 Contrôler la version effectivement installée. En l’absence du module `return_audit.py` ou du champ `apex_snapshot` lors d’une attente concordante après remise, appliquer manuellement le contrôle complet et documenter la limite. Ne pas ajouter un champ inconnu à un lecteur ancien.
 
 Avec le contrat v1, `pending --next --require-wait` conserve les refus existants. Avant d’accepter une attente concordante après un `handoff`, le script compare aussi le registre des retours au bilan APEX dans le bloc `reprise-criteria`. Même si les trois listes omettent une suite, une remise sans bilan courant empêche l’attente. Le code 3 appelle une revue. Une lecture impossible ne vaut jamais permission. Rapprocher d’abord les autres écarts. Une tâche prête est à traiter immédiatement.

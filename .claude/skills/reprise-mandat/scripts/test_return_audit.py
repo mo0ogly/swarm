@@ -3,7 +3,7 @@ import json
 import unittest
 
 import test_criteria as cases
-from reprise import hook, record
+from reprise import follow_up, hook, record
 
 
 class ReturnAudit(unittest.TestCase):
@@ -19,7 +19,12 @@ class ReturnAudit(unittest.TestCase):
         self.pin()
         self.assertTrue(self.check()["wait_allowed"])
         record(self.db, *self.scope, "packet", 1, "ready", "original")
-        self.cli("handoff", "--task", "packet", "--revision", "1", "--receipt", "private-receipt")
+        receipt = self.cli("handoff", "--task", "packet", "--revision", "1", "--receipt", "private-receipt")
+        self.assertIn("APEX", receipt["apex_check"])
+        empty = follow_up(dict(ready=[], external=[], human=[]))
+        self.assertEqual(empty["apex_check"], receipt["apex_check"])
+        self.assertEqual(empty["next_checks"], [])
+        self.assertNotIn("private-receipt", receipt["apex_check"])
         self.back = dict(self.row, task="packet", state="delivered", revision=2, receipt="private-receipt")
         digest = self.check()["criteria_sha256"]
         self.contract(self.wait, self.back)
