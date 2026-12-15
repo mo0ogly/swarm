@@ -258,8 +258,8 @@ def outstanding_summary(db, scope):
     if tasks["ready"]:
         context += " Traite les suites prêtes après vérification, même si le rappel est consommé."
     elif tasks["external"] or tasks["human"]:
-        context += (" Aucune suite prête inscrite. Rapproche le plan des tâches indépendantes "
-                    "omises avant de conclure à une attente. Ne répète pas un contrôle inchangé.")
+        context += (" Vérifie chez le demandeur la dernière remise et les tâches indépendantes "
+                    "omises avant de conclure. Ne répète pas un contrôle inchangé.")
     return (
         f" Registre de cette discussion : {len(tasks['ready'])} prête(s), "
         f"{len(tasks['human'])} en attente humaine, "
@@ -558,6 +558,26 @@ def pending(path, project, session, *, expect_project=None, expected=None, from_
     return result
 
 
+def coordination(view):
+    """Describe only this directory/session snapshot for the private CLI.
+
+    Use validated plan checks, never the text of associated notes. Surface
+    changed or unavailable inputs by position, without hiding other work.
+    This pure projection cannot infer receipt, permission or project status.
+    """
+    plan = view.get("plan_check", {})
+    sources = [item["source_index"] for item in plan.get("checks", [])
+               if item["check"] in ("result_input_changed", "result_input_unavailable")]
+    if sources:
+        action = "reconcile_linked_sources"
+    elif view["ready"] or view.get("open_links") or not plan.get("wait_allowed"):
+        action = "review_assignments_and_receipts"
+    else:
+        action = "verify_requester_and_independent_work"
+    return {"scope": "project_session", "project_status": "not_established",
+            "next": action, "sources": sources}
+
+
 def follow_up(view):
     """Partition a validated snapshot into checks and deferred decisions.
 
@@ -566,7 +586,8 @@ def follow_up(view):
     No client is launched. Report omissions and reconcile existing claims without resending.
     Flag changed live witnesses before interpreting a receipt. Distinguish an
     announced external start dependency from a live receipt or a ready action.
-    Include orphan criteria and candidates for private reconciliation only.
+    Scope waits to this session and surface linked source changes before
+    ordinary waits. Retain reserved or ready work and private omission checks.
     An omission never grants execution. The operator must review the mandate,
     actual owners, effects and receipts even when every declared wait matches.
     """
@@ -587,8 +608,10 @@ def follow_up(view):
         if item["check"] in ("result_not_planned", "check_assignment"):
             missing.append(dict(task=item["task"], revision=item["revision"],
                                 check="verify_missing_assignment_no_dispatch"))
+    local = coordination(view)
     unclaimed = any(row["task"] not in reserved for row in view["ready"])
     return {
+        "coordination": local,
         "next_checks": missing + [
             {"task": row["task"], "revision": row["revision"],
              "check": reserved.get(row["task"], external.get(row["task"], check) if group == "external" else check)}
@@ -596,6 +619,7 @@ def follow_up(view):
         ],
         "deferred": [{"task": row["task"], "revision": row["revision"]} for row in view["human"]],
         "continuation": ("review_ready_now" if unclaimed else "reconcile_reserved_review" if reserved
+                         else "reconcile_linked_sources" if local["sources"]
                          else "review_open_results" if any(item["check"].startswith("result_")
                              for item in view.get("plan_check", {}).get("checks", []))
                          else "identify_plan_actions"

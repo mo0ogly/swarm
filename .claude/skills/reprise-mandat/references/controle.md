@@ -42,6 +42,17 @@ La table turn_checks est créée à la première utilisation sur le chemin norma
 
 Recette isolée depuis scripts, avec TMPDIR sur un volume de test autorisé : /usr/bin/python3 -B -m unittest -v. Les cas historiques reproduisent l’invalidation d’une révision prête et contrôlent les états de pause, de retrait et d’attente externe. Les appels concurrents couvrent le registre initialement absent et la séparation des sessions et des répertoires. La suite portable vérifie aussi le rejeu, le retard et la nouvelle révision prête sur des bases temporaires. La vérification des points d’entrée de chaque lanceur relève de sa recette d’intégration.
 
+## Portée de l’attente
+
+`pending --next` et `handoff` renvoient `coordination`. Le champ `scope=project_session` désigne uniquement le répertoire et la session examinés. Le statut global reste `project_status=not_established`. Une file vide et le code 0 de `--require-wait` ne vérifient ni les autres fils ni la réception d’un message. Même un reçu rapproché localement reste à vérifier chez son destinataire.
+
+1. Lire `coordination.sources` avant de reconduire une attente. Ces positions désignent les fiches [associées](attente.md#fiches-associées) modifiées ou indisponibles. Identifier la dernière action et son auteur, le tour effectivement reçu et le résultat. Conserver les états inconnus. Une référence inaccessible interdit de conclure à l’absence de remise. Les tâches indépendantes restent à vérifier dans `next_checks`.
+2. Un agent délégué consulte son mandat et la dernière décision du coordinateur par le canal autorisé. Il livre le travail possible, puis indique la pièce précise attendue, son propriétaire et la suite de son fil. Si le reçu précède une mise à jour, la nouvelle pièce reste à rapprocher. Ne conclure ni à l’inactivité globale ni à une absence de message sur la seule foi d’une note.
+3. Le coordinateur vérifie les remises sur le parcours du demandeur, contrôle les branches indépendantes et décide dans ses droits. Séparer la revue d’un échec passé de la qualification suivante. Deux résultats distincts ont des identifiants distincts. Aucune répétition d’un envoi ni changement de référence sans preuve.
+4. Si deux fiches se surveillent, la révision d’une référence peut modifier l’autre fiche sans nouveau fait métier. Comparer les résultats et les déclencheurs. Conserver les références techniques dans une note de critères séparée si nécessaire, sans écrire dans le registre d’autrui. Ne pas entretenir une boucle de mises à jour réciproques.
+
+**EN** · The check covers one project directory and session. A local wait does not establish project status or delivery to another thread. Check changed sources, the requester’s actual turn and independent assignments before waiting. A source change is never permission to resend.
+
 ## Suites omises
 
 Relire la dernière remise et son prochain résultat, même si les listes concordent. Vérifier le mandat et le propriétaire de chaque suite. Inscrire le résultat indépendant en `required` avant la tâche candidate, ou la dépendance réelle avec sa pièce et son déclencheur. Distinguer travail de source, installation et observation. Conserver la remise déjà acquise. Contrôler le reçu de la suite avant de déclarer celle-ci livrée.

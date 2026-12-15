@@ -4,6 +4,8 @@ description: Reprendre une tâche déjà autorisée, rendre son résultat ou jus
 ---
 # Reprise sous mandat
 
+**[Portée du contrôle](references/controle.md#portée-de-lattente)** — Une attente locale ne dit rien des autres fils. Vérifier la dernière remise auprès du demandeur et poursuivre les suites indépendantes attribuées. Préciser le travail encore ouvert, son responsable et son déclencheur.
+
 **Avant toute attente dans un chantier suivi**, [identifier les suites du plan](references/controle.md#identifier-les-suites-du-plan) dans la fiche de référence et vérifier `pending --next --require-wait`. Traiter chaque écart, même si `ready` est vide. Comparer les demandes du fil et les [fiches associées](references/attente.md#fiches-associées). Pour chaque travail actif, retrouver le propriétaire, la tentative et le reçu attendu, même si les listes concordent. Un bilan ne clôt pas le suivi. Une tâche absente du registre exige une vérification d’attribution. Continuer les branches indépendantes autorisées. Conserver pour chaque blocage le responsable, la pièce manquante et le fait qui permettra la reprise. Ne pas solliciter une relance de l’utilisateur.
 
 Si une attente dépend d’un producteur local, [lier son identité et ses journaux](references/attente.md). Distinguer [geste initial manquant, premier événement et reprise démontrée](references/attente.md#avant-le-premier-événement). Vérifier si le geste a déjà été indiqué avant tout message. Au premier changement, vérifier le reçu et les effets avant de reprendre l’étape manquante. Deux listes concordantes ou un processus présent ne prouvent aucun progrès. Ne jamais renouveler la référence pour faire disparaître une alerte.

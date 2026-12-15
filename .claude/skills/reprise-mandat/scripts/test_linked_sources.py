@@ -84,3 +84,42 @@ class LinkedSources(unittest.TestCase):
         self.source.write_text("changed")
         self.assertFalse(self.cli("pending", *flags, code=3)["plan_check"]["wait_allowed"])
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM identified_turns").fetchone()[0], 4)
+
+    def test_wait_scope_and_handoff(self):
+        """Concordance never attests project inactivity or receipt by another session."""
+        self.link(self.snapshot())
+        self.pin()
+        v = self.cli("pending", "--next", "--require-wait")
+        self.assertTrue(v["plan_check"]["wait_allowed"])
+        self.assertEqual(v["ready"], [])
+        self.assertEqual(v["coordination"]["scope"], "project_session")
+        self.assertEqual(v["coordination"]["project_status"], "not_established")
+        self.assertEqual(v["coordination"]["next"], "verify_requester_and_independent_work")
+        self.assertIn("ce fil uniquement", plan_hint(v["plan_check"]))
+        self.assertNotIn("private-A", json.dumps(v["coordination"]))
+
+    def test_source_before_old_wait(self):
+        """Changed or missing feedback takes priority without hiding independent tasks."""
+        self.link(self.snapshot())
+        pin = self.pin()["criteria_sha256"]
+        self.assertTrue(self.check()["wait_allowed"])
+        before = self.path.read_bytes()
+        self.source.write_text("private new result")
+        v = self.cli("pending", "--next", "--require-wait", code=3)
+        self.assertEqual(v["continuation"], "reconcile_linked_sources")
+        self.assertEqual(v["coordination"]["sources"], [1])
+        self.assertEqual(v["coordination"]["next"], "reconcile_linked_sources")
+        self.assertNotIn(str(self.source), json.dumps(v))
+        self.assertEqual(self.path.read_bytes(), before)
+        self.link(self.snapshot())
+        self.pin("--previous-sha256", pin)
+        self.assertTrue(self.check()["wait_allowed"])
+        self.source.unlink()
+        self.assertEqual(self.cli("pending", "--next", "--require-wait", code=3)
+                         ["coordination"]["sources"], [1])
+        self.write(self.a, self.b)
+        cases.record(self.db, *self.scope, self.b["task"], 1, "ready", "authorized")
+        mixed = self.cli("pending", "--next", "--require-wait", code=3)
+        self.assertEqual(mixed["next_checks"][0]["task"], self.b["task"])
+        self.assertEqual(mixed["coordination"]["sources"], [1])
+        self.assertEqual(mixed["continuation"], "review_ready_now")

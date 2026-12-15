@@ -345,7 +345,7 @@ def compare_plan(db, scope):
 
 
 def plan_hint(view):
-    """Give private-data-free hook guidance on drift, omissions and residual work."""
+    """Give session-scoped hook guidance without identifiers or authority to act."""
     n = len(view["checks"])
     reasons = {item["check"] for item in view["checks"]}
     if "missing_review_in_both" in reasons:
@@ -407,7 +407,10 @@ def plan_hint(view):
                    "Poursuivre les autres suites indépendantes autorisées.")
     if "check_owner_turn_no_resend" in reasons:
         result += " Attribution déjà réservée. Retrouver son tour et sa remise, aucun second envoi."
-    return (" " + result + " Avant de conclure à une attente, vérifier pending --next --require-wait. "
+    return (" Contrôle de ce fil uniquement. Une file vide ne permet pas de conclure sur le projet. "
+            + result + " Avant de conclure à une attente, vérifier pending --next --require-wait. "
+            "Lire coordination.sources, contrôler la dernière remise auprès du demandeur et distinguer "
+            "ce qui reste au coordinateur. Préciser le responsable et le déclencheur du travail restant. "
             "En cas de refus, lire plan_check.checks et rechercher chaque suite indépendante dans le mandat. "
             "Vérifier propriétaire, droits, révision, preuves et absence de doublon puis poursuivre toute action admissible. "
             "Un écart ne donne aucun droit. Ne pas répéter le rappel.")
