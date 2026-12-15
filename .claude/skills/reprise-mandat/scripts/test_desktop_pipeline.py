@@ -14,17 +14,16 @@ import shlex
 import socket
 import subprocess
 import sys
-import tempfile
 import unittest
 
 import desktop_controller as controller
+import desktop_sources as sources
 import desktop_witness as witness
-from test_desktop_reader import WORKER, public_view
+from test_desktop_reader import WORKER, fixture, public_view
 import wait_watch
 
 
 INVALID = ("thread", "revision", "boolean", "empty-host", "extra-field")
-SWARM2 = Path("/run/media/fpizzi/SWARM2")
 
 
 class Pipeline(unittest.TestCase):
@@ -64,37 +63,127 @@ class Pipeline(unittest.TestCase):
                     self.exercise(None)
                     self.exercise(fault, direct=True)
 
-    def exercise(self, fault, direct=False):
+    def test_host_sources(self):
+        """Check the host API with actual bridges before each source-side failure."""
+        for fault in ("thread", "oversize", "source-loss", "cancel-source", "final-mismatch"):
+            with self.subTest(fault=fault):
+                self.exercise(None, integrated=True)
+                self.exercise(fault, integrated=True)
+
+    def test_source_requests(self):
+        """Challenge the host directly. Each fault must stop before capability use."""
+        for fault in ("role", "channel", "version", "host", "thread", "cursor", "limit",
+                      "boolean", "duplicate", "oversize", "reused-id", "reused-nonce",
+                      "turn", "command", "read-id", "nonce"):
+            with self.subTest(fault=fault):
+                self.protocol(None)
+                self.protocol(fault)
+
+    def protocol(self, fault):
+        """Drive a valid state pair then attempt the next read and measurement."""
+        first = dict(thread="thread", turn="turn", profile="profile", authenticated=True,
+                     input_sha256="b"*64, start=1, client=1, server=2, worker=3, ancestry=[3, 2, 1])
+        observed = dict(first=first, task="fixture", attempt="attempt", revision=2,
+                        step="step", ticks=[3, 2, 1], domain="a"*64)
+        binding = dict(observation=observed, command_id="event",
+                       command_sha256=hashlib.sha256(b"command").hexdigest())
+        calls = []
+
+        def read(fd, **params):
+            """Count a public request and return only the synthetic command page."""
+            calls.append("read")
+            return json.dumps(public_view(first, "event", "command"))
+
+        def measure(fd, **params):
+            """Count a measurement and return the admitted synthetic observation."""
+            calls.append("measure")
+            return observed
+
+        with ThreadPoolExecutor(max_workers=1) as pool, ExitStack() as peers, ExitStack() as setup:
+            cancel, signal = socket.socketpair()
+            peers.enter_context(cancel)
+            peers.enter_context(signal)
+            channels, remote, actions = {}, {}, {}
+            for role in ("observe", "reread", "state"):
+                for method, operation in (("read_thread", read), ("observe", measure)):
+                    key = (role, method)
+                    local, peer = socket.socketpair(type=socket.SOCK_SEQPACKET)
+                    channels[key] = setup.enter_context(local)
+                    remote[key] = peers.enter_context(peer)
+                    actions[key] = operation
+            service = pool.submit(sources._serve, channels, actions, cancel.fileno(),
+                                  "fixture-host", binding)
+            setup.pop_all()
+            generation_fault = fault in ("turn", "command", "read-id", "nonce")
+            for index, role in enumerate(("state", "observe")):
+                token = f"{3*index+1:064x}"
+                nonce = f"{3*index+2:064x}"
+                for method in ("read_thread", "observe"):
+                    public = method == "read_thread"
+                    params = (dict(hostId="fixture-host", threadId="thread", includeTurns=True,
+                                   includeOutputs=False, turnLimit=1, itemLimit=100,
+                                   maxOutputCharsPerItem=20000) if public else
+                              dict(hostId="fixture-host", threadId="thread", turnId="turn",
+                                   commandId="event", read_id=token))
+                    query = dict(version=1, role=role, method=method, nonce=nonce,
+                                 id=token if public else f"{3*index+3:064x}", params=params)
+                    endpoint = remote[role, method]
+                    bad = index == 1 and fault is not None and public != generation_fault
+                    if bad:
+                        if fault == "channel":
+                            endpoint = remote["reread", method]
+                        query.update({
+                            "role": dict(role="state"), "version": dict(version=True),
+                            "reused-id": dict(id=f"{1:064x}"), "reused-nonce": dict(nonce=f"{2:064x}"),
+                            "nonce": dict(nonce="a"*64),
+                        }.get(fault, {}))
+                        params.update({
+                            "host": dict(hostId="other"), "thread": dict(threadId="other"),
+                            "cursor": dict(cursor=None), "limit": dict(turnLimit=True),
+                            "boolean": dict(includeOutputs=0), "turn": dict(turnId="other"),
+                            "command": dict(commandId="other"), "read-id": dict(read_id="c"*64),
+                        }.get(fault, {}))
+                    wire = json.dumps(query).encode()
+                    if bad and fault == "duplicate":
+                        wire = b'{"version":1,' + wire[1:]
+                    if bad and fault == "oversize":
+                        wire = wire.ljust(65537)
+                    before = list(calls)
+                    self.assertEqual(endpoint.send(wire, socket.MSG_DONTWAIT), len(wire))
+                    try:
+                        answer = endpoint.recv(65536)
+                    except ConnectionResetError:
+                        # Closing with the wrong-channel packet unread can reset its peer.
+                        if not bad or fault != "channel":
+                            raise
+                        answer = b""
+                    if bad:
+                        self.assertEqual(answer, b"")
+                        with self.assertRaises((ValueError, EOFError)):
+                            service.result()
+                        self.assertEqual(calls, before)
+                        return
+                    reply = json.loads(answer)
+                    self.assertEqual(reply["id"], query["id"])
+                    self.assertEqual(reply["request_sha256"], hashlib.sha256(wire).hexdigest())
+            self.assertIsNone(fault)
+            self.assertEqual(calls, ["read", "measure"] * 2)
+            signal.sendall(b"x")
+            with self.assertRaises(EOFError):
+                service.result()
+
+    def exercise(self, fault, direct=False, integrated=False):
         """Pin real Linux objects and drive the public CLI with a single recipient."""
         with ExitStack() as stack:
-            def hold(path):
-                """Keep a fixture object open until all children have exited."""
-                fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-                stack.callback(os.close, fd)
-                return fd
-
-            volume = hold(SWARM2)
-            base = Path(os.environ["TMPDIR"])
-            self.assertTrue(all(os.environ[key] == str(base) for key in ("TMPDIR", "TMP", "TEMP")))
-            storage = controller.Storage(SWARM2, "569185ea-9043-4407-a987-83c4bb83ac22",
-                                         SWARM2 / "tmp", base, SWARM2 / "swarm-evidence", 10 << 30)
-            base, evidence_root = controller.roots(volume, storage)
-            temp_fd, evidence_fd = hold(base), hold(evidence_root)
-            root = Path(stack.enter_context(tempfile.TemporaryDirectory(
-                dir=f"/proc/self/fd/{temp_fd}"))).resolve(strict=True)
-            self.assertEqual(root.parent, base)
-            work = Path(f"/proc/self/fd/{temp_fd}") / root.name / "work"
-            outside = evidence_root / root.name
-            work.mkdir(mode=0o700)
-            os.mkdir(root.name, 0o700, dir_fd=evidence_fd)
-            os.fsync(evidence_fd)
-            folder = hold(Path(f"/proc/self/fd/{evidence_fd}") / root.name)
+            mode = "sources" if integrated else "pipeline" if direct else "controller"
+            volume, folder, root, work, directory, outside, storage, env, hold = fixture(
+                stack, mode + "-" + (fault or "ok"))
             command = [sys.executable, "-IB", "-c", WORKER]
             server = stack.enter_context(subprocess.Popen(
                 [sys.executable, "-IB", "-c",
                  "import subprocess,sys; sys.exit(subprocess.call(sys.argv[2:], "
                  "pass_fds=(int(sys.argv[1]),)))", str(volume), *command],
-                cwd=work.resolve(strict=True), pass_fds=(volume,),
+                cwd=work, env=env, pass_fds=(volume,),
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE))
             stack.callback(server.stdin.close)
             record = dict(task="fixture", revision=1, thread="fixture-thread", input="a"*64)
@@ -107,7 +196,7 @@ class Pipeline(unittest.TestCase):
             observed = dict(first=first, task="fixture", revision=1, step="step",
                             attempt=root.name, domain=wait_watch.domain(),
                             ticks=list(map(wait_watch.producer, chain)))
-            directory, step = hold(work), hold(work / "step.json")
+            step = hold(work / "step.json")
             program = hold(Path(sys.executable).resolve())
             line = shlex.join(command)
             binding = dict(observation=observed, command_id="event",
@@ -128,13 +217,89 @@ class Pipeline(unittest.TestCase):
                 host = " "
             elif fault == "extra-field":
                 scope["unexpected"] = "extra"
-            admission = dict(directory=str(outside.resolve()), reserve_bytes=10 << 30,
+            admission = dict(directory=str(outside.resolve()), reserve_bytes=storage.reserve_bytes,
                              assignment=scope)
             if fault == "reserve":
                 admission["reserve_bytes"] -= 1
             evidence = outside / witness.NAME
             expected = witness.payload(**observed)
             roles = ("observe", "reread", "state")
+            objects = (volume, folder, directory, step, program)
+            if integrated:
+                cancel, signal = socket.socketpair()
+                stack.enter_context(cancel)
+                stack.enter_context(signal)
+                calls, originals = [], []
+
+                def sample():
+                    """Simulate identity only. Remeasure the actual fixture PID chain."""
+                    return dict(observed, first=dict(first), domain=wait_watch.domain(),
+                                ticks=list(map(wait_watch.producer, chain)))
+
+                def capabilities(role):
+                    """Provide only the two external operations for this fixture role."""
+                    def read(fd, **params):
+                        """Check the scoped call, record its role and simulate page loss or cancellation."""
+                        self.assertEqual(fd, cancel.fileno())
+                        self.assertEqual(params, dict(hostId="fixture-host", threadId=first["thread"],
+                            includeTurns=True, includeOutputs=False, turnLimit=1,
+                            itemLimit=100, maxOutputCharsPerItem=20000))
+                        calls.append((role, "read"))
+                        page = public_view(first, "event", line)
+                        if fault == "oversize":
+                            page["thread"]["preview"] = "x" * 65536
+                        if role == "reread":
+                            self.assertEqual(evidence.read_bytes(), expected)
+                            originals.append(evidence.stat())
+                            if fault == "source-loss":
+                                raise OSError("private-source-failure")
+                            if fault == "cancel-source":
+                                signal.sendall(b"x")
+                        return json.dumps(page)
+
+                    def measure(fd, **params):
+                        """Check the correlated target, record the call and sample the fixture processes."""
+                        self.assertEqual(fd, cancel.fileno())
+                        self.assertRegex(params.pop("read_id"), "^[0-9a-f]{64}$")
+                        self.assertEqual(params, dict(hostId="fixture-host", threadId=first["thread"],
+                                                      turnId=first["turn"], commandId="event"))
+                        calls.append((role, "measure"))
+                        return sample()
+                    return read, measure
+
+                def final(fd):
+                    """Observe after the real child return without access to its reply."""
+                    self.assertEqual(fd, cancel.fileno())
+                    calls.append(("final", "measure"))
+                    fresh = sample()
+                    if fault == "final-mismatch":
+                        fresh["first"]["turn"] = "other-turn"
+                    return fresh
+
+                args = dict(objects=objects, cancel_fd=cancel.fileno(), storage=storage,
+                            admission=admission, binding=binding, host_id=host,
+                            sources={role: capabilities(role) for role in roles}, observe=final)
+                if fault is None:
+                    ack = sources.capture(**args)
+                    self.assertEqual(witness.confirm(folder, ack, **sample()),
+                                     hashlib.sha256(expected).hexdigest())
+                else:
+                    with self.assertRaises(controller.Unconfirmed) as refusal:
+                        sources.capture(**args)
+                    self.assertNotIn("private", str(refusal.exception))
+                    self.assertIsNone(refusal.exception.__context__)
+                order = ("state", "observe", "state", "state", "reread", "state", "state")
+                full = [(r, op) for r in order for op in ("read", "measure")] + [("final", "measure")]
+                count = {"thread": 0, "oversize": 1, "source-loss": 9, "cancel-source": 9}
+                self.assertEqual(calls, full[:count.get(fault, len(full))])
+                if fault in ("thread", "oversize"):
+                    self.assertEqual(os.listdir(folder), [])
+                else:
+                    original, = originals
+                    self.assertEqual(os.listdir(folder), [witness.NAME])
+                    witness.reread(folder, expected, original)
+                    self.assertEqual(evidence.stat().st_ctime_ns, original.st_ctime_ns)
+                return
             links = [(role, method) for role in roles for method in ("read_thread", "observe")]
             with ThreadPoolExecutor(max_workers=1) as pool, ExitStack() as children, ExitStack() as wires:
                 ends = {}
@@ -143,7 +308,6 @@ class Pipeline(unittest.TestCase):
                     local, remote = socket.socketpair(type=socket.SOCK_SEQPACKET)
                     ends[wires.enter_context(local)] = key
                     passed.append(wires.enter_context(remote))
-                objects = (volume, folder, directory, step, program)
                 if direct:
                     self.assertIn(fault, INVALID)
                     local, remote = socket.socketpair(type=socket.SOCK_SEQPACKET)
@@ -154,7 +318,7 @@ class Pipeline(unittest.TestCase):
                     self.assertEqual(local.send(packet, socket.MSG_DONTWAIT), len(packet))
                     child = children.enter_context(subprocess.Popen(
                         [sys.executable, "-IB", controller.PIPELINE, *map(str, fds)],
-                        pass_fds=fds, stdin=subprocess.DEVNULL,
+                        pass_fds=fds, env=env, stdin=subprocess.DEVNULL,
                         stdout=subprocess.PIPE, stderr=subprocess.PIPE))
                     remote.close()
                     for sock in passed:

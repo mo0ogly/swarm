@@ -8,6 +8,7 @@
     ".claude/skills/reprise-mandat/scripts/desktop_driver.py",
     ".claude/skills/reprise-mandat/scripts/desktop_pipeline.py",
     ".claude/skills/reprise-mandat/scripts/desktop_reader.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_sources.py",
     ".claude/skills/reprise-mandat/scripts/desktop_witness.py",
     ".claude/skills/reprise-mandat/scripts/test_desktop_bridge.py",
     ".claude/skills/reprise-mandat/scripts/test_desktop_pipeline.py",
@@ -35,7 +36,14 @@
         "-v"
       ],
       "expected_exit": 0,
-      "required_stdout": [],
+      "required_stdout": [
+        "\"directory\": \"swarm-evidence/pq01-",
+        "\"sha256\": \"",
+        "\"retained\": true",
+        "\"fixture\": \"reader-ok\"",
+        "\"fixture\": \"reader-lost\"",
+        "\"fixture\": \"reader-replace\""
+      ],
       "required_stderr": [
         "test_driver_eof_does_not_hide_source_loss",
         "test_sparse_v1_and_partial_pages",
@@ -83,11 +91,23 @@
         "-v"
       ],
       "expected_exit": 0,
-      "required_stdout": [],
+      "required_stdout": [
+        "\"directory\": \"swarm-evidence/pq01-",
+        "\"sha256\": \"",
+        "\"retained\": true",
+        "\"fixture\": \"controller-after\"",
+        "\"fixture\": \"pipeline-thread\"",
+        "\"fixture\": \"sources-ok\"",
+        "\"fixture\": \"sources-source-loss\"",
+        "\"fixture\": \"sources-final-mismatch\"",
+        "\"retained\": false"
+      ],
       "required_stderr": [
         "test_capture_and_loss",
+        "test_host_sources",
         "test_receipt_framing",
-        "Ran 2 tests in ",
+        "test_source_requests",
+        "Ran 4 tests in ",
         "\nOK\n"
       ]
     }

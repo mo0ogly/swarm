@@ -5,6 +5,7 @@ test peer. The process tree, work record, terminal entries and sockets are real.
 """
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
+from dataclasses import replace
 import errno
 import hashlib
 import copy
@@ -14,12 +15,14 @@ from pathlib import Path
 import select
 import shlex
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
 import unittest
 
 import desktop_capture
+import desktop_controller as controller
 import desktop_reader
 import desktop_witness
 import wait_watch
@@ -147,39 +150,107 @@ sys.stdin.buffer.read()
 """
 
 
+def fixture(stack, case):
+    """Pin one SWARM2 fixture through child exit and final evidence reinspection.
+
+    Only the disposable tree is removed. Print a relative locator even on a
+    post-publication refusal. The launcher retains responsibility for capacity.
+    """
+    check = desktop_witness.require
+    mount = Path("/run/media/fpizzi/SWARM2")
+    base = Path(os.environ["TMPDIR"])
+    check(all(os.environ[k] == str(base) for k in controller.TEMP_KEYS))
+    policy = controller.Storage(mount, "569185ea-9043-4407-a987-83c4bb83ac22",
+                                mount / "tmp", base, mount / "swarm-evidence", 10 << 30)
+
+    def hold(path, flags=os.O_RDONLY, parent=None):
+        """Retain this exact object until all later stack callbacks finish."""
+        fd = os.open(path, flags | os.O_NOFOLLOW, dir_fd=parent)
+        stack.callback(os.close, fd)
+        return fd
+
+    volume = hold(mount, os.O_DIRECTORY)
+    _, evidence = controller.roots(volume, policy)
+    scratch = hold(base, os.O_DIRECTORY)
+    destination = hold(evidence, os.O_DIRECTORY)
+
+    def verify(fd, path):
+        """Reject a changed mount, a redirected path or a replaced directory."""
+        check(controller.mount_id(fd) == controller.mount_id(volume)
+              and path.resolve(strict=True) == path and os.path.samestat(os.fstat(fd), path.stat()))
+
+    verify(scratch, base)
+    verify(destination, evidence)
+    desktop_witness.private(scratch)
+    attempt = Path(stack.enter_context(tempfile.TemporaryDirectory(
+        prefix="pq01-", dir=f"/proc/self/fd/{scratch}"))).name
+    root = base / attempt
+    opened = hold(attempt, os.O_DIRECTORY, scratch)
+    verify(opened, root)
+    desktop_witness.private(opened)
+    for name in ("work", "tmp"):
+        os.mkdir(name, 0o700, dir_fd=opened)
+    work = root / "work"
+    work_fd = hold("work", os.O_DIRECTORY, opened)
+    temp = hold("tmp", os.O_DIRECTORY, opened)
+    storage = replace(policy, temporary=root / "tmp")
+    controller.roots(volume, storage)
+    verify(work_fd, work)
+    verify(temp, storage.temporary)
+    verify(destination, evidence)
+    outside = evidence / attempt
+    os.mkdir(attempt, 0o700, dir_fd=destination)
+    os.fsync(destination)
+    folder = hold(attempt, os.O_DIRECTORY, destination)
+    desktop_witness.private(folder)
+    verify(folder, outside)
+    check(not os.listdir(folder))
+    reference = dict(fixture=case, directory=str(outside.relative_to(mount)))
+
+    def seal():
+        """Sync, reopen and hash retained bytes without printing witness content."""
+        controller.roots(volume, storage)
+        for fd, path in ((scratch, base), (opened, root), (temp, storage.temporary),
+                         (work_fd, work), (destination, evidence), (folder, outside)):
+            verify(fd, path)
+        os.fsync(folder)
+        os.fsync(destination)
+        names = os.listdir(folder)
+        check(names in ([], [desktop_witness.NAME]))
+        if names:
+            fd = os.open(desktop_witness.NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                         dir_fd=folder)
+            with os.fdopen(fd, "rb") as stream:
+                info = os.fstat(fd)
+                check(stat.S_ISREG(info.st_mode) and info.st_nlink == 1)
+                os.fsync(fd)
+                raw = stream.read()
+                desktop_witness.reread(folder, raw, info)
+            reference["sha256"] = hashlib.sha256(raw).hexdigest()
+        controller.roots(volume, storage)
+        print(json.dumps(dict(reference, retained=bool(names))), flush=True)
+
+    stack.callback(seal)
+    print(json.dumps(reference), flush=True)
+    env = {key: str(storage.temporary) for key in controller.TEMP_KEYS}
+    return volume, folder, root, work, work_fd, outside, storage, env, hold
+
+
 class Readers(unittest.TestCase):
     """Compare a working capture to a single fault after actual publication."""
 
     def exercise(self, fault=None):
         """Drive three socket services against an isolated, still-running command."""
-        base = Path(os.environ["TMPDIR"])
-        self.assertNotEqual(base.stat().st_dev, os.stat("/").st_dev)
-        for path in (base, Path("/")):
-            stats = os.statvfs(path)
-            self.assertGreaterEqual(stats.f_bavail * stats.f_frsize, 10 << 30)
         with ExitStack() as stack:
-            root = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=base)))
-            work, outside = root / "work", root / "evidence"
-            work.mkdir(mode=0o700)
-            outside.mkdir(mode=0o700)
-
-            def hold(path, flags=os.O_RDONLY):
-                """Retain the selected fixture file or directory through all challenges."""
-                fd = os.open(path, flags | os.O_NOFOLLOW)
-                stack.callback(os.close, fd)
-                return fd
-
-            volume = hold(root, os.O_DIRECTORY)
-            os.fsync(volume)
-            folder = hold(outside, os.O_DIRECTORY)
-            work_fd = hold(work, os.O_DIRECTORY)
+            volume, folder, root, work, work_fd, outside, storage, env, hold = fixture(
+                stack, "reader-" + (fault or "ok"))
             program = hold(Path(sys.executable).resolve())
             command = [sys.executable, "-IB", "-c", WORKER]
             server = stack.enter_context(subprocess.Popen(
                 [sys.executable, "-IB", "-c",
                  "import subprocess,sys; sys.exit(subprocess.call(sys.argv[2:], "
                  "pass_fds=(int(sys.argv[1]),)))", str(volume), *command],
-                cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                cwd=work, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 pass_fds=(volume,)))
             stack.callback(server.stdin.close)
             checkpoint = work / "step.json"
@@ -247,7 +318,7 @@ class Readers(unittest.TestCase):
                     channel, role, host_id="fixture-host", binding=binding,
                     read_thread=read, observe=lambda: copy.deepcopy(observation))
 
-            admission = dict(assignment=scope, directory=str(outside), reserve_bytes=10 << 30)
+            admission = dict(assignment=scope, directory=str(outside), reserve_bytes=storage.reserve_bytes)
             def release_unclaimed(fd, identity):
                 """Close a channel left by a failed preflight, never a reused FD."""
                 try:

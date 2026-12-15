@@ -349,6 +349,90 @@ deadline. On Unconfirmed retain the phase and original evidence without
 retry or reconstruction. Private fixture directories and simulated providers
 cannot establish authenticated receipt or Desktop recovery.
 
+#### Service des six sources / Serving the six sources
+
+L’hôte qui dispose des opérations habilitées peut utiliser directement
+[desktop_sources.capture](../scripts/desktop_sources.py) avec la politique et
+les cinq objets ouverts ci-dessus. Choisir cette entrée ou celle qui reçoit
+les sockets. Ne jamais enchaîner les deux sur la même tentative.
+
+```python
+import desktop_sources
+
+ack = desktop_sources.capture(
+    objects=(volume, folder, work, checkpoint, program),
+    cancel_fd=cancel_fd, storage=policy, admission=admission,
+    binding=binding, host_id=host_id, observe=independent_read,
+    sources={
+        "observe": (first_read, first_measure),
+        "reread": (second_read, second_measure),
+        "state": (state_read, state_measure),
+    })
+```
+
+Le service crée six paires Unix privées, traite les demandes en série dans un
+fil de travail et appelle une fois le contrôleur. Chaque couple contient deux
+capacités distinctes. Elles reçoivent le FD d’annulation comme premier argument.
+
+- La lecture reçoit en arguments nommés `hostId`, `threadId`, `includeTurns=True`,
+  `includeOutputs=False`, `turnLimit=1`, `itemLimit` et `maxOutputCharsPerItem`
+  aux limites du lecteur. Elle retourne le texte JSON brut de la lecture publique
+  fraîche. Le service vérifie la projection et transmet le texte original sur
+  la connexion privée du pont, sans en reconstruire les champs.
+- La mesure reçoit `hostId`, `threadId`, `turnId`, `commandId` et `read_id`.
+  Elle fournit une observation authentifiée indépendante de la page. L’hôte
+  lie ses opérations à la tentative admise. Une identité de fonction différente
+  ne prouve aucune indépendance. La mesure finale reçoit uniquement le FD
+  d’annulation, après fermeture normale des six voies et retour du pilote.
+- Avant chaque appel, exiger la voie et le rôle attendus dans l’ordre du pilote,
+  les clés, types et valeurs exacts du protocole v1 et un identifiant neuf.
+  Chaque lecture ouvre un défi neuf. Seule la mesure suivante reprend son
+  nonce et son identifiant de lecture. Refuser données anticipées, identifiants
+  réutilisés, troncature et paquets de plus de 65 536 octets, enveloppe comprise.
+- Les opérations doivent respecter le signal d’annulation persistant sans le
+  consommer, libérer leurs ressources et ne pas attendre une requête suivante.
+  Une opération bloquée qui ignore le signal peut empêcher la fin du service.
+  Aucun délai interne ni arrêt forcé. Sur refus, fermer les canaux, conserver
+  uniquement la phase de `Unconfirmed` et rapprocher l’original sans renvoi.
+  L’hôte habilité et l’observation Desktop réelle restent à établir.
+
+Les [lecteurs](../scripts/test_desktop_reader.py) et le
+[pilote](../scripts/test_desktop_pipeline.py) partagent la préparation de la
+recette. Chaque tentative réserve un nouveau dossier privé sous le temporaire
+admis du lanceur. Le worker et le pilote utilisent son sous-dossier `tmp`
+pour les trois variables temporaires. Le témoin reste dans un dossier privé
+neuf sous `swarm-evidence/`, même après refus. La sortie de recette indique
+`fixture` et `directory` relatif au volume, puis `retained` et, si présent,
+`sha256` après synchronisation et relecture. Une référence initiale seule
+impose de vérifier le dossier. Aucune valeur du témoin n’est imprimée.
+
+**EN** · The example uses admitted host operations in place of caller-supplied
+sockets. Use one entry point per attempt. The service owns six private socket
+pairs, processes requests serially in one worker thread and invokes the
+controller once. Each role provides distinct public read and measurement
+capabilities. Both take the persistent cancellation FD first, followed by
+the exact keyword arguments listed above. Return fresh raw public JSON text
+and an independently authenticated observation respectively. The original
+text travels only on the private bridge after projection checks. A separate
+final observation takes only the cancellation FD after clean source shutdown
+and pipeline return. Different callable identities cannot prove independence.
+
+Before each operation enforce the driver's order, endpoint, role, exact v1
+fields, scalar types, pinned values and unique request IDs. Only the immediately
+following measurement may echo a read nonce and read ID. Reject unsolicited,
+truncated or oversized packets (65,536 bytes including envelope). Operations
+must honor cancellation without draining it or waiting for the next request.
+An uncooperative call can delay shutdown. No built-in deadline or forced stop.
+On Unconfirmed retain only the safe phase and reconcile originals without
+replay. Actual Desktop capabilities and authenticated observation remain open.
+
+Reader and pipeline fixtures use fresh private attempt directories. Worker
+and pipeline temp variables point to the attempt's own tmp directory. Published
+files survive failure under swarm-evidence. Recipe stdout identifies the case
+and volume-relative directory, then retention and the digest when present
+after sync and reread. A locator alone requires inspection. Fixture retention
+does not qualify a Desktop receipt.
+
 ## Publication et relecture par le conducteur
 
 Le module [desktop_witness.py](../scripts/desktop_witness.py) fournit les contrôles suivants au pilote extérieur. Il ne lance pas Desktop. Le pilote doit avoir vérifié le support, l’espace, l’isolation, le mandat et l’absence de tentative concurrente. Il ouvre un dossier privé neuf hors du profil, le synchronise dans son parent et garde son descripteur pendant tout le protocole. Le laboratoire ne doit pas pouvoir y écrire.
