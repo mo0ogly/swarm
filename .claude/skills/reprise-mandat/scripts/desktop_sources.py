@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import hashlib
 import json
+import secrets
 import select
 import socket
 
@@ -74,11 +75,35 @@ def _finish(monitor, channels):
     require(not monitor.poll(0))
 
 
+def _measure(operation, fd, context, pinned):
+    """Validate an exact challenge echo and pinned observation before unwrapping.
+
+    Only scalar keywords cross into the provider. Correlation cannot authenticate
+    the capability or establish that it actually sampled a live process.
+    """
+    reply = operation(fd, **context)
+    require(type(reply) is dict and set(reply) == {"context", "observation"})
+    echo = reply["context"]
+    require(type(echo) is dict and set(echo) == set(context)
+            and all(type(echo[k]) is str and echo[k] == v for k, v in context.items()))
+    observed = reply["observation"]
+    require(type(observed) is dict and witness.payload(**observed) == pinned)
+    return observed
+
+
+def _final_context(last, used):
+    """Keep the last validated read ID but reject a repeated final challenge outright."""
+    nonce = _token(secrets.token_hex(32))
+    require(nonce not in used)
+    return dict(last, role="final", nonce=nonce)
+
+
 def _serve(channels, capabilities, cancel_fd, host_id, binding):
     """Service one serial capture on six owned endpoints. Close all on first fault.
 
     Only the admitted read receives public arguments. The generation capability
     gets the pinned target and correlated read ID, never the public reply.
+    Return the last successful context and consumed identifiers only on clean EOF.
     """
     with ExitStack() as stack:
         for sock in channels.values():
@@ -102,15 +127,19 @@ def _serve(channels, capabilities, cancel_fd, host_id, binding):
                 params = public if pending is None else dict(target, read_id=pending[1])
                 key, nonce = _request(wire, role, method, params, used, pending)
                 require(not monitor.poll(0))
-                result = capabilities[role, method](cancel_fd, **params)
+                operation = capabilities[role, method]
                 if method == "read_thread":
+                    result = operation(cancel_fd, **params)
                     require(type(result) is str and len(result) <= LIMIT)
                     # Keep the original text. A foreign or incomplete page may
                     # never unlock a measure, even if a peer ignores projection.
                     desktop_reader._project(result, host_id, binding)
                     pending = (nonce, key)
                 else:
-                    require(type(result) is dict and witness.payload(**result) == pinned)
+                    context = dict(params, role=role, nonce=nonce,
+                                   attempt=binding["observation"]["attempt"],
+                                   command_sha256=binding["command_sha256"])
+                    result = _measure(operation, cancel_fd, context, pinned)
                 response = json.dumps(dict(id=key, request_sha256=hashlib.sha256(wire).hexdigest(),
                                            result=result), allow_nan=False,
                                       separators=(",", ":")).encode()
@@ -119,6 +148,7 @@ def _serve(channels, capabilities, cancel_fd, host_id, binding):
                 require(endpoint.send(response, socket.MSG_DONTWAIT) == len(response))
                 del response
         _finish(monitor, channels)
+        return context, used
 
 
 def capture(*, objects, cancel_fd, storage, admission, binding, host_id, sources, observe):
@@ -126,7 +156,8 @@ def capture(*, objects, cancel_fd, storage, admission, binding, host_id, sources
 
     Borrow the controller's objects, storage and persistent cancellation FD.
     Supply a role mapping to distinct (public_read, measure) pairs and a separate
-    final observe. Every capability must honor cancellation without consuming it.
+    final observe. Measurements must echo the exact context alongside their
+    observation. Every capability must honor cancellation without consuming it.
     Failure raises Unconfirmed without payloads. Preserve any original file.
     """
     phase = "admission"
@@ -166,12 +197,15 @@ def capture(*, objects, cancel_fd, storage, admission, binding, host_id, sources
                 """Gate the host's final measurement on successful source shutdown."""
                 nonlocal phase
                 phase = "source shutdown"
-                worker.result()
+                last, used = worker.result()
                 cancelled = select.poll()
                 cancelled.register(fd, select.POLLIN | select.POLLRDHUP)
                 require(not cancelled.poll(0))
                 phase = "confirmation"
-                fresh = observe(fd)
+                context = _final_context(last, used)
+                pinned = witness.payload(**frozen["binding"]["observation"])
+                fresh = _measure(observe, fd, context, pinned)
+                require(not cancelled.poll(0))
                 require(fresh is not binding["observation"]
                         and fresh["first"] is not binding["observation"]["first"])
                 return fresh

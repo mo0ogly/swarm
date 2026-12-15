@@ -15,6 +15,7 @@ import socket
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 import desktop_controller as controller
 import desktop_capture
@@ -72,13 +73,52 @@ class Pipeline(unittest.TestCase):
                 self.exercise(fault, integrated=True)
 
     def test_source_requests(self):
-        """Challenge the host directly. Each fault must stop before capability use."""
+        """Reject foreign requests before use and stale provider replies before forwarding."""
+        self.measurement_contract()
         for fault in ("role", "channel", "version", "host", "thread", "cursor", "limit",
                       "boolean", "duplicate", "oversize", "reused-id", "reused-nonce",
-                      "turn", "command", "read-id", "nonce"):
+                      "turn", "command", "read-id", "nonce", "stale-measure"):
             with self.subTest(fault=fault):
                 self.protocol(None)
                 self.protocol(fault)
+
+    def measurement_contract(self):
+        """Require a valid control before each altered reply, including a final replay."""
+        first = dict(thread="thread", turn="turn", profile="profile", authenticated=True,
+                     input_sha256="b"*64, start=1, client=1, server=2, worker=3, ancestry=[3, 2, 1])
+        observed = dict(first=first, task="fixture", attempt="attempt", revision=2,
+                        step="step", ticks=[3, 2, 1], domain="a"*64)
+        pinned = witness.payload(**observed)
+        current = dict(role="final", nonce="1"*64, read_id="2"*64, attempt="attempt",
+                       hostId="fixture-host", threadId="thread", turnId="turn",
+                       commandId="event", command_sha256=hashlib.sha256(b"command").hexdigest())
+        valid = dict(context=current, observation=observed)
+        previous = dict(current, role="state", nonce="3"*64)
+        used = {previous["nonce"], previous["read_id"], "4"*64}
+        for repeated in used:
+            with patch.object(sources.secrets, "token_hex",
+                              side_effect=[current["nonce"], repeated]) as draw:
+                self.assertEqual(sources._final_context(previous, used), current)
+                with self.assertRaises(ValueError):
+                    sources._final_context(previous, used)
+                self.assertEqual(draw.call_count, 2)
+
+        def verify(reply):
+            """Use the host validator with a fixed return, independent of supplied arguments."""
+            return sources._measure(lambda fd, **params: reply, 7, current, pinned)
+
+        for key in current:
+            with self.subTest(field=key):
+                self.assertEqual(verify(valid), observed)
+                with self.assertRaises(ValueError):
+                    verify(dict(valid, context={**current, key: "f"*64}))
+        for invalid in (observed, dict(valid, extra=True), dict(valid, context={}),
+                        dict(valid, context=dict(current, nonce=True)),
+                        dict(valid, context=previous),
+                        dict(valid, observation=dict(observed, attempt="foreign"))):
+            self.assertEqual(verify(valid), observed)
+            with self.assertRaises(ValueError):
+                verify(invalid)
 
     def protocol(self, fault):
         """Drive a valid state pair then attempt the next read and measurement."""
@@ -88,7 +128,7 @@ class Pipeline(unittest.TestCase):
                         step="step", ticks=[3, 2, 1], domain="a"*64)
         binding = dict(observation=observed, command_id="event",
                        command_sha256=hashlib.sha256(b"command").hexdigest())
-        calls = []
+        calls, measurements = [], []
 
         def read(fd, **params):
             """Count a public request and return only the synthetic command page."""
@@ -96,9 +136,10 @@ class Pipeline(unittest.TestCase):
             return json.dumps(public_view(first, "event", "command"))
 
         def measure(fd, **params):
-            """Count a measurement and return the admitted synthetic observation."""
+            """Replay the first envelope only when testing a stale provider response."""
             calls.append("measure")
-            return observed
+            measurements.append(dict(context=params, observation=observed))
+            return measurements[0 if fault == "stale-measure" else -1]
 
         with ThreadPoolExecutor(max_workers=1) as pool, ExitStack() as peers, ExitStack() as setup:
             cancel, signal = socket.socketpair()
@@ -115,7 +156,7 @@ class Pipeline(unittest.TestCase):
             service = pool.submit(sources._serve, channels, actions, cancel.fileno(),
                                   "fixture-host", binding)
             setup.pop_all()
-            generation_fault = fault in ("turn", "command", "read-id", "nonce")
+            generation_fault = fault in ("turn", "command", "read-id", "nonce", "stale-measure")
             for index, role in enumerate(("state", "observe")):
                 token = f"{3*index+1:064x}"
                 nonce = f"{3*index+2:064x}"
@@ -162,11 +203,13 @@ class Pipeline(unittest.TestCase):
                         self.assertEqual(answer, b"")
                         with self.assertRaises((ValueError, EOFError)):
                             service.result()
-                        self.assertEqual(calls, before)
+                        self.assertEqual(calls, before + (["measure"] if fault == "stale-measure" else []))
                         return
                     reply = json.loads(answer)
                     self.assertEqual(reply["id"], query["id"])
                     self.assertEqual(reply["request_sha256"], hashlib.sha256(wire).hexdigest())
+                    if not public:
+                        self.assertEqual(reply["result"], observed)
             self.assertIsNone(fault)
             self.assertEqual(calls, ["read", "measure"] * 2)
             signal.sendall(b"x")
@@ -231,6 +274,24 @@ class Pipeline(unittest.TestCase):
                 stack.enter_context(cancel)
                 stack.enter_context(signal)
                 calls, originals = [], []
+                measurements = []
+
+                def envelope(role, params, observation):
+                    """Check each actual host challenge before simulating a provider response."""
+                    nonce, read_id = params["nonce"], params["read_id"]
+                    self.assertRegex(nonce, "^[0-9a-f]{64}$")
+                    self.assertRegex(read_id, "^[0-9a-f]{64}$")
+                    self.assertEqual(params, dict(hostId=host, threadId=first["thread"],
+                        turnId=first["turn"], commandId="event", command_sha256=binding["command_sha256"],
+                        attempt=observed["attempt"], role=role, nonce=nonce, read_id=read_id))
+                    self.assertNotEqual(nonce, read_id)
+                    self.assertNotIn(nonce, [token for pair in measurements for token in pair])
+                    if role == "final":
+                        self.assertEqual(read_id, measurements[-1][1])
+                    else:
+                        self.assertNotIn(read_id, [token for pair in measurements for token in pair])
+                    measurements.append((nonce, read_id))
+                    return dict(context=params, observation=observation)
 
                 def sample():
                     """Simulate identity only. Remeasure the actual fixture PID chain."""
@@ -261,21 +322,18 @@ class Pipeline(unittest.TestCase):
                     def measure(fd, **params):
                         """Check the correlated target, record the call and sample the fixture processes."""
                         self.assertEqual(fd, cancel.fileno())
-                        self.assertRegex(params.pop("read_id"), "^[0-9a-f]{64}$")
-                        self.assertEqual(params, dict(hostId="fixture-host", threadId=first["thread"],
-                                                      turnId=first["turn"], commandId="event"))
                         calls.append((role, "measure"))
-                        return sample()
+                        return envelope(role, params, sample())
                     return read, measure
 
-                def final(fd):
+                def final(fd, **params):
                     """Observe after the real child return without access to its reply."""
                     self.assertEqual(fd, cancel.fileno())
                     calls.append(("final", "measure"))
                     fresh = sample()
                     if fault == "final-mismatch":
                         fresh["first"]["turn"] = "other-turn"
-                    return fresh
+                    return envelope("final", params, fresh)
 
                 args = dict(objects=objects, cancel_fd=cancel.fileno(), storage=storage,
                             admission=admission, binding=binding, host_id=host,

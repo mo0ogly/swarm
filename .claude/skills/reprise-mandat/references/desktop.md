@@ -379,15 +379,28 @@ capacités distinctes. Elles reçoivent le FD d’annulation comme premier argum
   aux limites du lecteur. Elle retourne le texte JSON brut de la lecture publique
   fraîche. Le service vérifie la projection et transmet le texte original sur
   la connexion privée du pont, sans en reconstruire les champs.
-- La mesure reçoit `hostId`, `threadId`, `turnId`, `commandId` et `read_id`.
-  Elle fournit une observation authentifiée indépendante de la page. L’hôte
-  lie ses opérations à la tentative admise. Une identité de fonction différente
-  ne prouve aucune indépendance. La mesure finale reçoit uniquement le FD
-  d’annulation, après fermeture normale des six voies et retour du pilote.
+- À l’entrée `desktop_sources.capture`, chaque mesure reçoit le FD d’annulation
+  puis neuf arguments nommés de type chaîne. Le contexte contient exactement
+  `hostId`, `threadId`, `turnId`, `commandId`, `command_sha256`, `attempt`,
+  `role`, `nonce` et `read_id`. La réponse est un dictionnaire avec les seules
+  clés `context` (ces mêmes champs et valeurs) et `observation` (mesure
+  indépendante au format du témoin). Une observation seule est refusée.
+  La lecture publique ne reçoit aucun champ supplémentaire. Seule
+  l’observation validée revient au pont v1.
+- Après fermeture normale des six voies et retour du pilote, `observe` reçoit
+  le même contrat avec le rôle `final`, le dernier `read_id` validé et un
+  nouveau `nonce` de 32 octets en hexadécimal. Toute collision avec un défi ou
+  identifiant déjà consommé impose le refus. Cette référence ne constitue pas
+  une nouvelle lecture publique. L’API directe de `desktop_controller.capture`
+  conserve son propre rappel à un seul argument.
+- Le contrôle corrèle la réponse à la demande. Un fournisseur qui recopie
+  le contexte autour de données anciennes peut satisfaire cette comparaison.
+  L’hôte doit authentifier la source et vérifier qu’elle mesure réellement
+  la génération liée à la commande à chaque défi, y compris au dernier.
 - Avant chaque appel, exiger la voie et le rôle attendus dans l’ordre du pilote,
   les clés, types et valeurs exacts du protocole v1 et un identifiant neuf.
   Chaque lecture ouvre un défi neuf. Seule la mesure suivante reprend son
-  nonce et son identifiant de lecture. Refuser données anticipées, identifiants
+  nonce et son identifiant de lecture sur le pont. Refuser données anticipées, identifiants
   réutilisés, troncature et paquets de plus de 65 536 octets, enveloppe comprise.
 - Les opérations doivent respecter le signal d’annulation persistant sans le
   consommer, libérer leurs ressources et ne pas attendre une requête suivante.
@@ -424,11 +437,23 @@ sockets. Use one entry point per attempt. The service owns six private socket
 pairs, processes requests serially in one worker thread and invokes the
 controller once. Each role provides distinct public read and measurement
 capabilities. Both take the persistent cancellation FD first, followed by
-the exact keyword arguments listed above. Return fresh raw public JSON text
-and an independently authenticated observation respectively. The original
-text travels only on the private bridge after projection checks. A separate
-final observation takes only the cancellation FD after clean source shutdown
-and pipeline return. Different callable identities cannot prove independence.
+the exact keyword arguments listed above. Public reads still return fresh
+raw JSON text without additional parameters. Each measurement at the
+`desktop_sources.capture` boundary takes exactly nine string keywords,
+`hostId`, `threadId`, `turnId`, `commandId`, `command_sha256`, `attempt`,
+`role`, `nonce` and `read_id`. Return exactly two dictionary entries,
+`context` containing those exact fields and values, and `observation`
+containing the independent witness sample. Bare observations are rejected.
+Only the validated observation is sent back to the v1 bridge.
+
+After clean source shutdown and pipeline return, the final callback follows
+the same contract with role `final`, the last validated read ID and a fresh
+32-byte hex nonce. A collision with any prior ID or nonce fails without
+retry. This does not fetch another public page. The lower-level controller
+still calls its own wrapper with only the cancellation FD. Correlation cannot
+detect a provider attaching a fresh context to a stale observation. The host
+must authenticate the independent provider and verify a new measurement of
+the command's process generation on every challenge, including the final one.
 
 Before each operation enforce the driver's order, endpoint, role, exact v1
 fields, scalar types, pinned values and unique request IDs. Only the immediately
