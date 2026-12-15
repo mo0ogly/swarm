@@ -533,16 +533,20 @@ def follow_up(view):
     Every ready task remains visible after reminder consumption. Deferring a
     human choice neither mutates it nor establishes dependency independence.
     No client is launched. Report omissions and reconcile existing claims without resending.
+    Flag changed live witnesses for reconciliation before interpreting a receipt.
     The operator must still review project and receipts.
     """
     checks = {"ready": "recheck_authority_and_effects", "external": "read_owner_receipt"}
     reserved = {r["task"]: r["check"] for r in view.get("plan_check", {}).get("checks", [])
                 if r["check"] == "check_owner_turn_no_resend"}
     desktop_open = view.get("plan_check", {}).get("desktop_open", [])
+    invalidated = {r["task"] for r in view.get("plan_check", {}).get("checks", [])
+                   if r["check"] in ("result_producer_lost", "result_journal_changed", "result_journal_unavailable")}
     unclaimed = any(row["task"] not in reserved for row in view["ready"])
     return {
         "next_checks": [
-            {"task": row["task"], "revision": row["revision"], "check": reserved.get(row["task"], "verify_authenticated_desktop"
+            {"task": row["task"], "revision": row["revision"], "check": reserved.get(row["task"], "reconcile_producer_and_receipt"
+             if group == "external" and row["task"] in invalidated else "verify_authenticated_desktop"
              if group == "external" and row["task"] in desktop_open else check)}
             for group, check in checks.items() for row in view[group]
         ],

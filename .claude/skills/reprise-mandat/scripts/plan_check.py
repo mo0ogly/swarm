@@ -4,6 +4,7 @@ A plan is a discovery aid. It cannot grant permissions, create decisions,
 consume reminders or issue commands. Hooks receive only aggregate guidance.
 """
 import desktop_evidence as desktop
+import wait_watch
 import hashlib
 import json
 import os
@@ -74,10 +75,13 @@ def read_criteria(filename, scope):
             fields.add("proof")
             if row.get("state") == "delivered":
                 fields.add("trace")
+        if isinstance(row, dict) and row.get("state") == "external" and "watch" in row:
+            wait_watch.validate(row["watch"])
+            fields.add("watch")
         if (not isinstance(row, dict) or set(row) != fields
                 or type(row["revision"]) is not int or not 1 <= row["revision"] < 2**63
                 or not all(isinstance(row[k], str) and row[k].strip() == row[k] and row[k]
-                           and row[k].isprintable() for k in fields - {"revision", "trace"})
+                           and row[k].isprintable() for k in fields - {"revision", "trace", "watch"})
                 or row["state"] not in ("required", "delivered", "human", "external")
                 or row["task"] in criteria or ("receipt" in row and row["revision"] < 2)):
             raise PlanError("invalid or duplicate outcome")
@@ -90,7 +94,7 @@ def read_criteria(filename, scope):
 def bind_criteria(db, scope, filename, previous):
     """Pin reviewed outcome content by scope. Compare the old pin under a write lock.
 
-    No task, hook or permission changes. Fail closed on missing plan, same file,
+    Verify declared external witnesses before binding. No task or permission changes. Fail closed on missing plan, same file,
     stale caller, or unreadable content. Identical replays leave the row intact.
     """
     with db:
@@ -100,6 +104,8 @@ def bind_criteria(db, scope, filename, previous):
             raise PlanError("independent plan required")
         read_plan(plan[0], scope)
         criteria, digest = read_criteria(filename, scope)
+        if any(wait_watch.changes(row["watch"]) for row in criteria.values() if "watch" in row):
+            raise PlanError("wait witness changed")
         desktop.bind(db, scope, criteria)
         db.execute("CREATE TABLE IF NOT EXISTS result_sources (project TEXT NOT NULL, "
                    "session TEXT NOT NULL, path TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(project,session))")
@@ -131,7 +137,8 @@ def result_checks(db, scope, plan_path, plan, rows):
     """Reconcile the pinned outcomes before waiting, independently of dispatch.
 
     Return private task references and the stored digest only. Changed or missing
-    inputs prevent waiting, never create permission or invalidate verified receipts.
+    inputs and changed producer or journal identities prevent waiting. They never
+    create permission or invalidate verified receipts.
     """
     if not known(db, "result_sources"):
         return [], {}
@@ -153,6 +160,10 @@ def result_checks(db, scope, plan_path, plan, rows):
         info["desktop_open"] = opened
     for task, row in criteria.items():
         revision, state = row["revision"], row["state"]
+        if "watch" in row:
+            info.setdefault("observed_waits", []).append(task)
+            checks.extend(dict(task=task, revision=revision, check=reason)
+                          for reason in wait_watch.changes(row["watch"]))
         if state == "delivered":
             if delivered(db, scope, task, revision, row["receipt"]):
                 continue
@@ -274,6 +285,12 @@ def plan_hint(view):
                    "Une condition modifiée doit être examinée, jamais approuvée automatiquement.")
     elif "criteria_sha256" not in view and view["status"] == "matched_waits":
         result += " Aucun critère indépendant lié. Confronter les demandes du fil aux preuves avant d’attendre."
+    if reasons & {"result_journal_changed", "result_producer_lost", "result_journal_unavailable"}:
+        result += (" Attente invalidée. Examiner en priorité le journal et le reçu du même tour, "
+                   "puis le producteur et ses effets avant toute reprise. Ne pas relancer à l’aveugle.")
+    elif view.get("observed_waits"):
+        result += (" Producteurs et journaux identifiés sans changement observé. "
+                   "Leur présence ne prouve aucune progression. Vérifier le déclencheur et les suites indépendantes.")
     if view.get("desktop_open"):
         result += (" Reprise en fenêtre authentifiée encore à prouver. Vérifier le même fil, "
                    "les deux chaînes client, serveur et commande, la disparition du groupe initial, "
