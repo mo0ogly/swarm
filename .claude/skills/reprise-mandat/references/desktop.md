@@ -125,6 +125,73 @@ serve_observer(channel, role, host_id=host_id, binding=binding,
 
 Each challenge requests the latest turn without incoming cursors or outputs. Require schema v1, newest first, one turn and consistent pagination. A cursor to older turns differs from an item cursor. Refuse incomplete items and ambiguous boundaries at the public limits of 100 items or 20,000 characters. Omitted item-cursor and truncation fields can be normalized only with corroborating identity, shape, length, order, state and exact command digest. Reject duplicate keys, marked truncation and unmarked prefixes. Return no command text, preview, working directory or older-turn cursor. The live running-command shape remains unverified. Only isolated idle driver EOF can end a reader normally. Concurrent source loss in the same event batch or mid-response disconnect fails closed. EOF never constitutes a receipt.
 
+#### Pont sur descripteurs hérités / Inherited descriptor bridge
+
+Depuis la racine de la skill, le lanceur habilité fournit à chaque processus
+une entrée standard privée JSON UTF-8 suivie d’EOF. Il passe les numéros de
+descripteurs ouverts, distincts et supérieurs à 2. Il ferme les doubles après
+transmission. Les deux commandes décrivent des processus concurrents par rôle.
+
+```sh
+python3 -IB scripts/desktop_bridge.py observer "$ROLE" "$CHANNEL" "$PUBLIC" "$GENERATION"
+python3 -IB scripts/desktop_bridge.py reader "$ROLE" "$PILOT" "$OBSERVER" "$WORK" "$CHECKPOINT" "$EXECUTABLE"
+```
+
+- `ROLE` vaut `observe`, `reread` ou `state`. Le lecteur reçoit uniquement
+  `{"binding":…}` selon le contrat Linux ci-dessus. Il dessert le pilote et
+  conserve les trois objets locaux. `OBSERVER` et `CHANNEL` sont les extrémités
+  opposées d’une même paire. L’observateur reçoit `{"binding":…,"host_id":…}`.
+  Les sockets Unix connectées bloquantes `SOCK_SEQPACKET` sont privées et dédiées.
+  Garder les sources ouvertes jusqu’à la déconnexion du lecteur. Le contrôleur
+  doit fermer en cas de perte, d’expiration ou d’annulation, même si un pair se tait.
+- [desktop_bridge.py](../scripts/desktop_bridge.py) envoie au contrôleur un
+  paquet JSON UTF-8 par demande. Le format v1 proposé pour les deux voies est
+  `{version:1,id,role,nonce,method,params}` (noms de champs). Chaque `id` est
+  neuf, 32 octets aléatoires en hexadécimal. Renvoyer exactement
+  `{id,request_sha256,result}` où le condensat hexadécimal minuscule porte sur
+  les octets reçus sans réencodage. La limite technique du tampon par paquet
+  est de 65 536 octets, enveloppe et échappements inclus. Refuser tout excès.
+- Sur `PUBLIC`, `method=read_thread` transmet les paramètres publics ci-dessus.
+  Le contrôleur doit faire une lecture fraîche et rendre dans `result` le texte
+  JSON brut unique d’une réponse réussie. Ne transmettre ni enveloppe MCP,
+  ni erreur, ni contenu privé dans les journaux. Le texte reste dans le périmètre
+  habilité. Avec `inProgress`, exiger explicitement `exitCode` et `durationMs`
+  nuls sur la commande, `completedAt` et `error` nuls sur le tour. Ne jamais
+  compléter les clés manquantes. La forme réelle d’une commande active reste à établir.
+- Après projection seulement, sur `GENERATION`, `method=observe` reçoit
+  `params={hostId,threadId,turnId,commandId,read_id}` avec l’identifiant de
+  la lecture précédente et le même défi. Renvoyer l’objet `observation`
+  fraîchement mesuré par une source authentifiée indépendante. Le contrôleur
+  doit lier le canal à la tentative admise. Ni l’écho ni le condensat ne prouvent
+  la fraîcheur, les droits ou l’indépendance.
+- Refus du fournisseur par fermeture ou réponse d’erreur sans données sensibles.
+  Canal absent, réponse décalée, troncature ou contradiction entraînent une fermeture
+  sans répétition et un diagnostic générique sur stderr (code 1). Aucun résultat
+  sur stdout. Le code 0 après déconnexion normale ne confirme aucune publication.
+  Le [test source](../scripts/test_desktop_bridge.py) utilise le consommateur
+  de capture et des fournisseurs simulés. Le contrôleur réel reste à raccorder.
+
+**EN** · Run the two commands concurrently per role from the skill root.
+Supply private UTF-8 JSON on stdin through EOF, binding only for the reader,
+binding and host_id for the observer. Pass distinct inherited FDs above 2,
+including the three local objects described above. Use dedicated connected
+blocking Unix sequenced packet pairs, with OBSERVER opposite CHANNEL. Close
+duplicate handles. Keep providers open until reader disconnect and cancel by
+closing channels on loss or expiry. The proposed v1 field lists above apply
+to both private providers. Echo each fresh 32-byte hex ID and lowercase SHA-256
+of the exact request bytes. The entire encoded packet must fit 65,536 bytes.
+
+PUBLIC must perform a fresh public read and return only the successful raw JSON
+text as result. Never log the payload. Require explicit null command exitCode
+and durationMs and turn completedAt and error even with inProgress. Never fill
+missing fields. After projection GENERATION must independently measure the
+authenticated observation for the admitted attempt, same challenge and read_id.
+Correlation cannot prove freshness or identity. Close or return a safe error
+on refusal. Missing channels, inconsistent or truncated responses fail closed
+without retry (generic stderr, exit 1). No stdout. Normal exit is no receipt.
+The source regression uses simulated providers with the capture consumer.
+Actual controller integration and the live running-command shape remain open.
+
 ## Publication et relecture par le conducteur
 
 Le module [desktop_witness.py](../scripts/desktop_witness.py) fournit les contrôles suivants au pilote extérieur. Il ne lance pas Desktop. Le pilote doit avoir vérifié le support, l’espace, l’isolation, le mandat et l’absence de tentative concurrente. Il ouvre un dossier privé neuf hors du profil, le synchronise dans son parent et garde son descripteur pendant tout le protocole. Le laboratoire ne doit pas pouvoir y écrire.
