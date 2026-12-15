@@ -1,6 +1,7 @@
 """Regression cases for thread-to-thread delivery and native children."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -11,7 +12,13 @@ from reprise import hook, connect, record
 class Delegation(unittest.TestCase):
     def setUp(self):
         """Use a private register and a prior completed human turn."""
-        tmp = tempfile.TemporaryDirectory()
+        # The launcher admits the volume and holds it for the whole recipe.
+        # Passing dir explicitly prevents Python from searching local alternatives.
+        base = Path(os.environ["TMPDIR"])
+        self.assertTrue(base.is_absolute(), "an explicit absolute TMPDIR is required")
+        self.assertEqual(base.resolve(strict=True), base, "TMPDIR must be canonical")
+        self.assertNotEqual(base.stat().st_dev, os.stat("/").st_dev, "external TMPDIR required")
+        tmp = tempfile.TemporaryDirectory(dir=base)
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name) / "ledger"
         self.stop = dict(cwd=tmp.name, session_id="parent", turn_id="first",

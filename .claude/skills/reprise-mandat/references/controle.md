@@ -40,6 +40,21 @@ Un Stop ne peut prolonger qu’un tour dont le client traite encore cet événem
 
 La table turn_checks est créée à la première utilisation sur le chemin normal. La base existante reste compatible et les erreurs SQLite remontent au lanceur. Aucun fichier de transcription n’est lu. Le contrôle ne crée aucun droit, ne réveille pas un client fermé, et ne déclenche aucun travail à lui seul. Pour qualifier un client, rapprocher une trace native et le résultat réellement rendu au demandeur.
 
+Pour la recette `reprise-apex`, le lanceur doit d’abord admettre le volume externe,
+la réserve et les dossiers privés, puis les garder ouverts pendant l’exécution.
+Les scénarios de commande, délégation et plan utilisent explicitement le dossier
+`TMPDIR` existant, absolu et canonique, sur un autre système de fichiers que la
+racine. Si ce dossier est absent, relatif, indirect, sur la racine ou inutilisable,
+la préparation échoue avant le registre de test. Python ne doit chercher aucun
+répertoire de secours. La comparaison de périphériques ne vérifie ni l’UUID du
+support ni sa capacité. Ces contrôles restent à la charge du lanceur.
+
+Régression à qualifier sur le support admis. Vérifier le témoin et son emplacement,
+puis dans un enfant isolé retirer `TMPDIR`, fournir un chemin relatif, un lien,
+un chemin local et un répertoire externe inexistant. Observer le refus avant toute
+création et l’absence de repli, y compris si `TEMP` et `TMP` restent définis.
+Revenir au chemin admis et contrôler la reprise. Ne pas déplacer un dossier actif.
+
 Recette isolée depuis scripts, avec TMPDIR sur un volume de test autorisé : /usr/bin/python3 -B -m unittest -v. Les cas historiques reproduisent l’invalidation d’une révision prête et contrôlent les états de pause, de retrait et d’attente externe. Les appels concurrents couvrent le registre initialement absent et la séparation des sessions et des répertoires. La suite portable vérifie aussi le rejeu, le retard et la nouvelle révision prête sur des bases temporaires. La vérification des points d’entrée de chaque lanceur relève de sa recette d’intégration.
 
 ## Portée de l’attente

@@ -12,7 +12,13 @@ class HookCommand(unittest.TestCase):
     def test_submit_then_stop_with_history(self):
         """Keep old tasks inert, check once, and recognize a later ready revision."""
         script = Path(__file__).with_name("reprise.py")
-        with tempfile.TemporaryDirectory() as home:
+        # The launcher admits the volume and holds it for the whole recipe.
+        # Passing dir explicitly prevents Python from searching local alternatives.
+        base = Path(os.environ["TMPDIR"])
+        self.assertTrue(base.is_absolute(), "an explicit absolute TMPDIR is required")
+        self.assertEqual(base.resolve(strict=True), base, "TMPDIR must be canonical")
+        self.assertNotEqual(base.stat().st_dev, os.stat("/").st_dev, "external TMPDIR required")
+        with tempfile.TemporaryDirectory(dir=base) as home:
             def invoke(*args, event=None):
                 """Launch the real script against a disposable user ledger."""
                 result = subprocess.run(

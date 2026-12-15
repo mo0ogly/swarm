@@ -13,7 +13,13 @@ from reprise import bind_plan, connect, handoff, hook, pending, record
 class PlanTests(unittest.TestCase):
     def setUp(self):
         """Keep the plan, CLI home and ledger isolated from any operator session."""
-        tmp = tempfile.TemporaryDirectory()
+        # The launcher admits the volume and holds it for the whole recipe.
+        # Passing dir explicitly prevents Python from searching local alternatives.
+        base = Path(os.environ["TMPDIR"])
+        self.assertTrue(base.is_absolute(), "an explicit absolute TMPDIR is required")
+        self.assertEqual(base.resolve(strict=True), base, "TMPDIR must be canonical")
+        self.assertNotEqual(base.stat().st_dev, os.stat("/").st_dev, "external TMPDIR required")
+        tmp = tempfile.TemporaryDirectory(dir=base)
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
         self.path = self.root / ".local/state/swarm-continuity/decisions.sqlite3"
