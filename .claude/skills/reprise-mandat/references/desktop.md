@@ -17,6 +17,16 @@ Avant toute recette autorisée, vérifier le propriétaire, le mandat et la rév
 
 Ces conditions décrivent la recette à réaliser. Le script de comparaison et le rappel ne ferment ni ne redémarrent un client. Ils ne prouvent pas la durabilité du témoin ni l’indépendance du lecteur.
 
+## Pilote extérieur
+
+Le module [desktop_driver.py](../scripts/desktop_driver.py) fournit `capture(fd, assignment=..., observe=..., reread=..., still_open=...)`. Appeler cette fonction uniquement sur une tentative distincte déjà admise. Le descripteur désigne le dossier privé extérieur décrit ci-dessous. Le mandat vérifié fixe exactement `task`, `revision`, `attempt`, `step`, `thread`, `turn`, `profile` et `input_sha256`.
+
+Deux lecteurs sans argument, distincts et de confiance, fournissent chacun les paramètres de `publish`, sans reprendre l’objet ou l’accusé de l’autre. Le premier précède la publication. Le second suit la synchronisation. `still_open()` doit rendre le booléen vrai pendant l’observation, jusqu’au dernier contrôle après relecture. Le pilote conserve le fichier ouvert pendant la comparaison des identités et des octets. L’accusé retourné ne concerne que le premier témoin. En cas d’exception conserver le fichier, même partiel, et rapprocher la tentative sans la réémettre.
+
+Les [cas synthétiques](../scripts/test_desktop_driver.py) ne vérifient ni l’indépendance réelle des lecteurs, ni l’authentification, ni un événement après le dernier contrôle. Aucun processus n’est lancé, arrêté ou autorisé par cette fonction.
+
+**EN** · Supply a pinned assignment, private external directory FD, two independently trusted readers and a live unfinished-step check. An exception withholds the acknowledgement and requires reconciliation. Fixture coverage cannot establish actual reader independence, a lifecycle transition or authenticated recovery.
+
 ## Publication et relecture par le conducteur
 
 Le module [desktop_witness.py](../scripts/desktop_witness.py) fournit les contrôles suivants au pilote extérieur. Il ne lance pas Desktop. Le pilote doit avoir vérifié le support, l’espace, l’isolation, le mandat et l’absence de tentative concurrente. Il ouvre un dossier privé neuf hors du profil, le synchronise dans son parent et garde son descripteur pendant tout le protocole. Le laboratoire ne doit pas pouvoir y écrire.

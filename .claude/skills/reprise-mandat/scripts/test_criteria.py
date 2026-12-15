@@ -91,3 +91,40 @@ class CriteriaTests(unittest.TestCase):
         self.contract(self.row)
         self.criteria.write_text(self.criteria.read_text().replace('"local"', '"another"'))
         self.pin(code=1)
+
+    def test_missing_successor(self):
+        """Show work absent in both lists and remove the hint on exact assignment."""
+        from plan_check import plan_hint
+        self.pin()
+        v=self.cli("pending","--next","--require-wait",code=3)
+        check=dict(task=self.row["task"],revision=1,check="verify_missing_assignment_no_dispatch")
+        self.assertIn(check,v["next_checks"])
+        hint=plan_hint(v["plan_check"])
+        self.assertIn("suite omise",hint)
+        self.assertNotIn(check["task"],hint)
+        self.write(self.a,dict(self.b,task=check["task"]))
+        record(self.db,*self.scope,check["task"],1,"ready","mandate")
+        current=self.cli("pending","--next","--require-wait",code=3)
+        self.assertEqual([x["check"] for x in current["next_checks"] if x["task"]==check["task"]],
+                         ["recheck_authority_and_effects"])
+
+    def test_orphan_candidate(self):
+        """A criterion with a plan candidate but no decision needs just one check."""
+        self.pin()
+        self.write(self.a,dict(self.b,task=self.row["task"]))
+        v=self.cli("pending","--next","--require-wait",code=3)
+        self.assertEqual([x for x in v["next_checks"] if x["task"]==self.row["task"]],
+                         [dict(task=self.row["task"],revision=1,check="verify_missing_assignment_no_dispatch")])
+        self.assertEqual(v["ready"],[])
+
+    def test_wait_is_not_completion(self):
+        """A legitimate external wait keeps the residual-work reminder private."""
+        from plan_check import plan_hint
+        self.contract(dict(self.a,result="outside"))
+        self.pin()
+        v=self.cli("pending","--next","--require-wait")
+        self.assertTrue(v["plan_check"]["wait_allowed"])
+        hint=plan_hint(v["plan_check"])
+        self.assertIn("dernière remise",hint)
+        self.assertNotIn("owner-A",hint)
+        self.assertEqual([x["task"] for x in v["next_checks"]],[self.a["task"]])

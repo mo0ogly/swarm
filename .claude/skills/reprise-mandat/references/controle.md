@@ -42,6 +42,14 @@ La table turn_checks est créée à la première utilisation sur le chemin norma
 
 Recette isolée depuis scripts, avec TMPDIR sur un volume de test autorisé : /usr/bin/python3 -B -m unittest -v. Les cas historiques reproduisent l’invalidation d’une révision prête et contrôlent les états de pause, de retrait et d’attente externe. Les appels concurrents couvrent le registre initialement absent et la séparation des sessions et des répertoires. La suite portable vérifie aussi le rejeu, le retard et la nouvelle révision prête sur des bases temporaires. La vérification des points d’entrée de chaque lanceur relève de sa recette d’intégration.
 
+## Suites omises
+
+Relire la dernière remise et son prochain résultat, même si les listes concordent. Vérifier le mandat et le propriétaire de chaque suite. Inscrire le résultat indépendant en `required` avant la tâche candidate, ou la dépendance réelle avec sa pièce et son déclencheur. Distinguer travail de source, installation et observation. Conserver la remise déjà acquise. Contrôler le reçu de la suite avant de déclarer celle-ci livrée.
+
+Dans `pending --next`, `verify_missing_assignment_no_dispatch` identifie en privé un résultat absent du plan et du registre ou une action candidate sans décision. Distinguer le mandat manquant du travail autorisé omis. Vérifier les tentatives, les effets et le dernier reçu. Ne pas émettre de demande sur ce seul signal. Le rappel partagé ne diffuse aucun identifiant. Si la suite manque aussi aux critères, seule la confrontation avec la dernière remise révèle l’oubli. Un code 0 ne dispense jamais de cette lecture.
+
+**EN** · Compare each handoff’s remaining steps against the independently bound outcomes, action plan and decisions. A missing assignment requires reconciliation only. A matching wait cannot rule out work omitted from all lists. Prepare independent steps even when installation or observation is blocked.
+
 ## Identifier les suites du plan
 
 Le coordinateur recense les actions encore ouvertes à partir du mandat, du plan de référence et des remises en cours. Séparer chaque branche indépendante, notamment la revue de source, la compilation et la livraison. Mettre à jour la fiche dès qu’une attribution, une décision ou une preuve change. Ne jamais produire la liste en copiant uniquement le registre des rappels.

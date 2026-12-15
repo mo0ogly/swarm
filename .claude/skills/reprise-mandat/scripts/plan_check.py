@@ -345,7 +345,7 @@ def compare_plan(db, scope):
 
 
 def plan_hint(view):
-    """Give the hook generic instructions on source drift, without paths, plan text or IDs."""
+    """Give private-data-free hook guidance on drift, omissions and residual work."""
     n = len(view["checks"])
     reasons = {item["check"] for item in view["checks"]}
     if "missing_review_in_both" in reasons:
@@ -360,6 +360,13 @@ def plan_hint(view):
         result = f"{n} action(s) à identifier ou à rapprocher dans le plan."
     else:
         result = "Listes rapprochées. Vérifier les demandes récentes, les résultats encore dus et les nouvelles preuves."
+    if reasons & {"result_not_planned", "check_assignment"}:
+        result += (" Rechercher la suite omise dans next_checks. Vérifier attribution et effets avant "
+                   "toute action, sans renvoi automatique.")
+    elif view["status"] in ("matched_waits", "awaiting_start"):
+        result += (" Comparer la suite de la dernière remise aux critères et au plan. "
+                   "Séparer préparation, installation et preuve réelle. Inscrire et traiter "
+                   "chaque étape indépendante autorisée qui manque aux listes.")
     if any(reason.startswith("result_") for reason in reasons):
         result += (" Un résultat attendu manque ou sa preuve est à vérifier. Relire le mandat, "
                    "traiter les suites autorisées et vérifier le reçu exact avant toute attente. "

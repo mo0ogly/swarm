@@ -566,7 +566,9 @@ def follow_up(view):
     No client is launched. Report omissions and reconcile existing claims without resending.
     Flag changed live witnesses before interpreting a receipt. Distinguish an
     announced external start dependency from a live receipt or a ready action.
-    The operator must still review project and receipts.
+    Include orphan criteria and candidates for private reconciliation only.
+    An omission never grants execution. The operator must review the mandate,
+    actual owners, effects and receipts even when every declared wait matches.
     """
     checks = {"ready": "recheck_authority_and_effects", "external": "read_owner_receipt"}
     reserved = {r["task"]: r["check"] for r in view.get("plan_check", {}).get("checks", [])
@@ -580,9 +582,14 @@ def follow_up(view):
             external[item["task"]] = "reconcile_start_and_notice"
         elif item["check"] in ("result_producer_lost", "result_journal_changed", "result_journal_unavailable"):
             external[item["task"]] = "reconcile_producer_and_receipt"
+    missing = []
+    for item in plan.get("checks", []):
+        if item["check"] in ("result_not_planned", "check_assignment"):
+            missing.append(dict(task=item["task"], revision=item["revision"],
+                                check="verify_missing_assignment_no_dispatch"))
     unclaimed = any(row["task"] not in reserved for row in view["ready"])
     return {
-        "next_checks": [
+        "next_checks": missing + [
             {"task": row["task"], "revision": row["revision"],
              "check": reserved.get(row["task"], external.get(row["task"], check) if group == "external" else check)}
             for group, check in checks.items() for row in view[group]
