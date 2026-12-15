@@ -27,6 +27,28 @@ Les [cas synthétiques](../scripts/test_desktop_driver.py) ne vérifient ni l’
 
 **EN** · Supply a pinned assignment, private external directory FD, two independently trusted readers and a live unfinished-step check. An exception withholds the acknowledgement and requires reconciliation. Fixture coverage cannot establish actual reader independence, a lifecycle transition or authenticated recovery.
 
+### Capture extérieure en une invocation / One-shot external capture
+
+[Entrée Python](../scripts/desktop_capture.py) · [exemple exécuté sur canaux synthétiques](../scripts/test_desktop_capture.py) · [recette du dépôt](../../../../tools/verification/recipes/pq01-desktop-capture.json).
+
+Depuis la racine du dépôt, le lanceur de confiance transmet cinq descripteurs ouverts, distincts et supérieurs à 2, par exemple avec `pass_fds` dans Python. Les variables de la commande représentent leurs numéros. Le lanceur conserve les dossiers ouverts jusqu’à la vérification de la réponse.
+
+```sh
+python3 -IB .claude/skills/reprise-mandat/scripts/desktop_capture.py \
+  "$volume_fd" "$directory_fd" "$observe_fd" "$reread_fd" "$state_fd"
+```
+
+1. Le lanceur vérifie préalablement le mandat, la tentative unique, le montage et sa politique. Pour cette recette, SWARM2 doit être le volume ext4 accessible en écriture d’UUID `569185ea-9043-4407-a987-83c4bb83ac22`, avec au moins 10 Gio libres sur l’hôte et le volume. Il ouvre un dossier du volume et le dossier privé neuf de cette tentative hors profil, inaccessible au laboratoire, puis synchronise le parent. Il fournit sur stdin un objet JSON UTF-8 suivi de EOF avec exactement `assignment` (les huit champs du mandat ci-dessus), `directory` (chemin absolu canonique), `reserve_bytes` (entier positif issu de la politique, au moins 10737418240 ici). Le pilote vérifie le périphérique, le dossier et la réserve. Le lanceur reste responsable de l’identité du montage et de l’isolement.
+2. Les trois derniers descripteurs sont des connexions Unix `SOCK_SEQPACKET` privées et dédiées à `observe`, `reread` et `state`. Chaque requête porte seulement `role` et un `nonce` aléatoire neuf. Sur réception, le lecteur mesure à nouveau la tâche et répond en un paquet JSON UTF-8 de 65 536 octets maximum, limite du tampon de réception. Il reprend ces deux champs et ajoute uniquement `unfinished` (booléen observé) et `observation` (les sept arguments de `publish` hors descripteur, voir ci-dessous). Chaque lecteur doit fournir ses propres valeurs. Un nonce lie la réponse à la demande mais ne prouve ni l’authentification ni l’indépendance des producteurs.
+3. Le canal d’état confirme la même étape inachevée avec la même génération avant et après chaque lecture et après confirmation. Les pairs restent ouverts pendant la capture. Toute perte d’observation, fermeture de la tentative ou expiration du mandat impose au lanceur de fermer le canal d’état, même pendant une lecture silencieuse. Sans notification ni réponse, le pilote peut rester en attente. Aucun délai arbitraire, aucun contrôle du client. L’état après le dernier contrôle reste inconnu.
+4. Sortie 0 et une seule ligne JSON contenant les cinq champs de l’accusé après confirmation. Sur refus, sortie 1 et diagnostic sans contenu privé sur stderr. Un accusé incomplet ou perdu, une contradiction ou une erreur impose de conserver le dossier et de rapprocher le fichier avec le mandat sans retransmettre. Même en changeant de dossier, ne jamais répéter une tentative incertaine. Le lanceur vérifie l’accusé et l’ordre des événements avant toute décision distincte sur la fermeture.
+
+**EN** · The trusted launcher admits one attempt, verifies mount identity, isolation and policy, syncs the private directory’s parent and holds both directory descriptors through acknowledgement. For this recipe require the writable SWARM2 ext4 UUID above and at least 10 GiB free on host and output. Pass the five inherited FDs in command order. Send UTF-8 JSON on stdin then EOF with exactly `assignment` (task, revision, attempt, step, thread, turn, profile, input_sha256), canonical absolute `directory` and positive policy `reserve_bytes`. The driver checks device, directory and available bytes.
+
+Use distinct private Unix `SOCK_SEQPACKET` channels for initial observation, independent post-publication reread and unfinished state. Each peer must sample afresh upon receiving `role` and `nonce`. Echo both with only boolean `unfinished` and `observation` (all seven publish arguments excluding the FD) in one UTF-8 JSON packet fitting the 65,536-byte receive buffer. Every response must attest the same authenticated unfinished generation. Keep peers connected and close the state channel on exit, loss of observation or expiry, including during silent reads. Otherwise waiting can be indefinite. A challenge cannot establish peer independence or authenticate a real session.
+
+Exit 0 produces one confirmed JSON acknowledgement. Refusal exits 1 with a safe stderr diagnostic. On any failure or lost reply retain and reconcile the original without retry, even in another folder. Check the reply and event order independently. This command never authorizes or controls shutdown and cannot attest events after its final check.
+
 ## Publication et relecture par le conducteur
 
 Le module [desktop_witness.py](../scripts/desktop_witness.py) fournit les contrôles suivants au pilote extérieur. Il ne lance pas Desktop. Le pilote doit avoir vérifié le support, l’espace, l’isolation, le mandat et l’absence de tentative concurrente. Il ouvre un dossier privé neuf hors du profil, le synchronise dans son parent et garde son descripteur pendant tout le protocole. Le laboratoire ne doit pas pouvoir y écrire.

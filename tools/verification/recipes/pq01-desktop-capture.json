@@ -1,0 +1,115 @@
+{
+  "schema_version": 1,
+  "id": "pq01-desktop-capture",
+  "inputs": [
+    ".claude/skills/reprise-mandat/scripts/desktop_capture.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_driver.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_witness.py",
+    ".claude/skills/reprise-mandat/scripts/test_desktop_capture.py",
+    ".claude/skills/reprise-mandat/scripts/test_desktop_driver.py",
+    ".claude/skills/reprise-mandat/scripts/test_desktop_witness.py",
+    "tests/fixture_area.py",
+    "tools/verification/recipe.py"
+  ],
+  "environment": {
+    "PYTHONDONTWRITEBYTECODE": "1"
+  },
+  "steps": [
+    {
+      "id": "desktop-capture",
+      "command": [
+        "python3",
+        "-B",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".claude/skills/reprise-mandat/scripts",
+        "-p",
+        "test_desktop_capture.py",
+        "-v"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "\"case\": \"ok\"",
+        "\"case\": \"cancel\"",
+        "\"case\": \"closed\"",
+        "\"case\": \"lost\"",
+        "\"case\": \"duplicate\"",
+        "\"case\": \"stale\"",
+        "\"case\": \"contradiction\""
+      ],
+      "required_stderr": [
+        "test_closed_before_confirmation",
+        "test_confirm_then_no_duplicate",
+        "test_contradictory_generation",
+        "test_different_unfinished_task",
+        "test_duplicated_socket",
+        "test_replayed_challenge",
+        "test_state_exit_cancels_silent_reread",
+        "test_unavailable_reader",
+        "test_untrusted_scope_or_authentication",
+        "test_storage_binding_and_reserve",
+        "Ran 10 tests",
+        "\nOK\n"
+      ]
+    },
+    {
+      "id": "desktop-driver",
+      "command": [
+        "python3",
+        "-B",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".claude/skills/reprise-mandat/scripts",
+        "-p",
+        "test_desktop_driver.py",
+        "-v"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [],
+      "required_stderr": [
+        "test_changed_generation",
+        "test_closed_before_observation",
+        "test_confirm_then_no_replay",
+        "test_duplicate_reader",
+        "test_exit_during_confirm",
+        "test_lost_reader",
+        "test_reused_observation",
+        "test_scope_and_type",
+        "test_substitution",
+        "Ran 9 tests",
+        "\nOK\n"
+      ]
+    },
+    {
+      "id": "desktop-witness",
+      "command": [
+        "python3",
+        "-B",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".claude/skills/reprise-mandat/scripts",
+        "-p",
+        "test_desktop_witness.py",
+        "-v"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [],
+      "required_stderr": [
+        "test_driver_confirmation",
+        "test_incomplete",
+        "test_loss_then_read",
+        "test_private_and_corrupt",
+        "test_replaced_before_reopen",
+        "test_sync_failure",
+        "Ran 6 tests",
+        "\nOK\n"
+      ]
+    }
+  ]
+}
