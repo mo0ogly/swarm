@@ -6,10 +6,68 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pq01_readback as review
+import launch_pq01_readback as launcher
 
 
 class Readback(unittest.TestCase):
     """Check independent expected totals, pair integrity and witness attribution."""
+
+    def test_one_invocation(self):
+        """Check exact opt-in, stricter policies, child forwarding and default recovery."""
+        capture = review.desktop_capture
+        key = capture.PQ01_HOST
+        low, standard = 4 << 30, 10 << 30
+        with patch.dict(review.os.environ):
+            review.os.environ.pop(key, None)
+            self.assertEqual(capture.pq01_limits(1), (standard, standard))
+            with patch.dict(review.os.environ, {key: str(low)}):
+                for minimum in (1, low, low + 1, standard, standard + 1):
+                    self.assertEqual(capture.pq01_limits(minimum),
+                                     (max(minimum, low), max(minimum, standard)))
+                env = {}
+                options = capture.pq01_child(1, env)
+                self.assertEqual(options, ["--pq01-minimum", "1"])
+                self.assertEqual(env, {key: str(low)})
+                parse = review.controller.desktop_pipeline.arguments
+                with patch.dict(review.os.environ, env, clear=True):
+                    self.assertEqual(parse(options + ["5"]), ([5], 1))
+                    self.assertEqual(parse(["5"]), ([5], None))
+                    for bad in ("0", "01", "-1", "+1", "1.0"):
+                        with self.assertRaises(ValueError):
+                            parse(["--pq01-minimum", bad, "5"])
+                self.assertEqual(launcher.child_environment(review.MOUNT)[key], str(low))
+                generic = {}
+                self.assertEqual(capture.pq01_child(None, generic), [])
+                self.assertNotIn(key, generic)
+                self.assertEqual(capture.floors(standard, None), (standard, standard))
+                with self.assertRaises(ValueError):
+                    capture.floors(low, 1)
+            self.assertEqual(capture.pq01_limits(1), (standard, standard))
+            self.assertNotIn(key, launcher.child_environment(review.MOUNT))
+            for bad in ("", "0", "4294967295", "4294967297", "04294967296",
+                        "4294967296 ", "+4294967296", str(standard)):
+                self.assertEqual(capture.pq01_limits(1), (standard, standard))
+                with patch.dict(review.os.environ, {key: bad}), self.assertRaises(ValueError):
+                    capture.pq01_limits(1)
+
+    def test_split_capacity(self):
+        """Both validators reject one block below each distinct limit."""
+        capture = review.desktop_capture
+        host, external = 4 << 30, 10 << 30
+        for index in range(3):
+            stats = [SimpleNamespace(f_bavail=n // 4096, f_frsize=4096)
+                     for n in (host, host, external)]
+            with patch.dict(review.os.environ, {capture.PQ01_HOST: str(host)}), \
+                 patch.object(review.os, "statvfs", side_effect=lambda path:
+                              {"/": stats[0], review.REPO: stats[1]}[path]), \
+                 patch.object(review.os, "fstatvfs", return_value=stats[2]):
+                capture.check_space(17, external, 1)
+                review.capacity(17, external, host=host)
+                stats[index].f_bavail -= 1
+                with self.assertRaises(OSError):
+                    capture.check_space(17, external, 1)
+                with self.assertRaises(ValueError):
+                    review.capacity(17, external, host=host)
 
     def test_reserve(self):
         """Validate policy before raising a smaller floor and preserve stricter values."""

@@ -29,11 +29,72 @@ def unique(pairs):
     return result
 
 
-def storage(volume, fd, admission):
+PQ01_HOST = "PQ01_HOST_RESERVE_BYTES"
+
+
+def pq01_policy(raw, mount, uuid):
+    """Validate the launcher policy bytes against the fixture's pinned volume."""
+    policy = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+    witness.require(type(policy) is dict and set(policy) == {
+        "schema_version", "mountpoint", "uuid", "fstype", "minimum_free_bytes"}
+        and type(policy["schema_version"]) is int and policy["schema_version"] == 1
+        and policy["mountpoint"] == str(mount) and policy["uuid"] == uuid
+        and policy["fstype"] == "ext4")
+    minimum = policy["minimum_free_bytes"]
+    pq01_limits(minimum)
+    return minimum
+
+
+def pq01_limits(minimum):
+    """Resolve the one invocation-only PQ01 exception against a validated policy.
+
+    Return host/checkout and external byte floors. Generic callers never opt in.
+    No normalization, environment mutation or alternate lower values.
+    """
+    witness.require(type(minimum) is int and minimum > 0)
+    value = os.environ.get(PQ01_HOST)
+    witness.require(value is None or value == str(4 << 30))
+    return max(minimum, (10 if value is None else 4) << 30), max(minimum, 10 << 30)
+
+
+def pq01_child(minimum, env):
+    """Bind the isolated fixture pipeline to the parent's policy and explicit flag."""
+    if minimum is None:
+        return []
+    pq01_limits(minimum)
+    if PQ01_HOST in os.environ:
+        env[PQ01_HOST] = os.environ[PQ01_HOST]
+    return ["--pq01-minimum", str(minimum)]
+
+
+def floors(reserve, minimum):
+    """Use one unchanged floor outside PQ01. Require the exact external floor inside."""
+    if minimum is None:
+        return reserve, reserve
+    host, external = pq01_limits(minimum)
+    witness.require(reserve == external)
+    return host, external
+
+
+def check_space(volume, reserve, minimum):
+    """Check user-available bytes separately. PQ01 also measures its source checkout."""
+    host, external = floors(reserve, minimum)
+    checks = [(os.statvfs("/"), host), (os.fstatvfs(volume), external)]
+    if minimum is not None:
+        root = Path(__file__).resolve().parents[4]
+        witness.require((root / "tools/verification/recipes/pq01-desktop-readers.json").is_file())
+        checks.append((os.statvfs(root), host))
+    for stats, required in checks:
+        if stats.f_bavail * stats.f_frsize < required:
+            raise OSError(errno.ENOSPC, "storage reserve")
+
+
+def storage(volume, fd, admission, *, pq01_minimum=None):
     """Recheck the admitted device, destination identity and free byte floor.
 
     Neither path is used to write. The launcher retains both descriptors and
     guarantees the mount identity and exclusion of the disposable profile.
+    Only an explicitly scoped PQ01 minimum separates host and volume checks.
     """
     folder = witness.private(fd)
     device = os.fstat(volume)
@@ -46,9 +107,7 @@ def storage(volume, fd, admission):
     witness.require(folder.st_dev == device.st_dev != os.stat("/").st_dev)
     witness.require(path.is_absolute() and str(path.resolve(strict=True)) == admission["directory"]
                     and os.path.samestat(folder, path.stat()))
-    for stats in (os.statvfs("/"), os.fstatvfs(fd)):
-        if stats.f_bavail * stats.f_frsize < reserve:
-            raise OSError(errno.ENOSPC, "storage reserve")
+    check_space(fd, reserve, pq01_minimum)
 
 
 def reader_reply(packet, role, sample):
@@ -112,16 +171,17 @@ def exchange(peer, role, monitor):
     return response["observation"]
 
 
-def run(volume, fd, readers, admission):
+def run(volume, fd, readers, admission, *, pq01_minimum=None):
     """Bind all status and observation reads to one immutable authenticated generation.
 
     Consume three dedicated inherited sockets. A mismatch or unavailable
     reader raises without a reply. Never clean up or retry a partial write.
+    Only the PQ01 fixture supplies its operator minimum for split storage checks.
     """
     check = witness.require
     check(type(admission) is dict and set(admission) == {"directory", "reserve_bytes", "assignment"})
     check(len(readers) == 3 and len({volume, fd, *readers}) == 5)
-    storage(volume, fd, admission)
+    storage(volume, fd, admission, pq01_minimum=pq01_minimum)
     if os.listdir(fd):
         raise FileExistsError("reconcile existing evidence")
     check(len({os.fstat(n).st_ino for n in readers}) == 3)
@@ -157,7 +217,7 @@ def run(volume, fd, readers, admission):
         def unfinished():
             """Check the same live task and held storage before allowing capture to advance."""
             read("state")
-            storage(volume, fd, admission)
+            storage(volume, fd, admission, pq01_minimum=pq01_minimum)
             return True
 
         ack = desktop_driver.capture(fd, assignment=admission["assignment"],

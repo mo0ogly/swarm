@@ -20,6 +20,7 @@ sys.path[:0] = [str(HERE), str(SKILL)]
 try:
     import recipe
     import desktop_controller as controller
+    import desktop_capture
     import desktop_witness as witness
     from desktop_capture import unique
     from desktop_witness import require
@@ -121,15 +122,16 @@ def inspect_attempt(parent, entry, held):
 
 
 def reserve(minimum):
-    """Reject invalid operator values before applying the project floor in bytes."""
-    require(type(minimum) is int and minimum > 0)
-    return max(10 << 30, minimum)
+    """Return the external floor only. The one-shot host option cannot lower it."""
+    return desktop_capture.pq01_limits(minimum)[1]
 
 
-def capacity(volume, required, pending=0):
-    """Check user-available bytes on host, checkout and held output mount."""
+def capacity(volume, required, pending=0, *, host=None):
+    """Measure host and checkout separately. Charge pending blocks only to SWARM2."""
+    if host is None:
+        host = required
     for info in (os.statvfs("/"), os.statvfs(REPO)):
-        require(info.f_frsize > 0 and info.f_bavail * info.f_frsize >= required)
+        require(info.f_frsize > 0 and info.f_bavail * info.f_frsize >= host)
     output = os.fstatvfs(volume)
     require(output.f_frsize > 0 and pending >= 0)
     blocks = (pending + output.f_frsize - 1) // output.f_frsize
@@ -141,16 +143,14 @@ def admission():
     """Hold storage through final checks and supply a pre-publication guard."""
     source = Path.home() / ".config/swarm/recipe-storage.json"
     policy_bytes = source.read_bytes()
-    policy = decode(policy_bytes)
-    require(type(policy) is dict and set(policy) == {
-        "schema_version", "mountpoint", "uuid", "fstype", "minimum_free_bytes"}
-        and type(policy["schema_version"]) is int and policy["schema_version"] == 1)
-    require(policy["mountpoint"] == str(MOUNT) and policy["fstype"] == "ext4"
-            and policy["uuid"] == "569185ea-9043-4407-a987-83c4bb83ac22")
+    uuid = "569185ea-9043-4407-a987-83c4bb83ac22"
+    minimum = desktop_capture.pq01_policy(policy_bytes, MOUNT, uuid)
+    host, external = desktop_capture.pq01_limits(minimum)
+    option = os.environ.get(desktop_capture.PQ01_HOST)
     temp = Path(os.environ["TMPDIR"])
     require(all(os.environ[k] == str(temp) for k in controller.TEMP_KEYS))
-    storage = controller.Storage(MOUNT, policy["uuid"], MOUNT / "tmp", temp,
-                                 EVIDENCE, reserve(policy["minimum_free_bytes"]))
+    storage = controller.Storage(MOUNT, uuid, MOUNT / "tmp", temp,
+                                 EVIDENCE, external, pq01_minimum=minimum)
     with ExitStack() as held:
         volume = os.open(MOUNT, os.O_DIRECTORY | os.O_NOFOLLOW)
         held.callback(os.close, volume)
@@ -162,11 +162,12 @@ def admission():
         def guard(pending=0):
             """Reject changed identity, policy, environment or insufficient space."""
             require(source.read_bytes() == policy_bytes)
+            require(os.environ.get(desktop_capture.PQ01_HOST) == option)
             controller.roots(volume, storage)
             require(all(os.environ[k] == str(temp) for k in controller.TEMP_KEYS))
             require(controller.mount_id(scratch) == controller.mount_id(volume)
                     and os.path.samestat(original, temp.stat()))
-            capacity(volume, storage.reserve_bytes, pending)
+            capacity(volume, storage.reserve_bytes, pending, host=host)
 
         guard()
         try:

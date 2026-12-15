@@ -79,8 +79,8 @@ def release(fd, identity):
             raise
 
 
-def capture(volume, folder, pilots, admission, control):
-    """Wake even a silent exchange on cancellation. Drop duplicates before reaping."""
+def capture(volume, folder, pilots, admission, control, pq01_minimum=None):
+    """Keep the fixture policy through publication and wake silent exchanges on cancellation."""
     with ExitStack() as stack:
         stop, watch = pair(stack)
         clean = threading.Event()
@@ -114,7 +114,7 @@ def capture(volume, folder, pilots, admission, control):
         watcher = threading.Thread(target=cancel)
         watcher.start()
         try:
-            ack = desktop_capture.run(volume, folder, clients, admission)
+            ack = desktop_capture.run(volume, folder, clients, admission, pq01_minimum=pq01_minimum)
         finally:
             stop.close()
             watcher.join()
@@ -124,8 +124,8 @@ def capture(volume, folder, pilots, admission, control):
         return ack
 
 
-def run(numbers):
-    """Own a single CLI attempt. Send at most one packet after all six exits."""
+def run(numbers, *, pq01_minimum=None):
+    """Own one attempt. Only the fixture launcher passes a separate operator minimum."""
     require(len(numbers) == 12 and min(numbers) > 2)
     info = [os.fstat(fd) for fd in numbers]
     require(len({(item.st_dev, item.st_ino) for item in info}) == len(numbers))
@@ -148,7 +148,12 @@ def run(numbers):
         admission, binding = data["admission"], data["binding"]
         validate_scope(admission, binding, data["host_id"])
         require(type(admission["reserve_bytes"]) is int and admission["reserve_bytes"] >= (10 << 30))
-        desktop_capture.storage(volume, folder, admission)
+
+        def verify_storage():
+            """Keep both floors across bridge launches and final confirmation."""
+            desktop_capture.storage(volume, folder, admission, pq01_minimum=pq01_minimum)
+
+        verify_storage()
         if os.listdir(folder):
             raise FileExistsError("reconcile")
         guard = select.poll()
@@ -158,7 +163,7 @@ def run(numbers):
         # All local endpoints close before any child wait, including partial setup.
         with ExitStack() as children, ExitStack() as wires:
             for index, role in enumerate(ROLES):
-                desktop_capture.storage(volume, folder, admission)
+                verify_storage()
                 require(not guard.poll(0))
                 pilot, peer = pair(wires)
                 pilots.append(pilot)
@@ -167,21 +172,34 @@ def run(numbers):
                 processes.append(launch(children, "observer", role, volume,
                                         (channel, public, generation),
                                         dict(binding=binding, host_id=data["host_id"])))
-                desktop_capture.storage(volume, folder, admission)
+                verify_storage()
                 require(not guard.poll(0))
                 processes.append(launch(children, "reader", role, volume, (peer, upstream),
                                         dict(binding=binding), (work, checkpoint, executable)))
             require(not guard.poll(0))
-            ack = capture(volume, folder, pilots, admission, control)
+            ack = capture(volume, folder, pilots, admission, control, pq01_minimum)
         require(all(child.returncode == 0 for child in processes))
-        desktop_capture.storage(volume, folder, admission)
+        verify_storage()
         result = json.dumps(ack, separators=(",", ":"), allow_nan=False).encode()
         require(len(result) <= 65536 and not guard.poll(0))
         require(control.send(result, socket.MSG_DONTWAIT) == len(result))
 
 
+def arguments(args):
+    """Parse inherited descriptors and optional canonical fixture policy before I/O."""
+    minimum = None
+    if args[:1] == ["--pq01-minimum"]:
+        require(len(args) >= 2)
+        minimum = int(args[1])
+        require(str(minimum) == args[1])
+        desktop_capture.pq01_limits(minimum)
+        args = args[2:]
+    return list(map(int, args)), minimum
+
+
 if __name__ == "__main__":
     try:
-        run(list(map(int, sys.argv[1:])))
+        descriptors, minimum = arguments(sys.argv[1:])
+        run(descriptors, pq01_minimum=minimum)
     except Exception:
         sys.exit("Desktop pipeline refused or uncertain. Reconcile retained evidence.")

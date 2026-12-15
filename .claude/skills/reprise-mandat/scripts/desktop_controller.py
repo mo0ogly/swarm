@@ -30,13 +30,18 @@ TEMP_KEYS = ("TMPDIR", "TMP", "TEMP")
 
 @dataclass(frozen=True)
 class Storage:
-    """Trusted host policy. Supply canonical Linux paths and ext4 filesystem UUID."""
+    """Trusted canonical paths, ext4 UUID and external floor.
+
+    Only the checkout fixture and readback pass the validated PQ01 operator
+    minimum. Ordinary hosts use reserve_bytes on both filesystems.
+    """
     mount: Path
     uuid: str
     temporary_root: Path
     temporary: Path
     evidence_root: Path
     reserve_bytes: int
+    pq01_minimum: int | None = None  # Only the PQ01 checkout recipe and readback opt in.
 
 
 class Unconfirmed(RuntimeError):
@@ -51,7 +56,7 @@ def mount_id(fd):
 
 
 def roots(volume, storage):
-    """Check the held mount and private temp root, without probing by writing."""
+    """Check the held mount, space and private temp root without probing by writing."""
     require(type(storage) is Storage and type(storage.reserve_bytes) is int
             and storage.reserve_bytes >= (10 << 30))
     require(str(UUID(storage.uuid)) == storage.uuid)
@@ -69,8 +74,11 @@ def roots(volume, storage):
     require(row[0] == mount_id(volume) and row[2:4] == [major_minor, "/"]
             and "rw" in row[5].split(",") and row[split + 1] == "ext4"
             and "rw" in row[split + 3].split(","))
-    for info in (os.statvfs("/"), os.fstatvfs(volume)):
-        require(info.f_bavail * info.f_frsize >= storage.reserve_bytes)
+    if storage.pq01_minimum is None:
+        for info in (os.statvfs("/"), os.fstatvfs(volume)):
+            require(info.f_bavail * info.f_frsize >= storage.reserve_bytes)
+    else:
+        desktop_capture.check_space(volume, storage.reserve_bytes, storage.pq01_minimum)
     temp, evidence, scratch = storage.temporary, storage.evidence_root, storage.temporary_root
     require(root in scratch.parents and root in evidence.parents and scratch in temp.parents
             and scratch != evidence and evidence not in scratch.parents and scratch not in evidence.parents)
@@ -117,6 +125,7 @@ def capture(*, objects, providers, cancel_fd, storage, admission, binding, host_
     The host supplies a dedicated, level-triggered cancellation FD and a fresh
     observe(cancel_fd) independent of all returned data. Return the confirmed
     acknowledgement only after normal child exit. Unconfirmed forbids replay.
+    Forward the optional checkout fixture policy only to its isolated pipeline.
     """
     phase = "admission"
     try:
@@ -158,8 +167,9 @@ def capture(*, objects, providers, cancel_fd, storage, admission, binding, host_
             witness.private(tmp_fd)
             require(mount_id(tmp_fd) == mount_id(folder) == mount_id(volume))
             require(evidence in Path(admission["directory"]).parents and not os.listdir(folder))
-            desktop_capture.storage(volume, folder, admission)
+            desktop_capture.storage(volume, folder, admission, pq01_minimum=storage.pq01_minimum)
             env = {key: str(temp) for key in TEMP_KEYS}
+            options = desktop_capture.pq01_child(storage.pq01_minimum, env)
             local, remote = desktop_pipeline.pair(stack)
             fds = (*numbers, remote.fileno(), *(sock.fileno() for sock in providers))
             phase = "launch"
@@ -167,7 +177,7 @@ def capture(*, objects, providers, cancel_fd, storage, admission, binding, host_
             require(local.send(packet, socket.MSG_DONTWAIT) == len(packet))
             require(not cancelled.poll(0))
             child = subprocess.Popen(
-                [sys.executable, "-IB", PIPELINE, *map(str, fds)], env=env, pass_fds=fds,
+                [sys.executable, "-IB", PIPELINE, *options, *map(str, fds)], env=env, pass_fds=fds,
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             stack.callback(child.wait)
             # Close CONTROL before wait on every failure, including partial transfer.
@@ -189,7 +199,7 @@ def capture(*, objects, providers, cancel_fd, storage, admission, binding, host_
             require(witness.payload(**fresh) == pinned and not cancelled.poll(0))
             require(roots(volume, storage) == (temp, evidence)
                     and os.path.samestat(os.fstat(tmp_fd), temp.stat()))
-            desktop_capture.storage(volume, folder, admission)
+            desktop_capture.storage(volume, folder, admission, pq01_minimum=storage.pq01_minimum)
             require(witness.confirm(folder, ack, **fresh) == ack["sha256"])
             require(not cancelled.poll(0))
             return ack

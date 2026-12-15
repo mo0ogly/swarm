@@ -17,6 +17,7 @@ import sys
 import unittest
 
 import desktop_controller as controller
+import desktop_capture
 import desktop_sources as sources
 import desktop_witness as witness
 from test_desktop_reader import WORKER, fixture, public_view
@@ -316,8 +317,9 @@ class Pipeline(unittest.TestCase):
                     fds = (*objects, remote.fileno(), *(sock.fileno() for sock in passed))
                     packet = json.dumps(dict(admission=admission, binding=binding, host_id=host)).encode()
                     self.assertEqual(local.send(packet, socket.MSG_DONTWAIT), len(packet))
+                    options = desktop_capture.pq01_child(storage.pq01_minimum, env)
                     child = children.enter_context(subprocess.Popen(
-                        [sys.executable, "-IB", controller.PIPELINE, *map(str, fds)],
+                        [sys.executable, "-IB", controller.PIPELINE, *options, *map(str, fds)],
                         pass_fds=fds, env=env, stdin=subprocess.DEVNULL,
                         stdout=subprocess.PIPE, stderr=subprocess.PIPE))
                     remote.close()

@@ -23,9 +23,9 @@ copie à vérifier ne prouve pas sa provenance.
 
 Réutiliser la politique opérateur du lanceur, le volume ext4 rw
 `569185ea-9043-4407-a987-83c4bb83ac22` et la réserve la plus stricte,
-au moins 10 Gio après sorties sur l’hôte, le dépôt et le volume. La valeur
+par défaut au moins 10 Gio après sorties sur l’hôte, le dépôt et le volume. La valeur
 opérateur doit être un entier strictement positif. Une valeur de 2 000 000 000
-octets donne donc 10 Gio effectifs sans changer la configuration. Le contrôle
+octets donne donc par défaut 10 Gio effectifs sans changer la configuration. Le contrôle
 mesure les blocs disponibles pour l’utilisateur avant et après lecture et
 avant et après écriture du résumé ou du diagnostic, avec arrondi au bloc
 supérieur avant écriture. Ces mesures ne réservent pas physiquement l’espace.
@@ -39,6 +39,36 @@ fournit aussi un identifiant neuf de 32 chiffres hexadécimaux minuscules,
 conservé avant appel pour retrouver les sorties même si le retour est perdu.
 Il protège les sources, la politique, les dossiers et les originaux contre
 les autres écrivains. Une demande explicite porte sur une seule lecture.
+
+#### Dérogation ponctuelle PQ01
+
+Uniquement pour la recette Python des lecteurs et sa relecture autorisées par
+Swarm 00, préfixer **chaque** invocation concernée comme ci-dessous. Ne pas
+exporter la variable. Seule la chaîne exacte `4294967296` est valide. Absente,
+elle rétablit le défaut. Une valeur vide, un signe, un espace ou toute autre
+valeur entraîne un refus. Le seuil hôte et dépôt vaut le maximum du minimum
+opérateur et de 4 Gio avec dérogation, 10 Gio sinon. SWARM2 conserve au moins
+10 Gio et tout minimum supérieur. Ces réserves s’entendent après sorties.
+
+Le responsable valide la marge et la variable **avant** le lanceur partagé,
+qui applique sa propre politique et peut créer ses sorties avant le premier
+contrôle de fixture. Il fournit un chemin de recette neuf puis, seulement
+après succès, une empreinte indépendante et un identifiant neuf de relecture.
+Les flux du lanceur partagé restent sous la garde externe de Swarm 00.
+
+```sh
+PQ01_HOST_RESERVE_BYTES=4294967296 python3 -IB tools/verification/recipe.py run --recipe tools/verification/recipes/pq01-desktop-readers.json --output "$PQ01_OUTPUT"
+PQ01_HOST_RESERVE_BYTES=4294967296 python3 -IB tools/verification/launch_pq01_readback.py "$PQ01_OUTPUT" "$PQ01_RESULT_SHA256" "$PQ01_TAG"
+```
+
+Le contrôleur transmet le minimum opérateur validé au processus de capture
+par l’argument interne `--pq01-minimum` et recopie l’option dans son environnement
+isolé. Le paquet conserve la réserve externe. Le lecteur direct et la relecture
+contrôlent aussi le dépôt. Une capture générique sans sélection explicite du
+mode recette ignore la variable. Les réglages et le manifeste restent inchangés.
+Les [régressions de seuil](test_pq01_readback.py) sont préparées en source.
+
+#### Appels ordinaires
 
 Depuis la racine du dépôt, après admission uniquement, sans redirection locale,
 utiliser la première ligne pour une relecture. La seconde est une commande
@@ -100,15 +130,30 @@ Use the commands above from the same reviewed checkout after an authorized
 run has ended. Supply the canonical private output path under SWARM2/swarm-evidence
 and a separately retained SHA-256 of result.json. Protect inputs and evidence
 from other writers. Use the approved ext4 rw volume and UUID above, keep
-descriptors open and apply the stricter operator reserve with at least 10 GiB
+descriptors open and by default apply the stricter operator reserve with at least 10 GiB
 remaining on the host, checkout and held volume. Validate a positive integer
-policy before taking the maximum, so 2,000,000,000 bytes yields 10 GiB without
+policy before taking the maximum, so 2,000,000,000 bytes defaults to 10 GiB without
 changing configuration. Check available blocks before and after readback and
 output, rounding pending bytes up to whole blocks. This cannot reserve space
 against concurrent writers. Pin all three temp variables to one fresh private
 directory under SWARM2/tmp. Retain outputs under swarm-evidence without fallback.
 
-Use the first command for one explicitly requested readback. The parent
+For the authorized Python reader recipe and its readback only, use the two
+separate commands in “Dérogation ponctuelle PQ01”. Prefix each invocation
+individually. Never export the variable. Only the exact string
+`PQ01_HOST_RESERVE_BYTES=4294967296` enables the 4 GiB host and checkout
+floor. Omission restores 10 GiB. Empty or malformed values are rejected.
+SWARM2 always retains at least 10 GiB. Higher operator minima prevail on
+each filesystem. Before the shared runner starts, Swarm 00 must check the
+option, projected remaining capacity and external output placement. That
+runner enforces its own policy and may create artifacts before fixture
+validation. Use a fresh recipe output, then obtain the independent digest
+only after success. The controller forwards the validated policy minimum
+through internal pipeline arguments and the option through the isolated
+environment. The capture packet still carries the external floor. Generic
+capture does not opt in. No persistent setting or manifest change.
+
+Under “Appels ordinaires”, use the first command for one explicitly requested readback. The parent
 requires an existing private temporary directory under SWARM2/tmp in all
 three variables. Record a fresh 32-character lowercase hexadecimal tag before
 invocation. The dedicated launcher checks admission and the pinned result
@@ -128,7 +173,8 @@ when using the second command.
 
 Three launcher checks cover refusal before creation or launch, result pinning
 and uncertain returns in memory. Qualification on the actual volume is open.
-The six reader checks cover reserve policy and capacity boundaries,
+The eight reader checks cover one-shot propagation, separate host and volume
+limits, default recovery, reserve policy and capacity boundaries,
 case totals, locator and seal pairing, empty
 directories as declared in the stream, and payload attribution. The first
 command requires an official PASS, matching current inputs and the exact schedule

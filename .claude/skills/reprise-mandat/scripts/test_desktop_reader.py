@@ -154,14 +154,20 @@ def fixture(stack, case):
     """Pin one SWARM2 fixture through child exit and final evidence reinspection.
 
     Only the disposable tree is removed. Print a relative locator even on a
-    post-publication refusal. The launcher retains responsibility for capacity.
+    post-publication refusal. Pin the operator minimum before creating anything.
+    The launcher retains responsibility for projected capacity.
     """
     check = desktop_witness.require
     mount = Path("/run/media/fpizzi/SWARM2")
     base = Path(os.environ["TMPDIR"])
     check(all(os.environ[k] == str(base) for k in controller.TEMP_KEYS))
-    policy = controller.Storage(mount, "569185ea-9043-4407-a987-83c4bb83ac22",
-                                mount / "tmp", base, mount / "swarm-evidence", 10 << 30)
+    uuid = "569185ea-9043-4407-a987-83c4bb83ac22"
+    source = Path.home() / ".config/swarm/recipe-storage.json"
+    original = source.read_bytes()
+    minimum = desktop_capture.pq01_policy(original, mount, uuid)
+    limits = desktop_capture.pq01_limits(minimum)
+    policy = controller.Storage(mount, uuid, mount / "tmp", base, mount / "swarm-evidence",
+                                limits[1], pq01_minimum=minimum)
 
     def hold(path, flags=os.O_RDONLY, parent=None):
         """Retain this exact object until all later stack callbacks finish."""
@@ -209,6 +215,7 @@ def fixture(stack, case):
 
     def seal():
         """Sync, reopen and hash retained bytes without printing witness content."""
+        check(original == source.read_bytes() and limits == desktop_capture.pq01_limits(minimum))
         controller.roots(volume, storage)
         for fd, path in ((scratch, base), (opened, root), (temp, storage.temporary),
                          (work_fd, work), (destination, evidence), (folder, outside)):
@@ -342,12 +349,14 @@ class Readers(unittest.TestCase):
                                                checkpoint_fd=original, executable_fd=program))
                 try:
                     if fault is None:
-                        ack = desktop_capture.run(volume, folder, clients, admission)
+                        ack = desktop_capture.run(volume, folder, clients, admission,
+                                                  pq01_minimum=storage.pq01_minimum)
                         self.assertEqual(desktop_witness.confirm(folder, ack, **observation),
                                          hashlib.sha256(evidence.read_bytes()).hexdigest())
                     else:
                         with self.assertRaises((ValueError, EOFError, OSError)):
-                            desktop_capture.run(volume, folder, clients, admission)
+                            desktop_capture.run(volume, folder, clients, admission,
+                                                pq01_minimum=storage.pq01_minimum)
                 finally:
                     wires.close()
                 for index, source in enumerate(sources):
@@ -370,7 +379,8 @@ class Readers(unittest.TestCase):
             self.assertEqual(evidence.read_bytes(), desktop_witness.payload(**observation))
             old = evidence.stat()
             with self.assertRaises(FileExistsError):
-                desktop_capture.run(volume, folder, clients, admission)
+                desktop_capture.run(volume, folder, clients, admission,
+                                    pq01_minimum=storage.pq01_minimum)
             self.assertTrue(os.path.samestat(old, evidence.stat()))
             self.assertEqual(old.st_ctime_ns, evidence.stat().st_ctime_ns)
 

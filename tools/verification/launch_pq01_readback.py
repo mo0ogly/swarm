@@ -44,6 +44,16 @@ def summary(code, stdout, stderr, pin):
     return value
 
 
+def child_environment(scratch):
+    """Forward only the admitted PQ01 setting and the reader's isolated environment."""
+    env = {key: str(scratch) for key in review.controller.TEMP_KEYS}
+    env.update(PATH=os.defpath, HOME=str(Path.home()))
+    option = review.desktop_capture.PQ01_HOST
+    if option in os.environ:
+        env[option] = os.environ[option]
+    return env
+
+
 def launch(path, pin, tag):
     """Run the checkout reader once under an already admitted parent environment.
 
@@ -117,8 +127,7 @@ def launch(path, pin, tag):
             require(stat.S_IMODE(info.st_mode) == 0o600 and info.st_uid == os.getuid()
                     and info.st_nlink == 1 and info.st_size == 0)
         os.fsync(folder)
-        env = {key: str(scratch) for key in review.controller.TEMP_KEYS}
-        env.update(PATH=os.defpath, HOME=str(Path.home()))
+        env = child_environment(scratch)
         check(2 * block)
         require(not os.listdir(paths[scratch]) and set(os.listdir(folder)) == set(streams))
         for key, fd in streams.items():
