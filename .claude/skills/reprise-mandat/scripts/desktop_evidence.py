@@ -27,7 +27,10 @@ def validate(row):
     The caller validates plain row fields. This pure check raises ValueError on
     uncorrelated data. Only an independent review of originals can establish truth.
     """
+    # Legacy traces remain readable. Only handoff opens a new witness, never a hook.
     t = row['trace']
+    if type(t) is dict and "checkpoint" in t:
+        t = {name: value for name, value in t.items() if name != "checkpoint"}
     check(type(t) is dict and set(t) == {
         'task', 'revision', 'thread', 'before', 'after', 'first', 'second', 'input_sha256',
         'archive_sha256', 'review', 'messages', 'visible', 'source', 'previous_group_empty',

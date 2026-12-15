@@ -24,6 +24,17 @@ class Desktop(unittest.TestCase):
             self.trace[key]=dict(client=8,server=13,worker=16,ancestry=[16,14,13,8],
                 start=t,authenticated=True,thread='observed-thread',profile='test-profile',
                 input_sha256='a'*64, turn='turn1' if t==1 else 'turn2')
+        import os, desktop_witness
+        self.folder = self.root / "private-observer"
+        self.folder.mkdir(mode=0o700)
+        fd = os.open(self.folder,os.O_DIRECTORY | os.O_RDONLY)
+        try:
+            ack = desktop_witness.publish(fd, task=self.row["task"], revision=1,
+                  first=self.trace["first"], attempt="attempt-one", step="read",
+                  domain="c"*64, ticks=[5,4,3,1])
+        finally:
+            os.close(fd)
+        self.trace["checkpoint"] = dict(ack, directory=str(self.folder))
         self.delivery=dict(self.row,revision=2,state='delivered',receipt='desktop-message',trace=self.trace)
 
     def back(self, code, receipt='desktop-message'):
@@ -93,3 +104,52 @@ class Desktop(unittest.TestCase):
         self.contract(dict(self.a,result='ordinary'))
         self.pin('--previous-sha256',old,code=1)
         self.back(1)
+
+    def test_missing_durable_witness(self):
+        """A consistent later trace alone must not deliver the task."""
+        old = self.check()['criteria_sha256']
+        self.contract(dict(self.delivery, trace={k:v for k,v in self.trace.items() if k != 'checkpoint'}))
+        self.pin('--previous-sha256',old)
+        self.back(1)
+        self.assertEqual(self.check()['waiting'][0]['revision'],1)
+
+    def test_changed_source_before_delivery(self):
+        """A reviewed note replaced before handoff requires reconciliation."""
+        import json, wait_watch
+        ref = self.root / 'external.md'
+        ref.write_text('reviewed')
+        ref.chmod(0o600)
+        old = self.check()['criteria_sha256']
+        self.contract(self.delivery)
+        lines = self.criteria.read_text().splitlines()
+        lines[1] = json.dumps(dict(json.loads(lines[1]),sources={str(ref):wait_watch.identity(str(ref))}))
+        self.criteria.write_text('\n'.join(lines)+'\n')
+        self.pin('--previous-sha256',old)
+        ref.write_text('changed')
+        self.back(1)
+
+    def test_removed_after_review(self):
+        """Refuse a lost file, retain the original revision, then verify its recovery."""
+        old = self.check()['criteria_sha256']
+        self.contract(self.delivery)
+        self.pin('--previous-sha256', old)
+        file = self.folder / "desktop-first.json"
+        moved = file.rename(self.folder / 'retained')
+        self.back(1)
+        file.symlink_to(moved)
+        self.back(1)
+        file.unlink()
+        moved.rename(file)
+        self.back(0)
+
+    def test_mismatch_and_recovery(self):
+        """A switched observation or attempt cannot deliver or consume a revision."""
+        old = self.check()['criteria_sha256']
+        for field, value in [('attempt', 'alternate'), ('ticks', [6,4,3,1]), ('sha256', 'd'*64)]:
+            proof = dict(self.trace['checkpoint'], **{field:value})
+            self.contract(dict(self.delivery, trace=dict(self.trace, checkpoint=proof)))
+            old = self.pin('--previous-sha256',old)['criteria_sha256']
+            self.back(1)
+        self.contract(self.delivery)
+        self.pin('--previous-sha256',old)
+        self.back(0)

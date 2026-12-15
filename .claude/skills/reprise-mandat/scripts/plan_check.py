@@ -4,6 +4,7 @@ A plan is a discovery aid. It cannot grant permissions, create decisions,
 consume reminders or issue commands. Hooks receive only aggregate guidance.
 """
 import desktop_evidence as desktop
+import desktop_witness
 import wait_watch
 import hashlib
 import json
@@ -176,17 +177,24 @@ def bind_criteria(db, scope, filename, previous):
 
 
 def require_desktop_return(db, key, revision, receipt):
-    """Inside the handoff transaction, require a current pinned review before writing."""
+    """Reopen the durable first step and check linked sources before delivery.
+
+    Require the scoped original review in the handoff transaction. Missing
+    or stale inputs propagate a refusal without recording a delivery.
+    """
     scope, task = key[:2], key[2]
     if task not in desktop.protected(db, scope):
         return
     binding = db.execute("SELECT path,digest FROM result_sources WHERE project=? AND session=?", scope).fetchone()
     if binding:
-        rows, actual, _ = read_criteria(binding[0], scope)
+        rows, actual, sources = read_criteria(binding[0], scope)
         row = rows.get(task, {})
         if (actual == binding[1] and row.get("proof") == desktop.KIND
                 and row.get("state") == "delivered" and row["revision"] == revision + 1
                 and row["receipt"] == receipt):
+            desktop_witness.reconcile(row["trace"])
+            if source_checks(sources):
+                raise PlanError("Desktop input changed before handoff")
             return
     raise PlanError("Desktop evidence required")
 
