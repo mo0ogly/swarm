@@ -41,12 +41,47 @@ def storage(volume, fd, admission):
     path = Path(admission["directory"])
     reserve = admission["reserve_bytes"]
     witness.require(type(reserve) is int and reserve > 0 and stat.S_ISDIR(device.st_mode))
+    # Different descriptor numbers can still point at the same directory.
+    witness.require(not os.path.samestat(folder, device))
     witness.require(folder.st_dev == device.st_dev != os.stat("/").st_dev)
     witness.require(path.is_absolute() and str(path.resolve(strict=True)) == admission["directory"]
                     and os.path.samestat(folder, path.stat()))
     for stats in (os.statvfs("/"), os.fstatvfs(fd)):
         if stats.f_bavail * stats.f_frsize < reserve:
             raise OSError(errno.ENOSPC, "storage reserve")
+
+
+def reader_reply(packet, role, sample):
+    """Build one reader packet only after a challenge and a fresh trusted sample.
+
+    The host supplies a dedicated reader and an independent zero-argument
+    sampler returning (observation, unfinished, public_page, checkpoint).
+    Corroborate the current public turn and the step record. Neither implies
+    unfinished work or authentication. Require both from the actual source.
+    Never access profiles, forward page content, retry or send on failure.
+    On exception the caller must close the channel to cancel the capture.
+    """
+    check = witness.require
+    query = json.loads(packet.decode("utf-8"), object_pairs_hook=unique)
+    check(type(query) is dict and set(query) == {"role", "nonce"})
+    check(role in ("observe", "reread", "state") and query["role"] == role)
+    nonce = query["nonce"]
+    check(type(nonce) is str and len(nonce) == 64 and all(c in "0123456789abcdef" for c in nonce))
+    observation, unfinished, page, checkpoint = sample()
+    check(unfinished is True)
+    witness.payload(**observation)
+    first = observation["first"]
+    check(page["thread"]["id"] == first["thread"])
+    turn, = page["turns"]
+    check(turn["id"] == first["turn"] and turn["status"] == "inProgress"
+          and turn["error"] is None and turn["completedAt"] is None)
+    check(type(checkpoint) is dict and type(checkpoint.get("revision")) is int
+          and checkpoint == dict(task=observation["task"], revision=observation["revision"],
+                                 thread=first["thread"], input=first["input_sha256"]))
+    reply = json.dumps(dict(query, observation=observation, unfinished=unfinished),
+                       separators=(",", ":"), allow_nan=False).encode()
+    check(len(reply) <= 65536)
+    return reply
 
 
 def exchange(peer, role, monitor):
@@ -85,10 +120,11 @@ def run(volume, fd, readers, admission):
     """
     check = witness.require
     check(type(admission) is dict and set(admission) == {"directory", "reserve_bytes", "assignment"})
+    check(len(readers) == 3 and len({volume, fd, *readers}) == 5)
     storage(volume, fd, admission)
     if os.listdir(fd):
         raise FileExistsError("reconcile existing evidence")
-    check(len(readers) == 3 and len({os.fstat(n).st_ino for n in readers}) == 3)
+    check(len({os.fstat(n).st_ino for n in readers}) == 3)
     with ExitStack() as stack:
         channels = {}
         monitor = select.poll()

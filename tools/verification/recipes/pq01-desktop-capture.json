@@ -50,7 +50,10 @@
         "test_unavailable_reader",
         "test_untrusted_scope_or_authentication",
         "test_storage_binding_and_reserve",
-        "Ran 10 tests",
+        "test_distinct_directories",
+        "test_reply_pipe_lost",
+        "test_reader_binding",
+        "Ran 13 tests",
         "\nOK\n"
       ]
     },

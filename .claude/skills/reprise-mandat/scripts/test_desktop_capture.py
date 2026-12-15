@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 
+import desktop_capture
 import desktop_witness as witness
 
 
@@ -58,11 +59,22 @@ class CaptureCLI(unittest.TestCase):
                 alias = os.dup(fds[0])
                 stack.callback(os.close, alias)
                 fds[1] = alias
+            volume = self.volume
+            if case == "same-fd":
+                volume = fd
+            if case in {"dup-folder", "same-folder"}:
+                volume = os.dup(fd) if case == "dup-folder" else os.open(folder, os.O_DIRECTORY)
+                stack.callback(os.close, volume)
+            stdout = subprocess.PIPE
+            if case == "reply-lost":
+                read_end, stdout = os.pipe()
+                os.close(read_end)
+                stack.callback(os.close, stdout)
             command = [sys.executable, "-IB", str(Path(__file__).with_name("desktop_capture.py")),
-                       str(self.volume), str(fd), *map(str, fds)]
+                       str(volume), str(fd), *map(str, fds)]
             proc = stack.enter_context(subprocess.Popen(
-                command, pass_fds=(self.volume, fd, *fds), stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE))
+                command, pass_fds=(self.volume, volume, fd, *fds), stdin=subprocess.PIPE,
+                stdout=stdout, stderr=subprocess.PIPE))
             for sock in child:
                 sock.close()
             if case == "alias":
@@ -114,9 +126,19 @@ class CaptureCLI(unittest.TestCase):
                     if case == "unauthenticated":
                         observation = dict(self.request, first=dict(self.request["first"], authenticated=False))
                     unfinished = not (case == "closed" and role == "state" and path.exists())
+                    if case in {"ok", "reply-lost"}:
+                        first = observation["first"]
+                        page = dict(thread=dict(id=first["thread"]), turns=[
+                            dict(id=first["turn"], status="inProgress", error=None, completedAt=None)])
+                        record = dict(thread=first["thread"], input=first["input_sha256"],
+                                      task=observation["task"], revision=observation["revision"])
+                        peer.sendall(desktop_capture.reader_reply(
+                            message, role, lambda: (observation, unfinished, page, record)))
+                        continue
                     reply = dict(challenge, observation=observation, unfinished=unfinished)
                     peer.sendall(json.dumps(reply).encode())
-            out, err = proc.stdout.read(), proc.stderr.read()
+            out = proc.stdout.read() if proc.stdout is not None else b""
+            err = proc.stderr.read()
             code = proc.wait()
             if case == "ok":
                 self.assertEqual((code, err), (0, b""))
@@ -128,7 +150,13 @@ class CaptureCLI(unittest.TestCase):
                 self.assertEqual((code, out), (1, b""), err)
                 self.assertIn(b"capture refused", err)
                 self.assertNotIn(b"fixture-", err)
-            if case in {"alias", "scope", "other", "unauthenticated", "directory", "reserve"}:
+            if case == "reply-lost":
+                self.assertIn(b"reply - BrokenPipeError", err)
+                self.assertEqual(phases[-3:], ["reread", "state", "state"])
+            if case in {"same-fd", "dup-folder", "same-folder"}:
+                self.assertEqual(phases, [])
+                self.assertFalse(path.exists())
+            elif case in {"alias", "scope", "other", "unauthenticated", "directory", "reserve"}:
                 self.assertFalse(path.exists())
             else:
                 self.assertEqual(path.read_bytes(), witness.payload(**self.request))
@@ -181,3 +209,46 @@ class CaptureCLI(unittest.TestCase):
 
     def test_duplicated_socket(self):
         self.run_cli(self.root / "alias", "alias")
+
+    def test_distinct_directories(self):
+        """Refuse the same destination even with a duplicate or independently opened FD."""
+        for case in ("same-fd", "dup-folder", "same-folder"):
+            with self.subTest(case=case):
+                self.run_cli(self.root / case, case)
+
+    def test_reply_pipe_lost(self):
+        """Loss after confirmation preserves the file and blocks a second emission."""
+        self.retained("reply-lost")
+
+    def test_reader_binding(self):
+        """Require corroboration after each challenge, without leaking public page data."""
+        first = self.request["first"]
+        turn = dict(id=first["turn"], status="inProgress", completedAt=None, error=None)
+        page = dict(thread=dict(id=first["thread"]), turns=[turn], preview="not-forwarded")
+        record = dict(thread=first["thread"], task=self.request["task"],
+                      revision=self.request["revision"], input=first["input_sha256"])
+        samples = []
+
+        def reply(data, active, snapshot, checkpoint):
+            def sample():
+                samples.append(True)
+                return data, active, snapshot, checkpoint
+
+            role = "state"
+            packet = json.dumps(dict(role=role, nonce="a"*64)).encode()
+            return desktop_capture.reader_reply(packet, role, sample)
+
+        for data, active, snapshot, checkpoint in [
+                (self.request, False, page, record),
+                (self.request, True, dict(page, turns=[dict(turn, status="completed")]), record),
+                (self.request, True, dict(page, turns=[dict(turn, id="other")]), record),
+                (self.request, True, page, dict(record, revision=True)),
+                (self.request, True, page, dict(record, input="0"*64)),
+                (dict(self.request, first=dict(first, authenticated=False)), True, page, record)]:
+            before = len(samples)
+            raw = reply(self.request, True, page, record)
+            self.assertNotIn(b"not-forwarded", raw)
+            self.assertEqual(json.loads(raw)["observation"], self.request)
+            with self.assertRaises(ValueError):
+                reply(data, active, snapshot, checkpoint)
+            self.assertEqual(len(samples), before + 2)

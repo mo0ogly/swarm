@@ -29,12 +29,14 @@ Les [cas synthétiques](../scripts/test_desktop_driver.py) ne vérifient ni l’
 
 ### Capture extérieure en une invocation / One-shot external capture
 
-[Entrée Python](../scripts/desktop_capture.py) · [exemple exécuté sur canaux synthétiques](../scripts/test_desktop_capture.py) · [recette du dépôt](../../../../tools/verification/recipes/pq01-desktop-capture.json).
+[Entrée Python](../scripts/desktop_capture.py) · [exemple exécuté sur canaux synthétiques](../scripts/test_desktop_capture.py).
 
-Depuis la racine du dépôt, le lanceur de confiance transmet cinq descripteurs ouverts, distincts et supérieurs à 2, par exemple avec `pass_fds` dans Python. Les variables de la commande représentent leurs numéros. Le lanceur conserve les dossiers ouverts jusqu’à la vérification de la réponse.
+Recette relative à la racine du dépôt Swarm / Recipe path relative to the Swarm repository root: `tools/verification/recipes/pq01-desktop-capture.json`.
+
+Dans la skill utilisateur installée, le lanceur de confiance transmet cinq descripteurs ouverts, distincts et supérieurs à 2, par exemple avec `pass_fds` dans Python. Les variables de la commande représentent leurs numéros. Le lanceur conserve les dossiers ouverts jusqu’à la vérification de la réponse.
 
 ```sh
-python3 -IB .claude/skills/reprise-mandat/scripts/desktop_capture.py \
+python3 -IB "$HOME/.codex/skills/reprise-mandat/scripts/desktop_capture.py" \
   "$volume_fd" "$directory_fd" "$observe_fd" "$reread_fd" "$state_fd"
 ```
 
@@ -48,6 +50,21 @@ python3 -IB .claude/skills/reprise-mandat/scripts/desktop_capture.py \
 Use distinct private Unix `SOCK_SEQPACKET` channels for initial observation, independent post-publication reread and unfinished state. Each peer must sample afresh upon receiving `role` and `nonce`. Echo both with only boolean `unfinished` and `observation` (all seven publish arguments excluding the FD) in one UTF-8 JSON packet fitting the 65,536-byte receive buffer. Every response must attest the same authenticated unfinished generation. Keep peers connected and close the state channel on exit, loss of observation or expiry, including during silent reads. Otherwise waiting can be indefinite. A challenge cannot establish peer independence or authenticate a real session.
 
 Exit 0 produces one confirmed JSON acknowledgement. Refusal exits 1 with a safe stderr diagnostic. On any failure or lost reply retain and reconcile the original without retry, even in another folder. Check the reply and event order independently. This command never authorizes or controls shutdown and cannot attest events after its final check.
+
+Le même chemin sous `$HOME/.claude/skills` convient si la cible commune est vérifiée. Le dossier du volume et le dossier de tentative doivent être deux répertoires différents, même après duplication ou réouverture. Si le tube de réponse disparaît après publication, conserver le témoin et rapprocher son empreinte avant toute suite.
+
+**EN** · Run the command above from any directory using the installed user skill. The equivalent Claude Code path under `$HOME/.claude/skills` requires the same verified installation. Pass five distinct descriptors above 2. Volume and attempt must identify different directories even after duplication or reopening. A lost reply pipe leaves the original for reconciliation.
+
+#### Raccord des lecteurs / Reader integration
+
+Pour chaque canal dédié, le lanceur de confiance reçoit le paquet complet, refuse toute troncature et transmet `reader_reply(packet, role, sample)` du module `desktop_capture`. Il émet les octets retournés en un seul paquet et ferme le canal sur toute erreur. Chaque appel à `sample()` après le défi doit fournir indépendamment le tuple suivant.
+
+- `observation` complète issue du laboratoire admis. Le fil, le tour, le profil authentifié et les générations de processus doivent être attestés. Une chaîne de PID ne prouve aucune authentification.
+- `unfinished` constaté pour cette tentative et cette étape. Contrôler l’activité de la commande et l’absence de fin ou de reçu contradictoire. Un tour actif seul ne suffit pas.
+- `public_page` issue d’une lecture fraîche du dernier tour du fil attribué (`read_thread`, une seule entrée dans `turns`). Le contrôle porte sur l’identité du fil et du tour, son état en cours, sans fin ni erreur.
+- `checkpoint` du travail observé, objet à quatre champs `task`, `revision`, `thread`, `input` (SHA-256). Il ne porte pas la preuve du profil ou de l’étape. Après publication, obtenir une seconde mesure indépendante hors du dossier de preuve. Ne jamais dériver une mesure de la précédente.
+
+**EN** · On each dedicated channel reject truncated requests, call `desktop_capture.reader_reply(packet, role, sample)`, send its bytes in one packet or close on any error. After each challenge, the trusted sampler must independently return the full authenticated observation, actual unfinished status for this attempt and step, a fresh single latest turn page from `read_thread`, and the work checkpoint with task, revision, thread and input digest. The adapter checks consistency only. A live turn or PID chain cannot establish authentication or unfinished work. Re-observe independently after publication, never from the saved evidence. The adapter neither accesses a client nor supplies the missing live readers.
 
 ## Publication et relecture par le conducteur
 
