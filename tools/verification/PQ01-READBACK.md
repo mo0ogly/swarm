@@ -32,20 +32,32 @@ supérieur avant écriture. Ces mesures ne réservent pas physiquement l’espac
 Garder les descripteurs
 ouverts. Le lanceur place TMPDIR, TMP et TEMP dans le même dossier privé neuf
 sous SWARM2/tmp et conserve les sorties sous swarm-evidence sans repli.
-Pour la CLI de rapprochement, le responsable prépare deux fichiers ordinaires
-vides distincts privés (0600), seuls dans un nouveau dossier privé directement
-sous swarm-evidence, hors recette et hors préfixe réservé `pq01-`. Il fournit
-ces fichiers déjà ouverts sur les descripteurs 1 et 2. Aucune redirection
-improvisée en shell. Les deux lignes donnent les arguments depuis la racine
-du dépôt sous lanceur admis uniquement. Le lanceur doit également protéger
-les sorties des tests. Aucune intégration automatique au lanceur partagé.
+Le [lanceur dédié](launch_pq01_readback.py) réutilise la garde du lecteur
+avant toute création. Son propre environnement doit déjà désigner un même
+dossier privé existant sous SWARM2/tmp par les trois variables. Le responsable
+fournit aussi un identifiant neuf de 32 chiffres hexadécimaux minuscules,
+conservé avant appel pour retrouver les sorties même si le retour est perdu.
+Il protège les sources, la politique, les dossiers et les originaux contre
+les autres écrivains. Une demande explicite porte sur une seule lecture.
+
+Depuis la racine du dépôt, après admission uniquement, sans redirection locale,
+utiliser la première ligne pour une relecture. La seconde est une commande
+distincte de tests sous contrôle des sorties par le responsable de recette.
 
 ```sh
-python3 -IB -m unittest discover -s tools/verification -p test_pq01_readback.py -v
-python3 -IB tools/verification/pq01_readback.py "$PQ01_OUTPUT" "$PQ01_RESULT_SHA256"
+python3 -IB tools/verification/launch_pq01_readback.py "$PQ01_OUTPUT" "$PQ01_RESULT_SHA256" "$PQ01_TAG"
+python3 -IB -m unittest discover -s tools/verification -p 'test_*pq01_readback.py' -v
 ```
 
-Le second appel n’exécute aucun fichier archivé. Il attend un PASS de la
+Le lanceur refuse les noms occupés et vérifie le résultat épinglé avant
+création. Il crée sous `tmp/` et `swarm-evidence/` deux dossiers privés
+`readback-$PQ01_TAG`. Le premier sert de répertoire courant et de temporaire
+unique à l’enfant. Le second contient uniquement `stdout` et `stderr` (0600).
+Il prévoit initialement six blocs disponibles au-delà de la réserve pour les
+deux répertoires, la croissance des parents et les deux flux. Ce calcul ne
+garantit pas le coût des métadonnées. Le lanceur contrôle de nouveau la place,
+conserve les descripteurs, synchronise et relit les sorties. Il ne modifie
+pas le lanceur partagé. Il n’exécute aucun fichier archivé. Il attend un PASS de la
 recette officielle et compare le manifeste, les entrées courantes et les
 trois sorties dans leur ordre. Chaque paire d’ouverture et de clôture doit
 désigner une tentative unique. Le contrôle rouvre les dossiers sans suivre
@@ -64,7 +76,9 @@ des scénarios impose de revoir aussi leur ordre et leurs attentes.
 Le pont seul ne publie rien. Un refus après publication doit conserver
 l’original, y compris si le retour a été perdu. Un dossier vide est attendu
 uniquement dans les cas prévus par [les scénarios](test_pq01_readback.py).
-Exiger le code 0 et le résumé JSON relu. Le code 1 signale un refus par phase
+Le lanceur reste silencieux. Son code 0 exige le code enfant 0, un seul résumé
+JSON conforme aux comptes ci-dessus et au SHA fourni, et stderr vide. Son code
+2 laisse la tentative non confirmée. Pour l’enfant, le code 1 signale un refus par phase
 sur la sortie d’erreur admise. Le code 2 signale un contrôle incertain, sans
 diagnostic garanti, même si un résumé a déjà été écrit.
 Toute erreur ou absence de sortie laisse le contrôle ouvert. Préserver les
@@ -72,6 +86,10 @@ originaux, y compris les résultats FAIL, et examiner la première divergence
 sans rejouer la tentative. La vérification repose sur des dossiers protégés
 contre les modifications concurrentes. Elle ne démontre ni l’indépendance
 des observateurs, ni la reprise Desktop, ni PRE-02.
+
+Les [trois cas du lanceur](test_launch_pq01_readback.py) couvrent en mémoire
+le refus sans création ni lancement, le résultat épinglé et le retour incertain.
+La qualification sur le support réel reste ouverte.
 
 ## English
 
@@ -90,17 +108,29 @@ output, rounding pending bytes up to whole blocks. This cannot reserve space
 against concurrent writers. Pin all three temp variables to one fresh private
 directory under SWARM2/tmp. Retain outputs under swarm-evidence without fallback.
 
-The commands above are argument lists for an admitted launcher only. Protect
-test output separately. For the readback CLI supply descriptors 1 and 2 as
-distinct empty private regular files (0600), alone in a fresh private direct
-child of swarm-evidence outside the recipe and reserved `pq01-` prefix.
-There is no automatic integration with the shared runner. Require exit 0 and
-the reread JSON summary. Exit 1 indicates a phase-only refusal on stderr.
-Exit 2 leaves the outcome uncertain even if output exists.
+Use the first command for one explicitly requested readback. The parent
+requires an existing private temporary directory under SWARM2/tmp in all
+three variables. Record a fresh 32-character lowercase hexadecimal tag before
+invocation. The dedicated launcher checks admission and the pinned result
+before creation, rejects collisions and keeps both `readback-$PQ01_TAG`
+directories. The child uses the new directory under tmp as cwd and for all
+three temporary variables. The sibling under swarm-evidence contains only
+distinct stdout and stderr files (0600). Initial headroom covers six blocks
+for two directories, parent growth and two streams. Metadata costs can vary.
+The parent rechecks capacity, holds descriptors through sync and reread and
+never invokes a shell. There is no automatic integration with the shared runner.
+The silent parent returns 0 only for child exit 0, empty stderr and one matching
+JSON summary including counts and pinned digest. Parent exit 2 is unconfirmed.
+Child exit 1 indicates a phase-only refusal on stderr. Child exit 2 leaves the
+outcome uncertain even if output exists. Preserve partial directories, inspect
+both streams and never retry automatically. Protect test output separately
+when using the second command.
 
-The six in-memory checks cover reserve policy and capacity boundaries,
+Three launcher checks cover refusal before creation or launch, result pinning
+and uncertain returns in memory. Qualification on the actual volume is open.
+The six reader checks cover reserve policy and capacity boundaries,
 case totals, locator and seal pairing, empty
-directories as declared in the stream, and payload attribution. The second
+directories as declared in the stream, and payload attribution. The first
 command requires an official PASS, matching current inputs and the exact schedule
 above. It checks unique attempt names, reopens originals without following links,
 verifies canonical contents and digests, and checks them again before returning
