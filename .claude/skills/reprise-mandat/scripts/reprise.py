@@ -16,13 +16,22 @@ if __name__ == "__main__":
 import desktop_evidence as desktop
 from plan_check import bind_criteria, bind_plan, compare_plan, plan_hint, require_desktop_return
 from reviews import review
+from return_audit import PROTECTION
 
 STATES = ('ready', 'human', 'external', 'withdrawn', 'delivered')
 REMINDER = ("Relire le dernier mandat et la fiche Obsidian du projet. Une tâche avait été "
             "déclarée prête. Vérifier sa révision, les droits et les préconditions avant "
             "de reprendre. Une suspension ou un retrait plus récent prévaut.")
 
-RECONCILE = (
+APEX_CHECK = (
+    f"{PROTECTION}. Toujours vérifier APEX dans le périmètre attribué. Relire la méthode du projet "
+    "ou appliquer analyse, plan, réalisation autorisée et vérification. Vérifier le véritable appelant "
+    "hors test. Distinguer source, recette, installation et observation. Pour chaque discussion fille, "
+    "transmettre les protections applicables au prochain mandat, vérifier réception puis application. "
+    "Côté fille, confirmer la révision, appliquer les protections et rendre preuve, limites, suite et responsable. "
+    "Aucun réveil pour la seule diffusion de consignes. "
+)
+RECONCILE = APEX_CHECK + (
     "Pour une discussion de travail, avant de rendre la main, même avec un registre vide, "
     "retrouver dans le fil le dernier mandat et sa portée. Depuis Accueil.md du coffre "
     "Pilotage des projets, ouvrir uniquement la fiche de ce mandat. Rapprocher les "
@@ -124,7 +133,7 @@ SKIP_DECISIONS = (
     "Poursuis les travaux indépendants autorisés. Sans autre suite, termine le tour sans "
     "exiger une réponse. Ne sollicite pas à nouveau sans fait nouveau. Aucun accord implicite."
 )
-CHILD_CHECK = (
+CHILD_CHECK = APEX_CHECK + (
     "Contrôle de la tâche déléguée. Vérifie uniquement le mandat reçu et son résultat. "
     "Si une étape autorisée reste inachevée, poursuis-la maintenant et rends le résultat "
     "final au parent. Respecte pause, retrait, limites et droits. Ne redélègue pas, "
@@ -198,7 +207,8 @@ def delegation_check(db, scope, event, payload, turn_id):
         return {}
     if child:
         return {"decision": "block", "reason": CHILD_CHECK}
-    return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": PARENT_CHECK + plan_hint(compare_plan(db, scope))}}
+    return {"hookSpecificOutput": {"hookEventName": event,
+                                   "additionalContext": APEX_CHECK + PARENT_CHECK + plan_hint(compare_plan(db, scope))}}
 
 
 class InvalidDecision(sqlite3.DatabaseError):
@@ -587,7 +597,8 @@ def follow_up(view):
     Flag changed live witnesses before interpreting a receipt. Distinguish an
     announced external start dependency from a live receipt or a ready action.
     Scope waits to this session and surface linked source changes before
-    ordinary waits. Retain reserved or ready work and private omission checks.
+    ordinary waits. Surface outdated APEX reviews without echoing evidence.
+    Retain reserved or ready work and private omission checks.
     An omission never grants execution. The operator must review the mandate,
     actual owners, effects and receipts even when every declared wait matches.
     """
@@ -605,9 +616,11 @@ def follow_up(view):
             external[item["task"]] = "reconcile_producer_and_receipt"
     missing = []
     for item in plan.get("checks", []):
-        if item["check"] in ("result_not_planned", "check_assignment"):
+        if item["check"] in ("result_not_planned", "check_assignment", "apex_assignment_missing"):
             missing.append(dict(task=item["task"], revision=item["revision"],
                                 check="verify_missing_assignment_no_dispatch"))
+        elif item["check"].startswith("apex_"):
+            missing.append({**item, "check": "review_apex_before_wait"})
     local = coordination(view)
     unclaimed = any(row["task"] not in reserved for row in view["ready"])
     return {
@@ -620,6 +633,8 @@ def follow_up(view):
         "deferred": [{"task": row["task"], "revision": row["revision"]} for row in view["human"]],
         "continuation": ("review_ready_now" if unclaimed else "reconcile_reserved_review" if reserved
                          else "reconcile_linked_sources" if local["sources"]
+                         else "review_apex_before_wait" if any(item["check"].startswith("apex_")
+                             for item in plan.get("checks", []))
                          else "review_open_results" if any(item["check"].startswith("result_")
                              for item in view.get("plan_check", {}).get("checks", []))
                          else "identify_plan_actions"

@@ -5,6 +5,31 @@ from reprise import hook, record
 import test_plan_check as plans
 
 
+def review_wait(case, task, receipt, child=None):
+    """Supply a separate scoped documentary assessment for an old fixture.
+
+    Keep the original refusal and success checks. This helper only handles
+    synthetic review assignments and never calls a client.
+    """
+    state = case.check()
+    case.assertFalse(state["wait_allowed"])
+    case.assertIn(state["checks"][0]["check"], ("apex_review_missing", "apex_review_stale"))
+    case.assertEqual(state["apex_return"], {"task": task, "revision": 2})
+    delivery = dict(mode="local", task=task, revision=2, receipt=receipt)
+    if child:
+        delivery.update(mode="delegated", thread=child, turn="private-turn",
+                        protection="PARENT-SUITE v1", ack="fixture ack", application="fixture diff")
+    report = dict(snapshot=state["apex_snapshot"], analysis="fixture", plan="review",
+                  delivery=delivery, stages={
+                      name: dict(state="excluded", evidence="document review only")
+                      for name in ("source", "recipe", "installation", "observation")})
+    data = case.criteria.read_text().splitlines()
+    data[1] = json.dumps(dict(json.loads(data[1]), apex=report))
+    case.criteria.write_text("\n".join(data)+"\n")
+    case.cli("bind-criteria", "--file", str(case.criteria),
+             "--previous-sha256", state["criteria_sha256"])
+
+
 class CriteriaTests(unittest.TestCase):
     """Use a disposable home and the CLI, without calling a live client."""
     cli, write, check = plans.PlanTests.cli, plans.PlanTests.write, plans.PlanTests.check
@@ -53,6 +78,7 @@ class CriteriaTests(unittest.TestCase):
         self.assertIn('result_receipt_mismatch',str(self.check()))
         self.contract(dict(self.row,state="delivered",revision=2,receipt="actual"))
         self.pin('--previous-sha256',self.check()['criteria_sha256'])
+        review_wait(self, self.row["task"], "actual")
         self.assertTrue(self.check()['wait_allowed'])
 
     def test_no_wait_on_substituted_hold(self):

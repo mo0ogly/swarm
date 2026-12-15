@@ -4,6 +4,8 @@ description: Reprendre une tâche déjà autorisée, rendre son résultat ou jus
 ---
 # Reprise sous mandat
 
+**Toujours contrôler [APEX et les suites](references/controle.md#apex-et-discussions-filles)** à la reprise, à chaque attribution, à la remise et avant toute attente. Appliquer la méthode du projet dans le rôle confié. PARENT-SUITE v1 vaut pour le superviseur et chaque discussion fille. Transmettre les protections au prochain échange utile, confirmer leur réception et vérifier séparément leur application. Rechercher l’appelant réel et toute préparation encore possible, même si les listes concordent.
+
 **[Portée du contrôle](references/controle.md#portée-de-lattente)** — Une attente locale ne dit rien des autres fils. Vérifier la dernière remise auprès du demandeur et poursuivre les suites indépendantes attribuées. Préciser le travail encore ouvert, son responsable et son déclencheur.
 
 **Avant toute attente dans un chantier suivi**, [identifier les suites du plan](references/controle.md#identifier-les-suites-du-plan) dans la fiche de référence et vérifier `pending --next --require-wait`. Traiter chaque écart, même si `ready` est vide. Comparer les demandes du fil et les [fiches associées](references/attente.md#fiches-associées). Pour chaque travail actif, retrouver le propriétaire, la tentative et le reçu attendu, même si les listes concordent. Un bilan ne clôt pas le suivi. Une tâche absente du registre exige une vérification d’attribution. Continuer les branches indépendantes autorisées. Conserver pour chaque blocage le responsable, la pièce manquante et le fait qui permettra la reprise. Ne pas solliciter une relance de l’utilisateur.

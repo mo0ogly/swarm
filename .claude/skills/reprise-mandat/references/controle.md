@@ -53,6 +53,48 @@ Recette isolée depuis scripts, avec TMPDIR sur un volume de test autorisé : /u
 
 **EN** · The check covers one project directory and session. A local wait does not establish project status or delivery to another thread. Check changed sources, the requester’s actual turn and independent assignments before waiting. A source change is never permission to resend.
 
+## APEX et discussions filles
+
+**PARENT-SUITE v1** s’applique à tous les projets, aux nouvelles discussions et aux fils déjà ouverts lors de la prochaine remise utile. Lire la skill APEX du projet si elle existe. À défaut reproduire les quatre contrôles ci-dessous. Une mission documentaire reste documentaire. Aucun rappel ne donne autorité pour exécuter, réémettre, modifier une configuration ou contacter un tiers.
+
+1. Analyser la demande originale et le dernier résultat reçu dans le fil du demandeur. Identifier ce que le client ou l’utilisateur doit constater une fois l’objectif atteint.
+2. Préparer le plan par critère, chemin, responsable, révision, préconditions et preuve. Vérifier si une tentative existe et qui la détient. Distinguer une suite locale, une délégation, une dépendance et une décision réservée.
+3. Réaliser les étapes admises. Transmettre au producteur le mandat, sa révision, les protections applicables et leur version. La discussion fille confirme, applique APEX elle-même et fournit les références de l’application, les limites et la suite. Contrôler le retour dans le fil destinataire. Sur réponse incertaine, rapprocher sans renvoyer. Ne réveiller personne pour distribuer une règle.
+4. Vérifier le véritable appelant hors test. Quand seul le test appelle le lecteur, conserver la preuve du banc et identifier la tâche de raccord. Séparer source, recette, installation et observation. Pour chaque branche indépendante, vérifier son propriétaire, sa tentative et son reçu. Inscrire chaque étape réalisable avant toute attente. Comparer les pièces originales, y compris si plusieurs remises sont intervenues entre deux contrôles.
+
+Les hooks de soumission et de fin de tour donnent cette consigne, ainsi que les événements de délégation pris en charge par le client. Pour une conversation séparée, la transmettre explicitement dans le mandat. Un accusé ne prouve ni le chargement du hook ni une reprise après extinction. Le superviseur reste chargé de la transmission et de la vérification.
+
+### Contrôle de la remise
+
+Contrôler la version effectivement installée. En l’absence du module `return_audit.py` ou du champ `apex_snapshot` lors d’une attente concordante après remise, appliquer manuellement le contrôle complet et documenter la limite. Ne pas ajouter un champ inconnu à un lecteur ancien.
+
+Avec le contrat v1, `pending --next --require-wait` conserve les refus existants. Avant d’accepter une attente concordante après un `handoff`, le script compare aussi le registre des retours au bilan APEX dans le bloc `reprise-criteria`. Même si les trois listes omettent une suite, une remise sans bilan courant empêche l’attente. Le code 3 appelle une revue. Une lecture impossible ne vaut jamais permission. Rapprocher d’abord les autres écarts. Une tâche prête est à traiter immédiatement.
+
+Relire en privé `plan_check.apex_return` et les originaux. Une nouvelle empreinte seule ne justifie jamais de remplacer l’ancienne. Après cette revue, ajouter au niveau de `criteria` le champ `apex` suivant en adaptant toutes les valeurs. Relier par `bind-criteria` avec l’ancienne empreinte puis vérifier à nouveau le résultat. Les identifiants restent privés. Ne pas enregistrer de secret.
+
+```json
+{
+  "snapshot": "<apex_snapshot du même état après revue>",
+  "analysis": "<besoin et écarts>",
+  "plan": "<critères et propriétaires>",
+  "delivery": {
+    "task": "A", "revision": 2, "receipt": "<retour vérifié>", "mode": "delegated",
+    "thread": "<fil fille>", "turn": "<tour>", "protection": "PARENT-SUITE v1",
+    "ack": "<accusé distinct>", "application": "<pièce vérifiée>"
+  },
+  "stages": {
+    "source": {"state": "todo", "task": "B", "revision": 1, "owner": "Producteur", "evidence": "seul le test appelle la fonction"},
+    "recipe": {"state": "verified", "evidence": "témoin de banc uniquement"},
+    "installation": {"state": "excluded", "evidence": "hors du mandat de cette livraison"},
+    "observation": {"state": "blocked", "task": "C", "revision": 1, "owner": "Superviseur", "evidence": "fenêtre isolée requise"}
+  }
+}
+```
+
+Ici B interdit l’attente. Vérifier le mandat et l’absence de tentative, puis attribuer B une seule fois. Un état `verified` de la source exige aussi `caller`, référence vérifiée distincte de la preuve du code. Pour un retour local, `mode` vaut `local` et ne conserver que `task`, `revision`, `receipt` et `mode`. Une attente `blocked` doit correspondre aux critères, au plan et au registre. Justifier chaque exclusion. Une attestation structurelle ne peut ni découvrir seule un besoin implicite ni authentifier le contenu des références. Vérifier le rôle du producteur et la réalité de chaque référence. Les tests de régression sont dans [test_return_audit.py](../scripts/test_return_audit.py).
+
+**EN** · Check APEX on every resumption, assignment, return and before waiting. Pass the applicable protections to each child on its next authorized assignment. Verify acknowledgement and application separately. Trace the non-test caller and account for source, recipe, installation and live observation. A missing, stale or incomplete review prevents an otherwise matching wait after a recorded return. An unassigned step requires reconciliation, never blind dispatch. A manual review remains necessary on older installations and to establish the truth of every reference.
+
 ## Suites omises
 
 Relire la dernière remise et son prochain résultat, même si les listes concordent. Vérifier le mandat et le propriétaire de chaque suite. Inscrire le résultat indépendant en `required` avant la tâche candidate, ou la dépendance réelle avec sa pièce et son déclencheur. Distinguer travail de source, installation et observation. Conserver la remise déjà acquise. Contrôler le reçu de la suite avant de déclarer celle-ci livrée.

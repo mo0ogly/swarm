@@ -5,6 +5,7 @@ consume reminders or issue commands. Hooks receive only aggregate guidance.
 """
 import desktop_evidence as desktop
 import desktop_witness
+import return_audit
 import wait_watch
 import hashlib
 import json
@@ -57,8 +58,8 @@ def read_block(filename, scope, kind):
     end = lines.index("```", start)
     plan = json.loads("\n".join(lines[start:end]), object_pairs_hook=unique)
     fields = {"version", "project", "session", kind}
-    if kind == "criteria" and isinstance(plan, dict) and "sources" in plan:
-        fields.add("sources")
+    if kind == "criteria" and isinstance(plan, dict):
+        fields.update({"sources", "apex"} & plan.keys())
     if (not isinstance(plan, dict) or set(plan) != fields
             or type(plan["version"]) is not int or plan["version"] != 1
             or (plan["project"], plan["session"]) != scope
@@ -88,7 +89,10 @@ def validate_start(start):
 
 
 def read_criteria(filename, scope):
-    """Return outcomes, digest and optional metadata pins without consulting any linked path."""
+    """Return validated outcomes, digest, metadata pins and APEX report.
+
+    No referenced path is opened. Invalid input raises ValueError before binding.
+    """
     data = read_block(filename, scope, "criteria")
     digest = hashlib.sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     criteria = {}
@@ -125,7 +129,9 @@ def read_criteria(filename, scope):
                 or type(fingerprint) is not list or len(fingerprint) != 5
                 or any(type(n) is not int for n in fingerprint)):
             raise PlanError("invalid source reference")
-    return criteria, digest, sources
+    if "apex" in data:
+        return_audit.validate(data["apex"], scope)
+    return criteria, digest, sources, data.get("apex")
 
 
 def source_checks(sources):
@@ -159,7 +165,7 @@ def bind_criteria(db, scope, filename, previous):
         if not plan or os.path.samefile(plan[0], filename):
             raise PlanError("independent plan required")
         read_plan(plan[0], scope)
-        criteria, digest, sources = read_criteria(filename, scope)
+        criteria, digest, sources, _ = read_criteria(filename, scope)
         if source_checks(sources) or any(os.path.samefile(filename, path) or os.path.samefile(plan[0], path)
                                          for path in sources):
             raise PlanError("independent source missing or changed")
@@ -187,7 +193,7 @@ def require_desktop_return(db, key, revision, receipt):
         return
     binding = db.execute("SELECT path,digest FROM result_sources WHERE project=? AND session=?", scope).fetchone()
     if binding:
-        rows, actual, sources = read_criteria(binding[0], scope)
+        rows, actual, sources, _ = read_criteria(binding[0], scope)
         row = rows.get(task, {})
         if (actual == binding[1] and row.get("proof") == desktop.KIND
                 and row.get("state") == "delivered" and row["revision"] == revision + 1
@@ -202,24 +208,25 @@ def require_desktop_return(db, key, revision, receipt):
 def result_checks(db, scope, plan_path, plan, rows):
     """Reconcile the pinned outcomes before waiting, independently of dispatch.
 
-    Return private task references and the stored digest only. Changed or missing
+    Return checks, diagnostics and scoped inputs for the return audit.
+    Never include the third item in CLI or hook output. Changed or missing
     inputs, linked file changes and changed producer identities prevent waiting. They never
     create permission or invalidate verified receipts. A watched Desktop needs an
     explicit start assessment. A changed witness takes priority over an old phase.
     """
     if not known(db, "result_sources"):
-        return [], {}
+        return [], {}, ({}, {}, None)
     pin = db.execute("SELECT path,digest FROM result_sources WHERE project=? AND session=?", scope).fetchone()
     if not pin:
-        return [], {}
+        return [], {}, ({}, {}, None)
     path, digest = pin
     info = {"criteria_sha256": digest}
     try:
-        criteria, actual, sources = read_criteria(path, scope)
+        criteria, actual, sources, assessment = read_criteria(path, scope)
         if os.path.samefile(plan_path, path) or digest != actual:
             raise PlanError("review outcome contract change")
     except (OSError, ValueError, TypeError, RuntimeError):
-        return [{"check": "result_source_changed"}], info
+        return [{"check": "result_source_changed"}], info, ({}, {}, None)
     checks = source_checks(sources)
     info["independent_sources"] = len(sources)
     opened = [task for task, row in criteria.items() if row.get("proof") == desktop.KIND
@@ -256,7 +263,7 @@ def result_checks(db, scope, plan_path, plan, rows):
         else:
             code = "result_not_planned" if task not in plan and task not in rows else "result_unconfirmed"
         checks.append(dict(task=task, revision=revision, check=code))
-    return checks, info
+    return checks, info, (criteria, sources, assessment)
 
 
 def read_plan(filename, scope):
@@ -301,6 +308,8 @@ def compare_plan(db, scope):
 
     Preserve candidate IDs in private output only. Never infer that an omitted
     task is ready. Missing, unreadable and outdated plans cannot justify waiting.
+    Before allowing an otherwise consistent wait after a handoff, check the
+    independent APEX review against original returns and current scope.
     """
     absent = {"status": "unbound", "checks": [], "wait_allowed": False}
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='project_plans'").fetchone():
@@ -337,8 +346,16 @@ def compare_plan(db, scope):
     reserved = {r["task"] for r in reviews if r["check"] == "check_owner_turn_no_resend"}
     checks = [r for r in checks if r["check"] != "review_ready" or r["task"] not in reserved]
     checks.extend(reviews)
-    outcomes, info = result_checks(db, scope, binding[0], plan, rows)
+    outcomes, info, audit = result_checks(db, scope, binding[0], plan, rows)
     checks.extend(outcomes)
+    if waiting and not checks:
+        try:
+            issues, private = return_audit.inspect(db, scope, plan, rows, *audit)
+        except (ValueError, TypeError, OverflowError):
+            checks.append({"check": "apex_history_invalid"})
+        else:
+            checks.extend(issues)
+            info.update(private)
     status = "awaiting_start" if info.get("awaiting_start") else "matched_waits"
     return {**info, "status": "review" if checks else status, "checks": checks,
             "waiting": waiting, "wait_allowed": bool(waiting) and not checks}
@@ -348,7 +365,11 @@ def plan_hint(view):
     """Give session-scoped hook guidance without identifiers or authority to act."""
     n = len(view["checks"])
     reasons = {item["check"] for item in view["checks"]}
-    if "missing_review_in_both" in reasons:
+    if any(code.startswith("apex_") for code in reasons):
+        result = ("Revue APEX des suites manquante, périmée ou incomplète. Relire la remise originale, "
+                  "vérifier le vrai appelant, l’application des protections par la fille et les étapes indépendantes. "
+                  "Inscrire et traiter la suite oubliée avant l’attente. Ne jamais recopier une empreinte seule.")
+    elif "missing_review_in_both" in reasons:
         result = ("Revue attendue absente du plan et des tâches. Le coordinateur vérifie le mandat, "
                   "le reçu et le dernier tour du destinataire puis utilise reserve-review. "
                   "Sur réservation neuve uniquement, transmettre la revue exacte, suivre et intégrer la réponse.")
@@ -360,7 +381,7 @@ def plan_hint(view):
         result = f"{n} action(s) à identifier ou à rapprocher dans le plan."
     else:
         result = "Listes rapprochées. Vérifier les demandes récentes, les résultats encore dus et les nouvelles preuves."
-    if reasons & {"result_not_planned", "check_assignment"}:
+    if reasons & {"result_not_planned", "check_assignment", "apex_assignment_missing"}:
         result += (" Rechercher la suite omise dans next_checks. Vérifier attribution et effets avant "
                    "toute action, sans renvoi automatique.")
     elif view["status"] in ("matched_waits", "awaiting_start"):

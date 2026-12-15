@@ -8,6 +8,7 @@ import sys
 import unittest
 
 import test_plan_check as plans
+import test_criteria as cases
 from reprise import bind_plan, record
 
 
@@ -27,6 +28,10 @@ class ReviewTests(unittest.TestCase):
         self.pins = ['--task', 'missing', '--revision', '1', '--owner', 'private-child',
                      '--mandate', 'instruction', '--after-task', 'parent', '--after-revision', '2',
                      '--after-receipt', 'result', '--request-sha256', 'a'*64]
+        self.criteria = self.root / "private-criteria.md"
+        cases.CriteriaTests.contract(self, dict(self.a, result="outside"))
+        self.cli("bind-criteria", "--file", str(self.criteria))
+        cases.review_wait(self, "parent", "result")
         self.assertTrue(self.check()['wait_allowed'])
         self.assertTrue(self.cli('expect-review', *self.pins)['created'])
         self.assertEqual(self.check()['checks'][0]['check'], 'missing_review_in_both')
@@ -108,6 +113,7 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(pending['continuation'], 'reconcile_reserved_review')
         self.write(self.a)
         self.cli('handoff', '--task', 'missing', '--revision', '1', '--receipt', 'delivery')
+        cases.review_wait(self, "missing", "delivery", "private-child")
         self.assertTrue(self.cli('pending', '--next', '--require-wait')['plan_check']['wait_allowed'])
         self.assertFalse(self.reserve()['reserved'])
 
@@ -123,6 +129,7 @@ class ReviewTests(unittest.TestCase):
         self.write(self.a, dict(self.b, task='missing', state='human'))
         self.reserve(code=1)
         record(self.db, *self.scope, 'missing', 1, 'human', 'hold')
+        cases.review_wait(self, "parent", "result")
         self.assertTrue(self.check()['wait_allowed'])
         self.reserve(code=1)
         record(self.db, *self.scope, 'missing', 2, 'delivered', 'mere label')
@@ -130,6 +137,7 @@ class ReviewTests(unittest.TestCase):
         self.assertFalse(self.check()['wait_allowed'])
         self.reserve(code=1)
         record(self.db, *self.scope, 'missing', 3, 'withdrawn', 'withdrawal')
+        cases.review_wait(self, "parent", "result")
         self.assertTrue(self.check()['wait_allowed'])
         self.reserve(code=1)
 
