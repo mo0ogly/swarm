@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "id": "pq01-desktop-readers",
+  "inputs": [
+    ".claude/skills/reprise-mandat/scripts/desktop_bridge.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_capture.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_driver.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_reader.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_witness.py",
+    ".claude/skills/reprise-mandat/scripts/test_desktop_bridge.py",
+    ".claude/skills/reprise-mandat/scripts/test_desktop_reader.py",
+    ".claude/skills/reprise-mandat/scripts/wait_watch.py",
+    "tests/fixture_area.py",
+    "tools/verification/recipe.py"
+  ],
+  "environment": {
+    "PYTHONDONTWRITEBYTECODE": "1"
+  },
+  "steps": [
+    {
+      "id": "desktop-reader",
+      "command": [
+        "python3",
+        "-IB",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".claude/skills/reprise-mandat/scripts",
+        "-p",
+        "test_desktop_reader.py",
+        "-v"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [],
+      "required_stderr": [
+        "test_driver_eof_does_not_hide_source_loss",
+        "test_sparse_v1_and_partial_pages",
+        "test_live_turn_is_not_a_live_command",
+        "test_reopen_after_publication",
+        "test_lost_reply_and_worker_exit",
+        "Ran 5 tests in ",
+        "\nOK\n"
+      ]
+    },
+    {
+      "id": "desktop-bridge",
+      "command": [
+        "python3",
+        "-IB",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".claude/skills/reprise-mandat/scripts",
+        "-p",
+        "test_desktop_bridge.py",
+        "-v"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [],
+      "required_stderr": [
+        "test_controller_to_capture",
+        "Ran 1 test in ",
+        "\nOK\n"
+      ]
+    }
+  ]
+}

@@ -34,8 +34,13 @@ class HookCommand(unittest.TestCase):
                         hook_event_name="Stop")
             ready(1)
             submit = stop | {"hook_event_name": "UserPromptSubmit"}
-            self.assertIn("hookSpecificOutput", invoke("hook", event=submit))
-            self.assertEqual(invoke("hook", event=stop)["decision"], "block")
+            first = invoke("hook", event=submit)
+            self.assertIn("hookSpecificOutput", first)
+            last = invoke("hook", event=stop)
+            self.assertEqual(last["decision"], "block")
+            for value in (first["hookSpecificOutput"]["additionalContext"], last["reason"]):
+                self.assertIn("PARENT-SUITE v1", value)
+                self.assertIn("APEX", value)
             self.assertEqual(invoke("hook", event=stop), {})
             ready(1)
             self.assertEqual(invoke("hook", event=stop), {})

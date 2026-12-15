@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "id": "reprise-apex",
+  "inputs": [
+    ".claude/skills/reprise-mandat/scripts/desktop_evidence.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_witness.py",
+    ".claude/skills/reprise-mandat/scripts/plan_check.py",
+    ".claude/skills/reprise-mandat/scripts/reprise.py",
+    ".claude/skills/reprise-mandat/scripts/return_audit.py",
+    ".claude/skills/reprise-mandat/scripts/reviews.py",
+    ".claude/skills/reprise-mandat/scripts/test_command.py",
+    ".claude/skills/reprise-mandat/scripts/test_criteria.py",
+    ".claude/skills/reprise-mandat/scripts/test_delegation.py",
+    ".claude/skills/reprise-mandat/scripts/test_plan_check.py",
+    ".claude/skills/reprise-mandat/scripts/test_return_audit.py",
+    ".claude/skills/reprise-mandat/scripts/test_reviews.py",
+    ".claude/skills/reprise-mandat/scripts/wait_watch.py",
+    "tests/fixture_area.py",
+    "tools/verification/recipe.py"
+  ],
+  "environment": {
+    "PYTHONDONTWRITEBYTECODE": "1"
+  },
+  "steps": [
+    {
+      "id": "command",
+      "command": [
+        "python3",
+        "-IB",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".claude/skills/reprise-mandat/scripts",
+        "-p",
+        "test_command.py",
+        "-v"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [],
+      "required_stderr": [
+        "test_submit_then_stop_with_history",
+        "Ran 1 test in ",
+        "\nOK\n"
+      ]
+    },
+    {
+      "id": "delegation",
+      "command": [
+        "python3",
+        "-IB",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".claude/skills/reprise-mandat/scripts",
+        "-p",
+        "test_delegation.py",
+        "-v"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [],
+      "required_stderr": [
+        "test_interthread_once",
+        "test_child_cannot_spend_parent",
+        "test_scope_and_loop",
+        "test_parent_context",
+        "test_early_handback",
+        "test_incomplete_schema_rolls_back",
+        "Ran 6 tests in ",
+        "\nOK\n"
+      ]
+    },
+    {
+      "id": "return-audit",
+      "command": [
+        "python3",
+        "-IB",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".claude/skills/reprise-mandat/scripts",
+        "-p",
+        "test_return_audit.py",
+        "-v"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [],
+      "required_stderr": [
+        "test_matched_lists_never_discharge_return",
+        "test_concrete_missing_successor",
+        "test_new_delivery_invalidates_review",
+        "test_child_ack_is_not_application",
+        "test_wrong_owner_or_revision_cannot_hide_work",
+        "Ran 5 tests in ",
+        "\nOK\n"
+      ]
+    },
+    {
+      "id": "criteria",
+      "command": [
+        "python3",
+        "-IB",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".claude/skills/reprise-mandat/scripts",
+        "-p",
+        "test_criteria.py",
+        "-v"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [],
+      "required_stderr": [
+        "test_missing_and_hooks",
+        "test_return_requires_receipt",
+        "test_no_wait_on_substituted_hold",
+        "test_external_only_if_exact",
+        "test_loss_or_revision_change",
+        "test_malformed_or_foreign",
+        "test_missing_successor",
+        "test_orphan_candidate",
+        "test_wait_is_not_completion",
+        "Ran 9 tests in ",
+        "\nOK\n"
+      ]
+    },
+    {
+      "id": "reviews",
+      "command": [
+        "python3",
+        "-IB",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".claude/skills/reprise-mandat/scripts",
+        "-p",
+        "test_reviews.py",
+        "-v"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [],
+      "required_stderr": [
+        "test_owner_after_return",
+        "test_owner_after_label",
+        "test_owner_released_only_after_reconciliation",
+        "test_owner_after_withdrawal",
+        "test_owner_after_row_loss",
+        "test_ready_after_claim",
+        "test_detect_reserve_restore",
+        "test_stale_or_foreign",
+        "test_hold_and_no_implicit_delivery",
+        "test_hooks_private_and_idempotent",
+        "Ran 10 tests in ",
+        "\nOK\n"
+      ]
+    }
+  ]
+}

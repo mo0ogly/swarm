@@ -95,6 +95,16 @@ Ici B interdit l’attente. Vérifier le mandat et l’absence de tentative, pui
 
 **EN** · Check APEX on every resumption, assignment, return and before waiting. Pass the applicable protections to each child on its next authorized assignment. Verify acknowledgement and application separately. Trace the non-test caller and account for source, recipe, installation and live observation. A missing, stale or incomplete review prevents an otherwise matching wait after a recorded return. An unassigned step requires reconciliation, never blind dispatch. A manual review remains necessary on older installations and to establish the truth of every reference.
 
+### Recette PARENT-SUITE v1
+
+Le manifeste distinct `tools/verification/recipes/pq01-desktop-readers.json` couvre les lecteurs et le pont Python. Il requiert le stockage externe admis selon le [contrat du pilote](desktop.md#pilote-extérieur). Le banc exerce la commande et les refus sur des canaux isolés. L’observation par le contrôleur Desktop authentifié et la preuve d’une reprise sans Stop restent deux contrôles à part.
+
+**EN** · The separate `pq01-desktop-readers.json` manifest targets the readers and bridge command with isolated channels on admitted external storage. It cannot certify authenticated observation or recovery without Stop.
+
+Dans le dépôt qui fournit la skill, le manifeste `tools/verification/recipes/reprise-apex.json` demande cinq groupes de contrôles ciblés. Il vérifie la commande Python, les retours des discussions, le bilan APEX, les critères et les réservations. Utiliser uniquement le lanceur du projet après admission du stockage et vérification du mandat. Il exige les noms des méthodes, le compte exact par groupe, le succès du groupe et des entrées stables. Sur erreur conserver la sortie et vérifier pourquoi la première étape a échoué avant tout nouvel essai. Les événements JSON utilisent un registre jetable. Ils ne prouvent pas le chargement du hook dans une session existante. Pour un autre projet sans ce lanceur, appliquer le contrôle documentaire et vérifier le parcours de ce projet.
+
+**EN** · The source repository provides a five-step manifest for isolated command, delegation, APEX review, criteria and reservation checks. Use its authorized runner after checking storage. Inspect named results, counts, exit status, input stability and retained failures. Synthetic events cannot establish hook loading in a real client.
+
 ## Suites omises
 
 Relire la dernière remise et son prochain résultat, même si les listes concordent. Vérifier le mandat et le propriétaire de chaque suite. Inscrire le résultat indépendant en `required` avant la tâche candidate, ou la dépendance réelle avec sa pièce et son déclencheur. Distinguer travail de source, installation et observation. Conserver la remise déjà acquise. Contrôler le reçu de la suite avant de déclarer celle-ci livrée.
