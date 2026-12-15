@@ -1,0 +1,65 @@
+{
+  "schema_version": 1,
+  "id": "pq01-desktop-measure",
+  "inputs": [
+    ".claude/skills/reprise-mandat/scripts/desktop_bridge.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_capture.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_controller.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_driver.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_pipeline.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_reader.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_sources.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_witness.py",
+    ".claude/skills/reprise-mandat/scripts/test_desktop_pipeline.py",
+    ".claude/skills/reprise-mandat/scripts/test_desktop_reader.py",
+    ".claude/skills/reprise-mandat/scripts/wait_watch.py",
+    "tests/fixture_area.py",
+    "tools/verification/recipe.py"
+  ],
+  "environment": {
+    "PYTHONDONTWRITEBYTECODE": "1"
+  },
+  "steps": [
+    {
+      "id": "desktop-measure",
+      "command": [
+        "/usr/bin/env",
+        "-u",
+        "PQ01_HOST_RESERVE_BYTES",
+        "/usr/bin/python3",
+        "-IB",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".claude/skills/reprise-mandat/scripts",
+        "-p",
+        "test_desktop_pipeline.py",
+        "-k",
+        "*.Pipeline.test_host_sources",
+        "-k",
+        "*.Pipeline.test_source_requests",
+        "-v"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "\"directory\": \"swarm-evidence/pq01-",
+        "\"sha256\": \"",
+        "\"retained\": true",
+        "\"retained\": false",
+        "\"fixture\": \"sources-ok\"",
+        "\"fixture\": \"sources-thread\"",
+        "\"fixture\": \"sources-oversize\"",
+        "\"fixture\": \"sources-source-loss\"",
+        "\"fixture\": \"sources-cancel-source\"",
+        "\"fixture\": \"sources-final-mismatch\""
+      ],
+      "required_stderr": [
+        "test_host_sources",
+        "test_source_requests",
+        "Ran 2 tests in ",
+        "\nOK\n"
+      ]
+    }
+  ]
+}

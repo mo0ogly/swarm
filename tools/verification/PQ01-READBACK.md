@@ -3,12 +3,14 @@
 ## Français
 
 Le [contrôle en lecture seule](pq01_readback.py) complète la vérification
-du [lanceur](recipe.py) pour [pq01-desktop-readers](recipes/pq01-desktop-readers.json).
+du [lanceur](recipe.py) pour [pq01-desktop-readers](recipes/pq01-desktop-readers.json)
+ou [pq01-desktop-measure](recipes/pq01-desktop-measure.json).
 Le lanceur vérifie les artefacts internes et les fragments demandés dans les
 sorties. Les dossiers de témoins restent à côté de la recette sur SWARM2.
 Le contrôle rapproche leurs originaux des lignes produites par
 [fixture et seal](../../.claude/skills/reprise-mandat/scripts/test_desktop_reader.py#L153).
-Il est préparé en source et reste à qualifier.
+Cette version à deux profils reste à qualifier. Les résultats historiques
+restent liés à leurs propres entrées.
 
 ### Conditions et appel
 
@@ -40,10 +42,11 @@ conservé avant appel pour retrouver les sorties même si le retour est perdu.
 Il protège les sources, la politique, les dossiers et les originaux contre
 les autres écrivains. Une demande explicite porte sur une seule lecture.
 
-#### Dérogation ponctuelle PQ01
+#### Dérogation ponctuelle PQ01 (lecteurs historiques uniquement)
 
-Uniquement pour la recette Python des lecteurs et sa relecture autorisées par
-Swarm 00, préfixer **chaque** invocation concernée comme ci-dessous. Ne pas
+La dérogation historique ne vaut pas autorisation de relance. Uniquement
+si une décision explicite couvre la recette complète et sa relecture,
+préfixer **chaque** invocation concernée comme ci-dessous. Ne pas
 exporter la variable. Seule la chaîne exacte `4294967296` est valide. Absente,
 elle rétablit le défaut. Une valeur vide, un signe, un espace ou toute autre
 valeur entraîne un refus. Le seuil hôte et dépôt vaut le maximum du minimum
@@ -58,7 +61,7 @@ Les flux du lanceur partagé restent sous la garde externe de Swarm 00.
 
 ```sh
 PQ01_HOST_RESERVE_BYTES=4294967296 python3 -IB tools/verification/recipe.py run --recipe tools/verification/recipes/pq01-desktop-readers.json --output "$PQ01_OUTPUT"
-PQ01_HOST_RESERVE_BYTES=4294967296 python3 -IB tools/verification/launch_pq01_readback.py "$PQ01_OUTPUT" "$PQ01_RESULT_SHA256" "$PQ01_TAG"
+PQ01_HOST_RESERVE_BYTES=4294967296 python3 -IB tools/verification/launch_pq01_readback.py --profile pq01-desktop-readers "$PQ01_OUTPUT" "$PQ01_RESULT_SHA256" "$PQ01_TAG"
 ```
 
 Le contrôleur transmet le minimum opérateur validé au processus de capture
@@ -71,13 +74,23 @@ Les [régressions de seuil](test_pq01_readback.py) sont préparées en source.
 #### Appels ordinaires
 
 Depuis la racine du dépôt, après admission uniquement, sans redirection locale,
-utiliser la première ligne pour une relecture. La seconde est une commande
-distincte de tests sous contrôle des sorties par le responsable de recette.
+choisir **une seule** des deux premières lignes selon le mandat. La troisième
+concerne les tests du vérificateur sous garde séparée. Le lanceur et son
+enfant exigent `--profile`. L’API `verify(output, result_sha256, *, profile=...)`
+exige aussi ce choix explicite. Aucun profil par défaut ni déduction du résultat.
+Un refus avant création peut laisser uniquement le code de sortie 2.
 
 ```sh
-python3 -IB tools/verification/launch_pq01_readback.py "$PQ01_OUTPUT" "$PQ01_RESULT_SHA256" "$PQ01_TAG"
+python3 -IB tools/verification/launch_pq01_readback.py --profile pq01-desktop-readers "$PQ01_OUTPUT" "$PQ01_RESULT_SHA256" "$PQ01_TAG"
+python3 -IB tools/verification/launch_pq01_readback.py --profile pq01-desktop-measure "$PQ01_OUTPUT" "$PQ01_RESULT_SHA256" "$PQ01_TAG"
 python3 -IB -m unittest discover -s tools/verification -p 'test_*pq01_readback.py' -v
 ```
+
+Le profil ciblé refuse toute présence de `PQ01_HOST_RESERVE_BYTES`, même
+vide. Conserver au moins 10 Gio après sorties sur hôte, dépôt et SWARM2,
+ou le minimum opérateur supérieur. Contrôler cette marge avant toute
+exécution du lanceur partagé. La suppression de la variable par la commande
+de l’étape ne prouve pas l’état de l’environnement du lanceur initial.
 
 Le lanceur refuse les noms occupés et vérifie le résultat épinglé avant
 création. Il crée sous `tmp/` et `swarm-evidence/` deux dossiers privés
@@ -89,7 +102,7 @@ garantit pas le coût des métadonnées. Le lanceur contrôle de nouveau la plac
 conserve les descripteurs, synchronise et relit les sorties. Il ne modifie
 pas le lanceur partagé. Il n’exécute aucun fichier archivé. Il attend un PASS de la
 recette officielle et compare le manifeste, les entrées courantes et les
-trois sorties dans leur ordre. Chaque paire d’ouverture et de clôture doit
+sorties du profil dans leur ordre. Chaque paire d’ouverture et de clôture doit
 désigner une tentative unique. Le contrôle rouvre les dossiers sans suivre
 de lien, compare les SHA-256 aux octets canoniques, vérifie la tentative et
 les identités de fixture, puis relit les originaux. Les totaux ci-dessous
@@ -101,7 +114,15 @@ des scénarios impose de revoir aussi leur ordre et leurs attentes.
 | desktop-reader | 16 | 16 | 0 |
 | desktop-bridge | 9 | 0 | 9 |
 | desktop-pipeline | 40 | 26 | 14 |
-| Total | 65 | 42 | 23 |
+| Total pq01-desktop-readers | 65 | 42 | 23 |
+| pq01-desktop-measure (desktop-measure uniquement) | 10 | 8 | 2 |
+
+Les deux lignes de total sont alternatives. La commande ciblée doit reprendre
+les deux filtres `-k` du manifeste et le journal détaillé doit montrer uniquement
+`Pipeline.test_host_sources` puis `Pipeline.test_source_requests`, tous deux
+réussis. Seul le premier crée les dix dossiers. Les refus `sources-thread` et
+`sources-oversize` précèdent la publication. Les trois autres refus conservent
+le témoin comme les cinq contrôles positifs. Le protocole seul ne crée rien.
 
 Le pont seul ne publie rien. Un refus après publication doit conserver
 l’original, y compris si le retour a été perdu. Un dossier vide est attendu
@@ -117,13 +138,13 @@ sans rejouer la tentative. La vérification repose sur des dossiers protégés
 contre les modifications concurrentes. Elle ne démontre ni l’indépendance
 des observateurs, ni la reprise Desktop, ni PRE-02.
 
-Les [trois cas du lanceur](test_launch_pq01_readback.py) couvrent en mémoire
+Les [cas du lanceur](test_launch_pq01_readback.py) couvrent en mémoire
 le refus sans création ni lancement, le résultat épinglé et le retour incertain.
 La qualification sur le support réel reste ouverte.
 
 ## English
 
-The read-only checker supplements the official launcher by matching the three
+The read-only checker supplements the official launcher by matching the selected
 captured stdout streams against separate, retained fixture directories. Source
 preparation only. Swarm 00 owns launch admission, the manifest and review.
 Use the commands above from the same reviewed checkout after an authorized
@@ -138,7 +159,8 @@ output, rounding pending bytes up to whole blocks. This cannot reserve space
 against concurrent writers. Pin all three temp variables to one fresh private
 directory under SWARM2/tmp. Retain outputs under swarm-evidence without fallback.
 
-For the authorized Python reader recipe and its readback only, use the two
+The historical waiver grants no new run. Only if expressly authorized for
+the full reader recipe and its readback, use the two
 separate commands in “Dérogation ponctuelle PQ01”. Prefix each invocation
 individually. Never export the variable. Only the exact string
 `PQ01_HOST_RESERVE_BYTES=4294967296` enables the 4 GiB host and checkout
@@ -153,7 +175,22 @@ through internal pipeline arguments and the option through the isolated
 environment. The capture packet still carries the external floor. Generic
 capture does not opt in. No persistent setting or manifest change.
 
-Under “Appels ordinaires”, use the first command for one explicitly requested readback. The parent
+Under “Appels ordinaires”, choose exactly one of the first two commands.
+Both processes require an explicit `--profile` and the Python API requires
+the `profile` keyword. Evidence cannot select a profile. Before creation,
+check the pinned result, local manifest and matching before/after inputs.
+Refusal can leave only exit code 2. The historical profile requires 65/42/23.
+The separate `pq01-desktop-measure` profile requires only `desktop-measure`,
+both manifest filters and verbose success for `Pipeline.test_host_sources`
+then `Pipeline.test_source_requests`. Only the former creates ten attempts.
+Five controls and three post-publication refusals retain witnesses. The thread
+and oversize refusals leave two empty directories. Never add these totals.
+
+Reject any inherited `PQ01_HOST_RESERVE_BYTES` for targeted readback.
+Keep at least 10 GiB after output on host, checkout and SWARM2 or the higher
+operator minimum. Check space before starting the shared runner. Clearing
+the option in the step does not prove the initial runner environment.
+The parent
 requires an existing private temporary directory under SWARM2/tmp in all
 three variables. Record a fresh 32-character lowercase hexadecimal tag before
 invocation. The dedicated launcher checks admission and the pinned result
@@ -169,15 +206,15 @@ JSON summary including counts and pinned digest. Parent exit 2 is unconfirmed.
 Child exit 1 indicates a phase-only refusal on stderr. Child exit 2 leaves the
 outcome uncertain even if output exists. Preserve partial directories, inspect
 both streams and never retry automatically. Protect test output separately
-when using the second command.
+when using the third command.
 
-Three launcher checks cover refusal before creation or launch, result pinning
+Launcher checks cover refusal before creation or launch, result pinning
 and uncertain returns in memory. Qualification on the actual volume is open.
-The eight reader checks cover one-shot propagation, separate host and volume
+Reader checks cover explicit selection, cross-profile rejection, one-shot propagation, separate host and volume
 limits, default recovery, reserve policy and capacity boundaries,
 case totals, locator and seal pairing, empty
-directories as declared in the stream, and payload attribution. The first
-command requires an official PASS, matching current inputs and the exact schedule
+directories as declared in the stream, and payload attribution. Both profiles
+require an official PASS, matching current inputs and the exact schedule
 above. It checks unique attempt names, reopens originals without following links,
 verifies canonical contents and digests, and checks them again before returning
 aggregate counts. Bridge cases publish nothing. Refusals after publication must

@@ -17,44 +17,41 @@ finally:
 require = review.require
 TEMP = review.MOUNT / "tmp"
 READER = HERE / "pq01_readback.py"
-RECIPE = "pq01-desktop-readers"
 
 
-def completed(folder, pin):
+def completed(folder, pin, profile):
     """Admit only a separately pinned completed pass in the held private folder."""
     review.witness.private(folder)
     raw, _ = review.read_file(folder, "result.json")
     require(review.recipe.digest(raw) == pin)
     result = review.decode(raw)
-    require(type(result["schema_version"]) is int and result["schema_version"] == 1
-            and result["recipe"] == RECIPE and result["status"] == "PASS"
-            and result["source_stable"] is True and result["failure"] is None
-            and result["fixture_area_proof_required"] is True and result["evidence_failures"] == [])
-    require([step["id"] for step in result["steps"]] == list(review.cases()))
-    require(all(type(step[key]) is int and step[key] == 0
-                for step in result["steps"] for key in ("exit", "expected_exit")))
+    review.validate_result(result, profile)
+    return result
 
 
-def summary(code, stdout, stderr, pin):
+def summary(code, stdout, stderr, pin, profile):
     """Return only a coherent success, treating missing or contradictory data as uncertain."""
     require(code == 0 and not stderr and stdout.endswith(b"\n") and stdout.count(b"\n") == 1)
     value = review.decode(stdout)
-    require(value == dict(recipe=RECIPE, attempts=65, retained=42, empty=23, result_sha256=pin))
+    attempts, retained, empty = review.TOTALS[review.select_profile(profile)]
+    require(value == dict(recipe=profile, attempts=attempts, retained=retained,
+                          empty=empty, result_sha256=pin))
     require(all(type(value[key]) is int for key in ("attempts", "retained", "empty")))
     return value
 
 
-def child_environment(scratch):
+def child_environment(scratch, profile):
     """Forward only the admitted PQ01 setting and the reader's isolated environment."""
+    review.select_profile(profile)
     env = {key: str(scratch) for key in review.controller.TEMP_KEYS}
     env.update(PATH=os.defpath, HOME=str(Path.home()))
     option = review.desktop_capture.PQ01_HOST
-    if option in os.environ:
+    if profile == review.READERS and option in os.environ:
         env[option] = os.environ[option]
     return env
 
 
-def launch(path, pin, tag):
+def launch(path, pin, tag, *, profile):
     """Run the checkout reader once under an already admitted parent environment.
 
     The owner supplies a unique capture tag, canonical result directory and
@@ -65,7 +62,7 @@ def launch(path, pin, tag):
     require(re.fullmatch("[0-9a-f]{64}", pin) and re.fullmatch("[0-9a-f]{32}", tag))
     name = "readback-" + tag
     scratch, capture = TEMP / name, review.EVIDENCE / name
-    with review.admission() as (volume, guard), ExitStack() as held:
+    with review.admission(profile) as (volume, guard), ExitStack() as held:
         require(output.resolve(strict=True) == output and READER.resolve(strict=True) == READER
                 and READER.is_file() and os.access(READER, os.R_OK))
         mount = review.controller.mount_id(volume)
@@ -94,9 +91,11 @@ def launch(path, pin, tag):
                         and review.controller.mount_id(fd) == mount)
                 if directory in (scratch, capture):
                     review.witness.private(fd)
-            completed(paths[output], pin)
+            completed(paths[output], pin, profile)
 
         hold(output)
+        result = completed(paths[output], pin, profile)
+        review.validate_inputs(paths[output], output, result, profile)
         bases = (hold(TEMP), hold(review.EVIDENCE))
         for base in bases:
             try:
@@ -127,7 +126,7 @@ def launch(path, pin, tag):
             require(stat.S_IMODE(info.st_mode) == 0o600 and info.st_uid == os.getuid()
                     and info.st_nlink == 1 and info.st_size == 0)
         os.fsync(folder)
-        env = child_environment(scratch)
+        env = child_environment(scratch, profile)
         check(2 * block)
         require(not os.listdir(paths[scratch]) and set(os.listdir(folder)) == set(streams))
         for key, fd in streams.items():
@@ -135,7 +134,8 @@ def launch(path, pin, tag):
                     and os.fstat(fd).st_size == 0)
         try:
             result = subprocess.run(
-                [sys.executable, "-IB", str(READER), path, pin], cwd=scratch, env=env,
+                [sys.executable, "-IB", str(READER), "--profile", profile, path, pin],
+                cwd=scratch, env=env,
                 stdin=subprocess.DEVNULL, stdout=streams["stdout"], stderr=streams["stderr"],
                 shell=False, close_fds=True, check=False)
         finally:
@@ -150,14 +150,15 @@ def launch(path, pin, tag):
             data[key] = raw
         require(set(os.listdir(folder)) == set(streams))
         check()
-        return summary(result.returncode, data["stdout"], data["stderr"], pin)
+        return summary(result.returncode, data["stdout"], data["stderr"], pin, profile)
 
 
 def main(args):
     """Report success by exit status only. Keep partial captures for reconciliation."""
     try:
-        path, pin, tag = args
-        launch(path, pin, tag)
+        profile, rest = review.arguments(args)
+        path, pin, tag = rest
+        launch(path, pin, tag, profile=profile)
     except Exception:
         return 2
     return 0

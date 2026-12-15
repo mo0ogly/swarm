@@ -35,7 +35,9 @@ class Readback(unittest.TestCase):
                     for bad in ("0", "01", "-1", "+1", "1.0"):
                         with self.assertRaises(ValueError):
                             parse(["--pq01-minimum", bad, "5"])
-                self.assertEqual(launcher.child_environment(review.MOUNT)[key], str(low))
+                self.assertEqual(launcher.child_environment(review.MOUNT, review.READERS)[key], str(low))
+                with self.assertRaises(ValueError):
+                    launcher.child_environment(review.MOUNT, review.MEASURE)
                 generic = {}
                 self.assertEqual(capture.pq01_child(None, generic), [])
                 self.assertNotIn(key, generic)
@@ -43,7 +45,8 @@ class Readback(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     capture.floors(low, 1)
             self.assertEqual(capture.pq01_limits(1), (standard, standard))
-            self.assertNotIn(key, launcher.child_environment(review.MOUNT))
+            self.assertNotIn(key, launcher.child_environment(review.MOUNT, review.READERS))
+            self.assertNotIn(key, launcher.child_environment(review.MOUNT, review.MEASURE))
             for bad in ("", "0", "4294967295", "4294967297", "04294967296",
                         "4294967296 ", "+4294967296", str(standard)):
                 self.assertEqual(capture.pq01_limits(1), (standard, standard))
@@ -101,13 +104,68 @@ class Readback(unittest.TestCase):
 
     def test_schedule(self):
         """Refuse to silently drop controls or post-publication failures."""
-        actual = review.cases()
+        actual = review.cases(review.READERS)
         self.assertEqual(list(actual), ["desktop-reader", "desktop-bridge", "desktop-pipeline"])
         self.assertEqual([(len(rows), sum(flag for _, flag in rows)) for rows in actual.values()],
                          [(16, 16), (9, 0), (40, 26)])
         self.assertIn(("reader-lost", True), actual["desktop-reader"])
         self.assertIn(("controller-before", False), actual["desktop-pipeline"])
         self.assertIn(("sources-cancel-source", True), actual["desktop-pipeline"])
+
+    def test_measure_schedule(self):
+        """Only host sources create attempts. Protocol cases add no directories."""
+        with patch.dict(review.os.environ):
+            review.os.environ.pop(review.desktop_capture.PQ01_HOST, None)
+            actual = review.cases(review.MEASURE)
+            self.assertEqual(list(actual), ["desktop-measure"])
+            rows = actual["desktop-measure"]
+            self.assertEqual(rows[::2], [("sources-ok", True)] * 5)
+            self.assertEqual(rows[1::2], [("sources-thread", False), ("sources-oversize", False),
+                ("sources-source-loss", True), ("sources-cancel-source", True),
+                ("sources-final-mismatch", True)])
+
+    def test_measure_log(self):
+        """Reject omitted, additional and foreign tests even with a passing footer."""
+        raw = (b"test_host_sources (test_desktop_pipeline.Pipeline.test_host_sources) ... ok\n"
+               b"test_source_requests (test_desktop_pipeline.Pipeline.test_source_requests) ... ok\n"
+               b"Ran 2 tests in 0.1s\n\nOK\n")
+        for bad in (raw.replace(b"Ran 2", b"Ran 4"), raw.replace(b"Pipeline", b"Foreign"),
+                    raw.replace(b"test_host_sources", b"test_capture_and_loss"),
+                    raw.replace(b" ... ok", b" ... skipped"), raw + raw, raw[:-1]):
+            review.validate_measure_log(raw)
+            with self.assertRaises(ValueError):
+                review.validate_measure_log(bad)
+
+    def test_pinned_inputs(self):
+        """A consistent recorded inventory cannot substitute for the selected checkout."""
+        manifest = review.HERE / "recipes" / (review.READERS + ".json")
+        raw = json.dumps(dict(schema_version=1, id=review.READERS, inputs=["runner.py"],
+            environment={}, steps=[dict(id=name, expected_exit=0, command=["python3"],
+                required_stdout=[], required_stderr=["OK"]) for name in review.cases(review.READERS)]
+        )).encode()
+        current = {str(manifest.relative_to(review.REPO)): review.recipe.digest(raw),
+                   "tools/verification/recipe.py": "a"*64}
+        inventory = json.dumps(current).encode()
+        valid = {"recipe.original.json": raw, "inputs.before.json": inventory,
+                 "inputs.after.json": inventory}
+
+        def verify(files, runner="a"*64):
+            """Pin supplied bytes separately from the mocked checkout inventory."""
+            hashes = {name: review.recipe.digest(data) for name, data in files.items()}
+            hashes["runner.py"] = runner
+            with patch.object(review.Path, "resolve", return_value=manifest), \
+                 patch.object(review.Path, "read_bytes", return_value=raw), \
+                 patch.object(review.recipe, "snapshot", return_value=current), \
+                 patch.object(review, "read_file", side_effect=lambda fd, name: (files[name], None)):
+                return review.validate_inputs(7, review.EVIDENCE, {"artifacts": hashes}, review.READERS)
+
+        for key in valid:
+            self.assertEqual(verify(valid), current)
+            with self.assertRaises(ValueError):
+                verify({**valid, key: b"{}"})
+        self.assertEqual(verify(valid), current)
+        with self.assertRaises(ValueError):
+            verify(valid, "b"*64)
 
     def test_pairs(self):
         """Reject dangling, redirected, repeated and inconsistent stdout seals."""

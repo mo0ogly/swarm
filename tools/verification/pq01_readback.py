@@ -1,4 +1,4 @@
-"""Read back one completed pq01-desktop-readers run, without rerunning it.
+"""Read back one explicitly selected completed PQ01 run without rerunning it.
 
 The coordinator supplies a protected result digest. The current checkout and
 the official verification launcher must match the captured inputs. No Desktop
@@ -30,11 +30,33 @@ finally:
 
 MOUNT = Path("/run/media/fpizzi/SWARM2")
 EVIDENCE = MOUNT / "swarm-evidence"
-MANIFEST = HERE / "recipes/pq01-desktop-readers.json"
+READERS = "pq01-desktop-readers"
+MEASURE = "pq01-desktop-measure"
+TOTALS = {READERS: (65, 42, 23), MEASURE: (10, 8, 2)}
 
 
-def cases():
+def select_profile(profile):
+    """Allow only an explicit caller choice, never a path or a recorded recipe ID."""
+    require(type(profile) is str and profile in TOTALS)
+    if profile == MEASURE:
+        require(desktop_capture.PQ01_HOST not in os.environ)
+    return profile
+
+
+def arguments(args):
+    """Consume the mandatory profile flag before touching evidence or creating files."""
+    require(len(args) >= 2 and args[0] == "--profile")
+    return select_profile(args[1]), args[2:]
+
+
+def cases(profile):
     """Expected publication per attempt in unittest discovery order, including controls."""
+    select_profile(profile)
+    sources = []
+    for fault in ("thread", "oversize", "source-loss", "cancel-source", "final-mismatch"):
+        sources.extend([("sources-ok", True), ("sources-" + fault, fault not in ("thread", "oversize"))])
+    if profile == MEASURE:
+        return {"desktop-measure": sources}
     readers, bridge, pipeline = [], [], []
     for fault in ("finished", "wrong-command", "turn", "lost", "exit",
                   "receipt", "withdrawn-receipt", "replace"):
@@ -48,8 +70,7 @@ def cases():
                          ("controller-" + fault, fault in ("after", "contradiction", "cancel-final"))])
         if fault in invalid:
             pipeline.extend([("controller-ok", True), ("pipeline-" + fault, False)])
-    for fault in ("thread", "oversize", "source-loss", "cancel-source", "final-mismatch"):
-        pipeline.extend([("sources-ok", True), ("sources-" + fault, fault not in ("thread", "oversize"))])
+    pipeline.extend(sources)
     return {"desktop-reader": readers, "desktop-bridge": bridge, "desktop-pipeline": pipeline}
 
 
@@ -139,8 +160,9 @@ def capacity(volume, required, pending=0, *, host=None):
 
 
 @contextmanager
-def admission():
+def admission(profile):
     """Hold storage through final checks and supply a pre-publication guard."""
+    select_profile(profile)
     source = Path.home() / ".config/swarm/recipe-storage.json"
     policy_bytes = source.read_bytes()
     uuid = "569185ea-9043-4407-a987-83c4bb83ac22"
@@ -161,6 +183,7 @@ def admission():
 
         def guard(pending=0):
             """Reject changed identity, policy, environment or insufficient space."""
+            select_profile(profile)
             require(source.read_bytes() == policy_bytes)
             require(os.environ.get(desktop_capture.PQ01_HOST) == option)
             controller.roots(volume, storage)
@@ -176,18 +199,71 @@ def admission():
             guard()
 
 
-def verify(output, result_sha256, *, progress=None):
+def validate_result(result, profile):
+    """Reject failed, partial or foreign results at both entry points."""
+    schedule = cases(profile)
+    require(type(result["schema_version"]) is int and result["schema_version"] == 1
+            and result["recipe"] == profile and result["status"] == "PASS"
+            and result["source_stable"] is True and result["failure"] is None
+            and result["fixture_area_proof_required"] is True and result["evidence_failures"] == [])
+    require([step["id"] for step in result["steps"]] == list(schedule))
+    require(all(type(step[key]) is int and step[key] == 0
+                for step in result["steps"] for key in ("exit", "expected_exit")))
+
+
+def validate_inputs(folder, output, result, profile):
+    """Bind the caller's local manifest, runner and current inventory to pinned artifacts."""
+    manifest = HERE / "recipes" / (select_profile(profile) + ".json")
+    require(manifest.resolve(strict=True) == manifest)
+    approved = manifest.read_bytes()
+    declared = recipe.load_recipe(approved)
+    require(declared["id"] == profile and [s["id"] for s in declared["steps"]] == list(cases(profile)))
+    artifacts = result["artifacts"]
+
+    def artifact(name):
+        """Only consume recorded bytes matching the independent result pin."""
+        raw = read_file(folder, name)[0]
+        require(recipe.digest(raw) == artifacts[name])
+        return raw
+
+    require(artifact("recipe.original.json") == approved)
+    inputs = recipe.snapshot(REPO, declared["inputs"], output, manifest)
+    require(inputs[str(manifest.relative_to(REPO))] == recipe.digest(approved))
+    require(decode(artifact("inputs.before.json")) == inputs == decode(artifact("inputs.after.json")))
+    require(artifacts["runner.py"] == inputs["tools/verification/recipe.py"])
+    if profile == MEASURE:
+        command = declared["steps"][0]["command"]
+        require(command == result["steps"][0]["command"] == [
+            "/usr/bin/env", "-u", desktop_capture.PQ01_HOST, "/usr/bin/python3",
+            "-IB", "-m", "unittest", "discover", "-s", str(SKILL.relative_to(REPO)),
+            "-p", "test_desktop_pipeline.py", "-k", "*.Pipeline.test_host_sources",
+            "-k", "*.Pipeline.test_source_requests", "-v"])
+        require(desktop_capture.PQ01_HOST not in decode(artifact("environment.json"))["overrides"])
+        validate_measure_log(artifact("step-0001.stderr"))
+    return inputs
+
+
+def validate_measure_log(raw):
+    """Require the two selected verbose unittest records and their successful count."""
+    names = re.findall(rb"^(test_\w+) \(([^)]+)\)", raw, re.MULTILINE)
+    require(names == [(name, b"test_desktop_pipeline.Pipeline." + name)
+                      for name in (b"test_host_sources", b"test_source_requests")])
+    require(re.findall(rb"^Ran (\d+) tests? in ", raw, re.MULTILINE) == [b"2"]
+            and raw.count(b" ... ok\n") == 2 and raw.endswith(b"\nOK\n"))
+
+
+def verify(output, result_sha256, *, profile, progress=None):
     """Check a trusted result pin, official evidence and external originals in place.
 
     Only completed, source-stable passes on the admitted volume are eligible.
     Raise on uncertainty. Optional progress receives only local phase labels.
     The caller must protect the evidence from other writers.
     """
-    with admission() as (volume, _):
-        return _verify(volume, output, result_sha256, progress)
+    with admission(profile) as (volume, _):
+        return _verify(volume, output, result_sha256, progress, profile)
 
 
-def _verify(volume, output, result_sha256, progress):
+def _verify(volume, output, result_sha256, progress, profile):
     """Reconcile the protected result and fixture directories under a held admission."""
     def mark(label):
         """Report a local label without forwarding paths or record values."""
@@ -206,26 +282,20 @@ def _verify(volume, output, result_sha256, progress):
         original, _ = read_file(folder, "result.json")
         require(recipe.digest(original) == result_sha256)
         result = decode(original)
-        require(result["status"] == "PASS" and result["recipe"] == "pq01-desktop-readers"
-                and result["fixture_area_proof_required"] is True)
+        validate_result(result, profile)
         mark("artifact inventory")
         artifacts = result["artifacts"]
         for name, digest in artifacts.items():
             require(recipe.digest(read_file(folder, name)[0]) == digest)
         mark("current inputs")
-        approved = MANIFEST.read_bytes()
-        require(read_file(folder, "recipe.original.json")[0] == approved)
-        inputs = recipe.snapshot(REPO, recipe.load_recipe(approved)["inputs"], output, MANIFEST)
-        require(decode(read_file(folder, "inputs.before.json")[0]) == inputs)
-        require(artifacts["runner.py"] == inputs["tools/verification/recipe.py"])
+        inputs = validate_inputs(folder, output, result, profile)
         env = decode(read_file(folder, "environment.json")[0])["overrides"]
         tmp = Path(env["TMPDIR"])
         require(MOUNT / "tmp" in tmp.parents and ".." not in tmp.parts
                 and all(env[key] == str(tmp) for key in controller.TEMP_KEYS))
         mark("official recipe verification")
         require(recipe.verify_evidence(output)["recorded_status"] == "PASS")
-        expected = cases()
-        require([step["id"] for step in result["steps"]] == list(expected))
+        expected = cases(profile)
         seen, pinned = set(), []
         for number, (step, schedule) in enumerate(expected.items(), 1):
             mark(step)
@@ -249,8 +319,9 @@ def _verify(volume, output, result_sha256, progress):
         mark("final stability")
         require(directory(EVIDENCE) == parent and directory(output) == folder)
         require(read_file(folder, "result.json")[0] == original)
-        require(recipe.snapshot(REPO, recipe.load_recipe(approved)["inputs"], output, MANIFEST) == inputs)
+        require(validate_inputs(folder, output, result, profile) == inputs)
         retained = sum(item[-1] is not None for item in pinned)
+        require((len(pinned), retained, len(pinned) - retained) == TOTALS[profile])
         return dict(recipe=result["recipe"], attempts=len(pinned), retained=retained,
                     empty=len(pinned)-retained, result_sha256=result_sha256)
 
@@ -262,8 +333,9 @@ def main(args):
     A phase-only refusal on an admitted stderr returns 1. Success requires 0.
     """
     phases = ["arguments"]
-    with admission() as (volume, guard), ExitStack() as held:
-        path, pin = args
+    profile, rest = arguments(args)
+    path, pin = rest
+    with admission(profile) as (volume, guard), ExitStack() as held:
         output = Path(path)
         require(output.resolve(strict=True) == output and EVIDENCE in output.parents)
         destinations = {}
@@ -285,7 +357,7 @@ def main(args):
         require(os.path.samestat(os.fstat(destinations[1][0]), os.fstat(destinations[2][0])))
         require(set(os.listdir(parent)) == {item[1].name for item in destinations.values()})
         try:
-            summary = _verify(volume, output, pin, phases.append)
+            summary = _verify(volume, output, pin, phases.append, profile)
             fd, data = 1, (json.dumps(summary) + "\n").encode()
         except Exception:
             fd, data = 2, (f"PQ01 unconfirmed during {phases[-1]}. Preserve originals.\n").encode()
