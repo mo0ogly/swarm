@@ -66,6 +66,65 @@ Pour chaque canal dédié, le lanceur de confiance reçoit le paquet complet, re
 
 **EN** · On each dedicated channel reject truncated requests, call `desktop_capture.reader_reply(packet, role, sample)`, send its bytes in one packet or close on any error. After each challenge, the trusted sampler must independently return the full authenticated observation, actual unfinished status for this attempt and step, a fresh single latest turn page from `read_thread`, and the work checkpoint with task, revision, thread and input digest. The adapter checks consistency only. A live turn or PID chain cannot establish authentication or unfinished work. Re-observe independently after publication, never from the saved evidence. The adapter neither accesses a client nor supplies the missing live readers.
 
+#### Service Linux des lecteurs / Linux reader service
+
+[Source du service](../scripts/desktop_reader.py) · [cas ciblés](../scripts/test_desktop_reader.py). Préparation en source uniquement. L’installation précédente ne contient pas ce service.
+
+Depuis le répertoire `scripts` de la version examinée, le lanceur admis appelle cette entrée Python dans un contexte indépendant par rôle. Il conserve les trois descripteurs de fichiers ouverts pendant tout l’échange. Chaque service prend possession de deux sockets Unix privées `SOCK_SEQPACKET` distinctes. Le premier pair communique avec le pilote existant, le second avec un observateur authentifié distinct. Ne transmettre aucun secret, texte de conversation ou argument de commande.
+
+```python
+from desktop_reader import serve
+
+serve(peer, observer, role, binding=binding, work_fd=work_fd,
+      checkpoint_fd=checkpoint_fd, executable_fd=executable_fd)
+```
+
+Le lanceur vérifie indépendamment la correspondance de la tentative, de l’étape, de la commande publique et du travailleur avant de fournir les entrées suivantes.
+
+| Entrée / Input | Contrat FR / EN |
+|---|---|
+| `role` | `observe` avant publication, `reread` après synchronisation, `state` à chaque contrôle. / Initial read, independent post-sync read or repeated state check. |
+| `work_fd`, `checkpoint_fd`, `executable_fd` | Dossier de travail dédié et stable, point de reprise original ouvert en lecture seule sans lien symbolique, exécutable attendu du travailleur. / Dedicated stable work directory, original read-only no-follow checkpoint and expected worker executable. |
+| `binding.observation` | Les sept arguments de publication déjà attribués, dont la génération initiale attestée. / Seven pinned publication arguments including the independently attested initial generation. |
+| `binding.checkpoint`, `binding.terminal` | Nom simple du point de reprise et liste exhaustive non vide des noms de fin ou de reçu dans ce dossier. / Single checkpoint basename and exhaustive nonempty list of completion or receipt basenames in that directory. |
+| `binding.ctime_ns`, `binding.work_ctime_ns` | `st_ctime_ns` du fichier et du dossier après création et fermeture en écriture. / File and directory change times pinned after the writer closes. |
+| `binding.command_id`, `binding.command_sha256` | Identifiant public de l’événement et SHA-256 hexadécimal minuscule de la commande publique complète autorisée, UTF-8 exact. / Event ID and lowercase SHA-256 of the approved complete public command in exact UTF-8. |
+
+`binding` est un dictionnaire. Utiliser uniquement des PID et naissances visibles et vérifiables dans le même espace que le lecteur Linux, avec le domaine de `wait_watch.domain()`. Les PID internes de l’ancien banc ne conviennent pas directement. Le service vérifie le propriétaire, la filiation, l’exécutable et le dossier courant, sans lire les arguments ou l’environnement. Un interpréteur partagé ne désigne pas le script. Le lien commande–travailleur doit être établi indépendamment à l’admission.
+
+Pour chaque défi valide, l’observateur reçoit uniquement `role` et `nonce`. Il doit mesurer à nouveau puis répondre en un seul paquet JSON UTF-8 de 65 536 octets maximum, avec exactement ces deux champs repris, `observation` et `page`. Aucun booléen d’activité fourni par le pair. Le service transmet la réponse au pilote via `reader_reply` seulement après rapprochement.
+
+- `page` est la projection minimale du dernier tour complet de `read_thread` sur le fil attribué. Conserver `thread.id`, un seul élément dans `turns`, ses champs `id`, `status`, `error`, `completedAt`, `nextItemCursor` et les `items` ordonnés avec identifiants uniques et types. Exiger un tour `inProgress` sans erreur, fin ni page manquante.
+- Le dernier élément doit être le `commandExecution` attendu, `inProgress`, avec `exitCode` et `durationMs` nuls. Pour chaque commande, exiger `commandTruncated` faux et remplacer localement le texte par `command_sha256`. Ce dernier champ est produit par l’observateur. Il ne fait pas partie de la réponse brute. Une autre occurrence de la même commande ou une observation incomplète bloque la capture. La disponibilité réelle de cette projection pendant l’action reste à démontrer.
+- Le service rouvre le point de reprise avant et après la mesure puis avant la réponse. Il vérifie son identité, ses quatre champs, l’absence des marqueurs terminaux et la stabilité du dossier. Une modification étrangère dans ce dossier impose aussi un refus. Les dates de changement ne prouvent pas un historique exhaustif.
+- Toute perte de source, de processus surveillé ou de réponse impose la fermeture du canal et le rapprochement du témoin sans répétition. Le lanceur intercepte les exceptions et ne journalise que leur catégorie, jamais leur contenu. Un pair silencieux toujours connecté peut bloquer si aucun autre événement ne survient. Le propriétaire du canal doit le fermer en cas de perte d’observation ou d’expiration. Aucun arrêt ni redémarrage du client.
+
+**EN** · Source preparation only. From the reviewed scripts directory use the Python call above once per independent role. The caller pins the mapping from attempt and step to public command and worker, keeps the three file descriptors open and transfers two dedicated Unix sequenced-packet sockets per role. Supply a dictionary for `binding`. Use the reader’s own Linux PID namespace, birth ticks and `wait_watch.domain()`, never historical lab PIDs. An interpreter alone does not identify a script.
+
+On each challenge the distinct authenticated observer must sample afresh and return only the echoed role and nonce, observation and page in one UTF-8 JSON packet up to 65,536 bytes. Never send text, arguments, credentials or an activity flag. Project the latest complete public turn using the fields above. Include every item ID and type in order. Replace each complete command text with its digest locally. The final item must be the unique matching running command without exit or duration. Live availability of that projection remains unverified. Authentication and independent rereading cannot be inferred from this protocol.
+
+The service checks the pinned process tree and reopens the checkpoint around the observation and before replying. Any terminal entry or directory change invalidates this dedicated scope. Metadata is not a complete event history. Process exit, socket loss or inconsistent data disconnects the reader. Log only the exception category. The owner must close a silent peer on observation loss or expiry. Preserve and reconcile any previous publication without retry. Nothing here stops, launches or authenticates a client.
+
+#### Projection du dernier tour / Latest-turn projection
+
+Entrée réservée à l’observateur habilité, sur le pair opposé à `observer`. Le lanceur fournit un canal et des sources distinctes par rôle. Il doit avoir vérifié l’hôte, le mandat et l’empreinte de la commande **avant** de consulter la réponse à vérifier.
+
+```python
+from desktop_reader import serve_observer
+
+serve_observer(channel, role, host_id=host_id, binding=binding,
+               read_thread=read_thread, observe=observe)
+```
+
+- `read_thread(**request)` est un pont de confiance à fournir par l’hôte. Après chaque défi, il appelle réellement l’interface publique et retourne son texte JSON brut, sans le consigner ni le mettre en cache. `observe()` atteste séparément la génération authentifiée actuelle. Le module ne fournit aucun transport vers le client et ne peut pas établir qu’un pont a effectué une nouvelle lecture.
+- `observer_reply` construit la requête sans curseur entrant sur l’hôte et le fil attribués. Elle demande le dernier tour, les événements sans sorties, et les maxima publics de 100 éléments et 20 000 caractères. Le schéma v1 doit indiquer `newest_first`, une limite de tour égale à 1 et une pagination cohérente. Un `page.nextCursor` vers des tours antérieurs est compatible avec un tour complet. Tout `nextItemCursor` non nul impose un refus. Les valeurs aux plafonds sont refusées par prudence en l’absence de preuve de complétude supplémentaire.
+- Les données publiques observées omettent parfois `nextItemCursor` et `commandTruncated`. Le service ne produit les valeurs normalisées `null` et `false` qu’après les contrôles de forme, d’identité, d’ordre, de taille, d’état et d’empreinte. Une commande tronquée, un indicateur ambigu, un doublon de clé JSON, un préfixe sans indicateur ou une identité contradictoire ne doivent jamais suffire. Les tests reproduisent les formes de page et de troncature avec des données synthétiques. Le statut de commande en cours sur une vraie tentative reste à vérifier.
+- Seule la projection minimale quitte l’observateur. Aucun texte de commande, aperçu, chemin courant ou curseur historique n’est renvoyé. Sur erreur, conserver uniquement la phase du diagnostic. Une fermeture isolée du pilote entre deux échanges peut terminer le lecteur. Une disparition simultanée de la source dans le même relevé ou une coupure pendant une réponse impose un refus. Une fermeture propre ne prouve aucune livraison.
+
+**EN** · Only the independently authorized observer may run the entry above. The host supplies a private endpoint per role, a fresh public `read_thread(**request)` bridge returning raw JSON text and a separate authenticated generation sampler. No profile access, logging of raw data or cached response. The host must pin the expected command digest before reading. The module cannot prove the bridge actually performed a fresh read.
+
+Each challenge requests the latest turn without incoming cursors or outputs. Require schema v1, newest first, one turn and consistent pagination. A cursor to older turns differs from an item cursor. Refuse incomplete items and ambiguous boundaries at the public limits of 100 items or 20,000 characters. Omitted item-cursor and truncation fields can be normalized only with corroborating identity, shape, length, order, state and exact command digest. Reject duplicate keys, marked truncation and unmarked prefixes. Return no command text, preview, working directory or older-turn cursor. The live running-command shape remains unverified. Only isolated idle driver EOF can end a reader normally. Concurrent source loss in the same event batch or mid-response disconnect fails closed. EOF never constitutes a receipt.
+
 ## Publication et relecture par le conducteur
 
 Le module [desktop_witness.py](../scripts/desktop_witness.py) fournit les contrôles suivants au pilote extérieur. Il ne lance pas Desktop. Le pilote doit avoir vérifié le support, l’espace, l’isolation, le mandat et l’absence de tentative concurrente. Il ouvre un dossier privé neuf hors du profil, le synchronise dans son parent et garde son descripteur pendant tout le protocole. Le laboratoire ne doit pas pouvoir y écrire.
