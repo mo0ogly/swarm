@@ -1,8 +1,10 @@
-//! Internal SQLite v2 core, pending the descriptor-bound publication/handle layer.
+//! Internal SQLite v2 core, with a private existing-only confirmation handle.
 //!
-//! This module never opens a path, publishes a file, chooses a pin, signs a
+//! JournalCore never opens a path, publishes a file, chooses a pin, signs a
 //! message or grants authority. Callers must supply the independently pinned
 //! context and their owned connection. No production entry point is wired yet.
+
+mod existing;
 
 use crate::{current, event_bytes, transaction, Context, Entry, Error, Journal, Record};
 use rusqlite::{params, Connection};
@@ -881,5 +883,53 @@ fn file_reopen_confirms_without_appending() {
     std::fs::rename(&path, dir.path().join("retained.sqlite")).unwrap();
     assert_eq!(reopen().unwrap_err().sqlite_error_code(), Some(rusqlite::ErrorCode::CannotOpen));
     assert!(!path.exists());
+    dir.close().unwrap();
+}
+
+/// Check the retained owner on a synthetic, closed WAL journal. A wrong pin
+/// context, a stale base, cancellation and closed handles must never append.
+#[cfg(test)]
+#[test]
+fn existing_owner_rejects_stale_and_closed() {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use swarm_enrollment_config::AuthorityPin;
+    use swarm_hybrid_signature::SigningKey;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("existing.sqlite");
+    let ctx = Context::new();
+    let key = SigningKey::from_seeds(&[0x41; 32], &[0x59; 32]);
+    let pin = AuthorityPin::parse(&URL_SAFE_NO_PAD.encode(key.verifying_key().to_bytes())).unwrap();
+    let project = [0x23; 32];
+    let core = || JournalCore::new(current::Authority::new(&pin).unwrap(), project);
+    let base = current::Head::genesis();
+    let journal = core();
+    let raw = current::sign_change(
+        &key, &journal.authority, project, &base, "enroll", "first", b"synthetic-body",
+    ).unwrap();
+    let db = Connection::open(&path).unwrap();
+    let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0)).unwrap();
+    assert_eq!(mode, "wal");
+    journal.initialize_unpublished(&ctx, &db).unwrap();
+    let end = journal.apply_batch(&ctx, &db, &base, &[&raw]).unwrap();
+    db.close().unwrap();
+    let mut handle = existing::Existing::open(&ctx, &path, core()).unwrap();
+    assert_eq!(handle.confirm(&ctx, &base, &[&raw]).unwrap(), end);
+    let wrong = JournalCore::new(journal.authority.clone(), [0x24; 32]);
+    assert!(matches!(existing::Existing::open(&ctx, &path, wrong), Err(Error::Context)));
+    let canceled = Context::new();
+    canceled.cancel();
+    assert!(matches!(handle.confirm(&canceled, &base, &[&raw]), Err(Error::Canceled)));
+    let other = current::sign_change(
+        &key, &journal.authority, project, &base, "enroll", "other", b"synthetic-body",
+    ).unwrap();
+    assert!(matches!(handle.confirm(&ctx, &base, &[&other]), Err(Error::Head)));
+    assert_eq!(handle.confirm(&ctx, &base, &[&raw]).unwrap(), end);
+    handle.close().unwrap();
+    assert!(matches!(handle.confirm(&ctx, &base, &[&raw]), Err(Error::Closed)));
+    handle.close().unwrap();
+    let absent = dir.path().join("missing.sqlite");
+    assert!(matches!(existing::Existing::open(&ctx, &absent, core()), Err(Error::Sqlite(_))));
+    assert!(!absent.exists());
     dir.close().unwrap();
 }
