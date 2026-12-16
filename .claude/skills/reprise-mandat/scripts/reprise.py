@@ -16,6 +16,7 @@ if __name__ == "__main__":
 
 import desktop_evidence as desktop
 import turn_continuity as continuity
+import return_relay as relay
 from plan_check import bind_criteria, bind_plan, compare_plan, plan_hint, require_desktop_return
 from reviews import known as table_exists, review
 from return_audit import PROTECTION
@@ -32,6 +33,9 @@ APEX_CHECK = (
     "transmettre les protections applicables au prochain mandat, vérifier réception puis application. "
     "Côté fille, confirmer la révision, appliquer les protections et rendre preuve, limites, suite et responsable. "
     "Aucun réveil pour la seule diffusion de consignes. "
+    "Pour une transmission inter-fils autorisée, ouvrir relay avant l’envoi unique, "
+    "lier le tour réel et lire inbox dans pending --next. Voir references/revues.md. "
+    "Côté producteur, inclure le bloc RETOUR confié dans la première remise. "
     "BOUCLES-GRAPHE v1. Lire references/boucles-graphe.md de reprise-mandat. "
     "Définir le refus avant production. Découper par impact, nommer les entrées consommées, "
     "isoler les revues, fusionner par code et décider sur preuves. Traiter les branches indépendantes. "
@@ -126,6 +130,8 @@ def record(db, project, session, task, rev, state, evidence):
         key=(project,session,task)
         old=db.execute('SELECT rev,state,evidence FROM tasks WHERE project=? AND session=? AND task=?',key).fetchone()
         if old==(rev,state,evidence):return
+        if state == "delivered" and any(x["task"] == task for x in relay.inbox(db, key[:2])):
+            raise ValueError("Use handoff for a routed receipt")
         if state == "delivered" and task in desktop.protected(db, key[:2]):
             raise ValueError("Use handoff with the verified Desktop receipt")
         if old and old[0]>=rev:raise ValueError('Stale or conflicting revision')
@@ -407,6 +413,7 @@ def hook(path, payload):
                     "hookEventName": "UserPromptSubmit",
                     "additionalContext": RECONCILE + SKIP_DECISIONS + (summary or outstanding_summary(db, scope))
                                          + ("" if summary else continuity.submit(db, scope, turn_id))
+                                         + relay.notice(db, scope)
                 }}
 
             check = db.execute(
@@ -459,6 +466,9 @@ def hook(path, payload):
                 )
             plan = compare_plan(db, scope)
             hint = continuity.stop(db, scope, turn_id, payload.get("last_assistant_message"))
+            if relay.deposit(db, scope, turn_id, payload.get("last_assistant_message")):
+                hint += " Retour déposé dans le registre du demandeur. Aucun renvoi."
+            hint += relay.notice(db, scope)
             idle = (turn_id is not None and pending_turn is None and check != (1,)
                     and task is None and not view["ready"])
             if repeated_wait(db, scope, plan, idle):
@@ -609,6 +619,7 @@ def pending(path, project, session, *, expect_project=None, expected=None, from_
             if expected_receipt is not None:
                 result["receipt_matched"] = True
         if discover:
+            result["inbox"] = relay.inbox(db, (project, session))
             result["continuity"] = continuity.inspect(db, (project, session), expect_turn)
             result["open_links"] = open_links(db, (project, session))
             result["plan_check"] = compare_plan(db, (project, session))
@@ -692,6 +703,9 @@ def follow_up(view):
     missing.extend(item for item in plan.get("checks", [])
                    if item.get("task") in blocked and item["task"] not in active
                    and item["check"].startswith("graph_"))
+    for packet in view.get("inbox", []):
+        reserved.setdefault(packet["task"], "verify_relay_receipt" if packet["state"] == "received"
+                            else "reconcile_relay_no_resend")
     gaps = {row["task"] for row in view.get("continuity", {}).get("unresolved", [])}
     reconcile = gaps.difference(reserved, blocked)
     unclaimed = any(row["task"] not in reserved and row["task"] not in blocked for row in view["ready"])
@@ -772,12 +786,13 @@ def append_successor(db, scope, task, delivery, child, mandate):
 
 
 def handoff(path, expected_project, session, task, revision, receipt, *,
-            follow_task=None, follow_evidence=None):
+            follow_task=None, follow_evidence=None, relay_sha256=None):
     """Record an operator-verified handback and return outstanding checks.
 
     Requires a previously inspected private ledger and a ready or external
     revision in this exact directory. Under a writer reservation archive the
-    prior assignment and advance once. Reject stale, duplicate or ambiguous
+    prior assignment and advance once. Require the exact packet digest for a
+    routed assignment. Reject stale, duplicate or ambiguous
     input, rolling back all writes. The reference is an operator assertion,
     not proof of receipt authenticity, acceptance or authority to run work.
     Optional follow_task and follow_evidence must identify a fresh and
@@ -803,6 +818,8 @@ def handoff(path, expected_project, session, task, revision, receipt, *,
         with db:
             db.execute("BEGIN IMMEDIATE")
             view, _ = scoped_tasks(db, key[:2], (task, revision))
+            if not relay.verified(db, key, revision, relay_sha256):
+                raise InvalidDecision("missing or mismatched relay receipt")
             state = view["expected_state"]
             if state not in ("ready", "external"):
                 raise InvalidDecision("current decision does not permit handback")
@@ -835,6 +852,7 @@ def handoff(path, expected_project, session, task, revision, receipt, *,
             after, _ = scoped_tasks(db, key[:2], (task, revision + 1))
             if after["expected_state"] != "delivered":
                 raise InvalidDecision("handback did not persist")
+            after["inbox"] = relay.inbox(db, key[:2])
             after["plan_check"] = compare_plan(db, key[:2])
             return {"delivered_revision": revision + 1, "plan_check": after["plan_check"], **follow_up(after),
                     **successor(db, key[:2], task, revision + 1)}
@@ -846,12 +864,14 @@ def main():
     """Dispatch hooks, decisions, explicit plan binding or scoped read-only inspection.
 
     --require-wait emits the private comparison and exits 3 on unresolved work.
+    Relay commands reserve or pin a return and accept an explicit producer fallback.
     This never starts a task or infers permission from the plan.
     """
     os.umask(0o077)
     parser=argparse.ArgumentParser(description=__doc__)
     sub=parser.add_subparsers(dest='mode',required=True)
     sub.add_parser('hook')
+    relay.commands(sub)
     link = sub.add_parser("bind-plan", help="link an explicit Markdown plan to this session")
     for field in ("expect-project", "session", "file"):
         link.add_argument("--" + field, required=True)
@@ -879,6 +899,7 @@ def main():
     for field in ("expect-project", "session", "task", "receipt"):
         returned.add_argument("--" + field, required=True)
     returned.add_argument("--revision", type=int, required=True, help="current assignment revision")
+    returned.add_argument("--relay-sha256", help="pin the verified inbox packet")
     returned.add_argument("--follow-task", help="new ID of an explicitly authorized next action")
     returned.add_argument("--follow-evidence", help="distinct non-secret reference to its mandate")
     p=sub.add_parser('record')
@@ -894,14 +915,15 @@ def main():
         if operation == "reserve-review":
             entry.add_argument("--idle-turn", required=True, help="last checked completed owner turn")
     a=parser.parse_args()
-    if a.mode in ("expect-review", "reserve-review"):
+    if a.mode in ("expect-review", "reserve-review", "relay", "relay-return"):
         try:
             scope = (str(Path.cwd().resolve()), a.session)
             if a.expect_project != scope[0] or not a.session.strip():
                 parser.error("exact project and session required")
             db = sqlite3.connect(state_path().absolute().as_uri() + "?mode=rw", uri=True)
             try:
-                result = review(db, scope, a, compare_plan)
+                result = (relay.route(db, scope, a) if a.mode in ("relay", "relay-return")
+                          else review(db, scope, a, compare_plan))
             finally:
                 db.close()
         except (OSError, sqlite3.Error, ValueError, RuntimeError) as error:
@@ -946,7 +968,8 @@ def main():
             if (a.follow_task is None) != (a.follow_evidence is None):
                 returned.error("provide both --follow-task and --follow-evidence")
             result = handoff(state_path(), a.expect_project, a.session, a.task, a.revision, a.receipt,
-                             follow_task=a.follow_task, follow_evidence=a.follow_evidence)
+                             follow_task=a.follow_task, follow_evidence=a.follow_evidence,
+                             relay_sha256=a.relay_sha256)
         except (OSError, sqlite3.Error) as error:
             reason = str(error) if isinstance(error, InvalidDecision) else type(error).__name__
             parser.exit(1, f"handoff: {reason}. Reconcile before any retry.\n")

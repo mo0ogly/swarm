@@ -9,6 +9,7 @@
     ".claude/skills/reprise-mandat/scripts/plan_check.py",
     ".claude/skills/reprise-mandat/scripts/reprise.py",
     ".claude/skills/reprise-mandat/scripts/return_audit.py",
+    ".claude/skills/reprise-mandat/scripts/return_relay.py",
     ".claude/skills/reprise-mandat/scripts/reviews.py",
     ".claude/skills/reprise-mandat/scripts/test_command.py",
     ".claude/skills/reprise-mandat/scripts/test_continuity.py",
@@ -16,6 +17,7 @@
     ".claude/skills/reprise-mandat/scripts/test_delegation.py",
     ".claude/skills/reprise-mandat/scripts/test_graph.py",
     ".claude/skills/reprise-mandat/scripts/test_plan_check.py",
+    ".claude/skills/reprise-mandat/scripts/test_relay.py",
     ".claude/skills/reprise-mandat/scripts/test_return_audit.py",
     ".claude/skills/reprise-mandat/scripts/test_reviews.py",
     ".claude/skills/reprise-mandat/scripts/turn_continuity.py",
@@ -27,6 +29,35 @@
     "PYTHONDONTWRITEBYTECODE": "1"
   },
   "steps": [
+    {
+      "id": "relay",
+      "command": [
+        "python3",
+        "-IB",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".claude/skills/reprise-mandat/scripts",
+        "-p",
+        "test_relay.py",
+        "-v"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [],
+      "required_stderr": [
+        "test_delivery",
+        "test_early_stop_and_invalid_packet",
+        "test_invalid_fallback",
+        "test_markdown_and_french_spacing",
+        "test_no_resend",
+        "test_slow_input_does_not_lock",
+        "test_withdrawal",
+        "test_wrong_turn_or_sender",
+        "Ran 8 tests in ",
+        "\nOK\n"
+      ]
+    },
     {
       "id": "command",
       "command": [
