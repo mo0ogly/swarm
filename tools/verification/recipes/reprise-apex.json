@@ -11,12 +11,14 @@
     ".claude/skills/reprise-mandat/scripts/return_audit.py",
     ".claude/skills/reprise-mandat/scripts/reviews.py",
     ".claude/skills/reprise-mandat/scripts/test_command.py",
+    ".claude/skills/reprise-mandat/scripts/test_continuity.py",
     ".claude/skills/reprise-mandat/scripts/test_criteria.py",
     ".claude/skills/reprise-mandat/scripts/test_delegation.py",
     ".claude/skills/reprise-mandat/scripts/test_graph.py",
     ".claude/skills/reprise-mandat/scripts/test_plan_check.py",
     ".claude/skills/reprise-mandat/scripts/test_return_audit.py",
     ".claude/skills/reprise-mandat/scripts/test_reviews.py",
+    ".claude/skills/reprise-mandat/scripts/turn_continuity.py",
     ".claude/skills/reprise-mandat/scripts/wait_watch.py",
     "tests/fixture_area.py",
     "tools/verification/recipe.py"
@@ -190,6 +192,35 @@
         "test_impact_and_transitive",
         "test_invalid_budget_and_claim",
         "Ran 7 tests in ",
+        "\nOK\n"
+      ]
+    },
+    {
+      "id": "continuity",
+      "command": [
+        "python3",
+        "-IB",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".claude/skills/reprise-mandat/scripts",
+        "-p",
+        "test_continuity.py",
+        "-v"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [],
+      "required_stderr": [
+        "test_mid_turn_successor",
+        "test_no_automatic_dispatch",
+        "test_no_draft_or_malformed_item",
+        "test_no_evidence_no_claim",
+        "test_pending_without_stop",
+        "test_public_readback",
+        "test_receipt_and_fresh_revision",
+        "test_scoped_report",
+        "Ran 8 tests in ",
         "\nOK\n"
       ]
     }

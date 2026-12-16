@@ -15,6 +15,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import desktop_evidence as desktop
+import turn_continuity as continuity
 from plan_check import bind_criteria, bind_plan, compare_plan, plan_hint, require_desktop_return
 from reviews import known as table_exists, review
 from return_audit import PROTECTION
@@ -132,6 +133,7 @@ def record(db, project, session, task, rev, state, evidence):
         db.execute("DELETE FROM late_ready WHERE project=? AND session=? AND task=?", key)
         if state == "ready":
             mark_late_ready(db, key, rev)
+            continuity.capture(db, key[:2])
 
 
 
@@ -404,6 +406,7 @@ def hook(path, payload):
                 return {"hookSpecificOutput": {
                     "hookEventName": "UserPromptSubmit",
                     "additionalContext": RECONCILE + SKIP_DECISIONS + (summary or outstanding_summary(db, scope))
+                                         + ("" if summary else continuity.submit(db, scope, turn_id))
                 }}
 
             check = db.execute(
@@ -455,13 +458,14 @@ def hook(path, payload):
                     (*scope, task[0]),
                 )
             plan = compare_plan(db, scope)
+            hint = continuity.stop(db, scope, turn_id, payload.get("last_assistant_message"))
             idle = (turn_id is not None and pending_turn is None and check != (1,)
                     and task is None and not view["ready"])
             if repeated_wait(db, scope, plan, idle):
                 return {}
             summary = outstanding_summary(db, scope, plan)
             prefix = REMINDER if task is not None else "Contrôle de fin de tour."
-            return {"decision": "block", "reason": prefix + " " + RECONCILE + " " + PARENT_CHECK + summary}
+            return {"decision": "block", "reason": prefix + " " + RECONCILE + " " + PARENT_CHECK + summary + hint}
     finally:
         db.close()
 
@@ -605,6 +609,7 @@ def pending(path, project, session, *, expect_project=None, expected=None, from_
             if expected_receipt is not None:
                 result["receipt_matched"] = True
         if discover:
+            result["continuity"] = continuity.inspect(db, (project, session), expect_turn)
             result["open_links"] = open_links(db, (project, session))
             result["plan_check"] = compare_plan(db, (project, session))
             known = known or result["plan_check"]["status"] != "unbound"
@@ -687,17 +692,21 @@ def follow_up(view):
     missing.extend(item for item in plan.get("checks", [])
                    if item.get("task") in blocked and item["task"] not in active
                    and item["check"].startswith("graph_"))
+    gaps = {row["task"] for row in view.get("continuity", {}).get("unresolved", [])}
+    reconcile = gaps.difference(reserved, blocked)
     unclaimed = any(row["task"] not in reserved and row["task"] not in blocked for row in view["ready"])
     return {
         "coordination": local,
         "next_checks": missing + [
             {"task": row["task"], "revision": row["revision"],
              "check": reserved.get(row["task"], blocked.get(row["task"],
-                      external.get(row["task"], check) if group == "external" else check))}
+                      external.get(row["task"], check) if group == "external" else
+                      "reconcile_turn_before_resume" if row["task"] in reconcile else check))}
             for group, check in checks.items() for row in view[group]
         ],
         "deferred": [{"task": row["task"], "revision": row["revision"]} for row in view["human"]],
-        "continuation": ("review_ready_now" if unclaimed else "reconcile_reserved_review" if reserved
+        "continuation": ("reconcile_turn_before_resume" if reconcile else
+                         "review_ready_now" if unclaimed else "reconcile_reserved_review" if reserved
                          else "review_graph_before_wait" if blocked
                          else "reconcile_linked_sources" if local["sources"]
                          else "review_apex_before_wait" if any(item["check"].startswith("apex_")
@@ -755,6 +764,7 @@ def append_successor(db, scope, task, delivery, child, mandate):
                "PRIMARY KEY(project,session,task,delivery), UNIQUE(project,session,child))")
     db.execute("INSERT INTO handoff_links VALUES(?,?,?,?,?)", (*scope, task, delivery, child))
     db.execute("INSERT INTO tasks VALUES(?,?,?,1,'ready',?,1)", (*scope, child, mandate))
+    continuity.capture(db, scope)
     mark_late_ready(db, (*scope, child), 1)
     if successor(db, scope, task, delivery).get("successor") != {
             "task": child, "revision": 1, "current_revision": 1, "state": "ready"}:
@@ -853,6 +863,7 @@ def main():
     inquiry = sub.add_parser("pending", help="inspect decisions for the current directory")
     inquiry.add_argument("--session", required=True, help="exact launcher session ID")
     inquiry.add_argument("--expect-project", help="require assigned absolute cwd and known session")
+    inquiry.add_argument("--expect-message", help="check the public message supplied on stdin against this turn")
     inquiry.add_argument("--expect-turn", help="compare only the assigned turn marker, without claiming a Stop")
     inquiry.add_argument("--expect-task", help="require the assigned task and revision")
     inquiry.add_argument("--expect-receipt", help="compare a non-secret original handoff reference")
@@ -961,6 +972,9 @@ def main():
             inquiry.error("--next requires --expect-project")
         if a.expect_turn is not None and (not a.next or not a.expect_turn.strip()):
             inquiry.error("--expect-turn requires --next and a nonempty turn ID")
+        if a.expect_message is not None and (not a.expect_turn or not a.expect_message.strip()
+                or (a.from_handoff and a.expect_receipt != a.expect_message)):
+            inquiry.error("--expect-message requires an exact turn and matching receipt for handoffs")
         if a.require_wait and not a.next:
             inquiry.error("--require-wait requires --next")
         try:
@@ -972,10 +986,15 @@ def main():
                 raise InvalidDecision("only a current human decision can be deferred")
             if a.next or a.defer:
                 result.update(follow_up(result))
+            if a.expect_message is not None:
+                result["report"] = continuity.audit(sys.stdin, a.session, a.expect_turn,
+                                                     a.expect_message, result["continuity"]["draft"])
         except (OSError, sqlite3.Error) as error:
             reason = error.strerror if isinstance(error, OSError) else str(error)
             parser.exit(1, f"pending: cannot read register: {reason}\n")
         print(json.dumps(result, ensure_ascii=False))
+        if "report" in result and result["report"].get("missing") != []:
+            parser.exit(3, "pending: invalid or incomplete report. Check the original public item.\n")
         if a.require_wait and not result["plan_check"]["wait_allowed"]:
             parser.exit(3, "pending: waiting not established. Reconcile plan_check and independent work.\n")
     else:print(json.dumps(hook(state_path(),json.load(sys.stdin)),ensure_ascii=False))
