@@ -3340,7 +3340,9 @@ Le décodeur de signature utilise un tampon de `SIGNATURE_BYTES`, taille du prot
 
 Le helper transactionnel historique a été extrait sans modifier son corps (comparaison exacte des sources avant/après, hors récepteur `self`), puis partagé avec ce cœur. `Error::CurrentWire` conserve la cause typée du codec avec code/Display/Debug fixes ; les porteurs existants conservent annulation, cause primaire et rollback. Ni retry, délai ou limite de volume n’est ajouté ; version2, singleton1 et les contrôles de nombre de lignes sont des invariants de schéma/transaction. `sqlite_*` utilise GLOB (underscore littéral), sans masquer une table utilisateur telle que `sqliteProof`.
 
-**État réel : code écrit, analyse syntaxique rustfmt seulement ; quatorze tests définis, NON EXÉCUTÉS, aucune compilation.** La recette permanente `tools/verification/recipes/enrollment-current-sqlite-core.json` vise SQLite isolé en mémoire : rejeu terminal/stale, rollback, schéma/transaction du demandeur préservés, contexte/historique altéré et annulation/cause/reprise avec un nouveau contexte. Elle ne qualifie ni WAL sur fichier, ni checkpoint/close, ni publication NOREPLACE/fsync, ni descripteurs/handle retenu, ni chargeur protégé, ni logs/console/UX réellement raccordés. Le parcours B2 fichier et B3 métier restent ouverts ; aucune acceptation, fusion main ou installation n’est déduite. La régression transactionnelle précédente doit être requalifiée sur ce changement partagé après admission de stockage.
+Pour rapprocher une issue incertaine, le nouveau chemin interne `JournalCore::confirm_batch` exige les trames originales dans leur ordre, la base et la connexion possédée. Il vérifie la chaîne, réserve SQLite avec BEGIN IMMEDIATE et compare les octets à la tête terminale sans insérer ni réparer de ligne. Il refuse un lot vide, la base seule, une tête intermédiaire ou ultérieure et les divergences. Ne pas utiliser `apply_batch` comme sonde puisqu’il peut ajouter le lot à la base. Pour C07, le futur appelant devra imposer la paire complète et vérifier le reçu indépendant. La confirmation locale ne prouve ni fraîcheur, ni autorisation du parent, ni absence d’effet ailleurs.
+
+**Candidat en source. Quinze tests définis, nouvelle révision non compilée et non exécutée.** La recette permanente `tools/verification/recipes/enrollment-current-sqlite-core.json` vise SQLite isolé en mémoire : rejeu terminal/stale, rollback, schéma/transaction du demandeur préservés, contexte/historique altéré et annulation/cause/reprise avec un nouveau contexte. Elle ne qualifie ni WAL sur fichier, ni checkpoint/close, ni publication NOREPLACE/fsync, ni descripteurs/handle retenu, ni chargeur protégé, ni logs/console/UX réellement raccordés. Le parcours B2 fichier et B3 métier restent ouverts ; aucune acceptation, fusion main ou installation n’est déduite. La régression transactionnelle précédente doit être requalifiée sur ce changement partagé après admission de stockage.
 
 ```mermaid
 flowchart LR
@@ -3350,6 +3352,9 @@ flowchart LR
  H --> C["Base attendue ou rejeu exact terminal"]
  C --> W["Événements et tête dans un COMMIT"]
  T --> E["Erreur : primaire, annulation et rollback conservés"]
+ H --> R["Confirmation seule, tête terminale et octets exacts sans ajout"]
+ R --> L["Constat local sans droit de rejeu"]
+ R -->|Écart| E
  C --> E
 ```
 

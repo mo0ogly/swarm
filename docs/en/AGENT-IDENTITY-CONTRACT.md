@@ -3056,7 +3056,9 @@ Signature decoding uses a `SIGNATURE_BYTES` protocol-sized buffer: capacity refu
 
 The legacy transaction helper was extracted without changing its body (exact source comparison excluding its self receiver), then shared with this core. `Error::CurrentWire` retains the typed codec cause with fixed code/Display/Debug; existing carriers retain cancellation, primary and rollback causes. No retry, deadline or volume policy is added. Version2, singleton1 and affected-row checks are schema/transaction invariants. GLOB uses a literal underscore in `sqlite_*` and does not hide a user table such as `sqliteProof`.
 
-**Actual state: source written and rustfmt syntax parsing only; fourteen tests defined, NOT EXECUTED, no compilation.** `tools/verification/recipes/enrollment-current-sqlite-core.json` targets isolated in-memory SQLite: terminal/stale replay, rollback, preservation of existing schema/caller transaction, wrong context/tampered history and cancellation/cause retention/recovery with a fresh context. It establishes no file-backed WAL, checkpoint/close, NOREPLACE/fsync publication, retained descriptors/connection, protected key loader or actual logs/console/UX consumer. B2 file handling and B3 business flow remain open; no acceptance, main integration or installation follows. The retained transaction regressions must be requalified on this shared change after storage admission.
+For an uncertain outcome, the internal `JournalCore::confirm_batch` path requires the ordered original frames, base and owned connection. It verifies the chain, reserves SQLite with BEGIN IMMEDIATE and compares exact bytes at the terminal head without inserting or repairing rows. It rejects empty batches, the base alone, intermediate or later heads and mismatches. Never probe with `apply_batch` as it can append at the base. For C07 the future caller must enforce the complete pair and check an independent receipt. Local confirmation establishes neither freshness nor parent permission nor absence of effects elsewhere.
+
+**Source candidate. Fifteen tests defined, new revision uncompiled and unexecuted.** `tools/verification/recipes/enrollment-current-sqlite-core.json` targets isolated in-memory SQLite: terminal/stale replay, rollback, preservation of existing schema/caller transaction, wrong context/tampered history and cancellation/cause retention/recovery with a fresh context. It establishes no file-backed WAL, checkpoint/close, NOREPLACE/fsync publication, retained descriptors/connection, protected key loader or actual logs/console/UX consumer. B2 file handling and B3 business flow remain open; no acceptance, main integration or installation follows. The retained transaction regressions must be requalified on this shared change after storage admission.
 
 ```mermaid
 flowchart LR
@@ -3066,6 +3068,9 @@ flowchart LR
  H --> C["Expected base or exact terminal replay"]
  C --> W["Events and head in one COMMIT"]
  T --> E["Retain primary, cancellation and rollback causes"]
+ H --> R["Confirm only at terminal head with exact bytes and no append"]
+ R --> L["Local observation without retry authority"]
+ R -->|Mismatch| E
  C --> E
 ```
 

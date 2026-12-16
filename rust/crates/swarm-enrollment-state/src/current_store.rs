@@ -149,6 +149,81 @@ impl JournalCore {
         })
     }
 
+    /// Verify a nonempty ordered batch against the supplied base and pins,
+    /// without touching SQLite. Return its predicted head and exact signed
+    /// frames, or the original wire/cancellation error. This grants no rights.
+    fn verify_batch(
+        &self,
+        ctx: &Context,
+        base: &current::Head,
+        raws: &[&[u8]],
+    ) -> Result<(current::Head, Vec<current::VerifiedProposal>), Error> {
+        ctx.check()?;
+        if raws.is_empty() {
+            return Err(Error::Change);
+        }
+        let mut next = base.clone();
+        let mut verified = Vec::with_capacity(raws.len());
+        for raw in raws {
+            ctx.check()?;
+            let proposal = current::verify_change(raw, &self.authority, self.project, &next)
+                .map_err(Error::CurrentWire)?;
+            next = proposal.next_head();
+            verified.push(proposal);
+        }
+        Ok((next, verified))
+    }
+
+    /// Compare all expected bytes inside the same reservation as the full
+    /// history check. Propagate cancellation, SQLite and byte-decoding errors.
+    /// A mismatch refuses even if the caller already checked the head.
+    fn match_frames(
+        ctx: &Context,
+        connection: &Connection,
+        verified: &[current::VerifiedProposal],
+    ) -> Result<(), Error> {
+        for proposal in verified {
+            ctx.check()?;
+            let stored = connection.query_row(
+                "SELECT body FROM main.enrollment_events WHERE sequence=?",
+                [proposal.sequence()],
+                |row| Ok(event_bytes(row.get_ref(0)?)),
+            )??;
+            if stored != proposal.raw() {
+                return Err(Error::Change);
+            }
+        }
+        Ok(())
+    }
+
+    /// Confirm only a complete terminal batch on an owned connection.
+    /// Reverify the supplied originals and stored history under the same pins.
+    /// Reserve SQLite as in snapshot, without appending or repairing rows.
+    /// Any other head (including the base) refuses. Preserve wire, storage,
+    /// cancellation and rollback causes. Success is a local observation only,
+    /// not an independent receipt, freshness check or authority to retry.
+    pub(crate) fn confirm_batch(
+        &self,
+        ctx: &Context,
+        connection: &Connection,
+        base: &current::Head,
+        raws: &[&[u8]],
+    ) -> Result<current::Head, Error> {
+        let (next, verified) = self.verify_batch(ctx, base, raws)?;
+        if !connection.is_autocommit() {
+            return Err(Error::State);
+        }
+        Journal::configure(ctx, connection)?;
+        transaction(ctx, connection, |connection| {
+            let loaded = self.load(ctx, connection)?;
+            if loaded.head != next {
+                return Err(Error::Head);
+            }
+            Self::match_frames(ctx, connection, &verified)?;
+            Ok(loaded.head)
+        })
+    }
+
     /// Validate the complete nonempty batch before storage, then atomically
     /// append it only at the independently supplied base. Exact byte-for-byte
     /// replay is accepted only at that batch's terminal head. A later journal
@@ -163,19 +238,7 @@ impl JournalCore {
         base: &current::Head,
         raws: &[&[u8]],
     ) -> Result<current::Head, Error> {
-        ctx.check()?;
-        if raws.is_empty() {
-            return Err(Error::Change);
-        }
-        let mut next = base.clone();
-        let mut verified = Vec::with_capacity(raws.len());
-        for raw in raws {
-            ctx.check()?;
-            let proposal = current::verify_change(raw, &self.authority, self.project, &next)
-                .map_err(Error::CurrentWire)?;
-            next = proposal.next_head();
-            verified.push(proposal);
-        }
+        let (next, verified) = self.verify_batch(ctx, base, raws)?;
         // An existing transaction belongs to its caller; never roll it back.
         if !connection.is_autocommit() {
             return Err(Error::State);
@@ -184,16 +247,7 @@ impl JournalCore {
         transaction(ctx, connection, |connection| {
             let mut loaded = self.load(ctx, connection)?;
             if loaded.head == next {
-                for proposal in &verified {
-                    let stored = connection.query_row(
-                        "SELECT body FROM main.enrollment_events WHERE sequence=?",
-                        [proposal.sequence()],
-                        |row| Ok(event_bytes(row.get_ref(0)?)),
-                    )??;
-                    if stored != proposal.raw() {
-                        return Err(Error::Change);
-                    }
-                }
+                Self::match_frames(ctx, connection, &verified)?;
                 return Ok(loaded.head);
             }
             if &loaded.head != base {
@@ -217,14 +271,7 @@ impl JournalCore {
             }
             // Read back and authenticate final MAIN contents before COMMIT.
             if self.load(ctx, connection)?.head != next { return Err(Error::Head); }
-            for proposal in &verified {
-                ctx.check()?;
-                let stored = connection.query_row(
-                    "SELECT body FROM main.enrollment_events WHERE sequence=?",
-                    [proposal.sequence()], |row| Ok(event_bytes(row.get_ref(0)?)),
-                )??;
-                if stored != proposal.raw() { return Err(Error::Change); }
-            }
+            Self::match_frames(ctx, connection, &verified)?;
             Ok(next.clone())
         })
     }
@@ -309,6 +356,50 @@ mod tests {
         current::verify_change(raw, &core.authority, PROJECT, base)
             .expect("pure control verifies")
             .next_head()
+    }
+
+    /// A valid terminal pair must be observable without applying it to an
+    /// empty or partially advanced journal. Independent writes build the
+    /// fixtures. Only a separate, explicit append may complete the pair.
+    #[test]
+    fn confirmation_never_appends_at_base_or_intermediate_head() {
+        let (ctx, connection, key, core) = fixture();
+        let base = current::Head::genesis();
+        let first = proposal(&key, &core, &base, "first");
+        let one = next(&core, &base, &first);
+        let second = proposal(&key, &core, &one, "second");
+        let pair = [first.as_slice(), second.as_slice()];
+        let terminal = core.apply_batch(&ctx, &connection, &base, &pair).unwrap();
+        let confirm = |db: &Connection| core.confirm_batch(&ctx, db, &base, &pair);
+        assert_eq!(confirm(&connection).unwrap(), terminal);
+
+        connection.execute_batch("BEGIN").unwrap();
+        assert!(matches!(confirm(&connection), Err(Error::State)));
+        assert!(!connection.is_autocommit());
+        connection.execute_batch("ROLLBACK").unwrap();
+        assert_eq!(confirm(&connection).unwrap(), terminal);
+
+        let other = Connection::open_in_memory().unwrap();
+        core.initialize_unpublished(&ctx, &other).unwrap();
+        assert!(matches!(confirm(&other), Err(Error::Head)));
+        assert_eq!(core.snapshot(&ctx, &other).unwrap(), (base.clone(), Vec::<String>::new()));
+        core.apply_batch(&ctx, &other, &base, &[&first]).unwrap();
+        assert!(matches!(confirm(&other), Err(Error::Head)));
+        assert_eq!(core.snapshot(&ctx, &other).unwrap(), (one.clone(), vec!["first".to_owned()]));
+        core.apply_batch(&ctx, &other, &one, &[&second]).unwrap();
+        assert_eq!(confirm(&other).unwrap(), terminal);
+
+        assert!(matches!(core.confirm_batch(&ctx, &other, &base, &[]), Err(Error::Change)));
+        let alternate = proposal(&key, &core, &one, "alternate");
+        assert!(matches!(
+            core.confirm_batch(&ctx, &other, &base, &[&first, &alternate]),
+            Err(Error::Head)
+        ));
+        assert_eq!(confirm(&other).unwrap(), terminal);
+        let third = proposal(&key, &core, &terminal, "third");
+        let later = core.apply_batch(&ctx, &other, &terminal, &[&third]).unwrap();
+        assert!(matches!(confirm(&other), Err(Error::Head)));
+        assert_eq!(core.snapshot(&ctx, &other).unwrap().0, later);
     }
 
     #[test]
