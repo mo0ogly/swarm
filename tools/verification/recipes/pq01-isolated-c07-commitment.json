@@ -8,6 +8,7 @@
     "rust/crates/*/src/**/*",
     "rust/crates/swarm-engine/config/**/*",
     "tests/fixture_area.py",
+    "tests/fixtures/paea_provisioning_request.json",
     "tools/verification/recipe.py",
     "tools/verification/build_storage.py",
     "tools/verification/cargo_space_guard.py",

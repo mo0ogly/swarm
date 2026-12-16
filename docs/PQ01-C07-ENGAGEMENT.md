@@ -32,3 +32,5 @@ Après une issue incertaine, conserver l'intention et les deux trames originales
 La [recette Linux du lot privé](../tools/verification/recipes/pq01-isolated-c07-commitment.json) sélectionne uniquement le test de bibliothèque `authenticated_startup::hybrid::commitment::tests::private_pair_binding_and_readback` par son nom exact. Elle exige le nom réussi, un test passé et aucun échec ou test ignoré. La [rotation des droits](../tools/verification/recipes/pq01-isolated-c07.json) reste une recette indépendante.
 
 Après autorisation de compilation, admettre la cible Cargo externe, le cache et les temporaires sur SWARM2, conserver la réserve hôte et volume après sorties, puis vérifier les preuves avec le lecteur de recettes. Le témoin synthétique et ses refus portent sur les octets en mémoire. Ils ne prouvent ni l’autorité du parent à l’écriture, ni une transaction SQLite, ni une reprise en service.
+
+La compilation de la bibliothèque de test intègre `tests/fixtures/paea_provisioning_request.json` dans trois tests de provisionnement. Conserver cette entrée dans la recette même avec un filtre sur un seul test.

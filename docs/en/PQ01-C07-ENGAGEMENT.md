@@ -32,3 +32,5 @@ On uncertain outcome, retain the intent and both original frames. Reconcile the 
 The [Linux private batch recipe](../../tools/verification/recipes/pq01-isolated-c07-commitment.json) selects only the library test `authenticated_startup::hybrid::commitment::tests::private_pair_binding_and_readback` by its exact name. It requires the named success, one pass, no failure and no ignored test. [Grant rotation](../../tools/verification/recipes/pq01-isolated-c07.json) remains independent.
 
 Once compilation is authorized, admit the external Cargo target, cache and scratch directories on SWARM2, retain both host and volume reserves after output and verify the evidence with the recipe reader. The synthetic control and refusals cover in-memory bytes only. They do not establish parent authority at commit time, a SQLite transaction or live recovery.
+
+The library test target embeds `tests/fixtures/paea_provisioning_request.json` in three provisioning tests at compile time. Keep it in the source inventory even when filtering to one test.
