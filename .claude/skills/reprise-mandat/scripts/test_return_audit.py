@@ -112,3 +112,35 @@ class ReturnAudit(unittest.TestCase):
             self.assertFalse(self.check()["wait_allowed"])
         self.publish(report)
         self.assertTrue(self.check()["wait_allowed"])
+
+    def test_execution_hold_never_hides_preparation(self):
+        """Refuse the old false wait, identify independent work and recover."""
+        report = self.report()
+        self.publish(report)
+        self.assertTrue(self.check()["wait_allowed"])
+        stages = report["stages"]
+        stages["recipe"] = dict(stages["observation"], evidence="execution deferred")
+        self.publish(report)
+        view = self.cli("pending", "--next", "--require-wait", code=3)
+        self.assertIn("apex_preparation_missing", str(view["plan_check"]["checks"]))
+        self.assertEqual(view["next_checks"][0]["check"], "review_preparation_before_wait")
+        self.assertNotIn("private-", str(hook(self.path, self.stop)))
+        stages["preparation"] = dict(state="verified", evidence="reviewed selection")
+        self.publish(report)
+        self.assertTrue(self.check()["wait_allowed"])
+        stages["preparation"] = dict(state="todo", task="selection", revision=1,
+                                     owner="parent", evidence="missing independent case")
+        self.publish(report)
+        view = self.cli("pending", "--next", "--require-wait", code=3)
+        self.assertIn(dict(task="selection", revision=1, check="verify_missing_assignment_no_dispatch"),
+                      view["next_checks"])
+        self.assertFalse(view["ready"])
+        stages["preparation"] = dict(state="verified", evidence="selection tied to source")
+        self.publish(report)
+        self.assertTrue(self.check()["wait_allowed"])
+        stages["preparation"] = dict(stages["recipe"])
+        self.publish(report)
+        self.assertFalse(self.check()["wait_allowed"])
+        stages["preparation"]["evidence"] = "same hold explicitly covers preparation"
+        self.publish(report)
+        self.assertTrue(self.check()["wait_allowed"])

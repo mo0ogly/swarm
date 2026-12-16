@@ -123,6 +123,31 @@ Ici B interdit l’attente. Vérifier le mandat et l’absence de tentative, pui
 
 **EN** · Check APEX on every resumption, assignment, return and before waiting. Pass the applicable protections to each child on its next authorized assignment. Verify acknowledgement and application separately. Trace the non-test caller and account for source, recipe, installation and live observation. A missing, stale or incomplete review prevents an otherwise matching wait after a recorded return. An unassigned step requires reconciliation, never blind dispatch. A manual review remains necessary on older installations and to establish the truth of every reference.
 
+### Préparer une recette dont l’exécution est différée
+
+Quand `apex.stages.recipe.state` vaut `blocked`, ajouter à `stages` une entrée
+`preparation` avec sa propre preuve. L’ancien format reste lisible. Son attente
+est refusée si cette entrée manque ou répète la preuve du blocage.
+`pending --next --require-wait` rend alors 3 et indique
+`review_preparation_before_wait`. Le rappel ne donne aucun droit.
+
+Vérifier la source, le sélecteur et l’appelant réel avant de déclarer
+`{"state":"verified","evidence":"<référence exacte de préparation relue>"}`.
+Pour une préparation encore due, déclarer `todo` avec `task`, `revision`,
+`owner` et `evidence`. Rapprocher les tentatives et mandats existants. Si
+la suite est neuve et autorisée, la lier à la remise avec `--follow-task`
+et `--follow-evidence`, puis l’engager une seule fois. Une attribution
+préexistante exige la lecture de son retour. Une issue incertaine exige
+un rapprochement sans renvoi. Un vrai blocage de la préparation exige
+`blocked` avec sa décision, son propriétaire et son déclencheur concordants.
+Justifier `excluded` par le périmètre. Ne pas déduire une exécution de la préparation.
+
+**EN** · A blocked recipe requires a separate `preparation` stage. A missing
+or repeated hold reference prevents waiting. Use the existing stage fields
+and check the owner and original evidence. Bind a new authorized step once,
+then act on it. Reconcile existing or uncertain effects without reissuing.
+The reader checks declarations and cannot authenticate the references.
+
 ### Recette PARENT-SUITE v1
 
 Le manifeste `tools/verification/recipes/pq01-desktop-readers.json` comporte trois étapes pour les lecteurs, le pont et la [capture intégrée](../scripts/test_desktop_pipeline.py). Vérifier la réserve sur l’hôte et le volume selon le [contrat du pilote](desktop.md#pilote-extérieur) avant toute exécution et jusqu’à la fin des écritures. Comparer les sources du lanceur et du résolveur de temporaires aux entrées effectivement déclarées. Une garde du lanceur inférieure à la réserve de la recette ne suffit pas.

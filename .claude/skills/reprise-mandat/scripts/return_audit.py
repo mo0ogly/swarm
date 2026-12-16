@@ -27,6 +27,8 @@ def validate(report, scope):
     The supervisor distinguishes a local return from a child's return. A
     separate acknowledgement and application reference are required for the
     latter. An outstanding step must name an exact responsible task.
+    Legacy reports stay readable. Inspect preparation separately when a
+    recipe is on hold so that pending can identify the omitted stage.
     """
     require(type(report) is dict and set(report) == {"snapshot", "analysis", "plan", "delivery", "stages"})
     require(reference(report["snapshot"]) and re.fullmatch("[0-9a-f]{64}", report["snapshot"]))
@@ -42,7 +44,7 @@ def validate(report, scope):
         require(d["thread"] != scope[1] and d["protection"] == PROTECTION)
         require(len({d["ack"], d["application"], d["receipt"]}) == 3)
     stages = report["stages"]
-    require(type(stages) is dict and set(stages) == STAGES)
+    require(type(stages) is dict and set(stages) in (STAGES, STAGES | {"preparation"}))
     for name, stage in stages.items():
         require(type(stage) is dict and reference(stage.get("evidence")))
         status = stage.get("state")
@@ -65,7 +67,9 @@ def inspect(db, scope, plan, rows, outcomes, sources, report):
     Run before an otherwise matching wait. Cover every handoff, including a
     return omitted from all lists. A changed scope, receipt, decision, plan
     or independent criterion invalidates the previous assessment. Reminder
-    consumption alone does not. Return private diagnostics, never permissions.
+    consumption alone does not. A blocked recipe requires independent evidence
+    of preparation, including any remaining task. Return private diagnostics,
+    never permissions, and make no changes to the underlying decisions.
     """
     missing = ([{"check": "apex_history_invalid"}], {}) if report else ([], {})
     if not known(db, "verified_returns"):
@@ -102,7 +106,16 @@ def inspect(db, scope, plan, rows, outcomes, sources, report):
         if owner and (d["mode"] != "delegated" or owner[0] != d["thread"]):
             return [dict(current, check="apex_delegation_mismatch")], info
     checks = []
-    for stage in report["stages"].values():
+    stages = report["stages"]
+    # A deferred run proves nothing about preparation. Keep old reports
+    # readable but refuse an idle verdict until the supervisor reviews that
+    # independent work. Never derive an assignment or replay from a hold.
+    if stages["recipe"]["state"] == "blocked":
+        preparation = stages.get("preparation")
+        if (preparation is None or
+                preparation["evidence"].strip() == stages["recipe"]["evidence"].strip()):
+            checks.append(dict(current, check="apex_preparation_missing"))
+    for stage in stages.values():
         if stage["state"] not in ("todo", "blocked"):
             continue
         name, rev = stage["task"], stage["revision"]

@@ -648,7 +648,8 @@ def follow_up(view):
     ordinary waits. Always return the APEX instruction, including when there
     are no open items. It reports no verdict. Surface outdated assessments
     without echoing evidence.
-    Retain reserved or ready work and private omission checks.
+    Retain reserved or ready work and private omission checks. Surface a
+    missing independent preparation review without disclosing its evidence.
     An omission never grants execution. The operator must review the mandate,
     actual owners, effects and receipts even when every declared wait matches.
     """
@@ -669,6 +670,8 @@ def follow_up(view):
         if item["check"] in ("result_not_planned", "check_assignment", "apex_assignment_missing"):
             missing.append(dict(task=item["task"], revision=item["revision"],
                                 check="verify_missing_assignment_no_dispatch"))
+        elif item["check"] == "apex_preparation_missing":
+            missing.append({**item, "check": "review_preparation_before_wait"})
         elif item["check"].startswith("apex_"):
             missing.append({**item, "check": "review_apex_before_wait"})
     local = coordination(view)

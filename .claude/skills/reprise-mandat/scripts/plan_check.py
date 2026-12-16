@@ -365,7 +365,11 @@ def plan_hint(view):
     """Give session-scoped hook guidance without identifiers or authority to act."""
     n = len(view["checks"])
     reasons = {item["check"] for item in view["checks"]}
-    if any(code.startswith("apex_") for code in reasons):
+    if "apex_preparation_missing" in reasons:
+        result = ("APEX : la recette est bloquée. Vérifier séparément la préparation possible "
+                  "et son propriétaire. Engager une seule fois la suite autorisée après contrôle "
+                  "du mandat et des reçus. En cas d’effet incertain, rapprocher sans rejouer.")
+    elif any(code.startswith("apex_") for code in reasons):
         result = ("Revue APEX des suites manquante, périmée ou incomplète. Relire la remise originale, "
                   "vérifier le vrai appelant, l’application des protections par la fille et les étapes indépendantes. "
                   "Inscrire et traiter la suite oubliée avant l’attente. Ne jamais recopier une empreinte seule.")
