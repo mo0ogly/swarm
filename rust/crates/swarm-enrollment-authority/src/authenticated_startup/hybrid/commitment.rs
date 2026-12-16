@@ -108,6 +108,31 @@ impl EnrollmentParent {
     }
 }
 
+/// Separate signature context for the synthetic observation protocol.
+const RECEIPT_DOMAIN: &[u8] = b"swarm-personal-observed-v1\0";
+
+/// Canonical digest of the verifier challenge, approved batch and observed H2.
+/// This pure encoding does not authenticate the observer or generate freshness.
+fn observation(challenge: &[u8; 32], batch: &[u8; 64], head: &current::Head) -> [u8; 64] {
+    let mut hash = Sha512::new();
+    hash.update(challenge);
+    hash.update(batch);
+    hash.update(head.sequence().to_be_bytes());
+    field(&mut hash, head.digest().as_bytes());
+    hash.finalize().into()
+}
+
+/// Borrowed evidence. The observer pin and challenge come from the verifier,
+/// never from the receipt. Physical independence remains a deployment check.
+#[derive(Clone, Copy)]
+struct Witness<'a> {
+    observer: &'a current::Authority,
+    challenge: &'a [u8; 32],
+    bound: &'a [u8; 64],
+    head: &'a current::Head,
+    signature: &'a [u8],
+}
+
 /// Independently pinned inputs. The parent journal serializes local withdrawal
 /// only. Its expected head and the hybrid issuer must not come from the frames.
 struct Parent<'a> {
@@ -232,7 +257,8 @@ impl Batch<'_> {
 
     /// Reconcile original signed frames with an exact journal readback and
     /// a separately supplied (commitment, terminal head) observation. The caller
-    /// must establish provenance and freshness. No write, signing or retry.
+    /// must pin a separate observer and a fresh challenge. Verify both signature
+    /// components, preserving typed causes. No write, signing or retry.
     /// Missing or divergent input is not evidence that the effect was absent.
     fn reconcile_terminal(
         &self,
@@ -240,14 +266,25 @@ impl Batch<'_> {
         issuer: &current::Authority,
         approval: &[u8],
         observed: &current::Head,
-        witness: Option<(&[u8; 64], &current::Head)>,
+        witness: Option<Witness<'_>>,
     ) -> Result<(), Error> {
         let (terminal, digest) = self.checked_pair(frames[0], frames[1], issuer, approval)?;
-        let (bound, head) = witness.ok_or(Error::Context)?;
-        if observed != &terminal || head != observed || bound != &digest {
+        let w = witness.ok_or(Error::Context)?;
+        if observed != &terminal || w.head != observed || w.bound != &digest {
             return Err(Error::Context);
         }
-        Ok(())
+        let split = hybrid::ED25519_PUBLIC_BYTES;
+        let (ed, ml) = w.observer.public_bytes().split_at(split);
+        for signer in [issuer, self.authority] {
+            let (other_ed, other_ml) = signer.public_bytes().split_at(split);
+            if ed == other_ed || ml == other_ml {
+                return Err(Error::Context);
+            }
+        }
+        let key = VerifyingKey::from_bytes(w.observer.public_bytes()).map_err(Error::Signature)?;
+        let proof = Signature::from_bytes(w.signature).map_err(Error::Signature)?;
+        let message = observation(w.challenge, w.bound, w.head);
+        key.verify(RECEIPT_DOMAIN, &message, &proof).map_err(Error::Signature)
     }
 
     /// Reject bad frames before journal access. Under the parent write lock,
@@ -452,12 +489,41 @@ mod tests {
             let check = |read, witness| {
                 batch.reconcile_terminal(frames, &issuer, &approval, read, witness)
             };
-            let matching = Some((&digest, &actual));
+            let observer = SigningKey::from_seeds(&[9; 32], &[10; 32]);
+            let observer_pin = pin(&observer);
+            let challenge = [11; 32];
+            let message = observation(&challenge, &digest, &actual);
+            let proof = observer.sign(RECEIPT_DOMAIN, &message).unwrap().to_bytes();
+            let witness = Witness {
+                observer: &observer_pin, challenge: &challenge, bound: &digest,
+                head: &actual, signature: &proof,
+            };
+            let matching = Some(witness);
             check(&observed, matching).unwrap();
             assert!(matches!(check(&observed, None), Err(Error::Context)));
             assert!(matches!(check(&base, matching), Err(Error::Context)));
-            assert!(matches!(check(&observed, Some((&digest, &base))), Err(Error::Context)));
-            assert!(matches!(check(&observed, Some((&other_digest, &actual))), Err(Error::Context)));
+            assert!(matches!(check(&observed, Some(Witness { head: &base, ..witness })), Err(Error::Context)));
+            assert!(matches!(check(&observed, Some(Witness { bound: &other_digest, ..witness })), Err(Error::Context)));
+            let old = [12; 32];
+            assert!(matches!(check(&observed, Some(Witness { challenge: &old, ..witness })),
+                Err(Error::Signature(_))));
+            for index in [0, ED25519_SIGNATURE_BYTES] {
+                let mut damaged = proof.clone();
+                damaged[index] ^= 1;
+                assert!(matches!(batch.reconcile_terminal(frames, &issuer, &approval, &observed, Some(Witness { signature: &damaged, ..witness })),
+                    Err(Error::Signature(_))));
+            }
+            for overlap in [
+                SigningKey::from_seeds(&[1; 32], &[13; 32]),
+                SigningKey::from_seeds(&[14; 32], &[4; 32]),
+            ] {
+                let reused = pin(&overlap);
+                let signed = overlap.sign(RECEIPT_DOMAIN, &message).unwrap().to_bytes();
+                assert!(matches!(batch.reconcile_terminal(
+                    frames, &issuer, &approval, &observed,
+                    Some(Witness { observer: &reused, signature: &signed, ..witness }),
+                ), Err(Error::Context)));
+            }
             assert!(batch.reconcile_terminal(
                 [frames[1], frames[0]], &issuer, &approval, &observed, matching,
             ).is_err());
