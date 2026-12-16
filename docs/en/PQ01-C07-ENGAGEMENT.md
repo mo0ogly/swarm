@@ -52,3 +52,5 @@ The fixture opens a dedicated enrollment parent. Its public key and project pair
 After reopening, `reconcile_terminal` verifies the originals and hybrid approval again, then compares the observed H2 with the witness commitment and head. Missing or divergent data never permits replay. The fixture uses synthetic witness values and does not prove independence.
 
 In the fixture, the verifier supplies the observer pin and a 32-byte challenge. Both receipt signatures cover SHA-512 of challenge || C || I(H2.sequence) || F(H2.digest) under `swarm-personal-observed-v1` followed by NUL. Sharing either key component with the journal or approval signer refuses. Challenge freshness and observer privileges remain unproven in operation.
+
+In the C07 fixture, `ObservationRequest::issue` obtains an OS challenge without fallback and retains the observer pin, C and H2. `finish` consumes it before verification, even on refusal. A new observation needs a new challenge without reapplying the batch. Pure comparison remains repeatable. This local guard does not cover process copies or memory rollback and has no live service caller.

@@ -26,6 +26,8 @@ pub struct Batch<'a> {
 /// Structural or cryptographic refusal before any effect. Only expose the
 /// outer label to logs. Nested causes are for protected inspection.
 pub enum Error {
+    Random(getrandom::Error),
+    Spent,
     Context,
     Bootstrap(personal::Error),
     Credential(credentials::Error),
@@ -37,6 +39,8 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::Random(_) => "observation challenge unavailable",
+            Self::Spent => "observation challenge already consumed",
             Self::Context => "personal batch context refused",
             Self::Bootstrap(_) => "personal batch bootstrap refused",
             Self::Credential(_) => "personal batch credential refused",
@@ -56,7 +60,8 @@ impl fmt::Debug for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Context => None,
+            Self::Random(e) => Some(e),
+            Self::Spent | Self::Context => None,
             Self::Bootstrap(e) => Some(e),
             Self::Credential(e) => Some(e),
             Self::Revoke(e) | Self::Enroll(e) => Some(e),
@@ -131,6 +136,56 @@ struct Witness<'a> {
     bound: &'a [u8; 64],
     head: &'a current::Head,
     signature: &'a [u8],
+}
+
+/// Single local verification request. Never serialize or reconstruct it from
+/// the receipt. This does not protect against a fork or a process snapshot.
+struct ObservationRequest<'a> {
+    observer: &'a current::Authority,
+    pending: Option<[u8; 32]>,
+    expected: [u8; 64],
+    terminal: current::Head,
+}
+
+impl<'a> ObservationRequest<'a> {
+    /// Pin the expected batch and head and return a public challenge alongside
+    /// its owner. OS randomness failures refuse issuance without a fallback.
+    fn issue(
+        observer: &'a current::Authority,
+        expected: [u8; 64],
+        terminal: &current::Head,
+    ) -> Result<(Self, [u8; 32]), Error> {
+        let mut nonce = [0; 32];
+        getrandom::fill(&mut nonce).map_err(Error::Random)?;
+        Ok((Self {
+            observer,
+            pending: Some(nonce),
+            expected,
+            terminal: terminal.clone(),
+        }, nonce))
+    }
+
+    /// Consume before checking any untrusted response, even on refusal. Verify
+    /// the originals, observed terminal head and detached witness. No signing,
+    /// journal append or retry. A lost response requires another observation.
+    fn finish(
+        &mut self,
+        batch: &Batch<'_>,
+        frames: [&[u8]; 2],
+        issuer: &current::Authority,
+        approval: &[u8],
+        observed: &current::Head,
+        signature: &[u8],
+    ) -> Result<(), Error> {
+        let nonce = self.pending.take().ok_or(Error::Spent)?;
+        batch.reconcile_terminal(frames, issuer, approval, observed, Some(Witness {
+            observer: self.observer,
+            challenge: &nonce,
+            bound: &self.expected,
+            head: &self.terminal,
+            signature,
+        }))
+    }
 }
 
 /// Independently pinned inputs. The parent journal serializes local withdrawal
@@ -491,6 +546,24 @@ mod tests {
             };
             let observer = SigningKey::from_seeds(&[9; 32], &[10; 32]);
             let observer_pin = pin(&observer);
+            // The one-shot owner is distinct from the repeatable pure verifier.
+            let issue = || ObservationRequest::issue(&observer_pin, digest, &actual).unwrap();
+            let sign = |nonce| observer.sign(
+                RECEIPT_DOMAIN, &observation(nonce, &digest, &actual),
+            ).unwrap().to_bytes();
+            let finish = |request: &mut ObservationRequest<'_>, proof: &[u8]| {
+                request.finish(&batch, frames, &issuer, &approval, &observed, proof)
+            };
+            let (mut first, nonce) = issue();
+            let response = sign(&nonce);
+            finish(&mut first, &response).unwrap();
+            assert!(matches!(finish(&mut first, &response), Err(Error::Spent)));
+            let (mut second, fresh) = issue();
+            assert_ne!(nonce, fresh);
+            assert!(matches!(finish(&mut second, &response), Err(Error::Signature(_))));
+            assert!(matches!(finish(&mut second, &sign(&fresh)), Err(Error::Spent)));
+            let (mut recovery, renewed) = issue();
+            finish(&mut recovery, &sign(&renewed)).unwrap();
             let challenge = [11; 32];
             let message = observation(&challenge, &digest, &actual);
             let proof = observer.sign(RECEIPT_DOMAIN, &message).unwrap().to_bytes();
