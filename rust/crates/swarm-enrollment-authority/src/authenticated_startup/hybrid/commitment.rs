@@ -251,6 +251,19 @@ mod tests {
         let end = check(&revoke, &enroll, &approval).unwrap();
         assert_eq!(end.sequence(), base.sequence() + 2);
 
+        // Keep both frames and the approval intact. Never print private digests.
+        let swapped = personal::Bootstrap {
+            proof_commitment: "c".repeat(64),
+            ..bootstrap.clone()
+        };
+        let changed = Batch { bootstrap: &swapped, ..batch };
+        assert!(changed.commit(&body).unwrap() != digest);
+        assert!(matches!(
+            changed.verify_pair(&revoke, &enroll, &issuer, &approval),
+            Err(Error::Signature(hybrid::Error::SignatureInvalid))
+        ));
+        assert!(check(&revoke, &enroll, &approval).unwrap() == end);
+
         for index in [0, ED25519_SIGNATURE_BYTES] {
             let mut bad = approval.clone();
             bad[index] ^= 1;

@@ -21,6 +21,8 @@ The protected caller supplies the 32-byte project, full hybrid journal public ke
 
 ## Transaction boundary
 
+After a valid control, the source regression changes only `proof_commitment`, requires rejection of the detached signature, then checks that the originals yield H2 again without printing private digests.
+
 No production caller uses this module. The reservation in `hybrid::Signer::propose` ends before the B2 transaction. Byte verification therefore guarantees neither freshness nor unspent authority. Before signing and at the point of effect, the future consumer must check the independent anchor, delegation and active parent. Serialize this check with the effect. Prior revocation of the parent alone, unresolved concurrent ordering or an unknown anchor must prevent the write.
 
 On uncertain outcome, retain the intent and both original frames. Reconcile the head, exact batch and receipt under independent authority. At matching H2 observe without reissuing. At H0 require established absence of effect and current rights before atomic application. At H1 or on divergence stop for reconciliation. The source test covers pure readback only. It cannot establish this transaction, rollback resistance or PRE-02.
