@@ -1024,22 +1024,24 @@ impl JournalFixture {
     }
 
     /// Close and independently reopen by path, confirm the exact pair twice
-    /// without writing and remove the private fixture. Panic on any failure.
+    /// without writing and remove the private fixture. Return the observed
+    /// terminal head for reconciliation. Panic on any failure.
     pub fn verify_reopen(
         self,
         ctx: &Context,
         base: &current::Head,
         pair: [&[u8]; 2],
         expected: &current::Head,
-    ) {
+    ) -> current::Head {
         let mut owner = self.owner;
         owner.close().unwrap();
         let path = self.dir.path().join("child.sqlite");
         let mut journal = existing::Existing::open(ctx, &path, self.core).unwrap();
-        for _ in 0..2 {
-            assert!(&journal.confirm(ctx, base, &pair).unwrap() == expected);
-        }
+        let observed = journal.confirm(ctx, base, &pair).unwrap();
+        assert!(&observed == expected);
+        assert!(journal.confirm(ctx, base, &pair).unwrap() == observed);
         journal.close().unwrap();
         self.dir.close().unwrap();
+        observed
     }
 }

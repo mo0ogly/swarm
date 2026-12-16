@@ -230,6 +230,26 @@ impl Batch<'_> {
         Ok((second.next_head(), digest))
     }
 
+    /// Reconcile original signed frames with an exact journal readback and
+    /// a separately supplied (commitment, terminal head) observation. The caller
+    /// must establish provenance and freshness. No write, signing or retry.
+    /// Missing or divergent input is not evidence that the effect was absent.
+    fn reconcile_terminal(
+        &self,
+        frames: [&[u8]; 2],
+        issuer: &current::Authority,
+        approval: &[u8],
+        observed: &current::Head,
+        witness: Option<(&[u8; 64], &current::Head)>,
+    ) -> Result<(), Error> {
+        let (terminal, digest) = self.checked_pair(frames[0], frames[1], issuer, approval)?;
+        let (bound, head) = witness.ok_or(Error::Context)?;
+        if observed != &terminal || head != observed || bound != &digest {
+            return Err(Error::Context);
+        }
+        Ok(())
+    }
+
     /// Reject bad frames before journal access. Under the parent write lock,
     /// require the exact active generation and raw C, then run one synchronous
     /// action on the original pair and the canonical approved bootstrap.
@@ -427,7 +447,21 @@ mod tests {
             assert!(matches!(outcome.reservation, Err(state::Error::Canceled)));
             let actual = outcome.action.unwrap().unwrap();
             assert_eq!(actual.sequence(), base.sequence() + 2);
-            child.verify_reopen(&ctx, &base, frames, &actual);
+            let observed = child.verify_reopen(&ctx, &base, frames, &actual);
+            // Synthetic values exercise the comparison, not observer provenance.
+            let check = |read, witness| {
+                batch.reconcile_terminal(frames, &issuer, &approval, read, witness)
+            };
+            let matching = Some((&digest, &actual));
+            check(&observed, matching).unwrap();
+            assert!(matches!(check(&observed, None), Err(Error::Context)));
+            assert!(matches!(check(&base, matching), Err(Error::Context)));
+            assert!(matches!(check(&observed, Some((&digest, &base))), Err(Error::Context)));
+            assert!(matches!(check(&observed, Some((&other_digest, &actual))), Err(Error::Context)));
+            assert!(batch.reconcile_terminal(
+                [frames[1], frames[0]], &issuer, &approval, &observed, matching,
+            ).is_err());
+            check(&observed, matching).unwrap();
             assert_eq!(writer.snapshot(&ctx).unwrap().0, live);
             return;
         }
