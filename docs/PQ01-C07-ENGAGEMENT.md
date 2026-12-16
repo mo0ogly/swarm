@@ -44,3 +44,5 @@ La [recette ciblée](../tools/verification/recipes/pq01-isolated-c07-reservation
 ## pq01-isolated-c07-durable (Linux, `journal-test-fixtures`)
 
 Deux journaux WAL privés. Le test écrit la paire dans le second sous réservation du premier, annule après écriture, ferme et confirme deux fois les mêmes octets après réouverture. Aucune réapplication. Le banc exige un répertoire temporaire admis. Il ne prouve ni atomicité entre bases, ni résistance à une panne, ni autorité indépendante, ni installation.
+
+Pour la paire C07, `replace_active` vérifie dans la transaction SQLite que la cible de la révocation est active et contient exactement le corps initial approuvé. Un autre engagement, même signé, échoue avant insertion. Ce contrôle local ne prouve ni la fraîcheur externe ni la connaissance du secret.

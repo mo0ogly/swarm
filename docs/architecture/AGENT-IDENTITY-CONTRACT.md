@@ -3428,3 +3428,5 @@ sequenceDiagram
 ```
 
 Sur la connexion conservée, `append_fresh` exige la tête initiale dans la transaction. Un lot déjà présent renvoie `Head`, même identique. Pour résoudre une issue incertaine, `confirm` vérifie les originaux sans les réappliquer. Le noyau historique `apply_batch` garde sa sémantique de répétition exacte. Seul le banc C07 exerce cette liaison, sans habilitation réelle.
+
+Pour la paire C07, `replace_active` vérifie dans la transaction SQLite que la cible de la révocation est active et contient exactement le corps initial approuvé. Un autre engagement, même signé, échoue avant insertion. Ce contrôle local ne prouve ni la fraîcheur externe ni la connaissance du secret.

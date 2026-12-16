@@ -196,8 +196,9 @@ impl Batch<'_> {
 
     /// Reject bad frames before journal access. Under the parent write lock,
     /// require the exact active generation and raw C, then run one synchronous
-    /// action on the original pair. The trusted sink must check H0, bootstrap
-    /// and independent freshness and complete its transaction before returning.
+    /// action on the original pair and the canonical approved bootstrap.
+    /// The trusted sink must check H0, the active bootstrap in its transaction
+    /// and independent freshness before completing the transaction.
     /// Never queue work or retry on either error. No distributed atomicity.
     fn with_reserved_effect<T, E>(
         &self,
@@ -205,15 +206,16 @@ impl Batch<'_> {
         parent: Parent<'_>,
         frames: [&[u8]; 2],
         signature: &[u8],
-        apply: impl FnOnce(&current::Head, [&[u8]; 2], &current::Head) -> Result<T, E>,
+        apply: impl FnOnce(&current::Head, [&[u8]; 2], &current::Head, &[u8]) -> Result<T, E>,
     ) -> Result<Outcome<T, E>, Error> {
         let (end, digest) = self.checked_pair(frames[0], frames[1], parent.issuer, signature)?;
+        let expected = personal::encode_bootstrap(self.bootstrap).map_err(Error::Bootstrap)?;
         let mut action = None;
         let reservation = parent.journal.with_active(ctx, parent.expected, self.grant, |record| {
             if record.enrolled_sequence != self.generation || record.body.as_slice() != digest {
                 return Err(state::Error::Context);
             }
-            action = Some(apply(self.base, frames, &end));
+            action = Some(apply(self.base, frames, &end, &expected));
             Ok(())
         });
         Ok(Outcome { reservation, action })
@@ -333,11 +335,37 @@ mod tests {
         #[cfg(feature = "journal-test-fixtures")]
         if durable {
             let child = state::JournalFixture::seed(&ctx, authority.clone(), project, &start, &base);
+            // A correctly signed grant for a different bootstrap must not
+            // consume the real one, even with matching generation and H0.
+            let different = personal::Bootstrap {
+                proof_commitment: "c".repeat(64),
+                ..bootstrap.clone()
+            };
+            let wrong_batch = Batch { bootstrap: &different, ..batch };
+            let other_digest = wrong_batch.commit(&body).unwrap();
+            let other_approval = signer.sign(DOMAIN, &other_digest).unwrap().to_bytes();
+            let other_path = dir.path().join("other-parent.sqlite");
+            let other_writer = state::Journal::open(&ctx, &other_path, &public, realm).unwrap();
+            let alternate = state::sign_change(
+                &owner, realm, &zero, "enroll", batch.grant, &other_digest,
+            ).unwrap();
+            let other_live = other_writer.apply(&ctx, &zero, &alternate).unwrap();
+            let other_parent = state::BoundJournal::open(&ctx, &other_path, &public, realm).unwrap();
+            let wrong = wrong_batch.with_reserved_effect(
+                &ctx,
+                Parent { journal: &other_parent, expected: &other_live, issuer: &issuer },
+                frames, &other_approval, |h0, pair, _, expected| child.apply(&ctx, h0, pair, expected),
+            ).unwrap();
+            assert!(wrong.reservation.is_ok());
+            assert!(matches!(wrong.action, Some(Err(state::Error::Context))),
+                "a different bootstrap must refuse under the child reservation");
+            other_parent.close().unwrap();
+            other_writer.close().unwrap();
             let operation = state::Context::new();
             let outcome = batch.with_reserved_effect(
-                &operation, parent(&live), frames, &approval, |h0, pair, h2| {
+                &operation, parent(&live), frames, &approval, |h0, pair, h2, expected| {
                     assert!(writer.apply(&ctx, &live, &withdrawal).unwrap_err().is_busy());
-                    let actual = child.apply(&operation, h0, pair)?;
+                    let actual = child.apply(&operation, h0, pair, expected)?;
                     assert!(&actual == h2);
                     operation.cancel();
                     Ok::<_, state::Error>(actual)
@@ -351,14 +379,14 @@ mod tests {
             return;
         }
         assert!(!durable);
-        let ok = batch.with_reserved_effect(&ctx, parent(&live), frames, &approval, |h0, pair, h2| {
+        let ok = batch.with_reserved_effect(&ctx, parent(&live), frames, &approval, |h0, pair, h2, _| {
             assert!(h0 == &base && pair == frames && h2.sequence() == base.sequence() + 2);
             assert!(writer.apply(&ctx, &live, &withdrawal).unwrap_err().is_busy());
             calls += 1;
             Ok::<_, ()>(())
         }).unwrap();
         assert!(ok.reservation.is_ok() && matches!(ok.action, Some(Ok(()))));
-        let reject = |_: &current::Head, _: [&[u8]; 2], _: &current::Head| -> Result<(), ()> {
+        let reject = |_: &current::Head, _: [&[u8]; 2], _: &current::Head, _: &[u8]| -> Result<(), ()> {
             panic!("unexpected effect")
         };
         let stale = batch.with_reserved_effect(&ctx, parent(&zero), frames, &approval, reject).unwrap();
@@ -368,7 +396,7 @@ mod tests {
         let wrong = other.with_reserved_effect(&ctx, parent(&live), frames, &different, reject).unwrap();
         assert!(matches!(wrong.reservation, Err(state::Error::Context)) && wrong.action.is_none());
         let late = state::Context::new();
-        let uncertain = batch.with_reserved_effect(&late, parent(&live), frames, &approval, |_, _, _| {
+        let uncertain = batch.with_reserved_effect(&late, parent(&live), frames, &approval, |_, _, _, _| {
             late.cancel();
             Err::<(), _>("uncertain")
         }).unwrap();

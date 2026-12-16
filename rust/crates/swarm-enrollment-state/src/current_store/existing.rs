@@ -70,6 +70,22 @@ impl Existing {
         self.core.write_batch(ctx, self.connection()?, base, frames, super::WriteMode::FreshOnly)
     }
 
+    /// Atomically replace one active record with a new enrollment at base.
+    /// Require the signed revocation target to contain the exact independently
+    /// expected body. Refuse stale heads, absent, revoked or mismatched records
+    /// before insertion. The caller checks identities and parent authorization.
+    pub(crate) fn replace_active(
+        &self,
+        ctx: &Context,
+        base: &current::Head,
+        pair: [&[u8]; 2],
+        expected: &[u8],
+    ) -> Result<current::Head, Error> {
+        self.core.write_batch(
+            ctx, self.connection()?, base, &pair, super::WriteMode::ReplaceActive(expected),
+        )
+    }
+
     /// Check the exact terminal batch on this connection without applying it.
     /// Propagates storage, cancellation and signature errors. No retry.
     pub(crate) fn confirm(

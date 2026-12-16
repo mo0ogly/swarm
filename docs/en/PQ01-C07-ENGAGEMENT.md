@@ -44,3 +44,5 @@ The [targeted recipe](../../tools/verification/recipes/pq01-isolated-c07-reserva
 ## pq01-isolated-c07-durable (Linux, `journal-test-fixtures`)
 
 Two private WAL journals. The test writes the pair to the second under reservation of the first, cancels after the write, closes and confirms the same bytes twice after reopening. No reapplication. The fixture requires an admitted temporary directory. This does not establish cross-database atomicity, crash recovery, independent authority or installation.
+
+For the C07 pair, `replace_active` checks inside the SQLite transaction that the revocation target is active and contains the exact approved bootstrap. A different commitment, even if signed, fails before insertion. This local check proves neither external freshness nor knowledge of the secret.

@@ -7,9 +7,10 @@
 mod existing;
 
 /// Local transaction semantics. Confirmation never counts as a fresh append.
-enum WriteMode {
+enum WriteMode<'a> {
     AllowExactReplay,
     FreshOnly,
+    ReplaceActive(&'a [u8]),
 }
 
 use crate::{current, event_bytes, transaction, Context, Entry, Error, Journal, Record};
@@ -250,7 +251,9 @@ impl JournalCore {
     }
 
     /// Check the base and append in one SQLite reservation. FreshOnly rejects
-    /// even an identical terminal batch. The caller must reconcile separately.
+    /// even an identical terminal batch. ReplaceActive additionally checks the
+    /// revoked record against the supplied body under the same reservation.
+    /// The caller must reconcile separately.
     /// Preserve wire, storage, rollback and cancellation errors.
     fn write_batch(
         &self,
@@ -258,7 +261,7 @@ impl JournalCore {
         connection: &Connection,
         base: &current::Head,
         raws: &[&[u8]],
-        mode: WriteMode,
+        mode: WriteMode<'_>,
     ) -> Result<current::Head, Error> {
         let (next, verified) = self.verify_batch(ctx, base, raws)?;
         // An existing transaction belongs to its caller; never roll it back.
@@ -274,6 +277,21 @@ impl JournalCore {
             }
             if &loaded.head != base {
                 return Err(Error::Head);
+            }
+            if let WriteMode::ReplaceActive(expected) = mode {
+                let [prior, replacement] = verified.as_slice() else {
+                    return Err(Error::Change);
+                };
+                if prior.operation() != "revoke" || replacement.operation() != "enroll" {
+                    return Err(Error::Change);
+                }
+                let active = loaded.records.get(prior.id()).ok_or(Error::Missing)?;
+                if active.revoked {
+                    return Err(Error::Revoked);
+                }
+                if active.record.body.as_slice() != expected {
+                    return Err(Error::Context);
+                }
             }
             for proposal in &verified {
                 ctx.check()?;
@@ -993,15 +1011,16 @@ impl JournalFixture {
         Self { core, owner, dir }
     }
 
-    /// Apply the pair once in this fixture. Return the actual terminal head or
+    /// Replace the exact active bootstrap once. Return the terminal head or
     /// the original journal error. The caller handles uncertain outcomes.
     pub fn apply(
         &self,
         ctx: &Context,
         base: &current::Head,
         pair: [&[u8]; 2],
+        expected_bootstrap: &[u8],
     ) -> Result<current::Head, Error> {
-        self.owner.append_fresh(ctx, base, &pair)
+        self.owner.replace_active(ctx, base, pair, expected_bootstrap)
     }
 
     /// Close and independently reopen by path, confirm the exact pair twice

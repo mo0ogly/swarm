@@ -3144,3 +3144,5 @@ sequenceDiagram
 ```
 
 On the retained connection, `append_fresh` requires the initial head inside the transaction. An already applied batch returns `Head`, even if identical. To reconcile an uncertain outcome, `confirm` checks the originals without reapplying them. The internal `apply_batch` retains exact replay semantics. Only the C07 fixture exercises this link, without live authority.
+
+For the C07 pair, `replace_active` checks inside the SQLite transaction that the revocation target is active and contains the exact approved bootstrap. A different commitment, even if signed, fails before insertion. This local check proves neither external freshness nor knowledge of the secret.
