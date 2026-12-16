@@ -72,10 +72,46 @@ fn field(hash: &mut Sha512, bytes: &[u8]) {
     hash.update(bytes);
 }
 
+/// Public key and project selected by protected startup for a signed journal.
+/// Equal pins identify interchangeable signature domains, even on different paths.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct JournalPin {
+    key: [u8; 32],
+    project: [u8; 32],
+}
+
+/// Dedicated enrollment authorization. Neither a business grant nor a Trust
+/// parent can be borrowed as this type. Startup owns physical isolation.
+struct EnrollmentParent(state::BoundJournal);
+
+impl EnrollmentParent {
+    /// Refuse overlap with the configured business or optional Trust parent
+    /// signature domain before opening. Validate the existing file against the
+    /// independent enrollment pins. Propagate storage and cancellation causes.
+    /// No path isolation, freshness or permission is inferred from this check.
+    fn open(
+        ctx: &state::Context,
+        path: &std::path::Path,
+        enrollment: JournalPin,
+        business: JournalPin,
+        trust: Option<JournalPin>,
+    ) -> Result<Self, state::Error> {
+        if enrollment == business || trust == Some(enrollment) {
+            return Err(state::Error::Context);
+        }
+        state::BoundJournal::open(ctx, path, &enrollment.key, enrollment.project).map(Self)
+    }
+
+    /// Close the retained connection explicitly and preserve a close failure.
+    fn close(&self) -> Result<(), state::Error> {
+        self.0.close()
+    }
+}
+
 /// Independently pinned inputs. The parent journal serializes local withdrawal
 /// only. Its expected head and the hybrid issuer must not come from the frames.
 struct Parent<'a> {
-    journal: &'a state::BoundJournal,
+    journal: &'a EnrollmentParent,
     expected: &'a state::Head,
     issuer: &'a current::Authority,
 }
@@ -211,7 +247,7 @@ impl Batch<'_> {
         let (end, digest) = self.checked_pair(frames[0], frames[1], parent.issuer, signature)?;
         let expected = personal::encode_bootstrap(self.bootstrap).map_err(Error::Bootstrap)?;
         let mut action = None;
-        let reservation = parent.journal.with_active(ctx, parent.expected, self.grant, |record| {
+        let reservation = parent.journal.0.with_active(ctx, parent.expected, self.grant, |record| {
             if record.enrolled_sequence != self.generation || record.body.as_slice() != digest {
                 return Err(state::Error::Context);
             }
@@ -329,7 +365,24 @@ mod tests {
         let grant = state::sign_change(&owner, realm, &zero, "enroll", batch.grant, &digest).unwrap();
         let live = writer.apply(&ctx, &zero, &grant).unwrap();
         let withdrawal = state::sign_change(&owner, realm, &live, "revoke", batch.grant, b"").unwrap();
-        let journal = state::BoundJournal::open(&ctx, &path, &public, realm).unwrap();
+        let enrollment = JournalPin { key: public, project: realm };
+        let business = JournalPin { key: public, project: [23; 32] };
+        let trust = JournalPin { key: public, project: [24; 32] };
+        let journal = EnrollmentParent::open(&ctx, &path, enrollment, business, Some(trust)).unwrap();
+        // Keep the valid path and signed inputs fixed, varying only the role pins.
+        assert!(matches!(
+            EnrollmentParent::open(&ctx, &path, enrollment, enrollment, Some(trust)),
+            Err(state::Error::Context)
+        ));
+        assert!(matches!(
+            EnrollmentParent::open(&ctx, &path, enrollment, business, Some(enrollment)),
+            Err(state::Error::Context)
+        ));
+        assert!(matches!(
+            EnrollmentParent::open(&ctx, &path, business, enrollment, None),
+            Err(state::Error::Context)
+        ));
+        assert_eq!(writer.snapshot(&ctx).unwrap().0, live);
         let parent = |expected| Parent { journal: &journal, expected, issuer: &issuer };
         let mut calls = 0;
         #[cfg(feature = "journal-test-fixtures")]
@@ -350,7 +403,7 @@ mod tests {
                 &owner, realm, &zero, "enroll", batch.grant, &other_digest,
             ).unwrap();
             let other_live = other_writer.apply(&ctx, &zero, &alternate).unwrap();
-            let other_parent = state::BoundJournal::open(&ctx, &other_path, &public, realm).unwrap();
+            let other_parent = EnrollmentParent::open(&ctx, &other_path, enrollment, business, None).unwrap();
             let wrong = wrong_batch.with_reserved_effect(
                 &ctx,
                 Parent { journal: &other_parent, expected: &other_live, issuer: &issuer },
