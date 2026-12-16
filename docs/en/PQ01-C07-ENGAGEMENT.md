@@ -54,3 +54,5 @@ After reopening, `reconcile_terminal` verifies the originals and hybrid approval
 In the fixture, the verifier supplies the observer pin and a 32-byte challenge. Both receipt signatures cover SHA-512 of challenge || C || I(H2.sequence) || F(H2.digest) under `swarm-personal-observed-v1` followed by NUL. Sharing either key component with the journal or approval signer refuses. Challenge freshness and observer privileges remain unproven in operation.
 
 In the C07 fixture, `ObservationRequest::issue` obtains an OS challenge without fallback and retains the observer pin, C and H2. `finish` consumes it before verification, even on refusal. A new observation needs a new challenge without reapplying the batch. Pure comparison remains repeatable. This local guard does not cover process copies or memory rollback and has no live service caller.
+
+The durable C07 test injects a single partial draw failure on its own thread after a valid observation. It requires the original random error, no request or challenge, and successful verification on a new issuance without reapplying the batch. Production uses only the OS. This does not simulate an actual OS outage.

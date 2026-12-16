@@ -147,6 +147,31 @@ struct ObservationRequest<'a> {
     terminal: current::Head,
 }
 
+#[cfg(test)]
+std::thread_local! {
+    // Fault only, local to this test thread and consumed by the next draw.
+    static DRAW_ERROR: std::cell::Cell<Option<getrandom::Error>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Fill one challenge from the OS. On failure discard the entire buffer,
+/// including any partially initialized prefix. Never retry or substitute.
+fn draw_challenge() -> Result<[u8; 32], Error> {
+    let mut nonce = [0; 32];
+    #[cfg(test)]
+    let fill = |bytes: &mut [u8]| match DRAW_ERROR.with(|slot| slot.take()) {
+        Some(cause) => {
+            bytes[0] = 1;
+            Err(cause)
+        }
+        None => getrandom::fill(bytes),
+    };
+    #[cfg(not(test))]
+    let fill = getrandom::fill;
+    fill(&mut nonce).map_err(Error::Random)?;
+    Ok(nonce)
+}
+
 impl<'a> ObservationRequest<'a> {
     /// Pin the expected batch and head and return a public challenge alongside
     /// its owner. OS randomness failures refuse issuance without a fallback.
@@ -155,8 +180,7 @@ impl<'a> ObservationRequest<'a> {
         expected: [u8; 64],
         terminal: &current::Head,
     ) -> Result<(Self, [u8; 32]), Error> {
-        let mut nonce = [0; 32];
-        getrandom::fill(&mut nonce).map_err(Error::Random)?;
+        let nonce = draw_challenge()?;
         Ok((Self {
             observer,
             pending: Some(nonce),
@@ -558,6 +582,24 @@ mod tests {
             let response = sign(&nonce);
             finish(&mut first, &response).unwrap();
             assert!(matches!(finish(&mut first, &response), Err(Error::Spent)));
+            // After a valid observation, fail a partial draw. Neither a request
+            // nor a challenge may escape. Recover only through a new issuance.
+            let cause = getrandom::Error::new_custom(7);
+            DRAW_ERROR.with(|slot| assert!(slot.replace(Some(cause)).is_none()));
+            let refusal = match ObservationRequest::issue(&observer_pin, digest, &actual) {
+                Err(error) => error,
+                Ok(_) => panic!("challenge issued after random failure"),
+            };
+            assert!(matches!(&refusal, Error::Random(e) if *e == cause));
+            assert_eq!(
+                std::error::Error::source(&refusal)
+                    .and_then(|e| e.downcast_ref::<getrandom::Error>()),
+                Some(&cause),
+            );
+            assert_eq!(refusal.to_string(), "observation challenge unavailable");
+            DRAW_ERROR.with(|slot| assert!(slot.get().is_none()));
+            let (mut recovered, next) = issue();
+            finish(&mut recovered, &sign(&next)).unwrap();
             let (mut second, fresh) = issue();
             assert_ne!(nonce, fresh);
             assert!(matches!(finish(&mut second, &response), Err(Error::Signature(_))));
