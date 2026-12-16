@@ -287,6 +287,55 @@ Exemple de valeur de `unit` pour une revue qui consomme le sélecteur d’une re
 
 Le code contrôle la structure, les révisions, les reçus et l’orientation proposée. Il ne lance jamais le contenu de `check`, ne lit aucun chemin fourni dans une preuve textuelle, ne juge ni sa véracité ni la qualité du découpage, ne crée aucun appel payant et ne remplace ni l’autorité réelle ni la surveillance d’une interruption. Le hook ne diffuse que des comptes et des consignes fixes. Il faut relire les preuves dans le contexte habilité.
 
+### 10. Cas d’application PQ01 et portée des neuf schémas
+
+**PQ01 · séparer les dépendances**
+
+```mermaid
+%%{init: {"theme":"base","themeVariables":{"fontFamily":"Arial","fontSize":"17px","primaryColor":"#edf4fb","primaryTextColor":"#10334d","primaryBorderColor":"#557c94","lineColor":"#466574","edgeLabelBackground":"#ffffff","clusterBkg":"#f2f7fa","clusterBorder":"#abc1ce"},"flowchart":{"curve":"linear","nodeSpacing":24,"rankSpacing":42,"htmlLabels":true}}}%%
+flowchart TD
+ A["Même révision Rust"] --> B["Nom du test"]
+ A --> C["Cible et filtre"]
+ B --> D{"Sélection exacte ?"}
+ C --> D
+ D -->|Non| E["Renvoyer la recette"]
+ D -->|Oui| F["Préparation vérifiée"]
+ G["Pause levée et ressources admises"] -.-> H["Exécution à qualifier"]
+ F -.-> H
+ H -.-> I["Preuve métier attendue"]
+ J["Inventaire de la skill"] --> K["Comparer les fichiers installés"]
+ L["Fichiers du poste"] --> K
+ K --> M["Reçu d’installation"]
+ classDef trigger fill:#143952,stroke:#143952,color:#ffffff
+ classDef gate fill:#fff0d6,stroke:#a26319,color:#402409
+ classDef proof fill:#d6f1e8,stroke:#358269,color:#113d32
+ class A trigger
+ class D gate
+ class F,M proof
+```
+
+Lire séparément les deux branches. La première compare le nom complet du test à la cible et au filtre de la même révision. La seconde compare les fichiers installés à leur inventaire. Le reçu d’installation ne fournit aucune entrée au sélecteur. Les pointillés indiquent des étapes conditionnelles. Un report de compilation laisse la revue de sélection possible si elle est autorisée. Avant exécution, vérifier la décision en vigueur et les ressources. Garder la preuve du parcours appelé séparée de la préparation.
+
+**Contrôle à la reprise.** Pour une recette déclarée bloquée dans la revue APEX, vérifier la préparation indépendante. Si elle manque ou reprend la même preuve que le blocage, `apex_preparation_missing` empêche de conclure à l’attente. Examiner l’appelant et les pièces de la sélection. Un texte distinct peut rester insuffisant. Pour de nouvelles unités, déclarer deux productions indépendantes et ne rattacher l’exécution qu’à ce qu’elle consomme. Conserver séparément les contraintes de droits et de ressources. Ne pas réécrire les anciennes remises groupées.
+
+| Schéma du cours | Ce que le contrôle peut vérifier | Ce que le responsable doit établir |
+|---|---|---|
+| Boucle de correction | Critère renseigné, verdict admissible, référence de preuve et reçu pour un succès | Exécuter le contrôle métier, observer le défaut et vérifier la correction |
+| Dépendances | Producteur, nom de sortie, révision, doublons, cycles et entrées non reçues | Prouver la consommation réelle et repérer une branche omise |
+| Quatre rôles | Rôle reconnu et réunion des dépendances déclarées | Découper par risque, isoler les lectures et définir les règles de fusion |
+| Retour court | Cause et preuve du refus, périmètre déclaré, budget explicite et diagnostic de reprise | Vérifier le diff, le mandat et la réalité du budget avant tout retour |
+| Retour long | Pour un découpage avec `reuse`, existence d’une leçon chez le producteur accepté | Vérifier la contrainte par contre-exemple et son effet sur le plan suivant |
+| Cas PQ01 | Préparation distincte dans la revue APEX d’une recette bloquée | Vérifier le filtre, l’admission, l’installation et l’usage sur leurs chemins respectifs |
+| Ordre de construction | Présence du critère et validité des arêtes au moment de la lecture | Écrire le contrôle en premier et conserver la chronologie de son épreuve |
+| Impact | Exiger les références de décision, de trajectoire et de retour arrière selon le risque | Relire l’autorité, les décisions récentes et les effets encore possibles |
+| Trajectoire | Référence de première action distincte du reçu pour `pass`, rapprochement de la révision | Dater les événements et établir la cause de la reprise chez le destinataire |
+
+Le hook indique la méthode et les écarts. Seules les lignes `unit` entrent dans le compteur du graphe. Les autres critères conservent leurs contrôles de plan, de remise et d’APEX. Un total exact de reçus ne mesure aucune autonomie. Aucun contrôle ne doit rejouer une action incertaine.
+
+### English reading of the PQ01 example
+
+Compare the test name and selector on the same revision independently of the installed file inventory. Dashed edges require a cleared hold and admitted resources. A blocked recipe needs a distinct preparation review. The hook guides the review and the script checks declared relationships and receipt references. The owner still verifies actual execution, approval, chronology and the effect on the next plan.
+
 ### English operational contract
 
 Define a falsifiable check before production. Split by impact, isolate initial reviews, merge deterministically, and let the gate change the next review. Pin each consumed output to its producer and revision. Return only the failed unit, with verdict, reason, evidence and scope. Review the budget before correction, replan at exhaustion and reconcile uncertain effects without replay. Hard-to-reverse actions require human authority. Carry a verified constraint into the next split. Record the first useful action separately from the receipt. Optional structured units extend scoped criteria. The hook reports aggregate guidance only. Neither this audit nor a confidence score can dispatch work or authorize an effect.
