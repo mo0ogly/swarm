@@ -4,7 +4,11 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[features]
+journal-test-fixtures = ["dep:tempfile"]
+
 [dependencies]
+tempfile = { version = "=3.27.0", optional = true }
 swarm-identity-contract = { path = "../swarm-identity-contract" }
 swarm-enrollment-proof = { path = "../swarm-enrollment-proof" }
 swarm-wire-json = { path = "../swarm-wire-json" }

@@ -5,6 +5,8 @@
 mod bound;
 mod reply;
 mod current_store;
+#[cfg(feature = "journal-test-fixtures")]
+pub use current_store::JournalFixture;
 /// B1 pure memory codec (proposal `enrollment-current-wire`): in-memory
 /// sign/verify of the v2 enrollment change frame only. No storage, adapter,
 /// runtime or admission is wired by this declaration; B2 storage/close and

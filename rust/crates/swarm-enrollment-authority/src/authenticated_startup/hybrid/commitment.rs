@@ -278,6 +278,20 @@ mod tests {
     /// never a personal journal write. Check late cancellation separately.
     #[test]
     fn reserved_effect_refuses_stale_or_revoked_parent() {
+        exercise_reservation(false);
+    }
+
+    /// Commit the synthetic pair under the parent lock. A late cancellation
+    /// requires readback after explicit close, never another application.
+    #[cfg(feature = "journal-test-fixtures")]
+    #[test]
+    fn durable_pair_after_late_cancel() {
+        exercise_reservation(true);
+    }
+
+    /// Share the same synthetic pins and rejection cases. The durable variant
+    /// requires the dedicated fixture feature and a fresh second WAL.
+    fn exercise_reservation(durable: bool) {
         let (bootstrap, record) = account();
         let body = credentials::encode(&record).unwrap();
         let key = SigningKey::from_seeds(&[1; 32], &[2; 32]);
@@ -316,6 +330,27 @@ mod tests {
         let journal = state::BoundJournal::open(&ctx, &path, &public, realm).unwrap();
         let parent = |expected| Parent { journal: &journal, expected, issuer: &issuer };
         let mut calls = 0;
+        #[cfg(feature = "journal-test-fixtures")]
+        if durable {
+            let child = state::JournalFixture::seed(&ctx, authority.clone(), project, &start, &base);
+            let operation = state::Context::new();
+            let outcome = batch.with_reserved_effect(
+                &operation, parent(&live), frames, &approval, |h0, pair, h2| {
+                    assert!(writer.apply(&ctx, &live, &withdrawal).unwrap_err().is_busy());
+                    let actual = child.apply(&operation, h0, pair)?;
+                    assert!(&actual == h2);
+                    operation.cancel();
+                    Ok::<_, state::Error>(actual)
+                },
+            ).unwrap();
+            assert!(matches!(outcome.reservation, Err(state::Error::Canceled)));
+            let actual = outcome.action.unwrap().unwrap();
+            assert_eq!(actual.sequence(), base.sequence() + 2);
+            child.verify_reopen(&ctx, &base, frames, &actual);
+            assert_eq!(writer.snapshot(&ctx).unwrap().0, live);
+            return;
+        }
+        assert!(!durable);
         let ok = batch.with_reserved_effect(&ctx, parent(&live), frames, &approval, |h0, pair, h2| {
             assert!(h0 == &base && pair == frames && h2.sequence() == base.sequence() + 2);
             assert!(writer.apply(&ctx, &live, &withdrawal).unwrap_err().is_busy());

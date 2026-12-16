@@ -933,3 +933,65 @@ fn existing_owner_rejects_stale_and_closed() {
     assert!(!absent.exists());
     dir.close().unwrap();
 }
+
+/// Synthetic journal for cross-crate tests only. Never accepts an outside path.
+/// Fixture setup and verification panic on errors. No publication or live pins.
+#[cfg(feature = "journal-test-fixtures")]
+pub struct JournalFixture {
+    core: JournalCore,
+    db: Connection,
+    dir: tempfile::TempDir,
+}
+
+#[cfg(feature = "journal-test-fixtures")]
+impl JournalFixture {
+    /// Seed a fresh private WAL with a signed bootstrap and assert the exact base.
+    /// Requires an admitted temporary root. Panics on storage or verification errors.
+    pub fn seed(
+        ctx: &Context,
+        authority: current::Authority,
+        project: [u8; 32],
+        start: &[u8],
+        base: &current::Head,
+    ) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Connection::open(dir.path().join("child.sqlite")).unwrap();
+        let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0)).unwrap();
+        assert_eq!(mode, "wal");
+        let core = JournalCore::new(authority, project);
+        core.initialize_unpublished(ctx, &db).unwrap();
+        let head = core.apply_batch(ctx, &db, &current::Head::genesis(), &[start]).unwrap();
+        assert!(&head == base);
+        Self { core, db, dir }
+    }
+
+    /// Apply the pair once in this fixture. Return the actual terminal head or
+    /// the original journal error. The caller handles uncertain outcomes.
+    pub fn apply(
+        &self,
+        ctx: &Context,
+        base: &current::Head,
+        pair: [&[u8]; 2],
+    ) -> Result<current::Head, Error> {
+        self.core.apply_batch(ctx, &self.db, base, &pair)
+    }
+
+    /// Close and independently reopen by path, confirm the exact pair twice
+    /// without writing and remove the private fixture. Panic on any failure.
+    pub fn verify_reopen(
+        self,
+        ctx: &Context,
+        base: &current::Head,
+        pair: [&[u8]; 2],
+        expected: &current::Head,
+    ) {
+        self.db.close().unwrap();
+        let path = self.dir.path().join("child.sqlite");
+        let mut journal = existing::Existing::open(ctx, &path, self.core).unwrap();
+        for _ in 0..2 {
+            assert!(&journal.confirm(ctx, base, &pair).unwrap() == expected);
+        }
+        journal.close().unwrap();
+        self.dir.close().unwrap();
+    }
+}
