@@ -34,3 +34,9 @@ The [Linux private batch recipe](../../tools/verification/recipes/pq01-isolated-
 Once compilation is authorized, admit the external Cargo target, cache and scratch directories on SWARM2, retain both host and volume reserves after output and verify the evidence with the recipe reader. The synthetic control and refusals cover in-memory bytes only. They do not establish parent authority at commit time, a SQLite transaction or live recovery.
 
 The library test target embeds `tests/fixtures/paea_provisioning_request.json` in three provisioning tests at compile time. Keep it in the source inventory even when filtering to one test.
+
+## Local parent reservation
+
+The private `with_reserved_effect` contract requires a pinned classical parent journal, an independent expected head and a grant whose entire body is C (64 bytes). This experimental format leaves v1 grants unchanged. After checking both frames and detached hybrid approval, `with_active` reserves the journal for writing and checks the head, active grant, generation and C before passing H0, the originals and predicted H2 to a synchronous action. A competing writer must wait for release or receive a contention error.
+
+The [targeted recipe](../../tools/verification/recipes/pq01-isolated-c07-reservation.json) uses two connections and a probe action. A stale head, another correctly signed batch and withdrawal prevent entry. Only an absent action proves this invocation never entered it. Keep the action and reservation outcomes separate even on late cancellation. No automatic replay or production caller. B2 still needs to check H0 and the bootstrap, establish external freshness and finish its write inside this scope. A local lock cannot order events across systems.

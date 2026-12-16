@@ -1,9 +1,9 @@
-//! Pure C07 personal transition commitment. No grant lookup, key access,
-//! publication, authorization decision or fallback to single signatures.
+//! Private C07 commitment and local reservation boundary. No production
+//! issuer, transaction sink, independent anchor or single-signature fallback.
 use crate::{credentials, personal};
 use sha2::{Digest, Sha512};
 use std::fmt;
-use swarm_enrollment_state::current;
+use swarm_enrollment_state::{self as state, current};
 use swarm_hybrid_signature::{self as hybrid, Signature, VerifyingKey};
 
 /// Detached hybrid signature domain for the exact 64 bytes returned by
@@ -72,6 +72,22 @@ fn field(hash: &mut Sha512, bytes: &[u8]) {
     hash.update(bytes);
 }
 
+/// Independently pinned inputs. The parent journal serializes local withdrawal
+/// only. Its expected head and the hybrid issuer must not come from the frames.
+struct Parent<'a> {
+    journal: &'a state::BoundJournal,
+    expected: &'a state::Head,
+    issuer: &'a current::Authority,
+}
+
+/// Completion can fail after the action ran. Preserve both outcomes privately.
+/// Only None proves that this call never entered the action.
+#[must_use]
+struct Outcome<T, E> {
+    reservation: Result<(), state::Error>,
+    action: Option<Result<T, E>>,
+}
+
 impl Batch<'_> {
     /// Bind one canonical private account to this ordered transition. Refuse
     /// invalid context, noncanonical data and mismatched identity or KDF.
@@ -130,10 +146,18 @@ impl Batch<'_> {
         issuer: &current::Authority,
         signature: &[u8],
     ) -> Result<(), Error> {
+        self.checked_digest(body, issuer, signature).map(|_| ())
+    }
+
+    /// Return only the exact commitment verified by both algorithms.
+    fn checked_digest(
+        &self, body: &[u8], issuer: &current::Authority, signature: &[u8],
+    ) -> Result<[u8; 64], Error> {
         let digest = self.commit(body)?;
         let key = VerifyingKey::from_bytes(issuer.public_bytes()).map_err(Error::Signature)?;
         let pair = Signature::from_bytes(signature).map_err(Error::Signature)?;
-        key.verify(DOMAIN, &digest, &pair).map_err(Error::Signature)
+        key.verify(DOMAIN, &digest, &pair).map_err(Error::Signature)?;
+        Ok(digest)
     }
 
     /// Recheck the two original v2 frames in order and the detached approval.
@@ -146,6 +170,14 @@ impl Batch<'_> {
         issuer: &current::Authority,
         signature: &[u8],
     ) -> Result<current::Head, Error> {
+        self.checked_pair(revoke, enroll, issuer, signature).map(|(head, _)| head)
+    }
+
+    /// Keep predicted H2 and the verified parent binding together, without
+    /// decoding mutable caller data again inside the reservation.
+    fn checked_pair(
+        &self, revoke: &[u8], enroll: &[u8], issuer: &current::Authority, signature: &[u8],
+    ) -> Result<(current::Head, [u8; 64]), Error> {
         let first = current::verify_change(revoke, self.authority, self.project, self.base)
             .map_err(Error::Revoke)?;
         if first.operation() != "revoke" || first.id() != personal::BOOTSTRAP_ID
@@ -158,8 +190,33 @@ impl Batch<'_> {
         if second.operation() != "enroll" || second.id() != personal::ACCOUNT_ID {
             return Err(Error::Context);
         }
-        self.verify_commitment(second.body(), issuer, signature)?;
-        Ok(second.next_head())
+        let digest = self.checked_digest(second.body(), issuer, signature)?;
+        Ok((second.next_head(), digest))
+    }
+
+    /// Reject bad frames before journal access. Under the parent write lock,
+    /// require the exact active generation and raw C, then run one synchronous
+    /// action on the original pair. The trusted sink must check H0, bootstrap
+    /// and independent freshness and complete its transaction before returning.
+    /// Never queue work or retry on either error. No distributed atomicity.
+    fn with_reserved_effect<T, E>(
+        &self,
+        ctx: &state::Context,
+        parent: Parent<'_>,
+        frames: [&[u8]; 2],
+        signature: &[u8],
+        apply: impl FnOnce(&current::Head, [&[u8]; 2], &current::Head) -> Result<T, E>,
+    ) -> Result<Outcome<T, E>, Error> {
+        let (end, digest) = self.checked_pair(frames[0], frames[1], parent.issuer, signature)?;
+        let mut action = None;
+        let reservation = parent.journal.with_active(ctx, parent.expected, self.grant, |record| {
+            if record.enrolled_sequence != self.generation || record.body.as_slice() != digest {
+                return Err(state::Error::Context);
+            }
+            action = Some(apply(self.base, frames, &end));
+            Ok(())
+        });
+        Ok(Outcome { reservation, action })
     }
 }
 
@@ -189,15 +246,8 @@ mod tests {
             .into_bytes()
     }
 
-    /// Reuse a verified control for every fault. Rechecking originals predicts
-    /// the same H2 without preparing new credentials or requesting another effect.
-    #[test]
-    fn private_pair_binding_and_readback() {
-        let journal = SigningKey::from_seeds(&[1; 32], &[2; 32]);
-        let signer = SigningKey::from_seeds(&[3; 32], &[4; 32]);
-        let authority = pin(&journal);
-        let issuer = pin(&signer);
-        let project = [5; 32];
+    /// Matching synthetic bootstrap and account, independent of grant generation.
+    fn account() -> (personal::Bootstrap, credentials::Record) {
         let bootstrap = personal::Bootstrap {
             schema_version: 1,
             installation_digest: "a".repeat(64),
@@ -211,7 +261,7 @@ mod tests {
             parameters: credentials::Parameters { memory_kib: 8, passes: 1, parallelism: 1 },
             proof_commitment: "b".repeat(64),
         };
-        let mut record = credentials::Record {
+        let record = credentials::Record {
             schema_version: 1,
             algorithm: "argon2id-v19".into(),
             installation_digest: bootstrap.installation_digest.clone(),
@@ -221,6 +271,94 @@ mod tests {
             salt: B64.encode([6; 32]),
             derived: B64.encode([7; 32]),
         };
+        (bootstrap, record)
+    }
+
+    /// Two connections compete for a real parent WAL. The action is a probe,
+    /// never a personal journal write. Check late cancellation separately.
+    #[test]
+    fn reserved_effect_refuses_stale_or_revoked_parent() {
+        let (bootstrap, record) = account();
+        let body = credentials::encode(&record).unwrap();
+        let key = SigningKey::from_seeds(&[1; 32], &[2; 32]);
+        let signer = SigningKey::from_seeds(&[3; 32], &[4; 32]);
+        let authority = pin(&key);
+        let issuer = pin(&signer);
+        let project = [5; 32];
+        let frame = |head, op, id, bytes: &[u8]| {
+            current::sign_change(&key, &authority, project, head, op, id, bytes).unwrap()
+        };
+        let genesis = current::Head::genesis();
+        let start = frame(&genesis, "enroll", personal::BOOTSTRAP_ID,
+            &personal::encode_bootstrap(&bootstrap).unwrap());
+        let base = current::verify_change(&start, &authority, project, &genesis).unwrap().next_head();
+        let batch = Batch {
+            project, authority: &authority, grant: "grant", generation: 1,
+            lot: "lot", base: &base, bootstrap: &bootstrap,
+        };
+        let revoke = frame(&base, "revoke", personal::BOOTSTRAP_ID, b"");
+        let middle = current::verify_change(&revoke, &authority, project, &base).unwrap().next_head();
+        let enroll = frame(&middle, "enroll", personal::ACCOUNT_ID, &body);
+        let frames = [revoke.as_slice(), enroll.as_slice()];
+        let digest = batch.commit(&body).unwrap();
+        let approval = signer.sign(DOMAIN, &digest).unwrap().to_bytes();
+        let ctx = state::Context::new();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("parent.sqlite");
+        let owner = ed25519_dalek::SigningKey::from_bytes(&[33; 32]);
+        let public = owner.verifying_key().to_bytes();
+        let realm = [22; 32];
+        let writer = state::Journal::open(&ctx, &path, &public, realm).unwrap();
+        let zero = state::Head::default();
+        let grant = state::sign_change(&owner, realm, &zero, "enroll", batch.grant, &digest).unwrap();
+        let live = writer.apply(&ctx, &zero, &grant).unwrap();
+        let withdrawal = state::sign_change(&owner, realm, &live, "revoke", batch.grant, b"").unwrap();
+        let journal = state::BoundJournal::open(&ctx, &path, &public, realm).unwrap();
+        let parent = |expected| Parent { journal: &journal, expected, issuer: &issuer };
+        let mut calls = 0;
+        let ok = batch.with_reserved_effect(&ctx, parent(&live), frames, &approval, |h0, pair, h2| {
+            assert!(h0 == &base && pair == frames && h2.sequence() == base.sequence() + 2);
+            assert!(writer.apply(&ctx, &live, &withdrawal).unwrap_err().is_busy());
+            calls += 1;
+            Ok::<_, ()>(())
+        }).unwrap();
+        assert!(ok.reservation.is_ok() && matches!(ok.action, Some(Ok(()))));
+        let reject = |_: &current::Head, _: [&[u8]; 2], _: &current::Head| -> Result<(), ()> {
+            panic!("unexpected effect")
+        };
+        let stale = batch.with_reserved_effect(&ctx, parent(&zero), frames, &approval, reject).unwrap();
+        assert!(matches!(stale.reservation, Err(state::Error::Head)) && stale.action.is_none());
+        let other = Batch { lot: "another", ..batch };
+        let different = signer.sign(DOMAIN, &other.commit(&body).unwrap()).unwrap().to_bytes();
+        let wrong = other.with_reserved_effect(&ctx, parent(&live), frames, &different, reject).unwrap();
+        assert!(matches!(wrong.reservation, Err(state::Error::Context)) && wrong.action.is_none());
+        let late = state::Context::new();
+        let uncertain = batch.with_reserved_effect(&late, parent(&live), frames, &approval, |_, _, _| {
+            late.cancel();
+            Err::<(), _>("uncertain")
+        }).unwrap();
+        assert!(matches!(uncertain.reservation, Err(state::Error::Canceled)));
+        assert!(matches!(uncertain.action, Some(Err("uncertain"))));
+        assert_eq!(writer.snapshot(&ctx).unwrap().0, live);
+        let revoked = writer.apply(&ctx, &live, &withdrawal).unwrap();
+        let denied = batch.with_reserved_effect(&ctx, parent(&revoked), frames, &approval, reject).unwrap();
+        assert!(matches!(denied.reservation, Err(state::Error::Revoked)) && denied.action.is_none());
+        assert_eq!(writer.snapshot(&ctx).unwrap().0, revoked);
+        assert_eq!(calls, 1);
+        journal.close().unwrap();
+        writer.close().unwrap();
+    }
+
+    /// Reuse a verified control for every fault. Rechecking originals predicts
+    /// the same H2 without preparing new credentials or requesting another effect.
+    #[test]
+    fn private_pair_binding_and_readback() {
+        let journal = SigningKey::from_seeds(&[1; 32], &[2; 32]);
+        let signer = SigningKey::from_seeds(&[3; 32], &[4; 32]);
+        let authority = pin(&journal);
+        let issuer = pin(&signer);
+        let project = [5; 32];
+        let (bootstrap, mut record) = account();
         let body = credentials::encode(&record).unwrap();
         let genesis = current::Head::genesis();
         let start = current::sign_change(

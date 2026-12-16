@@ -34,3 +34,9 @@ La [recette Linux du lot privé](../tools/verification/recipes/pq01-isolated-c07
 Après autorisation de compilation, admettre la cible Cargo externe, le cache et les temporaires sur SWARM2, conserver la réserve hôte et volume après sorties, puis vérifier les preuves avec le lecteur de recettes. Le témoin synthétique et ses refus portent sur les octets en mémoire. Ils ne prouvent ni l’autorité du parent à l’écriture, ni une transaction SQLite, ni une reprise en service.
 
 La compilation de la bibliothèque de test intègre `tests/fixtures/paea_provisioning_request.json` dans trois tests de provisionnement. Conserver cette entrée dans la recette même avec un filtre sur un seul test.
+
+## Réservation locale du parent
+
+Le contrat privé de `with_reserved_effect` suppose un journal parent classique épinglé, une tête attendue indépendante et un droit dont le corps est exactement C (64 octets). Ce format expérimental ne modifie pas le droit v1. Après vérification des trames et de la signature hybride détachée, `with_active` réserve le journal en écriture, vérifie la tête, le droit actif, sa génération et C avant de passer H0, les originaux et H2 prédit à une action synchrone. Un autre rédacteur doit attendre la libération ou recevoir un refus de contention.
+
+La [recette ciblée](../tools/verification/recipes/pq01-isolated-c07-reservation.json) utilise deux connexions et une action témoin. Une tête périmée, un autre lot pourtant signé et un retrait bloquent l’action. Seule une action absente garantit que cet appel ne l’a pas engagée. Conserver séparément son résultat et celui de la réservation, même après annulation tardive. Aucun rejeu automatique. Aucun appel de production. B2 devra encore contrôler H0 et le bootstrap, établir la fraîcheur externe et terminer l’écriture dans cette portée. Aucun verrou local ne garantit l’ordre entre systèmes.
