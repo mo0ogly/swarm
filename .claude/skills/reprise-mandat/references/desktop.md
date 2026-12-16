@@ -479,6 +479,68 @@ and volume-relative directory, then retention and the digest when present
 after sync and reread. A locator alone requires inspection. Fixture retention
 does not qualify a Desktop receipt.
 
+#### Génération Linux / Linux generation
+
+L’hôte habilité peut appeler [desktop_generation.capture](../scripts/desktop_generation.py)
+une seule fois à la place de l’appel direct ci-dessus. Il conserve les cinq
+objets, les deux exécutables de référence et les trois pidfd de processus
+ouverts indépendamment lors de la liaison à la commande. Fournir des numéros
+de FD distincts supérieurs à 2, stables jusqu’au retour. Linux doit exposer
+pidfd_open, fdinfo/Pid et une vue /proc de confiance dans le même espace PID.
+
+```python
+import desktop_generation
+
+ack = desktop_generation.capture(
+    objects=(volume, folder, work, checkpoint, program),
+    cancel_fd=cancel_fd, storage=policy, admission=admission,
+    binding=binding, host_id=host_id,
+    readers=dict(observe=first_read, reread=second_read, state=state_read),
+    attestors=dict(observe=first_attest, reread=second_attest,
+                   state=state_attest, final=final_attest),
+    pidfds=dict(client=client_pidfd, server=server_pidfd, worker=worker_pidfd),
+    client_exe=client_program_fd, server_exe=server_program_fd)
+```
+
+Les sept opérations sont distinctes. Chaque attestation reçoit le FD
+d’annulation persistante puis les neuf arguments nommés du service, y compris
+au défi final. L’autorité indépendante doit vérifier à neuf le profil, le tour
+et la commande exacte liée aux processus. Elle retourne exactement
+`{"context": contexte, "facts": faits}`. Le contexte reprend tout le défi.
+Les seuls faits sont `task, revision, step, profile, authenticated, start,
+input_sha256, client, server, worker` aux types du témoin. Les trois PID
+doivent correspondre aux pidfd. Le champ `start` vient de cette autorité.
+La lecture publique seule ne fournit ni ces descripteurs ni cette attestation.
+
+Le module mesure le domaine et les ticks, remonte du travailleur au client
+par les parents avec le serveur à l’intérieur, garde les pidfd intermédiaires,
+compare les trois exécutables et le répertoire du travailleur puis vérifie
+de nouveau la génération. Le service compare le résultat au témoin admis.
+Ces lectures ne sont pas atomiques. L’identité de l’interpréteur ne prouve
+pas celle du script. Les opérations doivent respecter l’annulation sans la
+consommer. En cas de perte, refus ou divergence, conserver les originaux et
+rapprocher tout effet avant décision. Aucun rejeu automatique.
+
+**EN.** The authorized host calls the wrapper above once. Keep the five
+objects, both trusted executable FDs and three independently bound process
+pidfds open and stable until return. Use distinct FD numbers above 2, Linux
+pidfd_open and trusted procfs with fdinfo/Pid in the same PID namespace.
+Supply seven distinct operations. Each attestor takes the persistent cancel
+FD and all nine service keywords, including on the final challenge. It must
+freshly authenticate the profile and bind the actual turn and command to
+the processes. Return exactly `context` (full challenge) and `facts` (the ten
+witness fields listed above, including the host start value and three PIDs
+matching the handles). Public reads alone cannot supply this authority.
+
+For each challenge the wrapper measures domain and birth ticks, walks parents
+from worker through server to client, retains intermediate pidfds, checks all
+three executable objects and worker cwd and rechecks the generation. The
+service compares the result with admission. Sampling is non-atomic and an
+interpreter does not identify a script. Honor cancellation without draining
+it. On Unconfirmed preserve originals and reconcile possible publication
+without replay. [Source regressions](../scripts/test_desktop_generation.py)
+exercise reconstruction and refusals without qualifying an authenticated host.
+
 ## Publication et relecture par le conducteur
 
 Le module [desktop_witness.py](../scripts/desktop_witness.py) fournit les contrôles suivants au pilote extérieur. Il ne lance pas Desktop. Le pilote doit avoir vérifié le support, l’espace, l’isolation, le mandat et l’absence de tentative concurrente. Il ouvre un dossier privé neuf hors du profil, le synchronise dans son parent et garde son descripteur pendant tout le protocole. Le laboratoire ne doit pas pouvoir y écrire.

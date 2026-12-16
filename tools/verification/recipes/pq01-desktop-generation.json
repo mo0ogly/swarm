@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "id": "pq01-desktop-generation",
+  "inputs": [
+    ".claude/skills/reprise-mandat/scripts/desktop_bridge.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_capture.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_controller.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_driver.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_generation.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_pipeline.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_reader.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_sources.py",
+    ".claude/skills/reprise-mandat/scripts/desktop_witness.py",
+    ".claude/skills/reprise-mandat/scripts/test_desktop_generation.py",
+    ".claude/skills/reprise-mandat/scripts/wait_watch.py",
+    "tests/fixture_area.py",
+    "tools/verification/recipe.py"
+  ],
+  "environment": {
+    "PYTHONDONTWRITEBYTECODE": "1"
+  },
+  "steps": [
+    {
+      "id": "linux-generation",
+      "command": [
+        "/usr/bin/env",
+        "-u",
+        "PQ01_HOST_RESERVE_BYTES",
+        "/usr/bin/python3",
+        "-IB",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".claude/skills/reprise-mandat/scripts",
+        "-p",
+        "test_desktop_generation.py",
+        "-v"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [],
+      "required_stderr": [
+        "test_final_binding (test_desktop_generation.Generation.test_final_binding)",
+        "test_chain (test_desktop_generation.Generation.test_chain)",
+        "test_birth_and_identity (test_desktop_generation.Generation.test_birth_and_identity)",
+        "test_pidfd (test_desktop_generation.Generation.test_pidfd)",
+        "test_capture_boundary (test_desktop_generation.Generation.test_capture_boundary)",
+        "Ran 5 tests in ",
+        "\nOK\n"
+      ]
+    }
+  ]
+}
