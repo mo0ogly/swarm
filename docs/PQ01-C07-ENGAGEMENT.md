@@ -1,0 +1,26 @@
+# C07 — Engagement privé du lot personnel
+
+Proposition interne en source, sans activation. Le [module](../rust/crates/swarm-enrollment-authority/src/authenticated_startup/hybrid/commitment.rs) reste privé. Le [parcours actuel](architecture/AGENT-IDENTITY-CONTRACT.md) conserve le démarrage classique et le journal personnel v1. Ne pas transmettre le corps privé à `hybrid::grant_body`, qui recopie le corps dans la demande.
+
+## Encodage proposé
+
+L'appelant protégé doit fournir le projet de 32 octets, la clé publique hybride complète du journal, le droit et sa génération positive, le lot, la tête v2 H0 non initiale permettant deux incréments et le bootstrap actif vérifié à H0. Le droit et le lot doivent être non blancs, sans caractères de contrôle. Les chaînes sont les octets UTF-8 exacts. F préfixe chaque champ par sa longueur en octets u64 grand-boutiste. I encode un i64 grand-boutiste. NUL vaut un octet zéro. H0.digest est le texte hexadécimal canonique.
+
+    D = SHA-512("swarm-personal-account-body-v1" || NUL || F(body))
+    C = SHA-512("swarm-personal-batch-v1" || NUL ||
+        F(current::PROTOCOL) || F(project) || F(authority.public_bytes()) ||
+        F(grant) || I(generation) || F(lot) || I(H0.sequence) || F(H0.digest) ||
+        F(encode_bootstrap(bootstrap)) ||
+        F("revoke") || F(BOOTSTRAP_ID) || F("") ||
+        F("enroll") || F(ACCOUNT_ID) || F(D))
+    M = "swarm-personal-batch-signature-v1" || NUL || C
+
+`Batch::commit` refuse un compte non canonique ou différent du bootstrap pour l'installation, le principal, la génération humaine ou les paramètres Argon2id. La génération du droit reste distincte. Le sel et le vérificateur entrent dans D via le corps original. Aucun second exemplaire ne va dans le droit. Conserver C et les originaux sous protection. Aucun journal de diagnostic ne doit contenir ces données.
+
+`verify_commitment` exige Ed25519 **et** ML-DSA-65 sur M avec la clé hybride de l'émetteur épinglée indépendamment. Cette signature détachée est une proposition de contrat, sans émetteur opérationnel établi. `verify_pair` exige aussi les signatures hybrides natives de chaque trame v2. Seule la révocation vérifiée du bootstrap à H0 donne H1. L'inscription du compte doit prolonger H1 et son corps doit satisfaire la signature détachée. Le résultat H2 est une prévision. En cas de refus, seul le libellé externe est destiné au diagnostic, la cause typée reste privée.
+
+## Limite transactionnelle
+
+Aucun appelant de production de ce module. La réservation de `hybrid::Signer::propose` expire avant la transaction B2. La vérification des octets ne garantit donc ni la fraîcheur ni la non-consommation du droit. Avant toute signature puis au point d'effet, le futur consommateur doit vérifier l'ancre indépendante, la délégation et le parent actif. Sérialiser ce contrôle avec l'effet. Un retrait du seul parent antérieur à l'effet, un ordre concurrent non résolu ou une ancre inconnue doivent empêcher l'écriture.
+
+Après une issue incertaine, conserver l'intention et les deux trames originales. Relire la tête, le lot exact et le reçu sous autorité indépendante. À H2 concordant, constater sans réémettre. À H0, exiger l'absence d'effet établie et un droit toujours valide avant toute application atomique. À H1 ou en cas de divergence, suspendre pour rapprochement. Le test en source couvre la relecture pure, sans démontrer cette transaction, la résistance à la restauration ni PRE-02.

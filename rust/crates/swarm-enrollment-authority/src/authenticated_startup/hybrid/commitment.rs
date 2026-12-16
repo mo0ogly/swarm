@@ -1,0 +1,305 @@
+//! Pure C07 personal transition commitment. No grant lookup, key access,
+//! publication, authorization decision or fallback to single signatures.
+use crate::{credentials, personal};
+use sha2::{Digest, Sha512};
+use std::fmt;
+use swarm_enrollment_state::current;
+use swarm_hybrid_signature::{self as hybrid, Signature, VerifyingKey};
+
+/// Detached hybrid signature domain for the exact 64 bytes returned by
+/// [Batch::commit]. This is separate from both grant v1 and v2 journal frames.
+pub const DOMAIN: &[u8] = b"swarm-personal-batch-signature-v1\0";
+
+/// Independent expected context, never extracted from the submitted frames.
+/// The caller must pin the active bootstrap at base and the current grant
+/// generation separately from the human generation inside the bootstrap.
+pub struct Batch<'a> {
+    pub project: [u8; 32],
+    pub authority: &'a current::Authority,
+    pub grant: &'a str,
+    pub generation: i64,
+    pub lot: &'a str,
+    pub base: &'a current::Head,
+    pub bootstrap: &'a personal::Bootstrap,
+}
+
+/// Structural or cryptographic refusal before any effect. Only expose the
+/// outer label to logs. Nested causes are for protected inspection.
+pub enum Error {
+    Context,
+    Bootstrap(personal::Error),
+    Credential(credentials::Error),
+    Revoke(current::Error),
+    Enroll(current::Error),
+    Signature(hybrid::Error),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Context => "personal batch context refused",
+            Self::Bootstrap(_) => "personal batch bootstrap refused",
+            Self::Credential(_) => "personal batch credential refused",
+            Self::Revoke(_) => "personal batch revocation refused",
+            Self::Enroll(_) => "personal batch enrollment refused",
+            Self::Signature(_) => "personal batch signature refused",
+        })
+    }
+}
+
+impl fmt::Debug for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Context => None,
+            Self::Bootstrap(e) => Some(e),
+            Self::Credential(e) => Some(e),
+            Self::Revoke(e) | Self::Enroll(e) => Some(e),
+            Self::Signature(e) => Some(e),
+        }
+    }
+}
+
+/// Stream one byte string with a big-endian byte count, without building
+/// a second serialized grant containing private credential material.
+fn field(hash: &mut Sha512, bytes: &[u8]) {
+    hash.update((bytes.len() as u64).to_be_bytes());
+    hash.update(bytes);
+}
+
+impl Batch<'_> {
+    /// Bind one canonical private account to this ordered transition. Refuse
+    /// invalid context, noncanonical data and mismatched identity or KDF.
+    /// Keep the digest private. It proves neither knowledge nor freshness.
+    pub fn commit(&self, body: &[u8]) -> Result<[u8; 64], Error> {
+        if self.generation <= 0
+            || self.base.sequence() <= 0
+            || self.base.sequence().checked_add(2).is_none()
+            || [self.grant, self.lot]
+                .iter()
+                .any(|id| id.trim().is_empty() || id.chars().any(char::is_control))
+        {
+            return Err(Error::Context);
+        }
+        let b = self.bootstrap;
+        let bootstrap = personal::encode_bootstrap(b).map_err(Error::Bootstrap)?;
+        let record = credentials::decode(body).map_err(Error::Credential)?;
+        if record.installation_digest != b.installation_digest
+            || record.principal != b.principal
+            || record.generation != b.generation
+            || record.parameters != b.parameters
+        {
+            return Err(Error::Context);
+        }
+
+        let mut private = Sha512::new();
+        private.update(b"swarm-personal-account-body-v1\0");
+        field(&mut private, body);
+
+        let mut hash = Sha512::new();
+        hash.update(b"swarm-personal-batch-v1\0");
+        field(&mut hash, current::PROTOCOL.as_bytes());
+        field(&mut hash, &self.project);
+        field(&mut hash, self.authority.public_bytes());
+        field(&mut hash, self.grant.as_bytes());
+        hash.update(self.generation.to_be_bytes());
+        field(&mut hash, self.lot.as_bytes());
+        hash.update(self.base.sequence().to_be_bytes());
+        field(&mut hash, self.base.digest().as_bytes());
+        field(&mut hash, &bootstrap);
+        field(&mut hash, b"revoke");
+        field(&mut hash, personal::BOOTSTRAP_ID.as_bytes());
+        field(&mut hash, b"");
+        field(&mut hash, b"enroll");
+        field(&mut hash, personal::ACCOUNT_ID.as_bytes());
+        field(&mut hash, &private.finalize());
+        Ok(hash.finalize().into())
+    }
+
+    /// Check a detached approval using an independently pinned hybrid issuer.
+    /// Both algorithms must verify the same domain and recomputed commitment.
+    /// Refuses malformed or partial signatures. No signing ability is returned.
+    pub fn verify_commitment(
+        &self,
+        body: &[u8],
+        issuer: &current::Authority,
+        signature: &[u8],
+    ) -> Result<(), Error> {
+        let digest = self.commit(body)?;
+        let key = VerifyingKey::from_bytes(issuer.public_bytes()).map_err(Error::Signature)?;
+        let pair = Signature::from_bytes(signature).map_err(Error::Signature)?;
+        key.verify(DOMAIN, &digest, &pair).map_err(Error::Signature)
+    }
+
+    /// Recheck the two original v2 frames in order and the detached approval.
+    /// Reject on the first invalid frame, binding or signature. Return only
+    /// the predicted terminal head, never a receipt or permission to replay.
+    pub fn verify_pair(
+        &self,
+        revoke: &[u8],
+        enroll: &[u8],
+        issuer: &current::Authority,
+        signature: &[u8],
+    ) -> Result<current::Head, Error> {
+        let first = current::verify_change(revoke, self.authority, self.project, self.base)
+            .map_err(Error::Revoke)?;
+        if first.operation() != "revoke" || first.id() != personal::BOOTSTRAP_ID
+            || !first.body().is_empty()
+        {
+            return Err(Error::Context);
+        }
+        let second = current::verify_change(enroll, self.authority, self.project, &first.next_head())
+            .map_err(Error::Enroll)?;
+        if second.operation() != "enroll" || second.id() != personal::ACCOUNT_ID {
+            return Err(Error::Context);
+        }
+        self.verify_commitment(second.body(), issuer, signature)?;
+        Ok(second.next_head())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine};
+    use swarm_enrollment_config::AuthorityPin;
+    use swarm_hybrid_signature::{SigningKey, ED25519_SIGNATURE_BYTES};
+    use swarm_identity_contract::Principal;
+
+    /// Synthetic pins only. No installation, authority store or service.
+    fn pin(key: &SigningKey) -> current::Authority {
+        let bytes = B64.encode(key.verifying_key().to_bytes());
+        current::Authority::new(&AuthorityPin::parse(&bytes).unwrap()).unwrap()
+    }
+
+    /// Keep the canonical envelope unchanged apart from one signature byte.
+    fn corrupt(frame: &[u8], index: usize) -> Vec<u8> {
+        let value: serde_json::Value = serde_json::from_slice(frame).unwrap();
+        let sig = value["signature"].as_str().unwrap();
+        let mut bytes = B64.decode(sig).unwrap();
+        bytes[index] ^= 1;
+        std::str::from_utf8(frame)
+            .unwrap()
+            .replacen(sig, &B64.encode(bytes), 1)
+            .into_bytes()
+    }
+
+    /// Reuse a verified control for every fault. Rechecking originals predicts
+    /// the same H2 without preparing new credentials or requesting another effect.
+    #[test]
+    fn private_pair_binding_and_readback() {
+        let journal = SigningKey::from_seeds(&[1; 32], &[2; 32]);
+        let signer = SigningKey::from_seeds(&[3; 32], &[4; 32]);
+        let authority = pin(&journal);
+        let issuer = pin(&signer);
+        let project = [5; 32];
+        let bootstrap = personal::Bootstrap {
+            schema_version: 1,
+            installation_digest: "a".repeat(64),
+            principal: Principal {
+                id: "human1".into(),
+                kind: "human".into(),
+                issuer: "urn:test".into(),
+                subject: "user".into(),
+            },
+            generation: 1,
+            parameters: credentials::Parameters { memory_kib: 8, passes: 1, parallelism: 1 },
+            proof_commitment: "b".repeat(64),
+        };
+        let mut record = credentials::Record {
+            schema_version: 1,
+            algorithm: "argon2id-v19".into(),
+            installation_digest: bootstrap.installation_digest.clone(),
+            principal: bootstrap.principal.clone(),
+            generation: bootstrap.generation,
+            parameters: bootstrap.parameters,
+            salt: B64.encode([6; 32]),
+            derived: B64.encode([7; 32]),
+        };
+        let body = credentials::encode(&record).unwrap();
+        let genesis = current::Head::genesis();
+        let start = current::sign_change(
+            &journal, &authority, project, &genesis, "enroll", personal::BOOTSTRAP_ID,
+            &personal::encode_bootstrap(&bootstrap).unwrap(),
+        ).unwrap();
+        let base = current::verify_change(&start, &authority, project, &genesis)
+            .unwrap().next_head();
+        let batch = Batch {
+            project, authority: &authority, grant: "grant", generation: 3,
+            lot: "lot", base: &base, bootstrap: &bootstrap,
+        };
+        let digest = batch.commit(&body).unwrap();
+        let approval = signer.sign(DOMAIN, &digest).unwrap().to_bytes();
+        batch.verify_commitment(&body, &issuer, &approval).unwrap();
+        let revoke = current::sign_change(
+            &journal, &authority, project, &base, "revoke", personal::BOOTSTRAP_ID, b"",
+        ).unwrap();
+        let middle = current::verify_change(&revoke, &authority, project, &base)
+            .unwrap().next_head();
+        let enroll_at = |head: &current::Head, bytes: &[u8]| {
+            current::sign_change(
+                &journal, &authority, project, head, "enroll", personal::ACCOUNT_ID, bytes,
+            ).unwrap()
+        };
+        let enroll = enroll_at(&middle, &body);
+        let check = |r: &[u8], e: &[u8], sig: &[u8]| batch.verify_pair(r, e, &issuer, sig);
+        let end = check(&revoke, &enroll, &approval).unwrap();
+        assert_eq!(end.sequence(), base.sequence() + 2);
+
+        for index in [0, ED25519_SIGNATURE_BYTES] {
+            let mut bad = approval.clone();
+            bad[index] ^= 1;
+            assert!(matches!(check(&revoke, &enroll, &bad), Err(Error::Signature(_))));
+            assert!(matches!(check(&corrupt(&revoke, index), &enroll, &approval),
+                Err(Error::Revoke(current::Error::Crypto(_)))));
+            assert!(matches!(check(&revoke, &corrupt(&enroll, index), &approval),
+                Err(Error::Enroll(current::Error::Crypto(_)))));
+        }
+        assert!(matches!(check(&revoke, &enroll, &approval[..ED25519_SIGNATURE_BYTES]),
+            Err(Error::Signature(_))));
+        let legacy = signer.sign(b"swarm-enrollment-signing-grant-v1\0", &digest)
+            .unwrap().to_bytes();
+        assert!(matches!(check(&revoke, &enroll, &legacy), Err(Error::Signature(_))));
+        assert!(batch.verify_commitment(&body, &authority, &approval).is_err());
+        assert!(check(&enroll, &revoke, &approval).is_err());
+        assert!(matches!(check(&revoke, &enroll_at(&base, &body), &approval),
+            Err(Error::Enroll(_))));
+        let other = current::sign_change(
+            &journal, &authority, project, &base, "revoke", personal::ACCOUNT_ID, b"",
+        ).unwrap();
+        assert!(matches!(check(&other, &enroll, &approval), Err(Error::Context)));
+        for changed in [
+            Batch { grant: "other", ..batch },
+            Batch { generation: 4, ..batch },
+            Batch { lot: "other", ..batch },
+            Batch { base: &middle, ..batch },
+            Batch { project: [8; 32], ..batch },
+            Batch { authority: &issuer, ..batch },
+        ] {
+            assert!(matches!(changed.verify_commitment(&body, &issuer, &approval),
+                Err(Error::Signature(_))));
+        }
+        let full = current::Head::new(i64::MAX - 1, base.digest()).unwrap();
+        assert!(matches!((Batch { base: &full, ..batch }).commit(&body), Err(Error::Context)));
+        let mut noncanonical = body.clone();
+        noncanonical.push(b' ');
+        assert!(matches!(batch.commit(&noncanonical), Err(Error::Credential(_))));
+        let salt = std::mem::replace(&mut record.salt, B64.encode([9; 32]));
+        let replaced = credentials::encode(&record).unwrap();
+        assert!(matches!(check(&revoke, &enroll_at(&middle, &replaced), &approval),
+            Err(Error::Signature(_))));
+        record.salt = salt;
+        record.derived = B64.encode([10; 32]);
+        assert!(matches!(batch.verify_commitment(
+            &credentials::encode(&record).unwrap(), &issuer, &approval
+        ), Err(Error::Signature(_))));
+        record.generation += 1;
+        assert!(matches!(batch.commit(&credentials::encode(&record).unwrap()), Err(Error::Context)));
+        assert_eq!(check(&revoke, &enroll, &approval).unwrap(), end);
+    }
+}

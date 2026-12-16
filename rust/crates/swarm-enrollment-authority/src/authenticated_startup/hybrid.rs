@@ -1,5 +1,7 @@
 //! Explicit v2 proposal startup. The independent, still-classical grant
 //! journal is not a v2 journal. No fallback or implicit authority migration.
+mod commitment;
+
 use super::protected_signer::{self, ProtectedHybridSigner};
 use std::path::Path;
 use swarm_enrollment_state::{self as state, current, BoundJournal, Context, Head};

@@ -1,0 +1,26 @@
+# C07 — Private personal batch commitment
+
+Internal source proposal, inactive. The [module](../../rust/crates/swarm-enrollment-authority/src/authenticated_startup/hybrid/commitment.rs) stays private. The [current path](AGENT-IDENTITY-CONTRACT.md) retains classical startup and the v1 personal journal. Never send the private body to `hybrid::grant_body`, which copies the body into the request.
+
+## Proposed encoding
+
+The protected caller supplies the 32-byte project, full hybrid journal public key, grant and positive grant generation, lot, non-genesis v2 head H0 with room for two increments and the verified active bootstrap at H0. Grant and lot must be nonblank and free of control characters. Strings are exact UTF-8 bytes. F prefixes each field with its big-endian u64 byte length. I encodes a big-endian i64. NUL is one zero byte. H0.digest is canonical hexadecimal text.
+
+    D = SHA-512("swarm-personal-account-body-v1" || NUL || F(body))
+    C = SHA-512("swarm-personal-batch-v1" || NUL ||
+        F(current::PROTOCOL) || F(project) || F(authority.public_bytes()) ||
+        F(grant) || I(generation) || F(lot) || I(H0.sequence) || F(H0.digest) ||
+        F(encode_bootstrap(bootstrap)) ||
+        F("revoke") || F(BOOTSTRAP_ID) || F("") ||
+        F("enroll") || F(ACCOUNT_ID) || F(D))
+    M = "swarm-personal-batch-signature-v1" || NUL || C
+
+`Batch::commit` rejects a noncanonical account or a mismatch with the bootstrap installation, principal, human generation or Argon2id parameters. Grant generation is separate. Salt and verifier enter D via the original body. No second copy goes into the grant. Protect C and the originals. Never log these values.
+
+`verify_commitment` requires Ed25519 **and** ML-DSA-65 over M under an independently pinned hybrid issuer key. The detached signature is a proposed contract without an established operational issuer. `verify_pair` also requires each frame's native v2 hybrid signatures. Only a verified bootstrap revocation at H0 yields H1. Account enrollment must extend H1 and its body must satisfy the detached signature. H2 is a prediction. On refusal only the outer label is suitable for diagnostics. Keep typed causes private.
+
+## Transaction boundary
+
+No production caller uses this module. The reservation in `hybrid::Signer::propose` ends before the B2 transaction. Byte verification therefore guarantees neither freshness nor unspent authority. Before signing and at the point of effect, the future consumer must check the independent anchor, delegation and active parent. Serialize this check with the effect. Prior revocation of the parent alone, unresolved concurrent ordering or an unknown anchor must prevent the write.
+
+On uncertain outcome, retain the intent and both original frames. Reconcile the head, exact batch and receipt under independent authority. At matching H2 observe without reissuing. At H0 require established absence of effect and current rights before atomic application. At H1 or on divergence stop for reconciliation. The source test covers pure readback only. It cannot establish this transaction, rollback resistance or PRE-02.
