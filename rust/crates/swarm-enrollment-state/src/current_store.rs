@@ -825,3 +825,61 @@ mod tests {
         );
     }
 }
+
+/// Exercise explicit close and reopen on a private synthetic WAL database.
+/// Only setup creates the file. Reopening must never recreate a missing DB.
+/// This does not certify publication, crash recovery or the production owner.
+#[cfg(test)]
+#[test]
+fn file_reopen_confirms_without_appending() {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use rusqlite::OpenFlags;
+    use swarm_enrollment_config::AuthorityPin;
+    use swarm_hybrid_signature::SigningKey;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("journal.sqlite");
+    let ctx = Context::new();
+    let key = SigningKey::from_seeds(&[0x41; 32], &[0x59; 32]);
+    let pin = AuthorityPin::parse(&URL_SAFE_NO_PAD.encode(key.verifying_key().to_bytes())).unwrap();
+    let project = [0x23; 32];
+    let core = JournalCore::new(current::Authority::new(&pin).unwrap(), project);
+    let base = current::Head::genesis();
+    let sign = |head: &current::Head, id: &str| {
+        current::sign_change(&key, &core.authority, project, head, "enroll", id, b"synthetic-body")
+            .unwrap()
+    };
+    let first = sign(&base, "first");
+    let middle = current::verify_change(&first, &core.authority, project, &base)
+        .unwrap()
+        .next_head();
+    let second = sign(&middle, "second");
+    let pair = [first.as_slice(), second.as_slice()];
+    let reopen = || Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE);
+    let db = Connection::open(&path).unwrap();
+    let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0)).unwrap();
+    assert_eq!(mode, "wal");
+    core.initialize_unpublished(&ctx, &db).unwrap();
+    let terminal = core.apply_batch(&ctx, &db, &base, &pair).unwrap();
+    db.close().unwrap();
+    let db = reopen().unwrap();
+    let before = core.snapshot(&ctx, &db).unwrap();
+    assert_eq!(before.0, terminal);
+    assert_eq!(before.1.len(), 2);
+    assert_eq!(core.confirm_batch(&ctx, &db, &base, &pair).unwrap(), terminal);
+    let alternate = sign(&middle, "alternate");
+    assert!(matches!(
+        core.confirm_batch(&ctx, &db, &base, &[&first, &alternate]),
+        Err(Error::Head)
+    ));
+    assert_eq!(core.confirm_batch(&ctx, &db, &base, &pair).unwrap(), terminal);
+    assert_eq!(db.total_changes(), 0);
+    db.close().unwrap();
+    let db = reopen().unwrap();
+    assert_eq!(core.snapshot(&ctx, &db).unwrap(), before);
+    db.close().unwrap();
+    std::fs::rename(&path, dir.path().join("retained.sqlite")).unwrap();
+    assert_eq!(reopen().unwrap_err().sqlite_error_code(), Some(rusqlite::ErrorCode::CannotOpen));
+    assert!(!path.exists());
+    dir.close().unwrap();
+}

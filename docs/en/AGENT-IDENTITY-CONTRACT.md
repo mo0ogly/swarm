@@ -3058,7 +3058,7 @@ The legacy transaction helper was extracted without changing its body (exact sou
 
 For an uncertain outcome, the internal `JournalCore::confirm_batch` path requires the ordered original frames, base and owned connection. It verifies the chain, reserves SQLite with BEGIN IMMEDIATE and compares exact bytes at the terminal head without inserting or repairing rows. It rejects empty batches, the base alone, intermediate or later heads and mismatches. Never probe with `apply_batch` as it can append at the base. For C07 the future caller must enforce the complete pair and check an independent receipt. Local confirmation establishes neither freshness nor parent permission nor absence of effects elsewhere.
 
-**Source candidate. Fifteen tests defined, new revision uncompiled and unexecuted.** `tools/verification/recipes/enrollment-current-sqlite-core.json` targets isolated in-memory SQLite: terminal/stale replay, rollback, preservation of existing schema/caller transaction, wrong context/tampered history and cancellation/cause retention/recovery with a fresh context. It establishes no file-backed WAL, checkpoint/close, NOREPLACE/fsync publication, retained descriptors/connection, protected key loader or actual logs/console/UX consumer. B2 file handling and B3 business flow remain open; no acceptance, main integration or installation follows. The retained transaction regressions must be requalified on this shared change after storage admission.
+**Fifteen in-memory tests passed on 0345e5e6a2.** `tools/verification/recipes/enrollment-current-sqlite-core.json` targets isolated in-memory SQLite: terminal/stale replay, rollback, preservation of existing schema/caller transaction, wrong context/tampered history and cancellation/cause retention/recovery with a fresh context. It establishes no file-backed WAL, checkpoint/close, NOREPLACE/fsync publication, retained descriptors/connection, protected key loader or actual logs/console/UX consumer. B2 file handling and B3 business flow remain open; no acceptance, main integration or installation follows. The retained transaction regressions must be requalified on this shared change after storage admission.
 
 ```mermaid
 flowchart LR
@@ -3074,7 +3074,9 @@ flowchart LR
  C --> E
 ```
 
-### B2 source review corrections — not executed
+The [private file recipe](../../tools/verification/recipes/pq01-journal-file-reopen.json) enables WAL, writes two synthetic events, explicitly closes and reopens the journal, rejects a divergent batch and confirms the originals without writing. Another reopen checks the head and identities. Moving the fixture must cause open to fail without recreating a database. This does not qualify crash recovery, publication or production file ownership.
+
+### B2 source review corrections — history
 
 The independent verdict on e7b602f88a is REQUEST_CHANGES: triggers can suppress/rewrite inserts and TEMP objects can replace MAIN name resolution. These are static counterexamples, not executed results. Work in progress qualifies SQL in `main`, checks schema/namespace objects and affected rows, then reauthenticates final history and exact stored bytes within the reservation before COMMIT. The corresponding legacy v1 SQL paths are also hardened in source without changing v1 wire/signatures/hashes. Fixed `journal-schema`/`journal-namespace` codes and messages disclose no SQL or private values. This work is uncompiled, untested and not yet re-reviewed; broader schema coverage remains open. The recipe contains fourteen defined tests, including five new counterexamples and a v1 control, with zero executions of this new lot. Final full-history authentication adds another scan; no measured runtime cost is claimed.
 
