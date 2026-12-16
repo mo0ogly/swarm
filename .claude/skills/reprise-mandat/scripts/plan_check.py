@@ -5,6 +5,7 @@ consume reminders or issue commands. Hooks receive only aggregate guidance.
 """
 import desktop_evidence as desktop
 import desktop_witness
+import graph_check
 import return_audit
 import wait_watch
 import hashlib
@@ -110,16 +111,19 @@ def read_criteria(filename, scope):
             if "startup" in row:
                 validate_start(row["startup"])
                 fields.add("startup")
+        if isinstance(row, dict) and "unit" in row:
+            fields.add("unit")
         if (not isinstance(row, dict) or set(row) != fields
                 or type(row["revision"]) is not int or not 1 <= row["revision"] < 2**63
                 or not all(isinstance(row[k], str) and row[k].strip() == row[k] and row[k]
-                           and row[k].isprintable() for k in fields - {"revision", "trace", "watch", "startup"})
+                           and row[k].isprintable() for k in fields - {"revision", "trace", "watch", "startup", "unit"})
                 or row["state"] not in ("required", "delivered", "human", "external")
                 or row["task"] in criteria or ("receipt" in row and row["revision"] < 2)):
             raise PlanError("invalid or duplicate outcome")
         if "trace" in fields:
             desktop.validate(row)
         criteria[row["task"]] = row
+    graph_check.order(criteria)
     sources = data.get("sources", {})
     if "sources" in data and (type(sources) is not dict or not sources):
         raise PlanError("invalid source list")
@@ -263,6 +267,12 @@ def result_checks(db, scope, plan_path, plan, rows):
         else:
             code = "result_not_planned" if task not in plan and task not in rows else "result_unconfirmed"
         checks.append(dict(task=task, revision=revision, check=code))
+    if any("unit" in row for row in criteria.values()):
+        refused = {item.get("task") for item in checks}
+        confirmed = {t for t, r in criteria.items() if r["state"] == "delivered"
+                     and t not in refused and None not in refused}
+        issues, info["graph"] = graph_check.audit(criteria, confirmed)
+        checks.extend(issues)
     return checks, info, (criteria, sources, assessment)
 
 
@@ -365,7 +375,10 @@ def plan_hint(view):
     """Give session-scoped hook guidance without identifiers or authority to act."""
     n = len(view["checks"])
     reasons = {item["check"] for item in view["checks"]}
-    if "apex_preparation_missing" in reasons:
+    if any(code.startswith("graph_") for code in reasons):
+        result = ("Graphe à revoir. Lire next_checks. Préserver chaque branche indépendante, "
+                  "rapprocher tout effet incertain sans rejouer. Vérifier les droits avant correction. ")
+    elif "apex_preparation_missing" in reasons:
         result = ("APEX : la recette est bloquée. Vérifier séparément la préparation possible "
                   "et son propriétaire. Engager une seule fois la suite autorisée après contrôle "
                   "du mandat et des reçus. En cas d’effet incertain, rapprocher sans rejouer.")
@@ -385,6 +398,13 @@ def plan_hint(view):
         result = f"{n} action(s) à identifier ou à rapprocher dans le plan."
     else:
         result = "Listes rapprochées. Vérifier les demandes récentes, les résultats encore dus et les nouvelles preuves."
+    graph = view.get("graph")
+    if graph:
+        result += (f" Graphe déclaré, {graph['accepted']} reçu(s) vérifié(s) sur {graph['declared']} unité(s). "
+                   "Relire les contraintes apprises avant le prochain découpage.")
+    for code, hint in graph_check.HINTS.items():
+        if code in reasons:
+            result += " " + hint
     if reasons & {"result_not_planned", "check_assignment", "apex_assignment_missing"}:
         result += (" Rechercher la suite omise dans next_checks. Vérifier attribution et effets avant "
                    "toute action, sans renvoi automatique.")

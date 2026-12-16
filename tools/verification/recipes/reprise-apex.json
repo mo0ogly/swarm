@@ -5,6 +5,7 @@
     ".claude/skills/reprise-mandat/scripts/desktop_evidence.py",
     ".claude/skills/reprise-mandat/scripts/desktop_witness.py",
     ".claude/skills/reprise-mandat/scripts/gates.py",
+    ".claude/skills/reprise-mandat/scripts/graph_check.py",
     ".claude/skills/reprise-mandat/scripts/plan_check.py",
     ".claude/skills/reprise-mandat/scripts/reprise.py",
     ".claude/skills/reprise-mandat/scripts/return_audit.py",
@@ -12,6 +13,7 @@
     ".claude/skills/reprise-mandat/scripts/test_command.py",
     ".claude/skills/reprise-mandat/scripts/test_criteria.py",
     ".claude/skills/reprise-mandat/scripts/test_delegation.py",
+    ".claude/skills/reprise-mandat/scripts/test_graph.py",
     ".claude/skills/reprise-mandat/scripts/test_plan_check.py",
     ".claude/skills/reprise-mandat/scripts/test_return_audit.py",
     ".claude/skills/reprise-mandat/scripts/test_reviews.py",
@@ -160,6 +162,34 @@
         "test_hold_and_no_implicit_delivery",
         "test_hooks_private_and_idempotent",
         "Ran 10 tests in ",
+        "\nOK\n"
+      ]
+    },
+    {
+      "id": "graph",
+      "command": [
+        "python3",
+        "-IB",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        ".claude/skills/reprise-mandat/scripts",
+        "-p",
+        "test_graph.py",
+        "-v"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [],
+      "required_stderr": [
+        "test_graph_hook",
+        "test_budget_uncertainty",
+        "test_edge_contract",
+        "test_independent_branch",
+        "test_return_and_learning",
+        "test_impact_and_transitive",
+        "test_invalid_budget_and_claim",
+        "Ran 7 tests in ",
         "\nOK\n"
       ]
     }

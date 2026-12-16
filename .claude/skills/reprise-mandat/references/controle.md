@@ -207,6 +207,8 @@ Le contrôle strict est obligatoire avant une déclaration d’attente. Sans cet
 
 ## Lier les résultats attendus
 
+Pour chaque nouvelle unité, appliquer [Boucles et graphe v1](boucles-graphe.md). La section 9 décrit le champ facultatif `unit`, le contrôle des dépendances, les retours, les budgets et les diagnostics de `pending --next`. Conserver les reçus antérieurs. Lors du prochain mandat utile, transmettre cette méthode et contrôler son application dans le plan suivant.
+
 Le mandat prime. Décomposer la demande en résultats observables, y compris les travaux possibles pendant une attente. Une panne naturelle et une reprise sur banc sont deux critères. Une démonstration du protocole et un affichage dans le client en sont deux autres. Une liste de tâches cohérente ne garantit pas la couverture de ces critères.
 
 Dans une autre note privée que le plan, utiliser un bloc JSON `reprise-criteria` par projet et session selon l’exemple. Un identifiant de tâche distinct par résultat. Éviter les secrets. Le contrôle ne lit aucun autre texte de la note comme instruction.

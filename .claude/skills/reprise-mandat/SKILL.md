@@ -4,6 +4,8 @@ description: Reprendre une tâche déjà autorisée, rendre son résultat ou jus
 ---
 # Reprise sous mandat
 
+**[Boucles et graphe v1](references/boucles-graphe.md)** — À chaque découpage et remise, définir le contrôle qui peut échouer, nommer les sorties consommées et décider selon les conséquences. Isoler la correction, préserver les branches indépendantes et transmettre la contrainte vérifiée au découpage suivant. Lire les diagnostics privés avant toute attente. Aucun rejeu incertain, aucune décision irréversible déléguée au score.
+
 **Toujours contrôler [APEX et les suites](references/controle.md#apex-et-discussions-filles)** dès l’ouverture de cette skill, à chaque reprise, attribution, remise et avant toute attente, même sans tâche inscrite. Lire et appliquer la skill APEX du projet si elle existe. À défaut, analyser, planifier, réaliser dans son mandat et vérifier le résultat sur le chemin demandé. PARENT-SUITE v1 vaut pour le superviseur et chaque discussion fille. Transmettre les protections, confirmer leur réception et vérifier séparément leur application. Rechercher l’appelant réel et toute préparation encore possible, même si les listes concordent.
 
 **[Portée du contrôle](references/controle.md#portée-de-lattente)** — Une attente locale ne dit rien des autres fils. Vérifier la dernière remise auprès du demandeur et poursuivre les suites indépendantes attribuées. Préciser le travail encore ouvert, son responsable et son déclencheur.

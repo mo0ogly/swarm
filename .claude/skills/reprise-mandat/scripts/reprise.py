@@ -31,6 +31,12 @@ APEX_CHECK = (
     "transmettre les protections applicables au prochain mandat, vérifier réception puis application. "
     "Côté fille, confirmer la révision, appliquer les protections et rendre preuve, limites, suite et responsable. "
     "Aucun réveil pour la seule diffusion de consignes. "
+    "BOUCLES-GRAPHE v1. Lire references/boucles-graphe.md de reprise-mandat. "
+    "Définir le refus avant production. Découper par impact, nommer les entrées consommées, "
+    "isoler les revues, fusionner par code et décider sur preuves. Traiter les branches indépendantes. "
+    "Renvoyer uniquement unité, verdict, cause, preuve et périmètre au producteur. "
+    "Replan dès écart, contrôler le budget, aucun rejeu incertain. Irréversible réservé à l’humain. "
+    "Réinjecter la contrainte vérifiée au prochain découpage. Mesurer le chemin et la première action. "
 )
 RECONCILE = APEX_CHECK + (
     "Pour une discussion de travail, avant de rendre la main, même avec un registre vide, "
@@ -675,16 +681,24 @@ def follow_up(view):
         elif item["check"].startswith("apex_"):
             missing.append({**item, "check": "review_apex_before_wait"})
     local = coordination(view)
-    unclaimed = any(row["task"] not in reserved for row in view["ready"])
+    blocked = {item["task"]: item["check"] for item in plan.get("checks", [])
+               if item["check"].startswith("graph_")}
+    active = {row["task"] for group in checks for row in view[group]}
+    missing.extend(item for item in plan.get("checks", [])
+                   if item.get("task") in blocked and item["task"] not in active
+                   and item["check"].startswith("graph_"))
+    unclaimed = any(row["task"] not in reserved and row["task"] not in blocked for row in view["ready"])
     return {
         "coordination": local,
         "next_checks": missing + [
             {"task": row["task"], "revision": row["revision"],
-             "check": reserved.get(row["task"], external.get(row["task"], check) if group == "external" else check)}
+             "check": reserved.get(row["task"], blocked.get(row["task"],
+                      external.get(row["task"], check) if group == "external" else check))}
             for group, check in checks.items() for row in view[group]
         ],
         "deferred": [{"task": row["task"], "revision": row["revision"]} for row in view["human"]],
         "continuation": ("review_ready_now" if unclaimed else "reconcile_reserved_review" if reserved
+                         else "review_graph_before_wait" if blocked
                          else "reconcile_linked_sources" if local["sources"]
                          else "review_apex_before_wait" if any(item["check"].startswith("apex_")
                              for item in plan.get("checks", []))
