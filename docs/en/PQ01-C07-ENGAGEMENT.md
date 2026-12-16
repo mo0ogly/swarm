@@ -26,3 +26,9 @@ After a valid control, the source regression changes only `proof_commitment`, re
 No production caller uses this module. The reservation in `hybrid::Signer::propose` ends before the B2 transaction. Byte verification therefore guarantees neither freshness nor unspent authority. Before signing and at the point of effect, the future consumer must check the independent anchor, delegation and active parent. Serialize this check with the effect. Prior revocation of the parent alone, unresolved concurrent ordering or an unknown anchor must prevent the write.
 
 On uncertain outcome, retain the intent and both original frames. Reconcile the head, exact batch and receipt under independent authority. At matching H2 observe without reissuing. At H0 require established absence of effect and current rights before atomic application. At H1 or on divergence stop for reconciliation. The source test covers pure readback only. It cannot establish this transaction, rollback resistance or PRE-02.
+
+## Isolated module recipe
+
+The [Linux private batch recipe](../../tools/verification/recipes/pq01-isolated-c07-commitment.json) selects only the library test `authenticated_startup::hybrid::commitment::tests::private_pair_binding_and_readback` by its exact name. It requires the named success, one pass, no failure and no ignored test. [Grant rotation](../../tools/verification/recipes/pq01-isolated-c07.json) remains independent.
+
+Once compilation is authorized, admit the external Cargo target, cache and scratch directories on SWARM2, retain both host and volume reserves after output and verify the evidence with the recipe reader. The synthetic control and refusals cover in-memory bytes only. They do not establish parent authority at commit time, a SQLite transaction or live recovery.

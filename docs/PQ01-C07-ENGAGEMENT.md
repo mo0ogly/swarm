@@ -26,3 +26,9 @@ Après un témoin valide, le cas de régression en source modifie uniquement `pr
 Aucun appelant de production de ce module. La réservation de `hybrid::Signer::propose` expire avant la transaction B2. La vérification des octets ne garantit donc ni la fraîcheur ni la non-consommation du droit. Avant toute signature puis au point d'effet, le futur consommateur doit vérifier l'ancre indépendante, la délégation et le parent actif. Sérialiser ce contrôle avec l'effet. Un retrait du seul parent antérieur à l'effet, un ordre concurrent non résolu ou une ancre inconnue doivent empêcher l'écriture.
 
 Après une issue incertaine, conserver l'intention et les deux trames originales. Relire la tête, le lot exact et le reçu sous autorité indépendante. À H2 concordant, constater sans réémettre. À H0, exiger l'absence d'effet établie et un droit toujours valide avant toute application atomique. À H1 ou en cas de divergence, suspendre pour rapprochement. Le test en source couvre la relecture pure, sans démontrer cette transaction, la résistance à la restauration ni PRE-02.
+
+## Recette isolée du module
+
+La [recette Linux du lot privé](../tools/verification/recipes/pq01-isolated-c07-commitment.json) sélectionne uniquement le test de bibliothèque `authenticated_startup::hybrid::commitment::tests::private_pair_binding_and_readback` par son nom exact. Elle exige le nom réussi, un test passé et aucun échec ou test ignoré. La [rotation des droits](../tools/verification/recipes/pq01-isolated-c07.json) reste une recette indépendante.
+
+Après autorisation de compilation, admettre la cible Cargo externe, le cache et les temporaires sur SWARM2, conserver la réserve hôte et volume après sorties, puis vérifier les preuves avec le lecteur de recettes. Le témoin synthétique et ses refus portent sur les octets en mémoire. Ils ne prouvent ni l’autorité du parent à l’écriture, ni une transaction SQLite, ni une reprise en service.
