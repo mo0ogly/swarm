@@ -1,5 +1,6 @@
 """Request one mandate check at Stop, independently of task readiness."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,7 +16,7 @@ if __name__ == "__main__":
 
 import desktop_evidence as desktop
 from plan_check import bind_criteria, bind_plan, compare_plan, plan_hint, require_desktop_return
-from reviews import review
+from reviews import known as table_exists, review
 from return_audit import PROTECTION
 
 STATES = ('ready', 'human', 'external', 'withdrawn', 'delivered')
@@ -80,6 +81,10 @@ def connect(path):
             conn.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS one_pending_identified_turn "
                 "ON identified_turns(project,session) WHERE pending=1"
+            )
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS wait_notices ("
+                "project TEXT, session TEXT, digest TEXT NOT NULL, PRIMARY KEY(project,session))"
             )
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS late_ready ("
@@ -188,6 +193,8 @@ def delegation_check(db, scope, event, payload, turn_id):
         "INSERT INTO delegation_checks VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",
         key,
     )
+    if claimed.rowcount == 1:
+        db.execute("DELETE FROM wait_notices WHERE project=? AND session=?", scope)
     if early:
         attempt = (*scope, event, turn_id or "", json.dumps([identity, call]))
         if claimed.rowcount == 1:
@@ -248,7 +255,41 @@ def scoped_tasks(db, scope, expected=None):
     return result, bool(seen)
 
 
-def outstanding_summary(db, scope):
+def repeated_wait(db, scope, plan, eligible):
+    """Deduplicate consecutive idle checks inside the Stop transaction.
+
+    Only identified turns without a submission qualify. Require pinned criteria,
+    a successful plan and return audit and no unresolved successor. Include
+    closed revisions and project policy versions. A new signal clears the
+    comparison. Store only a digest, never infer authority or completion.
+    SQLite failures propagate and roll back the turn claim.
+    """
+    previous = db.execute(
+        "SELECT digest FROM wait_notices WHERE project=? AND session=?", scope
+    ).fetchone()
+    if (not eligible or plan["status"] != "matched_waits" or not plan["wait_allowed"]
+            or not plan.get("criteria_sha256") or plan["checks"] or open_links(db, scope)):
+        if previous:
+            db.execute("DELETE FROM wait_notices WHERE project=? AND session=?", scope)
+        return False
+    rows = db.execute(
+        "SELECT task,rev,state FROM tasks WHERE project=? AND session=? ORDER BY task", scope
+    ).fetchall()
+    policies = []
+    if table_exists(db, "human_policies"):
+        policies = db.execute(
+            "SELECT mandate,author,version,scope,decision FROM human_policies "
+            "WHERE project=? ORDER BY mandate,author,version", (scope[0],)
+        ).fetchall()
+    raw = json.dumps([PROTECTION, plan, rows, policies], sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(raw.encode()).hexdigest()
+    if previous == (digest,):
+        return True
+    db.execute("INSERT OR REPLACE INTO wait_notices VALUES(?,?,?)", (*scope, digest))
+    return False
+
+
+def outstanding_summary(db, scope, plan=None):
     """Return post-control counts without task IDs or proof text.
 
     Direct known sessions to private scoped checks. Include ready decisions without reminders. Propagate read errors so a
@@ -277,7 +318,7 @@ def outstanding_summary(db, scope):
         f"Nombre de tâches avec rappel disponible après contrôle : {count}. "
         "Rapproche toutes les tâches ouvertes de leurs reçus, même sans rappel. "
         "Ne relance pas une action dont le résultat reste incertain." + context
-        + plan_hint(compare_plan(db, scope))
+        + plan_hint(compare_plan(db, scope) if plan is None else plan)
     )
 
 
@@ -296,6 +337,7 @@ def hook(path, payload):
     consumed check can open another reminder. The reply carries guidance
     only and confers no authority. Open decisions or a bound plan require
     a first reconciliation even when no ready reminder is available.
+    Consecutive identical verified waits without a submission may then pass.
     """
     event = payload.get("hook_event_name")
     session = payload.get("session_id")
@@ -329,6 +371,7 @@ def hook(path, payload):
             if event == "UserPromptSubmit":
                 if identified is not None:
                     return {}
+                db.execute("DELETE FROM wait_notices WHERE project=? AND session=?", scope)
                 db.execute(
                     "UPDATE identified_turns SET pending=0 "
                     "WHERE project=? AND session=? AND pending=1", scope,
@@ -405,7 +448,12 @@ def hook(path, payload):
                     "UPDATE tasks SET available=0 WHERE project=? AND session=? AND task=?",
                     (*scope, task[0]),
                 )
-            summary = outstanding_summary(db, scope)
+            plan = compare_plan(db, scope)
+            idle = (turn_id is not None and pending_turn is None and check != (1,)
+                    and task is None and not view["ready"])
+            if repeated_wait(db, scope, plan, idle):
+                return {}
+            summary = outstanding_summary(db, scope, plan)
             prefix = REMINDER if task is not None else "Contrôle de fin de tour."
             return {"decision": "block", "reason": prefix + " " + RECONCILE + " " + PARENT_CHECK + summary}
     finally:

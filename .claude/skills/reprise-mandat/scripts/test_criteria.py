@@ -148,6 +148,78 @@ class CriteriaTests(unittest.TestCase):
                          [dict(task=self.row["task"],revision=1,check="verify_missing_assignment_no_dispatch")])
         self.assertEqual(v["ready"],[])
 
+    def test_idle_turns_without_submit(self):
+        """Suppress only unchanged waits, keeping new user and child events visible."""
+        self.contract(dict(self.a, result="outside"))
+        self.pin()
+        self.assertTrue(self.check()["wait_allowed"])
+        def stop(turn):
+            return hook(self.path, dict(self.stop, turn_id=turn))
+        self.assertEqual(stop("first")["decision"], "block")
+        self.assertEqual(stop("second"), {})
+        self.assertEqual(stop("second"), {})
+        self.assertEqual(stop("third"), {})
+        hook(self.path, dict(self.stop, hook_event_name="UserPromptSubmit", turn_id="user"))
+        self.assertEqual(stop("late"), {})
+        self.assertEqual(stop("user")["decision"], "block")
+        self.assertEqual(stop("after-user")["decision"], "block")
+        self.assertEqual(stop("quiet"), {})
+        child = dict(self.stop, hook_event_name="SubagentStop", agent_type="review",
+                     agent_id="child", turn_id="child-turn")
+        self.assertEqual(hook(self.path, child)["decision"], "block")
+        self.assertEqual(stop("after-child")["decision"], "block")
+        self.assertEqual(stop("unchanged"), {})
+        self.assertFalse(self.check()["checks"])
+
+    def test_wait_drift_and_new_ready(self):
+        """Keep missing criteria, changed decisions and even consumed ready tasks visible."""
+        def stop(turn):
+            return hook(self.path, dict(self.stop, turn_id=turn))
+        for turn in ("unpinned", "still-unpinned"):
+            self.assertEqual(stop(turn)["decision"], "block")
+        self.contract(dict(self.a, result="outside"))
+        self.pin()
+        self.assertEqual(stop("baseline")["decision"], "block")
+        self.assertEqual(stop("stable"), {})
+        self.write(dict(self.a, owner="other"))
+        self.assertEqual(stop("drift")["decision"], "block")
+        self.write(self.a)
+        self.assertEqual(stop("recovery")["decision"], "block")
+        self.assertEqual(stop("confirmed"), {})
+        record(self.db, *self.scope, "new", 1, "ready", "mandate")
+        self.assertIn("déclarée prête", stop("work")["reason"])
+        self.assertEqual(stop("work"), {})
+        self.assertEqual(stop("unresolved")["decision"], "block")
+        self.assertFalse(self.check()["wait_allowed"])
+
+    def test_idle_wait_process_and_policy(self):
+        """Use real JSON stdin in separate processes and notice a policy revision."""
+        import os
+        import subprocess
+        import sys
+        from pathlib import Path
+        from gates import initialize
+
+        self.contract(dict(self.a, result="outside"))
+        self.pin()
+        def stop(turn):
+            event = dict(self.stop, turn_id=turn)
+            result = subprocess.run(
+                [sys.executable, "-IB", str(Path(__file__).with_name("reprise.py")), "hook"],
+                env={**os.environ, "HOME": str(self.root)}, cwd=self.root,
+                text=True, capture_output=True, input=json.dumps(event), check=True)
+            self.assertEqual(result.stderr, "")
+            self.assertNotIn("private-A", result.stdout)
+            return json.loads(result.stdout)
+        self.assertEqual(stop("before")["decision"], "block")
+        self.assertEqual(stop("again"), {})
+        with self.db:
+            initialize(self.db)
+            self.db.execute("INSERT INTO human_policies VALUES(?,?,?,?,?,?,?,?)",
+                            (self.scope[0], "plan", "owner", 1, "test", "allow", "ref", "proof"))
+        self.assertEqual(stop("changed")["decision"], "block")
+        self.assertEqual(stop("same"), {})
+
     def test_wait_is_not_completion(self):
         """A legitimate external wait keeps the residual-work reminder private."""
         from plan_check import plan_hint

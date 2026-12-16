@@ -29,12 +29,21 @@ Le registre utilise le répertoire résolu et l’identifiant natif de session. 
 | Cas | Rappel et effet sur le registre |
 | --- | --- |
 | Premier Stop valide pour le contrôle en attente | Un rappel. S’il existe plusieurs tâches disponibles, la transaction sélectionne la première par identifiant de tâche et consomme uniquement sa disponibilité. Le rappel demande de relire toutes les suites du mandat. |
+| Tours identifiés successifs sans soumission | Premier rappel conservé. Pour une attente vérifiée identique, la réponse suivante est `{}`. Le contrôle du tour reste enregistré. |
 | Sans identifiant, aucun contrôle antérieur et aucune soumission observée | Le premier Stop admissible demande un contrôle général si le registre est vide, si une tâche est encore ouverte ou si un plan a été lié. Un historique entièrement retiré ou livré sans plan reste silencieux. |
 | Tour identifié déjà contrôlé | Aucun rejeu pour cet identifiant. Un autre tour identifié admissible peut consommer une tâche encore disponible, même sans nouvelle soumission. |
 | Sans identifiant, contrôle déjà effectué | Un rappel devient possible si une nouvelle révision prête a été enregistrée après le contrôle. Ce rappel sélectionne une tâche et efface les marques du lot. Les autres tâches gardent leur disponibilité mais ne rouvrent pas le contrôle avec leurs anciennes marques. |
 | Retrait ou remplacement avant Stop | La marque de la révision supplantée disparaît. Le retrait laisse la tâche indisponible. Une autre tâche prête peut toujours être sélectionnée. |
 
 Une révision identique rejouée est inerte. Sans identifiant, le script ne peut pas distinguer une soumission retransmise d’une nouvelle, ni rattacher un Stop retardé à son tour d’origine. La transaction empêche deux Stop concurrents de réclamer le même contrôle. L’émission du rappel, sa réception et la remise effective de la tâche sont trois observations distinctes.
+
+#### Attentes identiques et supervision
+
+Après un premier contrôle sans soumission, le hook conserve une empreinte par répertoire et session dans `wait_notices`. Il compare dans la transaction les critères liés, le résultat de la vérification du plan et des remises, les révisions y compris closes et les versions des décisions humaines du projet. Il ne réduit que les rappels généraux de tours identifiés sans soumission observée. Pas de réduction sur tâche prête, lien de suite ouvert, contrôle en attente, critères absents, écart ou revue APEX manquante. Une nouvelle soumission valide ou une délégation nouvellement enregistrée efface le repère. Une erreur SQLite annule la transaction. Aucun délai, aucune lecture du texte de la réponse, aucune dispense de contrôle.
+
+Une absence de soumission observée ne permet pas de reconnaître l’origine d’un tour. Le hook ne voit ni l’espace disque, ni les nouveaux tours distants, ni tous les changements hors registre. Avant chaque bilan, le superviseur compare les derniers retours originaux, la commande et ses exécutables, les entrées, les propriétaires et les conditions réelles. Un échec de prévol ne doit pas masquer un changement indépendant. Ne pas rejouer le travail. La preuve attendue reste le résultat vérifié chez le demandeur.
+
+**English.** When identified turns arrive without a submission, the first check remains visible. Only an unchanged, verified wait with pinned criteria and no ready work or open successor can suppress a duplicate prompt. New submissions, delegation events, policy revisions or mismatches require a fresh check. Supervisors still check external returns, executable identity and storage separately. Deduplication cannot recover an interrupted client.
 
 Un Stop ne peut prolonger qu’un tour dont le client traite encore cet événement. Si le client s’arrête sans émettre Stop, le registre reste consultable, mais ce hook ne redémarre ni le processus ni le tour. Une reprise externe doit respecter la dernière décision humaine, vérifier la révision et exclure un autre exécutant actif.
 
