@@ -3426,3 +3426,5 @@ sequenceDiagram
         P-->>H: Parent Revoked, action None
     end
 ```
+
+Sur la connexion conservée, `append_fresh` exige la tête initiale dans la transaction. Un lot déjà présent renvoie `Head`, même identique. Pour résoudre une issue incertaine, `confirm` vérifie les originaux sans les réappliquer. Le noyau historique `apply_batch` garde sa sémantique de répétition exacte. Seul le banc C07 exerce cette liaison, sans habilitation réelle.

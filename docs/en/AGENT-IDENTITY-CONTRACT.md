@@ -3142,3 +3142,5 @@ sequenceDiagram
         P-->>H: Parent Revoked, action None
     end
 ```
+
+On the retained connection, `append_fresh` requires the initial head inside the transaction. An already applied batch returns `Head`, even if identical. To reconcile an uncertain outcome, `confirm` checks the originals without reapplying them. The internal `apply_batch` retains exact replay semantics. Only the C07 fixture exercises this link, without live authority.

@@ -58,6 +58,18 @@ impl Existing {
         self.db.as_ref().ok_or(Error::Closed)
     }
 
+    /// Append only at the original base on the retained connection. A stale
+    /// or already applied batch refuses with Head. Preserve cancellation and
+    /// SQL causes. Only the caller can establish a current parent reservation.
+    pub(crate) fn append_fresh(
+        &self,
+        ctx: &Context,
+        base: &current::Head,
+        frames: &[&[u8]],
+    ) -> Result<current::Head, Error> {
+        self.core.write_batch(ctx, self.connection()?, base, frames, super::WriteMode::FreshOnly)
+    }
+
     /// Check the exact terminal batch on this connection without applying it.
     /// Propagates storage, cancellation and signature errors. No retry.
     pub(crate) fn confirm(

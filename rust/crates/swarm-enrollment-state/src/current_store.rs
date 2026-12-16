@@ -6,6 +6,12 @@
 
 mod existing;
 
+/// Local transaction semantics. Confirmation never counts as a fresh append.
+enum WriteMode {
+    AllowExactReplay,
+    FreshOnly,
+}
+
 use crate::{current, event_bytes, transaction, Context, Entry, Error, Journal, Record};
 use rusqlite::{params, Connection};
 use std::collections::HashMap;
@@ -240,6 +246,20 @@ impl JournalCore {
         base: &current::Head,
         raws: &[&[u8]],
     ) -> Result<current::Head, Error> {
+        self.write_batch(ctx, connection, base, raws, WriteMode::AllowExactReplay)
+    }
+
+    /// Check the base and append in one SQLite reservation. FreshOnly rejects
+    /// even an identical terminal batch. The caller must reconcile separately.
+    /// Preserve wire, storage, rollback and cancellation errors.
+    fn write_batch(
+        &self,
+        ctx: &Context,
+        connection: &Connection,
+        base: &current::Head,
+        raws: &[&[u8]],
+        mode: WriteMode,
+    ) -> Result<current::Head, Error> {
         let (next, verified) = self.verify_batch(ctx, base, raws)?;
         // An existing transaction belongs to its caller; never roll it back.
         if !connection.is_autocommit() {
@@ -248,7 +268,7 @@ impl JournalCore {
         Journal::configure(ctx, connection)?;
         transaction(ctx, connection, |connection| {
             let mut loaded = self.load(ctx, connection)?;
-            if loaded.head == next {
+            if loaded.head == next && matches!(mode, WriteMode::AllowExactReplay) {
                 Self::match_frames(ctx, connection, &verified)?;
                 return Ok(loaded.head);
             }
@@ -911,15 +931,19 @@ fn existing_owner_rejects_stale_and_closed() {
     let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0)).unwrap();
     assert_eq!(mode, "wal");
     journal.initialize_unpublished(&ctx, &db).unwrap();
-    let end = journal.apply_batch(&ctx, &db, &base, &[&raw]).unwrap();
+    let end = journal.verify_batch(&ctx, &base, &[&raw]).unwrap().0;
     db.close().unwrap();
     let mut handle = existing::Existing::open(&ctx, &path, core()).unwrap();
+    assert!(matches!(handle.confirm(&ctx, &base, &[&raw]), Err(Error::Head)));
+    assert_eq!(handle.append_fresh(&ctx, &base, &[&raw]).unwrap(), end);
+    assert!(matches!(handle.append_fresh(&ctx, &base, &[&raw]), Err(Error::Head)));
     assert_eq!(handle.confirm(&ctx, &base, &[&raw]).unwrap(), end);
     let wrong = JournalCore::new(journal.authority.clone(), [0x24; 32]);
     assert!(matches!(existing::Existing::open(&ctx, &path, wrong), Err(Error::Context)));
     let canceled = Context::new();
     canceled.cancel();
     assert!(matches!(handle.confirm(&canceled, &base, &[&raw]), Err(Error::Canceled)));
+    assert!(matches!(handle.append_fresh(&canceled, &base, &[&raw]), Err(Error::Canceled)));
     let other = current::sign_change(
         &key, &journal.authority, project, &base, "enroll", "other", b"synthetic-body",
     ).unwrap();
@@ -927,6 +951,7 @@ fn existing_owner_rejects_stale_and_closed() {
     assert_eq!(handle.confirm(&ctx, &base, &[&raw]).unwrap(), end);
     handle.close().unwrap();
     assert!(matches!(handle.confirm(&ctx, &base, &[&raw]), Err(Error::Closed)));
+    assert!(matches!(handle.append_fresh(&ctx, &base, &[&raw]), Err(Error::Closed)));
     handle.close().unwrap();
     let absent = dir.path().join("missing.sqlite");
     assert!(matches!(existing::Existing::open(&ctx, &absent, core()), Err(Error::Sqlite(_))));
@@ -939,7 +964,7 @@ fn existing_owner_rejects_stale_and_closed() {
 #[cfg(feature = "journal-test-fixtures")]
 pub struct JournalFixture {
     core: JournalCore,
-    db: Connection,
+    owner: existing::Existing,
     dir: tempfile::TempDir,
 }
 
@@ -962,7 +987,10 @@ impl JournalFixture {
         core.initialize_unpublished(ctx, &db).unwrap();
         let head = core.apply_batch(ctx, &db, &current::Head::genesis(), &[start]).unwrap();
         assert!(&head == base);
-        Self { core, db, dir }
+        db.close().unwrap();
+        let retained = JournalCore::new(core.authority.clone(), project);
+        let owner = existing::Existing::open(ctx, &dir.path().join("child.sqlite"), retained).unwrap();
+        Self { core, owner, dir }
     }
 
     /// Apply the pair once in this fixture. Return the actual terminal head or
@@ -973,7 +1001,7 @@ impl JournalFixture {
         base: &current::Head,
         pair: [&[u8]; 2],
     ) -> Result<current::Head, Error> {
-        self.core.apply_batch(ctx, &self.db, base, &pair)
+        self.owner.append_fresh(ctx, base, &pair)
     }
 
     /// Close and independently reopen by path, confirm the exact pair twice
@@ -985,7 +1013,8 @@ impl JournalFixture {
         pair: [&[u8]; 2],
         expected: &current::Head,
     ) {
-        self.db.close().unwrap();
+        let mut owner = self.owner;
+        owner.close().unwrap();
         let path = self.dir.path().join("child.sqlite");
         let mut journal = existing::Existing::open(ctx, &path, self.core).unwrap();
         for _ in 0..2 {
