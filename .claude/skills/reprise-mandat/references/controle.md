@@ -66,6 +66,20 @@ Revenir au chemin admis et contrôler la reprise. Ne pas déplacer un dossier ac
 
 Recette isolée depuis scripts, avec TMPDIR sur un volume de test autorisé : /usr/bin/python3 -B -m unittest -v. Les cas historiques reproduisent l’invalidation d’une révision prête et contrôlent les états de pause, de retrait et d’attente externe. Les appels concurrents couvrent le registre initialement absent et la séparation des sessions et des répertoires. La suite portable vérifie aussi le rejeu, le retard et la nouvelle révision prête sur des bases temporaires. La vérification des points d’entrée de chaque lanceur relève de sa recette d’intégration.
 
+## Dépendance externe
+
+Avant de classer une tâche en attente, séparer la preuve extérieure des actions qui restent au coordinateur.
+
+1. Nommer la pièce manquante, le critère bloqué et la raison vérifiable. Chercher dans le mandat, les sources habilitées et les dernières remises qui peut la fournir et par quel canal. Un rôle théorique ne désigne personne.
+2. Inscrire et exécuter les actions indépendantes dans le plan, les critères et le registre de même révision. Une ligne dans les notes ne suffit pas. Vérifier d’abord le travail en cours et les reçus. Réutiliser le fil responsable. Pour une suite neuve autorisée, [lier la suite à la remise](#conserver-la-suite-dès-la-remise). Si elle a été omise, la récupérer sans rejouer la remise. Ne pas attendre le prochain réveil si elle est réalisable maintenant.
+3. Préparer la demande exacte. Si seul l’utilisateur connaît le titulaire, demander en une phrase qui décide ou où se trouve la désignation. Expliquer ce que sa réponse permettra et ce qui restera à vérifier. Ne jamais lui demander de créer une discussion, de relancer une équipe ou de refaire un contrôle accessible. Ne pas redemander une décision acquise.
+4. Distinguer identité déclarée, habilitation vérifiée, autorisation d’envoi et preuve de réception. Ne rien envoyer à un tiers sans autorisation explicite. Pour un relais autorisé, [lier le retour](revues.md), vérifier le message de même révision et appliquer la décision dans les droits existants.
+5. Conserver le responsable, le prochain fait vérifiable et la première action à son arrivée. Contrôler le chemin réellement exécuté. Une minuterie active ne prouve ni reprise après panne ni livraison.
+
+**Cas de contrôle** — Si une habilitation manque et qu’un essai isolé est autorisé, l’attente globale est refusée. Le coordinateur exécute l’essai, prépare la demande et identifie l’autorité. Si le titulaire est déjà établi, aucune question d’identité. Si le reçu est incertain, rapprocher les deux fils sans renvoi.
+
+**EN** · Separate external evidence from work the coordinator can do now. Check authorized sources and existing receipts, record and execute independent tasks, prepare the request and ask only for the missing decision or identity. Verify authority, permission to send and receipt separately. A scheduled wakeup is not recovery evidence.
+
 ## Portée de l’attente
 
 `pending --next` et `handoff` renvoient `coordination`. Le champ `scope=project_session` désigne uniquement le répertoire et la session examinés. Le statut global reste `project_status=not_established`. Une file vide et le code 0 de `--require-wait` ne vérifient ni les autres fils ni la réception d’un message. Même un reçu rapproché localement reste à vérifier chez son destinataire.
