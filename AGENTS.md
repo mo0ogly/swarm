@@ -28,6 +28,17 @@ owner and an observable outcome; act within the authorized scope and preserve
 concrete resumption conditions for anything deferred. A documented improvement
 is not a verified effect and creates no extra authority or budget.
 
+## Utiliser Swarm-Lite dans Swarm
+
+Pour toute revue en lecture seule confiée par Swarm et déclarée prête, utiliser
+Swarm-Lite pour la passation et le reçu si le contrôleur du projet est configuré.
+Suivre la [skill commune Codex et Claude](.claude/skills/swarm-lite-handoff/SKILL.md).
+Vérifier le mandat et sa révision dans Swarm avant de transmettre. Si Lite n’est pas
+accessible, le signaler explicitement ; ne pas prétendre avoir utilisé Lite.
+Swarm garde les autorisations et la clôture. Cette consigne ne change aucun droit
+et ne déclenche aucune relance de fil. Pour les hooks, utiliser les
+[gabarits limités au projet](tools/agent-workflows/swarm-lite/README.md).
+
 ## Contrôle continu : politiques, documentation et erreurs
 
 À chaque incrément de migration ou de développement, conserver une revue explicite
@@ -335,6 +346,7 @@ Project skills are in `.agents/skills/`. They link to the canonical files under
 | Diagnose a failure before a scoped correction | `debug` |
 | Reproduce a fix through the actual CLI, API or web flow | `verify-fix` |
 | Recover a blocked plan without erasing history or limits | `replan` |
+| Hand off an authorized read-only Swarm review using Swarm-Lite | `swarm-lite-handoff` |
 | Explain outcomes and prioritize evidence-based improvements | `retex-analyzer` |
 | Frame a complete application with journeys, stories and design prerequisites | `product-planning` |
 | Research, design and implement an assigned product slice | `product-delivery` |
