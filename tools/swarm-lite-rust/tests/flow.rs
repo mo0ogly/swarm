@@ -261,3 +261,56 @@ fn active_observation_refuses_native_dispatch() {
     assert!(!c.root.join("swarm-lite-lab.sqlite3").exists());
     assert_eq!(c.lite(&["status"])["tasks"][0]["state"], "ready");
 }
+
+/// Fire actually captures stdout and discards stderr. Check the real callback
+/// failure channel in a private lab without starting a Codex client.
+#[test]
+fn fire_preserves_redacted_callback_failure() {
+    let c = Case::new();
+    let lab = c.repo.join("integrations/continuity-lab");
+    let project = PathBuf::from(c.source["project"].as_str().unwrap());
+    let invoke = |script: &str| {
+        let mut cmd = Command::new("python3");
+        cmd.arg("-IB")
+            .arg(lab.join(script))
+            .current_dir(&project)
+            .env("SWARM_LITE_LAB_DIR", &c.root);
+        cmd
+    };
+    let rec = invoke("reprise.py")
+        .args([
+            "record",
+            "--session",
+            "failure-fixture",
+            "--task",
+            &c.key,
+            "--revision",
+            "7",
+            "--state",
+            "ready",
+            "--evidence",
+            "fixture",
+        ])
+        .output()
+        .unwrap();
+    assert!(rec.status.success());
+    c.put("failure.json",&json!({"project":project,"session":"failure-fixture","argv":[BIN,"codex-client","private-test-value","{session}"]}));
+    use std::os::unix::fs::PermissionsExt;
+    let cfg = c.root.join("failure.json");
+    fs::set_permissions(&cfg, fs::Permissions::from_mode(0o600)).unwrap();
+    let v = ok(invoke("resume_trigger.py")
+        .args(["fire", "--config"])
+        .arg(&cfg)
+        .args(["--task", &c.key, "--revision", "7"])
+        .output()
+        .unwrap());
+    assert_eq!(v["exit_code"], 1);
+    let wire = v["stdout"].as_str().unwrap();
+    let parsed: Value = serde_json::from_str(wire).unwrap();
+    assert_eq!(parsed["stage"], "setup");
+    assert!(!wire.contains("private-test-value"));
+    assert_eq!(
+        c.lite(&["status"])["tasks"][0]["state"],
+        "awaiting_approval"
+    );
+}

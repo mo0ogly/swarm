@@ -1,13 +1,17 @@
 //! Single-use Codex resume path for an operator-observed idle thread.
 //! The observer owns freshness and authorization. A CLI exit never closes a task.
-use crate::{handoff::*, run};
+use crate::{
+    diagnostic::{self, Failure},
+    handoff::*,
+    run,
+};
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     env,
     fs::File,
-    io::{BufRead, BufReader, Write},
+    io::BufRead,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -131,7 +135,7 @@ pub fn config(root: &Path, repo: &Path, s: &Source, key: &str) -> Result<Value> 
     )
 }
 /// Check JSONL lifecycle in order. Retain neither private tool output nor raw client data.
-fn lifecycle(stream: impl BufRead, thread: &str) -> Result<()> {
+pub(crate) fn lifecycle(stream: impl BufRead, thread: &str) -> Result<()> {
     let mut state = 0;
     for line in stream.lines() {
         let v: Value = serde_json::from_str(&line?)?;
@@ -140,6 +144,7 @@ fn lifecycle(stream: impl BufRead, thread: &str) -> Result<()> {
             Some("turn.started") if state == 1 => state = 2,
             Some("turn.completed") if state == 2 => state = 3,
             Some("item.started" | "item.updated" | "item.completed") if state == 2 => {}
+            Some("turn.failed" | "error") => return Err(diagnostic::event(&v)),
             _ => anyhow::bail!("unexpected native event or thread; reconcile"),
         }
     }
@@ -195,30 +200,19 @@ pub fn client(args: &[String]) -> Result<Value> {
         stop.reconciled_turn.as_deref(),
     )?;
     let prompt=format!("Reprise autorisée en lecture seule après le tour {}. Vérifie le mandat courant et le fil avant toute action. Tâche {} tentative {} révision {}. Empreinte du rapport {}. Enveloppe Lite {}. Rends le livrable dans ce fil avec la référence du premier acte vérifiable. Aucun droit nouveau, aucune auto-acceptation.",stop.turn,s.task,s.attempt,rev,s.report_sha256,envelope);
-    let mut child = Command::new(&stop.client)
+    let child = Command::new(&stop.client)
         .args(["exec", "resume", "--json", thread, "-"])
         .env_remove("SWARM_LITE_LAB_DIR")
         .env_remove("CODEX_THREAD_ID")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(Failure::spawn)?;
     drop(lock);
-    let sent = child
-        .stdin
-        .take()
-        .context("missing client input")?
-        .write_all(prompt.as_bytes());
-    let mut stream = BufReader::new(child.stdout.take().context("missing client output")?);
-    let events = lifecycle(&mut stream, thread);
-    let drained = std::io::copy(&mut stream, &mut std::io::sink());
-    let exit = child.wait()?;
-    sent?;
-    drained?;
-    ensure!(exit.success(), "native client failed ({exit}); reconcile");
-    events?;
+    diagnostic::observe(child, &prompt, thread)?;
     let witness = json!({"thread":thread,"previous_turn":stop.turn,"task":key,"revision":s.revision,"client_turn":"completed","effect":"requires_independent_review"});
-    save(&root.join("native.json"), &serde_json::to_vec(&witness)?)?;
+    save(&root.join("native.json"), &serde_json::to_vec(&witness)?).map_err(Failure::witness)?;
     Ok(witness)
 }
 #[cfg(test)]

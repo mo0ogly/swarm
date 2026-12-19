@@ -55,3 +55,15 @@ On Linux the coordinator checks the public client and owns the idle observation.
 ```sh
 cargo test --offline --locked --manifest-path tools/swarm-lite-rust/Cargo.toml --bin swarm-lite-handoff --test flow -- --nocapture
 ```
+
+## Diagnostic et récupération après réservation
+
+Le code de sortie du déclencheur ne suffit pas. En mode codex, le rappel Rust transmet par sa sortie standard un diagnostic JSON strict en cas d’erreur. Le pont lit le code du rappel et ce diagnostic dans la réponse de fire. Il conserve la phase, le code de sortie ou le signal du client si disponibles, le numéro d’erreur système éventuel et une catégorie indicative. Le texte des erreurs du client, les arguments et les événements bruts restent exclus. Une catégorie déduite des messages ne prouve pas la cause. Un diagnostic absent, illisible ou perdu sur une ancienne version ne peut pas être reconstitué.
+
+Si le contrôleur indique claimed après un échec, suspendre toute nouvelle émission. Le coordinateur rapproche le dernier tour public, la décision courante, le journal de lancement, les autres exécutants, les livrables et les reçus. En cas d’incertitude, conserver le dossier et la réservation. Si le destinataire est déjà actif et que la récupération est autorisée, le coordinateur peut utiliser `swarm-lite-handoff prepare D L KEY REVISION` pour relire la même enveloppe sans jeton. L’inspection et le reçu portent sur la réservation initiale. La récupération dans un tour humain ne démontre pas une reprise autonome. Aucune bascule vers une autre file ou un autre client n’est automatique.
+
+## Diagnostics and recovery after a claim
+
+Trigger exit alone is insufficient. In codex mode a failed Rust callback emits a strict JSON diagnostic to stdout. The bridge reads this and the callback exit code from the fire response. It reports the stage, client exit code or signal when available, optional OS error number and a classification hint. Raw client messages, arguments and events are excluded. Hints do not establish cause. Missing or invalid diagnostics and historical losses cannot be reconstructed.
+
+If the controller still reports claimed after failure, suspend dispatch. The coordinator reconciles the last public turn, current decision, launch ledger, other workers, artifacts and receipts. Preserve the directory and claim on uncertainty. For an already active recipient and authorized recovery, the coordinator can use `swarm-lite-handoff prepare D L KEY REVISION` to reopen the same token-free envelope. Inspect and receipt the original claim. Recovery in a human-initiated turn does not prove autonomous resumption. There is no automatic failover to another queue or client.

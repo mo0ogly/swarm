@@ -1,5 +1,6 @@
 //! Local coordinator bridge. No product database access, approvals or Swarm closure.
 #![forbid(unsafe_code)]
+mod diagnostic;
 mod handoff;
 mod native;
 use anyhow::{bail, ensure, Context, Result};
@@ -268,6 +269,14 @@ fn run(a: &[String]) -> Result<Value> {
                 "trigger refused or uncertain ({exit}); inspect lab ledger"
             );
             let observation: Value = serde_json::from_slice(&out.stdout)?;
+            if op == "codex" && observation["launched"] == true && observation["exit_code"] != 0 {
+                let code = observation["exit_code"]
+                    .as_i64()
+                    .context("missing callback exit")?;
+                let failure = diagnostic::from_trigger(&observation)
+                    .with_context(|| format!("callback exit {code}; reconcile"))?;
+                return Err(anyhow::Error::new(failure).context(format!("callback exit {code}")));
+            }
             ensure!(
                 observation["launched"] == true && observation["exit_code"] == 0,
                 "client failed or unknown; reconcile without retry"
@@ -289,7 +298,16 @@ fn run(a: &[String]) -> Result<Value> {
 }
 /// Print only public envelopes or observed results. Failures never imply rollback.
 fn main() -> Result<()> {
-    let v = run(&env::args().skip(1).collect::<Vec<_>>())?;
+    let args: Vec<_> = env::args().skip(1).collect();
+    let v = match run(&args) {
+        Err(e) if args.first().is_some_and(|op| op == "codex-client") => {
+            let fallback = diagnostic::Failure::safe(&e);
+            let safe = e.downcast_ref::<diagnostic::Failure>().unwrap_or(&fallback);
+            println!("{}", serde_json::to_string(safe)?);
+            bail!("native callback failed; see typed diagnostic")
+        }
+        result => result?,
+    };
     println!("{v}");
     Ok(())
 }
