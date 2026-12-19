@@ -885,13 +885,24 @@ impl RootStore {
             "pt-{}",
             &hash(format!("{}\0{}", r.preparation_id, r.event_id).as_bytes())[..32]
         );
+        let bf25_id = crate::preparation_admission_binding::v2::validated_turn_id(&r)?;
         let at = environment.timestamp().map_err(E::Runtime)?;
         // Opaque generated gate token; no claimed cryptographic agent identity.
         let nonce = environment.identifier("pc-").map_err(E::Runtime)?;
         self.preparation_call_tx(|db,settings|{
-            let mut stmt=db.prepare("SELECT count(*) FROM main.preparation_turns WHERE id=?1").map_err(E::Sql)?;
-            let exists=stmt.query_row([&id],|row|row.get::<_,i64>(0)).map_err(E::Sql);
-            let exists=finished(exists,stmt.finalize().map_err(E::Sql))?;
+            // Refuse the BF25 physical name before any legacy replay, capture,
+            // or reservation. Only a verified transition may resolve that name.
+            let mut stmt = db.prepare(
+                "SELECT count(CASE WHEN id=?1 THEN 1 END), count(CASE WHEN id=?2 THEN 1 END)
+                 FROM main.preparation_turns WHERE id IN (?1,?2)"
+            ).map_err(E::Sql)?;
+            let counts = stmt.query_row([&id, &bf25_id], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+            }).map_err(E::Sql);
+            let (exists, current_exists) = finished(counts, stmt.finalize().map_err(E::Sql))?;
+            if current_exists != 0 {
+                return Err(E::Refused("preparation-event-conflict"));
+            }
             if exists>0{
                 let turn=replay_turn(db,&id,&r.preparation_id,&request_hash)?;
                 // BF-16c presentation frontier: a replay serves the recorded

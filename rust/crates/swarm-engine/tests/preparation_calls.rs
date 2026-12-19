@@ -782,3 +782,80 @@ fn confidential_admission_is_fixed_authenticated_and_never_dispatchable() {
     assert_eq!(std::fs::read(&receipt).unwrap(),original);
     f.close();
 }
+
+/// A foreign-format physical name for the same event must not be interpreted
+/// as a fresh or ordinary legacy replay. This owned SQL fixture marks presence
+/// only; its copied body does not claim a verified Native 4 admission.
+#[test]
+fn legacy_send_refuses_conflicting_bf25_turn_name() {
+    use swarm_protection_contract::{canonical_id, digest, DigestDomain};
+    let f = Fixture::new("bf25-dual-event");
+    let event = "same-event";
+    let request = f.request(event);
+    let historic = f.admit(event);
+    let key = digest(DigestDomain::TurnKey, &[f.preparation.id.as_bytes(), event.as_bytes()]).unwrap();
+    let current_id = canonical_id(DigestDomain::TurnKey, &key).unwrap();
+    let raw: Vec<u8> = f.db.query_row(
+        "SELECT CAST(body AS BLOB) FROM preparation_turns WHERE id=?1",
+        [&historic.id],
+        |r| r.get(0),
+    ).unwrap();
+    let mut synthetic: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    // Only one active turn is permitted per preparation. Model a terminal
+    // foreign-format row to exercise the logical-event conflict.
+    synthetic["id"] = current_id.clone().into();
+    synthetic["status"] = "failed".into();
+    let bytes = serde_json::to_vec(&synthetic).unwrap();
+    f.db.execute(
+        "INSERT INTO preparation_turns(id,preparation_id,status,body) VALUES(?1,?2,?3,?4)",
+        params![current_id, f.preparation.id, "failed", bytes],
+    ).unwrap();
+    let observed = f.root.preparation_send(&request, &mut SystemEnvironment, None);
+    assert!(matches!(observed, Err(swarm_engine::RootStoreError::Refused("preparation-event-conflict"))),
+        "dual-format binding must refuse before replay");
+    let current: Vec<u8> = f.db.query_row(
+        "SELECT CAST(body AS BLOB) FROM preparation_turns WHERE id=?1",
+        [&historic.id],
+        |r| r.get(0),
+    ).unwrap();
+    assert_eq!(current, raw);
+    let count: i64 = f.db.query_row("SELECT count(*) FROM preparation_reservations", [], |r| r.get(0)).unwrap();
+    assert_eq!(count, 1);
+}
+
+/// A BF25-only physical name must refuse a new legacy reservation even when no
+/// historical row exists for the event. The unrelated completed turn supplies
+/// a synthetic body only; no Native 4 authorization is asserted.
+#[test]
+fn legacy_send_refuses_bf25_only_turn_name() {
+    use swarm_protection_contract::{canonical_id, digest, DigestDomain};
+    let f = Fixture::new("bf25-only-event");
+    let seed = f.admit("unrelated-event");
+    f.stop(&seed.id);
+    let request = f.request("current-event");
+    let key = digest(DigestDomain::TurnKey, &[f.preparation.id.as_bytes(), b"current-event"]).unwrap();
+    let current_id = canonical_id(DigestDomain::TurnKey, &key).unwrap();
+    let raw: Vec<u8> = f.db.query_row(
+        "SELECT CAST(body AS BLOB) FROM preparation_turns WHERE id=?1",
+        [&seed.id],
+        |r| r.get(0),
+    ).unwrap();
+    let mut synthetic: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+    synthetic["id"] = current_id.clone().into();
+    synthetic["status"] = "failed".into();
+    let bytes = serde_json::to_vec(&synthetic).unwrap();
+    f.db.execute(
+        "INSERT INTO preparation_turns(id,preparation_id,status,body) VALUES(?1,?2,?3,?4)",
+        params![current_id, f.preparation.id, "failed", bytes],
+    ).unwrap();
+    let observed = f.root.preparation_send(&request, &mut SystemEnvironment, None);
+    assert!(matches!(observed, Err(swarm_engine::RootStoreError::Refused("preparation-event-conflict"))),
+        "BF25-only name must refuse before new reservation");
+    let counts = f.db.query_row(
+        "SELECT (SELECT count(*) FROM preparation_turns),
+                (SELECT count(*) FROM preparation_reservations)",
+        [],
+        |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+    ).unwrap();
+    assert_eq!(counts, (2, 1));
+}

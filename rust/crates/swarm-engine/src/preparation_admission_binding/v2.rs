@@ -185,6 +185,19 @@ pub struct Linkage {
     provider: String,
     join: String,
 }
+/// Derive the physical BF25 turn name from a previously validated send.
+/// Identity only: a match does not establish receipt, principal or permission.
+/// Preserve typed encoding errors and perform no IO or state mutation.
+pub(crate) fn validated_turn_id(intent: &crate::root_store::PreparationSend) -> Result<String, crate::RootStoreError> {
+    use crate::root_store::preparation_read::cause;
+    let key = digest(
+        DigestDomain::TurnKey,
+        &[intent.preparation_id.as_bytes(), intent.event_id.as_bytes()],
+    )
+    .map_err(|e| cause("preparation-bf25-turn-invalid", e))?;
+    canonical_id(DigestDomain::TurnKey, &key)
+        .map_err(|e| cause("preparation-bf25-turn-invalid", e))
+}
 impl Linkage {
     /// Validate the inner send and derive both keys from the appropriate events.
     /// Supply the independently authenticated subject and receipt's admission
@@ -211,13 +224,7 @@ impl Linkage {
             crate::encode_model(&intent).map_err(|e| cause("preparation-send-encode", e))?;
         let binding = Binding::derive(principal, &intent.preparation_id, admission_event, &encoded)
             .map_err(|e| cause("preparation-bf25-linkage-invalid", e))?;
-        let key = digest(
-            DigestDomain::TurnKey,
-            &[intent.preparation_id.as_bytes(), intent.event_id.as_bytes()],
-        )
-        .map_err(|e| cause("preparation-bf25-turn-invalid", e))?;
-        let turn_id = canonical_id(DigestDomain::TurnKey, &key)
-            .map_err(|e| cause("preparation-bf25-turn-invalid", e))?;
+        let turn_id = validated_turn_id(&intent)?;
         let join = intent_join_string(&binding.captured_intent)
             .map_err(|e| cause("preparation-bf25-join-invalid", e))?;
         Ok((

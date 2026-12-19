@@ -663,3 +663,13 @@ Recette prévue dans `blp-preparation-worker-gate`, avec fournisseur inerte,
 retrait du titulaire, pièces manquantes, restauration et nouvel événement.
 La projection des erreurs de l'auxiliaire relève de `preparation-calls-rust`.
 Ces cas ne prouvent ni l'exécution réelle ni une autorisation positive CLI.
+
+### Refus de la coexistence des noms de tour
+
+Le producteur legacy dérive les deux noms à partir de la même intention
+validée. Dans la transaction main immédiate, toute présence du nom BF25
+refuse avec `preparation-event-conflict` avant lecture de rejeu, capture ou
+réservation. Le nom historique seul conserve le traitement existant.
+La vérification de présence ne suffit pas à autoriser une transition ou
+un rejeu Native 4. Le test nommé de coexistence utilise une ligne SQL
+synthétique dans une fixture isolée et vérifie la réservation historique.

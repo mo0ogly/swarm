@@ -620,3 +620,13 @@ The planned `blp-preparation-worker-gate` recipe covers an inert provider,
 sender withdrawal, missing records, recovery and a new event.
 `preparation-calls-rust` covers helper error projection. These cases establish
 neither actual execution nor a positive CLI grant.
+
+### Refusing overlapping turn names
+
+The legacy producer derives both names from the same validated intent.
+Inside the immediate main transaction, any presence of the BF25 name
+refuses with `preparation-event-conflict` before replay, capture or
+reservation. The historical name alone retains its existing handling.
+The presence check does not authorize a transition or Native 4 replay.
+The named overlap test uses a synthetic SQL row in an isolated fixture
+and verifies the historical reservation.
