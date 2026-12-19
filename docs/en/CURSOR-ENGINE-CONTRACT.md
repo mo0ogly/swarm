@@ -322,7 +322,7 @@ worker/candidate/owner return → qualify review and recovery → connect closur
 under fresh evidence → measure the complete journey and record RETEX.
 Independent branches can progress concurrently; this is not a global worker barrier.
 
-Authorized SKYNET GLM contributions receive bounded tasks and necessary sources.
+Authorized GLM contributions receive bounded tasks and necessary sources.
 They propose without repository access or tools. The principal validates and
 integrates; a GLM answer, diagram or document proves no port or acceptance.
 Keep lots and evidence references in the existing Rust plan.

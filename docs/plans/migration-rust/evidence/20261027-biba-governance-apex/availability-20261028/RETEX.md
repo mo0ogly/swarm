@@ -21,7 +21,7 @@ Le skip de cycle initial a d’abord été attribué à tort à un binaire manqu
 
 ## GLM et décisions
 
-Un appel direct SKYNET,24820tokens déclarés,271.37s, aucun retry, coût inconnu. Revue statique sans dépôt/outils ; proposition de centralisation retenue et complétée par busy. Hypothèse de déliaison automatique après consommation écartée faute de producteur. Codex intègre, vérifie et reste responsable ; aucune supervision native ou acceptation déléguée.
+Un appel direct GLM,24820tokens déclarés,271.37s, aucun retry, coût inconnu. Revue statique sans dépôt/outils ; proposition de centralisation retenue et complétée par busy. Hypothèse de déliaison automatique après consommation écartée faute de producteur. Codex intègre, vérifie et reste responsable ; aucune supervision native ou acceptation déléguée.
 
 ## Limites et suite
 

@@ -1,7 +1,7 @@
 # FPA-03 — consignes attribuées, livraison locale du 25 octobre 2026
 
 Statut : **livré localement et vérifié**, v0.1.1-dev.60. APEX, contributions et
-revues GLM via HTTP SKYNET ; intégration et vérification par Codex. Aucun commit,
+revues GLM via HTTP GLM ; intégration et vérification par Codex. Aucun commit,
 push ou publication. Cette tranche ne clôt pas la migration complète.
 
 Le planificateur peut ajouter un apprentissage à une tâche future de son périmètre.

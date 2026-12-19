@@ -63,9 +63,9 @@ et consommation inconnues : ne pas affirmer zéro token consommé. Le principal
 n’a pas attendu cet appel pour implémenter et vérifier le parcours. Les deux
 revues séparées ont également reçu504 à600.097s et600.094s ; la dernière était
 limitée au helper/types/encodeur réels (3286octets). Aucune réponse exploitable,
-aucun patch GLM intégré et aucune revue externe obtenue. Le code est du principal. Le catalogue SKYNET répond en0.111s et annonce glm-5.2 avec
+aucun patch GLM intégré et aucune revue externe obtenue. Le code est du principal. Le catalogue GLM répond en0.111s et annonce glm-5.2 avec
 524288 de contexte ; ni ce nom ni cette limite ne prouvent la version backend.
-Hypothèse conservée, owner outillage/SKYNET : évaluer le streaming SSE si le silence
+Hypothèse conservée, owner outillage/GLM : évaluer le streaming SSE si le silence
 HTTP provoque le délai passerelle ; le service ne fournit ici aucune preuve de
 progression ou consommation. Critère : réception de fragments puis réponse complète,
 sans perdre les erreurs, empreintes et métriques. Aucun bénéfice établi à ce stade.
@@ -99,7 +99,7 @@ persistantes ; preuves originales sous evidence/20261026-preparation-answers/pri
 
 Les trois échecs GLM et le témoin de métadonnées répondant montrent que réduire
 le contexte n’a pas réparé la génération. Cause backend précise et consommation
-inconnues ; propriétaire service SKYNET/outillage de délégation. Pas de quatrième
+inconnues ; propriétaire service GLM/outillage de délégation. Pas de quatrième
 appel inchangé, pas de hausse de budget ni timeout client inventé. Reprise : une
 réponse complète de génération sur la route visée puis revue des mêmes octets,
 ou décision utilisateur sur un autre parcours de revue. L’hypothèse SSE ci-dessus

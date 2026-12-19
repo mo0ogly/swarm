@@ -205,7 +205,7 @@ captures ; le contenu privé n'est pas suivi par Git.
 
 ### Suite qualifiée par GLM, pas encore implémentée
 
-L'appel HTTP direct SKYNET a demandé et reçu `glm-5.2` : 129,708 secondes,
+L'appel HTTP direct GLM a demandé et reçu `glm-5.2` : 129,708 secondes,
 13 317 tokens d'entrée, 16 364 de sortie, total 29 681. Il s'agit d'une analyse
 sans outils/dépôt, pas de huit workers ni d'une validation indépendante du code.
 Sa réponse et les entrées exactes sont conservées dans le même dossier privé.

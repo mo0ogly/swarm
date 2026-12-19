@@ -105,8 +105,8 @@ par lignes a produit un diagnostic démesuré, corrigé par `git -z`, sans écri
 d'index. Ces limites et les preuves sont transmises par le plan canonique et ce
 suivi, sans prétendre modifier les contextes d'agents déjà démarrés.
 
-L'amélioration de progression streaming SKYNET déjà retenue en incrément 18
-reste ouverte : mainteneur SKYNET, bénéfice attendu = distinguer progression,
+L'amélioration de progression streaming GLM déjà retenue en incrément 18
+reste ouverte : mainteneur GLM, bénéfice attendu = distinguer progression,
 interruption et erreur avec preuve SSE/annulation/usage ; aucune implémentation
 ni réparation du 504 n'est revendiquée. Reprise conditionnée à une route corrigée
 ou un mode streaming qualifié, dans les droits/budgets disponibles.

@@ -95,8 +95,8 @@ candidate; Git observation also includes documentary status changes. A NUL-based
 Git inventory requires NUL-aware decoding: an initial line parser caused an
 oversized diagnostic, corrected with `git -z`, with no index write. The canonical
 plan and this record transmit these limits; already running agent contexts are
-not claimed updated. SKYNET streaming progress remains the increment-18 follow-up:
-owner SKYNET maintainer; expected outcome is observed SSE progress/cancellation/
+not claimed updated. GLM streaming progress remains the increment-18 follow-up:
+owner GLM maintainer; expected outcome is observed SSE progress/cancellation/
 errors/usage. No implementation or repair of the 504 is claimed. Resumption
 requires a corrected route or qualified streaming mode within existing rights.
 

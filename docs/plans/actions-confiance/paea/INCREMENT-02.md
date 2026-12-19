@@ -5,7 +5,7 @@
 
 Le 25 octobre 2026, l’utilisateur autorise la suite « avec glm ». La consigne
 précédente d’éviter de compiler pendant son autre session est conservée. Codex
-applique APEX/replan et la skill personnelle `skynet-agents` ; la délégation HTTP
+applique APEX/replan et la skill personnelle `glm-agents` ; la délégation HTTP
 ne donne au modèle ni accès dépôt, ni outil, ni droit d’intégration ou de clôture.
 
 ## Décision et résultat

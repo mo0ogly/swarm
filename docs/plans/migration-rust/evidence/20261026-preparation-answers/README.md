@@ -11,7 +11,7 @@ Ces compteurs ne constituent pas un total d’acceptation de toute la migration.
 
 Trois appels GLM504 à600s, dont une revue limitée à3286octets : aucune réponse
 exploitable ni contribution intégrée. **Revue externe non obtenue**, owner
-SKYNET/outillage ; reprise après réponse complète puis examen des mêmes octets.
+GLM/outillage ; reprise après réponse complète puis examen des mêmes octets.
 Deux lignes blanches finales hors lot empêchent une affirmation de diff global
 conforme ; le contrôle ciblé passe. Voir le rapport pour les limites UX restantes.
 

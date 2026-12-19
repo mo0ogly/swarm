@@ -37,7 +37,7 @@ mentions de tranche documentaire seule ci-dessous concernent S0.
 ## Besoin et frontière
 
 L'utilisateur demande APEX, relecture détaillée de Cursor avant les délégations
-GLM SKYNET, puis mise à jour documentaire avec Mermaid en fin de page. Il confirme
+GLM, puis mise à jour documentaire avec Mermaid en fin de page. Il confirme
 le **validateur final indépendant** de Swarm. Les deux articles ont été relus ;
 janvier, les étapes de février et nos propres garanties restent distincts.
 Le besoin de migration demeure ouvert : documentation, réponse GLM et preuve Go
@@ -115,7 +115,7 @@ Aucune reprise d'une mission réelle ni appel fournisseur métier n'est créé i
 
 ## Délégations et décisions du principal
 
-La route SKYNET a changé de précondition par rapport au blocage DNS historique :
+La route GLM a changé de précondition par rapport au blocage DNS historique :
 DNS résout et `/models` annonce `glm-5.2`, limite déclarée 524288. La version réelle
 GLM 5.3 indiquée par l'utilisateur reste distincte du nom API ; aucun nouveau test
 de remplissage ni de tarif. Deux appels bornés, sans relance automatique, effort
@@ -412,7 +412,7 @@ intégrité vérifiées ; Rustdoc compile ; 14 assertions Version FR/EN passent.
 Profil natif normal sans fixture, ressources protégées et travaux conservés.
 Empreinte installée : `3635bd296a419b7d7c8f5c845a5caa87efea689b028358ec228c43c36d9fae62` ; commit déclaré `079635b295b68c9422c1276f31f87488aa849c50`, modifications non committées visibles.
 
-GLM/SKYNET a reçu deux revues statiques bornées par leur sujet : aucun verdict
+GLM a reçu deux revues statiques bornées par leur sujet : aucun verdict
 final reçu. Le premier paquet est devenu périmé ; le second n’a produit que des
 fragments privés de raisonnement. Les clients ont été arrêtés, preuves conservées,
 consommation finale inconnue ; aucun plafond client ni effort réduit ajouté.

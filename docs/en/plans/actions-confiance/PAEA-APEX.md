@@ -196,7 +196,7 @@ Personal reception5Nov08:12UTC: close-proof/privacy guards now **14 named testsO
 
 Controlled resume5Nov07:51UTC: actual network precondition externally restored, internalDNS10.202.26.231, proxyhealthHTTP200 and upstreamGET/models200/19models verified without model call. No sharedDNS/VPN/proxy settings changed. Test source unchanged during outage, no sameUUID client/orphan active; previous network request now resolved. Evidence `paea/evidence/20261028-acquisition81-mvfdts57/glm-canonical-guard-syntax-fix-20261105T064719Z/supervisor-network-restored-resumption.json`. SameUUID GLM--resume in fresh `glm-canonical-guard-syntax-network-resume-20261105T075134Z` for ONLY the unfinished syntax/close-guard correction, no cap/budget increase. No new PAEA qualification; failure logs retained. Personal14guards after handback then reviewerfixture cwd/config. PA00–PA13/RETEX/positiveHTTP/delivery/form/parentretention remain open,15min monitor retained.
 
-Network replan5Nov07:34UTC: GLM client ended **exit1/API500 Connectionerror** without modifying the test. Targeted diagnosis confirms internal DNS `chat.skynet.cossi.internet` EAI_NONAME; proxyTCP4010 available, WiFi192.168.0.1 is the only visible DNS scope. No changed precondition for another call: GLM calls suspended, no sharedDNS/VPN/proxy changes, no Codex development. Evidence `paea/evidence/20261028-acquisition81-mvfdts57/glm-canonical-guard-syntax-fix-20261105T064719Z/supervisor-network-blocker.json`, DNS/resolver/exit/full logs retained. Network owner:user/operations; resume after actual internal DNS restored and proxy available, orphan check then sameUUID--resume/fresh folder/exact unfinished syntax fix. First network intervention notice for this loss, do not repeat while pending.15min monitoring remains useful and active; PA00–PA13/RETEX andHTTP/form open.
+Network replan5Nov07:34UTC: GLM client ended **exit1/API500 Connectionerror** without modifying the test. Targeted diagnosis confirms internal DNS `model-endpoint.example` EAI_NONAME; proxyTCP4010 available, WiFi192.168.0.1 is the only visible DNS scope. No changed precondition for another call: GLM calls suspended, no sharedDNS/VPN/proxy changes, no Codex development. Evidence `paea/evidence/20261028-acquisition81-mvfdts57/glm-canonical-guard-syntax-fix-20261105T064719Z/supervisor-network-blocker.json`, DNS/resolver/exit/full logs retained. Network owner:user/operations; resume after actual internal DNS restored and proxy available, orphan check then sameUUID--resume/fresh folder/exact unfinished syntax fix. First network intervention notice for this loss, do not repeat while pending.15min monitoring remains useful and active; PA00–PA13/RETEX andHTTP/form open.
 
 Personal reception5Nov06:47UTC: close-proof/redaction fix handed back but direct script **exit1/SyntaxErrorline619, zero functional cases executed**, sources stable. Raw+3exact inputs `paea/evidence/20261028-acquisition81-mvfdts57/glm-canonical-proof-redaction-fix-20261105T063448Z/supervisor-canonical-fourteen/`. Outertry dedented before except/finally; close mutation targets already closed old FDs and could select rerun watch. Minimal GLM task `glm-canonical-guard-syntax-fix-20261105T064719Z` repairs ONLY that guard function/mutation isolation to newly held returned FDs, retaining assertion before testcleanup. Reviewerfixture config/cwd remains next dependency after14actually executed guards. Prior two actual normalBiba cycles retained, no publicationfixturePASS or HTTP acceptance; PA00–PA13/RETEX/delivery/form/parentretention open,15min monitor retained.
 
@@ -485,7 +485,7 @@ scope expansion.
 Control21:30 UTC: full Child task stopped by client, actual exit1,
 `is_error=true` despite success subtype: response exceeded its32000 output
 maximum. Three successful Reads, no edit, parent unchanged, no Child module.
-SKYNET DNS/proxy available; client output failure, not network outage. Diagnosis:
+GLM DNS/proxy available; client output failure, not network outage. Diagnosis:
 `paea/evidence/20261028-acquisition81-mvfdts57/glm-approval-owned-child-capture-20261104T210219Z/supervisor-output-limit-replan.json` (French proof tree).
 No cap/effort/budget increase. One GLM task resumed in the same session:
 `glm-approval-child-normal-capture-20261104T213147Z`, NORMAL-path helper,
@@ -662,7 +662,7 @@ no original moved/deleted. Reading FINAL before it existed was resolved by
 writing the new FINAL, not a product regression. At15:44 host boot identity changed (`bd578744…` → `02b98b5c…`); previous
 client/runner vanished without exit or FINAL, target source unchanged. Actual
 exit stays unknown; no fabricated outcome, reboot cause not established.
-SKYNET DNS/proxy and authenticated models GET200 checked before resumption.
+GLM DNS/proxy and authenticated models GET200 checked before resumption.
 Supported status found the local server stopped; exact supported prepared-build
 start restored dev.332: readytrue,PID250945, actual ELF00560d87… and complete
 version/FR-EN history equal the previous reception. Three newer effective inputs
@@ -693,7 +693,7 @@ its guard; no final executable/normal-profile or global conformance inferred.
 [Reception/limits](../../../plans/actions-confiance/paea/evidence/20261028-acquisition81-mvfdts57/glm-approval-selector-diagnostic-fix-20261104T170214Z/supervisor-qualified-reception.json).
 Both raw Cargo runs and received source archived/reread on Lexar with matched
 inventory/hashes and local index; original failure preserved. One GLM task
-has no active client: API500/10native retries ended exit1 at17:50. SKYNET DNS
+has no active client: API500/10native retries ended exit1 at17:50. GLM DNS
 is unresolved (resolvectl name not found), local proxy reachable. All model
 calls suspended until DNS/proxy and upstream metadata200 are verified. Only
 partial imports changed, retained; no helper/FINAL handed back, no compilation
@@ -703,12 +703,12 @@ mountpoint; explicit local fallback is the current session's
 `supervisor-network-refusal` directory, indexed/hashed, with adequate space.
 Failed findmnt1 is not qualified by independent git-check exit0. No shared DNS/
 VPN/proxy changed. One network intervention request at18:15: restore normal DNS access to
-`chat.skynet.cossi.internet`. Owner: user/network administrator; Codex must not
+`model-endpoint.example`. Owner: user/network administrator; Codex must not
 change shared DNS/VPN/proxy or replace GLM with Codex PAEA development. This
 is separate from the existing human Authority request, which is not repeated.
 Automatic resumption requires DNS/proxy/upstream metadata200 and orphan checks.
 Fifteen-minute monitoring remains useful for changing
-network/storage prerequisites. At19:00 SKYNET DNS again resolves to10.202.26.231; local proxy and authenticated
+network/storage prerequisites. At19:00 GLM DNS again resolves to10.202.26.231; local proxy and authenticated
 upstream metadata GET200/GLM524288 verified. Network request resolved on observed
 preconditions, without attributing its restoration or repeating the human
 Authority request. No model call occurred while DNS was absent. Orphan/session
@@ -952,7 +952,7 @@ Confidentiality criteria to establish in those scenarios:
   and restart recovery. Configured policy, applied control, observed effect and
   independent acceptance require distinct evidence.
 
-Root Codex retains PAEA integration ownership. The GLM/SKYNET session selected
+Root Codex retains PAEA integration ownership. The GLM session selected
 for BLP recovery must receive this mapping in context and reference PAEA
 requirements/tests in its handoffs. This record establishes neither reception
 by an already running session nor engine application. The bounded filesystem/
@@ -1305,7 +1305,7 @@ grants no authority and activates no protection. Complete authenticated mandate,
 authority, approval and receipt contracts, and active CLI/API operations, remain
 to be finalized with their protected producers. The [PA-11/E3 protocol](paea/E3-PROTOCOL.md)
 is drafted, not preregistered. The user confirmed having no independent evaluator
-or third-party team. No GLM/SKYNET call or delegation occurred in this increment.
+or third-party team. No GLM call or delegation occurred in this increment.
 
 The [retained recipe](../../../plans/actions-confiance/paea/evidence/20261025-contract-qekt2uwo/recipe-01/result.json)
 ran 5 Python tests, 17 Rust contract tests and 4 CLI tests: 26 passed, zero failed.
@@ -4076,7 +4076,7 @@ Actual `paea-capture-reader.json` completion:22namedguards PASS,0failed,4busines
 Supervision6Nov21:24UTC: proposed23rd tempCREATE guard rejected before integration: wrong private_fixture_leaf signature, discarded read_dir errors/lossy filenames, euid inferred from a file, exit0 without a process and healthyproof overwritten without retention. BoundedGLM repair launched with actualsafegeteuid/fixturecontracts and persistentobservations requirements; no23source orrecipe applied and no fictionalregression/PASS23. Evidence: `/home/fpizzi/Documents/ChatGPT/swarm/docs/plans/actions-confiance/paea/evidence/20261028-acquisition81-mvfdts57/glm-temp-create-proposal-contract-repair-20261106T212407Z/predecessor.json`. Qualified22guards remain the latest verifieddelta.
 
 
-Replan6Nov21:25UTC: GLMrepaircall actuallyfailed exit2/HTTP500 after10.272s withno stream/answer; separateauthenticated `/models`GET also500 whileDNS anduserproxy remainactive. Upstreamcauseunknown, ownerSKYNETservice; modelcalls suspended, no unchangedretry/sharedconfigurationchanges. Sourcesretainqualified22guards;23proposalstillunapplied.15minutecontrol retainedforpublicreadiness; freshdirresume onlyaftervalidDNS/proxy and restoredmodelsroute. Evidence: `/home/fpizzi/Documents/ChatGPT/swarm/docs/plans/actions-confiance/paea/evidence/20261028-acquisition81-mvfdts57/glm-temp-create-proposal-contract-repair-20261106T212407Z/supervisor-network-replan.json`.
+Replan6Nov21:25UTC: GLMrepaircall actuallyfailed exit2/HTTP500 after10.272s withno stream/answer; separateauthenticated `/models`GET also500 whileDNS anduserproxy remainactive. Upstreamcauseunknown, ownerGLMservice; modelcalls suspended, no unchangedretry/sharedconfigurationchanges. Sourcesretainqualified22guards;23proposalstillunapplied.15minutecontrol retainedforpublicreadiness; freshdirresume onlyaftervalidDNS/proxy and restoredmodelsroute. Evidence: `/home/fpizzi/Documents/ChatGPT/swarm/docs/plans/actions-confiance/paea/evidence/20261028-acquisition81-mvfdts57/glm-temp-create-proposal-contract-repair-20261106T212407Z/supervisor-network-replan.json`.
 
 
 Resume6Nov21:38UTC: DNS/proxy valid, authenticated `/models` restored200 advertisingglm-5.2; no remainingGLMclients/orphans found, sources unchangedfromqualified22. Actualpublicprerequisitechange permits onefreshrecoverycall with identicalrepairprompt/context, original500 preserved. Metadata200 proves neitherchatcompletion nor23guardresult. Evidence: `/home/fpizzi/Documents/ChatGPT/swarm/docs/plans/actions-confiance/paea/evidence/20261028-acquisition81-mvfdts57/glm-temp-create-repair-restored-route-20261106T213844Z/predecessor.json`.
@@ -4085,7 +4085,7 @@ Resume6Nov21:38UTC: DNS/proxy valid, authenticated `/models` restored200 adverti
 Replan6Nov21:40UTC: recoveryafter `/models`200 stillproducesactualchat500(10.398s). Smallestchatdiagnostic, deliberatelyminimalinput todiscriminateroute/28kcontext, thenfails exit2 on temporaryDNSresolution(20.032s), noanswer; contextcauseunproven. Modelcalls suspended. AfterpublicDNS/proxy/modelsrestore, resumeminimaldiagnosticbeforethepreservedrepair; metadata200neverestablisheschatreadiness. Currentproof: `/home/fpizzi/Documents/ChatGPT/swarm/docs/plans/actions-confiance/paea/evidence/20261028-acquisition81-mvfdts57/glm-chat-route-minimal-diagnosis-20261106T214004Z/supervisor-network-replan.json`.
 
 
-Resume6Nov22:23UTC: complete minimaldiagnosticreceived, exact `SKYNET_GLM_ROUTE_READY`, realexit0/finishstop after185.978s, emptystderr; chatrouteobservedworking atthatcompletion only. PreservedGLMrepair resumesonce in freshdirectory withidenticalprompt/context andsourcesstillqualified22. NoPAEA23progress orpermanentrecoveryinferred. Evidence: `/home/fpizzi/Documents/ChatGPT/swarm/docs/plans/actions-confiance/paea/evidence/20261028-acquisition81-mvfdts57/glm-minimal-chat-dns-restored-20261106T220958Z/supervisor-minimal-chat-reception.json`.
+Resume6Nov22:23UTC: complete minimaldiagnosticreceived, exact `GLM_ROUTE_READY`, realexit0/finishstop after185.978s, emptystderr; chatrouteobservedworking atthatcompletion only. PreservedGLMrepair resumesonce in freshdirectory withidenticalprompt/context andsourcesstillqualified22. NoPAEA23progress orpermanentrecoveryinferred. Evidence: `/home/fpizzi/Documents/ChatGPT/swarm/docs/plans/actions-confiance/paea/evidence/20261028-acquisition81-mvfdts57/glm-minimal-chat-dns-restored-20261106T220958Z/supervisor-minimal-chat-reception.json`.
 
 
 Replan6Nov22:25UTC: evenaftercompletedminimalchat,27krepairfailsHTTP500/10.256s; DNS/proxy/models200rechecked. Payloadcause vsintermittentavailability remainsunknown. Smallestusefulpacket nowcarries2664bytes ofexactsource snippets forsignature/inventory/UID/fixtureJSONrepairs; receiptevidenceretention remainsnextdependency before23integration. Changedcontext isadiscriminatingcheck andboundedcodetask, notunchanged27kretry orreasoning/outputcap. Evidence: `/home/fpizzi/Documents/ChatGPT/swarm/docs/plans/actions-confiance/paea/evidence/20261028-acquisition81-mvfdts57/glm-temp-create-exact-contract-snippets-20261106T222529Z/predecessor.json`.
@@ -4111,13 +4111,13 @@ Replan7Nov00:00UTC: combinedPreparationRefused/24guard response actuallyendedexi
 Supervision7Nov00:16UTC: completeGLMPreparationRefusedconsumerreceived, exactanchorsverified, proposalunapplied.24guard/recipe/docsdependency launched withsemanticrepairs: nocontrollerpanic onthisroute; oldUNKNOWNreceipt didnotclaimFinished but readactivelychangingfiles(stabilityunestablished). Newhelper musthandoffactualrefusal viapurepanic_any withoutpre-payload diagnosticIOthatcouldfailbeforetransfer. OlderWaitRefused/receiptwriterdiagnosticpaths retainedforreproduction/reexamination, GLMowner,noglobalconformanceclaim. Progressivechoice: eliminatefailureprecondition innewconsumer, qualifyBYVALUEhandoff, thenexamineaffectedshareddiagnosticcontract withfaultguard. No24integration/newPASS. Evidence: `/home/fpizzi/Documents/ChatGPT/swarm/docs/plans/actions-confiance/paea/evidence/20261028-acquisition81-mvfdts57/glm-preparation-refusal-guard-docs-20261107T001619Z/predecessor.json`.
 
 
-Replan7Nov00:18UTC: explicitpublicfailure in0.256s:HTTP500 `litellm.InternalServerError/OpenAIException — Connection error`, receivedgroup `skynet-raisonnement`, nofallback. Retainedrequestindeedasks glm-5.2; backendversionnotinferred. DNS/proxy/models200valid, hencecataloguedoesnotestablishupstreamconnection. Modelcalls suspended,nounchangedPOSTretry/modelsubstitution. SKYNEToperatorownsupstreamrepair, sharedconfigurationoutsideCodexrights:firstrecoveryrequest retainedatcurrentpointer human-skynet-route-recovery-pending.json, distinctfromolderAuthoritylogin,notrepeated. Usefulpublic15minmonitorretained; resumeonactualchangedupstreamprerequisite thencompletedminimalchat, neverinaccessibleinternalproviderexecutionstate. Sourcesremain23guards,PreparationRefusedproposalunapplied.
+Replan7Nov00:18UTC: explicitpublicfailure in0.256s:HTTP500 `litellm.InternalServerError/OpenAIException — Connection error`, receivedgroup `glm-raisonnement`, nofallback. Retainedrequestindeedasks glm-5.2; backendversionnotinferred. DNS/proxy/models200valid, hencecataloguedoesnotestablishupstreamconnection. Modelcalls suspended,nounchangedPOSTretry/modelsubstitution. GLMoperatorownsupstreamrepair, sharedconfigurationoutsideCodexrights:firstrecoveryrequest retainedatcurrentpointer human-glm-route-recovery-pending.json, distinctfromolderAuthoritylogin,notrepeated. Usefulpublic15minmonitorretained; resumeonactualchangedupstreamprerequisite thencompletedminimalchat, neverinaccessibleinternalproviderexecutionstate. Sourcesremain23guards,PreparationRefusedproposalunapplied.
 
 
 Control7Nov00:30UTC: DNS/proxy/catalogue200unchanged, notupstreamGLMrecoveryproof, noinferenceretry. IndependentAuthorityobservation: oldIABtababsent/emptyinventory, no inferenceaboutauthenticationelsewhere; backgroundopeningofsameauthorizedURLshowsSwarmLogin. Tab1/browser2 markedhandoff, nocredentials/newrequest. Methodrepair: handoffmarks areturn-scoped; renewduringcontrols iftabmustremainavailable ratherthanclaimoldtabstillopen. Currentpointerevidence: supervisor-authority-login-observation-20261107T0030.json.
 
 
-Control7Nov00:45UTC: upstreamprerequisitesunchanged(DNS/proxy/catalogue200doesnotqualifyGLM). IABinventoryactuallyshows tab1SwarmLogin, butget/markHandoff anddocumentedsamebrowseralternativefail `browser.user is unavailable`; currentturnhandoffnotestablished. Troubleshootingdocsread,noshiddenAPI/toolsourceinspection/authbypass. Methodprecondition: do notrepeatbrokenunchangedget/mark orrecreatetabs; retainusefulmetadataobservation andresumecontrolonlyafteractualcapability/relevantstatechange. Browserruntimeowner distinctfromSKYNETandpendinghumanlogin; no repeatrequest. Evidence: supervisor-authority-capability-blocker-20261107T0045.json incurrentpointer.
+Control7Nov00:45UTC: upstreamprerequisitesunchanged(DNS/proxy/catalogue200doesnotqualifyGLM). IABinventoryactuallyshows tab1SwarmLogin, butget/markHandoff anddocumentedsamebrowseralternativefail `browser.user is unavailable`; currentturnhandoffnotestablished. Troubleshootingdocsread,noshiddenAPI/toolsourceinspection/authbypass. Methodprecondition: do notrepeatbrokenunchangedget/mark orrecreatetabs; retainusefulmetadataobservation andresumecontrolonlyafteractualcapability/relevantstatechange. Browserruntimeowner distinctfromGLMandpendinghumanlogin; no repeatrequest. Evidence: supervisor-authority-capability-blocker-20261107T0045.json incurrentpointer.
 
 
 G6 point of 9 November 2026 — B2 comparator delivered. Lot G6 asks for

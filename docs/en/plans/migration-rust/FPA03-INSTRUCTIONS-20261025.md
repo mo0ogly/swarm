@@ -1,7 +1,7 @@
 # FPA-03 — attributed instructions, local delivery on 25 October 2026
 
 Status: **locally delivered and verified**, v0.1.1-dev.60. APEX, GLM contributions
-and bounded reviews through direct SKYNET HTTP; Codex integrated and tested.
+and bounded reviews through direct GLM HTTP; Codex integrated and tested.
 No commit, push or publication. This slice does not close the complete migration.
 
 A planner can add attributed learning to a future task in its scope. Original and

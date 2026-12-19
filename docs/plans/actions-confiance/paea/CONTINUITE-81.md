@@ -7,7 +7,7 @@ Readonly gates et collecteur compiler-bound. Test rouge/vert lecture seule
 concret,1composant PASS ; qualification globale refusée à cause de sources
 concurrentes, aucune installation81. Ne pas le présenter comme terminé.
 
-Dernière autorisation humaine : GLM en parallèle. Deux revues SKYNET lancées,
+Dernière autorisation humaine : GLM en parallèle. Deux revues GLM lancées,
 pas de nouveau Codex subagent ou Swarm natif. Suite à la demande d'explication
 sur les tokens, aucun NOUVEL appel GLM ; recevoir ceux déjà engagés et conserver
 usage/résultats sans les assimiler à acceptation indépendante. Les anciens réveils
@@ -44,7 +44,7 @@ version installée, métrique0/17 et coût réellement traçable. Ne pas invente
 ## Dernière instruction humaine : GLM UNIQUEMENT
 
 L’utilisateur demande désormais de poursuivre uniquement avec GLM pour éviter
-la consommation Codex. Agent local outillé lancé via client skynet_harness,
+la consommation Codex. Agent local outillé lancé via client glm_harness,
 tous slots/fallback remappés GLM, modèle observé glm-5.2, outils Bash/Edit actifs.
 Session0b4df74f-e319-4683-9c7a-f5467a91d960, PID614209 à revalider.
 Dossierglm-driver dans la preuve81 : PROGRESS.md/FINAL.md/stream.jsonl.

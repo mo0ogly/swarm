@@ -22,7 +22,7 @@ Vérifiés dans le dépôt swarm, commit `53f2564` :
 
 | Fait | Source |
 |---|---|
-| Responsable et vérificateur doivent être un exécutable `claude`, `codex` ou `skynet_harness` désigné par chemin absolu | `assist_provider.go:14-21`, `:32-41` |
+| Responsable et vérificateur doivent être un exécutable `claude`, `codex` ou le lanceur GLM reconnu, désigné par chemin absolu | `assist_provider.go:14-21`, `:32-41` |
 | Pour `claude`, le moteur remplace les arguments : `-p --output-format stream-json --verbose --tools "" --safe-mode --strict-mcp-config --mcp-config {"mcpServers":{}} --no-session-persistence` | `assist_provider.go:34` |
 | Le modèle se choisit par `--model` dans les arguments du fournisseur, conservé par l'adaptateur | `assist_provider.go:25-31`, `:43-45` |
 | `--safe-mode` désactive CLAUDE.md, skills, plugins, crochets, MCP et commandes personnalisées | `claude --help`, Claude Code 2.1.280 |

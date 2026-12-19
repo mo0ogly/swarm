@@ -17,7 +17,7 @@ Options : avancer sur la frontière protégée sans ces remises (rejeté), ou
 qualifier les défauts reproductibles du parcours actuel puis les corriger dans
 ses contrats autorisés (retenu). La revue transmet onze sources complètes,
 producteurs/validateurs et tests compris, avec empreintes. Le contexte a été
-vérifié sans clé connue ; les fixtures sont fictives. L’appel direct SKYNET
+vérifié sans clé connue ; les fixtures sont fictives. L’appel direct GLM
 utilise l’identifiant API `glm-5.2` ; ni cet identifiant ni l’alias local
 `glm-5.3-flash` ne démontrent la version réelle du backend. Pas de plafond de
 sortie, effort réduit, retry ni watchdog global ajoutés.
@@ -90,7 +90,7 @@ les includes avant Cargo, sans supprimer une dépendance pour obtenir PASS. Le
 paquet GLM doit nommer et fournir les vrais producteurs d’erreurs ; son avis reste
 une proposition. Le client non streaming ne rendait pas l’avancement observable :
 la consultation `/models` était accessible en 0,097 s mais ne prouvait pas la
-progression du modèle. Amélioration conservée pour le mainteneur SKYNET : mode
+progression du modèle. Amélioration conservée pour le mainteneur GLM : mode
 streaming explicite avec preuves SSE/annulation/erreurs/usage, à qualifier avant
 emploi. Elle n’est pas réalisée et n’autorise aucun appel ou suivi supplémentaire.
 

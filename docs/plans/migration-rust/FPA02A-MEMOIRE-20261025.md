@@ -2,7 +2,7 @@
 
 Statut : parcours vérifié et installé localement en **dev65**, aucune acceptation
 globale de migration. Les droits M20 restent futurs.
-Demande : reprendre le portage Rust avec APEX et GLM/SKYNET. Intégration Codex.
+Demande : reprendre le portage Rust avec APEX et GLM. Intégration Codex.
 Référence : [plan actif](PLAN.md), FPA-01/02 de l'audit du 24 octobre.
 
 Le consommateur `Work.memory` conserve les références SQLite, les remet comme

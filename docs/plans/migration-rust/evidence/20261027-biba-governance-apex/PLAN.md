@@ -258,7 +258,7 @@ le lanceur supporté. Ne pas refaire la bibliothèque ou la tranche locale dev21
 ## G05.2 — reprise avec GLM, 27 octobre 15:39 Paris
 
 Demande utilisateur explicite « continue biba avec glm ». Un seul appel HTTP
-SKYNET en flux, contexte de la bibliothèque/consommateur réel retenu dans
+GLM en flux, contexte de la bibliothèque/consommateur réel retenu dans
 glm-identity-bridge, rôle revue/proposition bornée ; aucune délégation native.
 Nouveau témoin permanent governance_enrollment_mapping_has_no_local_token_fallback
 précède la modification. Son premier lancement attend le cache Cargo repris par
@@ -348,7 +348,7 @@ ou acceptation indépendante n’est inventée.
 
 ## G05.3 reprise avec GLM — 27 octobre 18:11 Paris
 
-Reprise utilisateur « fais avec glm ». Appel direct SKYNET unique glm-http-transport,
+Reprise utilisateur « fais avec glm ». Appel direct GLM unique glm-http-transport,
 paquet avec Operation fermé, Root témoin/nonce, gardes exact_action et startup réel.
 Pas de nouvelle orchestration native. Comparaison demandée : intention conservée
 par le serveur avec provisioning indépendant, ou lancement contrôlé à une intention.

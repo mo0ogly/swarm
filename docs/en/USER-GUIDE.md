@@ -97,7 +97,7 @@ Open **AI and connections**. Two types of connection have different capabilities
 | API compatible with `/chat/completions` | Preparation, planning and report review | Base URL, exact model ID, API key if required |
 | Tool-enabled agent program | Read/edit files and run commands | Installed program, authentication and provider configuration |
 
-Swarm does not include Claude Code, Codex, Skynet or model weights. Programs
+Swarm does not include Claude Code, Codex, GLM or model weights. Programs
 installed on the host are not automatically installed inside Docker.
 
 To add an API:

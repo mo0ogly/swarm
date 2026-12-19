@@ -1,6 +1,6 @@
 # Sources de profil et mémoire versionnée — reprise
 
-Owner Codex ; suite autorisée, proposition pure GLM/SKYNET. Aucun modèle réel.
+Owner Codex ; suite autorisée, proposition pure GLM. Aucun modèle réel.
 Besoin : permettre les guides non gérés et maintenir le refus des leçons locales
 versionnées, y compris retirées, avant constitution du contexte ou départ.
 

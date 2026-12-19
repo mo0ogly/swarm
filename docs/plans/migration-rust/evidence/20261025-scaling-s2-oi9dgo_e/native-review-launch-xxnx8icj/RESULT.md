@@ -16,7 +16,7 @@ The historical reader validates managed data and retained context. This is opini
 
 ## GLM contribution and limits
 
-Two successful direct SKYNET calls: design (52.068 s, 7,644 declared tokens) and focused review (142.202 s, 31,567 declared tokens), total 39,211. Requested/reported API identifier `glm-5.2`; this does not establish the backend version. External descriptor custody was integrated. Focused review found no direct confirmed defect in supplied boundaries, with omitted callees explicitly outside its proof. The local review additionally checked cohort slot cardinality/order and exact replay claims. GLM did not run tests or approve deployment.
+Two successful direct GLM calls: design (52.068 s, 7,644 declared tokens) and focused review (142.202 s, 31,567 declared tokens), total 39,211. Requested/reported API identifier `glm-5.2`; this does not establish the backend version. External descriptor custody was integrated. Focused review found no direct confirmed defect in supplied boundaries, with omitted callees explicitly outside its proof. The local review additionally checked cohort slot cardinality/order and exact replay claims. GLM did not run tests or approve deployment.
 
 ## Local delivery
 
