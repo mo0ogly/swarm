@@ -424,7 +424,9 @@ reste interne au module. L’appelant conserve la liaison ouverte, la garde
 des droits et la responsabilité de la transaction immédiate.
 
 Le scénario `historical_sql_link_checks_root_and_recovers` requiert aussi
-deux racines isolées dans `SWARM_PROTECTED_FIXTURE_AREA`. Après un témoin
+deux racines isolées dans `SWARM_PROTECTED_FIXTURE_AREA`. Sur la racine
+connectée, le banc vérifie que les clés étrangères sont actives et crée
+la préparation parente dans la transaction avant le premier tour. Après un témoin
 local, la ligne et la preuve désignent toutes deux la seconde racine.
 La comparaison seule doit réussir, la lecture liée à la connexion doit
 refuser sans changer la ligne, puis réussir après restauration. Ce scénario

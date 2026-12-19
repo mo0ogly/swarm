@@ -395,7 +395,9 @@ both causes are retained. The row comparator stays private to this module.
 The caller retains the open binding, rights guard and immediate transaction.
 
 The scenario `historical_sql_link_checks_root_and_recovers` also requires
-two isolated roots in `SWARM_PROTECTED_FIXTURE_AREA`. After a local control,
+two isolated roots in `SWARM_PROTECTED_FIXTURE_AREA`. On the connected root,
+the fixture checks that foreign keys are enabled and inserts the parent
+preparation in the transaction before the first turn. After a local control,
 both the row and evidence name the second root. Row comparison alone must
 succeed while the connection-bound lookup must refuse without changing the
 row and then succeed after restoration. This scenario has not run. The

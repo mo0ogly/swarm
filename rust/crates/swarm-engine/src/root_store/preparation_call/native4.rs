@@ -1958,6 +1958,26 @@ mod tests {
                     w.admission_event,
                 )
             };
+            // The connected schema requires the parent that the isolated
+            // turn table above deliberately omits. Keep foreign keys enabled.
+            let parent = crate::Preparation {
+                id: turn.preparation_id.clone(),
+                revision: 1,
+                ..Default::default()
+            };
+            assert_eq!(
+                tx.query_row("PRAGMA foreign_keys", [], |row| row.get::<_, i64>(0))
+                    .unwrap(),
+                1
+            );
+            assert_eq!(
+                tx.execute(
+                    "INSERT INTO main.preparations(id,revision,body) VALUES(?1,?2,?3)",
+                    rusqlite::params![parent.id, parent.revision, crate::encode_model(&parent).unwrap()],
+                )
+                .unwrap(),
+                1
+            );
             native.root = local.clone();
             super::super::save(&tx, &turn, &native, true).unwrap();
             assert_eq!(linked(&local_binding, &local).unwrap().turn_id(), w.turn.id);
