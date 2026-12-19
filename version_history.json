@@ -7,6 +7,10 @@
     },
     "items": [
       {
+        "fr": "Aide du choix de fournisseur de l’assistant de page : les adaptateurs sont désignés par Claude, Codex ou GLM. Le routage et les fournisseurs configurés ne changent pas.",
+        "en": "Page assistant provider help: the adapters are named Claude, Codex or GLM. Routing and configured providers are unchanged."
+      },
+      {
         "fr": "Les revues en lecture seule confiées et prêtes dans Swarm peuvent passer par Swarm-Lite (skill swarm-lite-handoff, consigne d’une ligne dans le contrat embarqué, exemples de hooks inactifs) ; Swarm garde seul les autorisations, la disponibilité et l’acceptation.",
         "en": "Assigned, ready read-only Swarm reviews may go through Swarm-Lite (swarm-lite-handoff skill, one-line rule in the embedded contract, inactive hook examples); Swarm alone keeps authority, readiness and acceptance."
       },

@@ -1051,7 +1051,7 @@
   "Arrêt…": "Stopping…",
   "Assistant IA de la page": "Page AI assistant",
   "Assistant IA — ": "AI assistant — ",
-  "Assistant de page : adaptateur Claude, Codex ou Skynet sans outils de code, dans un espace temporaire isolé.": "Page assistant: Claude, Codex or Skynet adapter without coding tools, in an isolated temporary workspace.",
+  "Assistant de page : adaptateur Claude, Codex ou GLM sans outils de code, dans un espace temporaire isolé.": "Page assistant: Claude, Codex or GLM adapter without coding tools, in an isolated temporary workspace.",
   "Assistant indisponible : ": "Assistant unavailable: ",
   "Assistant —": "Assistant —",
   "Assisté": "Assisted",
