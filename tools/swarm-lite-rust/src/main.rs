@@ -204,7 +204,7 @@ fn run(a: &[String]) -> Result<Value> {
         }
         "codex-check" => {
             check("ready")?;
-            native::mandate(&s)?;
+            let reminder = native::mandate(&s)?;
             ensure!(
                 Path::new(&s.project).canonicalize()? == Path::new(&s.project)
                     && !root.starts_with(&s.project)
@@ -212,7 +212,7 @@ fn run(a: &[String]) -> Result<Value> {
                 "lab must be outside project"
             );
             Ok(
-                json!({"task":s.task,"revision":s.revision,"key":key,"thread":s.thread,"state":"ready","launched":false}),
+                json!({"task":s.task,"revision":s.revision,"key":key,"thread":s.thread,"state":"ready","reminder_available":reminder,"requires_reconciliation":!reminder,"launched":false}),
             )
         }
         "ready" | "codex" => {

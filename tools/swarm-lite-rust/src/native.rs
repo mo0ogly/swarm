@@ -25,6 +25,7 @@ struct Stop {
     coordinator: String,
     client: PathBuf,
     client_sha256: String,
+    reconciled_turn: Option<String>,
 }
 /// Codex expects a UUID here. Never fall back to a named or most-recent chat.
 fn uuid(s: &str) -> bool {
@@ -38,8 +39,8 @@ fn uuid(s: &str) -> bool {
         })
 }
 /// Ask the installed read-only mandate CLI for this exact project and session.
-/// A projection alone cannot start the native client. Missing or duplicate decisions fail closed.
-pub fn mandate(s: &Source) -> Result<()> {
+/// Return reminder availability separately from assignment validity. Missing or duplicate decisions fail closed.
+pub fn mandate(s: &Source) -> Result<bool> {
     let script = PathBuf::from(env::var_os("HOME").context("missing user home")?)
         .join(".codex/skills/reprise-mandat/scripts/reprise.py");
     let out = Command::new("python3")
@@ -63,8 +64,8 @@ pub fn mandate(s: &Source) -> Result<()> {
     let view: Value = serde_json::from_slice(&out.stdout)?;
     decision(&view, &s.task, s.revision)
 }
-/// Require exactly one available revision plus its linked review check.
-fn decision(view: &Value, task: &str, rev: i32) -> Result<()> {
+/// Require one ready revision and its linked review check. Only Stop consumes the reminder.
+fn decision(view: &Value, task: &str, rev: i32) -> Result<bool> {
     let matches = |v: &Value| v["task"] == task && v["revision"] == rev;
     let mut rows = view["ready"]
         .as_array()
@@ -75,7 +76,6 @@ fn decision(view: &Value, task: &str, rev: i32) -> Result<()> {
     ensure!(
         view["register"] == "present"
             && matches(row)
-            && row["available"] == true
             && rows.next().is_none()
             && view["plan_check"]["checks"]
                 .as_array()
@@ -83,6 +83,15 @@ fn decision(view: &Value, task: &str, rev: i32) -> Result<()> {
                 .iter()
                 .any(|v| matches(v) && v["check"] == "review_ready"),
         "review not currently assigned"
+    );
+    row["available"].as_bool().context("missing reminder state")
+}
+/// A consumed or invalidated reminder requires reconciliation by the external
+/// coordinator for the last observed turn, never a reset of reminder state.
+fn reconcile(available: bool, turn: &str, confirmed: Option<&str>) -> Result<()> {
+    ensure!(
+        available || confirmed == Some(turn),
+        "coordinator reconciliation required after reminder change"
     );
     Ok(())
 }
@@ -112,7 +121,7 @@ fn observation(root: &Path, s: &Source, key: &str) -> Result<(Stop, String)> {
 /// Only the trusted bridge can be selected here. The lab adds its neutral event message.
 pub fn config(root: &Path, repo: &Path, s: &Source, key: &str) -> Result<Value> {
     let (stop, stamp) = observation(root, s, key)?;
-    mandate(s)?;
+    reconcile(mandate(s)?, &stop.turn, stop.reconciled_turn.as_deref())?;
     ensure!(
         hash(&read(&stop.client)?) == stop.client_sha256,
         "wrong Codex image before reservation"
@@ -162,7 +171,7 @@ pub fn client(args: &[String]) -> Result<Value> {
         hash(&read(&stop.client)?) == stop.client_sha256,
         "Codex executable changed"
     );
-    mandate(&s)?;
+    reconcile(mandate(&s)?, &stop.turn, stop.reconciled_turn.as_deref())?;
     let envelope = run(&[
         "claim".into(),
         dir.clone(),
@@ -180,7 +189,11 @@ pub fn client(args: &[String]) -> Result<Value> {
                 == "claimed",
         "assignment changed before native call"
     );
-    mandate(&current)?;
+    reconcile(
+        mandate(&current)?,
+        &stop.turn,
+        stop.reconciled_turn.as_deref(),
+    )?;
     let prompt=format!("Reprise autorisée en lecture seule après le tour {}. Vérifie le mandat courant et le fil avant toute action. Tâche {} tentative {} révision {}. Empreinte du rapport {}. Enveloppe Lite {}. Rends le livrable dans ce fil avec la référence du premier acte vérifiable. Aucun droit nouveau, aucune auto-acceptation.",stop.turn,s.task,s.attempt,rev,s.report_sha256,envelope);
     let mut child = Command::new(&stop.client)
         .args(["exec", "resume", "--json", thread, "-"])
@@ -218,10 +231,19 @@ mod tests {
         assert!(decision(&v, "t", 3).is_err());
         assert!(decision(&v, "other", 4).is_err());
         v["ready"][0]["available"] = json!(false);
+        assert!(!decision(&v, "t", 4).unwrap());
+        v["ready"][0]["available"] = Value::Null;
         assert!(decision(&v, "t", 4).is_err());
         v["ready"][0]["available"] = json!(true);
         v["plan_check"]["checks"] = json!([]);
         assert!(decision(&v, "t", 4).is_err());
+    }
+    #[test]
+    fn consumed_reminder_requires_current_reconciliation() {
+        reconcile(true, "a", None).unwrap();
+        assert!(reconcile(false, "a", None).is_err());
+        assert!(reconcile(false, "a", Some("b")).is_err());
+        reconcile(false, "a", Some("a")).unwrap();
     }
     #[test]
     fn lifecycle_refuses_wrong_incomplete_and_duplicate() {
