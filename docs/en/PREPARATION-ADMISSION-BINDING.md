@@ -123,8 +123,10 @@ and protect outputs. Missing or unknown fields, empty instructions or encoding
 errors prevent partial output. The result grants no authority.
 
 Recipe `preparation-bf25-projection` includes the six historical tests and
-five BF25 tests, including a byte comparison of both paths for the same
-inputs. Zero executed. Actual turns still use the historical producer.
+six BF25 tests. It requires twelve passes, including a byte comparison of both
+paths for identical inputs and preservation of metadata and missing labels in
+`historical_labels_preserve_metadata_and_absence`. Actual turns still use the
+historical producer.
 
 ## C1b — Strict v2 manifest reader
 

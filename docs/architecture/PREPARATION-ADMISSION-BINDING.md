@@ -133,8 +133,10 @@ Un champ absent ou inconnu, une instruction vide ou une erreur d’encodage
 empêche tout retour partiel. Aucun droit ne découle du résultat.
 
 La recette `preparation-bf25-projection` inclut les six tests historiques et
-cinq tests BF25, dont la comparaison octet par octet des deux voies à entrées
-identiques. Zéro exécuté. Les tours réels restent sur le producteur historique.
+six tests BF25. Elle exige douze succès, dont la comparaison des deux voies à
+entrées identiques et la conservation des métadonnées et des absences dans
+`historical_labels_preserve_metadata_and_absence`. Les tours réels restent
+sur le producteur historique.
 
 ## C1b — Lecture stricte du manifeste v2
 
