@@ -2383,7 +2383,8 @@ mod tests {
             });
             assert!(matches!(
                 switched,
-                Err(E::Refused("material-project-instance-changed"))
+                Err(E::Cleanup { primary: None, cleanup })
+                    if matches!(*cleanup, E::Refused("material-project-instance-changed"))
             ));
             assert!(matches!(
                 guarded(labels),

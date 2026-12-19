@@ -400,7 +400,10 @@ the fixture checks that foreign keys are enabled and inserts the parent
 preparation in the transaction before the first turn. After a local control,
 both the row and evidence name the second root. Row comparison alone must
 succeed while the connection-bound lookup must refuse without changing the
-row and then succeed after restoration. This scenario has not run. The
+row and then succeed after restoration. A path swap during a successful read yields
+`Cleanup` with no primary error and the exact `material-project-instance-changed`
+refusal. The next pre-read check returns that refusal directly. The fixture
+requires both forms and a successful read after restoring the path. The
 identity check supplies neither the original send nor its authorization.
 
 ### Private historical turn mapping

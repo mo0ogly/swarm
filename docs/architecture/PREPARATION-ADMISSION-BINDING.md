@@ -429,8 +429,10 @@ connectée, le banc vérifie que les clés étrangères sont actives et crée
 la préparation parente dans la transaction avant le premier tour. Après un témoin
 local, la ligne et la preuve désignent toutes deux la seconde racine.
 La comparaison seule doit réussir, la lecture liée à la connexion doit
-refuser sans changer la ligne, puis réussir après restauration. Ce scénario
-reste à exécuter. Cette vérification ne fournit ni l’original ni son mandat.
+refuser sans changer la ligne, puis réussir après restauration. Si le chemin change pendant une lecture réussie,
+`finished` conserve le refus `material-project-instance-changed` dans
+`Cleanup` sans erreur primaire. Avant la lecture suivante, le refus est direct.
+Le banc exige les deux formes exactes et une lecture après restauration. Cette vérification ne fournit ni l’original ni son mandat.
 
 ### Correspondance privée d’un tour historique
 
