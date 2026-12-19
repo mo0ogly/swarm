@@ -859,3 +859,77 @@ fn legacy_send_refuses_bf25_only_turn_name() {
     ).unwrap();
     assert_eq!(counts, (2, 1));
 }
+
+/// Reproduce simultaneous loss at the public admission entry on an owned fixture.
+#[test]
+fn fresh_admission_double_loss_must_not_silently_republish() {
+    use serde_json::{json,Value};
+    let f=Fixture::new("bf25-double-loss");
+    let call=|op:&str,body:Value,token:&str|f.root.trust_as_principal(op,&serde_json::to_vec(&body).unwrap(),token)
+        .map(|r|serde_json::from_slice::<Value>(&r.bytes).unwrap());
+    let codes=|error:swarm_engine::RootStoreError| {
+        let mut out=error.to_string();let mut source=std::error::Error::source(&error);
+        while let Some(e)=source {out.push_str(&format!(":{e}"));source=e.source();}out
+    };
+    call("config-apply",json!({"schema_version":1,"event_id":"init","expected_revision":0,"reason":"owned fixture",
+        "policy":{"mandate_ttl_seconds":3600,"unknown_reconcile_seconds":0,"evidence_retention_days":365,"require_separation":true},
+        "identities":[{"subject":"admin","integrity":3,"roles":["admin"],"token":"fixture-admin-token"},
+        {"subject":"sender","integrity":1,"roles":["requester"],"token":"fixture-sender-token"},
+        {"subject":"low","integrity":1,"roles":["requester"],"token":"fixture-low-token"}]}),"").unwrap();
+    let policy=json!({"schema_version":1,"levels":[{"id":"public","name_fr":"Public","name_en":"Public"},{"id":"secret","name_fr":"Secret","name_en":"Secret"}],
+        "compartments":["a","b"],"clearances":{"admin":{"level":"secret","compartments":["a","b"]},"sender":{"level":"secret","compartments":["a","b"]},"low":{"level":"secret","compartments":["a"]}},"preparation_quarantine":true});
+    call("blp-policy-apply",json!({"schema_version":1,"event_id":"policy","expected_revision":0,"expected_trust_revision":1,"reason":"explicit fixture policy","policy":policy}),"fixture-admin-token").unwrap();
+    let intent:Value=serde_json::from_slice(&f.request("intent")).unwrap();
+    let admission=json!({"schema_version":1,"event_id":"admission","expected_revision":1,"expected_trust_revision":1,"intent":intent});
+    assert!(codes(call("blp-preparation-admit",admission.clone(),"").unwrap_err()).contains("authorization_required"));
+    assert!(codes(call("blp-preparation-admit",admission.clone(),"fixture-sender-token").unwrap_err()).contains("blp-classification-required"));
+    let attribute=|index:usize|json!({"schema_version":1,"event_id":format!("input-{index}"),"expected_revision":1,"expected_trust_revision":1,
+        "intent":intent,"source_index":index,"classification":{"level":"secret","compartments":["a","b"]},"reason":"explicit source decision"});
+    assert!(codes(call("blp-preparation-input-attribute",attribute(0),"fixture-sender-token").unwrap_err()).contains("authorization_required"));
+    let first=call("blp-preparation-input-attribute",attribute(0),"fixture-admin-token").unwrap();
+    let count=first["source_count"].as_u64().unwrap() as usize;assert!(count>1);
+    assert!(!first.to_string().contains("Owned fixture"));
+    for index in 1..count {
+        if let Err(e)=call("blp-preparation-input-attribute",attribute(index),"fixture-admin-token") {
+            assert!(codes(e).contains("blp-attribution-conflict"),"only exact duplicate source objects may conflict");
+        }
+    }
+    assert!(codes(call("blp-preparation-admit",admission.clone(),"fixture-low-token").unwrap_err()).contains("blp-access-denied"));
+    let result=call("blp-preparation-admit",admission.clone(),"fixture-sender-token").unwrap();
+    assert_eq!(result["principal"],"sender");assert_eq!(result["source_count"],count);
+    assert_eq!(result["output_classification"],json!({"level":"secret","compartments":["a","b"]}));
+    assert_eq!(result["runtime_authorized"],false);
+    assert_eq!(call("blp-preparation-admit",admission.clone(),"fixture-sender-token").unwrap(),result);
+    let show=json!({"schema_version":1,"admission_id":result["admission_id"],"expected_revision":1,"expected_trust_revision":1});
+    assert_eq!(call("blp-preparation-admission-show",show.clone(),"fixture-sender-token").unwrap(),result);
+    assert!(codes(call("blp-preparation-admission-show",show.clone(),"fixture-admin-token").unwrap_err()).contains("blp-admission-not-found"));
+    let mut changed=admission.clone();changed["intent"]["message"]="different source".into();
+    assert!(codes(call("blp-preparation-admit",changed.clone(),"fixture-sender-token").unwrap_err()).contains("blp-admission-event-conflict"));
+    changed["event_id"]="new-admission".into();
+    assert!(codes(call("blp-preparation-admit",changed,"fixture-sender-token").unwrap_err()).contains("blp-classification-required"));
+
+    let id = result["admission_id"].as_str().unwrap();
+    let dir = f.path.join(".swarm");
+    let receipt = dir.join(format!("blp-admission-{}.receipt", &id[3..]));
+    let companion = dir.join(format!("bf25-original-{id}.receipt"));
+    let held_receipt = dir.join("fixture-retained-receipt");
+    let held_companion = dir.join("fixture-retained-companion");
+    let before_trust = std::fs::read(dir.join("trust-actions.json")).unwrap();
+    // Fault within this owned fixture; retain both original bytes outside the
+    // producer namespace. A genuinely fresh publication must not be inferred.
+    std::fs::rename(&receipt, &held_receipt).unwrap();
+    std::fs::rename(&companion, &held_companion).unwrap();
+    let effect = call("blp-preparation-admit", admission, "fixture-sender-token");
+    let observed = match effect {
+        Ok(_) => "accepted".to_owned(),
+        Err(e) => codes(e),
+    };
+    println!("DOUBLE_LOSS_OUTCOME {observed}");
+    println!("DOUBLE_LOSS_FILES {} {}", receipt.exists(), companion.exists());
+    assert_eq!(before_trust, std::fs::read(dir.join("trust-actions.json")).unwrap());
+    assert_eq!(f.db.query_row("SELECT count(*) FROM preparation_turns", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    assert_eq!(f.db.query_row("SELECT count(*) FROM preparation_reservations", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    assert!(observed.contains("blp-admission-recovery-required"), "double-loss must require independent reconciliation");
+    assert!(!receipt.exists() && !companion.exists());
+    f.close();
+}

@@ -673,3 +673,19 @@ réservation. Le nom historique seul conserve le traitement existant.
 La vérification de présence ne suffit pas à autoriser une transition ou
 un rejeu Native 4. Le test nommé de coexistence utilise une ligne SQL
 synthétique dans une fixture isolée et vérifie la réservation historique.
+
+### Témoin local de publication des admissions
+
+Une admission fraîche conserve un engagement minimal dans les preuves du registre
+Trust après la publication du compagnon et avant le reçu. Les décisions de
+confidentialité, révisions et droits sont identiques; aucune réservation SQL ni
+émission. L’événement `blp-admission-publication-v1` lie la référence opaque
+de l’admission et l’empreinte des octets du reçu. Le rejeu d’une admission
+antérieure sans événement garde le comportement historique. Si le reçu et son
+compagnon disparaissent alors que l’événement demeure, une nouvelle admission
+identique refuse `blp-admission-recovery-required`. Le consommateur de reçu
+vérifie l’empreinte et exige le compagnon lorsque l’événement est présent.
+Les erreurs de publication conservent leur état connu ou incertain.
+Cette garde locale ne démontre ni l’indépendance hors restauration du registre,
+ni la détection de la disparition des deux pièces par tout lecteur ou émetteur.
+Le raccord au checkpoint extérieur et à Native 4 reste ouvert.

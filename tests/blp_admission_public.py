@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from rust_agent_model_route import Fixture, publish
 from rust_native_http_cli import Server
-from blp_attribution_history_cli import digest
+from blp_attribution_history_cli import digest, admission_evidence_only
 
 
 @contextmanager
@@ -132,7 +132,8 @@ def main():
     receipt=f.root/'.swarm'/('blp-admission-'+accepted['admission_id'][3:]+'.receipt');original=receipt.read_bytes()
     check('capsule-private-storage',receipt.stat().st_mode&0o777==0o600)
     check('fixed-replay-and-readback',trust('blp-preparation-admit',admission,token='fixture-sender-token')==accepted and trust('blp-preparation-admission-show',show,token='fixture-sender-token')==accepted and receipt.read_bytes()==original)
-    check('admission-does-not-write-trust-or-sql',state.read_bytes()==before and observed_state()==baseline)
+    check('admission-records-only-evidence',admission_evidence_only(before,state.read_bytes(),accepted['admission_id']) and observed_state()==baseline)
+    before=state.read_bytes()
     wrong=trust('blp-preparation-admission-show',show,token='fixture-admin-token',success=False)
     check('admin-does-not-impersonate-owner',wrong['failure']['code']=='blp-admission-not-found')
     changed={**admission,'intent':{**intent,'message':'NEW_UNCLASSIFIED_SOURCE'}}
@@ -163,7 +164,9 @@ def main():
         check('http-missing-capsule-is-explicit',status==404 and result['failure']['code']=='blp-admission-not-found')
         status,result,body=request_http('blp-preparation-admit',{**admission,'event_id':'http-admission'})
         check('http-real-domain-publication',status==200 and result['principal']=='sender' and result['output_classification']==label and b'PRIVATE_ADMISSION_INPUT' not in body)
-        check('http-effect-reopens-through-cli',trust('blp-preparation-admit',{**admission,'event_id':'http-admission'},token='fixture-sender-token')==result)
+        check('http-admission-records-only-evidence',admission_evidence_only(before,state.read_bytes(),result['admission_id']) and observed_state()==baseline)
+        before=state.read_bytes()
+        check('http-effect-reopens-through-cli',trust('blp-preparation-admit',{**admission,'event_id':'http-admission'},token='fixture-sender-token')==result and state.read_bytes()==before)
         # Keep the outer request digest and SR1 frame valid. Only the captured
         # revision changes. Exercise replay itself, not the metadata-only lookup.
         status,result,body=request_http('blp-preparation-admit',admission)

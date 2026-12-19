@@ -630,3 +630,18 @@ reservation. The historical name alone retains its existing handling.
 The presence check does not authorize a transition or Native 4 replay.
 The named overlap test uses a synthetic SQL row in an isolated fixture
 and verifies the historical reservation.
+
+### Local admission publication witness
+
+A fresh admission retains a minimal Trust evidence commitment after publishing
+the companion and before the receipt. Confidentiality decisions, revisions and
+rights remain intact; no SQL reservation or provider send occurs. The
+`blp-admission-publication-v1` event binds the opaque admission reference and
+the digest of the receipt bytes. Historical receipts without an event retain
+their replay behavior. If both receipt and companion disappear while the event
+remains, readmission refuses with `blp-admission-recovery-required`. Receipt
+consumers verify the digest and require the companion when the event exists.
+Publication failures preserve their known or uncertain outcome.
+The local guard does not establish independent retention outside restoration,
+or detection of both missing files by every reader or sender. External checkpoint
+and Native 4 integration remain open.

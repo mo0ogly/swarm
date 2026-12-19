@@ -131,6 +131,12 @@ pub(super) fn stage(
     Ok(decode(&retained, &path)?.0.receipt.into_bytes())
 }
 
+/// Observe the companion under the caller's held Trust reservation.
+/// Presence alone is not validity; stage and original verify the exact bytes.
+pub(super) fn staged_exists(root: &RootStore, id: &str) -> Result<bool, E> {
+    Ok(existing(root, &name(id)?)?.is_some())
+}
+
 /// Compare committed receipt bytes when an original exists. Historical v1
 /// records without a witness remain readable but cannot prove migration.
 pub(super) fn check(root: &RootStore, record: &Admission) -> Result<(), E> {

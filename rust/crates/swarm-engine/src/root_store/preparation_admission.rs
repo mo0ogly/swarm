@@ -144,6 +144,76 @@ pub(super) fn scan_entry(root: &RootStore, raw: &[u8]) -> Result<Option<Admissio
     Ok(Some(admission))
 }
 
+/// Evidence-only publication reservation. The private receipt remains the
+/// authorization source; this locally retained event only prevents an
+/// unobserved disappearance from being interpreted as a fresh admission.
+const PUBLICATION_EVENT: &str = "blp-admission-publication-v1";
+
+/// Find one retained commitment in the current, validated Trust state.
+/// Conflicting duplicate evidence is an integrity refusal, never replay.
+fn publication_digest<'a>(state: &'a State, id: &str) -> Result<Option<&'a str>, E> {
+    let mut matching = state.evidence.iter().filter(|e| {
+        e.kind == PUBLICATION_EVENT && e.object_id == id
+    });
+    let digest = matching.next().map(|e| e.content_digest.as_str());
+    if matching.next().is_some() {
+        return Err(E::Refused("blp-admission-event-conflict"));
+    }
+    Ok(digest)
+}
+
+/// Verify evidence-bound receipt bytes before using a new-format publication.
+/// Old retained receipts have no event and retain their historical behavior.
+/// This check does not attest a checkpoint outside the Root.
+fn verify_publication(root: &RootStore, state: &State, admission: &Admission) -> Result<(), E> {
+    if let Some(expected) = publication_digest(state, &admission.admission_id)? {
+        let body = trust::encoded(admission).map_err(failure)?;
+        if trust::hash(&body) != expected {
+            return Err(E::Refused("blp-admission-event-conflict"));
+        }
+        custody::original(root, &admission.principal, &admission.captured.preparation_id, &admission.event_id)?;
+    }
+    Ok(())
+}
+
+/// Persist a minimal evidence event while the caller owns the egress and
+/// Trust writer reservations. No authority revision, grant, SQL or dispatch
+/// mutation. State publication is retained on late failures; a matching staged
+/// companion is required for subsequent completion.
+fn record_publication(root: &RootStore, state: &mut State,
+    actor: &authentication::Actor, admission: &Admission, body: &[u8],
+    publication: &mut Option<&'static str>) -> Result<(), E> {
+    let digest = trust::hash(body);
+    if let Some(prior) = publication_digest(state, &admission.admission_id)? {
+        return if prior == digest { Ok(()) } else { Err(E::Refused("blp-admission-event-conflict")) };
+    }
+    let raw = trust::encoded(&json!({"schema_version":1,
+        "kind":PUBLICATION_EVENT,"admission_id":admission.admission_id,
+        "receipt_digest":digest})).map_err(failure)?;
+    let command: trust::command::Command = swarm_wire_json::decode(b"{}").map_err(|e| failure(e.into()))?;
+    trust::operations::append(state, PUBLICATION_EVENT, &command, actor,
+        &admission.admission_id, &digest, "recorded",
+        "Admission publication reserved under current policy", &raw,
+        time::OffsetDateTime::now_utc(), None).map_err(failure)?;
+    state.validate().map_err(failure)?;
+    let mut saved = serde_json::to_vec_pretty(state).map_err(|e| failure(e.into()))?;
+    saved.push(b'\n');
+    if saved.len() > super::trust_store::MAX_STATE {
+        return Err(failure(trust::TrustError::Invalid("trust-state-format-bound")));
+    }
+    if let Err(e) = root.directory.publish(super::trust_store::STATE, &saved) {
+        if e.publication == crate::PublicationState::RenamedDurabilityUnknown {
+            *publication = Some("admission-witness-durability-unknown");
+        }
+        return Err(E::Storage(e));
+    }
+    *publication = Some("admission-witness-recorded");
+    if root.directory.read_bounded(super::trust_store::STATE,super::trust_store::MAX_STATE).map_err(E::Storage)? != saved {
+        return Err(E::Refused("blp-admission-record-invalid"));
+    }
+    Ok(())
+}
+
 /// Stable ordinary-staleness refusal code of `verify`'s policy-currency block
 /// (recorded trust revision, policy revision or policy digest no longer
 /// current). Shared with the dialogue reader's after-verify result adapter in
@@ -163,6 +233,7 @@ pub(super) fn verify(root: &RootStore, state: &State, principal: &str, admission
     { return Err(E::Refused("blp-admission-record-invalid")); }
     if admission.root!=root.instance()? { return Err(E::Refused("preparation-root-instance-changed")); }
     custody::check(root, admission)?;
+    verify_publication(root, state, admission)?;
     let entry=state.confidentiality.as_ref().ok_or(E::Refused("blp-policy-required"))?.current().map_err(failure)?;
     if admission.trust_revision!=state.revision || entry.trust_revision()!=state.revision
         || admission.policy_revision!=entry.revision()
@@ -272,7 +343,8 @@ pub(super) fn attribute(root: &RootStore, state: &mut State, raw: &[u8], source:
 /// Execute immutable admission/metadata read under a held current Trust snapshot.
 /// Authenticate/grant before lookup; admission captures and joins EVERY source
 /// before create-only publication. Replays never recapture or change the fixed
-/// context. No SQL/business turn/budget/Trust-journal mutation or provider IO.
+/// context. New publications retain a local Trust evidence commitment;
+/// no SQL/business turn/budget, authority revision or provider IO.
 /// Private receipts use observed native framing, not a new operator size cap.
 /// Late publication/sync/Root/lock-close failures retain known/uncertain effects.
 /// This grants no sink authority, OS confinement or output-reader protection.
@@ -283,7 +355,7 @@ pub(super) fn execute(root: &RootStore, op: &str, raw: &[u8], source: Source<'_>
     let lock=root.directory.reserve_trust(!readonly).map_err(E::Storage)?;
     let mut publication=None;
     let result=(|| {
-        let state=match root.directory.read_bounded(super::trust_store::STATE,super::trust_store::MAX_STATE) {
+        let mut state=match root.directory.read_bounded(super::trust_store::STATE,super::trust_store::MAX_STATE) {
             Ok(bytes)=>State::decode(&bytes).map_err(failure)?,
             Err(e) if absent(&e)=>State::initial(),Err(e)=>return Err(E::Storage(e)),
         };state.validate().map_err(failure)?;state.require_supported().map_err(failure)?;
@@ -323,6 +395,9 @@ pub(super) fn execute(root: &RootStore, op: &str, raw: &[u8], source: Source<'_>
             Err(e) if e.operation == crate::local_storage::LocalStorageOperation::OpenFile
                 && e.cleanup.is_none() && absent(&e)=>{}, Err(e)=>return Err(E::Storage(e)),
         }
+        if publication_digest(&state, &id)?.is_some() && !custody::staged_exists(root, &id)? {
+            return Err(E::Refused("blp-admission-recovery-required"));
+        }
         let captured=root.capture_admission_intent(&intent_bytes)?;
         let sources=captured.provenance.classifications(&captured.prompt,entry,root.root.as_os_str().as_encoded_bytes())?;
         let domain=ExecutionDomain::prepare(entry.policy(),entry.revision(),&actor.subject,&sources).map_err(|e|E::Refused(e.code()))?;
@@ -333,7 +408,11 @@ pub(super) fn execute(root: &RootStore, op: &str, raw: &[u8], source: Source<'_>
         let bytes=metadata(&admission,sources.len())?;
         let body=trust::encoded(&admission).map_err(failure)?;
         if root.instance()?!=initial { return Err(E::Refused("preparation-root-instance-changed")); }
+        // The companion must precede the evidence event, and the evidence
+        // event must precede the public receipt. Recovery can compare exact
+        // staged bytes, never silently manufacture an admission.
         let retained=custody::stage(root, &admission.admission_id, &intent_bytes, &body, &mut publication)?;
+        record_publication(root, &mut state, &actor, &admission, &body, &mut publication)?;
         let framed=crate::native_receipt::encode(&retained).map_err(|e|super::preparation_read::cause("blp-admission-encode",e))?;
         if root.instance()?!=initial { return Err(E::Refused("preparation-root-instance-changed")); }
         if let Err(e)=root.directory.publish_new_with_fault(&name,&framed,crate::local_storage::AtomicStorageFault::None) {

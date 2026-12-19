@@ -13,7 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from rust_agent_model_route import Fixture, publish
 from rust_native_http_cli import Server
-from blp_attribution_history_cli import digest
+from blp_attribution_history_cli import digest, admission_evidence_only
 
 
 def main():
@@ -133,7 +133,7 @@ def main():
     check('admission-is-not-provider-authority',accepted['state']=='admitted-no-transport' and accepted['runtime_authorized'] is False and accepted['runtime_enforced'] is False)
     show=dict(schema_version=1,admission_id=accepted['admission_id'],expected_revision=1,expected_trust_revision=1)
     check('fixed-replay-and-readback',trust('blp-preparation-admit',admission,token='fixture-sender-token')==accepted and trust('blp-preparation-admission-show',show,token='fixture-sender-token')==accepted)
-    check('admission-does-not-write-trust-or-sql',state.read_bytes()==pre_admit_state and observed_state()==pre_admit_observed)
+    check('admission-records-only-evidence',admission_evidence_only(pre_admit_state,state.read_bytes(),accepted['admission_id']) and observed_state()==pre_admit_observed)
     # Granted last-use decision: fixed safe fields, key-free, non-emissive.
     decision=trust('blp-preparation-transport',go(accepted),token='fixture-sender-token')
     check('transport-granted-fixed-fields',decision['authorized'] is True and decision['state']=='transport-authorized-not-sent' and decision['principal']=='sender' and decision['destination']['connection']=='local' and decision['destination_label']==label)
