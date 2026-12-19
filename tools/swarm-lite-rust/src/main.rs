@@ -1,6 +1,7 @@
 //! Local coordinator bridge. No product database access, approvals or Swarm closure.
 #![forbid(unsafe_code)]
 mod handoff;
+mod native;
 use anyhow::{bail, ensure, Context, Result};
 use handoff::*;
 use serde_json::{json, Value};
@@ -59,6 +60,9 @@ fn reviewed(root: &Path, s: &Source, key: &str) -> Result<(ResultRef, Vec<u8>)> 
 /// Consume an explicit event. The coordinator and the source publisher share a directory lock.
 /// A stale event cannot select a newer assignment. A worker only needs the result subcommand.
 fn run(a: &[String]) -> Result<Value> {
+    if a.first().is_some_and(|op| op == "codex-client") {
+        return native::client(a);
+    }
     if let [op, key, revision, path] = a {
         ensure!(
             op == "result" && swarm_identity_contract::digest(key.as_bytes()),
@@ -198,9 +202,33 @@ fn run(a: &[String]) -> Result<Value> {
             fresh()?;
             Ok(json!({"verified":r,"swarm_closed":false}))
         }
-        "ready" => {
+        "codex-check" => {
             check("ready")?;
-            let cfg = root.join("resume.json");
+            native::mandate(&s)?;
+            ensure!(
+                Path::new(&s.project).canonicalize()? == Path::new(&s.project)
+                    && !root.starts_with(&s.project)
+                    && !Path::new(&s.project).starts_with(root),
+                "lab must be outside project"
+            );
+            Ok(
+                json!({"task":s.task,"revision":s.revision,"key":key,"thread":s.thread,"state":"ready","launched":false}),
+            )
+        }
+        "ready" | "codex" => {
+            check("ready")?;
+            let cfg = if op == "codex" {
+                let cfg = root.join("codex.json");
+                let bytes = serde_json::to_vec(&native::config(root, repo, &s, &key)?)?;
+                if cfg.try_exists()? {
+                    ensure!(read(&cfg)? == bytes, "existing launch config differs")
+                } else {
+                    save(&cfg, &bytes)?
+                }
+                cfg
+            } else {
+                root.join("resume.json")
+            };
             let config: Value = serde_json::from_slice(&read(&cfg)?)?;
             ensure!(
                 config["session"] == s.thread
@@ -244,6 +272,16 @@ fn run(a: &[String]) -> Result<Value> {
                 observation["launched"] == true && observation["exit_code"] == 0,
                 "client failed or unknown; reconcile without retry"
             );
+            if op == "codex" {
+                let witness: Value = serde_json::from_slice(&read(&root.join("native.json"))?)?;
+                ensure!(
+                    witness["thread"] == s.thread
+                        && witness["task"] == key
+                        && witness["revision"] == s.revision,
+                    "wrong native witness"
+                );
+                return Ok(witness);
+            }
             Ok(json!({"trigger_exit":0,"same_thread_effect":"unverified"}))
         }
         _ => bail!("unknown action"),

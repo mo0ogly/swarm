@@ -33,3 +33,25 @@ cargo test --offline --locked --manifest-path tools/swarm-lite-rust/Cargo.toml -
 ```
 
 The trigger runs an argument recorder only. Le déclencheur lance uniquement un enregistreur d’arguments. No production, native thread or independent approval is exercised. Aucune action de production, reprise native ou approbation indépendante réelle.
+
+## Reprise native Codex sur événement
+
+Sur Linux, le coordinateur contrôle le fil avec le client public. Il reste seul habilité à lancer le parcours après un arrêt observé. La commande générique ready reste distincte. La commande codex utilise le déclencheur du laboratoire et l’exécutable Rust courant comme adaptateur du client. Ne jamais appeler codex-client directement.
+
+1. Préparer l’attribution approuvée ci-dessus, avec le chemin canonique du projet, le véritable UUID de session et la même clé dans le registre du laboratoire. La tâche Swarm conserve son identifiant métier. Le contrôleur Lite et le laboratoire utilisent la clé opaque dérivée. Exécuter `swarm-lite-handoff codex-check D L KEY REVISION` pour vérifier la projection, le contrôleur et la décision active de reprise-mandat. Ce contrôle ne réserve rien.
+2. Après vérification du dernier tour terminé, du statut idle, de la décision, des octets du rapport et de l’absence de lancement concurrent, publier une fois D/stop.json privé en mode 0600. Les champs obligatoires sont schema (1), thread (UUID du fil), turn (UUID du dernier tour achevé), status (idle), task (KEY), revision (entier), coordinator (identifiant source), client (chemin canonique absolu vers codex) et client_sha256 (empreinte vérifiée du binaire). Une attestation locale ne prouve pas sa propre fraîcheur. Garder le dossier inaccessible au relecteur et exclure toute mutation concurrente.
+3. Sur cet événement, exécuter une seule fois `swarm-lite-handoff codex D L KEY REVISION`. La configuration codex.json est générée sans shell. Le déclencheur vérifie le laboratoire et réserve un lancement. L’adaptateur revalide le mandat, réserve la revue, prépare l’enveloppe et relit la décision avant `codex exec resume --json UUID -`. Le message passe sur stdin sans jeton. L’observation du tour par le coordinateur et le démarrage du client ne sont pas atomiques. Le contrôle complémentaire des processus du laboratoire reste partiel.
+4. Si les événements JSONL identifient le même fil et un tour terminé, native.json enregistre ce constat. Les sorties privées sont écartées. Un refus, une interruption, un flux non reconnu ou une sortie non nulle imposent de rapprocher le journal et le fil avant toute autre action. Ne pas rejouer une réservation incertaine. Lire par le client public le nouveau tour, son premier acte, le livrable et le résultat structuré puis appliquer inspect, accept et verify comme décrit plus haut. Seul Swarm valide le résultat.
+
+## Event-driven native Codex resume
+
+On Linux the coordinator checks the public client and owns the idle observation. The generic ready command is separate. Never invoke the internal codex-client callback directly.
+
+1. Prepare the approved assignment with the canonical project and actual session UUID. Register the opaque plan key in the lab ledger at the same revision. Swarm retains the original task ID. Run `swarm-lite-handoff codex-check D L KEY REVISION` for a non-claiming projection, controller and current reprise-mandat decision check.
+2. After checking the latest completed turn, idle state, source bytes, decision and absence of concurrent launches, publish D/stop.json once with mode 0600. Required fields are schema (1), thread (session UUID), turn (last completed turn UUID), status (idle), task (KEY), revision (integer), coordinator (source ID), client (canonical absolute path to codex) and client_sha256 (verified executable digest). The file cannot prove its own freshness. Keep it private and prevent concurrent changes.
+3. Invoke `swarm-lite-handoff codex D L KEY REVISION` once for that event. The generated codex.json routes the lab trigger through this Rust executable without a shell. After the lab reserves a launch, the adapter rechecks the mandate, claims the review, prepares the envelope and rechecks the current decision before `codex exec resume --json UUID -`. The token-free message travels on stdin. Observation and client startup are not atomic. Lab process detection is best effort.
+4. A matching JSONL thread and completed turn produce native.json. Private output is discarded. Reconcile refusals, interruptions, unexpected events and nonzero exits with the public thread and ledger. Do not retry an uncertain reservation. Independently check the new turn, first useful act, artifact and structured result before inspect, accept and verify. Swarm owns final acceptance.
+
+```sh
+cargo test --offline --locked --manifest-path tools/swarm-lite-rust/Cargo.toml --bin swarm-lite-handoff --test flow -- --nocapture
+```

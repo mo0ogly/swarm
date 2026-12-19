@@ -248,3 +248,16 @@ sys.exit(main())"#]).arg(&c.repo).arg(&c.root).arg(&c.key).output().unwrap());
     }
     assert_eq!(c.lite(&["status"])["tasks"][0]["state"], "unknown");
 }
+
+/// Even an approved Lite task with an active observation must never reserve or launch.
+#[test]
+fn active_observation_refuses_native_dispatch() {
+    let c = Case::new();
+    c.approve();
+    c.put("stop.json",&json!({"schema":1,"task":c.key,"revision":7,"thread":c.source["thread"],"turn":"00000000-0000-0000-0000-000000000001","status":"active","coordinator":"owner","client":"/absent/codex","client_sha256":"a".repeat(64)}));
+    refused(c.call("codex"), "missing matching idle observation");
+    assert!(!c.root.join("codex.json").exists());
+    assert!(!c.root.join("claim").exists());
+    assert!(!c.root.join("swarm-lite-lab.sqlite3").exists());
+    assert_eq!(c.lite(&["status"])["tasks"][0]["state"], "ready");
+}

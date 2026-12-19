@@ -1,0 +1,234 @@
+//! Single-use Codex resume path for an operator-observed idle thread.
+//! The observer owns freshness and authorization. A CLI exit never closes a task.
+use crate::{handoff::*, run};
+use anyhow::{ensure, Context, Result};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::{
+    env,
+    fs::File,
+    io::{BufRead, BufReader, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+/// Trusted coordinator input, separate from both the worker reply and Lite's database.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stop {
+    schema: u8,
+    thread: String,
+    turn: String,
+    status: String,
+    task: String,
+    revision: i32,
+    coordinator: String,
+    client: PathBuf,
+    client_sha256: String,
+}
+/// Codex expects a UUID here. Never fall back to a named or most-recent chat.
+fn uuid(s: &str) -> bool {
+    s.len() == 36
+        && s.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        })
+}
+/// Ask the installed read-only mandate CLI for this exact project and session.
+/// A projection alone cannot start the native client. Missing or duplicate decisions fail closed.
+pub fn mandate(s: &Source) -> Result<()> {
+    let script = PathBuf::from(env::var_os("HOME").context("missing user home")?)
+        .join(".codex/skills/reprise-mandat/scripts/reprise.py");
+    let out = Command::new("python3")
+        .arg("-IB")
+        .arg(script)
+        .arg("pending")
+        .args([
+            "--expect-project",
+            &s.project,
+            "--session",
+            &s.thread,
+            "--next",
+        ])
+        .current_dir(&s.project)
+        .output()?;
+    ensure!(
+        out.status.success(),
+        "mandatory assignment lookup failed ({})",
+        out.status
+    );
+    let view: Value = serde_json::from_slice(&out.stdout)?;
+    decision(&view, &s.task, s.revision)
+}
+/// Require exactly one available revision plus its linked review check.
+fn decision(view: &Value, task: &str, rev: i32) -> Result<()> {
+    let matches = |v: &Value| v["task"] == task && v["revision"] == rev;
+    let mut rows = view["ready"]
+        .as_array()
+        .context("missing readiness")?
+        .iter()
+        .filter(|v| v["task"] == task);
+    let row = rows.next().context("assignment absent")?;
+    ensure!(
+        view["register"] == "present"
+            && matches(row)
+            && row["available"] == true
+            && rows.next().is_none()
+            && view["plan_check"]["checks"]
+                .as_array()
+                .context("missing linked plan")?
+                .iter()
+                .any(|v| matches(v) && v["check"] == "review_ready"),
+        "review not currently assigned"
+    );
+    Ok(())
+}
+/// Refuse active, unrelated or changed observations before either reservation.
+fn observation(root: &Path, s: &Source, key: &str) -> Result<(Stop, String)> {
+    let data = read(&root.join("stop.json"))?;
+    let stop: Stop = serde_json::from_slice(&data)?;
+    ensure!(
+        stop.schema == 1
+            && stop.status == "idle"
+            && stop.coordinator == s.coordinator
+            && stop.thread == s.thread
+            && uuid(&stop.thread)
+            && uuid(&stop.turn)
+            && stop.task == key
+            && stop.revision == s.revision,
+        "missing matching idle observation"
+    );
+    ensure!(
+        stop.client.canonicalize()? == stop.client
+            && stop.client.file_name().is_some_and(|x| x == "codex")
+            && swarm_identity_contract::digest(stop.client_sha256.as_bytes()),
+        "invalid pinned Codex client"
+    );
+    Ok((stop, hash(&data)))
+}
+/// Only the trusted bridge can be selected here. The lab adds its neutral event message.
+pub fn config(root: &Path, repo: &Path, s: &Source, key: &str) -> Result<Value> {
+    let (stop, stamp) = observation(root, s, key)?;
+    mandate(s)?;
+    ensure!(
+        hash(&read(&stop.client)?) == stop.client_sha256,
+        "wrong Codex image before reservation"
+    );
+    Ok(
+        json!({"session":s.thread,"project":s.project,"argv":[env::current_exe()?,"codex-client",root,repo,key,s.revision.to_string(),stamp,"{session}"]}),
+    )
+}
+/// Check JSONL lifecycle in order. Retain neither private tool output nor raw client data.
+fn lifecycle(stream: impl BufRead, thread: &str) -> Result<()> {
+    let mut state = 0;
+    for line in stream.lines() {
+        let v: Value = serde_json::from_str(&line?)?;
+        match v["type"].as_str() {
+            Some("thread.started") if state == 0 && v["thread_id"] == thread => state = 1,
+            Some("turn.started") if state == 1 => state = 2,
+            Some("turn.completed") if state == 2 => state = 3,
+            Some("item.started" | "item.updated" | "item.completed") if state == 2 => {}
+            _ => anyhow::bail!("unexpected native event or thread; reconcile"),
+        }
+    }
+    ensure!(state == 3, "incomplete native turn");
+    Ok(())
+}
+/// Called by fire after its atomic launch decision. Claim exactly once, recheck the
+/// source under lock, and send only the token-free assignment on stdin.
+pub fn client(args: &[String]) -> Result<Value> {
+    let [_, dir, repo, key, rev, stamp, thread, _message] = args else {
+        anyhow::bail!("missing trigger arguments")
+    };
+    let root = Path::new(dir);
+    ensure!(
+        env::var_os("SWARM_LITE_LAB_DIR").as_deref() == Some(root.as_os_str()),
+        "missing lab context"
+    );
+    let s: Source = serde_json::from_slice(&read(&root.join("source.json"))?)?;
+    let (stop, id) = observation(root, &s, key)?;
+    ensure!(
+        &id == stamp
+            && &s.thread == thread
+            && s.key()? == *key
+            && s.revision.to_string() == *rev
+            && env::current_dir()? == Path::new(&s.project),
+        "stale native launch"
+    );
+    ensure!(
+        hash(&read(&stop.client)?) == stop.client_sha256,
+        "Codex executable changed"
+    );
+    mandate(&s)?;
+    let envelope = run(&[
+        "claim".into(),
+        dir.clone(),
+        repo.clone(),
+        key.clone(),
+        rev.clone(),
+    ])?;
+    let lock = File::open(root)?;
+    lock.try_lock()?;
+    let current: Source = serde_json::from_slice(&read(&root.join("source.json"))?)?;
+    ensure!(
+        current.key()? == *key
+            && observation(root, &current, key)?.1 == id
+            && crate::status(Path::new(repo), &root.join("lite.sqlite3"), &current, key)?["state"]
+                == "claimed",
+        "assignment changed before native call"
+    );
+    mandate(&current)?;
+    let prompt=format!("Reprise autorisée en lecture seule après le tour {}. Vérifie le mandat courant et le fil avant toute action. Tâche {} tentative {} révision {}. Empreinte du rapport {}. Enveloppe Lite {}. Rends le livrable dans ce fil avec la référence du premier acte vérifiable. Aucun droit nouveau, aucune auto-acceptation.",stop.turn,s.task,s.attempt,rev,s.report_sha256,envelope);
+    let mut child = Command::new(&stop.client)
+        .args(["exec", "resume", "--json", thread, "-"])
+        .env_remove("SWARM_LITE_LAB_DIR")
+        .env_remove("CODEX_THREAD_ID")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    drop(lock);
+    let sent = child
+        .stdin
+        .take()
+        .context("missing client input")?
+        .write_all(prompt.as_bytes());
+    let mut stream = BufReader::new(child.stdout.take().context("missing client output")?);
+    let events = lifecycle(&mut stream, thread);
+    let drained = std::io::copy(&mut stream, &mut std::io::sink());
+    let exit = child.wait()?;
+    sent?;
+    drained?;
+    ensure!(exit.success(), "native client failed ({exit}); reconcile");
+    events?;
+    let witness = json!({"thread":thread,"previous_turn":stop.turn,"task":key,"revision":s.revision,"client_turn":"completed","effect":"requires_independent_review"});
+    save(&root.join("native.json"), &serde_json::to_vec(&witness)?)?;
+    Ok(witness)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn exact_current_assignment() {
+        let mut v = json!({"register":"present","ready":[{"task":"t","revision":4,"available":true}],"plan_check":{"checks":[{"task":"t","revision":4,"check":"review_ready"}]}});
+        decision(&v, "t", 4).unwrap();
+        assert!(decision(&v, "t", 3).is_err());
+        assert!(decision(&v, "other", 4).is_err());
+        v["ready"][0]["available"] = json!(false);
+        assert!(decision(&v, "t", 4).is_err());
+        v["ready"][0]["available"] = json!(true);
+        v["plan_check"]["checks"] = json!([]);
+        assert!(decision(&v, "t", 4).is_err());
+    }
+    #[test]
+    fn lifecycle_refuses_wrong_incomplete_and_duplicate() {
+        let data=b"{\"type\":\"thread.started\",\"thread_id\":\"a\"}\n{\"type\":\"turn.started\"}\n{\"type\":\"turn.completed\"}\n";
+        assert!(lifecycle(&data[..], "a").is_ok());
+        assert!(lifecycle(&data[..], "b").is_err());
+        assert!(lifecycle(&data[..data.len() - 10], "a").is_err());
+        assert!(lifecycle([&data[..], &data[..]].concat().as_slice(), "a").is_err());
+    }
+}
