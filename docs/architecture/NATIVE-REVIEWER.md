@@ -2193,3 +2193,53 @@ elle n'arrête plus le watch (constat RV-1 de la revue indépendante).
 
 **Statut au 11 décembre 2026 : écrit, non compilé, non testé** (disque de
 compilation externe hors ligne).
+
+## Lecture locale des vues Work sous BLP
+
+`work show WORK` et `task review-status WORK` partagent le même périmètre de
+lecture, en JSON et en texte FR/EN. Dans une racine avec politique BLP, fournir
+le jeton local par `SWARM_TRUST_TOKEN` dans le seul processus lecteur. Ne pas
+le mettre en argument ni le transmettre au fournisseur. La session seule ne
+suffit pas. Les racines sans politique conservent la lecture historique sans
+jeton. Une erreur de lecture ou un journal invalide reste un échec.
+
+L’administrateur I3 utilise `trust blp-object-attribute` avec la classification
+explicite de **toutes les révisions des deux vues du Work**. Ne pas attribuer
+cette classe si les données futures ne peuvent pas respecter ce périmètre.
+`project_path` est le chemin canonique du Root. Le champ `canonical_digest`
+est le SHA-256 hexadécimal minuscule des octets UTF-8 suivants, sans saut de ligne.
+
+```text
+swarm.work-views.v1:DEV_DIR:INO_DIR:DEV_DB:INO_DB:WORK
+```
+
+Utiliser le périphérique et l’inode en décimal de `.swarm` puis de
+`.swarm/state.db`, et l’identifiant exact du Work. Le moteur vérifie les
+descripteurs ouverts sous Linux. Sur changement de politique, vérifier les
+droits et réattribuer explicitement le périmètre dans la nouvelle révision.
+Une migration de stockage exige une nouvelle vérification. Ni le rôle admin,
+ni l’intégrité, ni un diagnostic sur des étiquettes fournies ne confèrent le
+droit de lire. Les données déjà remises ne sont pas révocables.
+
+Le contrôle précède la projection puis se répète sous réservation Trust partagée
+jusqu’au flush. Un retrait validé avant cette seconde vérification interdit la
+sortie. Une sortie déjà engagée peut retarder un changement Trust si le lecteur
+est lent. Aucun verrou Work n’est conservé pendant l’émission. En cas d’erreur
+de sortie ou de libération, des octets ont pu partir. Le refus de lecture ne
+retire aucun droit au service et ne vaut aucune acceptation. Ce contrôle ne
+couvre pas les autres commandes, HTTP ou l’accès direct de l’utilisateur système
+aux fichiers. La racine et son journal doivent être protégés contre l’effacement
+et la restauration hors protocole.
+
+La recette `make_s01_recipes.py --step bench:withdraw-reader` vérifie la
+révocation et la progression de B sur deux lots fictifs. L’agent reste dans
+sa feuille I0, les attributions sont réalisées par le contrôle I3.
+
+Pour tester le retrait entre projection et sortie sur Linux, utiliser GDB
+avec les symboles du profil natif vérifié. Depuis le dépôt, avec TMPDIR
+sur le volume admis, exécuter
+`python3 -B tools/verification/s01_work_reader_race.py SORTIE_NEUVE PROFIL/result.json`.
+La sortie doit être sous le répertoire de preuves admis. Le test vérifie
+l’empreinte, arrête ses deux lecteurs avant la réservation, applique le
+retrait, réattribue la classe inchangée et exige deux refus JSON sans sortie
+standard. Les identités sont fictives. Conserver les traces en privé.

@@ -45,6 +45,7 @@ from rust_mission_report_relay import rows
 from types import SimpleNamespace
 from rust_planning_worker_public_flow import pending
 from rust_native_task_validation import invoke
+from runtime510_managed_nominal import view_environment
 from rust_native_managed_reviewer import provider_program
 import runtime510_masked_baseline as base
 from s01a_candidate_bench import watch_program
@@ -93,7 +94,7 @@ def main():
     try:
         def call(label, args, value=None):
             """Retain one successful public call."""
-            code, reply = invoke(binary, root, out, label, args, value, environment=environment)
+            code, reply = invoke(binary, root, out, label, args, value, environment=view_environment(args, environment))
             assert code == 0, (label, code, reply)
             return reply
 

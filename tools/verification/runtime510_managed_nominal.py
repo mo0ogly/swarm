@@ -70,6 +70,58 @@ def build_managed_reviewer_program(sources, source_inventory, workflow, protocol
     return program
 
 
+def work_attribute(root, work, revision):
+    """Bind the two CLI views of this synthetic Work to the owned Root and current BLP revision."""
+    directory = (root / '.swarm').stat()
+    database = (root / '.swarm/state.db').stat()
+    scope = f'swarm.work-views.v1:{directory.st_dev}:{directory.st_ino}:{database.st_dev}:{database.st_ino}:{work}'
+    return dict(schema_version=1, event_id=f'views-{revision}-{work}', expected_revision=revision,
+                expected_trust_revision=1, canonical_digest=fixture.digest(scope.encode()),
+                project_path=str(root.resolve()), classification=LABEL,
+                reason='Both CLI projections of the entire synthetic Work remain secret billing')
+
+
+def view_environment(args, environment):
+    """Supply the local synthetic operator only to CLI reads, never to a worker or server."""
+    if list(args[:2]) in (['work', 'show'], ['task', 'review-status']):
+        return dict(environment, SWARM_TRUST_TOKEN=ADMIN)
+    return environment
+
+
+class WorkViews:
+    """Attach the billing classification through Trust for every Work this fixture creates."""
+
+    def secure_views(self, journal):
+        """Enroll the initial Work and track later explicit I3 attributions without hiding drift."""
+        self.view_journal = journal
+        self.attribute_work(self.work)
+
+    def attribute_work(self, work):
+        """Require a matching pre-state and a successful attribution before adopting new Trust bytes."""
+        key = str(self.root)
+        path = self.root / '.swarm/trust-actions.json'
+        assert self.view_journal[key] == path.read_bytes()
+        original = self.environment
+        try:
+            self.environment = dict(original, SWARM_TRUST_TOKEN=ADMIN)
+            self.ok(['trust', 'blp-object-attribute'], work_attribute(self.root, work, 1))
+        finally:
+            self.environment = original
+        self.view_journal[key] = path.read_bytes()
+
+    def call(self, args, value=None):
+        """Use a synthetic operator for views only and classify new Works after initial setup."""
+        original = self.environment
+        try:
+            self.environment = view_environment(args, original)
+            code, reply = super().call(args, value)
+        finally:
+            self.environment = original
+        if not code and args[:2] == ['work', 'create'] and hasattr(self, 'view_journal'):
+            self.attribute_work(reply['work']['id'])
+        return code, reply
+
+
 def configure_security(owned):
     """Configure real fixture Local mappings/BLP using public operations only.
 
@@ -142,7 +194,7 @@ def verify_existing(a):
             """Retain public channels and limit synthetic bearer use to this call."""
             environment=dict(env)
             if token is not None:environment['SWARM_TRUST_TOKEN']=token
-            code,reply=invoke(binary,root,out,label,args,value,environment=environment)
+            code,reply=invoke(binary,root,out,label,args,value,environment=view_environment(args,environment))
             assert (code==0)==success,(label,reply)
             return reply
         before=call('before',['work','show',work]);ledger=finance(root,work)
@@ -198,13 +250,14 @@ def main():
     qualification=json.loads(a.profile.read_bytes());sha=fixture.digest(binary.read_bytes())
     assert qualification['sha256']==sha and qualification['no_fixture_feature'] and qualification['all_core_test_false'] and qualification['all_core_features_empty']
     original_factory=fixture.Fixture;security={}
-    class SecuredFixture(original_factory):
+    class SecuredFixture(WorkViews, original_factory):
         """Owned fixture construction followed by explicit public test enrollment."""
         def __init__(self,*args,**kwargs):
             """Preserve the normal constructor and configure no real user identity."""
             super().__init__(*args,**kwargs)
             self.environment.pop('SWARM_TRUST_TOKEN',None)
             security[str(self.root)]=configure_security(self)
+            self.secure_views(security)
     try:
         fixture.Fixture=SecuredFixture
         controls=[dict(id='actual-candidate-source',command=['python3','-c',CONTROL],
@@ -218,7 +271,7 @@ def main():
         environment=dict(os.environ,CODEX_HOME=str(root/'codex-home'));environment.pop('SWARM_TRUST_TOKEN',None)
         def call(label,args,value=None):
             """Require retained CLI success without continuing past a refusal."""
-            code,reply=invoke(binary,root,out,label,args,value,environment=environment)
+            code,reply=invoke(binary,root,out,label,args,value,environment=view_environment(args,environment))
             assert code==0,(label,reply)
             return reply
         def show(label):

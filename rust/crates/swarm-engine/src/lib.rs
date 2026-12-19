@@ -409,7 +409,7 @@ pub use root_store::{
     PaeaGitPromoteCall, PaeaGitPromoteCallError, PaeaGitPromoteOutcome, PaeaGitPromoteReceipt, PaeaGitPromoteReconciledEffect,
 };
 #[cfg(unix)]
-pub use root_store::ReaderVerdict;
+pub use root_store::{ReaderVerdict, WorkReadPermit};
 #[cfg(target_os = "linux")]
 pub use root_store::{
     PaeaEffectReconcileFinding, PaeaEffectReconcileJournal, PaeaEffectReconcileReport,

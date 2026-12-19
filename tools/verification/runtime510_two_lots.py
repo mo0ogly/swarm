@@ -178,13 +178,14 @@ def main():
             entries={k: fixture.digest(v) for k, v in entries.items()}, review_calls=REVIEW_CALLS,
             lots=LOTS, requirements=REQUIREMENTS))
 
-        class SecuredFixture(saved['factory']):
+        class SecuredFixture(nominal.WorkViews, saved['factory']):
             """Owned fixture construction followed by explicit public test enrollment."""
             def __init__(self, *args, **kwargs):
                 """Preserve the normal constructor and configure no real user identity."""
                 super().__init__(*args, **kwargs)
                 self.environment.pop('SWARM_TRUST_TOKEN', None)
                 security[str(self.root)] = nominal.configure_security(self)
+                self.secure_views(security)
 
         def fresh_work(f, event):
             """Create the planned Work with one criterion per lot; other Works unchanged."""
@@ -234,7 +235,7 @@ def main():
 
         def call(label, args, value=None):
             """Require retained CLI success without continuing past a refusal."""
-            code, reply = invoke(binary, root, out, label, args, value, environment=environment)
+            code, reply = invoke(binary, root, out, label, args, value, environment=nominal.view_environment(args, environment))
             assert code == 0, (label, reply)
             return reply
 

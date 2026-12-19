@@ -98,6 +98,8 @@ mod p02_vault;
 #[cfg(target_os = "linux")]
 pub use p02_vault::{P02Context, P02Grant, P02ResolvedValue, P02Vault};
 mod reader_guard;
+mod work_reader;
+pub use work_reader::WorkReadPermit;
 pub use reader_guard::ReaderVerdict;
 #[cfg(target_os="linux")]
 mod trust_enrollment;

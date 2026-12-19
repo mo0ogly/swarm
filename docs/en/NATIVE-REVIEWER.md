@@ -2089,3 +2089,45 @@ longer ends the watch (finding RV-1 of the independent review).
 
 **Status on 11 December 2026: written, not compiled, not tested** (external
 build disk offline).
+
+## Local Work views under BLP
+
+`work show WORK` and `task review-status WORK` share one read scope for JSON
+and FR/EN text. On a Root with BLP configured, pass the local credential via
+`SWARM_TRUST_TOKEN` to the reader process only. Keep it out of arguments and
+provider environments. A session alone grants no access. Roots without policy
+retain legacy reads without a credential. Invalid journals and storage errors fail.
+
+An I3 administrator uses `trust blp-object-attribute` to classify **all revisions
+of both projections for one Work**. Only assign a classification that can cover
+future content. Use the canonical Root as `project_path` and the lowercase hex
+SHA-256 of these UTF-8 bytes without a trailing newline as `canonical_digest`.
+
+```text
+swarm.work-views.v1:DEV_DIR:INO_DIR:DEV_DB:INO_DB:WORK
+```
+
+Use decimal device and inode numbers for `.swarm` and `.swarm/state.db`, then
+the exact Work ID. Linux checks opened descriptors. Reassess and explicitly
+attribute under each new policy revision and after storage migration. Integrity,
+admin status and supplied-label diagnostics never replace clearance.
+
+The reader checks access before projection and again under a shared Trust
+reservation through flush. Withdrawal committed before the second check blocks
+output. A slow sink can delay Trust changes after output starts. No Work lock
+is held through output. Output or release errors may follow visible bytes.
+A read refusal does not revoke service rights or accept any task. Other commands,
+HTTP, direct file access and rollback or removal of the journal are outside this
+boundary. Protect the Root and its journal separately.
+
+Use `make_s01_recipes.py --step bench:withdraw-reader` to exercise revocation
+and B progress on synthetic billing lots with I3 attribution and I0 workers.
+
+To exercise withdrawal between projection and output on Linux, use GDB
+with symbols from the verified native profile. From the repository with
+TMPDIR on the admitted volume, run
+`python3 -B tools/verification/s01_work_reader_race.py FRESH_OUTPUT PROFILE/result.json`.
+Output must be under the admitted evidence directory. The test checks the
+binary digest, stops both readers before reservation, applies withdrawal,
+rebinds the unchanged classification and requires two JSON refusals with
+empty stdout. Identities are synthetic. Keep the traces private.

@@ -32,45 +32,39 @@ fn recovery_text(code: &str, review: &str, work: &str, english: bool) -> String 
 /// returned, otherwise one line per wait in the selected language with the
 /// command of its recovery. An empty list is a normal answer. Starts nothing,
 /// writes nothing; the recovery is advice and its command repeats every guard.
-/// Read, close, encode and output errors are returned without a partial line.
+/// Trust is checked before reading and before disclosure. Output or unlock errors may follow bytes.
 pub(super) fn status(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
     if a.pos.len() != 3 || !a.output.is_empty() || !a.input.is_empty() || a.server || !a.task.is_empty() || a.phase != "delivery" {
         return Err(CliError::Usage);
     }
-    let root_error = |e| CliError::Root(Box::new(e));
-    let store = swarm_engine::RootStore::open(std::path::Path::new(&a.root), false).map_err(root_error)?;
-    let waits = match (store.review_waits(&a.pos[2]), store.close()) {
-        (Ok(waits), Ok(())) => waits,
-        (Err(e), Ok(())) | (Ok(_), Err(e)) => return Err(root_error(e)),
-        (Err(primary), Err(cleanup)) => {
-            return Err(CliError::RootCleanup { primary: Box::new(root_error(primary)), cleanup: Box::new(cleanup) })
-        }
-    };
-    let bytes = if a.json {
-        json_bytes(&serde_json::json!({"schema_version": 1, "work": a.pos[2], "waits": waits})).map_err(CliError::Output)?
-    } else {
-        let english = a.language == "en";
-        let mut text = String::new();
-        if waits.is_empty() {
-            text.push_str(if english { "The review role waits for nothing.\n" } else { "Le rôle de revue n’attend rien.\n" });
-        }
-        for wait in &waits {
-            // `unknown` also covers a failed observation whose cause is not kept.
-            let owner = |owner: &str| match (owner, english) {
-                ("unknown", false) => "propriétaire inconnu (observation impossible)".to_owned(),
-                ("unknown", true) => "owner unknown (observation failed)".to_owned(),
-                (other, _) => other.to_owned(),
-            };
-            let state = match (wait.register, wait.owner, wait.original) {
-                (Some(register), Some(o), Some(original)) => format!(" [{register}, {}, {original}]", owner(o)),
-                _ => String::new(),
-            };
-            text.push_str(&format!("{} {}{} : {} → {}\n", wait.task_id, wait.review_id, state, wait.cause,
-                recovery_text(wait.recovery, &wait.review_id, &a.pos[2], english)));
-        }
-        text.into_bytes()
-    };
-    write_output(out, &bytes).map(|()| 0)
+    crate::work_reader::serve(a, out, &a.pos[2], |store| {
+        let waits = store.review_waits(&a.pos[2]).map_err(|e| CliError::Root(Box::new(e)))?;
+        let bytes = if a.json {
+            json_bytes(&serde_json::json!({"schema_version": 1, "work": a.pos[2], "waits": waits})).map_err(CliError::Output)?
+        } else {
+            let english = a.language == "en";
+            let mut text = String::new();
+            if waits.is_empty() {
+                text.push_str(if english { "The review role waits for nothing.\n" } else { "Le rôle de revue n’attend rien.\n" });
+            }
+            for wait in &waits {
+                // `unknown` also covers a failed observation whose cause is not kept.
+                let owner = |owner: &str| match (owner, english) {
+                    ("unknown", false) => "propriétaire inconnu (observation impossible)".to_owned(),
+                    ("unknown", true) => "owner unknown (observation failed)".to_owned(),
+                    (other, _) => other.to_owned(),
+                };
+                let state = match (wait.register, wait.owner, wait.original) {
+                    (Some(register), Some(o), Some(original)) => format!(" [{register}, {}, {original}]", owner(o)),
+                    _ => String::new(),
+                };
+                text.push_str(&format!("{} {}{} : {} → {}\n", wait.task_id, wait.review_id, state, wait.cause,
+                    recovery_text(wait.recovery, &wait.review_id, &a.pos[2], english)));
+            }
+            text.into_bytes()
+        };
+        Ok(bytes)
+    })
 }
 /// Route bounded review input to Root's one authoritative controller. Review
 /// takes Work/input; prelaunch retirement takes REVIEW_ID/input; original

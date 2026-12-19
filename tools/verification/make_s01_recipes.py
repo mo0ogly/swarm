@@ -72,7 +72,7 @@ OPTIONAL_TOOLS = (PLANNER_WAIT, STALE, WAITS)
 TOOL_NAMES = {'planner-wait': PLANNER_WAIT, 'stale': STALE, 'waits': WAITS}
 
 # Vocabulary of the judged tools (their argparse choices), not operator policy.
-BENCH_CASES = ('ready-departed', 'engaged', 'live-owner', 'awaiting-original',
+BENCH_CASES = ('withdraw-reader', 'ready-departed', 'engaged', 'live-owner', 'awaiting-original',
                'claim-retired', 'claim-recheck', 'controls-altered', 'auto-ready',
                'auto-engaged', 'auto-changed-settings', 'settings-changed-ready',
                'settings-changed-engaged', 'guards-no-effect', 'retire-refused-ready')
@@ -218,6 +218,11 @@ def build(recipe_id, profile, bench, steps, root=ROOT, inputs=None, tools=(), bi
     binary = binary if binary is not None else qualified_binary(profile)
     declared = sorted(set(inputs if inputs is not None else base_inputs()) | {step[2] for step in steps}
                       | set(tools))
+    if any(step[0] == 'withdraw-reader' for step in steps):
+        declared = sorted(set(declared) | {
+            'docs/recherche/s01-deux-lots-20261206/' + item
+            for item in ('A.lot.json', 'A.snapshot.json', 'B.lot.json', 'B.snapshot.json', 'operations.fragment.json')
+        })
     missing = [item for item in declared if not (Path(root) / item).is_file()]
     if missing:
         raise Refusal('declared input absent from the checkout: %s' % ', '.join(missing))
