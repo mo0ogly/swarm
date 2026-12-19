@@ -2,7 +2,7 @@
 
 The local Rust launcher v0.1.1-dev.7 is running and verified. The ten historical F1–F5 Markdown/JSON foundation files were recovered byte-for-byte from receipt-bound candidate `643c8a8686f8b1811b83c1e5c6d252c8c1ca694c`. Their original French records remain unchanged. Recovery is neither new acceptance nor user adoption of the reserved architecture choices.
 
-The user prioritizes the portal and authorized internal GLM/SKYNET assistance. Automatic historical departures remain paused; no lease migration, budget reset or fabricated acceptance occurs. Codex reviewed the tool-free model proposals.
+The user prioritizes the portal and authorized internal GLM assistance. Automatic historical departures remain paused; no lease migration, budget reset or fabricated acceptance occurs. Codex reviewed the tool-free model proposals.
 
 The pending user choice is (A, recommended) an independent Rust service serving public French/English discovery and a read-only model catalogue, or (B) a static public site followed by a backend later. Both exclude accounts in the first increment, external hosting, remote Root access, local key transfer, mirrored missions and implicit agent execution. The GLM suggestion to reuse the engine launcher as the portal server is rejected: portal and local engine remain independently buildable/deployable.
 

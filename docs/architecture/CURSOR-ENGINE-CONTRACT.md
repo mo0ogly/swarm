@@ -233,7 +233,7 @@ la clôture sous preuves fraîches → mesurer le parcours complet et produire l
 RETEX. Les parties indépendantes peuvent avancer en parallèle ; cette séquence
 n'impose pas une barrière globale entre tous les workers.
 
-Les GLM SKYNET autorisés reçoivent des tâches bornées et les sources nécessaires.
+Les GLM autorisés reçoivent des tâches bornées et les sources nécessaires.
 Ils proposent sans accès au dépôt ni outils. Le principal vérifie et intègre ;
 une réponse GLM, un schéma ou cette documentation ne prouvent aucun portage ni
 acceptation. Les lots et références de preuve restent dans le plan Rust existant.

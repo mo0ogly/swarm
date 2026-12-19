@@ -1,6 +1,6 @@
 # Dialogues Go actifs — reprise Rust
 
-Owner Codex, suite autorisée sans relance ; revue bornée GLM/SKYNET conservée dans `.cache/preparation-legacy-active-next/glm-review` (API demandé/déclaré5.2, backend5.3 selon utilisateur). Aucun fournisseur métier réel.
+Owner Codex, suite autorisée sans relance ; revue bornée GLM conservée dans `.cache/preparation-legacy-active-next/glm-review` (API demandé/déclaré5.2, backend5.3 selon utilisateur). Aucun fournisseur métier réel.
 
 1. Reproduire le refus sur un candidat normal existant, fixture Root privée.
 2. Historique actif observé sans adoption ; replay send actif reste refusé avant dispatcher.

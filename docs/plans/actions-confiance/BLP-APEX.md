@@ -15,7 +15,7 @@ La section « Rattachement Bell-LaPadula » de ce dernier relie BLP-01–07 aux 
 PA-00–13, invariants I01–I17 et tests T01–T22 existants, sans les renuméroter ni
 créer de second registre d'assurance. PAEA porte les critères de qualification
 et leur état ; ce suivi conserve les actions techniques, preuves et reprises BLP.
-La reprise GLM/SKYNET doit recevoir les deux plans et restituer les références
+La reprise GLM doit recevoir les deux plans et restituer les références
 PAEA correspondantes. Modifier ces fichiers ne met pas à jour une session déjà
 démarrée ni les instructions embarquées du moteur.
 
@@ -156,7 +156,7 @@ acceptation indépendante. Les lots ouverts ci-dessus interdisent une clôture g
 
 ## Arrêt demandé et sauvegarde WIP — 31 octobre
 
-L'utilisateur a demandé l'arrêt du développement, un prompt de reprise GLM/SKYNET,
+L'utilisateur a demandé l'arrêt du développement, un prompt de reprise GLM,
 puis un commit. Ce commit sauvegarde un **travail incomplet**, sans qualification,
 installation, activation transversale ni acceptation indépendante.
 
@@ -178,7 +178,7 @@ installation, activation transversale ni acceptation indépendante.
   attribution réelle, médiation fichiers/réseau, déclassification humaine,
   documentation technique FR/EN, traductions, aide CLI, évolutions, recette et
   revues restent à réaliser/vérifier. Aucune conformité globale n'est revendiquée.
-- Propriétaire de reprise : session outillée GLM/SKYNET choisie par l'utilisateur.
+- Propriétaire de reprise : session outillée GLM choisie par l'utilisateur.
   Relire ce suivi, les sources et le prompt transmis ; préserver les changements
   tiers. Aucune délégation n'a été lancée par Codex.
 

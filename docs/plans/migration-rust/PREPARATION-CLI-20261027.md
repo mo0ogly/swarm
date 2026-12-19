@@ -1,6 +1,6 @@
 # Préparation Rust — fournisseurs CLI, 27 octobre 2026
 
-État : livré et vérifié localement en192 ; migration globale et suites ouvertes. Responsable : Codex ; proposition ciblée GLM via SKYNET.
+État : livré et vérifié localement en192 ; migration globale et suites ouvertes. Responsable : Codex ; proposition ciblée GLM via un point d’accès compatible OpenAI.
 Besoin : rendre send/stop/résultat de préparation utilisables avec Claude/Codex configurés, sans nouvelle autorité métier.
 Référence installée : livraison184 ; preuves API/révision conservées dans leurs dossiers.
 Fichiers annoncés : preparation_call.rs, nouveau preparation_cli_output.rs, préparation worker CLI, exports associés, tests/parcours et documentation FR/EN.

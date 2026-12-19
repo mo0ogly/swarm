@@ -118,7 +118,7 @@ snapshot de checkout, aucune désactivation des contrôles ou admission d'un cac
 ## Reprise GLM-driver du 28oct 17h16–18h20UTC — intégration des revues payées
 
 La nouvelle instruction humaine « GLM uniquement » fait de ce contexte le principal
-outillé ; les deux revues SKYNET déjà payées sont réceptionnées comme propositions
+outillé ; les deux revues GLM déjà payées sont réceptionnées comme propositions
 et leurs défauts sont vérifiés contre les sources réelles avant intégration. Aucun
 nouvel appel GLM, aucun sous-agent, aucun message aux autres chats.
 

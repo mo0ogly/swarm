@@ -34,7 +34,7 @@ provider call, commit or push. The initial S0-only statements below apply to S0.
 
 ## Scope and actual result
 
-The user requested APEX, detailed Cursor reading before SKYNET GLM delegation,
+The user requested APEX, detailed Cursor reading before GLM delegation,
 and documentation with Mermaid at the end. Swarm retains an **independent final
 candidate validator**. January, February's successive designs and Swarm safeguards
 remain distinct. Documentation and historical Go evidence do not establish a
@@ -379,7 +379,7 @@ FR/EN Version assertions pass. Default native profile excludes fixtures; protect
 assets match and Works remain unchanged. Installed hash `3635bd296a419b7d7c8f5c845a5caa87efea689b028358ec228c43c36d9fae62`; declared commit
 `079635b295b68c9422c1276f31f87488aa849c50`, with dirty changes visibly disclosed.
 
-Two focused GLM/SKYNET static-review requests yielded no final verdict. The first
+Two focused GLM static-review requests yielded no final verdict. The first
 packet became stale; the second produced private reasoning fragments only. Owned
 clients were stopped and evidence retained; final consumption is unknown. No client
 cap or reduced reasoning effort was introduced. This proves neither general service

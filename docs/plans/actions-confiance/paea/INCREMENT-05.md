@@ -67,7 +67,7 @@ une revue indépendante. Aucune qualification globale n’est déclarée.
 
 ## GLM et preuves conservées
 
-Un appel SKYNET autorisé finit `stop`, sans plafond client ni effort imposé :
+Un appel GLM autorisé finit `stop`, sans plafond client ni effort imposé :
 7 656 jetons entrée, 30 301 sortie, 37 957 total déclarés, 162,217 secondes.
 Modèle demandé/déclaré `glm-5.2`, sans preuve de version backend. La proposition
 Python complète est historique après la correction utilisateur ; elle n’est pas

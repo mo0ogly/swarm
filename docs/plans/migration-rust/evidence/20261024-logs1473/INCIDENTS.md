@@ -11,7 +11,7 @@ conservés. Compilation dev40 réussie ; parcours Journaux encore non vérifié.
 Propriétaire Codex ; vérifier d’abord ce parcours puis recette finale.
 
 Replan1473b : fixture publique prepare/run refuse agent-execution-state-not-preserved
-avant serveur (.cache/skynet-logs1473/target-first). Cause isolée par témoin pur :
+avant serveur (.cache/glm-logs1473/target-first). Cause isolée par témoin pur :
 GoRaw contenant <b> est échappé par encode_model puis ne compare plus égal à son
 original littéral. Reçu final capture/provider facts produits via to_raw_value ;
 la comparaison stricte de replace reste nécessaire. Options : assouplir GoRaw

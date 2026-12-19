@@ -199,7 +199,7 @@ Réceptionpersonnelle5nov08:12UTC : gardeclose/rédaction désormais **14tests n
 
 Reprisecontrôlée5nov07:51UTC : préconditionréseauréellementrétablie extérieurement, DNSinterne10.202.26.231, proxyHTTPhealth200 etupstreamGET/models200/19modèles vérifiés sansappelmodèle. AucuneconfigurationDNS/VPN/proxypartagéemodifiée. Testsourceinchangépendantpanne, aucunclient/orphelinmêmeUUIDactif ; demandéréseauprécédentdésormaisrésolu. Preuve `paea/evidence/20261028-acquisition81-mvfdts57/glm-canonical-guard-syntax-fix-20261105T064719Z/supervisor-network-restored-resumption.json`. MêmeUUIDGLM--resume en dossierneuf `glm-canonical-guard-syntax-network-resume-20261105T075134Z` pourSEULcorrectifsyntaxe/gardecloseencoreinexécuté, sanshaussecap/budget. PasnouvellequalificationPAEA, logséchecpréservés.14gardespersonnellesaprèsremise, puisfixture reviewercwd/config. PA00–PA13/RETEX/HTTPpositif/livraison/formulaire/parentretentionouverts, suivi15minmaintenu.
 
-Replan réseau5nov07:34UTC : client GLM a terminé **exit1/API500 Connectionerror** sansmodifierle test. Diagnosticcibléconfirme DNSinterne `chat.skynet.cossi.internet` EAI_NONAME ; proxyTCP4010disponible, resolverWiFi192.168.0.1seulscopeDNSvisible. Aucunepréconditionnouvellepourappel : appelsGLMsuspendus, aucunDNS/VPN/proxypartagémodifié, aucunCodexdéveloppement. Preuves `paea/evidence/20261028-acquisition81-mvfdts57/glm-canonical-guard-syntax-fix-20261105T064719Z/supervisor-network-blocker.json`, diagnosticDNS/étatrésolveur/exit/logs conservés. Propriétaireaccèsréseau : utilisateur/exploitation ; reprise quandDNSréelinternerétabli+proxydisponible, contrôleorphelinspuismêmeUUID--resume/dossierneuf/correctifsyntaxeexactnonréalisé. Premieravisinterventionréseau pourcetteperte, nepasrépéterdemande. Surveillance15minresteutileetmaintenue ; PA00–PA13/RETEX etHTTP/formulaireouverts.
+Replan réseau5nov07:34UTC : client GLM a terminé **exit1/API500 Connectionerror** sansmodifierle test. Diagnosticcibléconfirme DNSinterne `model-endpoint.example` EAI_NONAME ; proxyTCP4010disponible, resolverWiFi192.168.0.1seulscopeDNSvisible. Aucunepréconditionnouvellepourappel : appelsGLMsuspendus, aucunDNS/VPN/proxypartagémodifié, aucunCodexdéveloppement. Preuves `paea/evidence/20261028-acquisition81-mvfdts57/glm-canonical-guard-syntax-fix-20261105T064719Z/supervisor-network-blocker.json`, diagnosticDNS/étatrésolveur/exit/logs conservés. Propriétaireaccèsréseau : utilisateur/exploitation ; reprise quandDNSréelinternerétabli+proxydisponible, contrôleorphelinspuismêmeUUID--resume/dossierneuf/correctifsyntaxeexactnonréalisé. Premieravisinterventionréseau pourcetteperte, nepasrépéterdemande. Surveillance15minresteutileetmaintenue ; PA00–PA13/RETEX etHTTP/formulaireouverts.
 
 Réceptionpersonnelle5nov06:47UTC : correctifpreuveclose/redaction remis mais scriptdirect **exit1/SyntaxErrorligne619, zérocasexécuté**, sourcesstables. Raw+3entréesexactes `paea/evidence/20261028-acquisition81-mvfdts57/glm-canonical-proof-redaction-fix-20261105T063448Z/supervisor-canonical-fourteen/`. Outertrydédentéavantexcept/finally ; mutationcloseutiliseanciensFDsdéjàfermés, risquesélectionwatchdurantreprise. TâcheGLMminimale `glm-canonical-guard-syntax-fix-20261105T064719Z` répareSEULEfonctiongardecorrecte/isolationmutationsousnouveauxFDsencorepossédés, sansaffaiblirassertionavantcleanup. Reviewerfixtureconfig/cwdresteprochaindépendance après14gardesréellementexécutées.2cyclesnormalBiba réels antérieursreténus, paspublicationfixturePASSniHTTPaccepté ; PA00–PA13/RETEX/livraison/formulaire/parentretentionouverts, suivi15minmaintenu.
 
@@ -495,7 +495,7 @@ mal orthographié traité sans mutation ni élargissement des droits.
 Contrôle21:30 UTC : tâche Child complète arrêtée par le client, vrai exit1,
 `is_error=true` malgré subtype success : réponse dépassant son maximum32000.
 Trois Read réussis, aucune édition, parent inchangé, module Child absent.
-DNS SKYNET/proxy disponibles ; cause sortie client, pas panne réseau. Diagnostic :
+DNS GLM/proxy disponibles ; cause sortie client, pas panne réseau. Diagnostic :
 `paea/evidence/20261028-acquisition81-mvfdts57/glm-approval-owned-child-capture-20261104T210219Z/supervisor-output-limit-replan.json`.
 Aucun plafond/effort/budget augmenté. Une seule tâche GLM reprise même session :
 `glm-approval-child-normal-capture-20261104T213147Z`, helper chemin NORMAL,
@@ -681,7 +681,7 @@ observé résolu par Write du nouveau FINAL, pas une régression du produit.
 Contrôle15:44 : le boot hôte a changé (`bd578744…` → `02b98b5c…`) ;
 client/runner précédents disparus sans exit ni FINAL, source cible inchangée.
 Issue inconnue conservée, aucun exit inventé ; cause du reboot non établie.
-DNS SKYNET/proxy puis GET authentifié models200 vérifiés avant reprise. Serveur
+DNS GLM/proxy puis GET authentifié models200 vérifiés avant reprise. Serveur
 local arrêté constaté par status, puis dev.332 restaurée par start exact
 --prepared-build soutenu : readytrue,PID250945, ELF00560d87… et réponse version
 complète/notes FR/EN égales à la réception antérieure. Trois entrées effectives
@@ -714,7 +714,7 @@ FAILED est corrigé sur son cas réel, sans affaiblir la garde ; aucune identit�
 d'exécution normale ou conformité globale déduite. [Réception et limites](paea/evidence/20261028-acquisition81-mvfdts57/glm-approval-selector-diagnostic-fix-20261104T170214Z/supervisor-qualified-reception.json).
 Deux sorties brutes Cargo et source reçue archivées/relues sur Lexar, inventaire
 et empreintes comparés, index local conservé ; échec d'origine intact.
-Contrôle17:50 : client sorti1 après API500/10retries natifs ; DNS SKYNET
+Contrôle17:50 : client sorti1 après API500/10retries natifs ; DNS GLM
 non résolu (resolvectl confirme nom introuvable), proxy local joignable.
 Tous appels modèle suspendus jusqu'à DNS/proxy puis métadonnées amont200
 vérifiés. Seuls imports partiels modifiés, conservés ; aucun helper/FINAL remis,
@@ -725,13 +725,13 @@ aucune écriture sous point de montage absent ; repli local dans le dossier
 espace local suffisant. L'échec findmnt1 n'est pas transformé en copie réussie
 par le git-check indépendant0. Aucun DNS/VPN/proxy partagé modifié.
 Intervention réseau demandée une seule fois au contrôle18:15 : rétablir
-la résolution de `chat.skynet.cossi.internet` par le réseau habituel. Propriétaire :
+la résolution de `model-endpoint.example` par le réseau habituel. Propriétaire :
 utilisateur/administrateur réseau ; Codex ne modifie pas DNS/VPN/proxy partagé
 et ne remplace pas GLM par du développement PAEA. Demande distincte de
 l'Authority humaine déjà pendante, non répétée. Reprise automatique après
 DNS/proxy/métadonnées amont200 et contrôle des orphelins.
 Surveillance15min maintenue pour changement de précondition réseau/support.
-Contrôle19:00 : DNS SKYNET de nouveau résolu vers10.202.26.231, proxy local
+Contrôle19:00 : DNS GLM de nouveau résolu vers10.202.26.231, proxy local
 joignable, GET authentifié des métadonnées amont200 et GLM524288 vérifiés.
 Demande réseau clôturée sur observations, sans attribuer sa résolution ni
 répéter la demande Authority humaine. Aucun appel modèle n'a été lancé pendant
@@ -999,7 +999,7 @@ Critères de confidentialité à démontrer dans ces scénarios :
   reprise après redémarrage ; politique configurée, contrôle appliqué, effet
   observé et acceptation indépendante restent des preuves distinctes.
 
-Codex racine reste propriétaire de l'intégration PAEA ; la session GLM/SKYNET
+Codex racine reste propriétaire de l'intégration PAEA ; la session GLM
 choisie pour la reprise BLP reçoit ce rattachement dans son contexte et référence
 les exigences/tests PAEA dans ses remises. L'enregistrement présent ne démontre
 ni réception par une session déjà démarrée, ni application par le moteur.
@@ -1368,7 +1368,7 @@ Les contrats complets de mandat, d’autorité, d’approbation et de reçu auth
 ainsi que leurs opérations API/CLI actives restent à figer avec leurs producteurs.
 Le protocole [PA-11/E3](paea/E3-PROTOCOL.md) est préparé, non préenregistré.
 L’utilisateur a confirmé ne disposer ni d’évaluateur indépendant ni d’équipe tierce.
-Aucun appel GLM/SKYNET ni aucune délégation n’a été effectué dans cet incrément.
+Aucun appel GLM ni aucune délégation n’a été effectué dans cet incrément.
 
 La [recette conservée](paea/evidence/20261025-contract-qekt2uwo/recipe-01/result.json)
 a exécuté 5 tests Python, 17 tests Rust de contrat et 4 tests CLI : 26 réussites,
@@ -4320,7 +4320,7 @@ supervisor-build-disappearance-diagnostic.json. Le build incomplet ne qualifie n
 Le deuxième build a disparu sans issue persistée à cause d’un reboot établi :
 boot06037215… remplacé parbd578744… ; tous anciensPID invalides, serveur local
 arrêté. Les deux compilations partielles et leurs issues inconnues sont conservées,
-pas transformées en succès. DNS SKYNET10.202.26.231 et proxy4010 de nouveau
+pas transformées en succès. DNS GLM10.202.26.231 et proxy4010 de nouveau
 accessibles sans modification partagée. Ce fait ne rétroprouve pas la cause du
 premier incident d’app, qui reste hypothèse.
 
@@ -4962,7 +4962,7 @@ Recette `paea-capture-reader.json` réellement terminée :22gardes nommées PASS
 Supervision6nov21:24UTC : proposition de23e garde tempCREATE refusée avant intégration : signature private_fixture_leaf incorrecte, erreurs read_dir ignorées/noms lossy, euid inféré depuis un fichier, exit0 sans processus et preuve saine remplacée sans conservation. Réparation GLM bornée lancée avec contrat réel/geteuid sûr et exigences de preuves persistantes ; aucune source ni recette23 appliquée, aucune régression ou PASS23 inventé. Preuve : `paea/evidence/20261028-acquisition81-mvfdts57/glm-temp-create-proposal-contract-repair-20261106T212407Z/predecessor.json`. Les22gardes qualifiées restent le dernier delta vérifié.
 
 
-Replan6nov21:25UTC : l’appel GLM de réparation échoue réellement exit2/HTTP500 après10.272s, sans flux/réponse ; le GET authentifié `/models` séparé retourne aussi500, alors que DNS et proxy utilisateur sont actifs. Cause amont inconnue, propriétaire service SKYNET ; appels modèle suspendus, pas de retry inchangé ni modification partagée. Les sources restent aux22gardes qualifiées, proposition23 toujours non appliquée. Réveil15min maintenu pour disponibilité publique ; reprise en dossier neuf seulement après DNS/proxy valides et `/models` rétabli. Preuve : `paea/evidence/20261028-acquisition81-mvfdts57/glm-temp-create-proposal-contract-repair-20261106T212407Z/supervisor-network-replan.json`.
+Replan6nov21:25UTC : l’appel GLM de réparation échoue réellement exit2/HTTP500 après10.272s, sans flux/réponse ; le GET authentifié `/models` séparé retourne aussi500, alors que DNS et proxy utilisateur sont actifs. Cause amont inconnue, propriétaire service GLM ; appels modèle suspendus, pas de retry inchangé ni modification partagée. Les sources restent aux22gardes qualifiées, proposition23 toujours non appliquée. Réveil15min maintenu pour disponibilité publique ; reprise en dossier neuf seulement après DNS/proxy valides et `/models` rétabli. Preuve : `paea/evidence/20261028-acquisition81-mvfdts57/glm-temp-create-proposal-contract-repair-20261106T212407Z/supervisor-network-replan.json`.
 
 
 Reprise6nov21:38UTC : DNS/proxy valides, `/models` authentifié rétabli200 et glm-5.2 annoncé ; aucun client GLM/orphelin trouvé, sources identiques au22qualifié. Précondition publique réellement changée : une récupération neuve reprend le prompt/contexte de réparation strictement inchangés, erreur500 préservée. Aucune réussite du chat ou du garde23 inférée du metadata200. Repère : `paea/evidence/20261028-acquisition81-mvfdts57/glm-temp-create-repair-restored-route-20261106T213844Z/predecessor.json`.
@@ -4971,7 +4971,7 @@ Reprise6nov21:38UTC : DNS/proxy valides, `/models` authentifié rétabli200 et g
 Replan6nov21:40UTC : la récupération après `/models`200 reçoit encore un vrai chat500 (10.398s). Le plus petit diagnostic de chat, contenu volontairement minimal pour distinguer route/contexte28ko, échoue ensuite exit2 sur résolution DNS temporaire (20.032s), sans réponse ; aucune hypothèse de contenu fautif établie. Appels suspendus. Au rétablissement public DNS/proxy/models, reprendre ce diagnostic minimal avant la réparation conservée, jamais considérer metadata200 comme preuve chat. Preuve courante : `paea/evidence/20261028-acquisition81-mvfdts57/glm-chat-route-minimal-diagnosis-20261106T214004Z/supervisor-network-replan.json`.
 
 
-Reprise6nov22:23UTC : diagnostic minimal finalement reçu intégralement, marqueur exact `SKYNET_GLM_ROUTE_READY`, vrai exit0/fin stop après185.978s, stderr vide ; la route chat est observée fonctionnelle à cette fin uniquement. La réparation GLM conservée reprend une fois en dossier neuf, prompt/contexte identiques et sources toujours aux22gardes qualifiées. Aucun progrès PAEA23 ni rétablissement permanent déduit. Preuve : `paea/evidence/20261028-acquisition81-mvfdts57/glm-minimal-chat-dns-restored-20261106T220958Z/supervisor-minimal-chat-reception.json`.
+Reprise6nov22:23UTC : diagnostic minimal finalement reçu intégralement, marqueur exact `GLM_ROUTE_READY`, vrai exit0/fin stop après185.978s, stderr vide ; la route chat est observée fonctionnelle à cette fin uniquement. La réparation GLM conservée reprend une fois en dossier neuf, prompt/contexte identiques et sources toujours aux22gardes qualifiées. Aucun progrès PAEA23 ni rétablissement permanent déduit. Preuve : `paea/evidence/20261028-acquisition81-mvfdts57/glm-minimal-chat-dns-restored-20261106T220958Z/supervisor-minimal-chat-reception.json`.
 
 
 Replan6nov22:25UTC : même après diagnostic minimal complet, la réparation27ko échoue encore HTTP500/10.256s ; DNS/proxy/models200 recontrôlés. Cause payload ou disponibilité intermittente non établie. Le plus petit paquet utile transmet seulement2664octets d’extraits exacts pour corriger signature/inventaire/UID/JSON de fixture ; conservation de reçus et manifeste restent une dépendance suivante avant toute intégration23. Ce contexte changé est un diagnostic discriminant et une tâche de code bornée, pas un retry de27ko ni un plafond de raisonnement/sortie. Repère : `paea/evidence/20261028-acquisition81-mvfdts57/glm-temp-create-exact-contract-snippets-20261106T222529Z/predecessor.json`.
@@ -4997,13 +4997,13 @@ Replan7nov00:00UTC : réponse combinée PreparationRefused/garde24 terminée ré
 Supervision7nov00:16UTC : consommateur PreparationRefused GLM reçu complet, ancrages exacts vérifiés, proposition non appliquée. Dépendance garde24/recette/docs lancée avec corrections sémantiques : pas de panic contrôleur sur cette route ; ancien reçu UNKNOWN ne prétendait pas Finished, mais lisait des fichiers encore actifs (stabilité non établie). Le nouveau helper devra remettre le refus par panic_any sans diagnostic IO préalable susceptible d’échouer avant transfert ; les chemins diagnostiques antérieurs WaitRefused/écriture du reçu restent un point de réexamen à reproduire, propriétaire GLM, sans conformité globale déclarée. Choix progressif : éliminer cette précondition de panne du nouveau consommateur, qualifier sa remise par valeur, puis examiner le contrat diagnostic partagé sur les helpers déjà concernés avec leur garde de faute. Pas d’intégration24 ni de PASS nouveau. Repère : `paea/evidence/20261028-acquisition81-mvfdts57/glm-preparation-refusal-guard-docs-20261107T001619Z/predecessor.json`.
 
 
-Replan7nov00:18UTC : nouvel échec public explicite en0.256s : HTTP500 `litellm.InternalServerError/OpenAIException — Connection error`, groupe reçu `skynet-raisonnement`, aucun fallback. La requête conservée demande bien glm-5.2 ; aucune version backend déduite. DNS/proxy et catalogue200 valides, donc le catalogue n’établit pas la connexion amont. Appels suspendus, pas de relecture/retry POST inchangé ni substitution de modèle. Propriétaire opérateur SKYNET, configuration partagée hors droits Codex : première demande de rétablissement conservée dans `human-skynet-route-recovery-pending.json` du repère courant, distincte de l’ancienne connexion Authority, sans répétition. Surveillance publique15min utile maintenue ; reprise sur précondition amont réellement changée puis diagnostic minimal complet, jamais attente d’un état fournisseur interne inaccessible. Sources restent23gardes, proposition PreparationRefused non appliquée.
+Replan7nov00:18UTC : nouvel échec public explicite en0.256s : HTTP500 `litellm.InternalServerError/OpenAIException — Connection error`, groupe reçu `glm-raisonnement`, aucun fallback. La requête conservée demande bien glm-5.2 ; aucune version backend déduite. DNS/proxy et catalogue200 valides, donc le catalogue n’établit pas la connexion amont. Appels suspendus, pas de relecture/retry POST inchangé ni substitution de modèle. Propriétaire opérateur GLM, configuration partagée hors droits Codex : première demande de rétablissement conservée dans `human-glm-route-recovery-pending.json` du repère courant, distincte de l’ancienne connexion Authority, sans répétition. Surveillance publique15min utile maintenue ; reprise sur précondition amont réellement changée puis diagnostic minimal complet, jamais attente d’un état fournisseur interne inaccessible. Sources restent23gardes, proposition PreparationRefused non appliquée.
 
 
 Contrôle7nov00:30UTC : DNS/proxy/catalogue200 inchangés, connexion GLM amont non rétablie par cette preuve, aucun appel d’inférence répété. Observation Authority indépendante : ancien onglet IAB absent/inventaire vide, donc aucune conclusion sur une authentification ailleurs ; ouverture en arrière-plan du même URL autorisé affiche Connexion à Swarm. Onglet1/browser2 retenu par markHandoff, sans identifiant/mot de passe ni demande répétée. Correction de méthode : ces marques sont limitées au tour ; les renouveler pendant les contrôles si l’onglet doit rester disponible, plutôt que prétendre un ancien onglet toujours ouvert. Preuve dans le repère : supervisor-authority-login-observation-20261107T0030.json.
 
 
-Contrôle7nov00:45UTC : préconditions amont inchangées (DNS/proxy/catalogue200 ne qualifient pas GLM). Inventaire IAB observe bien tab1 « Connexion à Swarm », mais get/markHandoff et alternative de l’API documentée du même navigateur échouent `browser.user is unavailable` ; la marque ce tour reste non établie. Documentation de dépannage consultée, pas d’API cachée ni inspection du code de l’outil, pas de contournement d’authentification. Nouvelle précondition de méthode : ne pas répéter ces appels cassés/recréer des onglets inchangés ; conserver l’observation metadata utile et reprendre le contrôle seulement après changement réel de capacité/état pertinent. Propriétaire runtime navigateur, distinct du service SKYNET et de la demande de connexion humaine déjà pendante ; aucune demande répétée. Preuve : supervisor-authority-capability-blocker-20261107T0045.json dans le repère courant.
+Contrôle7nov00:45UTC : préconditions amont inchangées (DNS/proxy/catalogue200 ne qualifient pas GLM). Inventaire IAB observe bien tab1 « Connexion à Swarm », mais get/markHandoff et alternative de l’API documentée du même navigateur échouent `browser.user is unavailable` ; la marque ce tour reste non établie. Documentation de dépannage consultée, pas d’API cachée ni inspection du code de l’outil, pas de contournement d’authentification. Nouvelle précondition de méthode : ne pas répéter ces appels cassés/recréer des onglets inchangés ; conserver l’observation metadata utile et reprendre le contrôle seulement après changement réel de capacité/état pertinent. Propriétaire runtime navigateur, distinct du service GLM et de la demande de connexion humaine déjà pendante ; aucune demande répétée. Preuve : supervisor-authority-capability-blocker-20261107T0045.json dans le repère courant.
 
 
 Point G6 du 9 novembre 2026 — comparateur B2 livré. Le lot G6 demande

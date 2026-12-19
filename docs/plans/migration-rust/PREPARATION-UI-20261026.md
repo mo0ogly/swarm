@@ -88,7 +88,7 @@ assertion ajoutée a aussi nécessité l’arrêt de la seule fixture concernée
 reprise avec la révision issue du vrai producteur. Aucun état n’a été changé pour
 faire passer un test ; les résultats échoués ne sont pas réécrits.
 
-## Transmission de l’amélioration SKYNET
+## Transmission de l’amélioration GLM
 
 La skill personnelle dispose de --stream : fragments privés/progression, modèle
 et usage déclarés, texte final/stop/DONE requis, sortie partielle refusée.13tests

@@ -12,5 +12,5 @@ Les preuves privées conservent échecs originaux, traces navigateur, trois revu
 GLM SSE, tests du helper et inventaires effectifs des binaires. Elles restent
 ignorées par Git et ne valent pas acceptation indépendante ou globale.
 La recette maintenue est tools/verification/recipes/preparation-ui-rust.json.
-Le contexte du helper SKYNET est local persistant ; les rôles déjà démarrés ne
+Le contexte du helper GLM est local persistant ; les rôles déjà démarrés ne
 sont pas implicitement mis à jour. Réglages vivants et missions préservés.

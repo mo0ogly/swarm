@@ -424,7 +424,7 @@ avec modèle et effort explicites. Le modèle résolu apparaît avant lancement 
 reste enregistré avec la tentative. Les questions de page utilisent par défaut
 le niveau simple, les travaux et le dialogue APEX le niveau standard. Le niveau
 exigeant est un choix explicite ; aucun repli automatique après un refus.
-La politique proposée pour Codex utilise Luna, Sol puis Astra. Skynet conserve
+La politique proposée pour Codex utilise Luna, Sol puis Astra. GLM conserve
 son modèle configuré aux trois niveaux, avec sa facturation déclarée sur site.
 
 La même résolution sert les lancements JSON (`level`: `auto`, `simple`,

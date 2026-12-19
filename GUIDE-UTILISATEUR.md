@@ -112,7 +112,7 @@ Ouvrez **IA et connexions**. Deux sortes de connexions ont des usages différent
 | API compatible `/chat/completions` | Préparer, planifier, examiner un rapport | Adresse, identifiant exact du modèle, clé si nécessaire |
 | Programme agent avec outils | Lire et modifier les fichiers, exécuter des commandes | Programme installé, authentification et configuration du fournisseur |
 
-Swarm ne contient ni Claude Code, ni Codex, ni Skynet, ni les poids des modèles.
+Swarm ne contient ni Claude Code, ni Codex, ni GLM, ni les poids des modèles.
 Dans Docker, un programme installé sur votre ordinateur n’est pas automatiquement
 installé dans le conteneur. Voir [Configurer les IA dans Docker](INSTALL.md#2-configurer-les-ia-dans-docker).
 

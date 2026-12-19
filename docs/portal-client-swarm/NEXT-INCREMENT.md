@@ -2,7 +2,7 @@
 
 État du 24 octobre 2026 : le lanceur local Rust `v0.1.1-dev.7` est actif et vérifié. Les fondations F1–F5 étaient déjà acceptées dans l’état historique ; leurs dix fichiers Markdown/JSON sont maintenant récupérés **octet pour octet** depuis le candidat `643c8a8686f8b1811b83c1e5c6d252c8c1ca694c`, lié au reçu original vérifié. Cette récupération ne constitue pas une nouvelle acceptation ni une adoption des décisions réservées à l’utilisateur. Source : `docs/plans/migration-rust/evidence/20261024-native-launcher1411/portal-foundations1434.json`.
 
-L’utilisateur confirme la priorité du portail et la reprise avec GLM/SKYNET. La pause des nouveaux départs historiques est maintenue : le bail ancien n’est pas migré et aucun compteur ou budget n’est remis à zéro. La contribution GLM est une proposition sans outils, examinée par Codex ; les faits d’exécution sont ceux des preuves locales.
+L’utilisateur confirme la priorité du portail et la reprise avec GLM. La pause des nouveaux départs historiques est maintenue : le bail ancien n’est pas migré et aucun compteur ou budget n’est remis à zéro. La contribution GLM est une proposition sans outils, examinée par Codex ; les faits d’exécution sont ceux des preuves locales.
 
 ## Décision en attente
 

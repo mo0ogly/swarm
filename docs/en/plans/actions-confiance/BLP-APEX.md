@@ -102,7 +102,7 @@ No live mission database is a fixture and no project data belongs under `/tmp`.
 ## Historical snapshot and recovery
 
 Commit `0aa7335e1` saved incomplete work after the user requested development to
-stop and provided for a GLM/SKYNET handoff. It contains a data-only monitor,
+stop and provided for a GLM handoff. It contains a data-only monitor,
 policy administration, diagnostic operations and an Admin section. It establishes
 no transversal protection or installation. Ten monitor tests passed before later
 revision-binding edits; the final snapshot was not qualified. The French record
@@ -110,7 +110,7 @@ preserves the failed engine compilation and the HTTP routing defect found before
 commit. Later changes by another session require their own evidence; these dated
 observations must not be silently promoted into current source diagnoses.
 
-The selected GLM/SKYNET recovery session must receive both plans and reference
+The selected GLM recovery session must receive both plans and reference
 PAEA requirements/tests in each handoff. Repository edits establish neither
 reception by an already running session nor updated embedded engine instructions.
 This documentary integration resumes no stopped development and launches no

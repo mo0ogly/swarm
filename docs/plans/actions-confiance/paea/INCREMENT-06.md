@@ -4,7 +4,7 @@
 
 ## Réalisation en sources
 
-Reprise « reporends » : méthode APEX/replan, contribution GLM SKYNET autorisée.
+Reprise « reporends » : méthode APEX/replan, contribution GLM autorisée.
 La bibliothèque Rust de l’incrément 05 n’avait aucun consommateur public. Choix :
 le raccorder au lecteur CLI existant via deux fichiers positionnels, plutôt que
 créer un nouveau document enveloppe ou modifier le parseur global des options.

@@ -45,7 +45,7 @@ unless a positive allocation is explicitly supplied. No arbitrary reduced reason
 effort is imposed; server configuration remains unchanged. **Nine helper tests**
 pass with synthetic local HTTP, covering actual request absence, explicit values,
 pre-send refusal/recovery, credentials, redirects, original preservation and no retry.
-These tests consume no SKYNET call. Personal skill instructions are updated using
+These tests consume no GLM call. Personal skill instructions are updated using
 skill-creator, and original/current personal files are retained in the final review.
 Persistent instructions do not update already-running processes.
 

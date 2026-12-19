@@ -118,7 +118,7 @@ elle reçoit `completed` ou `failed` et `ended` à sa fin.
   reprise rejoue les contrôles. Les contrôles du banc doivent être idempotents.
   `check_lot` et `verify_settlement` sont en lecture seule.
 - Le responsable doit être un exécutable nommé `claude` (ou `codex`,
-  `skynet_harness`), donné par un chemin absolu : `planning enable` et chaque passe
+  le lanceur GLM reconnu), donné par un chemin absolu : `planning enable` et chaque passe
   de planification passent par `assistantProvider` (`planning.go:155`,
   `planning_runner.go:209`), qui refuse tout autre nom de base et remplace les
   arguments par ceux de l'adaptateur sans outils (`assist_provider.go:32-41`). La

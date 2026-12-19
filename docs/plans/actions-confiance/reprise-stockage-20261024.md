@@ -1,6 +1,6 @@
 # Actions de confiance — reprise du stockage, 24 octobre 2026
 
-L’utilisateur autorise la reprise avec GLM/SKYNET, avec priorité au portail. T1 est marquée accepted dans l’état historique ; T2 « Livrer le pilote avec Biba » est blocked, T3–T8 todo. Le blocage enregistré concerne l’objet Git `a6486106403b64c2c344568576479dc605742ac1`. Ce travail n’autorise ni le retour au moteur Go ni la falsification de la révision de T2.
+L’utilisateur autorise la reprise avec GLM, avec priorité au portail. T1 est marquée accepted dans l’état historique ; T2 « Livrer le pilote avec Biba » est blocked, T3–T8 todo. Le blocage enregistré concerne l’objet Git `a6486106403b64c2c344568576479dc605742ac1`. Ce travail n’autorise ni le retour au moteur Go ni la falsification de la révision de T2.
 
 ## État vérifié
 
@@ -17,4 +17,4 @@ Si une source saine est fournie, vérifier d’abord dans un magasin d’objets 
 
 La restauration Git, la migration/fin contrôlée du bail historique et la recette Biba/identités sont trois contrats distincts. Aucun patch Rust n’est justifié par le seul objet vide sans producteur démontré. Aucun agent natif n’est relancé ni aucune mission dépausée par ce document. Suite indépendante autorisée : portail, dont les fondations ont été récupérées sans perte.
 
-Preuves privées conservées : `.cache/skynet-post-launcher1431/object-observations.json`, `trust-copy-search.json`, `trust-pack-search.json`, requêtes/réponses GLM et sources empreintées. Les consignes n’établissent pas la réparation du stockage ; T2 reste bloquée.
+Preuves privées conservées : `.cache/glm-post-launcher1431/object-observations.json`, `trust-copy-search.json`, `trust-pack-search.json`, requêtes/réponses GLM et sources empreintées. Les consignes n’établissent pas la réparation du stockage ; T2 reste bloquée.

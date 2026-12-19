@@ -121,7 +121,7 @@ without treating integrity test volume as confidentiality evidence.
    separate review. BLP-RET-07 remains assigned provenance debt.
 
 The per-action register and findings are persisted and linked from both plans,
-ready for the user-selected GLM/SKYNET recovery. Reception by an already running
+ready for the user-selected GLM recovery. Reception by an already running
 session, supervisor decision and engine effect remain unverified. This audit
 sends no external messages or launches. The documentary reassessment is complete
 within its scope; corrections, confidentiality verification and global acceptance
