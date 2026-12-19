@@ -4274,6 +4274,8 @@ mod preparation_call_budget;
 
 #[cfg(target_os = "linux")]
 mod preparation_call;
+#[cfg(target_os = "linux")]
+pub(crate) use preparation_call::validated_send;
 
 #[cfg(target_os = "linux")]
 mod preparation_confidentiality;
@@ -4285,6 +4287,10 @@ mod preparation_admission;
 mod preparation_transport;
 #[cfg(target_os = "linux")]
 mod preparation_prompt;
+#[cfg(target_os = "linux")]
+pub use preparation_prompt::{
+    assemble_prompt_bf25, project_historical_prompt_bf25, verify_prompt_bf25,
+};
 #[cfg(target_os = "linux")]
 mod provider_network;
 #[cfg(target_os = "linux")]

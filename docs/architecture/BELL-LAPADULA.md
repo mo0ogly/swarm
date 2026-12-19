@@ -263,6 +263,18 @@ La lecture publique du dialogue d’une préparation
 `SWARM_TRUST_TOKEN`) applique désormais, **uniquement quand au moins un
 receipt d’admission correspond au tour lu**, le contrôle no-read-down :
 
+**Candidat BF25, contrôle avant filtrage.** Le dialogue et le transport
+ignorent uniquement les noms hors du préfixe réservé `blp-admission-`.
+Le lecteur historique refuse un nom réservé invalide, y compris non UTF-8,
+ou une version non prise en charge, y compris v2 avant son raccordement.
+Il vérifie le nom, le schéma et l’identité du reçu avant le filtrage.
+Un tel défaut bloque le balayage de cette racine, même pour une autre
+préparation. Le diagnostic ne donne ni nom de fichier ni identité.
+Le chemin sans correspondance ne s’applique qu’après un balayage réussi.
+La recette `preparation-native4` utilise le lanceur externe pour les deux
+parcours et exige une zone protégée existante. Hors de cette recette,
+si la variable est absente, les tests utilisent la zone configurée.
+
 - Décision en deux temps : la lecture SQL non contrôlée d’abord (entrée de
   décision seule, rien n’est servi avant le verdict), puis balayage des
   receipts d’admission (`blp-admission-{64 hex}.receipt`, lectures

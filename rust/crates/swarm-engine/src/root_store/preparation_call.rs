@@ -1,4 +1,5 @@
 //! Explicit API/CLI text preparation admission and worker state. No Work dispatch.
+mod native4;
 use super::RootInstanceIdentity;
 use super::{
     finished,
@@ -135,15 +136,73 @@ pub(super) struct AdmissionCapture {
     pub(super) provenance: super::preparation_prompt::Manifest,
 }
 
-/// Public-field custody projection of one recorded native turn for the
-/// worker-side transport gate. Prompts, provenance bytes and the private
-/// nonce stay private to this module; the token check is performed here.
-/// Possession of these fields is an observation of a recorded row, never
-/// dispatch authority or a BLP capability.
+impl AdmissionCapture {
+    /// Compare a validated replay with the immutable v1 capture after the
+    /// caller checks the receipt and current rights. Preserve encoding and
+    /// provenance failures, refuse inconsistent fields without disclosing
+    /// content. No IO, recapture, migration or dispatch authorization.
+    pub(super) fn verify_replay(&self, send: &PreparationSend) -> Result<(), E> {
+        let encoded = crate::encode_model(send).map_err(|e| cause("preparation-send-encode", e))?;
+        if self.preparation_id != send.preparation_id
+            || Some(self.source_revision) != send.expected_revision
+            || self.provider != send.provider
+            || self.target != send.target
+            || self.context_mode != send.context_mode
+            || self.request_level != requested_level(&send.level)?
+            || self.request_hash != hash(&encoded)
+        {
+            return Err(E::Refused("blp-admission-record-invalid"));
+        }
+        self.provenance.verify_user_message(&self.prompt, &send.message)
+    }
+}
+
+/// Private row snapshot for the worker gate. The nonce never leaves
+/// gated_turn. This snapshot conveys no permission to dispatch or disclose.
 pub(super) struct TurnCustody {
     pub(super) turn: PreparationTurn,
     pub(super) request_level: String,
     pub(super) settings_digest: String,
+    provider_source: String,
+    provenance: Option<super::preparation_prompt::Manifest>,
+}
+
+impl TurnCustody {
+    /// Project the same verified row for worker and helper, dropping the
+    /// private nonce. Pure conversion, never a registration or a grant.
+    fn from_record(t: PreparationTurn, n: Native) -> Self {
+        Self {
+            request_level: n.request_level,
+            settings_digest: n.settings_digest,
+            provider_source: n.provider_source,
+            provenance: n.prompt_provenance,
+            turn: t,
+        }
+    }
+
+    /// Compare a matching verified admission with the actual worker row.
+    /// Require the same typed provenance even for identical prompt text.
+    /// A legacy envelope cannot stand in for a classified send. Encoding
+    /// failures preserve their cause. No IO, mutation or grant.
+    pub(super) fn check_capture(&self, capture: &AdmissionCapture) -> Result<(), E> {
+        let saved = self.provenance.as_ref()
+            .ok_or(E::Refused("blp-preparation-provenance-required"))?;
+        let encode = |manifest: &super::preparation_prompt::Manifest| {
+            crate::encode_model(manifest).map_err(|e| cause("preparation-provenance-encode", e))
+        };
+        if capture.source_revision != self.turn.revision
+            || capture.prompt != self.turn.prompt
+            || capture.target != self.turn.target
+            || capture.context_mode != self.turn.context_mode
+            || capture.request_level != self.request_level
+            || capture.provider_source != self.provider_source
+            || capture.provider_source != self.turn.provider_digest
+            || encode(saved)? != encode(&capture.provenance)?
+        {
+            return Err(E::Refused("blp-transport-source-changed"));
+        }
+        Ok(())
+    }
 }
 
 /// Read one recorded native turn under the caller's material guard with its
@@ -152,6 +211,13 @@ pub(super) struct TurnCustody {
 /// gate observes only a turn the calling process itself registered. No state
 /// changes; every read/decode/token cause propagates unchanged.
 pub(super) fn gated_turn(root: &RootStore, id: &str, token: &str) -> Result<TurnCustody, E> {
+    let (t, n) = registered_turn(root, id, token)?;
+    Ok(TurnCustody::from_record(t, n))
+}
+
+/// Read the running row under the material guard for the calling worker.
+/// Refuse stale registration, nonce or Root before using private policy.
+fn registered_turn(root: &RootStore, id: &str, token: &str) -> Result<(PreparationTurn, Native), E> {
     let identity = crate::SupervisorIdentity::current()
         .map_err(|e| cause("preparation-worker-identity", e))?;
     let (t, n) = turn(&root.db, id)?;
@@ -166,16 +232,12 @@ pub(super) fn gated_turn(root: &RootStore, id: &str, token: &str) -> Result<Turn
     if n.root != root.instance()? {
         return Err(E::Refused("preparation-root-instance-changed"));
     }
-    Ok(TurnCustody {
-        request_level: n.request_level.clone(),
-        settings_digest: n.settings_digest.clone(),
-        turn: t,
-    })
+    Ok((t, n))
 }
 
 /// Validate one legacy-compatible send intent for either producer consumer.
 /// No capture, mutation, classification or transport occurs on failure.
-fn validated_send(raw: &[u8]) -> Result<PreparationSend,E> {
+pub(crate) fn validated_send(raw: &[u8]) -> Result<PreparationSend,E> {
         let r = decode_send(raw)?;
         if r.version != 1
             || !crate::valid_preparation_key(&r.preparation_id)
@@ -288,13 +350,20 @@ fn decode_present_provenance<'de, D: serde::Deserializer<'de>>(d: D) -> Result<O
 fn decode_present_native<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Native>, D::Error> {
     Native::deserialize(d).map(Some)
 }
-/// Read one row under its SQL identity and authoritative status. Public fields
+/// Read one main-database row under its SQL identity and authoritative status. Public fields
 /// retain Go wire projection; native metadata, when present, remains strictly
 /// decoded. Absence is observable historical data, never worker authority.
 /// SQL, body, codec and finalization failures are preserved; no mutation occurs.
 fn record(db: &Connection, id: &str) -> Result<(PreparationTurn, Option<Native>), E> {
+    record_with_body(db, id).map(|(turn, native, _)| (turn, native))
+}
+
+/// Return the verified row and its exact private SQL body from one read.
+/// Preserve record errors including statement finalization. The original
+/// bytes are for in-process checks only and must never reach diagnostics.
+fn record_with_body(db: &Connection, id: &str) -> Result<(PreparationTurn, Option<Native>, Vec<u8>), E> {
     let mut s = db
-        .prepare("SELECT preparation_id,status,body FROM preparation_turns WHERE id=?1")
+        .prepare("SELECT preparation_id,status,body FROM main.preparation_turns WHERE id=?1")
         .map_err(E::Sql)?;
     let result = (|| {
         let mut rows = s.query([id]).map_err(E::Sql)?;
@@ -325,7 +394,7 @@ fn record(db: &Connection, id: &str) -> Result<(PreparationTurn, Option<Native>)
             manifest.verify(&t.prompt)?;
         }
         t.status = status;
-        Ok((t, n))
+        Ok((t, n, raw))
     })();
     finished(result, s.finalize().map_err(E::Sql))
 }
@@ -479,17 +548,17 @@ fn replay_turn(db: &Connection, id: &str, parent: &str, request_hash: &str) -> R
     Ok(turn)
 }
 
-/// Store exactly one row and verify bytes/status after all SQL triggers.
+/// Store exactly one main-database row and verify bytes/status after all SQL triggers.
 fn save(db: &Connection, t: &PreparationTurn, n: &Native, insert: bool) -> Result<(), E> {
     let raw = encoded(t, n)?;
     let changed = if insert {
         db.execute(
-            "INSERT INTO preparation_turns(id,preparation_id,status,body) VALUES(?1,?2,?3,?4)",
+            "INSERT INTO main.preparation_turns(id,preparation_id,status,body) VALUES(?1,?2,?3,?4)",
             params![t.id, t.preparation_id, t.status, raw],
         )
     } else {
         db.execute(
-            "UPDATE preparation_turns SET status=?3,body=?4 WHERE id=?1 AND preparation_id=?2",
+            "UPDATE main.preparation_turns SET status=?3,body=?4 WHERE id=?1 AND preparation_id=?2",
             params![t.id, t.preparation_id, t.status, raw],
         )
     }
@@ -500,10 +569,10 @@ fn save(db: &Connection, t: &PreparationTurn, n: &Native, insert: bool) -> Resul
     verify_record(db, t, &raw)
 }
 
-/// Read back the complete staged turn after every SQL write/trigger has run.
+/// Read back the complete staged turn from main after every SQL write/trigger has run.
 /// This readonly witness must precede commit; no later write may invalidate it.
 fn verify_record(db: &Connection, t: &PreparationTurn, raw: &[u8]) -> Result<(), E> {
-    let mut s=db.prepare("SELECT count(*) FROM preparation_turns WHERE id=?1 AND preparation_id=?2 AND status=?3 AND CAST(body AS BLOB)=?4").map_err(E::Sql)?;
+    let mut s=db.prepare("SELECT count(*) FROM main.preparation_turns WHERE id=?1 AND preparation_id=?2 AND status=?3 AND CAST(body AS BLOB)=?4").map_err(E::Sql)?;
     let count = s
         .query_row(params![t.id, t.preparation_id, t.status, raw], |r| {
             r.get::<_, i64>(0)
@@ -697,6 +766,27 @@ impl RootStore {
     }
 }
 
+/// The transaction distinguishes a fresh insert from a read of an existing
+/// event. Pending status alone carries no evidence of a fresh insert.
+enum SendOutcome {
+    Created(PreparationTurn),
+    Replayed(PreparationTurn),
+}
+
+impl SendOutcome {
+    fn turn(&self) -> &PreparationTurn {
+        match self {
+            Self::Created(turn) | Self::Replayed(turn) => turn,
+        }
+    }
+
+    fn into_turn(self) -> PreparationTurn {
+        match self {
+            Self::Created(turn) | Self::Replayed(turn) => turn,
+        }
+    }
+}
+
 impl RootStore {
     /// Admit one explicit text-only API turn, reserving budget and private prompt
     /// atomically. Replay returns the recorded turn before freshness checks and
@@ -723,12 +813,48 @@ impl RootStore {
         environment: &mut W,
         reader_token: Option<&str>,
     ) -> Result<PreparationTurn, E> {
+        self.preparation_send_outcome(raw, environment, reader_token)
+            .map(SendOutcome::into_turn)
+    }
+
+    /// Send through the Web/CLI contract. Only a fresh confirmed insert can
+    /// request dispatch. A replay returns the retained turn under its reader
+    /// checks even when it is pending and unclaimed. Dispatch can fail after
+    /// recording or starting work; preserve the recorded ID and original cause.
+    /// Returns the same turn projection as the record-only API.
+    pub fn preparation_send_and_dispatch<W: crate::WorkEnvironment>(
+        &self,
+        raw: &[u8],
+        environment: &mut W,
+        reader_token: Option<&str>,
+    ) -> Result<PreparationTurn, E> {
+        let outcome = self.preparation_send_outcome(raw, environment, reader_token)?;
+        if let SendOutcome::Created(ref turn) = outcome {
+            self.preparation_dispatch_if_native(&turn.id)
+                .map_err(|primary| E::PreparationRecorded {
+                    primary: Box::new(primary),
+                    id: turn.id.clone(),
+                    revision: turn.revision,
+                })?;
+        }
+        Ok(outcome.into_turn())
+    }
+
+    /// Preserve the outcome through quarantine and transaction release. Any
+    /// error from either boundary prevents automatic dispatch.
+    fn preparation_send_outcome<W: crate::WorkEnvironment>(
+        &self,
+        raw: &[u8],
+        environment: &mut W,
+        reader_token: Option<&str>,
+    ) -> Result<SendOutcome, E> {
         if !self.writable { return Err(E::Refused("root-read-only")); }
         let mut receipt = None;
         self.with_preparation_egress(|| {
-            let turn = self.preparation_send_unquarantined(raw, environment, reader_token)?;
+            let outcome = self.preparation_send_unquarantined(raw, environment, reader_token)?;
+            let turn = outcome.turn();
             receipt = Some((turn.id.clone(), turn.revision));
-            Ok(turn)
+            Ok(outcome)
         }).map_err(|primary| match receipt {
             Some((id, revision)) => E::PreparationRecorded { primary: Box::new(primary), id, revision },
             None => primary,
@@ -742,10 +868,19 @@ impl RootStore {
         raw: &[u8],
         environment: &mut W,
         reader_token: Option<&str>,
-    ) -> Result<PreparationTurn, E> {
+    ) -> Result<SendOutcome, E> {
         let r = validated_send(raw)?;
         let request_hash =
             hash(&crate::encode_model(&r).map_err(|e| cause("preparation-send-encode", e))?);
+        // A staged classified admission must never take the unclassified
+        // path or reserve a turn. The egress reader excludes its publisher.
+        for name in self.directory.names().map_err(E::Storage)? {
+            super::preparation_admission::custody::pending(self, &name, |a| {
+                a.captured.preparation_id == r.preparation_id
+                    && a.captured.provider == r.provider
+                    && a.captured.request_hash == request_hash
+            })?;
+        }
         let id = format!(
             "pt-{}",
             &hash(format!("{}\0{}", r.preparation_id, r.event_id).as_bytes())[..32]
@@ -754,7 +889,7 @@ impl RootStore {
         // Opaque generated gate token; no claimed cryptographic agent identity.
         let nonce = environment.identifier("pc-").map_err(E::Runtime)?;
         self.preparation_call_tx(|db,settings|{
-            let mut stmt=db.prepare("SELECT count(*) FROM preparation_turns WHERE id=?1").map_err(E::Sql)?;
+            let mut stmt=db.prepare("SELECT count(*) FROM main.preparation_turns WHERE id=?1").map_err(E::Sql)?;
             let exists=stmt.query_row([&id],|row|row.get::<_,i64>(0)).map_err(E::Sql);
             let exists=finished(exists,stmt.finalize().map_err(E::Sql))?;
             if exists>0{
@@ -770,7 +905,7 @@ impl RootStore {
                     &super::preparation_read::recorded_turn_keys(db,&p)?,
                     reader_token,
                 )?;
-                return Ok(turn);
+                return Ok(SendOutcome::Replayed(turn));
             }
             let (t,n,p)=self.capture_in_tx(db,settings,&r,at.clone(),nonce.clone(),id.clone(),request_hash.clone())?;
             save(db,&t,&n,true)?;
@@ -787,7 +922,10 @@ impl RootStore {
                 &super::preparation_read::recorded_turn_keys(db,&p)?,
                 reader_token,
             )?;
-            let w=super::preparation_call_budget::reserve(db,&p,&t.id)?;verify_record(db,&t,&encoded(&t,&n)?)?;super::preparation_call_budget::verify(db,&w)?;Ok(t)
+            let reservation = super::preparation_call_budget::reserve(db, &p, &t.id)?;
+            verify_record(db, &t, &encoded(&t, &n)?)?;
+            super::preparation_call_budget::verify(db, &reservation)?;
+            Ok(SendOutcome::Created(t))
         })
     }
     /// Shared historical send producer. All source/settings/provider/limit
@@ -1545,6 +1683,47 @@ mod level_tests {
             target:if plan.is_some() { "plan".into() } else { String::new() },..Default::default()};
         (t,n)
     }
+    #[test]
+    fn replay_binds_capture_to_send_and_recovers() {
+        let (turn, native) = provenance_row();
+        let mut send = validated_send(br#"{"version":1,"preparation_id":"preparation","event_id":"send","expected_revision":1,"provider":"api-fixture","message":"fixture-user-message","context_mode":"full"}"#).unwrap();
+        let mut capture = AdmissionCapture {
+            preparation_id: turn.preparation_id,
+            source_revision: 1,
+            provider: turn.provider,
+            provider_source: native.provider_source,
+            request_level: native.request_level,
+            target: turn.target,
+            context_mode: send.context_mode.clone(),
+            request_hash: hash(&crate::encode_model(&send).unwrap()),
+            settings_digest: native.settings_digest,
+            prompt: turn.prompt,
+            provenance: native.prompt_provenance.unwrap(),
+        };
+        capture.verify_replay(&send).unwrap();
+        capture.source_revision = 2;
+        assert!(matches!(
+            capture.verify_replay(&send),
+            Err(E::Refused("blp-admission-record-invalid"))
+        ));
+        capture.source_revision = 1;
+        capture.verify_replay(&send).unwrap();
+        send.message.push(' ');
+        assert!(matches!(
+            capture.verify_replay(&send),
+            Err(E::Refused("blp-admission-record-invalid"))
+        ));
+        // Even a matching request hash cannot replace the original framed message.
+        capture.request_hash = hash(&crate::encode_model(&send).unwrap());
+        assert!(matches!(
+            capture.verify_replay(&send),
+            Err(E::Refused("preparation-event-conflict"))
+        ));
+        send.message = "fixture-user-message".into();
+        capture.request_hash = hash(&crate::encode_model(&send).unwrap());
+        capture.verify_replay(&send).unwrap();
+    }
+
     #[test]
     fn v3_requires_provenance_and_preserves_cli_level_validation() {
         let (_,mut n)=provenance_row();assert!(native_metadata_valid(Some(&n),"api-fixture"));

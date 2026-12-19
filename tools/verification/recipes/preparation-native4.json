@@ -1,0 +1,215 @@
+{
+  "schema_version": 1,
+  "id": "preparation-native4",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/swarm-engine/**/*",
+    "rust/crates/swarm-identity-contract/**/*",
+    "rust/crates/swarm-protection-contract/**/*",
+    "rust/crates/swarm-wire-json/**/*",
+    "tools/verification/recipe.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tools/verification/recipes/preparation-native4.json",
+    "docs/architecture/PREPARATION-ADMISSION-BINDING.md",
+    "docs/en/PREPARATION-ADMISSION-BINDING.md",
+    "docs/architecture/BIBA-RUST.md",
+    "docs/en/BIBA-RUST.md",
+    "docs/architecture/BELL-LAPADULA.md",
+    "docs/en/BELL-LAPADULA.md"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "native4-reader",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "root_store::preparation_call::native4::tests::",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "running 15 tests",
+        "15 passed; 0 failed",
+        "historical_sql_link_checks_root_and_recovers",
+        "historical_intent_requires_original_and_recovers",
+        "event_lookup_distinguishes_versions_and_recovers",
+        "native4_requires_binding_and_provenance",
+        "native4_rejects_substituted_receipt_root_and_prompt",
+        "native4_checks_public_row_and_subject",
+        "capture2_refuses_missing_null_and_duplicate_fields",
+        "capture2_checks_all_eleven_components_and_recovers",
+        "receipt2_rejects_malformed_and_replays_original",
+        "receipt2_binds_policy_request_and_classification",
+        "receipt2_refuses_wrong_name_and_recovers",
+        "request2_matches_receipt_and_refuses_invalid_inputs",
+        "receipt2_reads_private_frame_and_recovers",
+        "slice2_rejects_mixed_and_ambiguous_rows",
+        "slice2_remembers_prior_label_but_not_prior_access"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "historical-reserved-name",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "root_store::preparation_admission::historical_name_refuses_reserved_variants",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "running 1 test",
+        "1 passed; 0 failed",
+        "historical_name_refuses_reserved_variants"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "preparation-dialogue-readers-reserved",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--test",
+        "preparation_dialogue_readers",
+        "dialogue_without_any_matched_admission_keeps_legacy_bare_read",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "running 1 test",
+        "1 passed; 0 failed",
+        "dialogue_without_any_matched_admission_keeps_legacy_bare_read"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "preparation-worker-transport-reserved",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--test",
+        "preparation_worker_transport",
+        "worker_gate_refuses_changed_admitted_history",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "running 1 test",
+        "1 passed; 0 failed",
+        "worker_gate_refuses_changed_admitted_history"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "historical-slice-mapping",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "trust::confidentiality::slice_v2::historical_mapping_preserves_exact_bytes",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "running 1 test",
+        "1 passed; 0 failed",
+        "trust::confidentiality::slice_v2::historical_mapping_preserves_exact_bytes"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "historical-prompt-labels",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "root_store::preparation_prompt::bf25_tests::historical_labels_preserve_metadata_and_absence",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "running 1 test",
+        "1 passed; 0 failed",
+        "root_store::preparation_prompt::bf25_tests::historical_labels_preserve_metadata_and_absence"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

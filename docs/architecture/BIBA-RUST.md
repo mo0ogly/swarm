@@ -760,7 +760,19 @@ request_level, settings_digest}` sans jamais exposer prompt, provenance ni
 nonce. Le travailleur ne détient aucun principal : l’identité vient du
 receipt d’admission re-vérifié.
 
-**Chemin legacy intact.** Le balayage cherche dans `names()` les noms de
+**Candidat BF25, contrôle avant filtrage.** Le dialogue et le transport
+ignorent uniquement les noms hors du préfixe réservé `blp-admission-`.
+Le lecteur historique refuse un nom réservé invalide, y compris non UTF-8,
+ou une version non prise en charge, y compris v2 avant son raccordement.
+Il vérifie le nom, le schéma et l’identité du reçu avant le filtrage.
+Un tel défaut bloque le balayage de cette racine, même pour une autre
+préparation. Le diagnostic ne donne ni nom de fichier ni identité.
+Le chemin sans correspondance ne s’applique qu’après un balayage réussi.
+La recette `preparation-native4` utilise le lanceur externe pour les deux
+parcours et exige une zone protégée existante. Hors de cette recette,
+si la variable est absente, les tests utilisent la zone configurée.
+
+**Chemin historique après contrôle.** Le balayage cherche dans `names()` les noms de
 grammaire exacte `blp-admission-{64 hex minuscules}.receipt`. Zéro
 correspondance au triplet (preparation_id, provider, request_hash) →
 `Ok(())` avant toute lecture d’état Trust : les tours sans admission ne

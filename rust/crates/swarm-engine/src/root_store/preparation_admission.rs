@@ -1,5 +1,6 @@
 //! Immutable authenticated pre-transport domains. No capsule is a legacy turn,
 //! worker request, budget reservation or provider-send capability.
+pub(super) mod custody;
 use super::{absent, finished, RootStore, RootStoreError as E, RootInstanceIdentity};
 use crate::trust::{self, authentication::{self, Source}, state::State};
 use serde::{Deserialize, Serialize};
@@ -87,6 +88,62 @@ pub(super) fn filename(id: &str) -> Result<String,E> {
     }
     Ok(format!("blp-admission-{hash}.receipt"))
 }
+/// Only entries outside the reserved byte prefix may be ignored. Until the
+/// transition reader is connected, even a canonical v2 name is unsupported
+/// here. Reject non-UTF8 reserved entries before any legacy empty-match path.
+fn historical_name(raw: &[u8]) -> Result<Option<&str>, E> {
+    use swarm_protection_contract::RECEIPT_RESERVED_PREFIX;
+    if !raw.starts_with(RECEIPT_RESERVED_PREFIX.as_bytes()) {
+        return Ok(None);
+    }
+    let invalid = || E::Refused("blp-admission-record-invalid");
+    let name = std::str::from_utf8(raw).map_err(|_| invalid())?;
+    let hash = name
+        .strip_prefix(RECEIPT_RESERVED_PREFIX)
+        .and_then(|tail| tail.strip_suffix(".receipt"))
+        .ok_or_else(invalid)?;
+    if filename(&format!("ba-{hash}")).map_err(|_| invalid())? != name {
+        return Err(invalid());
+    }
+    Ok(Some(name))
+}
+
+/// Read one directory entry for the historical dialogue and worker scans.
+/// Return None only outside the reserved namespace. A malformed name, missing
+/// or unreadable frame, unsupported schema or substituted admission ID fails
+/// the entire scan before filtering by preparation. No rights or writes.
+pub(super) fn scan_entry(root: &RootStore, raw: &[u8]) -> Result<Option<Admission>, E> {
+    let Some(name) = historical_name(raw)? else {
+        return Ok(None);
+    };
+    let bytes = root.directory.read_native_receipt(name).map_err(|e| {
+        if e.operation == crate::local_storage::LocalStorageOperation::OpenFile
+            && e.cleanup.is_none()
+            && absent(&e)
+        {
+            E::Refused("blp-admission-not-found")
+        } else {
+            E::Storage(e)
+        }
+    })?;
+    let admission: Admission = serde_json::from_slice(&bytes)
+        .map_err(|e| super::preparation_read::cause("blp-admission-record-invalid", e))?;
+    if admission.schema_version != 1
+        || filename(&admission.admission_id)
+            .map_err(|_| E::Refused("blp-admission-record-invalid"))?
+            != name
+        || admission.admission_id
+            != identity(
+                &admission.principal,
+                &admission.captured.preparation_id,
+                &admission.event_id,
+            )?
+    {
+        return Err(E::Refused("blp-admission-record-invalid"));
+    }
+    Ok(Some(admission))
+}
+
 /// Stable ordinary-staleness refusal code of `verify`'s policy-currency block
 /// (recorded trust revision, policy revision or policy digest no longer
 /// current). Shared with the dialogue reader's after-verify result adapter in
@@ -105,6 +162,7 @@ pub(super) fn verify(root: &RootStore, state: &State, principal: &str, admission
         || admission.request_digest.len()!=64 || !admission.request_digest.bytes().all(|c|c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
     { return Err(E::Refused("blp-admission-record-invalid")); }
     if admission.root!=root.instance()? { return Err(E::Refused("preparation-root-instance-changed")); }
+    custody::check(root, admission)?;
     let entry=state.confidentiality.as_ref().ok_or(E::Refused("blp-policy-required"))?.current().map_err(failure)?;
     if admission.trust_revision!=state.revision || entry.trust_revision()!=state.revision
         || admission.policy_revision!=entry.revision()
@@ -254,10 +312,16 @@ pub(super) fn execute(root: &RootStore, op: &str, raw: &[u8], source: Source<'_>
             Ok(bytes)=>{
                 let admission: Admission=serde_json::from_slice(&bytes).map_err(|e|super::preparation_read::cause("blp-admission-record-invalid",e))?;
                 if admission.admission_id!=id || admission.request_digest!=fingerprint { return Err(E::Refused("blp-admission-event-conflict")); }
-                let bytes=metadata(&admission,verify(root,&state,&actor.subject,&admission)?)?;
+                let count = verify(root, &state, &actor.subject, &admission)?;
+                let replay = super::preparation_call::validated_send(&intent_bytes)?;
+                admission.captured.verify_replay(&replay)?;
+                let bytes = metadata(&admission, count)?;
+                publication=Some("admission-durability-unknown");
+                root.directory.synchronize_existing(&name).map_err(E::Storage)?;
                 publication=Some("admission-replayed");return Ok(trust::TrustReply{bytes,publication});
             }
-            Err(e) if absent(&e)=>{}, Err(e)=>return Err(E::Storage(e)),
+            Err(e) if e.operation == crate::local_storage::LocalStorageOperation::OpenFile
+                && e.cleanup.is_none() && absent(&e)=>{}, Err(e)=>return Err(E::Storage(e)),
         }
         let captured=root.capture_admission_intent(&intent_bytes)?;
         let sources=captured.provenance.classifications(&captured.prompt,entry,root.root.as_os_str().as_encoded_bytes())?;
@@ -268,17 +332,51 @@ pub(super) fn execute(root: &RootStore, op: &str, raw: &[u8], source: Source<'_>
             classification:domain.output_classification().clone(),captured};
         let bytes=metadata(&admission,sources.len())?;
         let body=trust::encoded(&admission).map_err(failure)?;
-        let framed=crate::native_receipt::encode(&body).map_err(|e|super::preparation_read::cause("blp-admission-encode",e))?;
+        if root.instance()?!=initial { return Err(E::Refused("preparation-root-instance-changed")); }
+        let retained=custody::stage(root, &admission.admission_id, &intent_bytes, &body, &mut publication)?;
+        let framed=crate::native_receipt::encode(&retained).map_err(|e|super::preparation_read::cause("blp-admission-encode",e))?;
         if root.instance()?!=initial { return Err(E::Refused("preparation-root-instance-changed")); }
         if let Err(e)=root.directory.publish_new_with_fault(&name,&framed,crate::local_storage::AtomicStorageFault::None) {
             if e.publication==crate::PublicationState::RenamedDurabilityUnknown { publication=Some("admission-durability-unknown"); }
             return Err(E::Storage(e));
         }
         publication=Some("admission-recorded");
+        let (original, stored)=custody::original(root, &actor.subject, &intent.preparation_id, &admission.event_id)?;
+        if original.as_bytes()!=intent_bytes || trust::encoded(&stored).map_err(failure)?!=body {
+            return Err(E::Refused("blp-admission-record-invalid"));
+        }
         if root.instance()?!=initial { return Err(E::Refused("preparation-root-instance-changed")); }
         Ok(trust::TrustReply{bytes,publication})
     })();
     finished(result,lock.close().map_err(E::Storage)).map_err(|primary|match publication {
         Some(publication)=>E::TrustPublished{primary:Box::new(primary),publication},None=>primary,
     })
+}
+
+/// A malformed reserved byte sequence must never become an empty scan.
+/// No IO. Restore a valid historical witness after each rejection.
+#[test]
+fn historical_name_refuses_reserved_variants() {
+    let hex = "0123456789abcdef".repeat(4);
+    let valid = format!("blp-admission-{hex}.receipt");
+    let check = || {
+        assert!(matches!(historical_name(valid.as_bytes()), Ok(Some(n)) if n == valid.as_str()));
+        assert!(matches!(historical_name(b"blp-admissio\xff"), Ok(None)));
+    };
+    check();
+    for bad in [
+        format!("blp-admission-{}.receipt", hex.to_uppercase()).into_bytes(),
+        format!("blp-admission-{}.receipt", &hex[..63]).into_bytes(),
+        format!("blp-admission-{hex}0.receipt").into_bytes(),
+        format!("blp-admission-{hex}.receiptx").into_bytes(),
+        format!("blp-admission-{hex}").into_bytes(),
+        b"blp-admission-\xff".to_vec(),
+        swarm_protection_contract::receipt_name(&[0u8; 64]).into_bytes(),
+    ] {
+        assert!(matches!(
+            historical_name(&bad),
+            Err(E::Refused("blp-admission-record-invalid"))
+        ));
+        check();
+    }
 }

@@ -1,3 +1,4 @@
+//! SQL references here target main explicitly, independent of temporary namesakes.
 //! Explicit adoption of a retained proposal through the existing CAS writer.
 use super::{
     finished,
@@ -23,7 +24,7 @@ pub(super) fn edit(
     settings: &EngineSettingsValues,
 ) -> Result<PreparationCommand, E> {
     let mut s = db
-        .prepare("SELECT status,body FROM preparation_turns WHERE id=?1 AND preparation_id=?2")
+        .prepare("SELECT status,body FROM main.preparation_turns WHERE id=?1 AND preparation_id=?2")
         .map_err(E::Sql)?;
     let result = (|| {
         let mut rows = s.query(params![r.turn_id, p.id]).map_err(E::Sql)?;
