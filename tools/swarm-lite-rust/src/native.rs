@@ -252,6 +252,60 @@ pub fn client(args: &[String]) -> Result<Value> {
     save(&root.join("native.json"), &serde_json::to_vec(&witness)?).map_err(Failure::witness)?;
     Ok(witness)
 }
+/// Bind the redacted callback to the observed launch. A missing record blocks recovery.
+pub fn record_exit(
+    root: &Path,
+    s: &Source,
+    key: &str,
+    stamp: &str,
+    failure: &Failure,
+) -> Result<()> {
+    ensure!(
+        failure.exited() && observation(root, s, key)?.1 == stamp,
+        "launch observation changed"
+    );
+    let data =
+        json!({"schema":1,"task":key,"revision":s.revision,"stop_sha256":stamp,"failure":failure});
+    save(&root.join("client-exit.json"), &serde_json::to_vec(&data)?)
+}
+
+/// Under the publisher lock, validate the independent public reconciliation and
+/// consume one dispatch permission. No message is sent. Lost output must be reconciled.
+pub fn reserve_public(root: &Path, s: &Source, key: &str) -> Result<()> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Exit {
+        schema: u8,
+        task: String,
+        revision: i32,
+        stop_sha256: String,
+        failure: Failure,
+    }
+    let (stop, stamp) = observation(root, s, key)?;
+    let exit: Exit = serde_json::from_slice(&read(&root.join("client-exit.json"))?)?;
+    ensure!(
+        exit.schema == 1
+            && exit.task == key
+            && exit.revision == s.revision
+            && exit.stop_sha256 == stamp
+            && exit.failure.exited(),
+        "unconfirmed client exit"
+    );
+    let approval = read(&root.join("recovery.json"))?;
+    let decision: Value = serde_json::from_slice(&approval)?;
+    ensure!(
+        decision
+            == json!({"schema":1,"task":key,"revision":s.revision,"thread":s.thread,"turn":stop.turn,"coordinator":s.coordinator,"attempt":s.attempt,"no_effect":true,"authorized":true}),
+        "public reconciliation mismatch"
+    );
+    let marker = root.join("public-reserved.json");
+    ensure!(!marker.try_exists()?, "public handoff already reserved");
+    for name in ["native.json", "review.txt", "result.json", "decision.json"] {
+        ensure!(!root.join(name).try_exists()?, "possible effect; reconcile");
+    }
+    mandate(s)?;
+    save(&marker, &approval)
+}
 #[cfg(test)]
 mod tests {
     use super::*;

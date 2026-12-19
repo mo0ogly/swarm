@@ -52,6 +52,9 @@ impl Case {
             .unwrap())
     }
     fn new() -> Self {
+        Self::with_thread("fixture-thread")
+    }
+    fn with_thread(thread: &str) -> Self {
         let tmp = tempfile::tempdir_in(env::var("PQ02_TEST_ROOT").unwrap()).unwrap();
         let root = tmp.path().join("private");
         let project = tmp.path().join("project");
@@ -59,7 +62,7 @@ impl Case {
         for d in [&root, &project] {
             fs::DirBuilder::new().mode(0o700).create(d).unwrap()
         }
-        let source = json!({"schema":1,"task":"review","attempt":"a2","thread":"fixture-thread","project":project,"revision":7,"producer":"author","coordinator":"owner","reviewer":"reader","report_sha256":"a".repeat(64),"objective":"Read supplied evidence","expected_delivery":"Report","authorized":true,"ready":true,"read_only":true});
+        let source = json!({"schema":1,"task":"review","attempt":"a2","thread":thread,"project":project,"revision":7,"producer":"author","coordinator":"owner","reviewer":"reader","report_sha256":"a".repeat(64),"objective":"Read supplied evidence","expected_delivery":"Report","authorized":true,"ready":true,"read_only":true});
         let mut c = Self {
             _tmp: tmp,
             root,
@@ -348,4 +351,63 @@ fn desktop_identity_is_explicit_and_never_uses_path() {
             .unwrap(),
         "absolute Desktop path required",
     );
+}
+
+/// Synthetic reconciled exit with real Lite claim. No native client or message is launched.
+#[test]
+fn public_handoff_requires_reconciliation_and_is_single_use() {
+    use sha2::{Digest, Sha256};
+    let c = Case::with_thread("00000000-0000-0000-0000-000000000002");
+    c.approve();
+    let envelope = ok(c.call("claim"));
+    let turn = "00000000-0000-0000-0000-000000000001";
+    let client = c.root.join("codex");
+    fs::write(&client, b"fixture").unwrap();
+    let stop = json!({"schema":1,"task":c.key,"revision":7,"thread":c.source["thread"],"turn":turn,"status":"idle","coordinator":"owner","client":client,"client_sha256":"a".repeat(64)});
+    c.put("stop.json", &stop);
+    let stamp = format!("{:x}", Sha256::digest(stop.to_string()));
+    let failure = json!({"schema":1,"task":c.key,"revision":7,"stop_sha256":stamp,"failure":{"stage":"client_exit","code":1,"hint":"other","signal":null,"os_error":null}});
+    c.put("client-exit.json", &failure);
+    let approval = json!({"schema":1,"task":c.key,"revision":7,"thread":c.source["thread"],"turn":turn,"coordinator":"owner","attempt":"a2","no_effect":true,"authorized":true});
+    let home = c.root.join("home");
+    let scripts = home.join(".codex/skills/reprise-mandat/scripts");
+    fs::create_dir_all(&scripts).unwrap();
+    let script = scripts.join("reprise.py");
+    let view = json!({"register":"present","ready":[{"task":"review","revision":7,"available":false}],"plan_check":{"checks":[{"task":"review","revision":7,"check":"review_ready"}]}});
+    let run = || {
+        c.action("public-handoff")
+            .env("HOME", &home)
+            .output()
+            .unwrap()
+    };
+    fs::write(&script, format!("print('{view}')")).unwrap();
+    c.put("recovery.json", &approval);
+    for (field, wrong) in [
+        ("thread", json!(turn)),
+        ("turn", json!(c.source["thread"])),
+        ("attempt", json!("a3")),
+        ("authorized", json!(false)),
+        ("no_effect", json!(false)),
+    ] {
+        let mut bad = approval.clone();
+        bad[field] = wrong;
+        c.put("recovery.json", &bad);
+        refused(run(), "public reconciliation mismatch");
+    }
+    c.put("recovery.json", &approval);
+    fs::write(&script, "print('{}')").unwrap();
+    refused(run(), "missing readiness");
+    fs::write(&script, format!("print('{view}')")).unwrap();
+    let mut bad = failure.clone();
+    bad["failure"]["stage"] = json!("witness");
+    c.put("client-exit.json", &bad);
+    refused(run(), "unconfirmed client exit");
+    c.put("client-exit.json", &failure);
+    c.put("result.json", &json!({}));
+    refused(run(), "possible effect");
+    fs::remove_file(c.root.join("result.json")).unwrap();
+    assert!(!c.root.join("public-reserved.json").exists());
+    assert_eq!(ok(run()), envelope);
+    refused(run(), "already reserved");
+    assert_eq!(c.lite(&["status"])["tasks"][0]["state"], "claimed");
 }

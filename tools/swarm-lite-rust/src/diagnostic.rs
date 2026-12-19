@@ -113,6 +113,14 @@ impl std::fmt::Display for Failure {
 }
 impl std::error::Error for Failure {}
 impl Failure {
+    /// A reaped nonzero exit is evidence for reconciliation only, never proof of no effect.
+    pub fn exited(&self) -> bool {
+        matches!(self.stage, Stage::ClientExit)
+            && self.code.is_some_and(|c| c > 0)
+            && self.signal.is_none()
+            && self.os_error.is_none()
+    }
+
     fn new(
         stage: Stage,
         exit: Option<ExitStatus>,

@@ -138,7 +138,7 @@ fn run(a: &[String]) -> Result<Value> {
         Ok(v)
     };
     match op.as_str() {
-        "claim" | "prepare" => {
+        "claim" | "prepare" | "public-handoff" => {
             if op == "claim" {
                 check("ready")?;
                 ensure!(!token_file.try_exists()?, "existing claim; reconcile");
@@ -162,6 +162,16 @@ fn run(a: &[String]) -> Result<Value> {
                 "unexpected envelope"
             );
             fresh()?;
+            if op == "public-handoff" {
+                ensure!(
+                    envelope["upstream"] == json!([])
+                        && status(repo, &db, &s, &key)?["state"] == "claimed",
+                    "claim changed"
+                );
+                fresh()?;
+                native::reserve_public(root, &s, &key)?;
+                fresh()?;
+            }
             Ok(json!({"thread":s.thread,"reviewer":s.reviewer,"envelope":envelope}))
         }
         "inspect" => {
@@ -278,6 +288,15 @@ fn run(a: &[String]) -> Result<Value> {
                     .context("missing callback exit")?;
                 let failure = diagnostic::from_trigger(&observation)
                     .with_context(|| format!("callback exit {code}; reconcile"))?;
+                if failure.exited() {
+                    let stamp = config["argv"][6].as_str().context("missing launch stamp")?;
+                    let lock = File::open(root)?;
+                    lock.try_lock()
+                        .with_context(|| format!("{failure}; coordinator busy"))?;
+                    fresh().with_context(|| format!("{failure}; source changed"))?;
+                    native::record_exit(root, &s, &key, stamp, &failure)
+                        .with_context(|| format!("{failure}; cannot retain exit"))?;
+                }
                 return Err(anyhow::Error::new(failure).context(format!("callback exit {code}")));
             }
             ensure!(
