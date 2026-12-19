@@ -493,7 +493,7 @@ Actions : **Lancer**, **Relancer**, **Arrêter**, **Journaux**, **Détail comple
 exemple un agent actif doit être arrêté avant une relance. Arrêter demande une
 confirmation ; Échap annule sans effet. La fin effective est suivie séparément.
 
-Pour lancer : choisir le fournisseur avec ←/→, dont `skynet-glm` s’il est configuré ;
+Pour lancer : choisir le fournisseur avec ←/→, dont le fournisseur GLM s’il est configuré ;
 Tab passe au champ suivant. Le répertoire du projet est renseigné automatiquement.
 Une consigne est préremplie et modifiable (Ctrl-U pour effacer). Seul Entrée sur
 **Confirmer le lancement** crée un processus. Les noms de fournisseur et limites
@@ -516,7 +516,7 @@ remplacé. Une ancienne version peut afficher `json: unknown field "limits"` :
 quitter cette console puis relancer le wrapper, sans supprimer le champ de sécurité.
 
 Recette : `tests/console_dialog_smoke.py` utilise un PTY 80×24 et des fournisseurs
-factices, y compris un fournisseur nommé skynet-glm avec limits. Elle effectue
+factices, y compris un fournisseur GLM avec limits. Elle effectue
 lancement, annulation d’arrêt, arrêt, relance et remplacement du binaire sans
 saisir d’identifiant agent ni de chemin de workspace. Ce test ne contacte pas GLM.
 

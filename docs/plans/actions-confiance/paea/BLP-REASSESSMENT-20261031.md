@@ -131,7 +131,7 @@ d'intégrité en revendication de confidentialité.
    distincte ; BLP-RET-07 reste une dette de provenance assignée.
 
 Le registre par action et les écarts sont persistés et reliés aux deux plans.
-Ils sont prêts pour la reprise GLM/SKYNET choisie par l'utilisateur ; réception
+Ils sont prêts pour la reprise GLM choisie par l'utilisateur ; réception
 par une session déjà démarrée, décision de son superviseur et effet moteur restent
 non vérifiés. Aucun message externe ou lancement n'est réalisé par cet audit.
 La revue est achevée dans sa portée documentaire ; les corrections, les contrôles

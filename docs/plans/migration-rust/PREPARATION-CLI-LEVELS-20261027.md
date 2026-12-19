@@ -1,6 +1,6 @@
 # Niveaux explicites des appels CLI de préparation
 
-État : livré et vérifié localement195, sans acceptation indépendante ni clôture globale. Responsable : Codex, proposition bornée GLM/SKYNET.
+État : livré et vérifié localement195, sans acceptation indépendante ni clôture globale. Responsable : Codex, proposition bornée GLM.
 Base192 livrée : fournisseurs CLI sur route configurée automatique ; preuves PREPARATION-CLI-20261027.
 Écart découvert : Go accepte un niveau CLI explicite, Rust send le refuse ; le sélecteur natif est encore fixe. Ceci reste hors de la clôture bornée192.
 Fichiers annoncés : préparation_call/cli privés, dialogue natif, tests CLI/navigateur, traductions et docs FR/EN. Autres chantiers préservés.

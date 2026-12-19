@@ -16,7 +16,7 @@ Options: implement the protected boundary without those prerequisites (rejected)
 or qualify reproducible current-journey defects and fix them within authorized
 contracts (chosen). Eleven complete source files include producers, validators
 and tests, with fingerprints. Context was checked against known keys and uses
-fictitious fixtures. Direct SKYNET uses API identifier `glm-5.2`; neither that
+fictitious fixtures. Direct GLM uses API identifier `glm-5.2`; neither that
 identifier nor local alias `glm-5.3-flash` establishes the actual backend version.
 No output cap, reduced reasoning effort, retry or global watchdog is added.
 
@@ -83,7 +83,7 @@ Reusable lesson: freeze inputs when a shared catalogue changes and check include
 before Cargo, without removing a dependency to get PASS. GLM packets should
 identify/provide actual error producers; model advice remains a proposal. The
 nonstream client exposed no generation progress: `/models` responded in 0.097 s
-but established no model progress. A retained improvement belongs to the SKYNET
+but established no model progress. A retained improvement belongs to the GLM
 maintainer: explicit streaming with SSE/cancellation/error/usage evidence before
 use. It is not implemented and authorizes no extra call or monitor.
 

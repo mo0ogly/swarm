@@ -26,7 +26,7 @@ The first reuse attempt targeted a sibling whose configured fixture control inte
 
 ## GLM review and limits
 
-Direct SKYNET design:42,656 declared tokens,185.058s; status-only acceptance proposal rejected after reading actual Go managed_integration.go and native worker consumers. Go atomically publishes SQL candidate pointer/cohort evidence; accepting a status while leaving the pointer at base would omit that work from future copies. No suggested guard removal was applied.
+Direct GLM design:42,656 declared tokens,185.058s; status-only acceptance proposal rejected after reading actual Go managed_integration.go and native worker consumers. Go atomically publishes SQL candidate pointer/cohort evidence; accepting a status while leaving the pointer at base would omit that work from future copies. No suggested guard removal was applied.
 
 A135272-byte broad review remained in live reasoning after9m43; the owned client was interrupted, raw stream retained, no usable verdict or final usage assumed. A focused33819-byte review completed in375.053s with38,158 declared tokens. It found no confirmed orchestration/currentness/cleanup/selector defect in supplied boundaries. Two completed calls total80,814 declared tokens PLUS unknown interrupted usage; API requested/reported glm-5.2, not proof of backend version. No GLM tool execution or independent task acceptance is claimed.
 

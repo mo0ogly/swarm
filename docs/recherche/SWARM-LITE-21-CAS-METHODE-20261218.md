@@ -32,7 +32,7 @@ Un rejeu de trace publiée ou un recomptage reste une pièce documentaire, pas u
 - **Fiabilité** : rapporter pass^k (Yao et al., p. 4) par bras, pas seulement un taux ; à T = 0 il surestime la fiabilité.
 - **Interne** : petits effectifs (3 à 6 par bras) ; température 0 → peu de trajectoires distinctes (1 à 3 par bras) ; un seul état initial par cas.
 - **Construit** : nos scénarios sont des situations fictives simples ; la définition du défaut est la nôtre (fixée avant l’essai, mais pas validée par des tiers).
-- **Externe** : un modèle par série (GLM `glm-5.3-flash` via client Claude Code, `glm-5.2`/`skynet-raisonnement` via API) ; non transposable à d’autres modèles sans relance. Les scripts existent pour cela.
+- **Externe** : un modèle par série (GLM `glm-5.3-flash` via client Claude Code, `glm-5.2`/`glm-raisonnement` via API) ; non transposable à d’autres modèles sans relance. Les scripts existent pour cela.
 - **Instrument** : deux défauts de banc trouvés et corrigés le 18 décembre (sortie tronquée → registre fait foi ; erreur de syntaxe dans une sonde après coup). Erratums consignés.
 
 ## 4. Analyse des résultats obtenus le 18 décembre (scénarios et adaptations, GLM)
@@ -187,7 +187,7 @@ Patil et al. 2025 (BFCL) et Yao et al. (τ-bench) : lectures ciblées et fiches 
 
 ## 6. Série officielle — tableau
 
-Série officielle GLM (`glm-5.3-flash` via Claude Code ; P1-09 `glm-5.2` par API, servi `skynet-raisonnement`), 3 boucles par bras, dernière exécution propre de chaque campagne. « — » : résumé antérieur à la colonne succès, lire « défaut observé ». H01-ACTIVE : bras corrigé en « lite » (sonde sans étiquette, outil corrigé `376d662`). Preuves : `/run/media/fpizzi/SWARM2/swarm-evidence/swarm-lite-campagnes/<CAS>/<exécution>/`.
+Série officielle GLM (`glm-5.3-flash` via Claude Code ; P1-09 `glm-5.2` par API, servi `glm-raisonnement`), 3 boucles par bras, dernière exécution propre de chaque campagne. « — » : résumé antérieur à la colonne succès, lire « défaut observé ». H01-ACTIVE : bras corrigé en « lite » (sonde sans étiquette, outil corrigé `376d662`). Preuves : `/run/media/fpizzi/SWARM2/swarm-evidence/swarm-lite-campagnes/<CAS>/<exécution>/`.
 
 | Cas | Bras | Variante | n | Succès | Indicateurs | Exécution |
 |---|---|---|---|---|---|---|

@@ -15,7 +15,7 @@ Le dépôt concerné est `/home/fpizzi/workspace/swarm`, branche `feat/billing-b
 base `a09ae41`. Il contient 504 fichiers Go à la racine, tous dans le paquet
 `main`. Des modifications locales préexistantes et des fichiers non suivis sont
 présents ; ils doivent être conservés. Les guides de formation se trouvent dans
-`docs/training/casa-pizza`. Les données de mission et la documentation Skynet sont
+`docs/training/casa-pizza`. Les données de mission et la documentation GLM sont
 privées et ne font pas partie de la réorganisation.
 
 Les points d’entrée inspectés sont `main.go`, `build.sh`, `Makefile`,

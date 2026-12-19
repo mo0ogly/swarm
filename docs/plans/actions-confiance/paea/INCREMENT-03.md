@@ -32,7 +32,7 @@ protégé, graphe de compilation, interface servie, installation ou qualificatio
 ## GLM, diagnostic et intégration
 
 Un seul [appel](evidence/20261025-glm-routing-99e363e5/glm/result.json), sans retry ni watchdog global :
-route SKYNET, modèle demandé/déclaré `glm-5.2`, effort demandé low ; version backend
+route GLM, modèle demandé/déclaré `glm-5.2`, effort demandé low ; version backend
 non établie. Usage déclaré : 4 218 jetons entrée, 1 682 sortie, total 5 900 ; fin
 stop, réponse complète en 9,147 secondes. Aucun prix n’est inventé.
 

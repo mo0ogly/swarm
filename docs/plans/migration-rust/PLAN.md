@@ -8,7 +8,7 @@ Méthode : [APEX](../../../.claude/skills/apex/SKILL.md),
 L'option de service Rust anticipé en lecture seule attend une confirmation.
 Autorisation actuelle (24 octobre) : construire/installer/redémarrer par défaut
 le seul service local géré après vérification, en préservant données/missions.
-Délégations GLM/SKYNET autorisées dans le cadre borné de cette migration.
+Délégations GLM autorisées dans le cadre borné de cette migration.
 Aucun commit/push, publication, déploiement externe ou appel fournisseur métier implicite.
 
 ## Lot cockpit : statut pendant la fin d’une tentative
@@ -355,7 +355,7 @@ reçu atomiques, provenance conservée même périmée ; verdict retiré, aucun 
 Replan : candidat déplacé par installation concurrente, mêmes octets figés/retestés.
 GLM5.2 :3appels HTTP504 à600s, y compris contexte3286octets ; aucun patch/revue reçu.
 Métadonnées répondent0.111s ; cause génération/usage inconnus. Pas de quatrième appel.
-Revue externe non obtenue : owner SKYNET/outillage ; reprise après réponse complète
+Revue externe non obtenue : owner GLM/outillage ; reprise après réponse complète
 sur route visée et revue du candidat, sans prétendre une acceptation indépendante.
 [Rapport/RETEX](PREPARATION-ANSWERS-20261026.md),
 [preuves/revue bornée](evidence/20261026-preparation-answers/README.md).
@@ -547,7 +547,7 @@ modifié ; aucune installation applicative nécessaire pour ces fichiers Markdow
 non embarqués. L’historique BIBA-RUST ci-dessous reste inchangé.
 
 ## Livré localement — BIBA-RUST (G7, R09/T2), 25 octobre Paris
-Demande utilisateur : implémenter Biba Rust, GLM SKYNET autorisés sans outils.
+Demande utilisateur : implémenter Biba Rust, GLM autorisés sans outils.
 Moniteur Read/Write/Invoke I0–I3 + admission attribuée nouvel objet I2 ; identité
 locale courante, mandat/accord exact, deux effets simulés, idempotence/reprise,
 originaux/chaîne/HMAC conservés. CLI/API/page et Admin FR/EN raccordés.
@@ -582,7 +582,7 @@ Owner Codex ; aucun fournisseur métier, identité activée, commit/push/publica
 
 ### Replan1481 GLM — dépendance réseau ouverte
 3contributions code préparées ;6tentatives réseau, zéro réponse exploitable.
-DNS interne chat/api.skynet.cossi.internet échoue. Diagnostic initial de clé
+DNS interne model-endpoint.example échoue. Diagnostic initial de clé
 erroné : changer de clé n’avait pas corrigé le DNS, deuxième vague injustifiée.
 Implémentation et vérification faites par le principal, aucun résultat GLM intégré
 ni économie/facture inventée. Question réseau/VPN adressée à l’utilisateur.
@@ -978,13 +978,13 @@ snapshot compatibles. Ne pas fabriquer collections, décisions ou autorisations
 vides pour ouvrir la page. Les écritures de visite au changement de mission sont
 à préserver/refuser explicitement selon le contrat, pas à simuler.
 GLM1460 : réponse tronquée,10050tokens déclarés ; aucun patch de ce module intégré.
-Ébauches3fichiers conservées .cache/skynet-ux-controls1460 ; retrait vérifié par SHA
+Ébauches3fichiers conservées .cache/glm-ux-controls1460 ; retrait vérifié par SHA
 identiques aux sources dev19 livrées. Aucun changement runtime ni redémarrage.
 Prochain paquet GLM : adaptateur/contrat existant précis avec consommateurs fournis,
 pas création d’un nouvel écran. Tests conservés pour la fin du parcours raccordé.
 
 ## Historique1460 — proposition de commandes dans le pilote (supplantée)
-Propriétaire Codex ; un appel SKYNET borné propose native-mission-controls.js.
+Propriétaire Codex ; un appel GLM borné propose native-mission-controls.js.
 Racine intègre cockpit/adapter/asset/FR-EN/CSS et recette navigateur permanente.
 Fichiers réservés : web/native-{mission-controls,cockpit,runtime}*, service/native_admin.rs,
 locales/en.json et généré, version_history.json, tests/recette cockpit et docs FR/EN.
@@ -1421,11 +1421,11 @@ modules/exports/manifeste/documents racine. Aucun fournisseur payant, installati
 commit/push ou mission privée autorisés. Pas de port attribution/incomplete-report
 si la branche submitted ne les consomme pas. Revue/recette finale par parcours.
 
-### Ressource complémentaire autorisée — SKYNET GLM (23 octobre)
+### Ressource complémentaire autorisée — GLM (23 octobre)
 
-L'utilisateur autorise `skynet_harness` pour aider la migration. Capacité locale
-identifiée : `/home/fpizzi/.local/bin/skynet_harness`, wrapper Claude Code vers
-passerelle SKYNET ; alias configuré `glm-5.3-flash`. Clés utilisées uniquement via
+L'utilisateur autorise `glm_harness` pour aider la migration. Capacité locale
+identifiée : `/home/fpizzi/.local/bin/glm_harness`, wrapper Claude Code vers
+passerelle GLM ; alias configuré `glm-5.3-flash`. Clés utilisées uniquement via
 environnement, jamais copiées dans dépôt/prompts. Première mission : revue ciblée
 lectureseule du producteur completed/submitted et consommateur pur, outils/MCP
 désactivés, contexte borné, pas d'écriture ni autorité d'acceptation. Preuve328
@@ -1434,41 +1434,41 @@ Cette autorisation explicite complète les interdictions d'appels fournisseurs
 non autorisés ; elle n'autorise ni autre service, installation, ni budget Swarm
 implicite. Les résultats GLM sont des avis à vérifier sur les sources/tests.
 
-### Accès direct SKYNET — précision de version
+### Accès direct GLM — précision de version
 
 L’utilisateur confirme que le service interne est GLM 5.3. L’alias local
 `glm-5.3-flash` utilise actuellement l’identifiant de compatibilité `glm-5.2`
 dans la configuration LiteLLM ; l’API reprend cet identifiant. Ces métadonnées
 ne démontrent pas la version réelle du backend et ne contredisent pas, à elles
 seules, l’information fournie par l’utilisateur. Ne plus déduire la version du
-modèle de ce seul nom. Accès HTTP direct vérifié au service SKYNET, sans Claude
+modèle de ce seul nom. Accès HTTP direct vérifié au service GLM, sans Claude
 Code, clés conservées dans l’environnement. Premier essai : réponse HTTP valide
 mais aucun texte final avec 32 jetons de sortie, consommés en raisonnement ;
 confirmation avec une allocation de sortie distincte conservée dans
-`evidence/20261023-g1-status-contract/skynet-review328/`. Les consommations
+`evidence/20261023-g1-status-contract/glm-review328/`. Les consommations
 renvoyées sont des observations, pas une facture ni un tarif démontré.
 La revue complémentaire par wrapper a terminé en un tour ; ses deux remarques
 restent des hypothèses à vérifier contre les producteurs et gardes amont.
 Aucune acceptation de migration n’est déduite d’un avis GLM.
 
-### Skill personnelle SKYNET — incrément329
+### Skill personnelle GLM — incrément329
 
 Demande : faciliter les délégations GLM internes par une skill/règle.
-Réalisé : `~/.codex/skills/skynet-agents/SKILL.md`, helper direct `scripts/call.py`,
+Réalisé : `~/.codex/skills/glm-agents/SKILL.md`, helper direct `scripts/call.py`,
 tests rejouables `scripts/test_call.py` et métadonnées Codex. Propriétaire : racine.
 Règle persistée dans `~/.codex/AGENTS.md`, incluse par `~/.claude/CLAUDE.md` ;
-symlink `~/.claude/skills/skynet-agents` vérifié vers l’unique copie. La règle
+symlink `~/.claude/skills/glm-agents` vérifié vers l’unique copie. La règle
 apparaît dans les nouvelles instructions reçues ici ; cela ne démontre aucune
 mise à jour des autres sessions ni des contextes embarqués Swarm.
 
-Vérifié : réponse exacte SKYNET_DIRECT_OK par le helper, fin stop, usage déclaré
+Vérifié : réponse exacte GLM_DIRECT_OK par le helper, fin stop, usage déclaré
 261 jetons (52 entrée,209 sortie, dont203 raisonnement), sans prix supposé.
 Sept tests locaux nommés PASS : succès/contexte/empreintes, vide/tronqué/malformé
 et reprise, refus HTTP sans retry, redirection non suivie, anciennes preuves
 préservées/refus de clé dans le prompt, réponse masquée, ENOSPC/reprise atomique.
 Format skill valide. Preuves, commandes, sorties, empreintes et revue explicite
 politiques/fonctions/erreurs/documentation :
-`evidence/20261023-g1-status-contract/skynet-skill329/`.
+`evidence/20261023-g1-status-contract/glm-skill329/`.
 
 Replan final : inventaire signale une docstring manquante sur redirect_request ;
 corrigée. Échec original conservé ; équivalence AST exécutable vérifiée pour cette
@@ -1487,11 +1487,11 @@ Suite initiale inchangée : recette du parcours worker terminé/soumis.
 
 ### Copie locale GLM demandée pour LIMIER
 
-Skill dupliquée dans `/home/fpizzi/workspace/dremio_ai/.claude/skills/skynet-agents`.
+Skill dupliquée dans `/home/fpizzi/workspace/dremio_ai/.claude/skills/glm-agents`.
 Quatre fichiers identiques par SHA256 à la source personnelle ; caches Python exclus.
-Exclusion ciblée `/.claude/skills/skynet-agents` dans les deux .gitignore, modifications
+Exclusion ciblée `/.claude/skills/glm-agents` dans les deux .gitignore, modifications
 préexistantes préservées. Aucun fichier de cette skill déjà suivi dans les dépôts.
-Preuves et suivi LIMIER : `.apex/skynet-agents-local-2026-10-23/`. La copie est
+Preuves et suivi LIMIER : `.apex/glm-agents-local-2026-10-23/`. La copie est
 indépendante, sans synchronisation automatique ; aucune intégration applicative.
 
 ### Délégation GLM migration330 — lancement autorisé
@@ -1513,7 +1513,7 @@ patch obtenu ou avis exploitable n’est annoncé. Diagnostic : allocation de so
 consommée par reasoning_content ; contrôler l’effort explicite avant toute reprise,
 pas simplement augmenter l’allocation. Référence officielle :
 https://z.ai/blog/glm-5.3 (reasoning_effort low/high/max ; défaut max déclaré).
-La prise en charge par SKYNET reste à tester. Échec documentaire séparé : le chemin
+La prise en charge par GLM reste à tester. Échec documentaire séparé : le chemin
 anglais réel est docs/en/RUST-MIGRATION.md ; traduction complétée avant compilation.
 
 GLM330 repris avec effort low explicite : deux réponses finales obtenues,
@@ -1540,10 +1540,10 @@ aucun remplissage testé. Skill personnelle actualisée et copie LIMIER propagé
 après contrôle exact du manifeste initial, sans écraser de changement local.
 Les tâches GLM sont terminées ; leur gain Codex n’est pas mesuré.
 
-### Correction du contexte SKYNET demandée
+### Correction du contexte GLM demandée
 
 API annonce524288 ; ancien réglage de compaction1M corrigé dans le dépôt source
-`/home/fpizzi/workspace/skynet-install`, branche feature/s1-glm-context-limit.
+`/home/fpizzi/workspace/glm-install`, branche feature/s1-glm-context-limit.
 Menu/defaults/validation Linux et documentation cohérents ;6tests ciblés, Bash-n,
 ShellCheck error PASS, avis GLM bornés. Copie installée rendue depuis les sources,
 blocs routes/clés préservés ; fichier contexte524288 et menu public vérifiés.
@@ -1720,7 +1720,7 @@ Historique completed conservé sans remplacer la dernière tentative ; acteurs
 actifs et branches incohérentes toujours refusés. Preuve multi-workers CLI et
 profil production restent ouverts, pas de recette complète par vague. Revue
 racine quatre axes liée aux octets350 dans history350/source-review-local.json.
-Skill SKYNET complétée sur campagnes cohérentes, interfaces réelles et cadence
+Skill GLM complétée sur campagnes cohérentes, interfaces réelles et cadence
 de recette ; validation structurelle PASS. Copie LIMIER propagée après égalité
 octet pour octet avant écriture ; preuve skill-campaign-method352.json. Cela
 ne recharge pas les contextes des processus déjà démarrés.
@@ -2145,14 +2145,14 @@ et réglage sauvegardé/réouvert réellement consommé ; controls/reviewer rest
 
 ### Replan570 — huit appels arrêtés sur DNS interne indisponible
 8/8 lanceurs terminés en URLError errno-2, aucune réponse exploitable ni usage
-reçu ; aucun retry. DNS public témoin valide, DNS SKYNET introuvable ; seule
+reçu ; aucun retry. DNS public témoin valide, DNS GLM introuvable ; seule
 connexion Wi-Fi gérée active. Preuves et tâches conservées dans
 [evidence wave570](evidence/20261023-g1-status-contract/wave570/integration.md).
 Propriétaire réseau utilisateur/administrateur ; Root reprendra les huit tâches
 après restauration DNS/routage interne constatée. Aucun changement produit,
 aucune installation, aucune modification du VPN/DNS partagé. G3 reste ouvert.
 
-### Reprise571 — réseau SKYNET rétabli, huit appels demandés
+### Reprise571 — réseau GLM rétabli, huit appels demandés
 DNS interne à nouveau résolu avant lancement, précondition570 modifiée.
 Réutilisation exacte des huit tâches/contextes570 vérifiée par SHA256 ;
 preuves neuves wave571, un appel par rôle sans retry automatique.
@@ -2339,7 +2339,7 @@ du contrôle. Root doit corriger contrat général avec garde avant/après, puis
 reprendre succès/rejeu/budget et refus. Aucun reviewer favorable encore qualifié.
 
 ### Vague700 — huit rôles GLM après premier parcours reviewer689
-Skill personnelle skynet-agents ; huit missions de revue textuelle, deux appels
+Skill personnelle glm-agents ; huit missions de revue textuelle, deux appels
 HTTP simultanés sans retry automatique. Périmètres : erreurs Work, confidentialité
 du refus, négatif protocole, origine producteur, autorité planner (hypothèse),
 readback, rapport après contrôle échoué, financement/replay. Sources et empreintes
@@ -2508,7 +2508,7 @@ Gardepreview/history/absence/refus/zero intacte, pascorrectifproduit. Contrôle
 2tests ciblés puis familleprécédente sansrépéter sous-lotsfonctionnels inconnus.
 
 ###738 — transmission de méthode GLM et extraction
-Skill personnelle skynet-agents et copie Dremio existante actualisées : transmettre
+Skill personnelle glm-agents et copie Dremio existante actualisées : transmettre
 les vraies entrées None/Some et les déclarations mod/cfg/helpers, distinguer
 producteurmanuel/commandeauto. Preuves before/after738. Cela ne modifie ni requêtes
 GLM déjàenvoyées ni code contexte embarqué ; prochainscontextes doivent relire.
@@ -3095,7 +3095,7 @@ récupération managed/parcours multi-tâches. Les autres pistes restent après 
 
 ###1180 — vague suivante autorisée : conducteur web, huit agents GLM
 Reprise1170 : le pont HTTP est vérifié localement, sans conducteur serveur.
-Huit appels textuels SKYNET, deux simultanés, sortie2000low, aucun retry ni
+Huit appels textuels GLM, deux simultanés, sortie2000low, aucun retry ni
 watchdog global. Extraction, raccord serveur, bail/énumération, arrêt/reprise,
 recette publique, politiques/erreurs, contrat Go et revue du pont sont séparés.
 Aucun GLM ne modifie le dépôt. Racine réserve uniquement ce suivi et
@@ -3200,7 +3200,7 @@ preuve séquentielle des2cycles/réservations/FIFO, puis nécessité d'overrides
 le simultané ; règlement Git/conservation distincts. Pas de patch/recette produit
 par cette vague, pas de Go/LIVE/UX/restart/commit/push ; bilan offline seulement.
 
-1292 — demande utilisateur : inscrire la correction de méthode dans skynet-agents.
+1292 — demande utilisateur : inscrire la correction de méthode dans glm-agents.
 Skill personnelle et copie Claude dremio synchronisées : parcours livré avant
 répartition, propositions intégrables, intégration/tests/docs par racine après
 réponses ; aucun arrêt au rapport de vague pour une demande d'implémentation.
@@ -3305,10 +3305,10 @@ Commit demandé explicitement par l’utilisateur après1378 : sources Rust dép
 8appels directs achevés (2simultanés,0retry) :5réponses complètes,3tronquées ;297581tokens déclarés. API glm-5.2, service GLM5.3 selon utilisateur, backend non attesté.
 Aucun patch intégré : copie/procfd/fermeture incorrects, variante ordinaire cassée, assertions vides et champs inventés. Le code produit et les gardes ne changent pas.
 La vague n’a donc pas livré le worker managed. Annulation queued ajoutée explicitement au périmètre indispensable avec admission/préflight/fin et copie attribuée ; propriétaire racine.
-Skill personnelle SKYNET synchronisée avec la copie Claude : reprise par interface effective et distinction complétude/intégrabilité. Effet futur non vérifié, aucun retry supplémentaire.
+Skill personnelle GLM synchronisée avec la copie Claude : reprise par interface effective et distinction complétude/intégrabilité. Effet futur non vérifié, aucun retry supplémentaire.
 [Résultats/usage](evidence/20261024-managed-workers1380/result.json) et [diagnostic/reprise](evidence/20261024-managed-workers1380/ASSESSMENT.md). Aucun build/installation/acceptation nouvelle revendiqué.
 
-Correction utilisateur après1380 : interdiction explicite d’une clôture par bilan GLM sans code livré, inscrite et synchronisée dans la skill SKYNET personnelle/Claude ; principal responsable de reprendre directement l’implémentation. Reprise1390 en cours avec un cas public écrit, pas encore une preuve de fonctionnement.
+Correction utilisateur après1380 : interdiction explicite d’une clôture par bilan GLM sans code livré, inscrite et synchronisée dans la skill GLM personnelle/Claude ; principal responsable de reprendre directement l’implémentation. Reprise1390 en cours avec un cas public écrit, pas encore une preuve de fonctionnement.
 
 ###1390–1409 — premier worker managed manuel réellement exécuté
 Après refus des propositions1380, raccordement direct par le principal,0nouvel appel GLM.
@@ -3337,7 +3337,7 @@ Besoin : `swarm.sh build/start/restart/status/open/stop` utilise le moteur Rust,
 
 1412–1424 : recette native14 tests PASS et intégrité VERIFIED ; connexion corrigée selon Origin + champ token réels, originaux403/401 conservés. Source-managed build et probe isolé Rustdev6 PASS ; activation réelle d’abord refusée faute de configuration native (OpenFile/ENOENT, trace1418), puis initialisation publique après sauvegarde SQLite privée, contrôles/Works/événements/fournisseurs/session inchangés1420. Deux missions automatiques portaient des baux historiques non adoptables : refus moteur conservé ; découverte d’une fenêtre de faux succès du lanceur avant fermeture HTTP par le conducteur1421–1422. Correction générale : même garde d’éligibilité au préflight et à la découverte continue, lecture legacy avant service HTTP, sans mutation de baux. Fixture de non-régression/récupération ajoutée ; qualification en cours.
 
-Décision utilisateur explicite : suspendre les deux missions historiques Portail client et Actions de confiance puis activer Rust. Pauses publiques Rust1423 relues, consentement/mode et empreintes des tables de financement inchangés ; aucun SQL de mutation directe. L’utilisateur demande ensuite la reprise via GLM/SKYNET et souligne la priorité du Portail. Codex reprend par une tranche livrable issue du plan existant après installation du lanceur ; les pauses moteur ne seront pas annulées implicitement et aucun ancien bail ne sera falsifié.
+Décision utilisateur explicite : suspendre les deux missions historiques Portail client et Actions de confiance puis activer Rust. Pauses publiques Rust1423 relues, consentement/mode et empreintes des tables de financement inchangés ; aucun SQL de mutation directe. L’utilisateur demande ensuite la reprise via GLM et souligne la priorité du Portail. Codex reprend par une tranche livrable issue du plan existant après installation du lanceur ; les pauses moteur ne seront pas annulées implicitement et aucun ancien bail ne sera falsifié.
 
 1438–1439 : contrôle natif de transmission :1/9PASS,8/9FAIL (agent-workflow-body-limit-exceeded), sources et canaux conservés. Mesure initiale : planner32229/subplanner32232/worker32229 contrecap32000. Plusieurs réductions textuelles de notre propre section se sont révélées encore trop longues ; mesure du candidat complet en mémoire avant publication retenue. Règle conservée, répétitions retirées, limite non relevée : planner/worker31992, subplanner31995, reviewer18851. Marge faible : toute évolution ultérieure doit passer par le précontrôle de tailles, puis la vérification native ; consignes Codex/Claude et méthodes FR/EN actualisées. Les échecs originaux restent historiques, reprise fonctionnelle à qualifier. Cette défaillance concerne la méthode de transmission, pas une preuve d’échec HTTP.
 
@@ -3347,12 +3347,12 @@ Production locale Rust `v0.1.1-dev.9` active, binaire/processus,341 entrées eff
 
 RETEX borné : qualifier Cargo avant arrêt ; distinguer HTTP lié/prêt/conducteur ; initialiser publiquement la configuration native manquante après sauvegarde ; conserver les refus de baux et obtenir la décision avant suspension d’autres missions ; mesurer les contextes avant Cargo. Corriger les fixtures selon leurs producteurs (Origin/token/champsSQL), et conserver les faux témoins comme tels. Les notes de revue1430 ont été restaurées exactement après ajout temporaire d’un fait récent ; l’addendum1437 est séparé, anciennes empreintes conservées. Erreur d’option verify corrigée avant installation, intégrité attestée ; aucune preuve erronée n’est déclarée PASS.
 
-GLM/SKYNET1431 :2 contributions reçues et examinées, priorité portail confirmée ; API demandée/rapportée glm-5.2, backendGLM5.3 selon utilisateur non attesté. Fondations portail10 fichiers restaurés depuis reçu/candidat643c8a8 vérifiés ; prochain incrément FR/EN concret dans docs/portal-client-swarm/NEXT-INCREMENT.md, choix A/B demandé et encore en attente, aucun scaffold/compte/adoption implicite. Actions de confiance : objet attendu non résolu dans canonique,3copies et11index locaux ; aucune source saine trouvée. [Plan de reprise](../actions-confiance/reprise-stockage-20261024.md), propriétaireCodex/source de sauvegarde à identifier ; pas de suppression d’objet ni remise à zéro. Les deux pauses publiques restent effectives. Ces documents de reprise ne sont pas des changements de runtime ; pas de rebuild exigé pour leur seule restitution. Aucun commit/push/publication.
+GLM1431 :2 contributions reçues et examinées, priorité portail confirmée ; API demandée/rapportée glm-5.2, backendGLM5.3 selon utilisateur non attesté. Fondations portail10 fichiers restaurés depuis reçu/candidat643c8a8 vérifiés ; prochain incrément FR/EN concret dans docs/portal-client-swarm/NEXT-INCREMENT.md, choix A/B demandé et encore en attente, aucun scaffold/compte/adoption implicite. Actions de confiance : objet attendu non résolu dans canonique,3copies et11index locaux ; aucune source saine trouvée. [Plan de reprise](../actions-confiance/reprise-stockage-20261024.md), propriétaireCodex/source de sauvegarde à identifier ; pas de suppression d’objet ni remise à zéro. Les deux pauses publiques restent effectives. Ces documents de reprise ne sont pas des changements de runtime ; pas de rebuild exigé pour leur seule restitution. Aucun commit/push/publication.
 
 ### 1443 — reprise GLM : statut du premier worker managed
 Besoin G3/G1 : voir le worker queued puis terminé/annulé via mission status.
 Propriétaire Codex ; fichiers réservés : mission_status_historical/reports, managed_repository_worker, test/recette managed-manual-worker et documentation FR/EN. LIVE/télémétrie exclus.
-Deux appels SKYNET HTTP, sans retry : revue reçue, patch tronqué ; originaux privés .cache/skynet-managed-status1443. Identifiant API glm-5.2, GLM5.3 selon utilisateur, backend non attesté. Première invocation CLI refusée avant réseau (--summary inexistant), argument supprimé.
+Deux appels GLM HTTP, sans retry : revue reçue, patch tronqué ; originaux privés .cache/glm-managed-status1443. Identifiant API glm-5.2, GLM5.3 selon utilisateur, backend non attesté. Première invocation CLI refusée avant réseau (--summary inexistant), argument supprimé.
 Décision : preuve originale + SQL avant/après, aucun besoin de copie mutable pour observer la fin. Rapports Root non attribuables à une copie : ne pas intégrer cette proposition GLM.
 Critères : identité/état/coûts et non-validation visibles, refus preuve altérée sans mutation puis récupération, copie absente sans perte du statut, annulation réglée.
 Automatique/FIFO/retry, soumission managed/revue/intégration restent ouverts. Témoin avant correction puis parcours public en fixture, revue des octets, notes FR/EN et installation locale.
@@ -3369,7 +3369,7 @@ Suite G3/G1 : automatique/FIFO managed, retry, résultat Git immutable puis cont
 ###1447 — vague GLM : conducteur managed et FIFO
 Parcours visé G3 : serveur Rust → intention FIFO prospective → copie première tentative sous bail → worker réel → fin/règlement/lecture conservée. Deux propositions GLM bornées : attribution native automatique et chemin prospectif read-only ; Codex intègre et teste. Fichiers réservés : managed_repository(_worker), agent_launch, statut managed et recette dédiée ; aucune modification LIVE/télémétrie. Critères : preuve Binding4/FIFO réelle, source inchangée, pas de création par synchronisation seule, refus pause/provenance sans provider, exécution et libération après fin/annulation. Retry/intégration Git restent hors de ce raccordement et refusés.
 
-1448 :2réponses GLM complètes (36112jetons déclarés, sans retry). Patches corrigés avant intégration : inspect Original à Record précédait le reçu, champ Task.attempt_id inventé et premier todo arbitraire ; remplacés par Binding4 moteur à Record + chaîne complète après staging, attempts réels et sélection par identifiant. Témoin watch dev11 : refus FIFO sans création/agent. Dev12 : premier parcours réel refuse workspace-turn-candidate-invalid avant tout Agent ; cause reproduite dans candidate_worker, join("") ajoutait un slash terminal rejeté par la grammaire FIFO. Correction par assemblage des composants normaux, aucune protection retirée. Sources et refus originaux conservés .cache/skynet-managed-auto1447 ; même parcours à rejouer sur nouveau candidat.
+1448 :2réponses GLM complètes (36112jetons déclarés, sans retry). Patches corrigés avant intégration : inspect Original à Record précédait le reçu, champ Task.attempt_id inventé et premier todo arbitraire ; remplacés par Binding4 moteur à Record + chaîne complète après staging, attempts réels et sélection par identifiant. Témoin watch dev11 : refus FIFO sans création/agent. Dev12 : premier parcours réel refuse workspace-turn-candidate-invalid avant tout Agent ; cause reproduite dans candidate_worker, join("") ajoutait un slash terminal rejeté par la grammaire FIFO. Correction par assemblage des composants normaux, aucune protection retirée. Sources et refus originaux conservés .cache/glm-managed-auto1447 ; même parcours à rejouer sur nouveau candidat.
 
 1449 : le défaut de chemin corrigé permet la synchronisation FIFO ; l’essai dev13 atteint resource-preview puis refuse la prévisualisation managed physique non portée. Ce n’est pas un retry inchangé : premier verrou levé, deuxième frontière établie. Raccordement interne dédié preview_mission_worker_resources : même fence/gardes ressources/politique sous réservation, rollback, aucun faux Agent/copie/hostprobe ; prévisualisation utilisateur complète reste refusée, admission réelle inchangée. Fichiers partagés mission_supervision_store et mission_worker_dispatch annoncés, ajouts bornés. Clippy relève deux négations is_some_and non minimales dans les nouveaux lecteurs ; remplacées par is_none_or, aucun allow. Rejeu après nouvelle construction.
 
@@ -3383,7 +3383,7 @@ Recettes auto/manuelle finales :32+30assertions nommées PASS, intégrités VERI
 Binaire exécuté/341entrées/notes FR/EN et3ressources protégées conformes ; deux missions historiques restent en pause. Pas de commit/push ni fournisseur métier appelé. Plan d’autorité initial devenu obsolète corrigé selon décision utilisateur24octobre, sans nouvel accord implicite. [Preuves du pilote](evidence/20261024-managed-auto1447/installed.json).
 Suite de capacité : publier un résultat Git managed immuable puis contrôler/revoir/intégrer ; retry managed et adoption des baux historiques restent ouverts. R6/R7 et RETEX globaux non clos.
 
-1453 : revue finale SKYNET séparée complète : approve, aucun défaut matériel démontré, réserves de couverture explicites (modèle sans outils). Première réponse finale tronquée non recevable conservée ; reprise après correction du paquet (aliases E/imports et fonctions/gardes nécessaires), pas simple hausse de sortie. Collation principale des corps absents et des types réels dans evidence/20261024-managed-auto1447/review-collation.md ; pas acceptation globale ni exécution indépendante prétendue.4appels GLM dans le lot :3complets/1tronqué,133293tokens déclarés, sans retry automatique ; aucune économie ni facture inférée. Hypothèse de divergence preview/modèle non reproduite (effective_profile prend déjà model_selection) : garde de différentiel G6/G9 à considérer sur changement de policy, propriétaireCodex.
+1453 : revue finale GLM séparée complète : approve, aucun défaut matériel démontré, réserves de couverture explicites (modèle sans outils). Première réponse finale tronquée non recevable conservée ; reprise après correction du paquet (aliases E/imports et fonctions/gardes nécessaires), pas simple hausse de sortie. Collation principale des corps absents et des types réels dans evidence/20261024-managed-auto1447/review-collation.md ; pas acceptation globale ni exécution indépendante prétendue.4appels GLM dans le lot :3complets/1tronqué,133293tokens déclarés, sans retry automatique ; aucune économie ni facture inférée. Hypothèse de divergence preview/modèle non reproduite (effective_profile prend déjà model_selection) : garde de différentiel G6/G9 à considérer sur changement de policy, propriétaireCodex.
 
 ###1454 — replan du pilotage demandé par l’utilisateur
 Les anciennes lignes watch/installation contredisaient les preuves récentes.
@@ -3636,7 +3636,7 @@ originaux des deux échecs de contrôle sont conservés, pas relancés à l’id
 
 Replan1472c — lecture réelle calculée Actions confiance et partielle Portail
 réussies, puis contrôle clavier FAIL : pre sans tabindex explicite ne prend pas
-fiablement le focus. Original .cache/skynet-resume1472/installed-ui.stderr conservé.
+fiablement le focus. Original .cache/glm-resume1472/installed-ui.stderr conservé.
 Amélioration générale : focus clavier explicite et nom accessible du bloc défilant,
 sans changer contenu ni validation. Garde ajoutée à la recette permanente, labels
 installés rendus uniques par Work/langue ; candidat suivant puis même recette et
@@ -3660,10 +3660,10 @@ module :10PASS/1FAIL, ancien test exigeant ce même refus à sa ligne1312.
 Cause : assertion de périmètre devenu obsolète, pas attribution erronée observée.
 Actualisation de cette assertion ; refus incomplete/review/recovery gardés et
 parcours public absence/attribution/ambiguïté/reprise exigé avant clôture.
-Original .cache/skynet-status1475/green.stdout/stderr conservé. Owner Codex.
+Original .cache/glm-status1475/green.stdout/stderr conservé. Owner Codex.
 
 Replan1475b : cockpit404PASS, nouveau témoin CLI/HTTP échoue sur égalité totale.
-Lecture discriminante conservée dans .cache/skynet-status1475/diff-observation :
+Lecture discriminante conservée dans .cache/glm-status1475/diff-observation :
 seuls runtime.observed_at et spending.observed_at diffèrent, chaque lecture ayant
 son horloge réelle. Comparaison explicitement limitée à ces deux horloges,
 validées et conservées ; tous les autres champs doivent rester identiques.
@@ -3695,7 +3695,7 @@ Replan1478a : script de réglages refusé à l’analyse Python (point-virgule e
 début de ligne), donc aucune édition exécutée par cet essai. Scripts conservés,
 py_compile puis exécution séquentielle. Premier cargo check refuse un doublon
 pub pub(crate) dans le helper GLM rendu public ; corrigé sur signature réelle.
-Originaux .cache/skynet-preparations1478/check.stderr conservés ; tests dépendants
+Originaux .cache/glm-preparations1478/check.stderr conservés ; tests dépendants
 non lancés. Reader GLM tronqué/inventions IO rejeté ; principal implémente avec
 descripteurs possédés et enveloppe Cleanup existante. Owner Codex.
 

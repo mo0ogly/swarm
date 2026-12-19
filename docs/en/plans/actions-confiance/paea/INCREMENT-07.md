@@ -65,7 +65,7 @@ Full PA-00…13 program and final retrospective remain open.
 
 ## GLM and actual static checks
 
-One SKYNET call finished `stop`, no client cap or imposed effort: 11,736 input /
+One GLM call finished `stop`, no client cap or imposed effort: 11,736 input /
 12,666 output / 24,402 total reported tokens, 84.484 seconds. Requested/reported
 `glm-5.2` does not attest backend version. Complete producers were supplied, not
 full PA-01/03/09 criteria; review cannot establish program coverage or independence.

@@ -6,7 +6,7 @@ ci-dessous conservent la chronologie de la phase isolée, avant cette livraison.
 
 
 Origine : reprise du chantier migration, requête utilisateur « go ». Owner : Codex,
-GLM SKYNET pour propositions sans outils. Biba et SCALING S2 restent réservés aux
+GLM pour propositions sans outils. Biba et SCALING S2 restent réservés aux
 sessions concernées. Base observée : dev74, Git d566ed35, checkout modifié conservé.
 
 ## Besoin et critères

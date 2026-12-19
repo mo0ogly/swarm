@@ -34,7 +34,7 @@ refusé après revue et le statut HTTP protégé a renvoyé 501 après publicati
 
 Critères entièrement vérifiés à l’ouverture : 0/4. Les preuves de l’audit
 constituent les témoins de départ, avec un scénario en échec conservé.
-Le coordinateur Codex intègre et vérifie un paquet de proposition SKYNET
+Le coordinateur Codex intègre et vérifie un paquet de proposition GLM
 borné au statut Rust. Le paquet exclut l’UX, les données de mission et la
 publication. Les essais et les révisions de plan seront rattachés ici.
 

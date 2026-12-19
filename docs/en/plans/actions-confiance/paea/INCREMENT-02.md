@@ -5,7 +5,7 @@
 
 On October 25, 2026 the user authorized continuing “with glm”. The prior instruction
 to avoid compiling while their other session is active remains in force. Codex
-applies APEX/replan and personal `skynet-agents`; direct HTTP delegation gives the
+applies APEX/replan and personal `glm-agents`; direct HTTP delegation gives the
 model no tools, repository access, integration rights or acceptance authority.
 
 ## Decision and result

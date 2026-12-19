@@ -183,7 +183,7 @@ image; installation only in a container's writable layer does not survive recrea
 Host-installed commands are not automatically available in the container.
 `providers config init` discovers known commands only when it creates the configuration;
 it does not overwrite an existing file. After adding a provider, review and update
-`/workspace/.swarm/providers.json`. The `skynet_harness` model adapter recognizes
+`/workspace/.swarm/providers.json`. The GLM launcher model adapter recognizes
 that executable when installed and configured; recognition is not installation
 or a full qualification test.
 

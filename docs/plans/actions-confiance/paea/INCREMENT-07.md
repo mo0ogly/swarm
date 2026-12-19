@@ -4,7 +4,7 @@
 
 ## Résultat réel et décision de reprise
 
-Reprise autorisée « go next », méthode APEX/replan et contribution GLM SKYNET.
+Reprise autorisée « go next », méthode APEX/replan et contribution GLM.
 La comparaison des incréments 05/06 ne rattache pas une observation à son action.
 Le décodeur `decode_receipt` valide seulement la représentation. Deux approches :
 créer un nouveau reçu/service autonome, ou réutiliser action canonique, reçu et
@@ -88,7 +88,7 @@ PA-00…13 et le RETEX restent ouverts.
 
 ## Contribution GLM et contrôles effectivement réalisés
 
-Un appel SKYNET terminé `stop`, sans plafond client ni effort imposé :
+Un appel GLM terminé `stop`, sans plafond client ni effort imposé :
 11 736 jetons d’entrée, 12 666 de sortie, 24 402 total déclarés, 84,484 secondes.
 Modèle API demandé/déclaré `glm-5.2`, sans attestation du backend. GLM a reçu les
 producteurs complets, mais pas le texte intégral PA-01/03/09 : sa revue porte sur

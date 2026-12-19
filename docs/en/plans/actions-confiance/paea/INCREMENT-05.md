@@ -50,7 +50,7 @@ without implying Cargo/Rustdoc or independent acceptance.
 
 ## GLM and resumption
 
-One authorized SKYNET call finished `stop`, no client cap or effort imposed:
+One authorized GLM call finished `stop`, no client cap or effort imposed:
 7,656 input / 30,301 output / 37,957 total reported tokens, 162.217 seconds.
 Requested/reported ID `glm-5.2` does not establish backend version. Its Python
 proposal is historical after user correction, not a review of final Rust. Codex

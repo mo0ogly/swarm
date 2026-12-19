@@ -75,8 +75,8 @@ Les **neuf tests du lanceur** passent sur un serveur HTTP local de fixture :
 [sorties originales](evidence/20261025-glm-verifier-fadc9ff1/client-cap-tests.stderr),
 [commande et résultat](evidence/20261025-glm-verifier-fadc9ff1/client-cap-tests.json).
 Ils vérifient aussi refus sans envoi, reprise, secret expurgé, redirection refusée,
-originaux préservés et absence de retry. Ces neuf tests ne sont pas des appels SKYNET.
-La skill personnelle `skynet-agents` est actualisée avec la méthode `skill-creator`.
+originaux préservés et absence de retry. Ces neuf tests ne sont pas des appels GLM.
+La skill personnelle `glm-agents` est actualisée avec la méthode `skill-creator`.
 Les fichiers personnels et leurs originaux sont inventoriés dans la revue finale.
 Cette transmission persistante ne modifie pas les processus déjà démarrés.
 

@@ -3,7 +3,7 @@
 1. Autorisation : Fabrice, 7 novembre 2026, développement avec GLM supervisé jusqu'aux preuves, Biba et documentation compris.
 2. Périmètre : PoC Rust exécutable isolé, effets en mémoire ; aucune mission, configuration, identité ou donnée active modifiée.
 3. Propriétaire : Codex supervise/intègre/vérifie ; GLM propose le code sans outils ; Fabrice reste propriétaire des choix produit.
-4. Méthodes : replan et APEX ; skill skynet-agents, tâche unique bornée, vrai suivi processus/flux/issue.
+4. Méthodes : replan et APEX ; skill glm-agents, tâche unique bornée, vrai suivi processus/flux/issue.
 5. Options : modifier les mandats Trust livrés et raccorder leur contexte natif, ou éprouver d'abord le contrat dans un exécutable de référence isolé.
 6. Choix : PoC isolé, proportionné à la demande ; les commandes Trust inspectées n'exposent pas de tâche/tentative et de nombreux fichiers moteur sont modifiés par ailleurs.
 7. Réutilisation : vrai `swarm_engine::check_biba` et types exportés ; aucune copie du moniteur Biba, aucun niveau client auto-authentifiant.
