@@ -149,6 +149,69 @@ pub(super) fn scan_entry(root: &RootStore, raw: &[u8]) -> Result<Option<Admissio
 /// unobserved disappearance from being interpreted as a fresh admission.
 const PUBLICATION_EVENT: &str = "blp-admission-publication-v1";
 
+/// The public Trust export carries only a commitment to the recorded turn
+/// selector, never the preparation, provider, original prompt or credentials.
+fn publication_scope(preparation: &str, provider: &str, request_hash: &str) -> Result<String, E> {
+    trust::digest(&json!({"domain":"blp-admission-scope-v1",
+        "preparation":preparation,"provider":provider,"request_hash":request_hash})).map_err(failure)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PublicationWitness {
+    schema_version: u32,
+    kind: String,
+    admission_id: String,
+    receipt_digest: String,
+    request_scope: String,
+}
+
+/// Observe the validated local journal even if no receipt file is visible.
+/// A retained commitment matching a recorded turn prevents legacy fallback
+/// when its receipt disappeared. Historical Roots with no journal/event
+/// remain eligible for their existing checks. No external freshness claim.
+/// Caller owns the existing material/egress guard; this read starts no writer.
+pub(super) fn require_publication_custody(
+    root: &RootStore, preparation: &str, turns: &[crate::PreparationTurn],
+) -> Result<(), E> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let raw = match root.directory.read_bounded(super::trust_store::STATE, super::trust_store::MAX_STATE) {
+        Ok(raw) => raw,
+        Err(e) if absent(&e) => return Ok(()),
+        Err(e) => return Err(E::Storage(e)),
+    };
+    let state = State::decode(&raw).map_err(failure)?;
+    state.validate().map_err(failure)?;
+    state.require_supported().map_err(failure)?;
+    let scopes = turns.iter().map(|t| publication_scope(preparation, &t.provider, &t.request_hash))
+        .collect::<Result<std::collections::BTreeSet<_>, _>>()?;
+    for event in state.evidence.iter().filter(|e| e.kind == PUBLICATION_EVENT) {
+        let encoded = state.originals.get(&event.original_digest)
+            .ok_or(E::Refused("blp-admission-record-invalid"))?;
+        let original = STANDARD.decode(encoded)
+            .map_err(|e| super::preparation_read::cause("blp-admission-record-invalid", e))?;
+        let witness: PublicationWitness = swarm_wire_json::decode(&original).map_err(|e| failure(e.into()))?;
+        if witness.schema_version != 1 || witness.kind != PUBLICATION_EVENT
+            || witness.admission_id != event.object_id || witness.receipt_digest != event.content_digest
+            || trust::hash(&original) != event.original_digest
+            || witness.request_scope.len() != 64
+            || !witness.request_scope.bytes().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+        {
+            return Err(E::Refused("blp-admission-record-invalid"));
+        }
+        if scopes.contains(&witness.request_scope) {
+            let name = filename(&witness.admission_id)?;
+            match root.directory.read_native_receipt(&name) {
+                Ok(bytes) if trust::hash(&bytes) == witness.receipt_digest => {}
+                Ok(_) => return Err(E::Refused("blp-admission-record-invalid")),
+                Err(e) if absent(&e) => return Err(E::Refused("blp-admission-recovery-required")),
+                Err(e) => return Err(E::Storage(e)),
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Find one retained commitment in the current, validated Trust state.
 /// Conflicting duplicate evidence is an integrity refusal, never replay.
 fn publication_digest<'a>(state: &'a State, id: &str) -> Result<Option<&'a str>, E> {
@@ -189,7 +252,9 @@ fn record_publication(root: &RootStore, state: &mut State,
     }
     let raw = trust::encoded(&json!({"schema_version":1,
         "kind":PUBLICATION_EVENT,"admission_id":admission.admission_id,
-        "receipt_digest":digest})).map_err(failure)?;
+        "receipt_digest":digest,
+        "request_scope":publication_scope(&admission.captured.preparation_id,
+            &admission.captured.provider, &admission.captured.request_hash)?})).map_err(failure)?;
     let command: trust::command::Command = swarm_wire_json::decode(b"{}").map_err(|e| failure(e.into()))?;
     trust::operations::append(state, PUBLICATION_EVENT, &command, actor,
         &admission.admission_id, &digest, "recorded",

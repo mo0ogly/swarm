@@ -72,6 +72,7 @@
         "test use_proposal_refuses_divergent_answered_turn_status ... ok",
         "test legacy_send_refuses_conflicting_bf25_turn_name ... ok",
         "test legacy_send_refuses_bf25_only_turn_name ... ok",
+        "test fresh_admission_double_loss_must_not_silently_republish ... ok",
         "confidential_admission_is_fixed_authenticated_and_never_dispatchable",
         "transport_decision_is_fixed_authorized_and_never_emissive",
         "0 failed"

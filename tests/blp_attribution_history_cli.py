@@ -152,6 +152,9 @@ def admission_evidence_only(before, after, admission_id):
     if any(originals_after[k] != v for k, v in originals_before.items()):
         return False
     raw = base64.b64decode(originals_after[original], validate=True)
-    return (hashlib.sha256(raw).hexdigest() == original and json.loads(raw) ==
+    witness = json.loads(raw)
+    scope = witness.pop("request_scope", "")
+    return (len(scope) == 64 and all(c in "0123456789abcdef" for c in scope)
+            and hashlib.sha256(raw).hexdigest() == original and witness ==
             {"schema_version": 1, "kind": "blp-admission-publication-v1",
              "admission_id": admission_id, "receipt_digest": event.get("content_digest")})

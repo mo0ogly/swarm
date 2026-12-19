@@ -689,3 +689,13 @@ Les erreurs de publication conservent leur état connu ou incertain.
 Cette garde locale ne démontre ni l’indépendance hors restauration du registre,
 ni la détection de la disparition des deux pièces par tout lecteur ou émetteur.
 Le raccord au checkpoint extérieur et à Native 4 reste ouvert.
+
+Le témoin local inclut aussi une empreinte de la préparation, du fournisseur
+et de la référence de requête effectivement capturée. Le lecteur et le dernier
+contrôle transport consultent les engagements du journal validé avant la voie
+historique. La disparition du reçu correspondant entraîne
+`blp-admission-recovery-required`, même si les noms producteurs sont tous
+absents. Le digest public ne publie pas les valeurs originales. Une pièce
+corrompue refuse; un Root historique sans événement pertinent conserve son
+traitement existant. Ce contrôle ne prouve toujours pas un checkpoint
+indépendant du Root restauré.

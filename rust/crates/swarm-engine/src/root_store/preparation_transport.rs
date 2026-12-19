@@ -138,6 +138,7 @@ fn authorize_transport(
             protected_history = true;
         }
     }
+    super::preparation_admission::require_publication_custody(root, &p.id, &history)?;
     if matched.is_empty() {
         // A new event can carry an earlier classified answer in its prompt.
         if protected_history {

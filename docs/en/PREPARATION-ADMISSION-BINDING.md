@@ -645,3 +645,12 @@ Publication failures preserve their known or uncertain outcome.
 The local guard does not establish independent retention outside restoration,
 or detection of both missing files by every reader or sender. External checkpoint
 and Native 4 integration remain open.
+
+The local witness also carries a digest of the preparation, provider, and
+captured request reference. Reader and last-use transport checks consult the
+validated journal commitments before taking the historical path. A missing
+matching receipt refuses with `blp-admission-recovery-required`, even when
+both producer names are absent. The public digest does not publish original
+values. Corrupt evidence refuses; a historical Root without a relevant event
+retains its existing handling. This still does not establish a checkpoint
+independent of a restored Root.

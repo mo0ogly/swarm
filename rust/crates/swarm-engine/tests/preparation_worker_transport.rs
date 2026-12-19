@@ -424,6 +424,27 @@ fn worker_gate_refuses_unauthorized_and_passes_bound_sends() {
         &turn.id, &token, "https://example.invalid/v1", "fixed-model", &prompt,
     );
     gate().unwrap();
+    // Hide the pair only in the owned fixture, then recheck the native worker
+    // and the public reader with the publication event still retained.
+    let hidden_receipt = dir.join("fixture-hidden-receipt");
+    let hidden_companion = dir.join("fixture-hidden-companion");
+    let receipt_bytes = fs::read(&receipt).unwrap();
+    let companion_bytes = fs::read(&companion).unwrap();
+    fs::rename(&receipt, &hidden_receipt).unwrap();
+    fs::rename(&companion, &hidden_companion).unwrap();
+    let worker_outcome = gate().map(|_| "accepted".to_owned()).unwrap_or_else(codes);
+    let reader_outcome = f.root.preparation_dialogue(&f.preparation.id, None)
+        .map(|_| "accepted".to_owned()).unwrap_or_else(codes);
+    fs::rename(&hidden_receipt, &receipt).unwrap();
+    fs::rename(&hidden_companion, &companion).unwrap();
+    assert_eq!(fs::read(&receipt).unwrap(), receipt_bytes);
+    assert_eq!(fs::read(&companion).unwrap(), companion_bytes);
+    println!("DOUBLE_LOSS_WORKER {worker_outcome}");
+    println!("DOUBLE_LOSS_READER {reader_outcome}");
+    assert!(worker_outcome.contains("blp-admission-recovery-required")
+        && reader_outcome.contains("blp-admission-recovery-required"),
+        "retained publication must prevent historical fallback");
+    gate().unwrap();
     // Even the bound HTTP witness cannot authorize a different transport.
     let blocker = f.path.join("preparation-cli");
     fs::write(&blocker, b"no helper").unwrap();
@@ -575,6 +596,17 @@ fn worker_cli_refuses_unattributed_destination_before_workspace() {
         assert!(matches!(result, Err(swarm_engine::RootStoreError::Refused(code)) if code == expected));
         denied();
     }
+    let held_receipt = dir.join("held-receipt-for-recovery");
+    let held_companion = dir.join("held-companion-for-recovery");
+    fs::rename(&receipt, &held_receipt).unwrap();
+    fs::rename(&companion, &held_companion).unwrap();
+    let result = run();
+    fs::rename(&held_companion, &companion).unwrap();
+    fs::rename(&held_receipt, &receipt).unwrap();
+    assert!(matches!(result, Err(swarm_engine::RootStoreError::Refused(
+        "blp-admission-recovery-required"
+    ))));
+    denied();
     assert_eq!(fs::read(&blocker).unwrap(), b"no helper");
     assert_eq!(read_reservations(&f.path), before);
     let Err(swarm_engine::RootStoreError::Refused(code)) = run() else {

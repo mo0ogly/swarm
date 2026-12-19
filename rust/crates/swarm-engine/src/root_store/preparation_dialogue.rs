@@ -133,6 +133,7 @@ pub(super) fn reader_verdict(store:&super::RootStore,db:&Connection,p:&Preparati
             matched.push(admission);
         }
     }
+    super::preparation_admission::require_publication_custody(store, &p.id, turns)?;
     if matched.is_empty() {
         // Legacy path: no admitted classified intent matches this frontier's
         // recorded turns; the caller serves its already-read material as before.
