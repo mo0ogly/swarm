@@ -29,7 +29,48 @@ struct Stop {
     coordinator: String,
     client: PathBuf,
     client_sha256: String,
+    client_origin: Option<ClientOrigin>,
     reconciled_turn: Option<String>,
+}
+/// Explicit opt-in. Previously pinned CLI observations remain readable.
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ClientOrigin {
+    Desktop,
+}
+
+/// Resolve the Desktop-provided executable only. Never select another client through PATH.
+fn desktop_path() -> Result<PathBuf> {
+    let raw = PathBuf::from(
+        env::var_os("CODEX_APP_RUNTIME_CLI_PATH").context("Desktop client unavailable")?,
+    );
+    ensure!(raw.is_absolute(), "absolute Desktop path required");
+    let path = raw.canonicalize()?;
+    ensure!(
+        path.file_name().is_some_and(|x| x == "codex") && path.is_file(),
+        "invalid Desktop client"
+    );
+    Ok(path)
+}
+/// Read the installed Desktop image, without launching it or touching a ledger.
+pub fn desktop_identity() -> Result<Value> {
+    let path = desktop_path()?;
+    Ok(json!({"client_origin":"desktop","client":path,"client_sha256":hash(&read(&path)?)}))
+}
+/// Refuse installation drift before reserving or starting. The coordinator pins
+/// the trusted digest independently. This is not a guarantee against hostile replacement.
+fn check_image(stop: &Stop) -> Result<()> {
+    if stop.client_origin.is_some() {
+        ensure!(
+            desktop_path()? == stop.client,
+            "selected client differs from Desktop"
+        );
+    }
+    ensure!(
+        hash(&read(&stop.client)?) == stop.client_sha256,
+        "Codex executable changed"
+    );
+    Ok(())
 }
 /// Codex expects a UUID here. Never fall back to a named or most-recent chat.
 fn uuid(s: &str) -> bool {
@@ -126,10 +167,7 @@ fn observation(root: &Path, s: &Source, key: &str) -> Result<(Stop, String)> {
 pub fn config(root: &Path, repo: &Path, s: &Source, key: &str) -> Result<Value> {
     let (stop, stamp) = observation(root, s, key)?;
     reconcile(mandate(s)?, &stop.turn, stop.reconciled_turn.as_deref())?;
-    ensure!(
-        hash(&read(&stop.client)?) == stop.client_sha256,
-        "wrong Codex image before reservation"
-    );
+    check_image(&stop)?;
     Ok(
         json!({"session":s.thread,"project":s.project,"argv":[env::current_exe()?,"codex-client",root,repo,key,s.revision.to_string(),stamp,"{session}"]}),
     )
@@ -172,10 +210,7 @@ pub fn client(args: &[String]) -> Result<Value> {
             && env::current_dir()? == Path::new(&s.project),
         "stale native launch"
     );
-    ensure!(
-        hash(&read(&stop.client)?) == stop.client_sha256,
-        "Codex executable changed"
-    );
+    check_image(&stop)?;
     reconcile(mandate(&s)?, &stop.turn, stop.reconciled_turn.as_deref())?;
     let envelope = run(&[
         "claim".into(),
@@ -194,12 +229,14 @@ pub fn client(args: &[String]) -> Result<Value> {
                 == "claimed",
         "assignment changed before native call"
     );
+
+    let prompt=format!("Reprise autorisée en lecture seule après le tour {}. Vérifie le mandat courant et le fil avant toute action. Tâche {} tentative {} révision {}. Empreinte du rapport {}. Enveloppe Lite {}. Rends le livrable dans ce fil avec la référence du premier acte vérifiable. Aucun droit nouveau, aucune auto-acceptation.",stop.turn,s.task,s.attempt,rev,s.report_sha256,envelope);
+    check_image(&stop)?;
     reconcile(
         mandate(&current)?,
         &stop.turn,
         stop.reconciled_turn.as_deref(),
     )?;
-    let prompt=format!("Reprise autorisée en lecture seule après le tour {}. Vérifie le mandat courant et le fil avant toute action. Tâche {} tentative {} révision {}. Empreinte du rapport {}. Enveloppe Lite {}. Rends le livrable dans ce fil avec la référence du premier acte vérifiable. Aucun droit nouveau, aucune auto-acceptation.",stop.turn,s.task,s.attempt,rev,s.report_sha256,envelope);
     let child = Command::new(&stop.client)
         .args(["exec", "resume", "--json", thread, "-"])
         .env_remove("SWARM_LITE_LAB_DIR")
@@ -211,7 +248,7 @@ pub fn client(args: &[String]) -> Result<Value> {
         .map_err(Failure::spawn)?;
     drop(lock);
     diagnostic::observe(child, &prompt, thread)?;
-    let witness = json!({"thread":thread,"previous_turn":stop.turn,"task":key,"revision":s.revision,"client_turn":"completed","effect":"requires_independent_review"});
+    let witness = json!({"client_sha256":stop.client_sha256,"desktop":stop.client_origin.is_some(),"attempt":s.attempt,"report_sha256":s.report_sha256,"thread":thread,"previous_turn":stop.turn,"task":key,"revision":s.revision,"client_turn":"completed","effect":"requires_independent_review"});
     save(&root.join("native.json"), &serde_json::to_vec(&witness)?).map_err(Failure::witness)?;
     Ok(witness)
 }

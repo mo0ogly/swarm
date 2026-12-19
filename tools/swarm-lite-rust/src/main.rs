@@ -61,6 +61,9 @@ fn reviewed(root: &Path, s: &Source, key: &str) -> Result<(ResultRef, Vec<u8>)> 
 /// Consume an explicit event. The coordinator and the source publisher share a directory lock.
 /// A stale event cannot select a newer assignment. A worker only needs the result subcommand.
 fn run(a: &[String]) -> Result<Value> {
+    if matches!(a,[op] if op=="desktop-identity") {
+        return native::desktop_identity();
+    }
     if a.first().is_some_and(|op| op == "codex-client") {
         return native::client(a);
     }

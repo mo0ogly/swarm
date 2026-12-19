@@ -314,3 +314,38 @@ fn fire_preserves_redacted_callback_failure() {
         "awaiting_approval"
     );
 }
+
+/// Resolve a real fixture file, never execute it, and reject a missing or relative pin.
+#[test]
+fn desktop_identity_is_explicit_and_never_uses_path() {
+    let tmp = tempfile::tempdir_in(env::var("PQ02_TEST_ROOT").unwrap()).unwrap();
+    let client = tmp.path().join("codex");
+    fs::write(&client, b"abc").unwrap();
+    let identity = ok(Command::new(BIN)
+        .arg("desktop-identity")
+        .env("CODEX_APP_RUNTIME_CLI_PATH", &client)
+        .output()
+        .unwrap());
+    assert_eq!(identity["client_origin"], "desktop");
+    assert_eq!(identity["client"], client.to_str().unwrap());
+    assert_eq!(
+        identity["client_sha256"],
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    refused(
+        Command::new(BIN)
+            .arg("desktop-identity")
+            .env_remove("CODEX_APP_RUNTIME_CLI_PATH")
+            .output()
+            .unwrap(),
+        "Desktop client unavailable",
+    );
+    refused(
+        Command::new(BIN)
+            .arg("desktop-identity")
+            .env("CODEX_APP_RUNTIME_CLI_PATH", "codex")
+            .output()
+            .unwrap(),
+        "absolute Desktop path required",
+    );
+}
