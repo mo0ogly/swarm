@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -IB tools/agent-workflows/swarm-lite/prompt_hook.py"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -7,6 +7,10 @@
     },
     "items": [
       {
+        "fr": "Les revues en lecture seule confiées et prêtes dans Swarm peuvent passer par Swarm-Lite (skill swarm-lite-handoff, consigne d’une ligne dans le contrat embarqué, exemples de hooks inactifs) ; Swarm garde seul les autorisations, la disponibilité et l’acceptation.",
+        "en": "Assigned, ready read-only Swarm reviews may go through Swarm-Lite (swarm-lite-handoff skill, one-line rule in the embedded contract, inactive hook examples); Swarm alone keeps authority, readiness and acceptance."
+      },
+      {
         "fr": "Les nouvelles ancres de preuve de confiance portent une signature hybride Ed25519 et ML-DSA-65. Les ancres antérieures restent vérifiables et leur verdict indique « ed25519 » et « post_quantum » faux ; une ancre classique est refusée après un point de contrôle hybride.",
         "en": "New trust evidence anchors carry a hybrid Ed25519 and ML-DSA-65 signature. Earlier anchors stay verifiable and their verdict states \"ed25519\" with \"post_quantum\" false; a classical anchor is refused after a hybrid checkpoint."
       },

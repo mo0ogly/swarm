@@ -60,6 +60,7 @@ Open Codex or Claude **in this repository**, then invoke a method:
 | Verify the affected flow after a fix | `$verify-fix` | `/verify-fix` |
 | Recover an existing blocked plan | `$replan` | `/replan` |
 | Explain outcomes and prioritize improvements | `$retex-analyzer` | `/retex-analyzer` |
+| Hand off an assigned, ready read-only Swarm review through Swarm-Lite | `$swarm-lite-handoff` | `/swarm-lite-handoff` |
 
 Examples to enter in the conversation:
 
