@@ -60,6 +60,7 @@ Ouvrez Codex ou Claude **dans ce dépôt**, puis utilisez la commande adaptée :
 | Vérifier le parcours après une correction | `$verify-fix` | `/verify-fix` |
 | Reprendre un plan bloqué | `$replan` | `/replan` |
 | Comprendre les résultats et prioriser la suite | `$retex-analyzer` | `/retex-analyzer` |
+| Transmettre par Swarm-Lite une revue en lecture seule confiée et prête dans Swarm | `$swarm-lite-handoff` | `/swarm-lite-handoff` |
 
 Exemples à saisir dans la conversation :
 
