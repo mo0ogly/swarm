@@ -1201,7 +1201,8 @@ impl RootStore {
     ) -> Result<PreparationTurn, E> {
         let identity = crate::SupervisorIdentity::current()
             .map_err(|e| cause("preparation-worker-identity", e))?;
-        let at = environment.timestamp().map_err(E::Runtime)?;
+        // One timestamp for a real transition, including transaction retries.
+        let clock = std::cell::RefCell::new((environment, None::<String>));
         self.preparation_call_tx(|db, settings| {
             let (mut t, n) = turn(db, id)?;
             if t.supervisor_pid != identity.pid()
@@ -1223,7 +1224,16 @@ impl RootStore {
                 "failed"
             }
             .into();
-            t.ended_at = at.clone();
+            let mut clock = clock.borrow_mut();
+            t.ended_at = match &clock.1 {
+                Some(at) => at.clone(),
+                None => {
+                    let at = clock.0.timestamp().map_err(E::Runtime)?;
+                    clock.1 = Some(at.clone());
+                    at
+                }
+            };
+            drop(clock);
             if let Some(raw) = answer.filter(|_| !stopping) {
                 #[derive(Deserialize)]
                 #[serde(deny_unknown_fields)]
