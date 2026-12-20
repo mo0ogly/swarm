@@ -32,6 +32,96 @@ pub(super) struct Witness<'a> {
     pub data: &'a Value,
 }
 
+/// The immutable row fields observed by the actual capture producer. Later
+/// process status, answer and usage are not part of this initial witness.
+#[derive(serde::Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct TurnIdentity {
+    id: String,
+    preparation_id: String,
+    created_at: String,
+    revision: i64,
+    method_hash: String,
+    provider: String,
+    provider_digest: String,
+    request_hash: String,
+    question: String,
+    context_mode: String,
+    target: String,
+    model_route: Option<Box<crate::ModelRoute>>,
+    timeout_seconds: i64,
+    timeout_maximum: i64,
+}
+impl From<&crate::PreparationTurn> for TurnIdentity {
+    fn from(turn: &crate::PreparationTurn) -> Self {
+        Self {
+            id: turn.id.clone(), preparation_id: turn.preparation_id.clone(),
+            created_at: turn.created_at.clone(), revision: turn.revision,
+            method_hash: turn.method_hash.clone(), provider: turn.provider.clone(),
+            provider_digest: turn.provider_digest.clone(), request_hash: turn.request_hash.clone(),
+            question: turn.question.clone(), context_mode: turn.context_mode.clone(),
+            target: turn.target.clone(), model_route: turn.model_route.clone(),
+            timeout_seconds: turn.timeout_seconds, timeout_maximum: turn.timeout_maximum,
+        }
+    }
+}
+
+/// Private initial producer witness retained from the actual capture callback.
+/// Never serializes the public turn DTO as a source of prompt bytes: that DTO
+/// omits the prompt. Exact original assembly inputs are the expected source.
+/// Initial monitor must be absent; later worker metadata has its own contract.
+/// No Debug, credentials, rights, publication or independent custody proof.
+#[derive(serde::Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct WitnessSource {
+    turn: TurnIdentity,
+    root: RootInstanceIdentity,
+    nonce: String,
+    settings_digest: String,
+    provider_source: String,
+    project: Option<crate::ProjectContext>,
+    policy: SavedPolicy,
+    context: Option<String>,
+    instructions: String,
+    plan: Option<String>,
+    data: Value,
+}
+impl WitnessSource {
+    /// Capture the initial inputs before rollback; never infer them from the
+    /// object to be checked. The prospective caller protects these bytes.
+    pub(super) fn capture(w: &Witness<'_>) -> Result<Self, E> {
+        if w.monitor.is_some() {
+            return Err(E::Refused("preparation-native4-witness-phase"));
+        }
+        Ok(Self {
+            turn: TurnIdentity::from(w.turn), root: w.root.clone(),
+            nonce: w.nonce.into(), settings_digest: w.settings_digest.into(),
+            provider_source: w.provider_source.into(), project: w.project.cloned(),
+            policy: w.policy.clone(), context: w.context.map(str::to_owned),
+            instructions: w.instructions.into(), plan: w.plan.map(str::to_owned), data: w.data.clone(),
+        })
+    }
+
+    /// Check the actual prospective row and Native4 object using expected
+    /// inputs from the retained producer. Linkage must be independently
+    /// reconstructed from the original request by the caller. No I/O.
+    pub(super) fn verify_substitute(
+        &self, send: &[u8], principal: &str, admission_event: &str,
+        binding: &Binding, turn: &crate::PreparationTurn, native: &[u8],
+    ) -> Result<ExpectedCapture, E> {
+        if TurnIdentity::from(turn) != self.turn {
+            return Err(E::Refused("preparation-native4-witness-turn-mismatch"));
+        }
+        verify_native4(native, &Witness {
+            send, principal, admission_event, receipt_binding: binding, turn,
+            root: &self.root, nonce: &self.nonce, settings_digest: &self.settings_digest,
+            provider_source: &self.provider_source, project: self.project.as_ref(),
+            policy: &self.policy, monitor: None, context: self.context.as_deref(),
+            instructions: &self.instructions, plan: self.plan.as_deref(), data: &self.data,
+        })
+    }
+}
+
 #[derive(serde::Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Native4 {
@@ -1089,6 +1179,23 @@ mod tests {
             // Built exclusively from the witness; no tested JSON is a source.
             let built = native4_bytes(w).unwrap();
             let expected = verify_native4(&built, w).unwrap();
+            let original = WitnessSource::capture(w).unwrap();
+            let encoded = crate::encode_model(&original).unwrap();
+            let retained: WitnessSource = serde_json::from_slice(&encoded).unwrap();
+            let reconstructed = retained.verify_substitute(
+                w.send, w.principal, w.admission_event, w.receipt_binding, w.turn, &built,
+            ).unwrap();
+            assert_eq!(expected.encode().unwrap(), reconstructed.encode().unwrap());
+            let mut changed_turn = w.turn.clone();
+            changed_turn.method_hash = "substituted".into();
+            assert!(matches!(retained.verify_substitute(
+                w.send, w.principal, w.admission_event, w.receipt_binding, &changed_turn, &built,
+            ), Err(E::Refused("preparation-native4-witness-turn-mismatch"))));
+            let mut changed_source: WitnessSource = serde_json::from_slice(&encoded).unwrap();
+            changed_source.instructions.push_str(" substituted");
+            assert!(changed_source.verify_substitute(
+                w.send, w.principal, w.admission_event, w.receipt_binding, w.turn, &built,
+            ).is_err());
             // Reading the historical fixture bytes yields the same capture.
             let raw = serde_json::to_vec(&valid).unwrap();
             let from_fixture = verify_native4(&raw, w).unwrap();
@@ -1676,6 +1783,20 @@ mod tests {
             let bytes = expected.encode().unwrap();
             let framed = crate::native_receipt::encode(&bytes).unwrap();
             let raw = ADMISSION_REQUEST;
+            let egress = root.directory.reserve_preparation_egress(true).unwrap();
+            let lock = root.directory.reserve_trust(true).unwrap();
+            let mut publication = None;
+            let stage = |publication: &mut Option<&'static str>, input: &str| {
+                expected.stage_original(&root, &binding, &state, "subject", input.as_bytes(), publication)
+            };
+            assert_eq!(stage(&mut publication, raw).unwrap(), bytes);
+            assert_eq!(publication, Some("admission-original-staged"));
+            assert_eq!(stage(&mut publication, raw).unwrap(), bytes);
+            let different = format!("{raw} ");
+            assert!(matches!(stage(&mut publication, &different),
+                Err(E::Refused("blp-admission-event-conflict"))));
+            let original_name = expected.original_filename().unwrap();
+            let original_frame = root.directory.read(&original_name).unwrap();
             let verify = |store: &crate::root_store::RootStore, snapshot: &Snapshot<'_>, input: &str| {
                 expected.verify_stored(store, &binding, snapshot, "subject", input.as_bytes())
             };
@@ -1684,6 +1805,15 @@ mod tests {
                 verify(&root, &state, raw).unwrap();
             };
             restore();
+            root.directory.remove(&original_name).unwrap();
+            assert!(matches!(verify(&root, &state, raw),
+                Err(E::Refused("blp-admission-recovery-required"))));
+            assert!(matches!(stage(&mut publication, raw),
+                Err(E::Refused("blp-admission-recovery-required"))));
+            root.directory.publish(&original_name, &original_frame).unwrap();
+            verify(&root, &state, raw).unwrap();
+            lock.close().unwrap();
+            egress.close().unwrap();
             let changed = raw.replace("hello", " hello ");
             let (same_id, _) = state.prepare_request(changed.as_bytes(), "subject").unwrap();
             assert_eq!(

@@ -120,6 +120,8 @@ def main():
         ('forged-label','fixture-sender-token',{**admission,'classification':dict(level='public',compartments=[])},'format',400),
         ('stale-policy','fixture-sender-token',{**admission,'expected_revision':0},'blp-policy-stale',409),
         ('stale-trust','fixture-sender-token',{**admission,'expected_trust_revision':0},'blp-policy-stale',409),
+        ('v2-custody','fixture-sender-token',{**admission,'schema_version':2},'blp-admission-v2-custody-required',409),
+        ('v2-low-clearance','fixture-low-token',{**admission,'schema_version':2},'blp-access-denied',403),
         ('bad-schema','fixture-sender-token',{**admission,'schema_version':0},'blp-admission-invalid',400)]
     for name,token,value,reason,status in cases:
         refused=trust('blp-preparation-admit',value,token=token,success=False)

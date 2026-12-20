@@ -700,3 +700,19 @@ read transaction. Until independent publication exists, the path refuses with
 `blp-admission-v2-custody-required` before any receipt, event, turn or reservation.
 Historical versions keep their flow. The producer test covers access denial,
 candidate refusal and unchanged state.
+
+The private v2 companion retains the exact raw request and canonical receipt
+using the existing framed, create-only primitives. The candidate refuses
+different content and forbids backfilling a companion when the receipt exists,
+then verifies request and policy references. The v2 reader requires both
+records under the retained Root. Only the fixture exercises this storage;
+the public path still refuses v2 publication with HTTP 409, and insufficient
+clearance with HTTP 403. Publication custody and independent checkpoint
+remain open.
+
+The candidate producer now verifies reconstruction of the private witness
+from exact assembly inputs and immutable fields of the actual prospective
+row. The public PreparationTurn projection is not a prompt source. This
+initial witness does not cover subsequent worker changes. Substituted rows
+or inputs refuse. The typed v2 classification AccessDenied follows the
+same HTTP 403 path as v1; other technical causes remain distinct.

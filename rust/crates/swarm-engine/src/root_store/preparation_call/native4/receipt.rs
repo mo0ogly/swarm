@@ -189,6 +189,27 @@ impl Snapshot<'_> {
     }
 }
 
+/// The exact raw request and canonical receipt retained together in the
+/// local private companion. No credential, right or external checkpoint.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Original2 {
+    version: u32,
+    request: String,
+    receipt: String,
+}
+
+/// Read a native frame if present. Only a clean absent-file error is absence;
+/// malformed bytes, path errors and cleanup failures retain their causes.
+fn existing_frame(directory: &crate::local_storage::LocalDirectory, name: &str) -> Result<Option<Vec<u8>>, E> {
+    match directory.read_native_receipt(name) {
+        Ok(raw) => Ok(Some(raw)),
+        Err(e) if e.operation == crate::local_storage::LocalStorageOperation::OpenFile
+            && e.cleanup.is_none() && crate::root_store::absent(&e) => Ok(None),
+        Err(e) => Err(E::Storage(e)),
+    }
+}
+
 /// A reconstructed expected receipt for consistency checks only. The caller
 /// must verify protected storage under guard and authorize the destination.
 pub(in super::super) struct ExpectedReceipt {
@@ -222,7 +243,10 @@ impl ExpectedReceipt {
             sources.push(Some(resolve(index, &slice)?));
         }
         let domain = ExecutionDomain::prepare(state.policy, state.revision, w.principal, &sources)
-            .map_err(|e| cause(e.code(), e))?;
+            .map_err(|e| match e {
+                swarm_confidentiality::ConfidentialityError::AccessDenied => E::Refused(e.code()),
+                _ => cause(e.code(), e),
+            })?;
         let policy =
             trust::encoded(state.policy).map_err(|e| cause("preparation-receipt2-policy", e))?;
         let wire = Receipt {
@@ -301,6 +325,26 @@ impl ExpectedReceipt {
         principal: &str,
         request: &[u8],
     ) -> Result<(), E> {
+        self.verify_request(state, principal, request)?;
+        super::with_bound_root(root, binding, |expected| {
+            if expected != &self.root {
+                return Err(E::Refused("preparation-root-instance-changed"));
+            }
+            let name = self.filename()?;
+            let raw = existing_frame(binding.directory(), &name)?
+                .ok_or(E::Refused("blp-admission-not-found"))?;
+            self.verify_named(&name, &raw)?;
+            let original = self.read_original(binding, state, principal)?;
+            if original.request.as_bytes() != request || original.receipt.as_bytes() != raw {
+                return Err(E::Refused("preparation-receipt2-mismatch"));
+            }
+            Ok(())
+        })
+    }
+
+    /// Check the exact typed request and policy reference under the current
+    /// caller-owned snapshot. No storage action or authorization grant.
+    fn verify_request(&self, state: &Snapshot<'_>, principal: &str, request: &[u8]) -> Result<(), E> {
         let (link, request_ref) = state.prepare_request(request, principal)?;
         let policy =
             trust::encoded(state.policy).map_err(|e| cause("preparation-receipt2-policy", e))?;
@@ -314,23 +358,97 @@ impl ExpectedReceipt {
         {
             return Err(E::Refused("preparation-receipt2-mismatch"));
         }
+        Ok(())
+    }
+
+    /// Derive the local companion name from the verified v2 receipt identity.
+    /// This does not address an arbitrary path or prove independent custody.
+    pub(super) fn original_filename(&self) -> Result<String, E> {
+        Ok(format!("bf25-original2-{}", self.filename()?))
+    }
+
+    /// Re-read the canonical original under the same retained directory and
+    /// verify both the typed request and exact expected receipt before use.
+    /// Absence refuses rather than reconstructing an original from replay.
+    fn read_original(
+        &self, binding: &crate::root_store::RootBinding,
+        state: &Snapshot<'_>, principal: &str,
+    ) -> Result<Original2, E> {
+        let raw = existing_frame(binding.directory(), &self.original_filename()?)?
+            .ok_or(E::Refused("blp-admission-recovery-required"))?;
+        let original: Original2 = serde_json::from_slice(&raw)
+            .map_err(|e| cause("preparation-receipt2-original-invalid", e))?;
+        if original.version != 2 || crate::encode_model(&original)
+            .map_err(|e| cause("preparation-receipt2-original-invalid", e))? != raw {
+            return Err(E::Refused("preparation-receipt2-original-invalid"));
+        }
+        self.verify_request(state, principal, original.request.as_bytes())?;
+        self.verify(original.receipt.as_bytes())?;
+        Ok(original)
+    }
+
+    /// Stage only a pre-publication companion under the caller-owned exclusive
+    /// Trust and egress reservations, and matching Root binding. A caller
+    /// must first establish that no publication commitment exists; this private
+    /// candidate is not yet a public write path. Never backfill an existing
+    /// receipt. Preserve visible-but-uncertain outcomes and read back exact
+    /// bytes. No external retention, receipt publication or new grant.
+    pub(super) fn stage_original(
+        &self, root: &crate::root_store::RootStore, binding: &crate::root_store::RootBinding,
+        state: &Snapshot<'_>, principal: &str, request: &[u8],
+        publication: &mut Option<&'static str>,
+    ) -> Result<Vec<u8>, E> {
+        self.verify_request(state, principal, request)?;
+        if !root.writable {
+            return Err(E::Refused("root-read-only"));
+        }
+        let receipt = self.encode()?;
+        let pair = Original2 {
+            version: 2,
+            request: std::str::from_utf8(request).map_err(|e| cause("preparation-receipt2-original-invalid", e))?.to_owned(),
+            receipt: String::from_utf8(receipt).map_err(|e| cause("preparation-receipt2-original-invalid", e))?,
+        };
+        let bytes = crate::encode_model(&pair).map_err(|e| cause("preparation-receipt2-original-invalid", e))?;
         super::with_bound_root(root, binding, |expected| {
             if expected != &self.root {
                 return Err(E::Refused("preparation-root-instance-changed"));
             }
-            let name = self.filename()?;
-            match binding.directory().read_native_receipt(&name) {
-                Ok(raw) => self.verify_named(&name, &raw),
-                Err(e)
-                    if e.operation == crate::local_storage::LocalStorageOperation::OpenFile
-                        && e.cleanup.is_none()
-                        && crate::root_store::absent(&e) =>
-                {
-                    Err(E::Refused("blp-admission-not-found"))
-                }
-                Err(e) => Err(E::Storage(e)),
+            let directory = binding.directory();
+            let name = self.original_filename()?;
+            if existing_frame(directory, &self.filename()?)?.is_some() {
+                return Err(E::Refused("blp-admission-recovery-required"));
             }
+            if let Some(prior) = existing_frame(directory, &name)? {
+                if prior != bytes {
+                    return Err(E::Refused("blp-admission-event-conflict"));
+                }
+                *publication = Some("admission-original-durability-unknown");
+                directory.synchronize_existing(&name).map_err(E::Storage)?;
+            } else {
+                let frame = crate::native_receipt::encode(&bytes)
+                    .map_err(|e| cause("preparation-receipt2-original-invalid", e))?;
+                if let Err(e) = directory.publish_new_with_fault(
+                    &name, &frame, crate::local_storage::AtomicStorageFault::None,
+                ) {
+                    if e.publication == crate::PublicationState::RenamedDurabilityUnknown {
+                        *publication = Some("admission-original-durability-unknown");
+                    }
+                    return Err(E::Storage(e));
+                }
+            }
+            *publication = Some("admission-original-staged");
+            let retained = self.read_original(binding, state, principal)?;
+            if retained.request != pair.request || retained.receipt != pair.receipt {
+                return Err(E::Refused("preparation-receipt2-original-invalid"));
+            }
+            Ok(retained.receipt.into_bytes())
         })
+    }
+
+    /// Compare a capture independently reconstructed from the original
+    /// producer witness with this expected receipt. No new authorization.
+    pub(in super::super) fn verify_capture(&self, capture: &ExpectedCapture) -> Result<(), E> {
+        self.capture.verify(&capture.encode()?)
     }
 
     /// Serialize only for protected storage or comparison. Never log the bytes.

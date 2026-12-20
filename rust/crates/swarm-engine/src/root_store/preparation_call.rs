@@ -1090,9 +1090,19 @@ impl RootStore {
                         )?;
                         let index = preview.verify(preview.rows())?;
                         let bytes = native4::native4_bytes(&witness)?;
-                        native4::receipt::ExpectedReceipt::derive_indexed(
+                        let expected = native4::receipt::ExpectedReceipt::derive_indexed(
                             &bytes, &witness, &snapshot, project, &index,
-                        )?.encode()
+                        )?;
+                        let source = native4::WitnessSource::capture(&witness)?;
+                        let encoded = crate::encode_model(&source)
+                            .map_err(|e| cause("preparation-native4-witness-encode", e))?;
+                        let retained: native4::WitnessSource = serde_json::from_slice(&encoded)
+                            .map_err(|e| cause("preparation-native4-witness-invalid", e))?;
+                        let capture = retained.verify_substitute(
+                            &send, principal, &request.event_id, request.link.binding(), &turn, &bytes,
+                        )?;
+                        expected.verify_capture(&capture)?;
+                        expected.encode()
                     },
                 );
                 finished(result, tx.rollback().map_err(E::Sql))

@@ -748,3 +748,20 @@ indépendante manque, le parcours refuse `blp-admission-v2-custody-required`
 avant tout reçu, événement, tour ou réservation. Les versions historiques
 conservent leur chemin. Le test du producteur couvre accès refusé, candidat
 refusé et absence de mutation.
+
+Le compagnon privé v2 retient la requête brute exacte et le reçu canonique
+avec les primitives encadrées et create-only existantes. Le candidat refuse
+un contenu différent, interdit de recréer un compagnon si le reçu existe
+et vérifie les références de requête et de politique. Le lecteur v2
+requiert les deux pièces sous le Root retenu. Seul le banc exerce ce
+stockage; le parcours public refuse toujours la publication v2 avec HTTP
+409, les droits insuffisants avec HTTP 403. La garde de publication et le
+checkpoint indépendant restent ouverts.
+
+Le producteur candidat contrôle maintenant la reconstruction du témoin
+privé à partir des entrées exactes d assemblage et des champs immuables de
+la vraie ligne proposée. La projection publique PreparationTurn ne sert
+pas de source de prompt. Le témoin initial ne couvre pas les évolutions
+worker ultérieures. Toute substitution de ligne ou d entrée refuse. Le
+refus typé AccessDenied de la classification v2 emprunte le même HTTP 403
+que le refus v1; les autres causes techniques restent distinctes.
