@@ -92,7 +92,10 @@ def plan(rows):
 def command_for(key, names, include_ignored, serial):
     """Cargo command of one target: exact selection, optional serial execution."""
     manifest, package, target = key
-    selector = {"lib": ["--lib"], "bins": ["--bins"]}.get(target, ["--test", target])
+    if target.startswith("example:"):
+        selector = ["--example", target.split(":", 1)[1]]
+    else:
+        selector = {"lib": ["--lib"], "bins": ["--bins"]}.get(target, ["--test", target])
     return ["cargo", "test", "--offline", "--locked", "--manifest-path", manifest, "-p", package, *selector,
             "--", "--exact", *(["--include-ignored"] if include_ignored else []),
             *(["--test-threads=1"] if serial else []), *sorted(names)]
@@ -139,7 +142,8 @@ def parse_log(text, names, exit_code):
 def run_target(index, key, names, target_dirs, out, repo, include_ignored=False, serial=False):
     """Run one Cargo target; return {test name: outcome}, reconciled names, exit code."""
     command = command_for(key, names, include_ignored, serial)
-    log = out / f"{index:02d}-{key[1]}-{key[2]}.log"
+    log_target = key[2].replace(":", "-", 1)
+    log = out / f"{index:02d}-{key[1]}-{log_target}.log"
     env = dict(os.environ, CARGO_TARGET_DIR=target_dirs[key[0]])
     with log.open("w") as handle:
         handle.write("$ " + " ".join(command) + "\n")
