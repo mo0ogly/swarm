@@ -682,7 +682,9 @@
    "prs": [
     118
    ],
-   "recipes": [],
+   "recipes": [
+    "biba-t110-invoice-wasmtime"
+   ],
    "cargo": [
     {
      "manifest": "rust/Cargo.toml",
