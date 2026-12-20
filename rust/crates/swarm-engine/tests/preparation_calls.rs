@@ -10,8 +10,24 @@ use std::{
 };
 use swarm_engine::{
     EngineSettingsChange, EngineSettingsValues, Preparation, PreparationTurn, RootStore,
-    SettingCount, SupervisorIdentity, SystemEnvironment,
+    GitObservation, RuntimeError, RuntimeOperation, SettingCount, SupervisorIdentity,
+    SystemEnvironment, WorkEnvironment,
 };
+struct FailedClock;
+impl WorkEnvironment for FailedClock {
+    fn timestamp(&mut self) -> Result<String, RuntimeError> {
+        Err(RuntimeError::new(RuntimeOperation::Clock, std::io::Error::other("fixture clock")))
+    }
+    fn identifier(&mut self, _: &str) -> Result<String, RuntimeError> {
+        panic!("unexpected identifier request")
+    }
+    fn operator(&mut self) -> Result<String, RuntimeError> {
+        panic!("unexpected operator request")
+    }
+    fn git(&mut self, _: &std::path::Path) -> Result<GitObservation, RuntimeError> {
+        panic!("unexpected git request")
+    }
+}
 struct Fixture {
     root: RootStore,
     path: PathBuf,
@@ -406,6 +422,21 @@ fn preparation_stop_and_finish_preserve_the_first_terminal_outcome() {
             assert!(stopping.ended_at.is_empty());
         }
 
+        let error = f.root.preparation_worker_finish(
+            &turn.id, Some(&candidate), None, "", &mut FailedClock,
+        ).err().expect("active finalization requires a working clock");
+        assert!(matches!(
+            error,
+            swarm_engine::RootStoreError::Runtime(e) if e.operation() == RuntimeOperation::Clock
+        ));
+        let before_finish = f.root.preparation_dialogue(&f.preparation.id, None).unwrap();
+        assert_eq!(before_finish.value.len(), 1);
+        let active = &before_finish.value[0];
+        assert_eq!(active.id, turn.id);
+        assert_eq!(active.status, if stop_first { "stopping" } else { "running" });
+        assert!(active.ended_at.is_empty());
+        assert!(active.answer.is_none());
+
         let terminal = finalize();
         assert!(!terminal.ended_at.is_empty());
         if stop_first {
@@ -422,7 +453,7 @@ fn preparation_stop_and_finish_preserve_the_first_terminal_outcome() {
 
         let after_stop = stop();
         let replay = f.root.preparation_worker_finish(
-            &turn.id, None, None, "fixture-replay-failure", &mut SystemEnvironment,
+            &turn.id, None, None, "fixture-replay-failure", &mut FailedClock,
         ).unwrap();
         let dialogue = f.root.preparation_dialogue(&f.preparation.id, None).unwrap();
         assert_eq!(dialogue.value.len(), 1);
