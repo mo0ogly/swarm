@@ -720,3 +720,13 @@ dans la même transaction. Le chemin v1 conserve sa représentation et ses
 contrôles. Le callback ne possède ni les droits ni le reçu v2 par lui-même.
 Cette préparation conserve les entrées exactes pour raccorder Native 4 sans
 reconstruction historique; aucun tour v4 SQL ni attribution nouvelle.
+
+Le comparateur historique prépare une projection privée au format interne
+version 1, associant la racine observée, le projet, la préparation, le lecteur
+authentifié, les révisions, tout le dossier de politiques, les correspondances
+et les groupes exacts déjà vérifiés. Les correspondances sont ordonnées
+par leurs octets; les groupes gardent leur ordre vérifié. La sortie ne traverse
+les limites du comparateur que si le rollback, le verrou et la nouvelle
+observation de racine réussissent. La comparaison de relecture exige les
+mêmes octets. Cette projection locale attend encore un écrivain autorisé et
+une conservation indépendante; aucune signature, publication ou migration SQL.

@@ -533,6 +533,77 @@ pub(super) struct HistoricalReadback<'a> {
     pub groups: &'a [Vec<Vec<u8>>],
 }
 
+/// Private result of a successful historical comparison. It binds the
+/// observed Root, project, preparation, reader, complete policy history,
+/// mappings and attribution groups. It is not a published receipt, independent
+/// anchor or write authority. Keep these bytes under the existing custody.
+pub(super) struct HistoricalProjection {
+    bytes: Vec<u8>,
+}
+impl HistoricalProjection {
+    /// Borrow the exact local projection for a future authorized destination.
+    pub(super) fn encoded(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// Compare a bounded independent readback with the exact projection.
+    /// No freshness, custody, persistence or authority is established here.
+    pub(super) fn verify_readback(&self, raw: &[u8]) -> Result<(), E> {
+        if raw != self.encoded() {
+            return Err(E::Refused("preparation-transition-projection-mismatch"));
+        }
+        Ok(())
+    }
+}
+
+/// Encode only inputs already matched inside the guarded transaction.
+/// Normalize mapping order, since mapping coverage is set-valued; preserve
+/// the verified revision and attribution ordering. No write or new digest.
+fn encode_historical_projection(
+    root: &RootInstanceIdentity,
+    project: &[u8],
+    preparation: &str,
+    reader: &str,
+    history: &crate::trust::confidentiality::Record,
+    stored: &HistoricalReadback<'_>,
+) -> Result<HistoricalProjection, E> {
+    let parse = |raw: &[u8]| -> Result<Box<RawValue>, E> {
+        serde_json::from_slice(raw).map_err(|e| cause("preparation-transition-projection-invalid", e))
+    };
+    let mut mappings = stored.mappings.to_vec();
+    mappings.sort_unstable();
+    let mappings = mappings.into_iter().map(parse).collect::<Result<Vec<_>, _>>()?;
+    let groups = stored.groups.iter().map(|group| {
+        group.iter().map(|row| parse(row)).collect::<Result<Vec<_>, E>>()
+    }).collect::<Result<Vec<_>, E>>()?;
+    #[derive(serde::Serialize)]
+    struct Wire<'a> {
+        version: u32,
+        root: &'a RootInstanceIdentity,
+        project: &'a [u8],
+        preparation: &'a str,
+        reader: &'a str,
+        policy_revision: u64,
+        trust_revision: i64,
+        policy_history: &'a crate::trust::confidentiality::Record,
+        mappings: Vec<Box<RawValue>>,
+        groups: Vec<Vec<Box<RawValue>>>,
+    }
+    let bytes = serde_json::to_vec(&Wire {
+        version: 1,
+        root,
+        project,
+        preparation,
+        reader,
+        policy_revision: stored.policy_revision,
+        trust_revision: stored.trust_revision,
+        policy_history: history,
+        mappings,
+        groups,
+    }).map_err(|e| cause("preparation-transition-projection-encode", e))?;
+    Ok(HistoricalProjection { bytes })
+}
+
 /// Compare historical evidence under a shared Trust lock followed by an
 /// immediate SQL transaction. Supply the trusted authentication source and
 /// independently expected current reader, distinct from historical subjects.
@@ -548,7 +619,7 @@ pub(super) fn verify_historical_readback(
     source: crate::trust::authentication::Source<'_>,
     expected_reader: &str,
     stored: HistoricalReadback<'_>,
-) -> Result<(), E> {
+) -> Result<HistoricalProjection, E> {
     if !store.writable {
         return Err(E::Refused("root-read-only"));
     }
@@ -589,9 +660,9 @@ fn verify_historical_readback_in_tx(
     source: crate::trust::authentication::Source<'_>,
     expected_reader: &str,
     stored: HistoricalReadback<'_>,
-) -> Result<(), E> {
+) -> Result<HistoricalProjection, E> {
     use super::super::trust_store::{MAX_STATE, STATE};
-    with_bound_root(store, binding, |_| {
+    with_bound_root(store, binding, |root| {
         let bytes = store
             .directory
             .read_bounded(STATE, MAX_STATE)
@@ -621,7 +692,11 @@ fn verify_historical_readback_in_tx(
             stored.mappings,
             history,
         )?;
-        preview.verify(stored.groups).map(|_| ())
+        preview.verify(stored.groups)?;
+        encode_historical_projection(
+            root, store.root.as_os_str().as_encoded_bytes(), preparation,
+            &reader.subject, history, &stored,
+        )
     })
 }
 
@@ -2279,7 +2354,22 @@ mod tests {
                     )
                 };
             let control = || check_readback(2, 1, &complete, labels);
-            control().unwrap();
+            let projected = control().unwrap();
+            let wire: Value = serde_json::from_slice(projected.encoded()).unwrap();
+            assert_eq!(wire["preparation"], "prep");
+            assert_eq!(wire["reader"], subject);
+            assert_eq!(wire["policy_revision"], 2);
+            assert_eq!(wire["trust_revision"], 1);
+            assert_eq!(wire["mappings"].as_array().unwrap().len(), complete.len());
+            assert_eq!(wire["groups"].as_array().unwrap().len(), labels.len());
+            assert_eq!(wire["policy_history"], serde_json::to_value(state.confidentiality.as_ref().unwrap()).unwrap());
+            let reversed: Vec<_> = complete.iter().rev().copied().collect();
+            let same = check_readback(2, 1, &reversed, labels).unwrap();
+            projected.verify_readback(same.encoded()).unwrap();
+            let mut changed = projected.encoded().to_vec();
+            changed.push(b' ');
+            assert!(matches!(projected.verify_readback(&changed),
+                Err(E::Refused("preparation-transition-projection-mismatch"))));
             // Same credential, changed current mapping or withdrawn identity.
             // Neither case may borrow a historical subject's authority.
             let mut reassigned = state.clone();

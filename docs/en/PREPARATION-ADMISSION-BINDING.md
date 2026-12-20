@@ -674,3 +674,12 @@ metadata and the borrowed assembly inputs used to build the text within the
 same transaction. The v1 path retains its representation and checks. The
 callback itself grants neither rights nor a v2 receipt. This prepares Native 4
 without reconstructing historical inputs; there is no v4 SQL turn or new grant.
+
+The historical comparator prepares a private internal version 1 projection
+binding the observed Root, project, preparation, authenticated reader,
+revisions, entire policy record, exact mappings and verified groups. Mappings
+are sorted by bytes; groups keep their verified order. The output leaves the
+comparator only after successful rollback, lock release and Root recheck.
+Readback comparison requires identical bytes. This local projection still
+requires an authorized writer and independent retention; no signing,
+publication or SQL migration takes place.
