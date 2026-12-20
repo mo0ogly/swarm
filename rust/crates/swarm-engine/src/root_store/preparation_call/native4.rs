@@ -3,7 +3,9 @@
 pub(super) mod receipt;
 use super::super::preparation_call_monitor::Notice;
 use super::{cause, requested_level, RootInstanceIdentity, SavedPolicy, E};
-use crate::preparation_admission_binding::v2::{verify_prompt_bf25, Binding, Linkage};
+use crate::preparation_admission_binding::v2::{
+    assemble_prompt_bf25, verify_prompt_bf25, Binding, Linkage,
+};
 use serde::Deserialize;
 use serde_json::{value::RawValue, Value};
 
@@ -30,7 +32,7 @@ pub(super) struct Witness<'a> {
     pub data: &'a Value,
 }
 
-#[derive(Deserialize)]
+#[derive(serde::Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Native4 {
     version: u32,
@@ -229,6 +231,65 @@ fn verified_inputs(
         },
         intent,
     ))
+}
+
+/// Wrap canonical producer bytes as a raw subdocument without re-encoding,
+/// so every nested value keeps the exact bytes verified_inputs compares.
+/// Parse failures retain their private cause and never emit partial output.
+fn raw_subdocument(bytes: &[u8]) -> Result<Box<RawValue>, E> {
+    serde_json::from_slice(bytes).map_err(|e| cause("preparation-native4-encode", e))
+}
+
+/// Canonical encoding of one trusted witness value as a raw subdocument,
+/// through the same encoder matches_bytes compares against.
+fn encoded_subdocument(value: &impl serde::Serialize) -> Result<Box<RawValue>, E> {
+    let bytes =
+        crate::encode_model(value).map_err(|e| cause("preparation-native4-encode", e))?;
+    raw_subdocument(&bytes)
+}
+
+/// Build the private Native 4 bytes exclusively from captured data: the
+/// witness fields, the captured send rederived through the linkage the
+/// caller already verified, and the BF25 manifest reassembled from the
+/// captured assembly inputs. No stored object, tested JSON or historical
+/// format is ever a source. The existing reader is the only acceptance
+/// gate: if verified_inputs refuses the candidate for this witness, no
+/// bytes are returned. Performs no IO, storage, attestation, recording,
+/// classification, dispatch or authority change and adds no public API;
+/// the caller keeps input bounds, current rights, receipt custody and any
+/// future persistence. Preparation for a SQL hookup, not a consumer.
+pub(super) fn native4_bytes(w: &Witness<'_>) -> Result<Vec<u8>, E> {
+    let (link, intent) = Linkage::from_envelope_with_intent(
+        w.send,
+        w.principal,
+        w.admission_event,
+        w.receipt_binding,
+    )?;
+    // The true producer's BF25 manifest, reassembled from the captured
+    // assembly inputs; equality with the captured prompt is enforced by
+    // the reader gate below, never assumed here.
+    let (_, manifest) = assemble_prompt_bf25(w.context, w.instructions, w.plan, w.data)?;
+    let binding = link
+        .binding()
+        .encode()
+        .map_err(|e| cause("preparation-native4-encode", e))?;
+    let n = Native4 {
+        version: 4,
+        root: encoded_subdocument(w.root)?,
+        nonce: w.nonce.to_owned(),
+        settings_digest: w.settings_digest.to_owned(),
+        provider_source: w.provider_source.to_owned(),
+        request_level: requested_level(&intent.level)?.into(),
+        prompt_provenance: raw_subdocument(&manifest)?,
+        admission_binding: raw_subdocument(&binding)?,
+        project: encoded_subdocument(&w.project)?,
+        policy: encoded_subdocument(w.policy)?,
+        monitor: encoded_subdocument(&w.monitor)?,
+    };
+    let bytes = serde_json::to_vec(&n).map_err(|e| cause("preparation-native4-encode", e))?;
+    // Refuse before any handover: the bytes leave only if the reader
+    // accepts them for this exact witness.
+    verified_inputs(&bytes, w).map(|_| bytes)
 }
 
 /// Reproduce the historical turn key, including its legacy truncation.
@@ -890,6 +951,75 @@ mod tests {
         );
         fixture.insert("prompt_provenance".into(), raw(manifest));
         f(fixture, &witness);
+    }
+
+    #[test]
+    fn native4_build_matches_reader_from_witness() {
+        with_fixture(|valid, w| {
+            // Built exclusively from the witness; no tested JSON is a source.
+            let built = native4_bytes(w).unwrap();
+            let expected = verify_native4(&built, w).unwrap();
+            // Reading the historical fixture bytes yields the same capture.
+            let raw = serde_json::to_vec(&valid).unwrap();
+            let from_fixture = verify_native4(&raw, w).unwrap();
+            assert_eq!(expected.encode().unwrap(), from_fixture.encode().unwrap());
+            // Full object agreement, key order aside.
+            assert_eq!(
+                serde_json::from_slice::<Value>(&built).unwrap(),
+                serde_json::from_slice::<Value>(&raw).unwrap()
+            );
+            // The built bytes keep passing the reader, and the derived capture
+            // keeps round-tripping through its own verifier.
+            verify_native4(&built, w).unwrap();
+            let capture = expected.encode().unwrap();
+            expected.verify(&capture).unwrap();
+        });
+    }
+
+    #[test]
+    fn native4_build_refuses_modified_witness() {
+        with_fixture(|valid, w| {
+            let built = native4_bytes(w).unwrap();
+            verify_native4(&built, w).unwrap();
+            // A different admission event breaks the caller-verified linkage.
+            let other = Linkage::prepare(
+                br#"{"version":1,"preparation_id":"prep","event_id":"send","expected_revision":1,"provider":"api-test","message":"hello"}"#,
+                "subject",
+                "other",
+            )
+            .unwrap();
+            assert!(native4_bytes(&Witness { receipt_binding: other.binding(), ..*w }).is_err());
+            assert!(native4_bytes(&Witness { principal: "other", ..*w }).is_err());
+            // Modified captured assembly inputs change the BF25 prompt.
+            assert!(native4_bytes(&Witness { instructions: "other", ..*w }).is_err());
+            // Empty captured marker: the reader refuses inside the builder.
+            assert!(native4_bytes(&Witness { nonce: "", ..*w }).is_err());
+            // Same admission key, different captured intent: the substituted
+            // send fails the linkage equality, so no bytes are handed over.
+            let intent = r#"{"version":1,"preparation_id":"prep","event_id":"send","expected_revision":1,"provider":"api-test","message":"other"}"#;
+            let substituted = Linkage::prepare(intent.as_bytes(), "subject", "admit").unwrap();
+            let send = format!(
+                r#"{{"version":2,"admission_id":"{}","intent":{intent}}}"#,
+                substituted.binding().admission_id()
+            );
+            assert!(native4_bytes(&Witness {
+                send: send.as_bytes(),
+                receipt_binding: substituted.binding(),
+                ..*w
+            })
+            .is_err());
+            // A mutated captured turn also refuses, as in the reader tests.
+            let mut turn = (*w.turn).clone();
+            turn.question = "changed".into();
+            assert!(native4_bytes(&Witness { turn: &turn, ..*w }).is_err());
+            // The reader refuses the same witness modifications on built bytes.
+            assert!(verify_native4(&built, &Witness { instructions: "other", ..*w }).is_err());
+            assert!(verify_native4(&built, &Witness { receipt_binding: other.binding(), ..*w }).is_err());
+            assert!(verify_native4(&built, &Witness { principal: "other", ..*w }).is_err());
+            // The untouched witness still builds and verifies afterwards.
+            verify_native4(&native4_bytes(w).unwrap(), w).unwrap();
+            verify_native4(&serde_json::to_vec(&valid).unwrap(), w).unwrap();
+        });
     }
 
     #[test]

@@ -660,3 +660,11 @@ an independent v2 binding before replay or reservation. The test
 `legacy_send_refuses_unbound_v2_before_replay_or_reservation` covers an existing
 row and a fresh event. The v2 linkage contract retains a v1 inner intent;
 activation requires a verified v2 receipt under custody.
+
+The private candidate constructor `native4_bytes` forms v4 bytes from
+actually captured inputs and the receipt binding already verified by its
+caller. It rebuilds v2 provenance, preserves canonical raw subdocuments and
+refuses before returning bytes if the reader cannot confirm the witness. It
+publishes neither a receipt nor a SQL turn. Encode-to-readback and witness
+substitutions are covered by `preparation-native4`. Custody and the SQL
+hookup remain to be established.

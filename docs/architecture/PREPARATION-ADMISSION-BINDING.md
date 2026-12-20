@@ -705,3 +705,11 @@ v2 dépourvue de liaison indépendante avant rejeu ou réservation. Le test
 `legacy_send_refuses_unbound_v2_before_replay_or_reservation` couvre la ligne
 existante et un événement neuf. Le contrat interne de la liaison v2 conserve
 une intention v1; son activation requiert un reçu v2 vérifié sous garde.
+
+Le constructeur privé candidat `native4_bytes` forme les octets v4 à partir
+des entrées réellement capturées et de la liaison de reçu déjà vérifiée par
+son appelant. Il réassemble la provenance v2, conserve les sous-documents
+bruts canoniques et refuse avant de retourner les octets si le lecteur ne
+confirme pas le témoin. Il ne publie ni reçu ni tour SQL. La vérification
+encode→lecture et les substitutions du témoin sont couvertes dans
+`preparation-native4`. La garde et le raccord SQL restent à établir.
