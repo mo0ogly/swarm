@@ -503,11 +503,12 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
+      "sealed_action::tests::sealed_tool_write_checks_both_guards_and_the_exact_destination_before_effect",
       "sealed_action::tests::sealed_tool_write_reports_diagnostic_io_failures_independently"
      ]
     }
    ],
-   "test_count": 1,
+   "test_count": 2,
    "attribution": "function"
   },
   {
