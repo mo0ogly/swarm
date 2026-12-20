@@ -187,9 +187,17 @@
      "tests": [
       "native_web::ancillary_tests::blp_request_refusal_reason_reaches_native_console_and_log"
      ]
+    },
+    {
+     "manifest": "rust/Cargo.toml",
+     "package": "swarm-web",
+     "target": "lib",
+     "tests": [
+      "service::tests::malformed_engine_source_index_is_a_typed_bad_request"
+     ]
     }
    ],
-   "test_count": 1,
+   "test_count": 2,
    "attribution": "function"
   },
   {
@@ -276,11 +284,12 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "invoice_draft_pilot::projection_fixture::scoring::delivery::tests::direct_delivery_refusal_attempts_both_operator_sinks"
+      "invoice_draft_pilot::projection_fixture::scoring::delivery::tests::direct_delivery_refusal_attempts_both_operator_sinks",
+      "invoice_draft_pilot::projection_fixture::scoring::delivery::tests::refusal_display_keeps_the_same_code_without_losing_the_typed_cause"
      ]
     }
    ],
-   "test_count": 1,
+   "test_count": 2,
    "attribution": "function"
   },
   {
