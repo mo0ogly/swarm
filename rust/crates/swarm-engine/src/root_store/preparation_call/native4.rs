@@ -1786,8 +1786,13 @@ mod tests {
             let egress = root.directory.reserve_preparation_egress(true).unwrap();
             let lock = root.directory.reserve_trust(true).unwrap();
             let mut publication = None;
+            let actual_native = serde_json::to_vec(&native).unwrap();
             let stage = |publication: &mut Option<&'static str>, input: &str| {
-                expected.stage_original(&root, &binding, &state, "subject", input.as_bytes(), publication)
+                let source = WitnessSource::capture(&witness).unwrap();
+                expected.stage_original(
+                    &root, &binding, &state, "subject", input.as_bytes(),
+                    source, witness.turn, &actual_native, publication,
+                )
             };
             assert_eq!(stage(&mut publication, raw).unwrap(), bytes);
             assert_eq!(publication, Some("admission-original-staged"));
@@ -1798,13 +1803,27 @@ mod tests {
             let original_name = expected.original_filename().unwrap();
             let original_frame = root.directory.read(&original_name).unwrap();
             let verify = |store: &crate::root_store::RootStore, snapshot: &Snapshot<'_>, input: &str| {
-                expected.verify_stored(store, &binding, snapshot, "subject", input.as_bytes())
+                expected.verify_stored(store, &binding, snapshot, "subject", input.as_bytes(), witness.turn, &actual_native)
             };
             let restore = || {
                 root.directory.publish(&name, &framed).unwrap();
                 verify(&root, &state, raw).unwrap();
             };
             restore();
+            let raw_original = root.directory.read_native_receipt(&original_name).unwrap();
+            let text = std::str::from_utf8(&raw_original).unwrap();
+            assert_eq!(text.matches(r#""nonce":"nonce""#).count(), 1);
+            let changed = text.replace(r#""nonce":"nonce""#, r#""nonce":"substituted""#);
+            let changed_frame = crate::native_receipt::encode(changed.as_bytes()).unwrap();
+            root.directory.publish(&original_name, &changed_frame).unwrap();
+            assert!(matches!(verify(&root, &state, raw), Err(E::Refused("preparation-native4-mismatch"))));
+            root.directory.publish(&original_name, &original_frame).unwrap();
+            verify(&root, &state, raw).unwrap();
+            let mut wrong_row = witness.turn.clone();
+            wrong_row.method_hash = "substituted-row".into();
+            assert!(matches!(expected.verify_stored(
+                &root, &binding, &state, "subject", raw.as_bytes(), &wrong_row, &actual_native,
+            ), Err(E::Refused("preparation-native4-witness-turn-mismatch"))));
             root.directory.remove(&original_name).unwrap();
             assert!(matches!(verify(&root, &state, raw),
                 Err(E::Refused("blp-admission-recovery-required"))));
@@ -1882,7 +1901,7 @@ mod tests {
             // binding differs. A copied receipt must also fail on its new Root.
             verify(&root, &state, raw).unwrap();
             assert!(matches!(
-                expected.verify_stored(&root, &foreign_binding, &state, "subject", raw.as_bytes()),
+                expected.verify_stored(&root, &foreign_binding, &state, "subject", raw.as_bytes(), witness.turn, &actual_native),
                 Err(E::Refused("preparation-root-instance-changed"))
             ));
             other_root.directory.publish(&name, &framed).unwrap();
@@ -1894,6 +1913,8 @@ mod tests {
                     &state,
                     "subject",
                     raw.as_bytes(),
+                    witness.turn,
+                    &actual_native,
                 ),
                 Err(E::Refused("preparation-root-instance-changed"))
             ));

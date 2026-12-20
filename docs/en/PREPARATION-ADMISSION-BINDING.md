@@ -716,3 +716,5 @@ row. The public PreparationTurn projection is not a prompt source. This
 initial witness does not cover subsequent worker changes. Substituted rows
 or inputs refuse. The typed v2 classification AccessDenied follows the
 same HTTP 403 path as v1; other technical causes remain distinct.
+
+The private candidate companion uses local format version 3 to retain the initial producer witness as well. Readback compares the actual row and Native4 bytes with reconstruction from that witness. A substituted nonce, foreign row or missing record refuses without opportunistic reconstruction. The checkpoint verifier requires both hybrid signatures, independently supplied pins and a unique event included in the retained prefix. A later event, even signed, is insufficient. These fixture primitives establish no external custody authority and publish no receipt.

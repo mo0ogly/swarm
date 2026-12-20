@@ -765,3 +765,5 @@ pas de source de prompt. Le témoin initial ne couvre pas les évolutions
 worker ultérieures. Toute substitution de ligne ou d entrée refuse. Le
 refus typé AccessDenied de la classification v2 emprunte le même HTTP 403
 que le refus v1; les autres causes techniques restent distinctes.
+
+Le compagnon privé candidat emploie la version 3 de son format local pour conserver également le témoin du producteur initial. La relecture compare la ligne réelle et les octets Native4 à la reconstruction depuis ce témoin. Une substitution du nonce, une ligne étrangère ou une pièce absente refuse sans reconstitution opportuniste. Le vérificateur de checkpoint exige les deux signatures hybrides, les références fournies indépendamment et un événement unique inclus dans le préfixe retenu. Un événement ultérieur même signé ne suffit pas. Ces primitives de recette ne créent aucune autorité de conservation externe et ne publient aucun reçu.

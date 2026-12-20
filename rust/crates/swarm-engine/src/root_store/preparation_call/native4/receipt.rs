@@ -197,6 +197,7 @@ struct Original2 {
     version: u32,
     request: String,
     receipt: String,
+    witness: super::WitnessSource,
 }
 
 /// Read a native frame if present. Only a clean absent-file error is absence;
@@ -324,6 +325,8 @@ impl ExpectedReceipt {
         state: &Snapshot<'_>,
         principal: &str,
         request: &[u8],
+        actual_turn: &crate::PreparationTurn,
+        actual_native: &[u8],
     ) -> Result<(), E> {
         self.verify_request(state, principal, request)?;
         super::with_bound_root(root, binding, |expected| {
@@ -338,7 +341,7 @@ impl ExpectedReceipt {
             if original.request.as_bytes() != request || original.receipt.as_bytes() != raw {
                 return Err(E::Refused("preparation-receipt2-mismatch"));
             }
-            Ok(())
+            self.verify_source(state, principal, request, &original.witness, actual_turn, actual_native)
         })
     }
 
@@ -361,6 +364,21 @@ impl ExpectedReceipt {
         Ok(())
     }
 
+    /// Reconstruct the capture from the exact retained request, independent
+    /// producer witness and actual prospective row. Neither the row nor its
+    /// private Native4 object supplies an expected capture field.
+    fn verify_source(
+        &self, state: &Snapshot<'_>, principal: &str, request: &[u8],
+        source: &super::WitnessSource, actual_turn: &crate::PreparationTurn, actual_native: &[u8],
+    ) -> Result<(), E> {
+        let prepared = state.prepare_details(request, principal)?;
+        let send = prepared.send_envelope()?;
+        let capture = source.verify_substitute(
+            &send, principal, &prepared.event_id, prepared.link.binding(), actual_turn, actual_native,
+        )?;
+        self.verify_capture(&capture)
+    }
+
     /// Derive the local companion name from the verified v2 receipt identity.
     /// This does not address an arbitrary path or prove independent custody.
     pub(super) fn original_filename(&self) -> Result<String, E> {
@@ -378,7 +396,7 @@ impl ExpectedReceipt {
             .ok_or(E::Refused("blp-admission-recovery-required"))?;
         let original: Original2 = serde_json::from_slice(&raw)
             .map_err(|e| cause("preparation-receipt2-original-invalid", e))?;
-        if original.version != 2 || crate::encode_model(&original)
+        if original.version != 3 || crate::encode_model(&original)
             .map_err(|e| cause("preparation-receipt2-original-invalid", e))? != raw {
             return Err(E::Refused("preparation-receipt2-original-invalid"));
         }
@@ -396,17 +414,20 @@ impl ExpectedReceipt {
     pub(super) fn stage_original(
         &self, root: &crate::root_store::RootStore, binding: &crate::root_store::RootBinding,
         state: &Snapshot<'_>, principal: &str, request: &[u8],
+        witness: super::WitnessSource, actual_turn: &crate::PreparationTurn, actual_native: &[u8],
         publication: &mut Option<&'static str>,
     ) -> Result<Vec<u8>, E> {
         self.verify_request(state, principal, request)?;
+        self.verify_source(state, principal, request, &witness, actual_turn, actual_native)?;
         if !root.writable {
             return Err(E::Refused("root-read-only"));
         }
         let receipt = self.encode()?;
         let pair = Original2 {
-            version: 2,
+            version: 3,
             request: std::str::from_utf8(request).map_err(|e| cause("preparation-receipt2-original-invalid", e))?.to_owned(),
             receipt: String::from_utf8(receipt).map_err(|e| cause("preparation-receipt2-original-invalid", e))?,
+            witness,
         };
         let bytes = crate::encode_model(&pair).map_err(|e| cause("preparation-receipt2-original-invalid", e))?;
         super::with_bound_root(root, binding, |expected| {
@@ -438,9 +459,11 @@ impl ExpectedReceipt {
             }
             *publication = Some("admission-original-staged");
             let retained = self.read_original(binding, state, principal)?;
-            if retained.request != pair.request || retained.receipt != pair.receipt {
+            if crate::encode_model(&retained)
+                .map_err(|e| cause("preparation-receipt2-original-invalid", e))? != bytes {
                 return Err(E::Refused("preparation-receipt2-original-invalid"));
             }
+            self.verify_source(state, principal, request, &retained.witness, actual_turn, actual_native)?;
             Ok(retained.receipt.into_bytes())
         })
     }
