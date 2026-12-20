@@ -102,6 +102,39 @@ impl WitnessSource {
         })
     }
 
+    /// Reconstruct the initial pending row and Native4 bytes from retained
+    /// producer inputs and the already checked admission linkage. No fresh
+    /// identity, nonce, clock or current prompt source may enter reconstruction.
+    /// This does not authenticate the retained witness or grant publication.
+    pub(super) fn reconstruct_initial(
+        &self, send: &[u8], principal: &str, admission_event: &str,
+        binding: &Binding,
+    ) -> Result<(crate::PreparationTurn, Vec<u8>), E> {
+        let identity = &self.turn;
+        let (prompt, _) = super::super::preparation_prompt::assemble(
+            self.context.as_deref(), &self.instructions, self.plan.as_deref(), &self.data,
+        )?;
+        let turn = crate::PreparationTurn {
+            id: identity.id.clone(), preparation_id: identity.preparation_id.clone(),
+            status: "pending".into(), created_at: identity.created_at.clone(),
+            revision: identity.revision, method_hash: identity.method_hash.clone(),
+            provider: identity.provider.clone(), provider_digest: identity.provider_digest.clone(),
+            request_hash: identity.request_hash.clone(), question: identity.question.clone(),
+            prompt, context_mode: identity.context_mode.clone(), target: identity.target.clone(),
+            project: self.project.clone().map(Box::new), model_route: identity.model_route.clone(),
+            timeout_seconds: identity.timeout_seconds, timeout_maximum: identity.timeout_maximum,
+            ..Default::default()
+        };
+        let native = native4_bytes(&Witness {
+            send, principal, admission_event, receipt_binding: binding, turn: &turn,
+            root: &self.root, nonce: &self.nonce, settings_digest: &self.settings_digest,
+            provider_source: &self.provider_source, project: self.project.as_ref(),
+            policy: &self.policy, monitor: None, context: self.context.as_deref(),
+            instructions: &self.instructions, plan: self.plan.as_deref(), data: &self.data,
+        })?;
+        Ok((turn, native))
+    }
+
     /// Check the actual prospective row and Native4 object using expected
     /// inputs from the retained producer. Linkage must be independently
     /// reconstructed from the original request by the caller. No I/O.
@@ -1186,6 +1219,12 @@ mod tests {
                 w.send, w.principal, w.admission_event, w.receipt_binding, w.turn, &built,
             ).unwrap();
             assert_eq!(expected.encode().unwrap(), reconstructed.encode().unwrap());
+            let (initial, rebuilt) = retained.reconstruct_initial(
+                w.send, w.principal, w.admission_event, w.receipt_binding,
+            ).unwrap();
+            assert!(TurnIdentity::from(&initial) == TurnIdentity::from(w.turn));
+            assert_eq!(initial.prompt, w.turn.prompt);
+            assert_eq!(rebuilt, built);
             let mut changed_turn = w.turn.clone();
             changed_turn.method_hash = "substituted".into();
             assert!(matches!(retained.verify_substitute(

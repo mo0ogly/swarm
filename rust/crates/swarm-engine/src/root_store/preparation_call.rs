@@ -1141,10 +1141,19 @@ impl RootStore {
                             .map_err(|e| cause("preparation-native4-witness-encode", e))?;
                         let retained: native4::WitnessSource = serde_json::from_slice(&encoded)
                             .map_err(|e| cause("preparation-native4-witness-invalid", e))?;
+                        let (reconstructed, reconstructed_bytes) = retained.reconstruct_initial(
+                            &send, principal, &request.event_id, request.link.binding(),
+                        )?;
+                        if reconstructed_bytes != bytes || reconstructed.prompt != turn.prompt {
+                            return Err(E::Refused("preparation-native4-witness-reconstruction-mismatch"));
+                        }
                         let capture = retained.verify_substitute(
-                            &send, principal, &request.event_id, request.link.binding(), &turn, &bytes,
+                            &send, principal, &request.event_id, request.link.binding(), &reconstructed, &reconstructed_bytes,
                         )?;
                         expected.verify_capture(&capture)?;
+                        expected.verify_capture(&retained.verify_substitute(
+                            &send, principal, &request.event_id, request.link.binding(), &turn, &bytes,
+                        )?)?;
                         expected.encode()
                     },
                 );
