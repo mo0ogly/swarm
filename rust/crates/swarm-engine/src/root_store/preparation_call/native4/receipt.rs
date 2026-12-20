@@ -289,6 +289,42 @@ impl ExpectedReceipt {
         })
     }
 
+    /// Rebuild the entire receipt, including classifications, from retained
+    /// producer inputs and the exact authenticated admission request. Current
+    /// protected policy history supplies the slice labels. A separately
+    /// verified custody source must authenticate the retained witness before a
+    /// real reader uses it. No storage, SQL or dispatch occurs here.
+    pub(in super::super) fn derive_retained(
+        request: &[u8], principal: &str, source: &super::WitnessSource,
+        state: &Snapshot<'_>, history: &crate::trust::confidentiality::Record,
+        project: &[u8],
+    ) -> Result<Self, E> {
+        let prepared = state.prepare_details(request, principal)?;
+        let send = prepared.send_envelope()?;
+        let (turn, native) = source.reconstruct_initial(
+            &send, principal, &prepared.event_id, prepared.link.binding(),
+        )?;
+        let (prompt, manifest) = super::super::super::preparation_prompt::assemble(
+            source.context.as_deref(), &source.instructions, source.plan.as_deref(), &source.data,
+        )?;
+        if prompt != turn.prompt {
+            return Err(E::Refused("preparation-native4-witness-reconstruction-mismatch"));
+        }
+        let preview = crate::trust::confidentiality::slice_v2::project(
+            history, project, manifest.verified_slices(&prompt)?,
+        )?;
+        let index = preview.verify(preview.rows())?;
+        let witness = Witness {
+            send: &send, principal, admission_event: &prepared.event_id,
+            receipt_binding: prepared.link.binding(), turn: &turn,
+            root: &source.root, nonce: &source.nonce, settings_digest: &source.settings_digest,
+            provider_source: &source.provider_source, project: source.project.as_ref(),
+            policy: &source.policy, monitor: None, context: source.context.as_deref(),
+            instructions: &source.instructions, plan: source.plan.as_deref(), data: &source.data,
+        };
+        Self::derive_indexed(&native, &witness, state, project, &index)
+    }
+
     /// Construct a technical name from the recomputed admission ID only.
     /// Invalid or wrong-domain IDs refuse. No lookup or read permission.
     pub(in super::super) fn filename(&self) -> Result<String, E> {

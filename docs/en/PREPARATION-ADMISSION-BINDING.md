@@ -722,3 +722,5 @@ The private candidate companion uses local format version 3 to retain the initia
 The HTTP/CLI send consumer now recognizes a canonical v2 envelope, preserves strict validation of its intent and requires a current local identity under the Egress and Trust guards. Without independent receipt custody it refuses with 409 (or identity refusal with 403) before any record lookup, SQL reservation or launch. The positive path remains to be connected.
 
 The initial witness now reconstructs the prompt bytes, immutable prospective row fields and Native 4 without a new identifier or capture. The public producer compares that reconstruction and the actual row against the same receipt before refusing publication. Custody of the retained witness remains a prerequisite for the future consumer.
+
+Receipt reconstruction binds the retained witness to the current slices in the protected policy history and recomputes classification. The producer compares the entire reconstructed receipt with its original capture receipt. This verification publishes nothing and does not establish trust in the local witness without custody evidence.

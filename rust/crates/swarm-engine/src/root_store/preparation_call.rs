@@ -1154,6 +1154,10 @@ impl RootStore {
                         expected.verify_capture(&retained.verify_substitute(
                             &send, principal, &request.event_id, request.link.binding(), &turn, &bytes,
                         )?)?;
+                        let reconstructed_receipt = native4::receipt::ExpectedReceipt::derive_retained(
+                            raw, principal, &retained, &snapshot, history, project,
+                        )?;
+                        expected.verify(&reconstructed_receipt.encode()?)?;
                         expected.encode()
                     },
                 );
