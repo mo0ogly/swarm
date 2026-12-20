@@ -284,6 +284,15 @@ struct SavedPolicy {
     h2: u32,
     transport: String,
 }
+/// Borrow the exact prompt assembly inputs within the capture transaction.
+/// The producer passes these same inputs to the assembler and its consumer.
+/// No copy of the assembled prompt, public fields, storage or authority.
+struct CapturedAssembly<'a> {
+    context: Option<&'a str>,
+    instructions: &'a str,
+    plan: Option<&'a str>,
+    data: &'a serde_json::Value,
+}
 #[derive(Serialize)]
 struct Stored<'a> {
     #[serde(flatten)]
@@ -918,7 +927,7 @@ impl RootStore {
                 )?;
                 return Ok(SendOutcome::Replayed(turn));
             }
-            let (t,n,p)=self.capture_in_tx(db,settings,&r,at.clone(),nonce.clone(),id.clone(),request_hash.clone())?;
+            let (t,n,p)=self.capture_in_tx(db,settings,&r,at.clone(),nonce.clone(),id.clone(),request_hash.clone(), |t,n,p,_| Ok((t,n,p)))?;
             save(db,&t,&n,true)?;
             // BF-16c presentation frontier: the just-recorded turn makes this
             // preparation's classified domain matchable by admission receipts
@@ -943,9 +952,13 @@ impl RootStore {
     /// checks and prompt assembly occur here under the caller's SQL/settings
     /// snapshot. Returns captured intent plus native provenance and parent,
     /// without recording a turn, reserving budget or invoking a provider.
-    fn capture_in_tx(&self, db: &Connection, settings: &crate::EngineSettingsDocument,
-        r: &PreparationSend, at: String, nonce: String, id: String, request_hash: String)
-        -> Result<(PreparationTurn, Native, crate::Preparation), E>
+    /// The consumer runs inside the existing transaction with the assembled
+    /// turn, private metadata and borrowed original inputs. Its errors propagate
+    /// to the same transaction boundary; receipt custody remains its obligation.
+    fn capture_in_tx<T>(&self, db: &Connection, settings: &crate::EngineSettingsDocument,
+        r: &PreparationSend, at: String, nonce: String, id: String, request_hash: String,
+        consume: impl FnOnce(PreparationTurn, Native, crate::Preparation, &CapturedAssembly<'_>) -> Result<T,E>)
+        -> Result<T, E>
     {
             let requested=requested_level(&r.level)?;
             if r.provider.starts_with("api-") && !requested.is_empty(){return Err(E::Refused("preparation-send-invalid"));}
@@ -982,12 +995,23 @@ impl RootStore {
             let history:Vec<_>=turns.iter().map(|t|serde_json::json!({"question":t.question,"answer":t.answer,"status":t.status})).collect();
             let data=serde_json::json!({"documents":p.documents,"sources":p.sources,"adopted_brief":p.adopted_brief,"method":p.method,"method_sources":methods,"history":history,"history_mode":r.context_mode,"earlier_exchanges_not_sent":omitted,"user_message":r.message});
             let plan=if r.target=="plan"{Some(plan_contract(&settings.values)?)}else{None};
-            let (prompt,prompt_provenance)=super::preparation_prompt::assemble(project.as_ref().map(|p|p.prompt.as_str()),super::preparation_prompt::ENGINE_INSTRUCTIONS,plan.as_deref(),&data)?;
+            let (project_prompt,project_context)=match project{
+                Some(captured)=>(Some(captured.prompt),Some(captured.context)),
+                None=>(None,None),
+            };
+            let assembly=CapturedAssembly{
+                context:project_prompt.as_deref(),
+                instructions:super::preparation_prompt::ENGINE_INSTRUCTIONS,
+                plan:plan.as_deref(),
+                data:&data,
+            };
+            let (prompt,prompt_provenance)=super::preparation_prompt::assemble(
+                assembly.context,assembly.instructions,assembly.plan,assembly.data)?;
             if policy.context_max_bytes.is_some_and(|n|prompt.len()>n){return Err(E::Refused("preparation-context-over-limit"));}
-            let t=PreparationTurn{id:id.clone(),preparation_id:p.id.clone(),status:"pending".into(),created_at:at.clone(),revision:p.revision,method_hash:method.sha256.clone(),provider:r.provider.clone(),provider_digest:source.clone(),request_hash:request_hash.clone(),question:crate::text::trim_space(&r.message).into(),prompt,context_mode:r.context_mode.clone(),target:r.target.clone(),project:project.as_ref().map(|o|Box::new(o.context.clone())),model_route:route.clone().map(Box::new),timeout_seconds:i64::try_from(policy.timeout_seconds).map_err(|e|cause("preparation-timeout-representation",e))?,timeout_maximum:i64::try_from(policy.timeout_maximum_seconds).map_err(|e|cause("preparation-timeout-representation",e))?,..Default::default()};
+            let t=PreparationTurn{id:id.clone(),preparation_id:p.id.clone(),status:"pending".into(),created_at:at.clone(),revision:p.revision,method_hash:method.sha256.clone(),provider:r.provider.clone(),provider_digest:source.clone(),request_hash:request_hash.clone(),question:crate::text::trim_space(&r.message).into(),prompt,context_mode:r.context_mode.clone(),target:r.target.clone(),project:project_context.as_ref().map(|context|Box::new(context.clone())),model_route:route.clone().map(Box::new),timeout_seconds:i64::try_from(policy.timeout_seconds).map_err(|e|cause("preparation-timeout-representation",e))?,timeout_maximum:i64::try_from(policy.timeout_maximum_seconds).map_err(|e|cause("preparation-timeout-representation",e))?,..Default::default()};
             let event=settings.values.agent_execution_policy().map_err(E::Settings)?.event_max_bytes.0.map(|v|usize::try_from(v.0)).transpose().map_err(|e|cause("preparation-event-representation",e))?;
-            let n=Native{monitor:None,version:3,prompt_provenance:Some(prompt_provenance),request_level:requested.into(),root:self.instance()?,nonce:nonce.clone(),settings_digest:settings.history.last().ok_or(E::Refused("preparation-settings-history-missing"))?.digest.clone(),provider_source:source,project:project.map(|p|p.context),policy:SavedPolicy{timeout:policy.timeout_seconds,observation:policy.observation_ms,response:policy.response_max_bytes,event,h1:policy.http1_max_headers,h2:policy.http2_max_header_bytes,transport:policy.transport}};
-        Ok((t,n,p))
+            let n=Native{monitor:None,version:3,prompt_provenance:Some(prompt_provenance),request_level:requested.into(),root:self.instance()?,nonce:nonce.clone(),settings_digest:settings.history.last().ok_or(E::Refused("preparation-settings-history-missing"))?.digest.clone(),provider_source:source,project:project_context,policy:SavedPolicy{timeout:policy.timeout_seconds,observation:policy.observation_ms,response:policy.response_max_bytes,event,h1:policy.http1_max_headers,h2:policy.http2_max_header_bytes,transport:policy.transport}};
+        consume(t,n,p,&assembly)
     }
 
     /// Capture the SAME producer as send in a rolled-back read transaction,
@@ -1008,8 +1032,8 @@ impl RootStore {
             super::material_path::with_material_read(self,|| {
                 let mut tx=Transaction::new_unchecked(db,TransactionBehavior::Deferred).map_err(E::Sql)?;
                 tx.set_drop_behavior(rusqlite::DropBehavior::Ignore);
-                let result=self.capture_in_tx(&tx,settings,&r,at.clone(),nonce.clone(),id.clone(),request_hash.clone())
-                    .and_then(|(t,n,_)| Ok(AdmissionCapture {preparation_id:t.preparation_id,
+                let result=self.capture_in_tx(&tx,settings,&r,at.clone(),nonce.clone(),id.clone(),request_hash.clone(),
+                    |t,n,_,_| Ok(AdmissionCapture {preparation_id:t.preparation_id,
                         source_revision:t.revision,provider:t.provider,provider_source:n.provider_source,
                         request_level:n.request_level,target:t.target,context_mode:t.context_mode,
                         request_hash:t.request_hash,settings_digest:n.settings_digest,prompt:t.prompt,

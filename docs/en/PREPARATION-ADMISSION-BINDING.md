@@ -668,3 +668,9 @@ refuses before returning bytes if the reader cannot confirm the witness. It
 publishes neither a receipt nor a SQL turn. Encode-to-readback and witness
 substitutions are covered by `preparation-native4`. Custody and the SQL
 hookup remain to be established.
+
+The real `capture_in_tx` producer now provides its internal consumer with
+metadata and the borrowed assembly inputs used to build the text within the
+same transaction. The v1 path retains its representation and checks. The
+callback itself grants neither rights nor a v2 receipt. This prepares Native 4
+without reconstructing historical inputs; there is no v4 SQL turn or new grant.

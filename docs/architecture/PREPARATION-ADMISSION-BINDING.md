@@ -713,3 +713,10 @@ bruts canoniques et refuse avant de retourner les octets si le lecteur ne
 confirme pas le témoin. Il ne publie ni reçu ni tour SQL. La vérification
 encode→lecture et les substitutions du témoin sont couvertes dans
 `preparation-native4`. La garde et le raccord SQL restent à établir.
+
+Le vrai producteur `capture_in_tx` remet désormais au consommateur interne
+les métadonnées et les entrées empruntées qui ont servi à assembler le texte,
+dans la même transaction. Le chemin v1 conserve sa représentation et ses
+contrôles. Le callback ne possède ni les droits ni le reçu v2 par lui-même.
+Cette préparation conserve les entrées exactes pour raccorder Native 4 sans
+reconstruction historique; aucun tour v4 SQL ni attribution nouvelle.
