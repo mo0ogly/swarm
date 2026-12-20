@@ -196,9 +196,9 @@ fn calls(a:&Arguments,out:&mut dyn Write)->Result<u8,CliError>{
         if kind=="capabilities"{return json_bytes(&root.preparation_call_capabilities().map_err(|e|CliError::Root(Box::new(e)))?).map_err(CliError::Output);}
         let raw=if a.input=="-"{swarm_engine::read_command_document(&mut std::io::stdin().lock())}else{swarm_engine::read_command_file(std::path::Path::new(&a.input))}.map_err(CliError::CommandInput)?;
         let turn=if kind=="send"{
-            let intent = swarm_engine::decode_preparation_send(&raw)
+            let target = swarm_engine::decode_preparation_send_target(&raw)
                 .map_err(|e| CliError::Root(Box::new(e)))?;
-            if intent.preparation_id != a.pos[2] { return Err(CliError::Usage); }
+            if target != a.pos[2] { return Err(CliError::Usage); }
             root.preparation_send_and_dispatch(&raw, &mut swarm_engine::SystemEnvironment, reader_token)
                 .map_err(|e| CliError::Root(Box::new(e)))?
         }else{

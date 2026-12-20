@@ -914,6 +914,16 @@ fn legacy_send_refuses_unbound_v2_before_replay_or_reservation() {
             assert!(error.to_string().contains("preparation-send-invalid"), "{error}");
             assert_eq!(snapshot(), before);
         }
+
+        let canonical = serde_json::json!({
+            "version": 2, "admission_id": format!("ba2-{}", "A".repeat(86)),
+            "intent": serde_json::from_slice::<serde_json::Value>(&f.request(event)).unwrap(),
+        });
+        let raw = serde_json::to_vec(&canonical).unwrap();
+        let error = f.root.preparation_send(&raw, &mut SystemEnvironment, None)
+            .err().expect("canonical v2 requires authentication before lookup");
+        assert_eq!(error.code(), "blp-dialogue-authentication-required");
+        assert_eq!(snapshot(), before);
     }
     let replay = f.root.preparation_send(&f.request("existing"), &mut SystemEnvironment, None).unwrap();
     assert_eq!(replay.id, seed.id);

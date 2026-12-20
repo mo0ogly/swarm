@@ -283,6 +283,24 @@ struct Envelope<'a> {
     intent: &'a serde_json::value::RawValue,
 }
 
+/// Recognize a strictly shaped v2 envelope before any Root read. A malformed
+/// envelope cannot enter the legacy decoder as a valid legacy intent because
+/// its fields are unknown there. The inner intent remains subject to its
+/// original version-one strict validator. This provides routing only.
+pub(crate) fn routed_intent(raw: &[u8]) -> Result<Option<crate::root_store::PreparationSend>, crate::RootStoreError> {
+    use crate::root_store::preparation_read::cause;
+    let wire = match serde_json::from_slice::<Envelope<'_>>(raw) {
+        Ok(wire) => wire,
+        Err(_) => return Ok(None),
+    };
+    if wire.version != 2 || parse_canonical_id(&wire.admission_id)
+        .map_err(|e| cause("preparation-send-invalid", Error::Digest(e)))?.0 != DigestDomain::AdmissionKey
+    {
+        return Err(crate::RootStoreError::Refused("preparation-send-invalid"));
+    }
+    crate::root_store::validated_send(wire.intent.get().as_bytes()).map(Some)
+}
+
 impl Linkage {
     /// Match an untrusted send v2 request against an independently authenticated
     /// principal, event and binding from the exact verified receipt. The

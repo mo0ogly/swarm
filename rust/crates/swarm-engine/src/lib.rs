@@ -882,7 +882,7 @@ pub use preparation_turn::{PreparationTurn,PreparationAnswer,PreparationPlanSumm
 pub use engine_settings::PreparationCallPolicy;
 
 #[cfg(target_os = "linux")]
-pub use root_store::{preparation_worker_error,decode_preparation_stop,PreparationStop,PreparationSend,PreparationCallCapabilities,PreparationApiRequest,execute_preparation_cli_gate,PreparationWorkerRequest,PreparationCliRequest,decode_preparation_send};
+pub use root_store::{preparation_worker_error,decode_preparation_stop,PreparationStop,PreparationSend,PreparationCallCapabilities,PreparationApiRequest,execute_preparation_cli_gate,PreparationWorkerRequest,PreparationCliRequest,decode_preparation_send,decode_preparation_send_target};
 
 #[cfg(target_os="linux")]
 mod provider_wait;

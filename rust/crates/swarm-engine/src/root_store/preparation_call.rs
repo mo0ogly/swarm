@@ -235,6 +235,16 @@ fn registered_turn(root: &RootStore, id: &str, token: &str) -> Result<(Preparati
     Ok((t, n))
 }
 
+/// Return only the target for the CLI positional check. Both the strict v2
+/// envelope and the legacy decoder preserve their own validation; the actual
+/// admission boundary revalidates the bytes and authenticates the reader.
+pub fn decode_send_target(raw: &[u8]) -> Result<String, E> {
+    match crate::preparation_admission_binding::v2::routed_intent(raw)? {
+        Some(intent) => Ok(intent.preparation_id),
+        None => decode_send(raw).map(|intent| intent.preparation_id),
+    }
+}
+
 /// Validate one legacy-compatible send intent for either producer consumer.
 /// No capture, mutation, classification or transport occurs on failure.
 pub(crate) fn validated_send(raw: &[u8]) -> Result<PreparationSend,E> {
@@ -878,6 +888,9 @@ impl RootStore {
         environment: &mut W,
         reader_token: Option<&str>,
     ) -> Result<SendOutcome, E> {
+        if crate::preparation_admission_binding::v2::routed_intent(raw)?.is_some() {
+            return self.preflight_send2(reader_token);
+        }
         let r = validated_send(raw)?;
         let request_hash =
             hash(&crate::encode_model(&r).map_err(|e| cause("preparation-send-encode", e))?);
@@ -948,6 +961,36 @@ impl RootStore {
             Ok(SendOutcome::Created(t))
         })
     }
+    /// Guard the actual public v2 consumer before receipt or witness lookup.
+    /// The caller holds the egress reservation. Authenticate the local token
+    /// under the current Trust reservation and refuse absent independent
+    /// receipt custody. No legacy replay, SQL, budget or dispatch is attempted.
+    fn preflight_send2(&self, reader_token: Option<&str>) -> Result<SendOutcome, E> {
+        use super::{preparation_dialogue as dialogue, reader_guard::ReaderIdentityState};
+        let initial = self.instance()?;
+        let guard = self.directory.reserve_trust(false).map_err(E::Storage)?;
+        let result = (|| {
+            let (state, actor) = match self.reader_identity_state(reader_token)? {
+                ReaderIdentityState::BareSession => return Err(E::Refused(dialogue::AUTHENTICATION_REQUIRED)),
+                ReaderIdentityState::AbsentJournal => return Err(E::Refused(dialogue::POLICY_REQUIRED)),
+                ReaderIdentityState::Current { state, actor } => (state, actor),
+            };
+            let current = state.confidentiality.as_ref().ok_or(E::Refused(dialogue::POLICY_REQUIRED))?
+                .current().map_err(|e| E::Trust(Box::new(e)))?;
+            if current.trust_revision() != state.revision {
+                return Err(E::Refused(dialogue::POLICY_STALE));
+            }
+            if !current.policy().clearances.contains_key(&actor.subject) {
+                return Err(E::Refused("blp-dialogue-access-denied"));
+            }
+            if self.instance()? != initial {
+                return Err(E::Refused("preparation-root-instance-changed"));
+            }
+            Err(E::Refused("blp-admission-v2-custody-required"))
+        })();
+        finished(result, guard.close().map_err(E::Storage))
+    }
+
     /// Shared historical send producer. All source/settings/provider/limit
     /// checks and prompt assembly occur here under the caller's SQL/settings
     /// snapshot. Returns captured intent plus native provenance and parent,
