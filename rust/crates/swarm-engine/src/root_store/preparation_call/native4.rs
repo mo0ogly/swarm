@@ -546,6 +546,25 @@ impl HistoricalProjection {
         &self.bytes
     }
 
+    /// Technical content address for private staging, not a BF25 digest domain
+    /// or cryptographic authorization proof. Exact bytes are checked separately.
+    fn filename(&self) -> String {
+        format!("bf25-transition-{}.receipt", super::hash(self.encoded()))
+    }
+
+    /// Read only the exact framed candidate from the retained Root directory.
+    /// Caller holds the transaction and Trust guard. Storage errors retain
+    /// their cause; absence cannot fall back to a newly computed projection.
+    fn verify_stored(&self, binding: &crate::root_store::RootBinding) -> Result<(), E> {
+        match binding.directory().read_native_receipt(&self.filename()) {
+            Ok(raw) => self.verify_readback(&raw),
+            Err(e) if e.operation == crate::local_storage::LocalStorageOperation::OpenFile
+                && e.cleanup.is_none() && crate::root_store::absent(&e) =>
+                Err(E::Refused("preparation-transition-projection-not-found")),
+            Err(e) => Err(E::Storage(e)),
+        }
+    }
+
     /// Compare a bounded independent readback with the exact projection.
     /// No freshness, custody, persistence or authority is established here.
     pub(super) fn verify_readback(&self, raw: &[u8]) -> Result<(), E> {
@@ -620,6 +639,37 @@ pub(super) fn verify_historical_readback(
     expected_reader: &str,
     stored: HistoricalReadback<'_>,
 ) -> Result<HistoricalProjection, E> {
+    verify_historical_guarded(store, binding, preparation, inputs, source, expected_reader, stored, false)
+}
+
+/// Require a locally retained framed projection in addition to the fresh
+/// historical comparison, under the same reader authentication, Trust lock
+/// and immediate SQL transaction. No publication or independent retention
+/// is established; missing or changed bytes refuse before returning output.
+pub(super) fn verify_historical_stored(
+    store: &crate::root_store::RootStore,
+    binding: &crate::root_store::RootBinding,
+    preparation: &str,
+    inputs: &[HistoricalInput<'_>],
+    source: crate::trust::authentication::Source<'_>,
+    expected_reader: &str,
+    stored: HistoricalReadback<'_>,
+) -> Result<HistoricalProjection, E> {
+    verify_historical_guarded(store, binding, preparation, inputs, source, expected_reader, stored, true)
+}
+
+/// Share the existing rollback, lock and Root checks. The fixed entry point
+/// selects whether a retained frame is required, never a caller policy field.
+fn verify_historical_guarded(
+    store: &crate::root_store::RootStore,
+    binding: &crate::root_store::RootBinding,
+    preparation: &str,
+    inputs: &[HistoricalInput<'_>],
+    source: crate::trust::authentication::Source<'_>,
+    expected_reader: &str,
+    stored: HistoricalReadback<'_>,
+    require_stored: bool,
+) -> Result<HistoricalProjection, E> {
     if !store.writable {
         return Err(E::Refused("root-read-only"));
     }
@@ -636,7 +686,12 @@ pub(super) fn verify_historical_readback(
             .map_err(E::Sql)?;
             let checked = verify_historical_readback_in_tx(
                 store, binding, preparation, inputs, source, expected_reader, stored,
-            );
+            ).and_then(|projection| {
+                if require_stored {
+                    projection.verify_stored(binding)?;
+                }
+                Ok(projection)
+            });
             // Preserve the explicit rollback failure without a silent retry on Drop.
             tx.set_drop_behavior(rusqlite::DropBehavior::Ignore);
             super::finished(checked, tx.rollback().map_err(E::Sql))
@@ -2571,6 +2626,33 @@ mod tests {
             // the setup lock before exercising the reader-owned reservation.
             tx.commit().unwrap();
             trust_lock.close().unwrap();
+            let projected = guarded(labels).unwrap();
+            let retained = || verify_historical_stored(
+                &store, &local_binding, "prep", &sources,
+                crate::trust::authentication::Source::Local(token), subject,
+                HistoricalReadback { policy_revision: 2, trust_revision: 1, mappings: &complete, groups: labels },
+            );
+            assert!(matches!(retained(), Err(E::Refused("preparation-transition-projection-not-found"))));
+            let name = projected.filename();
+            let frame = crate::native_receipt::encode(projected.encoded()).unwrap();
+            // The owned fixture alone stages bytes. The reader under test has
+            // no publication path or authority to recreate a missing frame.
+            store.directory.publish_new_with_fault(
+                &name, &frame, crate::local_storage::AtomicStorageFault::None,
+            ).unwrap();
+            let reread = retained().unwrap();
+            projected.verify_readback(reread.encoded()).unwrap();
+            assert!(store.directory.publish_new_with_fault(
+                &name, &frame, crate::local_storage::AtomicStorageFault::None,
+            ).is_err());
+            retained().unwrap();
+            let wrong = crate::native_receipt::encode(b"{}").unwrap();
+            store.directory.publish(&name, &wrong).unwrap();
+            assert!(matches!(retained(), Err(E::Refused("preparation-transition-projection-mismatch"))));
+            store.directory.publish(&name, &frame).unwrap();
+            retained().unwrap();
+            store.directory.remove(&name).unwrap();
+            assert!(matches!(retained(), Err(E::Refused("preparation-transition-projection-not-found"))));
             guarded(labels).unwrap();
             assert!(store.db.is_autocommit());
             let outer = rusqlite::Transaction::new_unchecked(

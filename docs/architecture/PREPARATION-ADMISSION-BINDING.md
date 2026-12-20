@@ -730,3 +730,11 @@ les limites du comparateur que si le rollback, le verrou et la nouvelle
 observation de racine réussissent. La comparaison de relecture exige les
 mêmes octets. Cette projection locale attend encore un écrivain autorisé et
 une conservation indépendante; aucune signature, publication ou migration SQL.
+
+Le lecteur candidat `verify_historical_stored` exige en plus un fichier
+encadré relu depuis le répertoire Root retenu, sous les mêmes gardes Trust
+et SQL. Le nom technique est adressé sur les octets de la projection;
+la comparaison exacte constitue le contrôle, sans nouveau domaine BF25.
+Une absence refuse et ne recrée rien. Le banc seul publie, altère et
+restaure la pièce pour vérifier le refus et la reprise; aucun écrivain
+opérationnel ni autorité de conservation indépendante ne sont établis.

@@ -683,3 +683,11 @@ comparator only after successful rollback, lock release and Root recheck.
 Readback comparison requires identical bytes. This local projection still
 requires an authorized writer and independent retention; no signing,
 publication or SQL migration takes place.
+
+The candidate `verify_historical_stored` reader additionally requires a
+framed file read from the retained Root directory under the same Trust and
+SQL guards. Its technical name is addressed by the projection bytes; exact
+comparison is the check, with no new BF25 digest domain. Absence refuses
+without recreating anything. Only the fixture publishes, changes and
+restores the file to check refusal and recovery; an operational writer and
+independent custody authority remain open.
