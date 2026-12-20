@@ -157,5 +157,20 @@ class CommandTests(unittest.TestCase):
                          ['--exact', '--include-ignored', '--test-threads=1', 'a::tests::guard'])
 
 
+    def test_example_uses_cargo_example_and_exact_names(self):
+        key = ("rust/Cargo.toml", "swarm-protection-contract", "example:paea_json_conformance")
+        name = "tests::bundled_vectors_report_seventy_checks"
+        command = recette.command_for(key, {name}, False, False)
+        self.assertEqual(command[command.index("-p") + 2:],
+                         ["--example", "paea_json_conformance", "--", "--exact", name])
+
+    def test_legacy_targets_keep_their_shape(self):
+        for target, expected in (("lib", ["--lib"]), ("bins", ["--bins"]),
+                                 ("a_fixture", ["--test", "a_fixture"])):
+            with self.subTest(target=target):
+                argv = recette.command_for((KEY[0], KEY[1], target), {N}, False, False)
+                self.assertEqual(argv[argv.index("-p") + 2:argv.index("--")], expected)
+
+
 if __name__ == '__main__':
     unittest.main()

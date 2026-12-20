@@ -1398,6 +1398,16 @@
      "tests": [
       "tests::json_error_debug_hides_field_name_but_keeps_typed_source"
      ]
+    },
+    {
+     "manifest": "rust/Cargo.toml",
+     "package": "swarm-protection-contract",
+     "target": "example:paea_json_conformance",
+     "tests": [
+      "tests::bundled_vectors_report_seventy_checks",
+      "tests::flush_failure_overrides_a_nominal_verdict",
+      "tests::repeated_failure_keeps_first_count_and_last"
+     ]
     }
    ],
    "test_count": 6,
