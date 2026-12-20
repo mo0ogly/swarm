@@ -754,6 +754,26 @@ fn confidential_admission_is_fixed_authenticated_and_never_dispatchable() {
         }
     }
     assert!(codes(call("blp-preparation-admit",admission.clone(),"fixture-low-token").unwrap_err()).contains("blp-access-denied"));
+    // The true admission producer can build a v2 candidate from authorized
+    // sources, but cannot create a receipt without independent custody.
+    let mut v2 = admission.clone();
+    v2["schema_version"] = 2.into();
+    let before_trust = std::fs::read(f.path.join(".swarm/trust-actions.json")).unwrap();
+    let receipt_names = || {
+        let mut names: Vec<_> = std::fs::read_dir(f.path.join(".swarm")).unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .filter(|name| name.to_string_lossy().ends_with(".receipt")).collect();
+        names.sort();
+        names
+    };
+    let before_receipts = receipt_names();
+    assert!(codes(call("blp-preparation-admit",v2.clone(),"fixture-low-token").unwrap_err()).contains("blp-access-denied"));
+    let v2_error=codes(call("blp-preparation-admit",v2.clone(),"fixture-sender-token").unwrap_err());
+    assert!(v2_error.contains("blp-admission-v2-custody-required"), "{v2_error}");
+    assert_eq!(before_trust,std::fs::read(f.path.join(".swarm/trust-actions.json")).unwrap());
+    assert_eq!(before_receipts,receipt_names());
+    let counts: (i64,i64)=f.db.query_row("SELECT (SELECT count(*) FROM preparation_turns),(SELECT count(*) FROM preparation_reservations)",[],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+    assert_eq!(counts,(0,0));
     let result=call("blp-preparation-admit",admission.clone(),"fixture-sender-token").unwrap();
     assert_eq!(result["principal"],"sender");assert_eq!(result["source_count"],count);
     assert_eq!(result["output_classification"],json!({"level":"secret","compartments":["a","b"]}));

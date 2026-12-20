@@ -738,3 +738,13 @@ la comparaison exacte constitue le contrôle, sans nouveau domaine BF25.
 Une absence refuse et ne recrée rien. Le banc seul publie, altère et
 restaure la pièce pour vérifier le refus et la reprise; aucun écrivain
 opérationnel ni autorité de conservation indépendante ne sont établis.
+
+Le parcours `blp-preparation-admit` reconnaît la requête v2 sous les mêmes
+gardes actuelles. Il conserve son intention interne v1 en JSON brut, dérive
+la liaison et les clés BF25 pour la capture réelle, puis projette les
+attributions depuis le dossier Trust validé. Le reçu candidat est
+construit dans la transaction de lecture annulée. Tant que la publication
+indépendante manque, le parcours refuse `blp-admission-v2-custody-required`
+avant tout reçu, événement, tour ou réservation. Les versions historiques
+conservent leur chemin. Le test du producteur couvre accès refusé, candidat
+refusé et absence de mutation.

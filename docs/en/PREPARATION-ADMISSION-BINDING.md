@@ -691,3 +691,12 @@ comparison is the check, with no new BF25 digest domain. Absence refuses
 without recreating anything. Only the fixture publishes, changes and
 restores the file to check refusal and recovery; an operational writer and
 independent custody authority remain open.
+
+The `blp-preparation-admit` path recognizes a v2 request under the same
+current guards. It retains the v1 inner intent as raw JSON, derives linkage
+and BF25 keys for actual capture, and projects attributions from the validated
+Trust record. Candidate receipt construction takes place inside the rolled-back
+read transaction. Until independent publication exists, the path refuses with
+`blp-admission-v2-custody-required` before any receipt, event, turn or reservation.
+Historical versions keep their flow. The producer test covers access denial,
+candidate refusal and unchanged state.

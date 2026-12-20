@@ -1043,6 +1043,63 @@ impl RootStore {
         })
     }
 
+    /// Prepare a private v2 receipt candidate using the actual capture producer.
+    /// The caller is the current authenticated admission actor under the Trust
+    /// reservation, with the validated complete policy history. The same saved
+    /// settings and material guard cover capture and classification. Roll back
+    /// the SQL read transaction before returning any bytes. No receipt write,
+    /// budget, business turn, provider call or independent custody proof.
+    pub(super) fn capture_receipt_candidate(
+        &self, raw: &[u8], principal: &str,
+        history: &crate::trust::confidentiality::Record, trust_revision: i64,
+    ) -> Result<Vec<u8>, E> {
+        use crate::WorkEnvironment;
+        let entry = history.current().map_err(|e| E::Trust(Box::new(e)))?;
+        let snapshot = native4::receipt::Snapshot {
+            policy: entry.policy(), revision: entry.revision(),
+            entry_trust_revision: entry.trust_revision(), trust_revision,
+        };
+        let request = snapshot.prepare_details(raw, principal)?;
+        let send = request.send_envelope()?;
+        let mut environment = crate::SystemEnvironment;
+        let at = environment.timestamp().map_err(E::Runtime)?;
+        let nonce = environment.identifier("pc-").map_err(E::Runtime)?;
+        crate::agent_storage_retry::execute_borrowed(&self.db,&self.directory,false,|db,settings| {
+            super::material_path::with_material_read(self,|| {
+                let mut tx=Transaction::new_unchecked(db,TransactionBehavior::Deferred).map_err(E::Sql)?;
+                tx.set_drop_behavior(rusqlite::DropBehavior::Ignore);
+                let result = self.capture_in_tx(
+                    &tx, settings, &request.intent, at.clone(), nonce.clone(),
+                    request.link.turn_id().to_owned(), request.link.join().to_owned(),
+                    |turn, native, _, assembly| {
+                        let witness = native4::Witness {
+                            send: &send, principal, admission_event: &request.event_id,
+                            receipt_binding: request.link.binding(), turn: &turn,
+                            root: &native.root, nonce: &native.nonce,
+                            settings_digest: &native.settings_digest,
+                            provider_source: &native.provider_source,
+                            project: native.project.as_ref(), policy: &native.policy,
+                            monitor: native.monitor.as_ref(), context: assembly.context,
+                            instructions: assembly.instructions, plan: assembly.plan, data: assembly.data,
+                        };
+                        let manifest = native.prompt_provenance.as_ref()
+                            .ok_or(E::Refused("blp-preparation-provenance-required"))?;
+                        let project = self.root.as_os_str().as_encoded_bytes();
+                        let preview = crate::trust::confidentiality::slice_v2::project(
+                            history, project, manifest.verified_slices(&turn.prompt)?,
+                        )?;
+                        let index = preview.verify(preview.rows())?;
+                        let bytes = native4::native4_bytes(&witness)?;
+                        native4::receipt::ExpectedReceipt::derive_indexed(
+                            &bytes, &witness, &snapshot, project, &index,
+                        )?.encode()
+                    },
+                );
+                finished(result, tx.rollback().map_err(E::Sql))
+            })
+        })
+    }
+
 }
 
 /// Current saved plan/task policies accompany a fixed wire-format example.

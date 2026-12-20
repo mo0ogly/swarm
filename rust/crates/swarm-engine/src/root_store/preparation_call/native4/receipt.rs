@@ -78,6 +78,34 @@ struct Incoming<'a> {
     intent: &'a RawValue,
 }
 
+/// The checked original request, retaining the exact inner JSON for the
+/// producer candidate. No capture, grant or publication.
+pub(in super::super) struct PreparedRequest<'a> {
+    pub event_id: String,
+    pub intent: crate::root_store::PreparationSend,
+    pub link: super::Linkage,
+    reference: Box<RawValue>,
+    raw_intent: &'a RawValue,
+}
+
+impl PreparedRequest<'_> {
+    /// Build the private send envelope without flattening the original intent.
+    /// This does not authorize dispatch or provide retained receipt custody.
+    pub(in super::super) fn send_envelope(&self) -> Result<Vec<u8>, E> {
+        #[derive(Serialize)]
+        struct Envelope<'a> {
+            version: u32,
+            admission_id: &'a str,
+            intent: &'a RawValue,
+        }
+        serde_json::to_vec(&Envelope {
+            version: 2,
+            admission_id: self.link.binding().admission_id(),
+            intent: self.raw_intent,
+        }).map_err(|e| cause("preparation-request2-invalid", e))
+    }
+}
+
 /// Encode only the typed request, with the same operation and authenticated
 /// principal for initial admission and later reconstruction. No storage IO.
 fn request_reference(
@@ -125,6 +153,15 @@ impl Snapshot<'_> {
         raw: &[u8],
         principal: &str,
     ) -> Result<(super::Linkage, Box<RawValue>), E> {
+        let detail = self.prepare_details(raw, principal)?;
+        Ok((detail.link, detail.reference))
+    }
+
+    /// Retain the checked intent and event for the true producer. Validation
+    /// and reference derivation are identical to the comparison entry point.
+    pub(in super::super) fn prepare_details<'a>(
+        &self, raw: &'a [u8], principal: &str,
+    ) -> Result<PreparedRequest<'a>, E> {
         if raw.iter().find(|c| !c.is_ascii_whitespace()) != Some(&b'{') {
             return Err(E::Refused("preparation-request2-invalid"));
         }
@@ -145,7 +182,10 @@ impl Snapshot<'_> {
             &input.event_id,
         )?;
         let reference = request_reference(principal, &input.event_id, self, &intent)?;
-        Ok((link, reference))
+        Ok(PreparedRequest {
+            event_id: input.event_id, intent, link, reference,
+            raw_intent: input.intent,
+        })
     }
 }
 

@@ -437,8 +437,18 @@ pub(super) fn execute(root: &RootStore, op: &str, raw: &[u8], source: Source<'_>
             return Ok(trust::TrustReply{bytes:metadata(&admission,verify(root,&state,&actor.subject,&admission)?)?,publication:None});
         }
         let req: Request=swarm_wire_json::decode(raw).map_err(|e|failure(e.into()))?;
-        if req.schema_version!=1 || !swarm_identity_contract::name(req.event_id.as_bytes()) { return Err(E::Refused("blp-admission-invalid")); }
+        if !matches!(req.schema_version, 1 | 2) || !swarm_identity_contract::name(req.event_id.as_bytes()) {
+            return Err(E::Refused("blp-admission-invalid"));
+        }
         current(&state,req.expected_revision,req.expected_trust_revision)?;
+        if req.schema_version == 2 {
+            // Prepare from the original strict v2 request under the already
+            // held admission guards. No candidate can become an admission
+            // until the independent receipt publication contract is connected.
+            let history = state.confidentiality.as_ref().ok_or(E::Refused("blp-policy-required"))?;
+            root.capture_receipt_candidate(raw, &actor.subject, history, state.revision)?;
+            return Err(E::Refused("blp-admission-v2-custody-required"));
+        }
         let intent_bytes=trust::encoded(&req.intent).map_err(failure)?;
         let intent=super::preparation_call::decode_send(&intent_bytes)?;
         if !crate::valid_preparation_key(&intent.preparation_id) { return Err(E::Refused("blp-admission-invalid")); }
