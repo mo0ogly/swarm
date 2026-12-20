@@ -654,3 +654,9 @@ both producer names are absent. The public digest does not publish original
 values. Corrupt evidence refuses; a historical Root without a relevant event
 retains its existing handling. This still does not establish a checkpoint
 independent of a restored Root.
+
+The public legacy producer refuses an inner v2 intent and an envelope without
+an independent v2 binding before replay or reservation. The test
+`legacy_send_refuses_unbound_v2_before_replay_or_reservation` covers an existing
+row and a fresh event. The v2 linkage contract retains a v1 inner intent;
+activation requires a verified v2 receipt under custody.

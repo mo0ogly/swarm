@@ -860,6 +860,46 @@ fn legacy_send_refuses_bf25_only_turn_name() {
     assert_eq!(counts, (2, 1));
 }
 
+/// The public legacy producer must refuse an unbound v2 intent or envelope
+/// before replay or reservation. A valid legacy witness is retained unchanged.
+#[test]
+fn legacy_send_refuses_unbound_v2_before_replay_or_reservation() {
+    let f = Fixture::new("bf25-unbound-v2");
+    let seed = f.admit("existing");
+    f.stop(&seed.id);
+    let snapshot = || {
+        let row: Vec<u8> = f.db.query_row(
+            "SELECT CAST(body AS BLOB) FROM preparation_turns WHERE id=?1",
+            [&seed.id], |r| r.get(0),
+        ).unwrap();
+        let counts: (i64, i64) = f.db.query_row(
+            "SELECT (SELECT count(*) FROM preparation_turns),
+                    (SELECT count(*) FROM preparation_reservations)",
+            [], |r| Ok((r.get(0)?, r.get(1)?)),
+        ).unwrap();
+        (row, counts)
+    };
+    let before = snapshot();
+    for event in ["existing", "fresh"] {
+        let intent: serde_json::Value = serde_json::from_slice(&f.request(event)).unwrap();
+        let mut inner = intent.clone();
+        inner["version"] = 2.into();
+        let envelope = serde_json::json!({
+            "version": 2, "admission_id": "unbound-fixture", "intent": intent
+        });
+        for input in [inner, envelope] {
+            let raw = serde_json::to_vec(&input).unwrap();
+            let result = f.root.preparation_send(&raw, &mut SystemEnvironment, None);
+            let error = result.err().expect("unbound v2 must refuse");
+            assert!(error.to_string().contains("preparation-send-invalid"), "{error}");
+            assert_eq!(snapshot(), before);
+        }
+    }
+    let replay = f.root.preparation_send(&f.request("existing"), &mut SystemEnvironment, None).unwrap();
+    assert_eq!(replay.id, seed.id);
+    assert_eq!(snapshot(), before);
+}
+
 /// Reproduce simultaneous loss at the public admission entry on an owned fixture.
 #[test]
 fn fresh_admission_double_loss_must_not_silently_republish() {

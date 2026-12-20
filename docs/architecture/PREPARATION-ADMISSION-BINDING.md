@@ -699,3 +699,9 @@ absents. Le digest public ne publie pas les valeurs originales. Une pièce
 corrompue refuse; un Root historique sans événement pertinent conserve son
 traitement existant. Ce contrôle ne prouve toujours pas un checkpoint
 indépendant du Root restauré.
+
+Le producteur legacy public refuse une intention interne v2 et une enveloppe
+v2 dépourvue de liaison indépendante avant rejeu ou réservation. Le test
+`legacy_send_refuses_unbound_v2_before_replay_or_reservation` couvre la ligne
+existante et un événement neuf. Le contrat interne de la liaison v2 conserve
+une intention v1; son activation requiert un reçu v2 vérifié sous garde.
