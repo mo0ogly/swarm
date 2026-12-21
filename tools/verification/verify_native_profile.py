@@ -352,13 +352,15 @@ def _run_admitted(root,out,target,admission):
         publish(out/'storage-admission.json',json.dumps(target_proof,indent=2)+'\n')
         depfile=target/'debug/swarm-rust.d';before=candidates(root)
         publish(out/'before.json',json.dumps(before,indent=2)+'\n')
-        env={**os.environ,'CARGO_TARGET_DIR':str(target),'CARGO_PROFILE_DEV_DEBUG':'0','CARGO_PROFILE_TEST_DEBUG':'0','CARGO_INCREMENTAL':'0'}
+        env={**os.environ,'CARGO_PROFILE_DEV_DEBUG':'0','CARGO_PROFILE_TEST_DEBUG':'0','CARGO_INCREMENTAL':'0'}
+        if admission.entry is None:env['CARGO_TARGET_DIR']=str(target)
         metadata=build_metadata_binding(env)
         presence={key:bool(env.get(key)) for key in PROFILE_OVERRIDES}
         require(not any(presence[key] for key in PROFILE_OVERRIDES if key!='CARGO_HOME'),'profile-ambient-compiler-override')
         args=['cargo','build','--manifest-path','rust/Cargo.toml','--offline','--locked','-p','swarm-cli','--bin','swarm-rust','--message-format=json']
-        with cargo_home_admitted(root,env.get('CARGO_HOME'),admission) as home:
-            invocation=dict(argv=args,cwd=str(root),target_dir=str(target),storage_admission=target_proof,native_build_metadata=metadata,ambient_override_presence=presence,cargo_home_admission=home,cargo_config_inputs=config_manifest(before),cargo_environment_before_config={'LIBSQLITE3_FLAGS':env.get('LIBSQLITE3_FLAGS')},profile_environment={key:env[key] for key in ['CARGO_PROFILE_DEV_DEBUG','CARGO_PROFILE_TEST_DEBUG','CARGO_INCREMENTAL']},global_watchdog=None)
+        placement=storage.external_environment(root,admission,env) if admission.entry else contextlib.nullcontext((env,None))
+        with placement as (env,external_proof), cargo_home_admitted(root,env.get('CARGO_HOME'),admission) as home:
+            invocation=dict(argv=args,cwd=str(root),target_dir=str(target),storage_admission=target_proof,native_build_metadata=metadata,ambient_override_presence=presence,cargo_home_admission=home,cargo_storage_environment=external_proof,cargo_config_inputs=config_manifest(before),cargo_environment_before_config={'LIBSQLITE3_FLAGS':env.get('LIBSQLITE3_FLAGS')},profile_environment={key:env[key] for key in ['CARGO_PROFILE_DEV_DEBUG','CARGO_PROFILE_TEST_DEBUG','CARGO_INCREMENTAL']},global_watchdog=None)
             verify_compiler_invocation(root,invocation)
             publish(out/'invocation.json',json.dumps(invocation,indent=2)+'\n')
             result=outcomes.execute(args,out=out,name='cargo',admission=admission,publish=publish,digest=digest,failure_code='profile-cargo-failed',cwd=root,env=env)
@@ -382,7 +384,7 @@ def _run_admitted(root,out,target,admission):
         if frozen.exists():require(digest(frozen)==sha,'profile-frozen-binary-mismatch')
         else:publish(frozen,raw);frozen.chmod(0o700)
         require(digest(frozen)==sha,'profile-frozen-readback')
-        proof=dict(storage_admission=admission.check(),native_build_metadata=metadata,status='VERIFIED_DEFAULT_NATIVE_PROFILE',binary=str(frozen.relative_to(root) if frozen.is_relative_to(root) else frozen),sha256=sha,artifacts_observed=len(artifacts),selected_core_artifacts=4,all_core_features_empty=True,all_core_test_false=True,no_fixture_feature=True,ambient_override_presence=presence,cargo_home_admission=home,actual_dependencies_stable=True,cargo_config_inputs=config_manifest(actual),configuration_scope='Checkout config bytes and declared pre-Cargo environment; not observed C flags or runtime capability',effective_sources_archived=source_archive,installed=False,global_watchdog=None)
+        proof=dict(storage_admission=admission.check(),native_build_metadata=metadata,status='VERIFIED_DEFAULT_NATIVE_PROFILE',binary=str(frozen.relative_to(root) if frozen.is_relative_to(root) else frozen),sha256=sha,artifacts_observed=len(artifacts),selected_core_artifacts=4,all_core_features_empty=True,all_core_test_false=True,no_fixture_feature=True,ambient_override_presence=presence,cargo_home_admission=home,cargo_storage_environment=external_proof,actual_dependencies_stable=True,cargo_config_inputs=config_manifest(actual),configuration_scope='Checkout config bytes and declared pre-Cargo environment; not observed C flags or runtime capability',effective_sources_archived=source_archive,installed=False,global_watchdog=None)
         publish(out/'artifacts.json',json.dumps(selected,indent=2)+'\n');publish(out/'fingerprints.json',json.dumps(fingerprints,indent=2)+'\n');publish(out/'result.json',json.dumps(proof,indent=2)+'\n');return proof
     except BaseException as error:
         try:publish(out/'failure.json',json.dumps(dict(status='FAIL',**outcomes.failure_document(error),scope='Build unqualified; inspect original Cargo channels',global_watchdog=None),indent=2)+'\n')

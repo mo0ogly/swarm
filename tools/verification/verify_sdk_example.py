@@ -38,6 +38,13 @@ def qualify(source,cargo_log,normal,example,out,invocation):
     profile.publish(out/'invocation.json',invocation.read_bytes())
     snapshot=json.loads((source/'sdk-source-snapshot.json').read_bytes())
     profile.require(snapshot['snapshot']==str(source),'example-source-snapshot-mismatch')
+    normal_proof=json.loads((normal/'result.json').read_bytes())
+    # Each invocation validates its own ancestor scope; compare the actual cache identity.
+    normal_home=normal_proof.get('cargo_home_admission')
+    profile.require((example_home is None)==(normal_home is None),'example-cargo-home-differs-from-normal')
+    if example_home is not None:
+        fields=('path','mountpoint','uuid','device','inode','config_absent')
+        profile.require(isinstance(normal_home,dict) and all(normal_home.get(key)==example_home[key] for key in fields),'example-cargo-home-differs-from-normal')
     events=[json.loads(line) for line in cargo_log.read_text().splitlines() if line.startswith('{')]
     profile.require(any(r.get('reason')=='build-finished' and r.get('success') is True for r in events),'example-build-not-complete')
     artifacts=[r for r in events if r.get('reason')=='compiler-artifact']
@@ -65,13 +72,6 @@ def qualify(source,cargo_log,normal,example,out,invocation):
     actual=profile.manifest(source,paths)
     profile.effective_unchanged(source,snapshot['files'],actual)
     original=json.loads((normal/'after.json').read_bytes())
-    normal_proof=json.loads((normal/'result.json').read_bytes())
-    # Each invocation validates its own ancestor scope; compare the actual cache identity.
-    normal_home=normal_proof.get('cargo_home_admission')
-    profile.require((example_home is None)==(normal_home is None),'example-cargo-home-differs-from-normal')
-    if example_home is not None:
-        fields=('path','mountpoint','uuid','device','inode','config_absent')
-        profile.require(isinstance(normal_home,dict) and all(normal_home.get(key)==example_home[key] for key in fields),'example-cargo-home-differs-from-normal')
     profile.require(profile.config_manifest(original)==profile.config_manifest(actual),'example-config-bytes-differ-from-normal')
     profile.require(config_inputs==profile.config_manifest(actual),'example-config-changed-after-invocation')
     core={n:h for n,h in original.items() if n.startswith('rust/crates/swarm-engine/src/')}

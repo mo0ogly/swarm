@@ -50,11 +50,12 @@ class ExternalTargetAdmission(unittest.TestCase):
         for name in ('CARGO_HOME','TMPDIR','SWARM_PROTECTED_FIXTURE_AREA'):
             path=self.mount/name.lower();path.mkdir(exist_ok=True,mode=0o700)
             path.chmod(0o700);values[name]=str(path)
+        values.update(TMP=values['TMPDIR'],TEMP=values['TMPDIR'])
         return values
     def test_external_run_requires_each_explicit_root_before_child_and_recovers(self):
         """A positive child witness precedes every missing-root refusal and recovery."""
         env=self.external_environment()
-        for name in env:
+        for name in ('CARGO_TARGET_DIR','CARGO_HOME','TMPDIR','SWARM_PROTECTED_FIXTURE_AREA'):
             with self.subTest(name=name),patch.dict(os.environ,env),patch.object(storage.subprocess,'run',return_value=subprocess.CompletedProcess(['cargo'],0)) as run:
                 self.assertEqual(storage.external_run(self.root,['--version']),0)
                 self.assertEqual(run.call_count,1);run.reset_mock()
@@ -129,6 +130,28 @@ class ExternalTargetAdmission(unittest.TestCase):
                 self.assertEqual(storage.external_run(self.root,['--version']),0)
                 self.assertEqual(run.call_args.kwargs['env']['CARGO_BUILD_TARGET_DIR'],str(self.target))
                 self.assertEqual(run.call_args.kwargs['env']['CARGO_BUILD_BUILD_DIR'],str(self.target))
+    def test_native_profile_binds_external_outputs_before_cargo(self):
+        """The actual profile entry point refuses outside build/scratch paths before Cargo."""
+        env=self.external_environment()
+        with patch.dict(os.environ,env),patch.object(profile,'candidates',return_value={}),patch.object(profile.outcomes,'execute',side_effect=ValueError('fixture-cargo-reached')) as run:
+            with self.assertRaisesRegex(ValueError,'fixture-cargo-reached'):
+                profile.run(self.root,self.area/'profile-witness',self.target)
+            observed=run.call_args.kwargs['env']
+            for name in ('CARGO_TARGET_DIR','CARGO_BUILD_TARGET_DIR','CARGO_BUILD_BUILD_DIR'):
+                self.assertEqual(observed[name],str(self.target))
+            for name in ('TMPDIR','TMP','TEMP'):
+                self.assertEqual(observed[name],env[name])
+            run.reset_mock()
+            for name in ('CARGO_BUILD_BUILD_DIR','CARGO_BUILD_TARGET_DIR','TMPDIR','TMP','TEMP'):
+                with self.subTest(name=name),patch.dict(os.environ,{name:str(self.root)}):
+                    out=self.area/('profile-refused-'+name)
+                    with self.assertRaisesRegex(ValueError,'storage-cargo-destination-conflict|storage-external-environment-invalid'):
+                        profile.run(self.root,out,self.target)
+                    run.assert_not_called();self.assertFalse((out/'invocation.json').exists())
+            with self.assertRaisesRegex(ValueError,'fixture-cargo-reached'):
+                profile.run(self.root,self.area/'profile-recovery',self.target)
+            run.assert_called_once()
+
     def test_internal_default_and_unregistered_external_refuse_before_consumer(self):
         """Default internal admission persists; external absence reaches no Cargo body."""
         self.policy.unlink()
