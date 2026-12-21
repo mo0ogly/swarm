@@ -1192,11 +1192,12 @@
      "target": "lib",
      "tests": [
       "passage_rank::tests::ranking_diagnostics_preserve_codes_and_typed_causes",
-      "passage_rank::tests::ranking_limited_prefix_matches_stable_full_sort"
+      "passage_rank::tests::ranking_limited_prefix_matches_stable_full_sort",
+      "passage_rank::tests::ranking_only_scores_live_attributed_passages_in_the_current_domain"
      ]
     }
    ],
-   "test_count": 2,
+   "test_count": 3,
    "attribution": "function"
   },
   {
@@ -1375,11 +1376,12 @@
      "package": "swarm-engine",
      "target": "lib",
      "tests": [
-      "trust::operations::tests::t406_last_use_refuses_expired_and_stale_mandates"
+      "trust::operations::tests::t406_last_use_refuses_expired_and_stale_mandates",
+      "root_store::paea_git_agreement::tests::agreement_is_void_after_trust_revision_change"
      ]
     }
    ],
-   "test_count": 6,
+   "test_count": 7,
    "attribution": "function"
   },
   {
@@ -1450,7 +1452,9 @@
     175,
     214
    ],
-   "recipes": [],
+   "recipes": [
+    "project-memory-derivation"
+   ],
    "cargo": [
     {
      "manifest": "rust/Cargo.toml",
