@@ -7,6 +7,7 @@
  * Compares protected asset bytes against source and checks routes/UI together.
  */
 const fs=require('node:fs'),path=require('node:path'),net=require('node:net'),{spawn,spawnSync}=require('node:child_process'),{once}=require('node:events'),puppeteer=require('puppeteer');
+const {openAuthorityLogShortcut}=require('./authority_log_shortcut.cjs');
 if(process.argv.length!==5)throw Error('Usage: authority_app_logs_http_ui.cjs ENGINE_BIN DAEMON_BIN OUTPUT');
 const [engineBin,daemonBin,output]=process.argv.slice(2).map(p=>path.resolve(p));
 if(fs.existsSync(output))throw Error('Fresh output required');fs.mkdirSync(output,{recursive:true});
@@ -247,7 +248,7 @@ async function openAccessAudit(page, origin, expectedNetwork) {
  await openAccessAudit(page,origin,'127.0.0.0/24');
  check('authorized audit table renders the recorded network',true);
  // Use a stable, visible shortcut after audit navigation scrolls the page.
- await page.locator('[data-authority-log-jump]').click();
+ await openAuthorityLogShortcut(page);
  const dialog='[data-authority-log-dialog]';
  const query='[data-authority-log-search]';
  const journalTab='[data-authority-log-journal-tab]', rotationTab='[data-authority-log-rotation-tab]';
@@ -474,7 +475,7 @@ async function openAccessAudit(page, origin, expectedNetwork) {
  for (const lang of ['fr','en']) {
   if (lang==='en') {
    await page.goto(origin+'/native-runtime.html?lang=en');
-   await page.click('[data-native-view="admin"]'); await page.waitForSelector('[data-authority-log-jump]',{visible:true}); await page.click('[data-authority-log-jump]');
+   await page.click('[data-native-view="admin"]'); await page.waitForSelector('[data-authority-log-jump]',{visible:true}); await openAuthorityLogShortcut(page);
   }
   const selector='[data-authority-log-refresh]';
   await page.waitForSelector(selector,{visible:true});

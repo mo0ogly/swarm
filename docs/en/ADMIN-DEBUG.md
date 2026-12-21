@@ -337,7 +337,7 @@ runs Chromium with simulated responses. It covers the controls, keyboard,
 refusals, recovery, stale responses, both languages and both mobile themes.
 The retained-file HTTP checks use an isolated engine and daemon via
 `tests/authority_app_logs_http_ui.cjs ENGINE DAEMON FRESH_OUTPUT`.
-The fixture waits for protected native capabilities before opening the Admin UI.
+The fixture waits for protected native capabilities before opening the Admin UI. After audit navigation, the log check centers the shortcut, verifies the actual pointer target, and requires a trusted browser click and synchronous dialog opening. An obstruction is an explicit refusal without waiting indefinitely. The Chromium fixture covers obstruction and recovery.
 
 The GitHub Actions **Check authority log rotation and history through Admin** step
 runs targeted tests and the authenticated UI with the distribution engine and

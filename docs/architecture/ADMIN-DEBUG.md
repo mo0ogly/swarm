@@ -391,7 +391,7 @@ commandes, le clavier, les refus, la reprise, les réponses obsolètes et les
 deux langues et thèmes sur mobile. Les vérifications HTTP des fichiers
 conservés s’exécutent avec un moteur et un démon de fixture via
 `tests/authority_app_logs_http_ui.cjs MOTEUR DÉMON SORTIE_NEUVE`.
-La recette attend les capacités natives protégées avant d’ouvrir l’interface Admin.
+La recette attend les capacités natives protégées avant d’ouvrir l’interface Admin. Après navigation dans l’audit, le contrôle du journal centre le raccourci, vérifie la cible réelle du pointeur et exige un clic navigateur authentique ainsi que l’ouverture synchrone du dialogue. Une obstruction est un refus explicite, sans attente indéfinie. La fixture Chromium couvre l’obstruction et la reprise.
 
 Le contrôle GitHub Actions **Check authority log rotation and history through Admin**
 exécute les tests ciblés puis le parcours authentifié avec le moteur de distribution

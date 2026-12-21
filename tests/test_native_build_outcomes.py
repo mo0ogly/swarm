@@ -16,7 +16,7 @@ spec=importlib.util.spec_from_file_location('outcome_builder',TOOLS/'rust-migrat
 
 class Gate:
     """Mark only the post-subprocess boundary as changed; no real mount exists."""
-    def __init__(self,drift):self.drift=drift;self.completed=False
+    def __init__(self,drift):self.drift=drift;self.completed=False;self.entry=None
     def check(self):
         if self.completed and self.drift:raise ValueError('fixture-post-admission-change')
         return {'mode':'fixture-only'}

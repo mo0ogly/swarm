@@ -10,7 +10,7 @@ its bytes and declared environment do not prove actual C flags or capabilities.
 No process graph sandbox,
 independent review, installation, paid provider, retry or global watchdog.
 """
-import argparse,hashlib,importlib.util,json,os,re,shlex,subprocess,tempfile,tarfile
+import argparse,contextlib,hashlib,importlib.util,json,os,re,shlex,stat,subprocess,tempfile,tarfile
 from pathlib import Path
 import sys
 
@@ -79,8 +79,9 @@ def cargo_config_inputs(root):
     The optional local admission wrapper/policy are retained when present, even
     though rustc depfiles omit them. Their drift/removal invalidates reuse just
     like config drift; absent historical support files remain compatible.
-    Ancestor/CARGO_HOME configuration and C compiler flags are not authenticated
-    by this local inventory. Exact config bytes are evidence, not runtime proof.
+    External Cargo home/ancestor absence is checked by cargo_home_admitted;
+    C compiler flags are not authenticated by this local inventory. Exact
+    config bytes are evidence, not runtime proof.
     """
     paths=[root/name for name in (*CARGO_CONFIG_NAMES,*CARGO_SUPPORT_NAMES)
            if (root/name).exists() or (root/name).is_symlink()]
@@ -91,6 +92,102 @@ def cargo_config_inputs(root):
 def config_manifest(inputs):
     """Select Cargo config/wrapper/policy input hashes, preserving historical absence."""
     return {name:inputs[name] for name in (*CARGO_CONFIG_NAMES,*CARGO_SUPPORT_NAMES) if name in inputs}
+
+
+
+PROFILE_OVERRIDES=('RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','RUSTC_WRAPPER',
+                   'RUSTC_WORKSPACE_WRAPPER','CARGO_BUILD_TARGET','RUSTUP_TOOLCHAIN','CARGO_HOME')
+HOME_CONFIG_NAMES=('config','config.toml')
+
+
+def _absent_config(path):
+    """Reject existing configuration, including a dangling symlink; do not read secrets."""
+    try:path.lstat()
+    except FileNotFoundError:return
+    raise ValueError('profile-cargo-unapproved-config')
+
+
+@contextlib.contextmanager
+def cargo_home_admitted(root,raw,admission):
+    """Hold an explicitly admitted external dependency cache for the actual Cargo call.
+
+    Local legacy builds retain their default home. An external build requires a
+    private canonical home on the admitted volume. It may contain dependencies,
+    but neither Cargo configuration spelling nor ancestor config is admitted.
+    Recheck identity and absence after execution, including a failed child.
+    These checks constrain placement and observed bytes, not a same-UID sandbox.
+    """
+    if not raw:
+        require(admission.entry is None,'profile-external-cargo-home-required')
+        yield None
+        return
+    require(admission.entry is not None,'profile-ambient-compiler-override')
+    path=storage.canonical(raw);mount=Path(admission.entry['mountpoint'])
+    require(path!=mount and path.is_relative_to(mount) and path.resolve()==path,'profile-cargo-home-path-invalid')
+    descriptor=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    with storage._closing(lambda:os.close(descriptor)):
+        info=os.fstat(descriptor)
+        identity=(info.st_dev,info.st_ino)
+        ancestors=[]
+        for parent in root.parents:
+            config=parent/'.cargo'
+            ancestors.append(str(config))
+        def check():
+            import cargo_space_guard
+            admission.check()
+            minimum=cargo_space_guard.load_policy(root/'.cargo/storage-policy.json')['minimum_free_bytes']
+            cargo_space_guard.check_space([root,admission.target,path],minimum)
+            require(path.resolve()==path and (path.stat().st_dev,path.stat().st_ino)==identity
+                    and (os.fstat(descriptor).st_dev,os.fstat(descriptor).st_ino)==identity
+                    and info.st_dev==os.fstat(admission.fds[0]).st_dev,'profile-cargo-home-identity-changed')
+            for parent in (path,*path.parents):
+                current=parent.stat()
+                require(stat.S_ISDIR(current.st_mode) and not current.st_mode&0o022
+                        and current.st_uid==os.getuid(),'profile-cargo-home-not-private')
+                if parent==mount:break
+            for name in HOME_CONFIG_NAMES:
+                try:os.stat(name,dir_fd=descriptor,follow_symlinks=False)
+                except FileNotFoundError:continue
+                raise ValueError('profile-cargo-unapproved-config')
+            for config in map(Path,ancestors):
+                require(not config.is_symlink(),'profile-cargo-unapproved-config')
+                for name in HOME_CONFIG_NAMES:_absent_config(config/name)
+        check()
+        proof=dict(path=str(path),mountpoint=str(mount),uuid=admission.entry['uuid'],
+                   device=identity[0],inode=identity[1],config_absent=list(HOME_CONFIG_NAMES),
+                   ancestor_config_directories=ancestors)
+        with storage._closing(check):yield proof
+
+
+def verify_compiler_invocation(root,call,reason='profile-ambient-compiler-override'):
+    """Validate recorded override presence and an additive external-cache witness.
+
+    Historical records with all overrides false remain accepted. A true home
+    flag requires the structured admission record; other overrides still refuse.
+    This validates recorded structure, not the authenticity of an old receipt.
+    """
+    presence=call.get('ambient_override_presence')
+    require(isinstance(presence,dict) and set(presence)==set(PROFILE_OVERRIDES)
+            and all(type(value) is bool for value in presence.values())
+            and not any(presence[key] for key in PROFILE_OVERRIDES if key!='CARGO_HOME'),reason)
+    proof=call.get('cargo_home_admission')
+    if not presence['CARGO_HOME']:
+        require(proof is None,reason)
+        return None
+    target=call.get('storage_admission')
+    require(isinstance(target,dict) and target.get('mode')=='registered-external'
+            and isinstance(target.get('mount'),dict) and target.get('held_directory_fds') is True,reason)
+    mount=target['mount']
+    require(isinstance(proof,dict) and set(proof)=={'path','mountpoint','uuid','device','inode','config_absent','ancestor_config_directories'},reason)
+    require(proof['mountpoint']==mount.get('target') and proof['uuid']==mount.get('uuid')
+            and isinstance(proof['uuid'],str) and bool(proof['uuid'])
+            and type(proof['device']) is int and proof['device']==target.get('anchor_device')
+            and type(proof['inode']) is int and proof['inode']>0
+            and proof['config_absent']==list(HOME_CONFIG_NAMES)
+            and proof['ancestor_config_directories']==[str(parent/'.cargo') for parent in root.parents],reason)
+    path=storage.canonical(proof['path']);anchor=storage.canonical(proof['mountpoint'])
+    require(path!=anchor and path.is_relative_to(anchor),reason)
+    return proof
 
 
 def verify_config_invocation(root,call):
@@ -255,13 +352,18 @@ def _run_admitted(root,out,target,admission):
         publish(out/'storage-admission.json',json.dumps(target_proof,indent=2)+'\n')
         depfile=target/'debug/swarm-rust.d';before=candidates(root)
         publish(out/'before.json',json.dumps(before,indent=2)+'\n')
-        env={**os.environ,'CARGO_TARGET_DIR':str(target),'CARGO_PROFILE_DEV_DEBUG':'0','CARGO_PROFILE_TEST_DEBUG':'0','CARGO_INCREMENTAL':'0'}
-        names=['RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','RUSTC_WRAPPER','RUSTC_WORKSPACE_WRAPPER','CARGO_BUILD_TARGET','RUSTUP_TOOLCHAIN','CARGO_HOME']
+        env={**os.environ,'CARGO_PROFILE_DEV_DEBUG':'0','CARGO_PROFILE_TEST_DEBUG':'0','CARGO_INCREMENTAL':'0'}
+        if admission.entry is None:env['CARGO_TARGET_DIR']=str(target)
         metadata=build_metadata_binding(env)
-        presence={key:bool(env.get(key)) for key in names};require(not any(presence.values()),'profile-ambient-compiler-override')
+        presence={key:bool(env.get(key)) for key in PROFILE_OVERRIDES}
+        require(not any(presence[key] for key in PROFILE_OVERRIDES if key!='CARGO_HOME'),'profile-ambient-compiler-override')
         args=['cargo','build','--manifest-path','rust/Cargo.toml','--offline','--locked','-p','swarm-cli','--bin','swarm-rust','--message-format=json']
-        publish(out/'invocation.json',json.dumps(dict(argv=args,cwd=str(root),target_dir=str(target),storage_admission=target_proof,native_build_metadata=metadata,ambient_override_presence=presence,cargo_config_inputs=config_manifest(before),cargo_environment_before_config={'LIBSQLITE3_FLAGS':env.get('LIBSQLITE3_FLAGS')},profile_environment={key:env[key] for key in ['CARGO_PROFILE_DEV_DEBUG','CARGO_PROFILE_TEST_DEBUG','CARGO_INCREMENTAL']},global_watchdog=None),indent=2)+'\n')
-        result=outcomes.execute(args,out=out,name='cargo',admission=admission,publish=publish,digest=digest,failure_code='profile-cargo-failed',cwd=root,env=env)
+        placement=storage.external_environment(root,admission,env) if admission.entry else contextlib.nullcontext((env,None))
+        with placement as (env,external_proof), cargo_home_admitted(root,env.get('CARGO_HOME'),admission) as home:
+            invocation=dict(argv=args,cwd=str(root),target_dir=str(target),storage_admission=target_proof,native_build_metadata=metadata,ambient_override_presence=presence,cargo_home_admission=home,cargo_storage_environment=external_proof,cargo_config_inputs=config_manifest(before),cargo_environment_before_config={'LIBSQLITE3_FLAGS':env.get('LIBSQLITE3_FLAGS')},profile_environment={key:env[key] for key in ['CARGO_PROFILE_DEV_DEBUG','CARGO_PROFILE_TEST_DEBUG','CARGO_INCREMENTAL']},global_watchdog=None)
+            verify_compiler_invocation(root,invocation)
+            publish(out/'invocation.json',json.dumps(invocation,indent=2)+'\n')
+            result=outcomes.execute(args,out=out,name='cargo',admission=admission,publish=publish,digest=digest,failure_code='profile-cargo-failed',cwd=root,env=env)
         require(result.returncode==0,'profile-cargo-failed')
         events=[json.loads(line) for line in (out/'cargo.stdout').read_text().splitlines()]
         require(any(e.get('reason')=='build-finished' and e.get('success') is True for e in events),'profile-build-finished-missing')
@@ -282,7 +384,7 @@ def _run_admitted(root,out,target,admission):
         if frozen.exists():require(digest(frozen)==sha,'profile-frozen-binary-mismatch')
         else:publish(frozen,raw);frozen.chmod(0o700)
         require(digest(frozen)==sha,'profile-frozen-readback')
-        proof=dict(storage_admission=admission.check(),native_build_metadata=metadata,status='VERIFIED_DEFAULT_NATIVE_PROFILE',binary=str(frozen.relative_to(root) if frozen.is_relative_to(root) else frozen),sha256=sha,artifacts_observed=len(artifacts),selected_core_artifacts=4,all_core_features_empty=True,all_core_test_false=True,no_fixture_feature=True,ambient_override_presence=presence,actual_dependencies_stable=True,cargo_config_inputs=config_manifest(actual),configuration_scope='Checkout config bytes and declared pre-Cargo environment; not observed C flags or runtime capability',effective_sources_archived=source_archive,installed=False,global_watchdog=None)
+        proof=dict(storage_admission=admission.check(),native_build_metadata=metadata,status='VERIFIED_DEFAULT_NATIVE_PROFILE',binary=str(frozen.relative_to(root) if frozen.is_relative_to(root) else frozen),sha256=sha,artifacts_observed=len(artifacts),selected_core_artifacts=4,all_core_features_empty=True,all_core_test_false=True,no_fixture_feature=True,ambient_override_presence=presence,cargo_home_admission=home,cargo_storage_environment=external_proof,actual_dependencies_stable=True,cargo_config_inputs=config_manifest(actual),configuration_scope='Checkout config bytes and declared pre-Cargo environment; not observed C flags or runtime capability',effective_sources_archived=source_archive,installed=False,global_watchdog=None)
         publish(out/'artifacts.json',json.dumps(selected,indent=2)+'\n');publish(out/'fingerprints.json',json.dumps(fingerprints,indent=2)+'\n');publish(out/'result.json',json.dumps(proof,indent=2)+'\n');return proof
     except BaseException as error:
         try:publish(out/'failure.json',json.dumps(dict(status='FAIL',**outcomes.failure_document(error),scope='Build unqualified; inspect original Cargo channels',global_watchdog=None),indent=2)+'\n')

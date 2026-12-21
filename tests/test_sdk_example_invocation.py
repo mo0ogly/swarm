@@ -54,7 +54,38 @@ class InvocationTests(unittest.TestCase):
             invalid = copy.deepcopy(valid)
             invalid['profile_environment']['CARGO_INCREMENTAL'] = '1'
             attempt(invalid, 'profile', 'example-profile-environment')
+            external=copy.deepcopy(valid)
+            external['ambient_override_presence']['CARGO_HOME']=True
+            mount=root/'mount'
+            external['storage_admission']={'mode':'registered-external','held_directory_fds':True,
+                                           'mount':{'target':str(mount),'uuid':'fixture'},'anchor_device':1}
+            external['cargo_home_admission']={'path':str(mount/'cache'),'mountpoint':str(mount),'uuid':'fixture',
+                                              'device':1,'inode':2,'config_absent':['config','config.toml'],
+                                              'ancestor_config_directories':[str(parent/'.cargo') for parent in root.parents]}
+            attempt(external,'external-witness')
+            altered=copy.deepcopy(external);altered['cargo_home_admission']['uuid']='wrong'
+            attempt(altered,'external-wrong-uuid','example-ambient-compiler-override')
+            attempt(external,'external-recovery')
             attempt(valid, 'recovery')
+            # After snapshot admission, a matching home reaches Cargo-log reading.
+            (root/'sdk-source-snapshot.json').write_text(json.dumps({'snapshot':str(root)}))
+            (root/'result.json').write_text(json.dumps({'cargo_home_admission':external['cargo_home_admission']}))
+            def identity_attempt(data,name,expected=None):
+                record.write_text(json.dumps(data))
+                if expected:
+                    with self.assertRaisesRegex(ValueError,expected):
+                        example.qualify(root,root/'cargo',root,'worker',root/name,record)
+                else:
+                    with self.assertRaises(FileNotFoundError) as failure:
+                        example.qualify(root,root/'cargo',root,'worker',root/name,record)
+                    self.assertEqual(Path(failure.exception.filename),root/'cargo')
+            identity_attempt(external,'matching-cache')
+            altered=copy.deepcopy(external);altered['cargo_home_admission']['inode']=3
+            identity_attempt(altered,'different-cache','example-cargo-home-differs-from-normal')
+            identity_attempt(valid,'missing-cache','example-cargo-home-differs-from-normal')
+            identity_attempt(external,'cache-recovered')
+            (root/'result.json').write_text('{}')
+            identity_attempt(valid,'legacy-cache')
 
 
 if __name__ == '__main__':
