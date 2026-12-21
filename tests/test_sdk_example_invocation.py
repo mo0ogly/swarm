@@ -54,6 +54,18 @@ class InvocationTests(unittest.TestCase):
             invalid = copy.deepcopy(valid)
             invalid['profile_environment']['CARGO_INCREMENTAL'] = '1'
             attempt(invalid, 'profile', 'example-profile-environment')
+            external=copy.deepcopy(valid)
+            external['ambient_override_presence']['CARGO_HOME']=True
+            mount=root/'mount'
+            external['storage_admission']={'mode':'registered-external','held_directory_fds':True,
+                                           'mount':{'target':str(mount),'uuid':'fixture'},'anchor_device':1}
+            external['cargo_home_admission']={'path':str(mount/'cache'),'mountpoint':str(mount),'uuid':'fixture',
+                                              'device':1,'inode':2,'config_absent':['config','config.toml'],
+                                              'ancestor_config_directories':[str(parent/'.cargo') for parent in root.parents]}
+            attempt(external,'external-witness')
+            altered=copy.deepcopy(external);altered['cargo_home_admission']['uuid']='wrong'
+            attempt(altered,'external-wrong-uuid','example-ambient-compiler-override')
+            attempt(external,'external-recovery')
             attempt(valid, 'recovery')
 
 

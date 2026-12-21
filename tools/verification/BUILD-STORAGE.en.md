@@ -87,6 +87,9 @@ and [Cargo profiles](https://doc.rust-lang.org/cargo/reference/profiles.html).
 
 ## Registered external temporary targets (STOCK-EXT-01)
 
+For a registered external target, `verify_native_profile.py` requires an explicit canonical private `CARGO_HOME` on the same admitted mount. It holds the directory descriptor, rejects both `config` and `config.toml` and Cargo configuration in checkout ancestors, and rechecks their absence, identity and free-space reserve before and after Cargo. Other compiler override variables remain forbidden. The `cargo_home_admission` receipt identifies the cache and its checks; historical receipts without this declaration remain readable. The SDK example verifier requires the same cache identity as the normal profile and independently validates its ancestor scope. This records placement and configuration observations, with no confinement or runtime qualification.
+
+
 The external disk holds evidence, fixtures and temporary compiler caches/outputs
 only. Checkout, `.git`, configuration, mission data, service and installed image
 remain local. `verify_native_profile.py` still freezes/verifies the executable in

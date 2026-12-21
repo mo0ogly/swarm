@@ -20,7 +20,8 @@ def qualify(source,cargo_log,normal,example,out,invocation):
     Shared local feature sets and every normal engine source must match normal;
     additional development dependencies are recorded, never called production.
     Requires retained prebuild argv and explicit environment without compiler
-    overrides; this checks the declared execution record, not its authenticity.
+    overrides, except a separately admitted configuration-free external Cargo
+    home. This checks the declared execution record, not its authenticity.
     Checkout config must be prebound, archived and identical to normal; new
     config-bearing invocations declare its hashes and LIBSQLITE3_FLAGS before
     Cargo. Neither this record nor features establish actual C flags/runtime.
@@ -31,8 +32,7 @@ def qualify(source,cargo_log,normal,example,out,invocation):
     call=json.loads(invocation.read_bytes())
     expected=['cargo','build','--manifest-path',str(source/'rust/Cargo.toml'),'--offline','--locked','-p','swarm-cli','--example',example,'--message-format=json']
     profile.require(call['argv']==expected and call['cwd']==str(source),'example-invocation-arguments')
-    overrides=['RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','RUSTC_WRAPPER','RUSTC_WORKSPACE_WRAPPER','CARGO_BUILD_TARGET','RUSTUP_TOOLCHAIN','CARGO_HOME']
-    profile.require(call['ambient_override_presence']=={key:False for key in overrides},'example-ambient-compiler-override')
+    example_home=profile.verify_compiler_invocation(source,call,'example-ambient-compiler-override')
     profile.require(call['profile_environment']=={'CARGO_PROFILE_DEV_DEBUG':'0','CARGO_PROFILE_TEST_DEBUG':'0','CARGO_INCREMENTAL':'0'},'example-profile-environment')
     config_inputs=profile.verify_config_invocation(source,call)
     profile.publish(out/'invocation.json',invocation.read_bytes())
@@ -65,6 +65,13 @@ def qualify(source,cargo_log,normal,example,out,invocation):
     actual=profile.manifest(source,paths)
     profile.effective_unchanged(source,snapshot['files'],actual)
     original=json.loads((normal/'after.json').read_bytes())
+    normal_proof=json.loads((normal/'result.json').read_bytes())
+    # Each invocation validates its own ancestor scope; compare the actual cache identity.
+    normal_home=normal_proof.get('cargo_home_admission')
+    profile.require((example_home is None)==(normal_home is None),'example-cargo-home-differs-from-normal')
+    if example_home is not None:
+        fields=('path','mountpoint','uuid','device','inode','config_absent')
+        profile.require(isinstance(normal_home,dict) and all(normal_home.get(key)==example_home[key] for key in fields),'example-cargo-home-differs-from-normal')
     profile.require(profile.config_manifest(original)==profile.config_manifest(actual),'example-config-bytes-differ-from-normal')
     profile.require(config_inputs==profile.config_manifest(actual),'example-config-changed-after-invocation')
     core={n:h for n,h in original.items() if n.startswith('rust/crates/swarm-engine/src/')}
@@ -73,7 +80,7 @@ def qualify(source,cargo_log,normal,example,out,invocation):
     profile.publish(out/'actual-inputs.json',json.dumps(actual,indent=2)+'\n')
     archived=profile.archive_effective_sources(source,out,actual)
     profile.publish(out/'sdk-binary',executable.read_bytes());(out/'sdk-binary').chmod(0o555)
-    result=dict(status='VERIFIED_SDK_EXAMPLE_DEFAULT_CORE',example=example,engine_features_empty=True,shared_workspace_features_match_normal=True,test_profile=False,normal_profile_sha256=json.loads((normal/'result.json').read_bytes())['sha256'],normal_engine_inputs_identical=len(core),normal_config_inputs_identical=len(config_inputs),cargo_config_inputs=config_inputs,configuration_scope='Checkout config bytes and declared pre-Cargo environment; not observed C flags or runtime capability',actual_input_files=len(actual),sdk_only_local_dependencies=[r['target']['name'] for r in local if r['target']['kind']==['lib'] and r['target']['name'] not in features],archive=archived,binary_sha256=profile.digest(out/'sdk-binary'),installed=False,global_watchdog=None)
+    result=dict(status='VERIFIED_SDK_EXAMPLE_DEFAULT_CORE',example=example,engine_features_empty=True,shared_workspace_features_match_normal=True,test_profile=False,normal_profile_sha256=normal_proof['sha256'],cargo_home_admission=example_home,normal_engine_inputs_identical=len(core),normal_config_inputs_identical=len(config_inputs),cargo_config_inputs=config_inputs,configuration_scope='Checkout config bytes and declared pre-Cargo environment; not observed C flags or runtime capability',actual_input_files=len(actual),sdk_only_local_dependencies=[r['target']['name'] for r in local if r['target']['kind']==['lib'] and r['target']['name'] not in features],archive=archived,binary_sha256=profile.digest(out/'sdk-binary'),installed=False,global_watchdog=None)
     profile.publish(out/'profile.json',json.dumps(result,indent=2)+'\n')
     print('PASS qualified SDK example and actual default engine bytes',flush=True)
     return result

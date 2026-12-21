@@ -95,6 +95,9 @@ Voir aussi [le guide de vérification](README.md) et
 
 ## Cibles externes temporaires enregistrées (STOCK-EXT-01)
 
+Le collecteur de profil natif `verify_native_profile.py` exige, pour une cible externe enregistrée, un `CARGO_HOME` explicite, canonique, privé, situé sur le même montage admis. Il tient son descripteur, refuse les deux fichiers `config` et `config.toml` ainsi que les configurations Cargo des ancêtres du checkout, et recontrôle leur absence, l’identité et la réserve avant/après Cargo. Les autres variables de surcharge compilateur restent refusées. Le reçu `cargo_home_admission` identifie le cache et son contrôle ; les anciens reçus sans cette déclaration restent lisibles. Le vérificateur de l’exemple SDK exige la même identité de cache que le profil normal et valide séparément la portée des ancêtres. Cette déclaration prouve les observations de placement/configuration, sans confinement ni qualification du runtime.
+
+
 Le disque externe reçoit uniquement preuves, fixtures et caches/sorties temporaires
 de compilation. Le checkout, `.git`, configurations, données de missions, service
 et binaire installé restent locaux. `verify_native_profile.py` copie et vérifie

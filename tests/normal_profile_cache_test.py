@@ -4,7 +4,8 @@ Synthetic compiler-input fixtures only: no Cargo run, native permission, SQL or
 positive process receipt. The real moved-cache counterexample is retained in170.
 """
 from pathlib import Path
-import tempfile,sys,unittest
+import json,os,tempfile,sys,unittest
+from types import SimpleNamespace
 from fixture_area import fixture_area
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools/verification'))
 import verify_native_profile as profile
@@ -120,6 +121,61 @@ class ProfileCargoConfiguration(unittest.TestCase):
         self.config.write_bytes(b'# replaced config\n')
         with self.assertRaisesRegex(ValueError,'invocation-config-mismatch'):
             profile.verify_config_invocation(self.root,call)
+
+
+class ExternalCargoHome(unittest.TestCase):
+    """Exercise the producer and historical record checks with owned fixture dirs."""
+
+    def test_external_cache_admission_refusal_and_recovery(self):
+        """A held, config-free external home is admissible; aliases and drift refuse."""
+        with tempfile.TemporaryDirectory(prefix='profile-external-home-',dir=fixture_area()) as tmp:
+            base=Path(tmp);root=base/'source';root.mkdir();(root/'.cargo').mkdir()
+            (root/'.cargo/storage-policy.json').write_text(json.dumps({'schema_version':1,'minimum_free_bytes':1}))
+            mount=base/'volume';mount.mkdir(mode=0o700);home=mount/'cache';home.mkdir(mode=0o700)
+            target=mount/'target';target.mkdir(mode=0o700)
+            descriptor=os.open(mount,os.O_RDONLY|os.O_DIRECTORY)
+            try:
+                observed={'mode':'registered-external','mount':{'target':str(mount),'uuid':'fixture-uuid'},'anchor_device':os.fstat(descriptor).st_dev,'held_directory_fds':True}
+                admission=SimpleNamespace(entry={'mountpoint':str(mount),'uuid':'fixture-uuid'},fds=[descriptor],target=target,check=lambda:observed)
+                presence={key:key=='CARGO_HOME' for key in profile.PROFILE_OVERRIDES}
+                def witness():
+                    with profile.cargo_home_admitted(root,str(home),admission) as proof:
+                        call={'ambient_override_presence':presence,'storage_admission':observed,'cargo_home_admission':proof}
+                        self.assertEqual(profile.verify_compiler_invocation(root,call),proof)
+                        return call
+                good=witness()
+                with self.assertRaisesRegex(ValueError,'profile-external-cargo-home-required'):
+                    with profile.cargo_home_admitted(root,None,admission):self.fail('missing home admitted')
+                alias=mount/'alias';alias.symlink_to(home,target_is_directory=True)
+                with self.assertRaisesRegex(ValueError,'profile-cargo-home-path-invalid'):
+                    with profile.cargo_home_admitted(root,str(alias),admission):self.fail('alias admitted')
+                with self.assertRaisesRegex(ValueError,'profile-cargo-home-path-invalid'):
+                    with profile.cargo_home_admitted(root,str(root),admission):self.fail('outside home admitted')
+                for name in profile.HOME_CONFIG_NAMES:
+                    config=home/name;config.write_text('[build]\nrustflags=[]\n')
+                    with self.assertRaisesRegex(ValueError,'profile-cargo-unapproved-config'):
+                        witness()
+                    config.unlink()
+                with self.assertRaisesRegex(ValueError,'profile-cargo-unapproved-config'):
+                    with profile.cargo_home_admitted(root,str(home),admission):
+                        (home/'config.toml').write_text('# appeared during Cargo')
+                (home/'config.toml').unlink()
+                ancestor=base/'.cargo';ancestor.mkdir();(ancestor/'config').write_text('# ambient')
+                with self.assertRaisesRegex(ValueError,'profile-cargo-unapproved-config'):
+                    witness()
+                (ancestor/'config').unlink()
+                with self.assertRaisesRegex(ValueError,'profile-cargo-home-identity-changed'):
+                    with profile.cargo_home_admitted(root,str(home),admission):
+                        home.rename(mount/'old-cache');home.mkdir(mode=0o700)
+                home.rmdir();(mount/'old-cache').rename(home)
+                with self.assertRaisesRegex(ValueError,'profile-ambient-compiler-override'):
+                    profile.verify_compiler_invocation(root,{**good,'cargo_home_admission':None})
+                with self.assertRaisesRegex(ValueError,'profile-ambient-compiler-override'):
+                    profile.verify_compiler_invocation(root,{**good,'ambient_override_presence':{**presence,'RUSTUP_TOOLCHAIN':True}})
+                self.assertEqual(witness(),good)
+                legacy={'ambient_override_presence':{key:False for key in profile.PROFILE_OVERRIDES}}
+                self.assertIsNone(profile.verify_compiler_invocation(root,legacy))
+            finally:os.close(descriptor)
 
 
 if __name__=='__main__':unittest.main()
