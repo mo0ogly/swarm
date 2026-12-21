@@ -11,6 +11,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const puppeteer = require('puppeteer');
+const {openAuthorityLogShortcut} = require('./authority_log_shortcut.cjs');
 
 const [requestedOutput] = process.argv.slice(2);
 if (!process.env.TMPDIR) throw Error('TMPDIR must point to the configured fixture area');
@@ -259,13 +260,30 @@ if (requestedOutput) fs.mkdirSync(output, {mode: 0o700});
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('dialog[open]'));
     assert.equal(await page.evaluate(() => Object.hasOwn(document.activeElement.dataset, 'authorityLogJump')), true);
+    // A visible but covered button can receive a physical click at the wrong
+    // target. Reproduce the missing dialog, refuse the obstruction, then recover.
+    await page.evaluate(() => {
+      const cover = document.createElement('div');
+      cover.id = 'fixture-pointer-obstruction';
+      Object.assign(cover.style, {position:'fixed', inset:'0', zIndex:'2147483647'});
+      document.body.append(cover);
+    });
+    await page.locator(control('jump')).click();
+    assert.equal(await page.$(control('dialog')), null, 'obstructed original click opens no dialog');
+    await assert.rejects(openAuthorityLogShortcut(page), /pointer is obstructed/);
+    await page.$eval('#fixture-pointer-obstruction', cover=>cover.remove());
+    await openAuthorityLogShortcut(page);
+    await page.waitForFunction(() => document.querySelector('[data-authority-log-results] tbody'));
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+    console.log('PASS Admin log shortcut: obstructed pointer refusal and recovered trusted click');
     await page.setViewport({width: 390, height: 844});
     for (const lang of ['fr', 'en']) {
       await page.evaluate(async lang => {
         document.documentElement.lang = lang;
         await window.mountLogs();
       }, lang);
-      await page.click(control('jump'));
+      await openAuthorityLogShortcut(page);
       await page.waitForFunction(() => document.querySelector('[data-authority-log-results] tbody'));
       assert.equal(await page.$eval(control('refresh'), b => b.textContent), lang === 'en' ? 'Refresh' : 'Actualiser');
       assert.equal(await page.$eval(rotationTab, b => b.textContent), lang === 'en' ? 'Rotation and retention' : 'Rotation et rétention');

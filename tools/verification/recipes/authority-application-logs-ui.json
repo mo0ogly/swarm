@@ -13,6 +13,7 @@
     "scripts/i18n/build.cjs",
     "tests/fixture_area.py",
     "tests/authority_app_logs_ui.cjs",
+    "tests/authority_log_shortcut.cjs",
     "tests/authority_capability_consumer_test.cjs",
     "tools/verification/recipes/authority-application-logs-ui.json"
   ],
@@ -29,7 +30,7 @@
       "id": "browser-log-controls",
       "command": ["node", "tests/authority_app_logs_ui.cjs"],
       "expected_exit": 0,
-      "required_stdout": ["PASS Admin application logs: keyboard tabs, literal highlights, applied filter chips, empty archives, stale snapshot resume", "SCREENSHOTS "],
+      "required_stdout": ["PASS Admin application logs: keyboard tabs, literal highlights, applied filter chips, empty archives, stale snapshot resume", "SCREENSHOTS ", "PASS Admin log shortcut: obstructed pointer refusal and recovered trusted click"],
       "required_stderr": []
     },
     {
