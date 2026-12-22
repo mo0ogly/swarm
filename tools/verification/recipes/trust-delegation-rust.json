@@ -18,8 +18,6 @@
   "rust/crates/swarm-engine/tests/trust_delegation.rs",
   "tests/rust_trust_delegation_unit.py",
   "tests/fixture_area.py",
-  "internal/engine/trust_delegation.go",
-  "internal/engine/trust_delegation_test.go",
   "docs/actions-confiance-rust.md",
   "docs/en/actions-confiance-rust.md"
  ],
@@ -33,10 +31,11 @@
    ],
    "expected_exit": 0,
    "required_stdout": [
-    "test result: ok. 9 passed;",
-    "DELEGATION_UNIT_PASS 9 named tests",
+    "test result: ok. 10 passed;",
+    "DELEGATION_UNIT_PASS 10 named tests",
     "test delegation_config_admission_persists_and_rejects_bad_shapes ... ok",
     "test delegation_depth_zero_and_authority_boundary ... ok",
+    "test delegation_audience_binds_mandate_to_named_subject ... ok",
     "test delegation_chain_request_approve_commit_and_depth_ceiling ... ok",
     "test delegation_ancestor_revocation_blocks_boundaries ... ok",
     "test delegation_rejects_amplification ... ok",
