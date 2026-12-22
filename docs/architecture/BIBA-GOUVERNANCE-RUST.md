@@ -417,10 +417,13 @@ python3 -B tests/trust_enrollment_recipe.py trust-native-enrolled-rust "$SWARM_E
 ```
 
 La cible `native_enrolled_mandate` fait approuver par la CLI quatre demandes
-distinctes avec un humain synthétique et le plan courant. Elle exige deux effets
+distinctes avec un humain synthétique et le plan courant. Elle exige trois effets
 simulés, chacun rattaché à sa propre exécution native. Entre les deux, B présente
 une autre action approuvée pour A et encore inutilisée. Le test vérifie le refus,
-la conservation du registre et de l’approbation, puis la reprise de B. Dans une
+la famille d’erreur et les identifiants de réponse, l’absence de publication,
+la conservation du registre et de l’approbation, puis la reprise de B. A exécute
+ensuite cette même action, sans nouvelle approbation. Les agents attendent à une barrière avant tout effet, sans modifier la durée du contrôle préalable. La méthode attestée est
+`current_personal_and_enrollment`. Le code de refus seul serait ambigu. Dans une
 racine séparée, l’accord humain I2 ne suffit pas à un exécutant I1. Toute réponse
 absente ou incohérente interrompt la recette. Conserver les sorties privées et
 reprendre avec une nouvelle destination après diagnostic. Ce test d’intégration

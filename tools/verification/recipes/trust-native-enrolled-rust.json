@@ -67,8 +67,10 @@
         "PASS exact-A-effect",
         "PASS B-cannot-use-A",
         "PASS B-recovers-with-its-own-mandate",
-        "PASS both-effects-bind-their-native-scope",
-        "PASS enrolled-approval-cannot-raise-I1"
+        "PASS A-retains-the-refused-action",
+        "PASS all-effects-bind-their-native-scope",
+        "PASS enrolled-approval-cannot-raise-I1",
+        "PASS refusal-oracle"
       ]
     }
   ]

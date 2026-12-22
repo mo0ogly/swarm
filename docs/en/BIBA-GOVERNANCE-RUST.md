@@ -331,10 +331,13 @@ python3 -B tests/trust_enrollment_recipe.py trust-native-enrolled-rust "$SWARM_E
 ```
 
 The `native_enrolled_mandate` target obtains CLI approval for four distinct
-requests using a synthetic human and the current plan. It requires two simulated
+requests using a synthetic human and the current plan. It requires three simulated
 effects, each bound to its own native execution. Between them B submits a second,
 unused action approved for A. The test checks refusal, unchanged ledger and
-approval, then B's recovery. In a separate root, an I2 approval cannot raise an
+approval, the error family, correlated reply IDs, no publication and B's recovery.
+A then commits the very same action without a fresh approval. The agents wait at a barrier before any effect without changing preflight expiry. The test requires
+`current_personal_and_enrollment` for each approval. The error code alone would be
+ambiguous. In a separate root, an I2 approval cannot raise an
 I1 executor's integrity. Missing or inconsistent responses fail the recipe.
 Keep private output and use a fresh destination after diagnosis. This integration
 test establishes neither real human consent nor the installed version.
