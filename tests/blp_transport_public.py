@@ -13,7 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 from rust_agent_model_route import Fixture, publish
 from rust_native_http_cli import Server
-from blp_attribution_history_cli import digest
+from blp_attribution_history_cli import digest, admission_evidence_only
 
 
 def main():
@@ -83,6 +83,19 @@ def main():
     trust('blp-policy-apply',dict(schema_version=1,event_id='policy',expected_revision=0,expected_trust_revision=1,reason='Explicit transport fixture policy',policy=policy))
     admission=dict(schema_version=1,event_id='admission',expected_revision=1,expected_trust_revision=1,intent=intent)
     baseline=observed_state();state=f.root/'.swarm/trust-actions.json';before=state.read_bytes()
+    # A canonical but unissued BF25 envelope must reach the actual guarded
+    # consumer, not legacy capture, provider dispatch or a path lookup.
+    envelope2=dict(version=2,admission_id='ba2-'+'A'*86,intent=intent)
+    for name,token,value,reason in [
+        ('authenticated','fixture-sender-token',envelope2,'blp-admission-v2-custody-required'),
+        ('bare','',envelope2,'blp-dialogue-authentication-required'),
+        ('uncleared','fixture-uncleared-token',envelope2,'blp-dialogue-access-denied'),
+        ('foreign-id','fixture-sender-token',{**envelope2,'admission_id':'../trust-actions.json'},'preparation-send-invalid'),
+    ]:
+        f.environment['SWARM_TRUST_TOKEN']=token
+        code,result=f.call(['prepare','send',p['id']],value)
+        check('cli-bf25-send-'+name,code!=0 and result['failure']['code']==reason and state.read_bytes()==before and observed_state()==baseline)
+
     def dest_req(event,revision=1,trust_revision=1,connection='api-local',classification=None,
         expected_base_url='https://example.invalid/v1',expected_model='fixture-model',**over):
         """Exact observable echo of the currently resolved local connection."""
@@ -133,7 +146,7 @@ def main():
     check('admission-is-not-provider-authority',accepted['state']=='admitted-no-transport' and accepted['runtime_authorized'] is False and accepted['runtime_enforced'] is False)
     show=dict(schema_version=1,admission_id=accepted['admission_id'],expected_revision=1,expected_trust_revision=1)
     check('fixed-replay-and-readback',trust('blp-preparation-admit',admission,token='fixture-sender-token')==accepted and trust('blp-preparation-admission-show',show,token='fixture-sender-token')==accepted)
-    check('admission-does-not-write-trust-or-sql',state.read_bytes()==pre_admit_state and observed_state()==pre_admit_observed)
+    check('admission-records-only-evidence',admission_evidence_only(pre_admit_state,state.read_bytes(),accepted['admission_id']) and observed_state()==pre_admit_observed)
     # Granted last-use decision: fixed safe fields, key-free, non-emissive.
     decision=trust('blp-preparation-transport',go(accepted),token='fixture-sender-token')
     check('transport-granted-fixed-fields',decision['authorized'] is True and decision['state']=='transport-authorized-not-sent' and decision['principal']=='sender' and decision['destination']['connection']=='local' and decision['destination_label']==label)
@@ -207,13 +220,13 @@ def main():
         web=Server(binary,f.root,out,'transport-http',environment=f.environment)
         web.capture_async(out/'http.raw')
         csrf=web.request('/api/v1/native-session',observe=False)['csrf_token']
-        def request_http(op,value,token='fixture-sender-token'):
+        def request_http(op,value,token='fixture-sender-token',path=None):
             """Call the actual protected route; preserve status/body for each assertion."""
             headers={'Origin':'http://'+web.address,'Cookie':web.cookie,'X-Swarm-CSRF':csrf,'Content-Type':'application/json'}
             if token:headers['Authorization']='Bearer '+token
             conn=http.client.HTTPConnection(web.host,web.port,timeout=None)
             try:
-                conn.request('POST','/api/v1/trust-actions?action='+op,body=json.dumps(value).encode(),headers=headers)
+                conn.request('POST',path or '/api/v1/trust-actions?action='+op,body=json.dumps(value).encode(),headers=headers)
                 response=conn.getresponse();body=response.read();status=response.status
             finally:conn.close()
             result=json.loads(body);publish(out/('http-'+str(len(checks))+'.json'),dict(status=status,body=result));return status,result,body
@@ -228,6 +241,14 @@ def main():
         revision3=trust_revision();assert revision3==3,revision3
         # A new trust revision orphans the old policy entry: renew it explicitly.
         trust('blp-policy-apply',dict(schema_version=1,event_id='policy-3',expected_revision=2,expected_trust_revision=revision3,reason='Explicit renewal under new trust revision',policy=policy))
+        send_before=state.read_bytes();send_sql=observed_state()
+        for name,token,expected_status,reason in [
+            ('authenticated','fixture-sender-token',409,'blp-admission-v2-custody-required'),
+            ('bare','',403,'blp-dialogue-authentication-required'),
+            ('uncleared','fixture-uncleared-token',403,'blp-dialogue-access-denied'),
+        ]:
+            status,result,body=request_http('',envelope2,token,path='/api/v1/preparations/send')
+            check('http-bf25-send-'+name,status==expected_status and result['failure']['code']==reason and b'PRIVATE_TRANSPORT_INPUT' not in body and state.read_bytes()==send_before and observed_state()==send_sql)
         # A brand-new capsule under the current policy/trust revisions.
         # The settings change also rotated the capability digest; refetch it.
         cap3=next(c for c in f.ok(['prepare','capabilities'])['providers'] if c['name']=='api-local')

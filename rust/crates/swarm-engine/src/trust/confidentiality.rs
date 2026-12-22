@@ -1,6 +1,8 @@
 //! Revisioned BLP policy administration and data-only diagnostics. This tranche
 //! does not classify project contents, launch a provider or activate confinement.
 //! Current Trust authentication remains mandatory even for historical replays.
+#[cfg(target_os = "linux")]
+pub(crate) mod slice_v2;
 use super::{authentication::{self, Source}, state::State, TrustError as E};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

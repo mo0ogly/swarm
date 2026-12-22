@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "id": "preparation-bf25-projection",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/swarm-engine/**/*",
+    "rust/crates/swarm-identity-contract/**/*",
+    "rust/crates/swarm-protection-contract/**/*",
+    "rust/crates/swarm-wire-json/**/*",
+    "tools/verification/recipe.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tools/verification/recipes/preparation-bf25-projection.json",
+    "docs/architecture/PREPARATION-ADMISSION-BINDING.md",
+    "docs/en/PREPARATION-ADMISSION-BINDING.md"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "historical-and-new-prompt",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "root_store::preparation_prompt::",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "running 12 tests",
+        "12 passed; 0 failed",
+        "actual_wire_bytes_and_all_sources_are_preserved",
+        "mutated_prompt_refuses_and_original_recovers",
+        "gaps_overlap_truncation_and_false_origins_refuse",
+        "new_or_missing_producer_inputs_require_schema_review",
+        "engine_integrity_requires_current_instruction_bytes",
+        "engine_integrity_attests_only_grammar_checked_framing",
+        "historical_labels_preserve_metadata_and_absence",
+        "bf25_projection_binds_exact_prompt_and_slices",
+        "bf25_projection_rechecks_canonical_history_and_origin_boundaries",
+        "bf25_new_prompt_matches_verified_history",
+        "bf25_reader_rejects_duplicate_and_positional_fields",
+        "bf25_reader_requires_exact_domains_layout_and_inputs"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

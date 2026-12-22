@@ -435,7 +435,7 @@ impl HttpServiceError {
                 // Only these typed Trust diagnostic refusals are caller states.
                 // Corrupt provenance, storage and wrapped cleanup stay server errors.
                 "blp-access-denied" if *operation=="trust-command" && matches!(cause.as_ref(),RootStoreError::Refused(_))=>StatusCode::FORBIDDEN,
-                "blp-policy-required"|"blp-policy-stale"|"blp-classification-required"|"blp-preparation-provenance-required"|"preparation-integrity-producer-not-attested"|"preparation-integrity-engine-bytes-unavailable"|"preparation-integrity-settings-unavailable"|"preparation-integrity-project-context-unavailable"|"blp-preparation-parent-mismatch"|"preparation-revision-conflict"|"blp-admission-event-conflict"|"blp-admission-policy-changed"
+                "blp-policy-required"|"blp-policy-stale"|"blp-classification-required"|"blp-preparation-provenance-required"|"preparation-integrity-producer-not-attested"|"preparation-integrity-engine-bytes-unavailable"|"preparation-integrity-settings-unavailable"|"preparation-integrity-project-context-unavailable"|"blp-preparation-parent-mismatch"|"preparation-revision-conflict"|"blp-admission-event-conflict"|"blp-admission-policy-changed"|"blp-admission-v2-custody-required"
                     if *operation=="trust-command" && matches!(cause.as_ref(),RootStoreError::Refused(_))=>StatusCode::CONFLICT,
                 "preparation-send-invalid" if *operation=="trust-command" && matches!(cause.as_ref(),RootStoreError::Preparation(_))=>StatusCode::BAD_REQUEST,
                 "preparation-send-invalid"|"preparation-message-over-limit"|"preparation-context-over-limit"
@@ -524,6 +524,7 @@ impl HttpServiceError {
                 "settings-preparation-calls-not-configured" if *operation=="preparation-call" && matches!(cause.as_ref(),RootStoreError::Settings(_))=>StatusCode::NOT_IMPLEMENTED,
                 "preparation-provider-adapter-unported" if *operation=="preparation-call"=>StatusCode::NOT_IMPLEMENTED,
                 "preparation-call-disabled" if *operation=="preparation-call"=>StatusCode::FORBIDDEN,
+                "blp-admission-v2-custody-required" if *operation=="preparation-call" && matches!(cause.as_ref(),RootStoreError::Refused(_))=>StatusCode::CONFLICT,
                 "preparation-turn-not-found" if *operation=="preparation-call"=>StatusCode::NOT_FOUND,
                 "preparation-send-invalid"|"preparation-stop-invalid"|"preparation-message-over-limit"|"preparation-context-over-limit" if *operation=="preparation-call"=>StatusCode::BAD_REQUEST,
                 "preparation-event-conflict"|"preparation-revision-conflict"|"preparation-capability-stale"|"preparation-turn-active"|"preparation-turn-limit"|"preparation-budget-exhausted"|"work-budget-exhausted" if *operation=="preparation-call"=>StatusCode::CONFLICT,
@@ -1866,6 +1867,7 @@ mod tests {
             ("blp-access-denied",StatusCode::FORBIDDEN),
             ("blp-policy-required",StatusCode::CONFLICT),
             ("blp-policy-stale",StatusCode::CONFLICT),
+            ("blp-admission-v2-custody-required",StatusCode::CONFLICT),
             ("blp-classification-required",StatusCode::CONFLICT),
             ("blp-preparation-provenance-required",StatusCode::CONFLICT),
             ("preparation-integrity-producer-not-attested",StatusCode::CONFLICT),

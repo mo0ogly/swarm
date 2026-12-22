@@ -1,7 +1,7 @@
 //! BF-16a reproduction: the public preparation dialogue returns an admitted
 //! turn's classified answer with no reader control at all. BF-16b extends the
 //! same reader verdict to the show and history presentation frontiers. No
-//! provider is contacted; fixtures live under the repository fixture area
+//! provider is contacted; fixtures live under the protected runner area or configured fixture area
 //! (never /tmp).
 #![cfg(target_os = "linux")]
 use rusqlite::{params, Connection};
@@ -23,12 +23,21 @@ struct Fixture {
 }
 
 impl Fixture {
-    /// Initialize a real Root in the repository fixture area, enable the
+    /// Initialize a real Root in the protected runner area or configured fixture area, enable the
     /// preparation call, publish an owned inert provider pair and create one
     /// preparation with an explicit finite budget envelope.
     fn new(label: &str) -> Self {
-        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../.swarm-fixtures");
-        std::fs::create_dir_all(&base).unwrap();
+        // The external runner checks the mount and holds it through child exit.
+        // Never create a missing supplied area or fall back on invalid input.
+        let base = match std::env::var_os("SWARM_PROTECTED_FIXTURE_AREA") {
+            Some(path) => {
+                let area = PathBuf::from(path);
+                assert!(area.is_absolute() && area.is_dir());
+                assert_eq!(area.canonicalize().unwrap(), area);
+                area
+            }
+            None => swarm_engine::fixture_area(),
+        };
         let path = base.join(format!(
             "blp-dialogue-reader-{label}-{}-{}",
             std::process::id(),
@@ -333,6 +342,14 @@ fn dialogue_without_any_matched_admission_keeps_legacy_bare_read() {
         answer.message.contains("réponse legacy"),
         "legacy dialogue remains readable to a bare session without admission"
     );
+    // An unsupported reserved entry must not produce an empty legacy scan.
+    let bad = f.path.join(".swarm").join("blp-admission-malformed.receipt");
+    drop(fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&bad).unwrap());
+    let err = refused(f.root.preparation_dialogue(&f.preparation.id, None));
+    assert!(matches!(err, swarm_engine::RootStoreError::Refused("blp-admission-record-invalid")));
+    fs::remove_file(bad).unwrap();
+    let recovered = f.root.preparation_dialogue(&f.preparation.id, None).unwrap();
+    assert!(recovered.value.iter().any(|t| t.id == turn.id && t.answer.as_ref().is_some_and(|a| a.message == answer.message)));
     let fixture_path = f.path.clone();
     f.close();
     std::fs::remove_dir_all(&fixture_path).ok();
@@ -481,7 +498,7 @@ fn show_and_history_without_any_matched_admission_keep_legacy_bare_read() {
 /// with no reader control, once an admission receipt matches the preparation.
 /// A bare session re-POSTs the same send JSON (replay) or stops the finished
 /// turn and reads back what the dialogue frontier refuses. No provider is
-/// contacted; the fixture lives in the repository fixture area (never /tmp).
+/// contacted; the fixture lives in the protected runner area or configured fixture area (never /tmp).
 #[test]
 fn send_replay_and_stop_serve_classified_turn_without_reader_control() {
     let f = Fixture::new("send-stop-frontier");

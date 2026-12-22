@@ -8,7 +8,11 @@
     "tools/verification/recipe.py",
     "tests/blp_preparation_check.py",
     "tests/rust_native_http_cli.py",
-    "tests/blp_admission_public.py"
+    "tests/blp_admission_public.py",
+    "rust/crates/swarm-engine/src/root_store/preparation_admission.rs",
+    "rust/crates/swarm-engine/src/root_store/preparation_call.rs",
+    "rust/crates/swarm-engine/src/root_store/preparation_prompt.rs",
+    "rust/crates/swarm-web/src/service.rs"
   ],
   "environment": {},
   "steps": [
@@ -27,6 +31,10 @@
         "PASS policy-change-cannot-refresh-old-domain",
         "PASS current-identity-revocation-refuses",
         "PASS no-provider-launch-or-business-mutation",
+        "PASS http-replay-before-revision-change",
+        "PASS http-replay-rejects-inconsistent-revision",
+        "PASS cli-replay-after-revision-restore",
+        "PASS receipt-restored-after-faults",
         "BLP_ADMISSION_PUBLIC_PASS",
         "BLP_ADMISSION_JOURNEY_SHA256"
       ],

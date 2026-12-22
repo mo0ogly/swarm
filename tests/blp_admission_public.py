@@ -6,18 +6,54 @@ observes state; file corruption is limited to this fixture's emitted capsule,
 with a valid control and exact atomic restore. No paid provider or watchdog.
 """
 import argparse, copy, hashlib, http.client, json, os, sqlite3, subprocess
+from contextlib import contextmanager
 from pathlib import Path
 from rust_agent_model_route import Fixture, publish
 from rust_native_http_cli import Server
-from blp_attribution_history_cli import digest
+from blp_attribution_history_cli import digest, admission_evidence_only
+
+
+@contextmanager
+def changed_receipt(path, original, altered):
+    """Inject a fault into the owned fixture only and verify exact restoration.
+
+    Refuse stale controls or unchanged mutations. After an attempted publish,
+    restore only the known fault bytes, including after a late sync error.
+    Preserve unexpected contents and report both failures if recovery fails.
+    """
+    if original == altered or path.read_bytes() != original:
+        raise AssertionError("invalid receipt control or mutation")
+    primary = None
+    try:
+        publish(path, altered)
+        if path.read_bytes() != altered:
+            raise AssertionError("receipt mutation not observed")
+        yield
+        if path.read_bytes() != altered:
+            raise AssertionError("receipt changed during refusal")
+    except BaseException as error:
+        primary = error
+        raise
+    finally:
+        try:
+            if path.read_bytes() == altered:
+                publish(path, original)
+            if path.read_bytes() != original:
+                raise AssertionError("unexpected receipt contents, restoration unverified")
+        except BaseException as recovery:
+            if primary is not None:
+                raise BaseExceptionGroup("receipt check and restoration failed", [primary, recovery])
+            raise
 
 
 def main():
     """Qualify source attribution, authenticated immutable admission, refusal,
-    replay, framing/Root/label corruption recovery and policy revocation. The
+    replay, capture revision, framing/Root/label corruption recovery and policy revocation. The
     sentinel program proves no provider launch; counters prove no turn/budget
     reservation, beyond process exit. Retain every request/result before assert.
     """
+    if not __debug__:
+        raise RuntimeError("admission evidence requires Python assertions enabled")
     ap=argparse.ArgumentParser(description=__doc__)
     for name in ['binary','profile','output']:ap.add_argument('--'+name,type=Path,required=True)
     a=ap.parse_args();binary=a.binary.resolve(strict=True);out=a.output.resolve();out.mkdir(mode=0o700,exist_ok=False)
@@ -84,6 +120,8 @@ def main():
         ('forged-label','fixture-sender-token',{**admission,'classification':dict(level='public',compartments=[])},'format',400),
         ('stale-policy','fixture-sender-token',{**admission,'expected_revision':0},'blp-policy-stale',409),
         ('stale-trust','fixture-sender-token',{**admission,'expected_trust_revision':0},'blp-policy-stale',409),
+        ('v2-custody','fixture-sender-token',{**admission,'schema_version':2},'blp-admission-v2-custody-required',409),
+        ('v2-low-clearance','fixture-low-token',{**admission,'schema_version':2},'blp-access-denied',403),
         ('bad-schema','fixture-sender-token',{**admission,'schema_version':0},'blp-admission-invalid',400)]
     for name,token,value,reason,status in cases:
         refused=trust('blp-preparation-admit',value,token=token,success=False)
@@ -96,7 +134,8 @@ def main():
     receipt=f.root/'.swarm'/('blp-admission-'+accepted['admission_id'][3:]+'.receipt');original=receipt.read_bytes()
     check('capsule-private-storage',receipt.stat().st_mode&0o777==0o600)
     check('fixed-replay-and-readback',trust('blp-preparation-admit',admission,token='fixture-sender-token')==accepted and trust('blp-preparation-admission-show',show,token='fixture-sender-token')==accepted and receipt.read_bytes()==original)
-    check('admission-does-not-write-trust-or-sql',state.read_bytes()==before and observed_state()==baseline)
+    check('admission-records-only-evidence',admission_evidence_only(before,state.read_bytes(),accepted['admission_id']) and observed_state()==baseline)
+    before=state.read_bytes()
     wrong=trust('blp-preparation-admission-show',show,token='fixture-admin-token',success=False)
     check('admin-does-not-impersonate-owner',wrong['failure']['code']=='blp-admission-not-found')
     changed={**admission,'intent':{**intent,'message':'NEW_UNCLASSIFIED_SOURCE'}}
@@ -127,14 +166,33 @@ def main():
         check('http-missing-capsule-is-explicit',status==404 and result['failure']['code']=='blp-admission-not-found')
         status,result,body=request_http('blp-preparation-admit',{**admission,'event_id':'http-admission'})
         check('http-real-domain-publication',status==200 and result['principal']=='sender' and result['output_classification']==label and b'PRIVATE_ADMISSION_INPUT' not in body)
-        check('http-effect-reopens-through-cli',trust('blp-preparation-admit',{**admission,'event_id':'http-admission'},token='fixture-sender-token')==result)
+        check('http-admission-records-only-evidence',admission_evidence_only(before,state.read_bytes(),result['admission_id']) and observed_state()==baseline)
+        before=state.read_bytes()
+        check('http-effect-reopens-through-cli',trust('blp-preparation-admit',{**admission,'event_id':'http-admission'},token='fixture-sender-token')==result and state.read_bytes()==before)
+        # Keep the outer request digest and SR1 frame valid. Only the captured
+        # revision changes. Exercise replay itself, not the metadata-only lookup.
+        status,result,body=request_http('blp-preparation-admit',admission)
+        check('http-replay-before-revision-change',status==200 and result==accepted
+              and receipt.read_bytes()==original and b'PRIVATE_ADMISSION_INPUT' not in body)
+        altered=reframe(original,'source-revision')
+        with changed_receipt(receipt, original, altered):
+            status,result,body=request_http('blp-preparation-admit',admission)
+            check('http-replay-rejects-inconsistent-revision',status==500
+                  and result['failure']['code']=='blp-admission-record-invalid'
+                  and b'PRIVATE_ADMISSION_INPUT' not in body and receipt.read_bytes()==altered
+                  and observed_state()==baseline and state.read_bytes()==before and not sentinel.exists())
+        check('cli-replay-after-revision-restore',
+              trust('blp-preparation-admit',admission,token='fixture-sender-token')==accepted
+              and receipt.read_bytes()==original and observed_state()==baseline
+              and state.read_bytes()==before and not sentinel.exists())
         # Valid control precedes every fault; restores use same-dir atomic publish.
         for name,mutate in [('truncated-frame',lambda raw:b'invalid owned frame'),('root-mismatch',lambda raw:reframe(raw,'root')),('label-downgrade',lambda raw:reframe(raw,'classification')),('invalid-stored-json',lambda raw:reframe(raw,'schema'))]:
             check('control-before-'+name,trust('blp-preparation-admission-show',show,token='fixture-sender-token')==accepted)
-            publish(receipt,mutate(original));status,result,body=request_http('blp-preparation-admission-show',show)
-            check('http-refuses-'+name,status==500 and b'PRIVATE_ADMISSION_INPUT' not in body and b'STORED_SECRET' not in body)
-            publish(receipt,original)
+            with changed_receipt(receipt, original, mutate(original)):
+                status,result,body=request_http('blp-preparation-admission-show',show)
+                check('http-refuses-'+name,status==500 and b'PRIVATE_ADMISSION_INPUT' not in body and b'STORED_SECRET' not in body)
             check('recovery-after-'+name,trust('blp-preparation-admission-show',show,token='fixture-sender-token')==accepted and receipt.read_bytes()==original)
+        check('receipt-restored-after-faults',receipt.read_bytes()==original)
         trust('blp-policy-apply',dict(schema_version=1,event_id='renewal',expected_revision=1,expected_trust_revision=1,reason='Explicit fixture policy revision',policy=policy))
         status,result,body=request_http('blp-preparation-admission-show',{**show,'expected_revision':2})
         check('policy-change-cannot-refresh-old-domain',status==409 and result['failure']['code']=='blp-admission-policy-changed' and receipt.read_bytes()==original)
@@ -171,7 +229,8 @@ def reframe(raw,kind):
     """
     magic,length,sha,body=raw.split(b'\n',3);assert magic==b'SR1' and int(length)==len(body) and hashlib.sha256(body).hexdigest().encode()==sha
     value=json.loads(body)
-    if kind=='root':value['root']['directory'][1]+=1
+    if kind=='source-revision':value['captured']['source_revision']+=1
+    elif kind=='root':value['root']['directory'][1]+=1
     elif kind=='classification':value['classification']=dict(level='public',compartments=[])
     elif kind=='schema':value['schema_version']='STORED_SECRET'
     else:raise AssertionError(kind)

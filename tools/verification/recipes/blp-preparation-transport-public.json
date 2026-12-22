@@ -10,7 +10,12 @@
     "tests/blp_transport_public.py",
     "rust/crates/swarm-engine/src/root_store/preparation_transport.rs",
     "rust/crates/swarm-engine/src/root_store/preparation_admission.rs",
-    "rust/crates/swarm-engine/src/root_store/preparation_call_budget.rs"
+    "rust/crates/swarm-engine/src/root_store/preparation_call_budget.rs",
+    "rust/crates/swarm-engine/src/preparation_admission_binding/v2.rs",
+    "rust/crates/swarm-engine/src/root_store/preparation_call.rs",
+    "rust/crates/swarm-cli/src/preparation.rs",
+    "rust/crates/swarm-web/src/service.rs",
+    "rust/crates/swarm-web/src/service/preparations.rs"
   ],
   "environment": {},
   "steps": [
@@ -33,7 +38,14 @@
         "PASS http-granted-decision-maps-200",
         "PASS no-provider-launch-or-business-mutation",
         "BLP_TRANSPORT_PUBLIC_PASS",
-        "BLP_TRANSPORT_JOURNEY_SHA256"
+        "BLP_TRANSPORT_JOURNEY_SHA256",
+        "PASS cli-bf25-send-authenticated",
+        "PASS cli-bf25-send-bare",
+        "PASS cli-bf25-send-uncleared",
+        "PASS cli-bf25-send-foreign-id",
+        "PASS http-bf25-send-authenticated",
+        "PASS http-bf25-send-bare",
+        "PASS http-bf25-send-uncleared"
       ],
       "required_stderr": []
     }

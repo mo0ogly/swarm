@@ -511,6 +511,54 @@ pub fn verify_checkpoint(raw: &[u8]) -> Result<Vec<u8>, E> {
     verify_input(input)
 }
 
+/// Exact content-free event commitment expected by the protected caller.
+/// The caller independently obtains the trusted checkpoint and current key.
+pub(crate) struct ExpectedCheckpointEvent<'a> {
+    pub kind: &'a str,
+    pub object_id: &'a str,
+    pub content_digest: &'a str,
+    pub original_digest: &'a str,
+}
+
+/// Verify an exact event in a separately acquired hybrid checkpoint prefix.
+/// A later export cannot provide the missing proof of inclusion. Bind the
+/// supplied public pins to the verification input, verify both signatures and
+/// reject duplicate events or digest substitutions. No Root IO, key discovery,
+/// freshness, custody or authority is established by this pure operation.
+pub(crate) fn verify_checkpoint_event(
+    raw: &[u8], trusted_checkpoint: &[u8], trusted_key: &[u8],
+    expected: &ExpectedCheckpointEvent<'_>,
+) -> Result<(), E> {
+    let input: VerifyInput = decode(raw)?;
+    let checkpoint: Checkpoint = decode(trusted_checkpoint)?;
+    let key: PublicKey = decode(trusted_key)?;
+    let supplied = input.trusted_checkpoint.as_ref()
+        .ok_or(E::Integrity("trust-public-checkpoint-required"))?;
+    if encoded(&supplied.anchor)? != encoded(&checkpoint.anchor)?
+        || encoded(&supplied.trusted_key)? != encoded(&checkpoint.trusted_key)?
+        || encoded(&input.trusted_key)? != encoded(&key)?
+    {
+        return Err(E::Integrity("trust-public-checkpoint-pin-mismatch"));
+    }
+    let current = verify_anchor(&input.export, &input.anchor, &key)?;
+    let retained = verify_prefix(&input.export, input.anchor.sequence, &checkpoint)?;
+    if current != AnchorSignature::Hybrid || retained != AnchorSignature::Hybrid {
+        return Err(E::Integrity("trust-public-checkpoint-hybrid-required"));
+    }
+    let mut matching = input.export.evidence.iter().filter(|event| {
+        event.kind == expected.kind && event.object_id == expected.object_id
+    });
+    let event = matching.next().ok_or(E::Integrity("trust-public-checkpoint-event-missing"))?;
+    if matching.next().is_some()
+        || event.sequence > checkpoint.anchor.sequence
+        || event.content_digest != expected.content_digest
+        || event.original_digest != expected.original_digest
+    {
+        return Err(E::Integrity("trust-public-checkpoint-event-mismatch"));
+    }
+    Ok(())
+}
+
 /// Reconstruct and verify the exact complete prefix represented by an older
 /// checkpoint. A longer export cannot replace the retained prefix.
 fn verify_prefix(export: &ProofExport, latest_sequence: i64, old: &Checkpoint) -> Result<AnchorSignature, E> {
@@ -667,6 +715,50 @@ mod hybrid_bridge_tests {
             trusted_checkpoint: checkpoint,
         })?;
         Ok(serde_json::from_slice(&raw).unwrap())
+    }
+
+    /// Exercise a real signed prefix with a later authentic event. Only the
+    /// checkpointed prefix may satisfy the expected event contract.
+    #[test]
+    fn bf25_checkpoint_event_requires_exact_independent_hybrid_prefix() {
+        let export = export();
+        assert!(export.evidence.len() > 1);
+        let mut prefix = export.clone();
+        prefix.evidence.truncate(1);
+        prefix.originals.retain(|key, _| prefix.evidence.iter().any(|e| &e.original_digest == key));
+        let (private, key) = hybrid_key();
+        let checkpoint = sign(&prefix, &key, 1, &private, at(10)).unwrap();
+        let anchor = sign(&export, &key, 1, &private, at(11)).unwrap();
+        let part = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
+        let key_raw = encoded(&key).unwrap();
+        let pin = format!(r#"{{"anchor":{},"trusted_key":{}}}"#,
+            part(encoded(&checkpoint).unwrap()), part(key_raw.clone())).into_bytes();
+        let input = format!(r#"{{"export":{},"anchor":{},"trusted_key":{},"trusted_checkpoint":{}}}"#,
+            part(encoded(&export).unwrap()), part(encoded(&anchor).unwrap()),
+            part(key_raw.clone()), part(pin.clone())).into_bytes();
+        let first = &export.evidence[0];
+        let last = export.evidence.last().unwrap();
+        let wanted = ExpectedCheckpointEvent {
+            kind: &first.kind, object_id: &first.object_id,
+            content_digest: &first.content_digest, original_digest: &first.original_digest,
+        };
+        verify_checkpoint_event(&input, &pin, &key_raw, &wanted).unwrap();
+        let later = ExpectedCheckpointEvent {
+            kind: &last.kind, object_id: &last.object_id,
+            content_digest: &last.content_digest, original_digest: &last.original_digest,
+        };
+        assert!(matches!(verify_checkpoint_event(&input, &pin, &key_raw, &later),
+            Err(E::Integrity("trust-public-checkpoint-event-mismatch"))));
+        let changed = ExpectedCheckpointEvent {
+            content_digest: "substituted", ..wanted
+        };
+        assert!(matches!(verify_checkpoint_event(&input, &pin, &key_raw, &changed),
+            Err(E::Integrity("trust-public-checkpoint-event-mismatch"))));
+        let later_pin = format!(r#"{{"anchor":{},"trusted_key":{}}}"#,
+            part(encoded(&anchor).unwrap()), part(key_raw.clone())).into_bytes();
+        assert!(matches!(verify_checkpoint_event(&input, &later_pin, &key_raw, &wanted),
+            Err(E::Integrity("trust-public-checkpoint-pin-mismatch"))));
+        verify_checkpoint_event(&input, &pin, &key_raw, &wanted).unwrap();
     }
 
     #[test]

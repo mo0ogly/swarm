@@ -195,7 +195,13 @@ fn calls(a:&Arguments,out:&mut dyn Write)->Result<u8,CliError>{
     let result=(||{
         if kind=="capabilities"{return json_bytes(&root.preparation_call_capabilities().map_err(|e|CliError::Root(Box::new(e)))?).map_err(CliError::Output);}
         let raw=if a.input=="-"{swarm_engine::read_command_document(&mut std::io::stdin().lock())}else{swarm_engine::read_command_file(std::path::Path::new(&a.input))}.map_err(CliError::CommandInput)?;
-        let turn=if kind=="send"{let r=swarm_engine::decode_preparation_send(&raw).map_err(|e|CliError::Root(Box::new(e)))?;if r.preparation_id!=a.pos[2]{return Err(CliError::Usage);}let t=root.preparation_send(&raw,&mut swarm_engine::SystemEnvironment,reader_token).map_err(|e|CliError::Root(Box::new(e)))?;if t.status=="pending" && t.supervisor_pid==0{root.preparation_dispatch_if_native(&t.id).map_err(|e|CliError::Root(Box::new(e)))?;}t}else{
+        let turn=if kind=="send"{
+            let target = swarm_engine::decode_preparation_send_target(&raw)
+                .map_err(|e| CliError::Root(Box::new(e)))?;
+            if target != a.pos[2] { return Err(CliError::Usage); }
+            root.preparation_send_and_dispatch(&raw, &mut swarm_engine::SystemEnvironment, reader_token)
+                .map_err(|e| CliError::Root(Box::new(e)))?
+        }else{
             let r=swarm_engine::decode_preparation_stop(&raw).map_err(|e|CliError::Root(Box::new(e)))?;if r.preparation_id!=a.pos[2]{return Err(CliError::Usage);}root.preparation_stop(&r.preparation_id,&r.turn_id,&mut swarm_engine::SystemEnvironment,reader_token).map_err(|e|CliError::Root(Box::new(e)))?
         };json_bytes(&turn).map_err(CliError::Output)
     })();finish_read(root,result,out,Vec::new())

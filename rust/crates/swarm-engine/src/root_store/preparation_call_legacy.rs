@@ -1,3 +1,4 @@
+//! SQL references here target main explicitly, independent of temporary namesakes.
 //! Explicit historical preparation recovery; no inherited process signalling.
 use super::{cause, finished, verify_record, E};
 use crate::PreparationTurn;
@@ -51,7 +52,7 @@ pub(super) fn stop(db: &Connection, mut t: PreparationTurn, at: &str) -> Result<
     let previous = t.status.clone();
     let terminal = previous == "pending" || dead(&t)?;
     if !terminal && previous == "stopping" { return Ok(t); }
-    let mut statement = db.prepare("SELECT body FROM preparation_turns WHERE id=?1 AND preparation_id=?2 AND status=?3").map_err(E::Sql)?;
+    let mut statement = db.prepare("SELECT body FROM main.preparation_turns WHERE id=?1 AND preparation_id=?2 AND status=?3").map_err(E::Sql)?;
     let raw = statement.query_row(params![t.id,t.preparation_id,previous], |row| Ok(row.get_ref(0)?.as_bytes()?.to_vec())).map_err(E::Sql);
     let raw = finished(raw, statement.finalize().map_err(E::Sql))?;
     if terminal {
@@ -59,7 +60,7 @@ pub(super) fn stop(db: &Connection, mut t: PreparationTurn, at: &str) -> Result<
         if t.error.is_empty() { t.error = "preparation-call-interrupted".into(); }
     } else { t.status = "stopping".into(); }
     let next = amended(&raw, &t)?;
-    let mut statement = db.prepare("UPDATE preparation_turns SET status=?4,body=?5 WHERE id=?1 AND preparation_id=?2 AND status=?3 AND CAST(body AS BLOB)=?6").map_err(E::Sql)?;
+    let mut statement = db.prepare("UPDATE main.preparation_turns SET status=?4,body=?5 WHERE id=?1 AND preparation_id=?2 AND status=?3 AND CAST(body AS BLOB)=?6").map_err(E::Sql)?;
     let changed = statement.execute(params![t.id,t.preparation_id,previous,t.status,next,raw]).map_err(E::Sql);
     if finished(changed, statement.finalize().map_err(E::Sql))? != 1 { return Err(E::Refused("preparation-call-row-unmatched")); }
     verify_record(db,&t,&next)?;

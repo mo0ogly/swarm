@@ -70,17 +70,19 @@ impl RootStore {
             if operation=="blp-preparation-transport" {
                 return super::preparation_transport::execute(self,operation,raw,token);
             }
-            return super::preparation_admission::execute(self,operation,raw,token);
+            return self.with_preparation_control(operation,token,principal,|| {
+                super::preparation_admission::execute(self,operation,raw,token)
+            });
         }
         self.with_preparation_control(operation,token,principal,||self.trust_scoped_reserved(operation,raw,token,principal))
     }
     /// Acquire the egress writer before any SQL/Trust reservation for an identity
-    /// or BLP-policy mutation. Other business operations run unchanged. Preflight
+    /// or BLP-policy mutation or admission publication. Preflight
     /// rejects unauthorized waiters but grants no authority; callback must repeat
     /// current admission. Preserve recorded publication on late release failure.
     pub(super) fn with_preparation_control(&self, operation: &str, token: Source<'_>, principal: bool,
         apply: impl FnOnce()->Result<TrustReply,R>) -> Result<TrustReply,R> {
-        if !matches!(operation,"config-apply"|"blp-policy-apply") { return apply(); }
+        if !matches!(operation,"config-apply"|"blp-policy-apply"|"blp-preparation-admit") { return apply(); }
         if !self.writable { return Err(R::Refused("read-only-root")); }
         // Reject unauthorized control before waiting behind provider IO. This
         // snapshot grants nothing: the authoritative path authenticates again.
@@ -103,7 +105,14 @@ impl RootStore {
                 Err(error)=>return Err(R::Storage(error)),
             };
             state.validate().map_err(failure)?;
-            if operation=="blp-policy-apply" || (principal && state.revision!=0) {
+            if operation=="blp-preparation-admit" {
+                let actor=trust::authentication::authenticated(&state,token).map_err(failure)?;
+                let policy=state.confidentiality.as_ref().ok_or(R::Refused("blp-policy-required"))?
+                    .current().map_err(failure)?;
+                if !policy.policy().clearances.contains_key(&actor.subject) {
+                    return Err(R::Refused("blp-access-denied"));
+                }
+            } else if operation=="blp-policy-apply" || (principal && state.revision!=0) {
                 let actor=trust::authentication::authenticated(&state,token).map_err(failure)?;
                 trust::authentication::require_administrator(&actor).map_err(failure)?;
             }

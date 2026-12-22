@@ -783,10 +783,19 @@ mod tests {
         control.next=Instant::now();assert!(control.observe().is_err());
         control.db.execute("UPDATE agents SET body=?1 WHERE id=?2",rusqlite::params![crate::encode_model(&before).unwrap(),before.id]).unwrap();
         control.next=Instant::now();assert!(control.observe().unwrap().is_none());
-        // Private EOF ends the helper phase; it never proves actual exec.
+        // A retained peer descriptor keeps the private channel pending; no
+        // heartbeat write may occur just because the original handle closes.
+        let retained_peer = peer.try_clone().unwrap();
         nix::unistd::close(peer).unwrap();control.next=Instant::now();
         let writes=control.db.total_changes();
+        assert!(control.observe().unwrap().is_none());assert!(!control.ack_eof);
+        assert_eq!(control.db.total_changes(),writes);
+        // Explicit write shutdown gives deterministic EOF even when another
+        // process has inherited a peer descriptor. It never proves actual exec.
+        retained_peer.shutdown(std::net::Shutdown::Write).unwrap();
+        control.next=Instant::now();
         assert!(control.observe().unwrap().is_none());assert!(control.ack_eof);
+        nix::unistd::close(retained_peer).unwrap();
         assert_eq!(control.db.total_changes(),writes+1);
         let (channel,peer)=UnixStream::pair().unwrap();channel.set_nonblocking(true).unwrap();
         nix::unistd::close(control.channel.take().unwrap()).unwrap();control.channel=Some(channel);control.ack_eof=false;

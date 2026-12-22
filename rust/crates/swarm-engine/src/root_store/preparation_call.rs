@@ -1,4 +1,5 @@
 //! Explicit API/CLI text preparation admission and worker state. No Work dispatch.
+mod native4;
 use super::RootInstanceIdentity;
 use super::{
     finished,
@@ -135,15 +136,73 @@ pub(super) struct AdmissionCapture {
     pub(super) provenance: super::preparation_prompt::Manifest,
 }
 
-/// Public-field custody projection of one recorded native turn for the
-/// worker-side transport gate. Prompts, provenance bytes and the private
-/// nonce stay private to this module; the token check is performed here.
-/// Possession of these fields is an observation of a recorded row, never
-/// dispatch authority or a BLP capability.
+impl AdmissionCapture {
+    /// Compare a validated replay with the immutable v1 capture after the
+    /// caller checks the receipt and current rights. Preserve encoding and
+    /// provenance failures, refuse inconsistent fields without disclosing
+    /// content. No IO, recapture, migration or dispatch authorization.
+    pub(super) fn verify_replay(&self, send: &PreparationSend) -> Result<(), E> {
+        let encoded = crate::encode_model(send).map_err(|e| cause("preparation-send-encode", e))?;
+        if self.preparation_id != send.preparation_id
+            || Some(self.source_revision) != send.expected_revision
+            || self.provider != send.provider
+            || self.target != send.target
+            || self.context_mode != send.context_mode
+            || self.request_level != requested_level(&send.level)?
+            || self.request_hash != hash(&encoded)
+        {
+            return Err(E::Refused("blp-admission-record-invalid"));
+        }
+        self.provenance.verify_user_message(&self.prompt, &send.message)
+    }
+}
+
+/// Private row snapshot for the worker gate. The nonce never leaves
+/// gated_turn. This snapshot conveys no permission to dispatch or disclose.
 pub(super) struct TurnCustody {
     pub(super) turn: PreparationTurn,
     pub(super) request_level: String,
     pub(super) settings_digest: String,
+    provider_source: String,
+    provenance: Option<super::preparation_prompt::Manifest>,
+}
+
+impl TurnCustody {
+    /// Project the same verified row for worker and helper, dropping the
+    /// private nonce. Pure conversion, never a registration or a grant.
+    fn from_record(t: PreparationTurn, n: Native) -> Self {
+        Self {
+            request_level: n.request_level,
+            settings_digest: n.settings_digest,
+            provider_source: n.provider_source,
+            provenance: n.prompt_provenance,
+            turn: t,
+        }
+    }
+
+    /// Compare a matching verified admission with the actual worker row.
+    /// Require the same typed provenance even for identical prompt text.
+    /// A legacy envelope cannot stand in for a classified send. Encoding
+    /// failures preserve their cause. No IO, mutation or grant.
+    pub(super) fn check_capture(&self, capture: &AdmissionCapture) -> Result<(), E> {
+        let saved = self.provenance.as_ref()
+            .ok_or(E::Refused("blp-preparation-provenance-required"))?;
+        let encode = |manifest: &super::preparation_prompt::Manifest| {
+            crate::encode_model(manifest).map_err(|e| cause("preparation-provenance-encode", e))
+        };
+        if capture.source_revision != self.turn.revision
+            || capture.prompt != self.turn.prompt
+            || capture.target != self.turn.target
+            || capture.context_mode != self.turn.context_mode
+            || capture.request_level != self.request_level
+            || capture.provider_source != self.provider_source
+            || capture.provider_source != self.turn.provider_digest
+            || encode(saved)? != encode(&capture.provenance)?
+        {
+            return Err(E::Refused("blp-transport-source-changed"));
+        }
+        Ok(())
+    }
 }
 
 /// Read one recorded native turn under the caller's material guard with its
@@ -152,6 +211,13 @@ pub(super) struct TurnCustody {
 /// gate observes only a turn the calling process itself registered. No state
 /// changes; every read/decode/token cause propagates unchanged.
 pub(super) fn gated_turn(root: &RootStore, id: &str, token: &str) -> Result<TurnCustody, E> {
+    let (t, n) = registered_turn(root, id, token)?;
+    Ok(TurnCustody::from_record(t, n))
+}
+
+/// Read the running row under the material guard for the calling worker.
+/// Refuse stale registration, nonce or Root before using private policy.
+fn registered_turn(root: &RootStore, id: &str, token: &str) -> Result<(PreparationTurn, Native), E> {
     let identity = crate::SupervisorIdentity::current()
         .map_err(|e| cause("preparation-worker-identity", e))?;
     let (t, n) = turn(&root.db, id)?;
@@ -166,16 +232,22 @@ pub(super) fn gated_turn(root: &RootStore, id: &str, token: &str) -> Result<Turn
     if n.root != root.instance()? {
         return Err(E::Refused("preparation-root-instance-changed"));
     }
-    Ok(TurnCustody {
-        request_level: n.request_level.clone(),
-        settings_digest: n.settings_digest.clone(),
-        turn: t,
-    })
+    Ok((t, n))
+}
+
+/// Return only the target for the CLI positional check. Both the strict v2
+/// envelope and the legacy decoder preserve their own validation; the actual
+/// admission boundary revalidates the bytes and authenticates the reader.
+pub fn decode_send_target(raw: &[u8]) -> Result<String, E> {
+    match crate::preparation_admission_binding::v2::routed_intent(raw)? {
+        Some(intent) => Ok(intent.preparation_id),
+        None => decode_send(raw).map(|intent| intent.preparation_id),
+    }
 }
 
 /// Validate one legacy-compatible send intent for either producer consumer.
 /// No capture, mutation, classification or transport occurs on failure.
-fn validated_send(raw: &[u8]) -> Result<PreparationSend,E> {
+pub(crate) fn validated_send(raw: &[u8]) -> Result<PreparationSend,E> {
         let r = decode_send(raw)?;
         if r.version != 1
             || !crate::valid_preparation_key(&r.preparation_id)
@@ -221,6 +293,15 @@ struct SavedPolicy {
     h1: usize,
     h2: u32,
     transport: String,
+}
+/// Borrow the exact prompt assembly inputs within the capture transaction.
+/// The producer passes these same inputs to the assembler and its consumer.
+/// No copy of the assembled prompt, public fields, storage or authority.
+struct CapturedAssembly<'a> {
+    context: Option<&'a str>,
+    instructions: &'a str,
+    plan: Option<&'a str>,
+    data: &'a serde_json::Value,
 }
 #[derive(Serialize)]
 struct Stored<'a> {
@@ -288,13 +369,20 @@ fn decode_present_provenance<'de, D: serde::Deserializer<'de>>(d: D) -> Result<O
 fn decode_present_native<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Native>, D::Error> {
     Native::deserialize(d).map(Some)
 }
-/// Read one row under its SQL identity and authoritative status. Public fields
+/// Read one main-database row under its SQL identity and authoritative status. Public fields
 /// retain Go wire projection; native metadata, when present, remains strictly
 /// decoded. Absence is observable historical data, never worker authority.
 /// SQL, body, codec and finalization failures are preserved; no mutation occurs.
 fn record(db: &Connection, id: &str) -> Result<(PreparationTurn, Option<Native>), E> {
+    record_with_body(db, id).map(|(turn, native, _)| (turn, native))
+}
+
+/// Return the verified row and its exact private SQL body from one read.
+/// Preserve record errors including statement finalization. The original
+/// bytes are for in-process checks only and must never reach diagnostics.
+fn record_with_body(db: &Connection, id: &str) -> Result<(PreparationTurn, Option<Native>, Vec<u8>), E> {
     let mut s = db
-        .prepare("SELECT preparation_id,status,body FROM preparation_turns WHERE id=?1")
+        .prepare("SELECT preparation_id,status,body FROM main.preparation_turns WHERE id=?1")
         .map_err(E::Sql)?;
     let result = (|| {
         let mut rows = s.query([id]).map_err(E::Sql)?;
@@ -325,7 +413,7 @@ fn record(db: &Connection, id: &str) -> Result<(PreparationTurn, Option<Native>)
             manifest.verify(&t.prompt)?;
         }
         t.status = status;
-        Ok((t, n))
+        Ok((t, n, raw))
     })();
     finished(result, s.finalize().map_err(E::Sql))
 }
@@ -479,17 +567,17 @@ fn replay_turn(db: &Connection, id: &str, parent: &str, request_hash: &str) -> R
     Ok(turn)
 }
 
-/// Store exactly one row and verify bytes/status after all SQL triggers.
+/// Store exactly one main-database row and verify bytes/status after all SQL triggers.
 fn save(db: &Connection, t: &PreparationTurn, n: &Native, insert: bool) -> Result<(), E> {
     let raw = encoded(t, n)?;
     let changed = if insert {
         db.execute(
-            "INSERT INTO preparation_turns(id,preparation_id,status,body) VALUES(?1,?2,?3,?4)",
+            "INSERT INTO main.preparation_turns(id,preparation_id,status,body) VALUES(?1,?2,?3,?4)",
             params![t.id, t.preparation_id, t.status, raw],
         )
     } else {
         db.execute(
-            "UPDATE preparation_turns SET status=?3,body=?4 WHERE id=?1 AND preparation_id=?2",
+            "UPDATE main.preparation_turns SET status=?3,body=?4 WHERE id=?1 AND preparation_id=?2",
             params![t.id, t.preparation_id, t.status, raw],
         )
     }
@@ -500,10 +588,10 @@ fn save(db: &Connection, t: &PreparationTurn, n: &Native, insert: bool) -> Resul
     verify_record(db, t, &raw)
 }
 
-/// Read back the complete staged turn after every SQL write/trigger has run.
+/// Read back the complete staged turn from main after every SQL write/trigger has run.
 /// This readonly witness must precede commit; no later write may invalidate it.
 fn verify_record(db: &Connection, t: &PreparationTurn, raw: &[u8]) -> Result<(), E> {
-    let mut s=db.prepare("SELECT count(*) FROM preparation_turns WHERE id=?1 AND preparation_id=?2 AND status=?3 AND CAST(body AS BLOB)=?4").map_err(E::Sql)?;
+    let mut s=db.prepare("SELECT count(*) FROM main.preparation_turns WHERE id=?1 AND preparation_id=?2 AND status=?3 AND CAST(body AS BLOB)=?4").map_err(E::Sql)?;
     let count = s
         .query_row(params![t.id, t.preparation_id, t.status, raw], |r| {
             r.get::<_, i64>(0)
@@ -697,6 +785,27 @@ impl RootStore {
     }
 }
 
+/// The transaction distinguishes a fresh insert from a read of an existing
+/// event. Pending status alone carries no evidence of a fresh insert.
+enum SendOutcome {
+    Created(PreparationTurn),
+    Replayed(PreparationTurn),
+}
+
+impl SendOutcome {
+    fn turn(&self) -> &PreparationTurn {
+        match self {
+            Self::Created(turn) | Self::Replayed(turn) => turn,
+        }
+    }
+
+    fn into_turn(self) -> PreparationTurn {
+        match self {
+            Self::Created(turn) | Self::Replayed(turn) => turn,
+        }
+    }
+}
+
 impl RootStore {
     /// Admit one explicit text-only API turn, reserving budget and private prompt
     /// atomically. Replay returns the recorded turn before freshness checks and
@@ -723,12 +832,48 @@ impl RootStore {
         environment: &mut W,
         reader_token: Option<&str>,
     ) -> Result<PreparationTurn, E> {
+        self.preparation_send_outcome(raw, environment, reader_token)
+            .map(SendOutcome::into_turn)
+    }
+
+    /// Send through the Web/CLI contract. Only a fresh confirmed insert can
+    /// request dispatch. A replay returns the retained turn under its reader
+    /// checks even when it is pending and unclaimed. Dispatch can fail after
+    /// recording or starting work; preserve the recorded ID and original cause.
+    /// Returns the same turn projection as the record-only API.
+    pub fn preparation_send_and_dispatch<W: crate::WorkEnvironment>(
+        &self,
+        raw: &[u8],
+        environment: &mut W,
+        reader_token: Option<&str>,
+    ) -> Result<PreparationTurn, E> {
+        let outcome = self.preparation_send_outcome(raw, environment, reader_token)?;
+        if let SendOutcome::Created(ref turn) = outcome {
+            self.preparation_dispatch_if_native(&turn.id)
+                .map_err(|primary| E::PreparationRecorded {
+                    primary: Box::new(primary),
+                    id: turn.id.clone(),
+                    revision: turn.revision,
+                })?;
+        }
+        Ok(outcome.into_turn())
+    }
+
+    /// Preserve the outcome through quarantine and transaction release. Any
+    /// error from either boundary prevents automatic dispatch.
+    fn preparation_send_outcome<W: crate::WorkEnvironment>(
+        &self,
+        raw: &[u8],
+        environment: &mut W,
+        reader_token: Option<&str>,
+    ) -> Result<SendOutcome, E> {
         if !self.writable { return Err(E::Refused("root-read-only")); }
         let mut receipt = None;
         self.with_preparation_egress(|| {
-            let turn = self.preparation_send_unquarantined(raw, environment, reader_token)?;
+            let outcome = self.preparation_send_unquarantined(raw, environment, reader_token)?;
+            let turn = outcome.turn();
             receipt = Some((turn.id.clone(), turn.revision));
-            Ok(turn)
+            Ok(outcome)
         }).map_err(|primary| match receipt {
             Some((id, revision)) => E::PreparationRecorded { primary: Box::new(primary), id, revision },
             None => primary,
@@ -742,21 +887,44 @@ impl RootStore {
         raw: &[u8],
         environment: &mut W,
         reader_token: Option<&str>,
-    ) -> Result<PreparationTurn, E> {
+    ) -> Result<SendOutcome, E> {
+        if crate::preparation_admission_binding::v2::routed_intent(raw)?.is_some() {
+            return self.preflight_send2(reader_token);
+        }
         let r = validated_send(raw)?;
         let request_hash =
             hash(&crate::encode_model(&r).map_err(|e| cause("preparation-send-encode", e))?);
+        // A staged classified admission must never take the unclassified
+        // path or reserve a turn. The egress reader excludes its publisher.
+        for name in self.directory.names().map_err(E::Storage)? {
+            super::preparation_admission::custody::pending(self, &name, |a| {
+                a.captured.preparation_id == r.preparation_id
+                    && a.captured.provider == r.provider
+                    && a.captured.request_hash == request_hash
+            })?;
+        }
         let id = format!(
             "pt-{}",
             &hash(format!("{}\0{}", r.preparation_id, r.event_id).as_bytes())[..32]
         );
+        let bf25_id = crate::preparation_admission_binding::v2::validated_turn_id(&r)?;
         let at = environment.timestamp().map_err(E::Runtime)?;
         // Opaque generated gate token; no claimed cryptographic agent identity.
         let nonce = environment.identifier("pc-").map_err(E::Runtime)?;
         self.preparation_call_tx(|db,settings|{
-            let mut stmt=db.prepare("SELECT count(*) FROM preparation_turns WHERE id=?1").map_err(E::Sql)?;
-            let exists=stmt.query_row([&id],|row|row.get::<_,i64>(0)).map_err(E::Sql);
-            let exists=finished(exists,stmt.finalize().map_err(E::Sql))?;
+            // Refuse the BF25 physical name before any legacy replay, capture,
+            // or reservation. Only a verified transition may resolve that name.
+            let mut stmt = db.prepare(
+                "SELECT count(CASE WHEN id=?1 THEN 1 END), count(CASE WHEN id=?2 THEN 1 END)
+                 FROM main.preparation_turns WHERE id IN (?1,?2)"
+            ).map_err(E::Sql)?;
+            let counts = stmt.query_row([&id, &bf25_id], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+            }).map_err(E::Sql);
+            let (exists, current_exists) = finished(counts, stmt.finalize().map_err(E::Sql))?;
+            if current_exists != 0 {
+                return Err(E::Refused("preparation-event-conflict"));
+            }
             if exists>0{
                 let turn=replay_turn(db,&id,&r.preparation_id,&request_hash)?;
                 // BF-16c presentation frontier: a replay serves the recorded
@@ -770,9 +938,9 @@ impl RootStore {
                     &super::preparation_read::recorded_turn_keys(db,&p)?,
                     reader_token,
                 )?;
-                return Ok(turn);
+                return Ok(SendOutcome::Replayed(turn));
             }
-            let (t,n,p)=self.capture_in_tx(db,settings,&r,at.clone(),nonce.clone(),id.clone(),request_hash.clone())?;
+            let (t,n,p)=self.capture_in_tx(db,settings,&r,at.clone(),nonce.clone(),id.clone(),request_hash.clone(), |t,n,p,_| Ok((t,n,p)))?;
             save(db,&t,&n,true)?;
             // BF-16c presentation frontier: the just-recorded turn makes this
             // preparation's classified domain matchable by admission receipts
@@ -787,16 +955,53 @@ impl RootStore {
                 &super::preparation_read::recorded_turn_keys(db,&p)?,
                 reader_token,
             )?;
-            let w=super::preparation_call_budget::reserve(db,&p,&t.id)?;verify_record(db,&t,&encoded(&t,&n)?)?;super::preparation_call_budget::verify(db,&w)?;Ok(t)
+            let reservation = super::preparation_call_budget::reserve(db, &p, &t.id)?;
+            verify_record(db, &t, &encoded(&t, &n)?)?;
+            super::preparation_call_budget::verify(db, &reservation)?;
+            Ok(SendOutcome::Created(t))
         })
     }
+    /// Guard the actual public v2 consumer before receipt or witness lookup.
+    /// The caller holds the egress reservation. Authenticate the local token
+    /// under the current Trust reservation and refuse absent independent
+    /// receipt custody. No legacy replay, SQL, budget or dispatch is attempted.
+    fn preflight_send2(&self, reader_token: Option<&str>) -> Result<SendOutcome, E> {
+        use super::{preparation_dialogue as dialogue, reader_guard::ReaderIdentityState};
+        let initial = self.instance()?;
+        let guard = self.directory.reserve_trust(false).map_err(E::Storage)?;
+        let result = (|| {
+            let (state, actor) = match self.reader_identity_state(reader_token)? {
+                ReaderIdentityState::BareSession => return Err(E::Refused(dialogue::AUTHENTICATION_REQUIRED)),
+                ReaderIdentityState::AbsentJournal => return Err(E::Refused(dialogue::POLICY_REQUIRED)),
+                ReaderIdentityState::Current { state, actor } => (state, actor),
+            };
+            let current = state.confidentiality.as_ref().ok_or(E::Refused(dialogue::POLICY_REQUIRED))?
+                .current().map_err(|e| E::Trust(Box::new(e)))?;
+            if current.trust_revision() != state.revision {
+                return Err(E::Refused(dialogue::POLICY_STALE));
+            }
+            if !current.policy().clearances.contains_key(&actor.subject) {
+                return Err(E::Refused("blp-dialogue-access-denied"));
+            }
+            if self.instance()? != initial {
+                return Err(E::Refused("preparation-root-instance-changed"));
+            }
+            Err(E::Refused("blp-admission-v2-custody-required"))
+        })();
+        finished(result, guard.close().map_err(E::Storage))
+    }
+
     /// Shared historical send producer. All source/settings/provider/limit
     /// checks and prompt assembly occur here under the caller's SQL/settings
     /// snapshot. Returns captured intent plus native provenance and parent,
     /// without recording a turn, reserving budget or invoking a provider.
-    fn capture_in_tx(&self, db: &Connection, settings: &crate::EngineSettingsDocument,
-        r: &PreparationSend, at: String, nonce: String, id: String, request_hash: String)
-        -> Result<(PreparationTurn, Native, crate::Preparation), E>
+    /// The consumer runs inside the existing transaction with the assembled
+    /// turn, private metadata and borrowed original inputs. Its errors propagate
+    /// to the same transaction boundary; receipt custody remains its obligation.
+    fn capture_in_tx<T>(&self, db: &Connection, settings: &crate::EngineSettingsDocument,
+        r: &PreparationSend, at: String, nonce: String, id: String, request_hash: String,
+        consume: impl FnOnce(PreparationTurn, Native, crate::Preparation, &CapturedAssembly<'_>) -> Result<T,E>)
+        -> Result<T, E>
     {
             let requested=requested_level(&r.level)?;
             if r.provider.starts_with("api-") && !requested.is_empty(){return Err(E::Refused("preparation-send-invalid"));}
@@ -833,12 +1038,23 @@ impl RootStore {
             let history:Vec<_>=turns.iter().map(|t|serde_json::json!({"question":t.question,"answer":t.answer,"status":t.status})).collect();
             let data=serde_json::json!({"documents":p.documents,"sources":p.sources,"adopted_brief":p.adopted_brief,"method":p.method,"method_sources":methods,"history":history,"history_mode":r.context_mode,"earlier_exchanges_not_sent":omitted,"user_message":r.message});
             let plan=if r.target=="plan"{Some(plan_contract(&settings.values)?)}else{None};
-            let (prompt,prompt_provenance)=super::preparation_prompt::assemble(project.as_ref().map(|p|p.prompt.as_str()),super::preparation_prompt::ENGINE_INSTRUCTIONS,plan.as_deref(),&data)?;
+            let (project_prompt,project_context)=match project{
+                Some(captured)=>(Some(captured.prompt),Some(captured.context)),
+                None=>(None,None),
+            };
+            let assembly=CapturedAssembly{
+                context:project_prompt.as_deref(),
+                instructions:super::preparation_prompt::ENGINE_INSTRUCTIONS,
+                plan:plan.as_deref(),
+                data:&data,
+            };
+            let (prompt,prompt_provenance)=super::preparation_prompt::assemble(
+                assembly.context,assembly.instructions,assembly.plan,assembly.data)?;
             if policy.context_max_bytes.is_some_and(|n|prompt.len()>n){return Err(E::Refused("preparation-context-over-limit"));}
-            let t=PreparationTurn{id:id.clone(),preparation_id:p.id.clone(),status:"pending".into(),created_at:at.clone(),revision:p.revision,method_hash:method.sha256.clone(),provider:r.provider.clone(),provider_digest:source.clone(),request_hash:request_hash.clone(),question:crate::text::trim_space(&r.message).into(),prompt,context_mode:r.context_mode.clone(),target:r.target.clone(),project:project.as_ref().map(|o|Box::new(o.context.clone())),model_route:route.clone().map(Box::new),timeout_seconds:i64::try_from(policy.timeout_seconds).map_err(|e|cause("preparation-timeout-representation",e))?,timeout_maximum:i64::try_from(policy.timeout_maximum_seconds).map_err(|e|cause("preparation-timeout-representation",e))?,..Default::default()};
+            let t=PreparationTurn{id:id.clone(),preparation_id:p.id.clone(),status:"pending".into(),created_at:at.clone(),revision:p.revision,method_hash:method.sha256.clone(),provider:r.provider.clone(),provider_digest:source.clone(),request_hash:request_hash.clone(),question:crate::text::trim_space(&r.message).into(),prompt,context_mode:r.context_mode.clone(),target:r.target.clone(),project:project_context.as_ref().map(|context|Box::new(context.clone())),model_route:route.clone().map(Box::new),timeout_seconds:i64::try_from(policy.timeout_seconds).map_err(|e|cause("preparation-timeout-representation",e))?,timeout_maximum:i64::try_from(policy.timeout_maximum_seconds).map_err(|e|cause("preparation-timeout-representation",e))?,..Default::default()};
             let event=settings.values.agent_execution_policy().map_err(E::Settings)?.event_max_bytes.0.map(|v|usize::try_from(v.0)).transpose().map_err(|e|cause("preparation-event-representation",e))?;
-            let n=Native{monitor:None,version:3,prompt_provenance:Some(prompt_provenance),request_level:requested.into(),root:self.instance()?,nonce:nonce.clone(),settings_digest:settings.history.last().ok_or(E::Refused("preparation-settings-history-missing"))?.digest.clone(),provider_source:source,project:project.map(|p|p.context),policy:SavedPolicy{timeout:policy.timeout_seconds,observation:policy.observation_ms,response:policy.response_max_bytes,event,h1:policy.http1_max_headers,h2:policy.http2_max_header_bytes,transport:policy.transport}};
-        Ok((t,n,p))
+            let n=Native{monitor:None,version:3,prompt_provenance:Some(prompt_provenance),request_level:requested.into(),root:self.instance()?,nonce:nonce.clone(),settings_digest:settings.history.last().ok_or(E::Refused("preparation-settings-history-missing"))?.digest.clone(),provider_source:source,project:project_context,policy:SavedPolicy{timeout:policy.timeout_seconds,observation:policy.observation_ms,response:policy.response_max_bytes,event,h1:policy.http1_max_headers,h2:policy.http2_max_header_bytes,transport:policy.transport}};
+        consume(t,n,p,&assembly)
     }
 
     /// Capture the SAME producer as send in a rolled-back read transaction,
@@ -859,13 +1075,93 @@ impl RootStore {
             super::material_path::with_material_read(self,|| {
                 let mut tx=Transaction::new_unchecked(db,TransactionBehavior::Deferred).map_err(E::Sql)?;
                 tx.set_drop_behavior(rusqlite::DropBehavior::Ignore);
-                let result=self.capture_in_tx(&tx,settings,&r,at.clone(),nonce.clone(),id.clone(),request_hash.clone())
-                    .and_then(|(t,n,_)| Ok(AdmissionCapture {preparation_id:t.preparation_id,
+                let result=self.capture_in_tx(&tx,settings,&r,at.clone(),nonce.clone(),id.clone(),request_hash.clone(),
+                    |t,n,_,_| Ok(AdmissionCapture {preparation_id:t.preparation_id,
                         source_revision:t.revision,provider:t.provider,provider_source:n.provider_source,
                         request_level:n.request_level,target:t.target,context_mode:t.context_mode,
                         request_hash:t.request_hash,settings_digest:n.settings_digest,prompt:t.prompt,
                         provenance:n.prompt_provenance.ok_or(E::Refused("blp-preparation-provenance-required"))?}));
                 finished(result,tx.rollback().map_err(E::Sql))
+            })
+        })
+    }
+
+    /// Prepare a private v2 receipt candidate using the actual capture producer.
+    /// The caller is the current authenticated admission actor under the Trust
+    /// reservation, with the validated complete policy history. The same saved
+    /// settings and material guard cover capture and classification. Roll back
+    /// the SQL read transaction before returning any bytes. No receipt write,
+    /// budget, business turn, provider call or independent custody proof.
+    pub(super) fn capture_receipt_candidate(
+        &self, raw: &[u8], principal: &str,
+        history: &crate::trust::confidentiality::Record, trust_revision: i64,
+    ) -> Result<Vec<u8>, E> {
+        use crate::WorkEnvironment;
+        let entry = history.current().map_err(|e| E::Trust(Box::new(e)))?;
+        let snapshot = native4::receipt::Snapshot {
+            policy: entry.policy(), revision: entry.revision(),
+            entry_trust_revision: entry.trust_revision(), trust_revision,
+        };
+        let request = snapshot.prepare_details(raw, principal)?;
+        let send = request.send_envelope()?;
+        let mut environment = crate::SystemEnvironment;
+        let at = environment.timestamp().map_err(E::Runtime)?;
+        let nonce = environment.identifier("pc-").map_err(E::Runtime)?;
+        crate::agent_storage_retry::execute_borrowed(&self.db,&self.directory,false,|db,settings| {
+            super::material_path::with_material_read(self,|| {
+                let mut tx=Transaction::new_unchecked(db,TransactionBehavior::Deferred).map_err(E::Sql)?;
+                tx.set_drop_behavior(rusqlite::DropBehavior::Ignore);
+                let result = self.capture_in_tx(
+                    &tx, settings, &request.intent, at.clone(), nonce.clone(),
+                    request.link.turn_id().to_owned(), request.link.join().to_owned(),
+                    |turn, native, _, assembly| {
+                        let witness = native4::Witness {
+                            send: &send, principal, admission_event: &request.event_id,
+                            receipt_binding: request.link.binding(), turn: &turn,
+                            root: &native.root, nonce: &native.nonce,
+                            settings_digest: &native.settings_digest,
+                            provider_source: &native.provider_source,
+                            project: native.project.as_ref(), policy: &native.policy,
+                            monitor: native.monitor.as_ref(), context: assembly.context,
+                            instructions: assembly.instructions, plan: assembly.plan, data: assembly.data,
+                        };
+                        let manifest = native.prompt_provenance.as_ref()
+                            .ok_or(E::Refused("blp-preparation-provenance-required"))?;
+                        let project = self.root.as_os_str().as_encoded_bytes();
+                        let preview = crate::trust::confidentiality::slice_v2::project(
+                            history, project, manifest.verified_slices(&turn.prompt)?,
+                        )?;
+                        let index = preview.verify(preview.rows())?;
+                        let bytes = native4::native4_bytes(&witness)?;
+                        let expected = native4::receipt::ExpectedReceipt::derive_indexed(
+                            &bytes, &witness, &snapshot, project, &index,
+                        )?;
+                        let source = native4::WitnessSource::capture(&witness)?;
+                        let encoded = crate::encode_model(&source)
+                            .map_err(|e| cause("preparation-native4-witness-encode", e))?;
+                        let retained: native4::WitnessSource = serde_json::from_slice(&encoded)
+                            .map_err(|e| cause("preparation-native4-witness-invalid", e))?;
+                        let (reconstructed, reconstructed_bytes) = retained.reconstruct_initial(
+                            &send, principal, &request.event_id, request.link.binding(),
+                        )?;
+                        if reconstructed_bytes != bytes || reconstructed.prompt != turn.prompt {
+                            return Err(E::Refused("preparation-native4-witness-reconstruction-mismatch"));
+                        }
+                        let capture = retained.verify_substitute(
+                            &send, principal, &request.event_id, request.link.binding(), &reconstructed, &reconstructed_bytes,
+                        )?;
+                        expected.verify_capture(&capture)?;
+                        expected.verify_capture(&retained.verify_substitute(
+                            &send, principal, &request.event_id, request.link.binding(), &turn, &bytes,
+                        )?)?;
+                        let reconstructed_receipt = native4::receipt::ExpectedReceipt::derive_retained(
+                            raw, principal, &retained, &snapshot, history, project,
+                        )?;
+                        expected.verify(&reconstructed_receipt.encode()?)?;
+                        expected.encode()
+                    },
+                );
+                finished(result, tx.rollback().map_err(E::Sql))
             })
         })
     }
@@ -1555,6 +1851,47 @@ mod level_tests {
             target:if plan.is_some() { "plan".into() } else { String::new() },..Default::default()};
         (t,n)
     }
+    #[test]
+    fn replay_binds_capture_to_send_and_recovers() {
+        let (turn, native) = provenance_row();
+        let mut send = validated_send(br#"{"version":1,"preparation_id":"preparation","event_id":"send","expected_revision":1,"provider":"api-fixture","message":"fixture-user-message","context_mode":"full"}"#).unwrap();
+        let mut capture = AdmissionCapture {
+            preparation_id: turn.preparation_id,
+            source_revision: 1,
+            provider: turn.provider,
+            provider_source: native.provider_source,
+            request_level: native.request_level,
+            target: turn.target,
+            context_mode: send.context_mode.clone(),
+            request_hash: hash(&crate::encode_model(&send).unwrap()),
+            settings_digest: native.settings_digest,
+            prompt: turn.prompt,
+            provenance: native.prompt_provenance.unwrap(),
+        };
+        capture.verify_replay(&send).unwrap();
+        capture.source_revision = 2;
+        assert!(matches!(
+            capture.verify_replay(&send),
+            Err(E::Refused("blp-admission-record-invalid"))
+        ));
+        capture.source_revision = 1;
+        capture.verify_replay(&send).unwrap();
+        send.message.push(' ');
+        assert!(matches!(
+            capture.verify_replay(&send),
+            Err(E::Refused("blp-admission-record-invalid"))
+        ));
+        // Even a matching request hash cannot replace the original framed message.
+        capture.request_hash = hash(&crate::encode_model(&send).unwrap());
+        assert!(matches!(
+            capture.verify_replay(&send),
+            Err(E::Refused("preparation-event-conflict"))
+        ));
+        send.message = "fixture-user-message".into();
+        capture.request_hash = hash(&crate::encode_model(&send).unwrap());
+        capture.verify_replay(&send).unwrap();
+    }
+
     #[test]
     fn v3_requires_provenance_and_preserves_cli_level_validation() {
         let (_,mut n)=provenance_row();assert!(native_metadata_valid(Some(&n),"api-fixture"));

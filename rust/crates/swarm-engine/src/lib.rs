@@ -366,6 +366,8 @@ mod connected_database_identity;
 #[cfg(unix)]
 mod root_schema;
 #[cfg(unix)]
+/// Pure proposed preparation admission linkage codec; decoding grants no authority.
+pub mod preparation_admission_binding;
 mod root_store;
 pub use engine_settings::{
     EngineSettingsChange, EngineSettingsDocument, EngineSettingsEntry, EngineSettingsError,
@@ -880,7 +882,7 @@ pub use preparation_turn::{PreparationTurn,PreparationAnswer,PreparationPlanSumm
 pub use engine_settings::PreparationCallPolicy;
 
 #[cfg(target_os = "linux")]
-pub use root_store::{preparation_worker_error,decode_preparation_stop,PreparationStop,PreparationSend,PreparationCallCapabilities,PreparationApiRequest,execute_preparation_cli_gate,PreparationWorkerRequest,PreparationCliRequest,decode_preparation_send};
+pub use root_store::{preparation_worker_error,decode_preparation_stop,PreparationStop,PreparationSend,PreparationCallCapabilities,PreparationApiRequest,execute_preparation_cli_gate,PreparationWorkerRequest,PreparationCliRequest,decode_preparation_send,decode_preparation_send_target};
 
 #[cfg(target_os="linux")]
 mod provider_wait;

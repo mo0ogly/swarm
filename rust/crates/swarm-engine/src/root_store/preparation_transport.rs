@@ -23,7 +23,9 @@ impl RootStore {
     /// echoed like the last-use transport decision, closing the claim→send
     /// TOCTOU. `prompt` is the exact string passed to the transport. It must
     /// match the owned turn before any receipt lookup. With no receipt matching
-    /// (preparation_id, provider, request_hash), no Trust state is read.
+    /// (preparation_id, provider, request_hash), protected history requires
+    /// a new admission before HTTP. Only an unmatched preparation with no
+    /// protected history takes the legacy path. History read errors propagate.
     /// With at least one matching receipt, the full admission capsule is
     /// re-verified — principal taken from the producer-written record, never
     /// supplied; instance, revisions, policy digest, every source re-join and
@@ -47,6 +49,20 @@ impl RootStore {
     }
 }
 
+/// Require one unambiguous, enabled mapping for the recorded sender under
+/// the current Trust reservation. A clearance alone is not a live identity.
+/// This is a necessary check only. No credential, role or mandate is issued.
+fn require_current_sender(state: &State, subject: &str) -> Result<(), E> {
+    let mut identities = state.identities.iter().filter(|id| id.subject == subject);
+    if subject.is_empty()
+        || !matches!(identities.next(), Some(id) if !id.disabled)
+        || identities.next().is_some()
+    {
+        return Err(E::Refused("blp-access-denied"));
+    }
+    Ok(())
+}
+
 /// Gate body under the caller's shared egress reservation. The turn custody
 /// read runs under the material guard and checks the actual transport prompt.
 /// The receipt scan admits only names
@@ -66,35 +82,72 @@ fn worker_transport_gate(
     if custody.turn.prompt != prompt {
         return Err(E::Refused("preparation-transport-prompt-mismatch"));
     }
+    authorize_transport(root, &custody, Transport::Http { base_url, model })
+}
+
+#[derive(Clone, Copy)]
+enum Transport<'a> {
+    Http { base_url: &'a str, model: &'a str },
+    Cli,
+}
+
+/// Recheck a registered worker or its verified parent under the caller's
+/// egress reservation. CLI has no authenticated recipient binding. Refuse
+/// protected data before preparing stdin, preserving receipt and Trust errors.
+pub(super) fn cli_gate(
+    root: &RootStore,
+    custody: &super::preparation_call::TurnCustody,
+) -> Result<(), E> {
+    authorize_transport(root, custody, Transport::Cli)
+}
+
+/// Match producer evidence and revalidate the sender, capture and settings.
+/// Only HTTP can currently prove a classified destination. No provider IO,
+/// grants or budget writes. An interrupted publication cannot select legacy.
+fn authorize_transport(
+    root: &RootStore,
+    custody: &super::preparation_call::TurnCustody,
+    transport: Transport<'_>,
+) -> Result<(), E> {
+    let cli = matches!(transport, Transport::Cli);
+    // A changed event or provider does not erase the preparation's history.
+    // Use the same producer keys as the dialogue reader for both transports.
+    let p = super::preparation_read::stored(&root.db, &custody.turn.preparation_id)?;
+    let history = super::preparation_read::recorded_turn_keys(&root.db, &p)?;
+    let exact = |a: &Admission| {
+        a.captured.preparation_id == custody.turn.preparation_id
+            && a.captured.provider == custody.turn.provider
+            && a.captured.request_hash == custody.turn.request_hash
+    };
+    let historical = |a: &Admission| {
+        a.captured.preparation_id == custody.turn.preparation_id
+            && history.iter().any(|t| {
+                t.provider == a.captured.provider && t.request_hash == a.captured.request_hash
+            })
+    };
     let mut matched = Vec::new();
+    let mut protected_history = false;
     for name in root.directory.names().map_err(E::Storage)? {
-        // Only exact admission grammar names are candidates; anything else in
-        // the directory is not an admission receipt and stays unread.
-        let hash = std::str::from_utf8(&name)
-            .ok()
-            .and_then(|n| n.strip_suffix(".receipt"))
-            .and_then(|n| n.strip_prefix("blp-admission-"));
-        let Some(hash) = hash else { continue };
-        if hash.len() != 64 || !hash.bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c)) {
+        super::preparation_admission::custody::pending(root, &name, |a| exact(a) || historical(a))?;
+        let Some(admission) = super::preparation_admission::scan_entry(root, &name)? else {
             continue;
-        }
-        let name = format!("blp-admission-{hash}.receipt");
-        let bytes = root
-            .directory
-            .read_native_receipt(&name)
-            .map_err(|e| if absent(&e) { E::Refused("blp-admission-not-found") } else { E::Storage(e) })?;
-        let admission: Admission = serde_json::from_slice(&bytes)
-            .map_err(|e| super::preparation_read::cause("blp-admission-record-invalid", e))?;
-        if admission.captured.preparation_id == custody.turn.preparation_id
-            && admission.captured.provider == custody.turn.provider
-            && admission.captured.request_hash == custody.turn.request_hash
-        {
+        };
+        if exact(&admission) {
             matched.push(admission);
+        } else if historical(&admission) {
+            protected_history = true;
         }
     }
+    super::preparation_admission::require_publication_custody(root, &p.id, &history)?;
     if matched.is_empty() {
-        // Legacy fast path: nothing classified was admitted for this exact
-        // intent; proceed without reading any Trust state.
+        // A new event can carry an earlier classified answer in its prompt.
+        if protected_history {
+            return Err(E::Refused(match transport {
+                Transport::Http { .. } => "blp-transport-admission-required",
+                Transport::Cli => "blp-cli-destination-unverified",
+            }));
+        }
+        // No visible receipt matches the current turn or its preparation history.
         return Ok(());
     }
     // Classified send path: mirror the last-use transport decision.
@@ -121,15 +174,30 @@ fn worker_transport_gate(
         // refuses instead of authorizing. No token grants any principal.
         for admission in &matched {
             super::preparation_admission::verify(root, &state, &admission.principal, admission)?;
-            if admission.captured.source_revision != custody.turn.revision
-                || admission.captured.prompt != prompt
-            {
-                return Err(E::Refused("blp-transport-source-changed"));
+            require_current_sender(&state, &admission.principal)?;
+            custody.check_capture(&admission.captured)?;
+            if cli {
+                if matched.first().is_some_and(|first| first.principal != admission.principal) {
+                    return Err(E::Refused("blp-access-denied"));
+                }
+                super::preparation_admission::custody::original(
+                    root,
+                    &admission.principal,
+                    &custody.turn.preparation_id,
+                    &admission.event_id,
+                )?;
+                if admission.captured.settings_digest != custody.settings_digest {
+                    return Err(E::Refused("blp-transport-settings-changed"));
+                }
             }
         }
         if custody.settings_digest != current_settings_digest(root)? {
             return Err(E::Refused("blp-transport-settings-changed"));
         }
+        let Transport::Http { base_url, model } = transport else {
+            // Neither executable identity nor an HTTP grant identifies a CLI account.
+            return Err(E::Refused("blp-cli-destination-unverified"));
+        };
         let (destination, provider_source) =
             resolve_destination(root, &custody.turn.provider, Some(base_url), Some(model))?;
         for admission in &matched {

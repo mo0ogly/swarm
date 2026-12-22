@@ -132,3 +132,29 @@ def main():
 
 
 if __name__=='__main__':main()
+
+def admission_evidence_only(before, after, admission_id):
+    """Check one minimal publication commitment and preserve every other Trust field."""
+    import base64
+    import hashlib
+    import json
+    a, b = json.loads(before), json.loads(after)
+    events_before, events_after = a.pop("evidence"), b.pop("evidence")
+    originals_before, originals_after = a.pop("originals"), b.pop("originals")
+    if a != b or events_after[:-1] != events_before or len(events_after) != len(events_before) + 1:
+        return False
+    event = events_after[-1]
+    if event.get("kind") != "blp-admission-publication-v1" or event.get("object_id") != admission_id:
+        return False
+    original = event.get("original_digest")
+    if not original or original in originals_before or set(originals_after) != set(originals_before) | {original}:
+        return False
+    if any(originals_after[k] != v for k, v in originals_before.items()):
+        return False
+    raw = base64.b64decode(originals_after[original], validate=True)
+    witness = json.loads(raw)
+    scope = witness.pop("request_scope", "")
+    return (len(scope) == 64 and all(c in "0123456789abcdef" for c in scope)
+            and hashlib.sha256(raw).hexdigest() == original and witness ==
+            {"schema_version": 1, "kind": "blp-admission-publication-v1",
+             "admission_id": admission_id, "receipt_digest": event.get("content_digest")})

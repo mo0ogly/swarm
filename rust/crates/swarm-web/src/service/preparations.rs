@@ -215,8 +215,9 @@ impl NativeHttpService {
             let bytes=if capability{serde_json::to_vec(&store.preparation_call_capabilities().map_err(|e|root("preparation-call",e))?).map_err(E::ResponseJson)?}
             else{
                 let turn=if request.uri().path().ends_with("/send"){
-                    let t=store.preparation_send(request.body(),&mut swarm_engine::SystemEnvironment,reader_token.as_deref()).map_err(|e|root("preparation-call",e))?;
-                    if t.status=="pending" && t.supervisor_pid==0{store.preparation_dispatch_if_native(&t.id).map_err(|e|root("preparation-call",e))?;}t
+                    store.preparation_send_and_dispatch(
+                        request.body(), &mut swarm_engine::SystemEnvironment, reader_token.as_deref(),
+                    ).map_err(|e| root("preparation-call", e))?
                 }else{
                     let r=swarm_engine::decode_preparation_stop(request.body()).map_err(|e|root("preparation-call",e))?;
                     store.preparation_stop(&r.preparation_id,&r.turn_id,&mut swarm_engine::SystemEnvironment,reader_token.as_deref()).map_err(|e|root("preparation-call",e))?
