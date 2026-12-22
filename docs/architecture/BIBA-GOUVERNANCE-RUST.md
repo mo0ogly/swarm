@@ -404,3 +404,5 @@ Dans `tools/verification/recipes/`, `trust-enrollment-rust.json` contrôle la go
 Utiliser `python3 -B tests/trust_enrollment_recipe.py NOM SORTIE` à la racine avec le nom de recette sans extension et un chemin absolu neuf sous un dossier privé de preuves. Préparer la cible enregistrée, le répertoire de fixtures configuré et les chemins exigés par `build_storage.py external-run` sur le volume externe admis. Le lanceur vérifie les destinations avant création, transmet le dossier parent au transport et appelle `recipe.py run`. Contrôler ensuite `python3 -B tools/verification/recipe.py verify --evidence SORTIE`.
 
 À révision inchangée, le test présente les mêmes octets à un administrateur I3 valide et à l’ancien jeton. Il exige ensuite un refus distinct du seul doublon émetteur/sujet, l’état intact et une nouvelle prévisualisation valide. Ces fixtures ne prouvent ni un accord humain réel ni un effet natif en production.
+
+La cible doit déjà exister. Le lanceur vérifie le montage et les réserves avant admission Cargo. Le test documentaire doit produire exactement une ligne originale de refus de compilation pour Identity.

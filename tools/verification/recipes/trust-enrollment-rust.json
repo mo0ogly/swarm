@@ -47,7 +47,8 @@
         "test_old_substring_counterexample",
         "OK",
         "test_authority_default_profile",
-        "test_capability_requires_the_named_compile_failure"
+        "test_capability_requires_the_named_compile_failure",
+        "test_missing_target_fails_before_provisioning"
       ]
     },
     {

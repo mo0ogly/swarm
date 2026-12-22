@@ -48,9 +48,24 @@ class EnrollmentChecks(unittest.TestCase):
                 'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.01s')
         self.assertEqual(verify('capability', 0, text), ['trust_action::Identity'])
         for bad in [text.replace('1 passed', '11 passed'), text.replace('Identity', 'Request'),
-                    text.replace(' - compile fail', ''), text + '\n' + text]:
+                    text.replace(' - compile fail', ''),
+                    text.replace('trust_action.rs', 'trust_actionXrs'),
+                    'test trust_action::Identity ... ok\n' + text.split('\n')[1], text + '\n' + text]:
             with self.assertRaises(ValueError):
                 verify('capability', 0, bad)
+
+    def test_missing_target_fails_before_provisioning(self):
+        """A missing target must fail before the potentially creating Cargo admission."""
+        from unittest.mock import patch
+        import os
+        import trust_enrollment_recipe as runner
+        target = runner.ROOT / 'tests' / 'trust_enrollment_checks.py' / 'impossible'
+        with patch.dict(os.environ, CARGO_TARGET_DIR=str(target)), \
+                patch.object(runner.build_storage, 'admitted') as provision:
+            with self.assertRaisesRegex(ValueError, 'existing enrollment target required'):
+                with runner.admission(runner.ROOT):
+                    self.fail('unexpected admission')
+            provision.assert_not_called()
 
     def test_old_substring_counterexample(self):
         text = 'test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s'

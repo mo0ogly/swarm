@@ -318,3 +318,5 @@ In `tools/verification/recipes/`, `trust-enrollment-rust.json` checks governance
 From the repository root, use `python3 -B tests/trust_enrollment_recipe.py NAME OUTPUT` with the recipe name without extension and a fresh absolute path under a private evidence directory. Prepare the registered target, configured fixture area and paths required by `build_storage.py external-run` on admitted external storage. The launcher checks destinations before creation, tells the transport which parent to use and calls `recipe.py run`. Then check `python3 -B tools/verification/recipe.py verify --evidence OUTPUT`.
 
 At one revision, the test presents identical bytes to a valid I3 administrator and the retired bearer. It then requires a distinct refusal for the issuer/subject collision alone, unchanged state and successful preview recovery. These fixtures establish neither real human consent nor a production native effect.
+
+The target must already exist. The launcher checks mount identity and free space before Cargo admission. The doctest must emit exactly one original compile-failure line for Identity.

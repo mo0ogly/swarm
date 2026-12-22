@@ -14,6 +14,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools/verification'))
 import build_storage
+import cargo_space_guard
 import fixture_area
 import recipe
 
@@ -32,6 +33,19 @@ def admission(parent):
     area = fixture_area.configured_area(ROOT)
     if not parent.is_absolute() or parent.resolve() != parent or not parent.is_dir():
         raise ValueError('invalid enrollment evidence parent')
+    # The shared Cargo admission may provision absent target components.
+    # Require existing directories, checked policy and capacity first.
+    if not target.is_absolute() or target.resolve() != target or not target.is_dir():
+        raise ValueError('existing enrollment target required')
+    registered, _ = build_storage.load_policy(ROOT)
+    entry = next((t for t in registered['targets'] if t['path'] == str(target)), None)
+    if not entry or any(entry[k] != policy[k] for k in ('uuid', 'mountpoint', 'fstype')):
+        raise ValueError('unregistered enrollment volume')
+    observed = build_storage.observe_mount(mount)
+    if any(observed[k] != policy[k] for k in ('uuid', 'fstype')):
+        raise ValueError('enrollment mount mismatch')
+    minimum = max(policy['minimum_free_bytes'], cargo_space_guard.load_policy()['minimum_free_bytes'])
+    cargo_space_guard.check_space([ROOT, mount, target, parent, area], minimum)
     with ExitStack() as stack:
         guard = stack.enter_context(build_storage.admitted(ROOT, target))
         if not guard.entry or any(guard.entry[k] != policy[k] for k in ('uuid', 'mountpoint', 'fstype')):

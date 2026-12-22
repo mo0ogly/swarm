@@ -87,10 +87,12 @@ def verify(key, code, output):
     """
     if key == 'capability':
         # The source line and crate-relative prefix vary with rustdoc.
-        output = re.sub(
-            r'^test (?:crates/swarm-enrollment-authority/)?src/control/trust_action.rs'
+        output, count = re.subn(
+            r'^test (?:crates/swarm-enrollment-authority/)?src/control/trust_action\.rs'
             r' - (?:control::)?trust_action::Identity \(line [0-9]+\) - compile fail \.\.\. ok$',
             'test trust_action::Identity ... ok', output, flags=re.M)
+        if count != 1:
+            raise ValueError('expected one original Identity compile-fail doctest')
         expected = ['trust_action::Identity']
     else:
         expected = CASES[key]
