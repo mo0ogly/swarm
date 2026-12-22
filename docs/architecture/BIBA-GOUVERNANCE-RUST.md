@@ -396,3 +396,11 @@ lecture–invocation–écriture, à labels fixes. Un témoin vérifie qu’une
 chaîne comportant une invocation entièrement autorisée est atteignable.
 La preuve porte sur la fonction pure. L’attribution des labels, le transport, le contrôleur
 d’effets et les changements de politique restent des preuves distinctes.
+
+### Recette d’enrôlement sur Linux
+
+Dans `tools/verification/recipes/`, `trust-enrollment-rust.json` contrôle la gouvernance, l’enrôlement moteur et Authority. `trust-enrollment-transport-rust.json` vérifie les transports et le navigateur. Les deux utilisent les noms complets de `tests/trust_enrollment_checks.py`. Un nom omis, répété ou inattendu, un échec ou un résultat incomplet invalide la cible. Seul le filtre de la bibliothèque exclut les modules étrangers. Réviser cette liste quand le contrat des tests change.
+
+Avant `recipe.py run`, préparer une cible enregistrée et les chemins externes admis par `build_storage.py external-run`, y compris les fixtures protégées et le répertoire temporaire configuré. Fournir `SWARM_ENROLLMENT_OUTPUT` comme dossier de preuves privé existant sur le support admis pour le transport. Le script y crée un sous-dossier neuf. Vérifier les preuves avec `recipe.py verify`.
+
+À révision inchangée, le test présente les mêmes octets à un administrateur I3 valide et à l’ancien jeton. Il exige ensuite un refus distinct du seul doublon émetteur/sujet, l’état intact et une nouvelle prévisualisation valide. Ces fixtures ne prouvent ni un accord humain réel ni un effet natif en production.

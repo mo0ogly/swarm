@@ -28,10 +28,13 @@
     "locales/en.json",
     "tests/rust_trust_enrollment_transport.py",
     "tests/rust_trust_enrolled_ui.cjs",
-    "tests/trust_enrolled_outcome_test.cjs"
+    "tests/trust_enrolled_outcome_test.cjs",
+    "tests/trust_enrollment_checks.py",
+    "tests/test_trust_enrollment_checks.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py"
   ],
   "environment": {
-    "CARGO_TARGET_DIR": ".cache/rust-native-version846-target",
     "CARGO_PROFILE_DEV_DEBUG": "0",
     "CARGO_PROFILE_TEST_DEBUG": "0",
     "CARGO_INCREMENTAL": "0"
@@ -53,13 +56,16 @@
       "id": "exact-enrollment-transport",
       "command": [
         "python3",
-        "tests/rust_trust_enrollment_transport.py",
-        "--output-parent",
-        "test-results"
+        "-B",
+        "tests/rust_trust_enrollment_transport.py"
       ],
       "expected_exit": 0,
       "required_stdout": [
-        "TRANSPORT_PASS"
+        "TRANSPORT_PASS",
+        "ENROLLMENT_VERIFIED web ",
+        "ENROLLMENT_VERIFIED call ",
+        "ENROLLMENT_VERIFIED cli ",
+        "ENROLLMENT_VERIFIED engine "
       ],
       "required_stderr": []
     }

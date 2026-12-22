@@ -1,34 +1,74 @@
 #!/usr/bin/env python3
-"""Run current enrollment transport tests and real browser on owned fixtures.
+"""Exercise real enrollment transports on isolated Linux fixtures.
 
-Default Rust profile, no test-fixtures, provider, global watchdog or retry.
-The private browser packet travels through stdin and is never retained here.
-The declared input snapshot is supplementary to effective compiler provenance.
+Require an explicit evidence destination and external build environment.
+Browser credentials travel through stdin. The source snapshot supplements
+compiler provenance and grants no installation or independent acceptance.
 """
-import argparse,hashlib,json,os,subprocess,tempfile
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import tempfile
 from pathlib import Path
 
+from trust_enrollment_checks import ROOT, command, verify
+
+
+def snapshot():
+    """Hash declared recipe inputs before and after the steps. Propagate read errors."""
+    recipe = ROOT / 'tools/verification/recipes/trust-enrollment-transport-rust.json'
+    patterns = json.loads(recipe.read_bytes())['inputs']
+    return {str(p.relative_to(ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
+            for pattern in patterns for p in ROOT.glob(pattern) if p.is_file()}
+
+
 def main():
-    """Preserve named outputs and before/after declared sources; stop on failure."""
-    parser=argparse.ArgumentParser(description=__doc__);destination=parser.add_mutually_exclusive_group(required=True);destination.add_argument('--output');destination.add_argument('--output-parent',help='Create a fresh owned evidence child under this existing parent');args=parser.parse_args()
-    root=Path(__file__).resolve().parent.parent
-    if args.output_parent:out=Path(tempfile.mkdtemp(prefix='trust-transport-',dir=Path(args.output_parent).resolve()))
-    else:out=Path(args.output).resolve();out.mkdir(parents=True,exist_ok=False)
-    sources=[p for pattern in ['rust/Cargo.toml','rust/Cargo.lock','rust/crates/*/Cargo.toml','rust/crates/swarm-engine/src/**/*.rs','rust/crates/swarm-cli/src/**/*.rs','rust/crates/swarm-web/src/**/*.rs','rust/crates/swarm-enrollment-*/src/**/*.rs','rust/crates/*/tests/trust_enrollment.rs','rust/crates/swarm-enrollment-authority/tests/common/authenticated_fixture.rs','web/trust-native.*','web/i18n-en.js','locales/en.json','tests/rust_trust_enrolled_ui.cjs',str(Path(__file__).relative_to(root))] for p in root.glob(pattern) if p.is_file()]
-    before={str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sources}
-    env=os.environ.copy();env.update(CARGO_TARGET_DIR=str(root/'.cache/rust-native-version846-target'),CARGO_PROFILE_DEV_DEBUG='0',CARGO_PROFILE_TEST_DEBUG='0',CARGO_INCREMENTAL='0',SWARM_BIBA_BROWSER_OUTPUT=str(out/'browser'))
-    commands=[['cargo','test','--manifest-path','rust/Cargo.toml','--offline','--locked','-p','swarm-web','--test','trust_enrollment','--','--nocapture'],['cargo','test','--manifest-path','rust/Cargo.toml','--offline','--locked','-p','swarm-engine','--lib','root_store::trust_enrollment_call::tests','--','--nocapture'],['cargo','test','--manifest-path','rust/Cargo.toml','--offline','--locked','-p','swarm-cli','--test','trust_enrollment','--','--nocapture']]
-    commands.append(['cargo','test','--manifest-path','rust/Cargo.toml','--offline','--locked','-p','swarm-engine','--test','trust_enrollment','--','--nocapture'])
-    (out/'invocation.json').write_text(json.dumps({'commands':commands,'sources_before':before,'global_watchdog':None,'fixture_features':False},indent=2)+'\n')
-    results=[]
-    for index,command in enumerate(commands):
-        with (out/f'{index}.stdout').open('wb') as stdout,(out/f'{index}.stderr').open('wb') as stderr:
-            process=subprocess.Popen(command,cwd=root,env=env,stdout=stdout,stderr=stderr)
-            print('RUN',index,'pid',process.pid,flush=True);code=process.wait()
-        text=(out/f'{index}.stdout').read_text();expected=[3,4,2,3][index]
-        result={'step':index,'exit':code,'expected_named_tests':expected,'observed_named_passes':sum(line.startswith('test ') and line.endswith(' ... ok') for line in text.splitlines())};results.append(result)
-        assert code==0 and result['observed_named_passes']==expected,result
-    after={str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in sources};assert after==before,'declared source changed'
-    browser=json.loads((out/'browser/result.json').read_text());assert browser['status']=='PASS' and browser['assertions']>0
-    (out/'result.json').write_text(json.dumps({'status':'PASS','steps':results,'browser_assertions':browser['assertions'],'sources_before_after':before,'independent_acceptance':False},indent=2)+'\n');print('TRANSPORT_PASS',flush=True)
-if __name__=='__main__':main()
+    """Retain fresh per-target streams, fail on drift or a missing browser verdict."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    destination = parser.add_mutually_exclusive_group()
+    destination.add_argument('--output', type=Path)
+    destination.add_argument('--output-parent', type=Path)
+    args = parser.parse_args()
+    if args.output:
+        out = args.output.resolve()
+        out.mkdir(mode=0o700, exist_ok=False)
+    else:
+        parent = args.output_parent or os.environ.get('SWARM_ENROLLMENT_OUTPUT')
+        if not parent:
+            parser.error('set SWARM_ENROLLMENT_OUTPUT or provide an explicit destination')
+        out = Path(tempfile.mkdtemp(prefix='trust-transport-', dir=Path(parent).resolve()))
+    before = snapshot()
+    env = dict(os.environ, CARGO_PROFILE_DEV_DEBUG='0', CARGO_PROFILE_TEST_DEBUG='0',
+               CARGO_INCREMENTAL='0', SWARM_BIBA_BROWSER_OUTPUT=str(out / 'browser'))
+    keys = ['web', 'call', 'cli', 'engine']
+    commands = [command(key) for key in keys]
+    (out / 'invocation.json').write_text(json.dumps({
+        'commands': commands, 'sources_before': before, 'global_watchdog': None,
+        'fixture_features': False}, indent=2) + '\n')
+    results = []
+    for index, (key, argv) in enumerate(zip(keys, commands)):
+        stdout = out / f'{index}.stdout'
+        print('RUN', key, out, flush=True)
+        with stdout.open('xb') as stream, (out / f'{index}.stderr').open('xb') as err:
+            code = subprocess.run(argv, cwd=ROOT, env=env, stdout=stream, stderr=err).returncode
+        names = verify(key, code, stdout.read_text())
+        results.append({'step': index, 'target': key, 'exit': code,
+                        'expected_named_tests': len(names), 'observed_named_passes': len(names),
+                        'names': names})
+        print('ENROLLMENT_VERIFIED', key, len(names), flush=True)
+    if snapshot() != before:
+        raise ValueError('declared source changed')
+    browser = json.loads((out / 'browser/result.json').read_bytes())
+    if (browser['status'] != 'PASS' or not browser['checks'] or browser['errors']
+            or browser['assertions'] != len(browser['checks']) or browser['intercepted'] is not False):
+        raise ValueError('browser evidence incomplete')
+    (out / 'result.json').write_text(json.dumps({
+        'status': 'PASS', 'steps': results, 'browser_assertions': browser['assertions'],
+        'sources_before_after': before, 'independent_acceptance': False}, indent=2) + '\n')
+    print('TRANSPORT_PASS', flush=True)
+
+
+if __name__ == '__main__':
+    main()

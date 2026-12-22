@@ -310,3 +310,11 @@ read–invoke–write chains with fixed labels. A coverage check establishes tha
 a chain including invocation can be fully allowed. The proof covers the pure
 function. Label attribution, transport,
 effect mediation and policy transitions require separate evidence.
+
+### Linux enrollment verification
+
+In `tools/verification/recipes/`, `trust-enrollment-rust.json` checks governance, engine enrollment and Authority. `trust-enrollment-transport-rust.json` checks transports and the browser. Both use the complete names in `tests/trust_enrollment_checks.py`. Missing, repeated or unexpected names, failures and incomplete results fail the target. Only the library filter excludes unrelated modules. Review this list when the test contract changes.
+
+Before `recipe.py run`, prepare a registered target and external paths admitted by `build_storage.py external-run`, including protected fixtures and the configured temporary directory. For transport, set `SWARM_ENROLLMENT_OUTPUT` to an existing private evidence directory on admitted storage. The script creates a fresh child there. Check retained evidence with `recipe.py verify`.
+
+At one revision, the test presents identical bytes to a valid I3 administrator and the retired bearer. It then requires a distinct refusal for the issuer/subject collision alone, unchanged state and successful preview recovery. These fixtures establish neither real human consent nor a production native effect.
