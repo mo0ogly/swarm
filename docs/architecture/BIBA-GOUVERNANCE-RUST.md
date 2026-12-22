@@ -428,3 +428,12 @@ racine séparée, l’accord humain I2 ne suffit pas à un exécutant I1. Toute 
 absente ou incohérente interrompt la recette. Conserver les sorties privées et
 reprendre avec une nouvelle destination après diagnostic. Ce test d’intégration
 ne démontre ni le consentement d’une personne réelle ni la version installée.
+
+### Vérification CLI sur un candidat natif figé
+
+Dans le cas de base de `tests/native_task_mandate.py`, le processus de test
+signale sa disponibilité avant la préparation des mandats. La recette vérifie
+que la liste des réponses et le registre des effets sont vides, puis remet les
+neuf intentions au descendant. La validation préalable du lancement conserve sa
+durée configurée. Un lancement expiré, une intention manquante ou une collecte
+incomplète invalide le cas. Le candidat doit être rattaché à son reçu de profil.

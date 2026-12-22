@@ -244,6 +244,15 @@ class Run:
         publish(self.f.workspace/'native-plan.json',dict(private_target=str(private),steps=steps))
         result=self.f.ok(['agent','run','session'])
         observed=json.loads((self.f.workspace/'native-observed.json').read_bytes())
+        return self.observe_execution(result, observed)
+
+    def observe_execution(self, result, observed):
+        """Retain the completed direct or deferred execution and check confinement.
+
+        Verify the proxy, protected write refusal, prompt and process outcome.
+        A missing observation or incomplete collection fails the fixture.
+        """
+        private=self.f.root/'.swarm/native-untrusted-write'
         publish(self.output/'native-observed.json',observed)
         publish(self.output/'native-result.json',result)
         self.check('native-proxy-is-registered-leader',observed['ppid']==result['agent']['child_pid']
@@ -538,6 +547,47 @@ def final_intent_scenario(binary, output):
     return r
 
 
+def basic_execution(r):
+    """Start the owned process before the nine broker calls are prepared.
+
+    A slow fixture disk can consume the preflight window during setup. Keep the
+    original launch policy. The process must report an empty barrier before any
+    mandate is issued. Missing inputs or a failed launch abort the test and the
+    owned process is stopped. The deferred requests contain no bearer credentials.
+    """
+    # Nine is the exact case inventory checked below, not an execution budget.
+    files = [f'basic-{i}.json' for i in range(9)]
+    process = NativeProcess(r, [{'barrier': 'basic-ready'}] +
+                            [{'from': name} for name in files])
+    try:
+        witness = process.barrier('basic-ready')
+        r.check('basic-ready-before-requests', witness['responses'] == []
+                and not r.trust('show')['ledger'])
+        valid=r.action('valid')
+        other=dict(r.scope,task_id='other-task')
+        wrong=r.action('wrong-task',other)
+        unapproved=r.action('unapproved',approve=False)
+        wrong_target=r.action('wrong-target')
+        steps=[r.step('valid',valid,lose_response=True),dict(request=dict(type='swarm.trust.request',schema_version=1,
+            id='rpc-reconcile-valid',operation='reconcile',input=command('reconcile-valid',action_id=valid['id']))),
+               r.step('wrong-task',wrong,actor='admin',integrity=3),
+               r.step('unapproved',unapproved),r.step('wrong-target',wrong_target,resource='invoice/other')]
+        for coordinate in ['root_digest','work_id','attempt_id','agent_id']:
+            changed=dict(r.scope)
+            changed[coordinate]='b'*64 if coordinate=='root_digest' and r.scope[coordinate]!='b'*64 else 'other-'+coordinate
+            if coordinate=='root_digest' and len(changed[coordinate])!=64:changed[coordinate]='c'*64
+            bad_action=r.action('wrong-'+coordinate.replace('_','-'),changed)
+            steps.append(r.step('wrong-'+coordinate.replace('_','-'),bad_action))
+        require(len(steps) == len(files), 'basic-steps-mismatch')
+        for name, step in zip(files, steps, strict=True):
+            publish(r.f.workspace / name, step)
+        process.release()
+        result, observed = process.finish()
+        return r.observe_execution(result, observed)
+    finally:
+        process.stop()
+
+
 def main():
     """Healthy native witness, wrong task, target and approval refusals and audit.
 
@@ -601,7 +651,7 @@ def main():
                 summary=json.loads((output/case/'summary.json').read_bytes())
                 require(summary['status']=='PASS' and summary['assertions'],'native-scenario-no-proofs')
                 expected={
-                    'basic':{'valid-native-effect','known-response-loss-reconciles-without-second-effect',
+                    'basic':{'basic-ready-before-requests','valid-native-effect','known-response-loss-reconciles-without-second-effect',
                         'root-work-attempt-and-agent-bindings-refuse-reuse','native-effect-does-not-grant-object-read',
                         'cross-task-and-spoofed-identity-refused','missing-approval-refused','wrong-resource-refused',
                         'one-exact-ledger-effect','durable-host-trace-covers-every-request-and-refusal',
@@ -644,22 +694,7 @@ def main():
         r=Run(binary,output,planned_denials=7)
         publish(output/'binary.json',dict(path=str(binary),sha256=digest(binary.read_bytes()),
             profile='default Cargo features; separate delivery qualification required'))
-        valid=r.action('valid')
-        other=dict(r.scope,task_id='other-task')
-        wrong=r.action('wrong-task',other)
-        unapproved=r.action('unapproved',approve=False)
-        wrong_target=r.action('wrong-target')
-        steps=[r.step('valid',valid,lose_response=True),dict(request=dict(type='swarm.trust.request',schema_version=1,
-            id='rpc-reconcile-valid',operation='reconcile',input=command('reconcile-valid',action_id=valid['id']))),
-               r.step('wrong-task',wrong,actor='admin',integrity=3),
-               r.step('unapproved',unapproved),r.step('wrong-target',wrong_target,resource='invoice/other')]
-        for coordinate in ['root_digest','work_id','attempt_id','agent_id']:
-            changed=dict(r.scope)
-            changed[coordinate]='b'*64 if coordinate=='root_digest' and r.scope[coordinate]!='b'*64 else 'other-'+coordinate
-            if coordinate=='root_digest' and len(changed[coordinate])!=64:changed[coordinate]='c'*64
-            bad_action=r.action('wrong-'+coordinate.replace('_','-'),changed)
-            steps.append(r.step('wrong-'+coordinate.replace('_','-'),bad_action))
-        observed=r.execute(steps)
+        observed=basic_execution(r)
         replies=observed['responses']
         r.check('valid-native-effect',len(replies)==9 and replies[0]['ok'] and replies[0]['result']['state']=='unknown')
         r.check('native-effect-does-not-grant-object-read',replies[0]['result'].get('content_redacted') is True

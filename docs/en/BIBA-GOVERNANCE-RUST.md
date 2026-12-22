@@ -341,3 +341,12 @@ ambiguous. In a separate root, an I2 approval cannot raise an
 I1 executor's integrity. Missing or inconsistent responses fail the recipe.
 Keep private output and use a fresh destination after diagnosis. This integration
 test establishes neither real human consent nor the installed version.
+
+### CLI checks on a frozen native candidate
+
+In the basic case of `tests/native_task_mandate.py`, the test process signals
+readiness before mandate preparation. The recipe checks that the response list
+and effect ledger are empty, then supplies all nine intents to the descendant.
+The configured launch preflight lifetime is unchanged. An expired launch,
+missing intent or incomplete collection fails the case. The candidate must be
+bound to its profile receipt.
