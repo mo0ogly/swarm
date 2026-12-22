@@ -56,3 +56,9 @@ Sur banc, le vérificateur fournit la clé de l’observateur et un défi de 32 
 Sur le banc C07, `ObservationRequest::issue` tire le défi auprès du système sans valeur de secours et conserve la clé de l’observateur, C et H2. `finish` consomme le défi avant vérification, même en cas de refus. Une nouvelle observation exige un nouveau défi sans réémettre le lot. La comparaison pure reste répétable. Cette protection locale ne couvre ni une copie du processus ni la restauration de sa mémoire, et aucun service en exploitation ne la consomme.
 
 Après une observation valide, le test durable C07 injecte sur son seul fil un échec unique de tirage partiel. Il exige la cause d’erreur originale du générateur, l’absence de demande et de défi, puis une observation valide sur nouvelle émission sans réappliquer le lot. Seul le système fournit l’aléa en production. Ce test ne provoque aucune panne réelle du système.
+
+## Reprise de l’intention hybride privée
+
+Format interne proposé, distinct du point de contrôle v1. Le préfixe ASCII `swarm-personal-pending-v2` suivi de NUL précède trois champs dans l’ordre révocation, inscription et accord détaché. Chaque champ comporte une longueur u64 grand-boutiste puis les octets originaux. Les deux opérations de codage et de relecture vérifient la paire et l’accord avec le contexte et l’émetteur fournis indépendamment. Refuser toute troncature, substitution non valide ou donnée finale supplémentaire. Ne jamais journaliser ces octets privés.
+
+La [recette ciblée](../tools/verification/recipes/pq01-isolated-c07-intent.json) demande un témoin valide avant les refus, une seule écriture sous réservation puis, après annulation tardive, la relecture du fichier privé et la confirmation de H2 après réouverture. H2 calculée reste une prévision. Le test ne remplace ni la publication atomique du point de contrôle, ni la vérification indépendante du reçu, ni le raccord CLI. Aucune reprise automatique de l’écriture.

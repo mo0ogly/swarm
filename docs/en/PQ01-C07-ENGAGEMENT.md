@@ -56,3 +56,9 @@ In the fixture, the verifier supplies the observer pin and a 32-byte challenge. 
 In the C07 fixture, `ObservationRequest::issue` obtains an OS challenge without fallback and retains the observer pin, C and H2. `finish` consumes it before verification, even on refusal. A new observation needs a new challenge without reapplying the batch. Pure comparison remains repeatable. This local guard does not cover process copies or memory rollback and has no live service caller.
 
 The durable C07 test injects a single partial draw failure on its own thread after a valid observation. It requires the original random error, no request or challenge, and successful verification on a new issuance without reapplying the batch. Production uses only the OS. This does not simulate an actual OS outage.
+
+## Recovering the private hybrid intent
+
+This proposed internal format is separate from the v1 checkpoint. ASCII `swarm-personal-pending-v2` followed by NUL precedes three fields in order, revocation, enrollment and detached approval. Each field contains a big-endian u64 length followed by the original bytes. Encoding and readback both verify the pair and approval against independently supplied context and issuer. Reject truncation, invalid substitution and trailing bytes. Never log the private record.
+
+The [targeted recipe](../../tools/verification/recipes/pq01-isolated-c07-intent.json) requires a positive control before refusals, one reserved write and, after late cancellation, private file readback and H2 confirmation on reopen. Computed H2 remains a prediction. Atomic checkpoint publication, independent receipt verification and CLI integration remain open. No automatic write retry.

@@ -1,5 +1,7 @@
 //! Private C07 commitment and local reservation boundary. No production
 //! issuer, transaction sink, independent anchor or single-signature fallback.
+mod intent;
+
 use crate::{credentials, personal};
 use sha2::{Digest, Sha512};
 use std::fmt;
@@ -452,7 +454,7 @@ mod tests {
     /// never a personal journal write. Check late cancellation separately.
     #[test]
     fn reserved_effect_refuses_stale_or_revoked_parent() {
-        exercise_reservation(false);
+        exercise_reservation(Scenario::Probe);
     }
 
     /// Commit the synthetic pair under the parent lock. A late cancellation
@@ -460,12 +462,28 @@ mod tests {
     #[cfg(feature = "journal-test-fixtures")]
     #[test]
     fn durable_pair_after_late_cancel() {
-        exercise_reservation(true);
+        exercise_reservation(Scenario::Durable);
+    }
+
+    /// Reopen the protected originals after a late cancellation. Confirmation
+    /// must never enter the write callback a second time.
+    #[cfg(feature = "journal-test-fixtures")]
+    #[test]
+    fn original_intent_after_late_cancel() {
+        exercise_reservation(Scenario::Intent);
+    }
+
+    enum Scenario {
+        Probe,
+        #[cfg(feature = "journal-test-fixtures")]
+        Durable,
+        #[cfg(feature = "journal-test-fixtures")]
+        Intent,
     }
 
     /// Share the same synthetic pins and rejection cases. The durable variant
     /// requires the dedicated fixture feature and a fresh second WAL.
-    fn exercise_reservation(durable: bool) {
+    fn exercise_reservation(scenario: Scenario) {
         let (bootstrap, record) = account();
         let body = credentials::encode(&record).unwrap();
         let key = SigningKey::from_seeds(&[1; 32], &[2; 32]);
@@ -522,7 +540,65 @@ mod tests {
         let parent = |expected| Parent { journal: &journal, expected, issuer: &issuer };
         let mut calls = 0;
         #[cfg(feature = "journal-test-fixtures")]
-        if durable {
+        if matches!(scenario, Scenario::Intent) {
+            let child = state::JournalFixture::seed(&ctx, authority.clone(), project, &start, &base);
+            let saved = batch.encode_intent(frames, &issuer, &approval).unwrap();
+            let valid = batch.restore_intent(&saved, &issuer).unwrap();
+            assert!(valid.frames == frames && valid.approval == &approval[..]);
+            assert!(batch.restore_intent(b"{}", &issuer).is_err());
+            assert!(batch.restore_intent(&saved[..saved.len() - 1], &issuer).is_err());
+            let mut oversized = saved.to_vec();
+            let prefix = b"swarm-personal-pending-v2\0".len();
+            oversized[prefix..prefix + 8].fill(0xff);
+            assert!(matches!(batch.restore_intent(&oversized, &issuer), Err(Error::Context)));
+            let mut extra = saved.to_vec();
+            extra.push(0);
+            assert!(matches!(batch.restore_intent(&extra, &issuer), Err(Error::Context)));
+            let other = Batch { lot: "another", ..batch };
+            assert!(matches!(other.restore_intent(&saved, &issuer), Err(Error::Signature(_))));
+            let mut altered = saved.to_vec();
+            *altered.last_mut().unwrap() ^= 1;
+            assert!(matches!(batch.restore_intent(&altered, &issuer), Err(Error::Signature(_))));
+            assert!(matches!(
+                batch.encode_intent([frames[1], frames[0]], &issuer, &approval),
+                Err(Error::Revoke(_))
+            ));
+            // Publish only in this private fixture. Close the intent before the effect.
+            let file = dir.path().join("intent");
+            {
+                use std::io::Write;
+                let mut out = std::fs::File::create_new(&file).unwrap();
+                out.write_all(&saved).unwrap();
+                out.sync_all().unwrap();
+            }
+            std::fs::File::open(dir.path()).unwrap().sync_all().unwrap();
+            let operation = state::Context::new();
+            let result = batch.with_reserved_effect(
+                &operation, parent(&live), valid.frames, valid.approval,
+                |h0, pair, h2, expected| {
+                    assert!(h2 == &valid.terminal);
+                    calls += 1;
+                    let head = child.apply(&operation, h0, pair, expected)?;
+                    operation.cancel();
+                    Ok::<_, state::Error>(head)
+                },
+            ).unwrap();
+            assert!(matches!(result.reservation, Err(state::Error::Canceled)));
+            assert!(result.action.unwrap().unwrap() == valid.terminal);
+            drop(saved);
+            let original = zeroize::Zeroizing::new(std::fs::read(&file).unwrap());
+            let restored = batch.restore_intent(&original, &issuer).unwrap();
+            assert!(restored.frames == frames && restored.approval == &approval[..]);
+            let observed = child.verify_reopen(&ctx, &base, restored.frames, &restored.terminal);
+            assert!(observed == restored.terminal);
+            assert_eq!(calls, 1);
+            assert_eq!(writer.snapshot(&ctx).unwrap().0, live);
+            journal.close().unwrap();
+            writer.close().unwrap();
+            return;
+        }
+        #[cfg(feature = "journal-test-fixtures")]
+        if matches!(scenario, Scenario::Durable) {
             let child = state::JournalFixture::seed(&ctx, authority.clone(), project, &start, &base);
             // A correctly signed grant for a different bootstrap must not
             // consume the real one, even with matching generation and H0.
@@ -646,7 +722,7 @@ mod tests {
             assert_eq!(writer.snapshot(&ctx).unwrap().0, live);
             return;
         }
-        assert!(!durable);
+        assert!(matches!(scenario, Scenario::Probe));
         let ok = batch.with_reserved_effect(&ctx, parent(&live), frames, &approval, |h0, pair, h2, _| {
             assert!(h0 == &base && pair == frames && h2.sequence() == base.sequence() + 2);
             assert!(writer.apply(&ctx, &live, &withdrawal).unwrap_err().is_busy());
