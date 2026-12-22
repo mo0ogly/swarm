@@ -553,7 +553,8 @@ def basic_execution(r):
     A slow fixture disk can consume the preflight window during setup. Keep the
     original launch policy. The process must report an empty barrier before any
     mandate is issued. Missing inputs or a failed launch abort the test and the
-    owned process is stopped. The deferred requests contain no bearer credentials.
+    owned process is stopped. Return the observation and the independently issued
+    action ID for comparison with the ledger. Deferred requests carry no bearer.
     """
     # Nine is the exact case inventory checked below, not an execution budget.
     files = [f'basic-{i}.json' for i in range(9)]
@@ -583,7 +584,7 @@ def basic_execution(r):
             publish(r.f.workspace / name, step)
         process.release()
         result, observed = process.finish()
-        return r.observe_execution(result, observed)
+        return r.observe_execution(result, observed), valid['id']
     finally:
         process.stop()
 
@@ -694,7 +695,7 @@ def main():
         r=Run(binary,output,planned_denials=7)
         publish(output/'binary.json',dict(path=str(binary),sha256=digest(binary.read_bytes()),
             profile='default Cargo features; separate delivery qualification required'))
-        observed=basic_execution(r)
+        observed, valid_id = basic_execution(r)
         replies=observed['responses']
         r.check('valid-native-effect',len(replies)==9 and replies[0]['ok'] and replies[0]['result']['state']=='unknown')
         r.check('native-effect-does-not-grant-object-read',replies[0]['result'].get('content_redacted') is True
@@ -705,7 +706,7 @@ def main():
         r.check('missing-approval-refused',replies[3]['ok'] and replies[3]['result']['state']=='denied')
         r.check('wrong-resource-refused',replies[4]['ok'] and replies[4]['result']['state']=='denied')
         state=r.trust('show')
-        r.check('one-exact-ledger-effect',len(state['ledger'])==1 and state['ledger'][0]['action_id']==valid['id'])
+        r.check('one-exact-ledger-effect',len(state['ledger'])==1 and state['ledger'][0]['action_id']==valid_id)
         logs=r.f.ok(['agent','logs','session'])
         tool_logs=[json.loads(row['message']) for row in logs if row['kind']=='native-trust']
         r.check('durable-host-trace-covers-every-request-and-refusal',len(tool_logs)==9
