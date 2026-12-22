@@ -406,3 +406,22 @@ Utiliser `python3 -B tests/trust_enrollment_recipe.py NOM SORTIE` à la racine a
 À révision inchangée, le test présente les mêmes octets à un administrateur I3 valide et à l’ancien jeton. Il exige ensuite un refus distinct du seul doublon émetteur/sujet, l’état intact et une nouvelle prévisualisation valide. Ces fixtures ne prouvent ni un accord humain réel ni un effet natif en production.
 
 La cible doit déjà exister. Le lanceur vérifie le montage et les réserves avant admission Cargo. Le test documentaire doit produire exactement une ligne originale de refus de compilation pour Identity.
+
+### Accord humain et isolation des mandats natifs en fixture
+
+Sur Linux, employer le même stockage externe admis que pour le transport.
+Choisir une destination privée neuve sur le volume de preuves.
+
+```sh
+python3 -B tests/trust_enrollment_recipe.py trust-native-enrolled-rust "$SWARM_ENROLLMENT_OUTPUT/native-enrolled"
+```
+
+La cible `native_enrolled_mandate` fait approuver par la CLI quatre demandes
+distinctes avec un humain synthétique et le plan courant. Elle exige deux effets
+simulés, chacun rattaché à sa propre exécution native. Entre les deux, B présente
+une autre action approuvée pour A et encore inutilisée. Le test vérifie le refus,
+la conservation du registre et de l’approbation, puis la reprise de B. Dans une
+racine séparée, l’accord humain I2 ne suffit pas à un exécutant I1. Toute réponse
+absente ou incohérente interrompt la recette. Conserver les sorties privées et
+reprendre avec une nouvelle destination après diagnostic. Ce test d’intégration
+ne démontre ni le consentement d’une personne réelle ni la version installée.

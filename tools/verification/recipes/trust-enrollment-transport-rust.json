@@ -23,6 +23,7 @@
     "rust/crates/swarm-web/tests/trust_enrollment.rs",
     "rust/crates/swarm-cli/src/**/*",
     "rust/crates/swarm-cli/tests/trust_enrollment.rs",
+    "rust/crates/swarm-cli/tests/common/trust_scope.rs",
     "web/trust-native.*",
     "web/i18n-en.js",
     "locales/en.json",

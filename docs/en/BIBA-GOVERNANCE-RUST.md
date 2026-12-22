@@ -320,3 +320,21 @@ From the repository root, use `python3 -B tests/trust_enrollment_recipe.py NAME 
 At one revision, the test presents identical bytes to a valid I3 administrator and the retired bearer. It then requires a distinct refusal for the issuer/subject collision alone, unchanged state and successful preview recovery. These fixtures establish neither real human consent nor a production native effect.
 
 The target must already exist. The launcher checks mount identity and free space before Cargo admission. The doctest must emit exactly one original compile-failure line for Identity.
+
+### Human approval and native mandate isolation in a fixture
+
+On Linux, use the same admitted external storage as the transport recipe.
+Select a fresh private destination on the evidence volume.
+
+```sh
+python3 -B tests/trust_enrollment_recipe.py trust-native-enrolled-rust "$SWARM_ENROLLMENT_OUTPUT/native-enrolled"
+```
+
+The `native_enrolled_mandate` target obtains CLI approval for four distinct
+requests using a synthetic human and the current plan. It requires two simulated
+effects, each bound to its own native execution. Between them B submits a second,
+unused action approved for A. The test checks refusal, unchanged ledger and
+approval, then B's recovery. In a separate root, an I2 approval cannot raise an
+I1 executor's integrity. Missing or inconsistent responses fail the recipe.
+Keep private output and use a fresh destination after diagnosis. This integration
+test establishes neither real human consent nor the installed version.

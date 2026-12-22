@@ -82,7 +82,8 @@ def admission(parent):
 def main():
     """Run the selected permanent recipe under admission and propagate its status."""
     name, output = sys.argv[1:]
-    if name not in ('trust-enrollment-rust', 'trust-enrollment-transport-rust'):
+    if name not in ('trust-enrollment-rust', 'trust-enrollment-transport-rust',
+                    'trust-native-enrolled-rust'):
         raise ValueError('unknown enrollment recipe')
     path = Path(output)
     if not path.is_absolute() or path.resolve() != path or path.exists():
