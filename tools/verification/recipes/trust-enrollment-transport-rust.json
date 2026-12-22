@@ -32,7 +32,9 @@
     "tests/trust_enrollment_checks.py",
     "tests/test_trust_enrollment_checks.py",
     "tools/verification/build_storage.py",
-    "tools/verification/cargo_space_guard.py"
+    "tools/verification/cargo_space_guard.py",
+    "tests/trust_enrollment_recipe.py",
+    "tests/fixture_area.py"
   ],
   "environment": {
     "CARGO_PROFILE_DEV_DEBUG": "0",

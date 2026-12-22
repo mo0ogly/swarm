@@ -22,7 +22,9 @@
     "tests/trust_enrollment_checks.py",
     "tests/test_trust_enrollment_checks.py",
     "tools/verification/build_storage.py",
-    "tools/verification/cargo_space_guard.py"
+    "tools/verification/cargo_space_guard.py",
+    "tests/trust_enrollment_recipe.py",
+    "tests/fixture_area.py"
   ],
   "environment": {
     "CARGO_PROFILE_DEV_DEBUG": "0",
@@ -43,7 +45,9 @@
       "required_stderr": [
         "test_exact_names_then_faults_then_recovery",
         "test_old_substring_counterexample",
-        "OK"
+        "OK",
+        "test_authority_default_profile",
+        "test_capability_requires_the_named_compile_failure"
       ]
     },
     {
@@ -103,13 +107,10 @@
         "authenticated_startup_pinned_real_sources_execute_once_and_reopen ... ok",
         "authenticated_startup_wrong_pin_and_personal_domain_refuse_then_recover_without_configuration ... ok",
         "authenticated_startup_partial_business_open_failure_releases_personal_owner_for_recovery ... ok",
-        "authenticated_startup_primary_business_refusal_and_actual_personal_close_fault_both_survive ... ok",
         "personal_lifecycle_cold_enrollment_exactly_once_and_reopen_execute ... ok",
         "personal_lifecycle_private_key_refusal_precedes_source_locks_and_recovers ... ok",
         "personal_lifecycle_cancellation_refuses_without_initializing_and_fresh_context_recovers ... ok",
         "personal_lifecycle_stale_initial_head_never_adopts_current_journal ... ok",
-        "personal_lifecycle_exact_pending_recovers_after_each_durable_phase ... ok",
-        "personal_lifecycle_consuming_close_keeps_actual_error_and_known_effect_on_reopen ... ok",
         "authenticated_trust_action_uses_current_principal_and_exact_grant ... ok",
         "authenticated_trust_action_retains_outcome_after_cancellation ... ok",
         "authenticated_trust_action_holds_and_rechecks_revocation ... ok"
@@ -121,22 +122,14 @@
       "command": [
         "python3",
         "-B",
-        "tools/verification/build_storage.py",
-        "external-run",
-        "test",
-        "--manifest-path",
-        "rust/Cargo.toml",
-        "--offline",
-        "--locked",
-        "-p",
-        "swarm-enrollment-authority",
-        "--doc",
-        "trust_action"
+        "tests/trust_enrollment_checks.py",
+        "capability"
       ],
       "expected_exit": 0,
       "required_stdout": [
-        "compile fail",
-        "1 passed; 0 failed"
+        "ENROLLMENT_VERIFIED capability 1",
+        "trust_action::Identity",
+        "compile fail"
       ],
       "required_stderr": []
     }

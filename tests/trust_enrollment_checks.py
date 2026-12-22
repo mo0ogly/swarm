@@ -35,13 +35,10 @@ CASES = {
         "authenticated_startup_pinned_real_sources_execute_once_and_reopen",
         "authenticated_startup_wrong_pin_and_personal_domain_refuse_then_recover_without_configuration",
         "authenticated_startup_partial_business_open_failure_releases_personal_owner_for_recovery",
-        "authenticated_startup_primary_business_refusal_and_actual_personal_close_fault_both_survive",
         "personal_lifecycle_cold_enrollment_exactly_once_and_reopen_execute",
         "personal_lifecycle_private_key_refusal_precedes_source_locks_and_recovers",
         "personal_lifecycle_cancellation_refuses_without_initializing_and_fresh_context_recovers",
         "personal_lifecycle_stale_initial_head_never_adopts_current_journal",
-        "personal_lifecycle_exact_pending_recovers_after_each_durable_phase",
-        "personal_lifecycle_consuming_close_keeps_actual_error_and_known_effect_on_reopen",
         "authenticated_trust_action_uses_current_principal_and_exact_grant",
         "authenticated_trust_action_retains_outcome_after_cancellation",
         "authenticated_trust_action_holds_and_rechecks_revocation"
@@ -70,6 +67,7 @@ TARGETS = {
     'web': ('swarm-web', '--test', 'trust_enrollment'),
     'call': ('swarm-engine', '--lib', 'root_store::trust_enrollment_call::tests'),
     'cli': ('swarm-cli', '--test', 'trust_enrollment'),
+    'capability': ('swarm-enrollment-authority', '--doc', 'trust_action'),
 }
 
 
@@ -84,10 +82,18 @@ def command(key):
 def verify(key, code, output):
     """Return exact passed names or refuse incomplete, repeated or unexpected output.
 
-    Input is stdout from one target. Only the explicitly filtered library
+    Input is stdout from one target. Only the explicitly filtered library and doctest
     may have unrelated filtered tests. Test output is captured by libtest.
     """
-    expected = CASES[key]
+    if key == 'capability':
+        # The source line and crate-relative prefix vary with rustdoc.
+        output = re.sub(
+            r'^test (?:crates/swarm-enrollment-authority/)?src/control/trust_action.rs'
+            r' - (?:control::)?trust_action::Identity \(line [0-9]+\) - compile fail \.\.\. ok$',
+            'test trust_action::Identity ... ok', output, flags=re.M)
+        expected = ['trust_action::Identity']
+    else:
+        expected = CASES[key]
     names = re.findall(r'^test (\S+) \.\.\. ok$', output, re.M)
     summaries = [line for line in output.splitlines() if line.startswith('test result:')]
     summary = re.fullmatch(
@@ -95,7 +101,7 @@ def verify(key, code, output):
         r'(\d+) filtered out; finished in .+', summaries[0]) if len(summaries) == 1 else None
     if (code or not expected or len(set(expected)) != len(expected)
             or Counter(names) != Counter(expected) or not summary
-            or int(summary[1]) != len(expected) or (key != 'call' and int(summary[2]))
+            or int(summary[1]) != len(expected) or (key not in ('call', 'capability') and int(summary[2]))
             or len(re.findall(r'^test (?!result:)', output, re.M)) != len(expected)):
         raise ValueError(f'{key}: exit={code}, missing={Counter(expected)-Counter(names)}, '
                          f'extra={Counter(names)-Counter(expected)}, summaries={summaries}')

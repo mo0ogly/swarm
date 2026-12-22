@@ -14,6 +14,7 @@ import tempfile
 from pathlib import Path
 
 from trust_enrollment_checks import ROOT, command, verify
+from trust_enrollment_recipe import admission
 
 
 def snapshot():
@@ -31,14 +32,21 @@ def main():
     destination.add_argument('--output', type=Path)
     destination.add_argument('--output-parent', type=Path)
     args = parser.parse_args()
-    if args.output:
-        out = args.output.resolve()
-        out.mkdir(mode=0o700, exist_ok=False)
-    else:
-        parent = args.output_parent or os.environ.get('SWARM_ENROLLMENT_OUTPUT')
-        if not parent:
-            parser.error('set SWARM_ENROLLMENT_OUTPUT or provide an explicit destination')
-        out = Path(tempfile.mkdtemp(prefix='trust-transport-', dir=Path(parent).resolve()))
+    parent = args.output.parent if args.output else (
+        args.output_parent or os.environ.get('SWARM_ENROLLMENT_OUTPUT'))
+    if not parent:
+        parser.error('set SWARM_ENROLLMENT_OUTPUT or provide an explicit destination')
+    with admission(parent):
+        if args.output:
+            out = args.output
+            out.mkdir(mode=0o700, exist_ok=False)
+        else:
+            out = Path(tempfile.mkdtemp(prefix='trust-transport-', dir=parent))
+        run_transport(out)
+
+
+def run_transport(out):
+    """Run on a newly admitted directory. Preserve partial streams on any failure."""
     before = snapshot()
     env = dict(os.environ, CARGO_PROFILE_DEV_DEBUG='0', CARGO_PROFILE_TEST_DEBUG='0',
                CARGO_INCREMENTAL='0', SWARM_BIBA_BROWSER_OUTPUT=str(out / 'browser'))

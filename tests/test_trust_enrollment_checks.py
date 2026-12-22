@@ -1,5 +1,7 @@
 """Regression examples for the exact enrollment test oracle. No Cargo invocation."""
 import unittest
+import re
+from pathlib import Path
 
 from trust_enrollment_checks import CASES, verify
 
@@ -32,8 +34,26 @@ class EnrollmentChecks(unittest.TestCase):
                 verify(key, 1, text)
             self.assertEqual(verify(key, 0, text), names)
 
+    def test_authority_default_profile(self):
+        """Check the Linux default projection independently of the expected list."""
+        root = Path(__file__).resolve().parents[1]
+        src = (root / 'rust/crates/swarm-enrollment-authority/tests/authenticated_startup.rs').read_text()
+        gated = re.findall(r'#\[cfg\(feature = "test-fixtures"\)\]\s*#\[test\]\s*fn (\w+)', src)
+        self.assertCountEqual(gated, ['authenticated_startup_primary_business_refusal_and_actual_personal_close_fault_both_survive', 'personal_lifecycle_exact_pending_recovers_after_each_durable_phase', 'personal_lifecycle_consuming_close_keeps_actual_error_and_known_effect_on_reopen'])
+        tests = re.findall(r'#\[test\]\s*fn (\w+)', src)
+        self.assertCountEqual(CASES['authority'], [n for n in tests if n not in gated])
+
+    def test_capability_requires_the_named_compile_failure(self):
+        text = ('test src/control/trust_action.rs - control::trust_action::Identity (line 105) - compile fail ... ok\n'
+                'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.01s')
+        self.assertEqual(verify('capability', 0, text), ['trust_action::Identity'])
+        for bad in [text.replace('1 passed', '11 passed'), text.replace('Identity', 'Request'),
+                    text.replace(' - compile fail', ''), text + '\n' + text]:
+            with self.assertRaises(ValueError):
+                verify('capability', 0, bad)
+
     def test_old_substring_counterexample(self):
-        text = transcript('authority')
+        text = 'test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s'
         self.assertIn('3 passed; 0 failed', text)
         with self.assertRaises(ValueError):
             verify('web', 0, text)
