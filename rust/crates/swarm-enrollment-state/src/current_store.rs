@@ -5,6 +5,7 @@
 //! context and their owned connection. No production entry point is wired yet.
 
 mod existing;
+pub(crate) mod confirmation;
 
 /// Local transaction semantics. Confirmation never counts as a fresh append.
 enum WriteMode<'a> {
@@ -224,13 +225,25 @@ impl JournalCore {
         }
         Journal::configure(ctx, connection)?;
         transaction(ctx, connection, |connection| {
-            let loaded = self.load(ctx, connection)?;
-            if loaded.head != next {
-                return Err(Error::Head);
-            }
-            Self::match_frames(ctx, connection, &verified)?;
-            Ok(loaded.head)
+            self.check_terminal(ctx, connection, &next, &verified)
         })
+    }
+
+    /// Check history and original bytes together in the caller's transaction.
+    /// A valid prefix or a later head cannot acknowledge the supplied batch.
+    fn check_terminal(
+        &self,
+        ctx: &Context,
+        connection: &Connection,
+        next: &current::Head,
+        verified: &[current::VerifiedProposal],
+    ) -> Result<current::Head, Error> {
+        let loaded = self.load(ctx, connection)?;
+        if &loaded.head != next {
+            return Err(Error::Head);
+        }
+        Self::match_frames(ctx, connection, verified)?;
+        Ok(loaded.head)
     }
 
     /// Validate the complete nonempty batch before storage, then atomically
@@ -988,6 +1001,11 @@ pub struct JournalFixture {
 
 #[cfg(feature = "journal-test-fixtures")]
 impl JournalFixture {
+    /// Expose the private synthetic WAL path only for the lifetime of this fixture.
+    pub fn path(&self) -> std::path::PathBuf {
+        self.dir.path().join("child.sqlite")
+    }
+
     /// Seed a fresh private WAL with a signed bootstrap and assert the exact base.
     /// Requires an admitted temporary root. Panics on storage or verification errors.
     pub fn seed(

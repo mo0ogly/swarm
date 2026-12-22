@@ -1,4 +1,4 @@
-//! Protected C07 pending bytes. No file access, authority discovery or replay.
+//! Protected C07 pending bytes and local confirmation. No authority discovery or replay.
 use super::{current, Batch, Error};
 use zeroize::Zeroizing;
 
@@ -25,6 +25,27 @@ fn take<'a>(input: &mut &'a [u8]) -> Result<&'a [u8], Error> {
 }
 
 impl Batch<'_> {
+    /// Verify the protected originals before opening the caller's protected WAL.
+    /// The issuer, batch pins and path must be admitted independently. Return
+    /// only the locally observed H2. A missing, canceled or inconsistent read
+    /// preserves its cause and never permits a new write or replaces a witness.
+    pub(super) fn confirm_intent(
+        &self,
+        ctx: &super::state::Context,
+        path: &std::path::Path,
+        input: &[u8],
+        issuer: &current::Authority,
+    ) -> Result<current::Head, Error> {
+        let saved = self.restore_intent(input, issuer)?;
+        let observed = super::state::confirm_current_pair(
+            ctx, path, self.authority, self.project, self.base, saved.frames,
+        ).map_err(Error::Journal)?;
+        if observed != saved.terminal {
+            return Err(Error::Context);
+        }
+        Ok(observed)
+    }
+
     /// Verify the ordered pair and detached approval before encoding. The
     /// caller must atomically publish and sync the private intent before use.
     /// No new credential, signature, checkpoint or grant is generated here.

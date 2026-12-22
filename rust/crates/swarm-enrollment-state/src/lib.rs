@@ -5,6 +5,7 @@
 mod bound;
 mod reply;
 mod current_store;
+pub use current_store::confirmation::confirm_current_pair;
 #[cfg(feature = "journal-test-fixtures")]
 pub use current_store::JournalFixture;
 /// B1 pure memory codec (proposal `enrollment-current-wire`): in-memory
@@ -737,9 +738,29 @@ fn transaction<T>(
     c: &Connection,
     f: impl FnOnce(&Connection) -> Result<T, Error>,
 ) -> Result<T, Error> {
+    scoped_transaction(ctx, c, TransactionStart::Reserve, f)
+}
+
+enum TransactionStart {
+    Reserve,
+    ReadSnapshot,
+}
+
+/// Share cancellation and rollback handling for a single owned connection.
+/// Writers always reserve immediately. Only the read-only confirmation path
+/// requests a deferred snapshot. Neither path retries a failed transaction.
+fn scoped_transaction<T>(
+    ctx: &Context,
+    c: &Connection,
+    start: TransactionStart,
+    f: impl FnOnce(&Connection) -> Result<T, Error>,
+) -> Result<T, Error> {
     ctx.check()?;
     let result = (|| {
-        c.execute_batch("BEGIN IMMEDIATE")?;
+        c.execute_batch(match start {
+            TransactionStart::Reserve => "BEGIN IMMEDIATE",
+            TransactionStart::ReadSnapshot => "BEGIN DEFERRED",
+        })?;
         let out = f(c)?;
         ctx.check()?;
         c.execute_batch("COMMIT")?;

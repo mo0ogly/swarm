@@ -62,3 +62,9 @@ The durable C07 test injects a single partial draw failure on its own thread aft
 This proposed internal format is separate from the v1 checkpoint. ASCII `swarm-personal-pending-v2` followed by NUL precedes three fields in order, revocation, enrollment and detached approval. Each field contains a big-endian u64 length followed by the original bytes. Encoding and readback both verify the pair and approval against independently supplied context and issuer. Reject truncation, invalid substitution and trailing bytes. Never log the private record.
 
 The [targeted recipe](../../tools/verification/recipes/pq01-isolated-c07-intent.json) requires a positive control before refusals, one reserved write and, after late cancellation, private file readback and H2 confirmation on reopen. Computed H2 remains a prediction. Atomic checkpoint publication, independent receipt verification and CLI integration remain open. No automatic write retry.
+
+## Read-only B2 confirmation
+
+The private C07 reader `Batch::confirm_intent` checks the originals and approval before calling `confirm_current_pair` without requiring fixture features. The caller independently supplies an absolute path protected against substitution, authorities, project and H0. SQLite opens the existing WAL journal read-only, rejects a final symlink and may maintain WAL sidecars. One deferred snapshot checks history and the exact pair at H2. Writers retain immediate reservations. Read, cancellation and close errors never imply success or permit another write.
+
+The [recipe](../../tools/verification/recipes/pq01-isolated-c07-confirm.json) uses a synthetic journal, verifies H2, rejects H0, altered approval, absent file, cancellation and symlink, then confirms H2 again. Local observation establishes neither independent freshness nor operational authority. The personal CLI remains on v1.

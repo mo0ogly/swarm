@@ -25,9 +25,10 @@ pub struct Batch<'a> {
     pub bootstrap: &'a personal::Bootstrap,
 }
 
-/// Structural or cryptographic refusal before any effect. Only expose the
+/// Structural, cryptographic or local observation refusal. Only expose the
 /// outer label to logs. Nested causes are for protected inspection.
 pub enum Error {
+    Journal(state::Error),
     Random(getrandom::Error),
     Spent,
     Context,
@@ -41,6 +42,7 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
+            Self::Journal(_) => "personal journal confirmation refused",
             Self::Random(_) => "observation challenge unavailable",
             Self::Spent => "observation challenge already consumed",
             Self::Context => "personal batch context refused",
@@ -62,6 +64,7 @@ impl fmt::Debug for Error {
 impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::Journal(e) => Some(e),
             Self::Random(e) => Some(e),
             Self::Spent | Self::Context => None,
             Self::Bootstrap(e) => Some(e),
@@ -473,7 +476,16 @@ mod tests {
         exercise_reservation(Scenario::Intent);
     }
 
+    /// Check the ordinary read-only adapter against real synthetic WALs.
+    #[cfg(feature = "journal-test-fixtures")]
+    #[test]
+    fn read_only_terminal_confirmation() {
+        exercise_reservation(Scenario::Confirm);
+    }
+
     enum Scenario {
+        #[cfg(feature = "journal-test-fixtures")]
+        Confirm,
         Probe,
         #[cfg(feature = "journal-test-fixtures")]
         Durable,
@@ -539,6 +551,58 @@ mod tests {
         assert_eq!(writer.snapshot(&ctx).unwrap().0, live);
         let parent = |expected| Parent { journal: &journal, expected, issuer: &issuer };
         let mut calls = 0;
+        #[cfg(feature = "journal-test-fixtures")]
+        if matches!(scenario, Scenario::Confirm) {
+            let child = state::JournalFixture::seed(&ctx, authority.clone(), project, &start, &base);
+            let saved = batch.encode_intent(frames, &issuer, &approval).unwrap();
+            let path = child.path();
+            let result = batch.with_reserved_effect(
+                &ctx, parent(&live), frames, &approval,
+                |h0, pair, _, expected| {
+                    calls += 1;
+                    child.apply(&ctx, h0, pair, expected)
+                },
+            ).unwrap();
+            result.reservation.unwrap();
+            let terminal = result.action.unwrap().unwrap();
+            assert!(batch.confirm_intent(&ctx, &path, &saved, &issuer).unwrap() == terminal);
+
+            let at_base = state::JournalFixture::seed(&ctx, authority.clone(), project, &start, &base);
+            assert!(matches!(
+                batch.confirm_intent(&ctx, &at_base.path(), &saved, &issuer),
+                Err(Error::Journal(state::Error::Head))
+            ));
+            let missing = dir.path().join("missing.sqlite");
+            let mut altered = zeroize::Zeroizing::new(saved.to_vec());
+            *altered.last_mut().unwrap() ^= 1;
+            assert!(matches!(
+                batch.confirm_intent(&ctx, &missing, &altered, &issuer),
+                Err(Error::Signature(_))
+            ));
+            assert!(matches!(
+                batch.confirm_intent(&ctx, &missing, &saved, &issuer),
+                Err(Error::Journal(state::Error::Sqlite(_)))
+            ));
+            assert!(!missing.try_exists().unwrap());
+            let canceled = state::Context::new();
+            canceled.cancel();
+            assert!(matches!(
+                batch.confirm_intent(&canceled, &path, &saved, &issuer),
+                Err(Error::Journal(state::Error::Canceled))
+            ));
+            let link = dir.path().join("alias.sqlite");
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            assert!(matches!(
+                batch.confirm_intent(&ctx, &link, &saved, &issuer),
+                Err(Error::Journal(state::Error::Sqlite(_)))
+            ));
+            assert!(batch.confirm_intent(&ctx, &path, &saved, &issuer).unwrap() == terminal);
+            assert_eq!(calls, 1);
+            assert_eq!(writer.snapshot(&ctx).unwrap().0, live);
+            journal.close().unwrap();
+            writer.close().unwrap();
+            return;
+        }
         #[cfg(feature = "journal-test-fixtures")]
         if matches!(scenario, Scenario::Intent) {
             let child = state::JournalFixture::seed(&ctx, authority.clone(), project, &start, &base);
