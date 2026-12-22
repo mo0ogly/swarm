@@ -396,3 +396,44 @@ lecture–invocation–écriture, à labels fixes. Un témoin vérifie qu’une
 chaîne comportant une invocation entièrement autorisée est atteignable.
 La preuve porte sur la fonction pure. L’attribution des labels, le transport, le contrôleur
 d’effets et les changements de politique restent des preuves distinctes.
+
+### Recette d’enrôlement sur Linux
+
+Dans `tools/verification/recipes/`, `trust-enrollment-rust.json` contrôle la gouvernance, l’enrôlement moteur et Authority. `trust-enrollment-transport-rust.json` vérifie les transports et le navigateur. Les deux utilisent les noms complets de `tests/trust_enrollment_checks.py`. Un nom omis, répété ou inattendu, un échec ou un résultat incomplet invalide la cible. Le filtre de bibliothèque et celui du test documentaire excluent les cas étrangers. Authority exerce dix cas par défaut. Trois autres nécessitent le profil distinct test-fixtures. Réviser cette liste quand le contrat des tests change.
+
+Utiliser `python3 -B tests/trust_enrollment_recipe.py NOM SORTIE` à la racine avec le nom de recette sans extension et un chemin absolu neuf sous un dossier privé de preuves. Préparer la cible enregistrée, le répertoire de fixtures configuré et les chemins exigés par `build_storage.py external-run` sur le volume externe admis. Le lanceur vérifie les destinations avant création, transmet le dossier parent au transport et appelle `recipe.py run`. Contrôler ensuite `python3 -B tools/verification/recipe.py verify --evidence SORTIE`.
+
+À révision inchangée, le test présente les mêmes octets à un administrateur I3 valide et à l’ancien jeton. Il exige ensuite un refus distinct du seul doublon émetteur/sujet, l’état intact et une nouvelle prévisualisation valide. Ces fixtures ne prouvent ni un accord humain réel ni un effet natif en production.
+
+La cible doit déjà exister. Le lanceur vérifie le montage et les réserves avant admission Cargo. Le test documentaire doit produire exactement une ligne originale de refus de compilation pour Identity.
+
+### Accord humain et isolation des mandats natifs en fixture
+
+Sur Linux, employer le même stockage externe admis que pour le transport.
+Choisir une destination privée neuve sur le volume de preuves.
+
+```sh
+python3 -B tests/trust_enrollment_recipe.py trust-native-enrolled-rust "$SWARM_ENROLLMENT_OUTPUT/native-enrolled"
+```
+
+La cible `native_enrolled_mandate` fait approuver par la CLI quatre demandes
+distinctes avec un humain synthétique et le plan courant. Elle exige trois effets
+simulés, chacun rattaché à sa propre exécution native. Entre les deux, B présente
+une autre action approuvée pour A et encore inutilisée. Le test vérifie le refus,
+la famille d’erreur et les identifiants de réponse, l’absence de publication,
+la conservation du registre et de l’approbation, puis la reprise de B. A exécute
+ensuite cette même action, sans nouvelle approbation. Les agents attendent à une barrière avant tout effet, sans modifier la durée du contrôle préalable. La méthode attestée est
+`current_personal_and_enrollment`. Le code de refus seul serait ambigu. Dans une
+racine séparée, l’accord humain I2 ne suffit pas à un exécutant I1. Toute réponse
+absente ou incohérente interrompt la recette. Conserver les sorties privées et
+reprendre avec une nouvelle destination après diagnostic. Ce test d’intégration
+ne démontre ni le consentement d’une personne réelle ni la version installée.
+
+### Vérification CLI sur un candidat natif figé
+
+Dans le cas de base de `tests/native_task_mandate.py`, le processus de test
+signale sa disponibilité avant la préparation des mandats. La recette vérifie
+que la liste des réponses et le registre des effets sont vides, puis remet les
+neuf intentions au descendant. La validation préalable du lancement conserve sa
+durée configurée. Un lancement expiré, une intention manquante ou une collecte
+incomplète invalide le cas. Le candidat doit être rattaché à son reçu de profil.

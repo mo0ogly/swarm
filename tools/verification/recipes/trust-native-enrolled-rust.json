@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "id": "trust-native-enrolled-rust",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    "rust/crates/*/Cargo.toml",
+    "rust/crates/swarm-engine/src/**/*",
+    "rust/crates/swarm-engine/config/**/*",
+    "rust/crates/swarm-enrollment-*/src/**/*",
+    "rust/crates/swarm-enrollment-authority/tests/common/authenticated_fixture.rs",
+    "rust/crates/swarm-identity-contract/src/**/*",
+    "rust/crates/swarm-wire-json/src/**/*",
+    "rust/crates/swarm-linux-identity-channel/src/**/*",
+    "rust/crates/swarm-linux-prerequisites/src/**/*",
+    "docs/architecture/BIBA-GOUVERNANCE-RUST.md",
+    "docs/en/BIBA-GOVERNANCE-RUST.md",
+    "rust/crates/swarm-web/src/**/*",
+    "rust/crates/swarm-cli/src/**/*",
+    "rust/crates/swarm-cli/tests/common/trust_scope.rs",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tests/native_enrolled_mandate.py",
+    "rust/crates/swarm-cli/tests/native_enrolled_mandate.rs",
+    "tests/native_task_mandate.py",
+    "tests/rust_trust_biba.py",
+    "tests/rust_native_http_cli.py",
+    "tests/rust_agent_model_route.py",
+    "tests/trust_enrollment_recipe.py",
+    "tests/fixture_area.py"
+  ],
+  "environment": {
+    "CARGO_PROFILE_DEV_DEBUG": "0",
+    "CARGO_PROFILE_TEST_DEBUG": "0",
+    "CARGO_INCREMENTAL": "0"
+  },
+  "steps": [
+    {
+      "id": "human-approval-native-effects",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-cli",
+        "--test",
+        "native_enrolled_mandate",
+        "--",
+        "--format",
+        "pretty",
+        "--exact",
+        "enrolled_approval_cannot_transfer_native_scope_or_raise_integrity",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test enrolled_approval_cannot_transfer_native_scope_or_raise_integrity ... ok"
+      ],
+      "required_stderr": [
+        "PASS enrolled-A-committed",
+        "PASS exact-A-effect",
+        "PASS B-cannot-use-A",
+        "PASS B-recovers-with-its-own-mandate",
+        "PASS A-retains-the-refused-action",
+        "PASS all-effects-bind-their-native-scope",
+        "PASS enrolled-approval-cannot-raise-I1",
+        "PASS refusal-oracle"
+      ]
+    }
+  ]
+}

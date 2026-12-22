@@ -18,86 +18,119 @@
     "rust/crates/swarm-linux-prerequisites/src/**/*",
     "docs/architecture/BIBA-GOUVERNANCE-RUST.md",
     "docs/en/BIBA-GOVERNANCE-RUST.md",
-    "tests/rust_trust_enrollment_sdk.py"
+    "tests/rust_trust_enrollment_sdk.py",
+    "tests/trust_enrollment_checks.py",
+    "tests/test_trust_enrollment_checks.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tests/trust_enrollment_recipe.py",
+    "tests/fixture_area.py"
   ],
   "environment": {
-    "CARGO_TARGET_DIR": ".cache/rust-native-version846-target",
     "CARGO_PROFILE_DEV_DEBUG": "0",
     "CARGO_PROFILE_TEST_DEBUG": "0",
     "CARGO_INCREMENTAL": "0"
   },
   "steps": [
     {
-      "id": "held-root-and-governance",
+      "id": "oracle-regression",
       "command": [
-        "cargo",
-        "test",
-        "--manifest-path",
-        "rust/Cargo.toml",
-        "--offline",
-        "--locked",
-        "-p",
-        "swarm-engine",
-        "--test",
-        "trust_governance",
-        "--test",
-        "trust_enrollment",
-        "--",
-        "--nocapture"
+        "python3",
+        "-B",
+        "tests/test_trust_enrollment_checks.py",
+        "-v"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [],
+      "required_stderr": [
+        "test_exact_names_then_faults_then_recovery",
+        "test_old_substring_counterexample",
+        "OK",
+        "test_authority_default_profile",
+        "test_capability_requires_the_named_compile_failure",
+        "test_missing_target_fails_before_provisioning"
+      ]
+    },
+    {
+      "id": "exact-governance",
+      "command": [
+        "python3",
+        "-B",
+        "tests/trust_enrollment_checks.py",
+        "governance"
       ],
       "expected_exit": 0,
       "required_stdout": [
+        "ENROLLMENT_VERIFIED governance ",
+        "governance_policy_persists_and_preview_is_read_only ... ok",
+        "governance_public_signatures_checkpoints_and_revocation ... ok",
+        "governance_invalid_policy_refuses_and_omission_preserves ... ok",
+        "governance_audit_links_pending_and_completed_transaction ... ok",
+        "governance_effect_conflicts_preserve_business_state ... ok",
+        "governance_review_alias_cannot_bypass_separation ... ok",
+        "governance_review_revocation_preserves_historical_audit ... ok",
+        "governance_reconcile_survives_later_group_conflict ... ok",
+        "governance_review_new_missing_target_is_recorded ... ok",
+        "governance_review_new_foreign_root_revoke_is_independent ... ok",
+        "governance_enrollment_mapping_has_no_local_token_fallback ... ok"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "exact-engine",
+      "command": [
+        "python3",
+        "-B",
+        "tests/trust_enrollment_checks.py",
+        "engine"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "ENROLLMENT_VERIFIED engine ",
+        "enrolled_configuration_uses_egress_control_before_sql ... ok",
         "enrolled_biba_action_current_source_exact_root_bytes_plan_and_replay ... ok",
         "enrolled_biba_rechecks_revision_and_disabled_mapping ... ok",
-        "governance_enrollment_mapping_has_no_local_token_fallback ... ok",
-        "3 passed; 0 failed",
-        "11 passed; 0 failed",
         "enrolled_approver_cannot_bypass_exact_financial_validation ... ok"
       ],
       "required_stderr": []
     },
     {
-      "id": "current-account-regression",
+      "id": "exact-authority",
       "command": [
-        "cargo",
-        "test",
-        "--manifest-path",
-        "rust/Cargo.toml",
-        "--offline",
-        "--locked",
-        "-p",
-        "swarm-enrollment-authority",
-        "--test",
-        "authenticated_startup",
-        "--",
-        "--nocapture"
+        "python3",
+        "-B",
+        "tests/trust_enrollment_checks.py",
+        "authority"
       ],
       "expected_exit": 0,
       "required_stdout": [
-        "authenticated_trust_action_holds_and_rechecks_revocation ... ok",
+        "ENROLLMENT_VERIFIED authority ",
+        "authenticated_startup_pinned_real_sources_execute_once_and_reopen ... ok",
+        "authenticated_startup_wrong_pin_and_personal_domain_refuse_then_recover_without_configuration ... ok",
+        "authenticated_startup_partial_business_open_failure_releases_personal_owner_for_recovery ... ok",
+        "personal_lifecycle_cold_enrollment_exactly_once_and_reopen_execute ... ok",
+        "personal_lifecycle_private_key_refusal_precedes_source_locks_and_recovers ... ok",
+        "personal_lifecycle_cancellation_refuses_without_initializing_and_fresh_context_recovers ... ok",
+        "personal_lifecycle_stale_initial_head_never_adopts_current_journal ... ok",
+        "authenticated_trust_action_uses_current_principal_and_exact_grant ... ok",
         "authenticated_trust_action_retains_outcome_after_cancellation ... ok",
-        "10 passed; 0 failed"
+        "authenticated_trust_action_holds_and_rechecks_revocation ... ok"
       ],
       "required_stderr": []
     },
     {
       "id": "anti-json-capability",
       "command": [
-        "cargo",
-        "test",
-        "--manifest-path",
-        "rust/Cargo.toml",
-        "--offline",
-        "--locked",
-        "-p",
-        "swarm-enrollment-authority",
-        "--doc",
-        "trust_action"
+        "python3",
+        "-B",
+        "tests/trust_enrollment_checks.py",
+        "capability"
       ],
       "expected_exit": 0,
       "required_stdout": [
-        "compile fail",
-        "1 passed; 0 failed"
+        "ENROLLMENT_VERIFIED capability 1",
+        "trust_action::Identity",
+        "compile fail"
       ],
       "required_stderr": []
     }

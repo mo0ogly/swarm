@@ -310,3 +310,43 @@ read–invoke–write chains with fixed labels. A coverage check establishes tha
 a chain including invocation can be fully allowed. The proof covers the pure
 function. Label attribution, transport,
 effect mediation and policy transitions require separate evidence.
+
+### Linux enrollment verification
+
+In `tools/verification/recipes/`, `trust-enrollment-rust.json` checks governance, engine enrollment and Authority. `trust-enrollment-transport-rust.json` checks transports and the browser. Both use the complete names in `tests/trust_enrollment_checks.py`. Missing, repeated or unexpected names, failures and incomplete results fail the target. The library and doctest filters exclude unrelated tests. Authority runs ten cases by default. Three more require the separate test-fixtures profile. Review this list when the test contract changes.
+
+From the repository root, use `python3 -B tests/trust_enrollment_recipe.py NAME OUTPUT` with the recipe name without extension and a fresh absolute path under a private evidence directory. Prepare the registered target, configured fixture area and paths required by `build_storage.py external-run` on admitted external storage. The launcher checks destinations before creation, tells the transport which parent to use and calls `recipe.py run`. Then check `python3 -B tools/verification/recipe.py verify --evidence OUTPUT`.
+
+At one revision, the test presents identical bytes to a valid I3 administrator and the retired bearer. It then requires a distinct refusal for the issuer/subject collision alone, unchanged state and successful preview recovery. These fixtures establish neither real human consent nor a production native effect.
+
+The target must already exist. The launcher checks mount identity and free space before Cargo admission. The doctest must emit exactly one original compile-failure line for Identity.
+
+### Human approval and native mandate isolation in a fixture
+
+On Linux, use the same admitted external storage as the transport recipe.
+Select a fresh private destination on the evidence volume.
+
+```sh
+python3 -B tests/trust_enrollment_recipe.py trust-native-enrolled-rust "$SWARM_ENROLLMENT_OUTPUT/native-enrolled"
+```
+
+The `native_enrolled_mandate` target obtains CLI approval for four distinct
+requests using a synthetic human and the current plan. It requires three simulated
+effects, each bound to its own native execution. Between them B submits a second,
+unused action approved for A. The test checks refusal, unchanged ledger and
+approval, the error family, correlated reply IDs, no publication and B's recovery.
+A then commits the very same action without a fresh approval. The agents wait at a barrier before any effect without changing preflight expiry. The test requires
+`current_personal_and_enrollment` for each approval. The error code alone would be
+ambiguous. In a separate root, an I2 approval cannot raise an
+I1 executor's integrity. Missing or inconsistent responses fail the recipe.
+Keep private output and use a fresh destination after diagnosis. This integration
+test establishes neither real human consent nor the installed version.
+
+### CLI checks on a frozen native candidate
+
+In the basic case of `tests/native_task_mandate.py`, the test process signals
+readiness before mandate preparation. The recipe checks that the response list
+and effect ledger are empty, then supplies all nine intents to the descendant.
+The configured launch preflight lifetime is unchanged. An expired launch,
+missing intent or incomplete collection fails the case. The candidate must be
+bound to its profile receipt.

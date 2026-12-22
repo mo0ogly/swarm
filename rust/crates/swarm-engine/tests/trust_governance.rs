@@ -722,43 +722,120 @@ fn governance_review_new_foreign_root_revoke_is_independent() {
     a.call("public-anchor", &json!({}), "fixture-admin-token");
 }
 
-/// Enrollment mapping declares roles only. It must disable the old local bearer
-/// and reject two aliases of the same issuer/subject without changing storage.
+/// Preview the same bytes with a valid I3 admin and the retired bearer.
+/// A duplicate issuer/subject must independently fail validation. Every
+/// refusal is bracketed by successful previews without a state publication.
 #[test]
 fn governance_enrollment_mapping_has_no_local_token_fallback() {
+    use swarm_engine::{RootStoreError, TrustError};
+
     let f = Fixture::new();
-    f.call("config-apply", &config("local-witness", 0), "");
-    let before = std::fs::read(f.0.join(".swarm/trust-actions.json")).unwrap();
-    let principal = json!({"principal_id":"policy-human","principal_kind":"human","issuer":"urn:fixture:identity","subject":"policy-user"});
-    let mut c = config("enrollment-mapping", 1);
-    c["identities"][3].as_object_mut().unwrap().remove("token");
-    c["identities"][3]["enrollment_principal"] = principal.clone();
-    assert_eq!(f.call("config-preview", &c, "")["applied"], false);
-    assert_eq!(
-        before,
-        std::fs::read(f.0.join(".swarm/trust-actions.json")).unwrap()
-    );
-    f.call("config-apply", &c, "");
-    assert_eq!(
-        f.call("show", &json!({}), "")["identities"][3]["enrollment_principal"],
-        principal
-    );
-    let mut c = config("alias-refusal", 2);
-    for i in [1, 3] {
-        c["identities"][i].as_object_mut().unwrap().remove("token");
-        c["identities"][i]["enrollment_principal"] = principal.clone();
-    }
-    c["identities"][1]["enrollment_principal"]["principal_id"] = "another-alias".into();
+    let state = || std::fs::read(f.0.join(".swarm/trust-actions.json")).unwrap();
+    let old = "fixture-admin-token";
+    let current = "fixture-second-admin-token";
+    let mut mapping = config("local-witness", 0);
+    mapping["identities"].as_array_mut().unwrap().push(json!({
+        "subject":"second-admin", "token":current, "integrity":3, "roles":["admin"]
+    }));
+    f.call("config-apply", &mapping, "");
+    let before = state();
+    let principal = json!({
+        "principal_id":"policy-human", "principal_kind":"human",
+        "issuer":"urn:fixture:identity", "subject":"policy-user"
+    });
+    mapping["event_id"] = "enrollment-mapping".into();
+    mapping["expected_revision"] = 1.into();
+    mapping["identities"][3]
+        .as_object_mut()
+        .unwrap()
+        .remove("token");
+    mapping["identities"][3]["enrollment_principal"] = principal.clone();
+    assert_eq!(f.call("config-preview", &mapping, "")["applied"], false);
+    assert!(state() == before);
     let s = RootStore::open(&f.0, true).unwrap();
-    let before = std::fs::read(f.0.join(".swarm/trust-actions.json")).unwrap();
-    let raw = serde_json::to_vec(&c).unwrap();
-    assert!(s
-        .trust_as_principal("config-preview", &raw, "fixture-admin-token")
-        .is_err());
-    assert!(s.trust("config-preview", &raw, "").is_err());
+    let preview = s
+        .trust_as_principal(
+            "config-preview",
+            &serde_json::to_vec(&mapping).unwrap(),
+            old,
+        )
+        .unwrap();
+    assert!(preview.publication.is_none());
     assert_eq!(
-        before,
-        std::fs::read(f.0.join(".swarm/trust-actions.json")).unwrap()
+        serde_json::from_slice::<Value>(&preview.bytes).unwrap()["applied"],
+        false
     );
     s.close().unwrap();
+    assert!(state() == before);
+
+    f.call("config-apply", &mapping, "");
+    let stored = f.call("show", &json!({}), "");
+    assert_eq!(stored["revision"], 2);
+    assert_eq!(stored["identities"][3]["enrollment_principal"], principal);
+    let before = state();
+    let mut valid = mapping;
+    valid["event_id"] = "alias-preview".into();
+    valid["expected_revision"] = stored["revision"].clone();
+    valid["identities"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("token");
+    valid["identities"][1]["enrollment_principal"] = json!({
+        "principal_id":"another-alias", "principal_kind":"human",
+        "issuer":"urn:fixture:identity", "subject":"approver-user"
+    });
+    let raw = serde_json::to_vec(&valid).unwrap();
+    let s = RootStore::open(&f.0, true).unwrap();
+    let witness = || {
+        let reply = s
+            .trust_as_principal("config-preview", &raw, current)
+            .unwrap();
+        assert!(reply.publication.is_none());
+        let preview: Value = serde_json::from_slice(&reply.bytes).unwrap();
+        assert_eq!(preview["applied"], false);
+        assert_eq!(preview["current_revision"], stored["revision"]);
+        assert_eq!(preview["proposed_revision"], 3);
+        assert_eq!(
+            preview["identities"][1]["enrollment_principal"],
+            valid["identities"][1]["enrollment_principal"]
+        );
+        assert!(state() == before);
+    };
+    witness();
+    assert!(matches!(
+        s.trust_as_principal("config-preview", &raw, old),
+        Err(RootStoreError::Trust(cause)) if matches!(*cause, TrustError::Authorization)
+    ));
+    assert!(state() == before);
+    witness();
+
+    let mut alias = valid.clone();
+    alias["identities"][1]["enrollment_principal"]["subject"] = principal["subject"].clone();
+    let duplicate = serde_json::to_vec(&alias).unwrap();
+    assert!(matches!(
+        s.trust_as_principal("config-preview", &duplicate, current),
+        Err(RootStoreError::Trust(cause)) if matches!(*cause, TrustError::Invalid(_))
+    ));
+    assert!(state() == before);
+    witness();
+
+    let local_witness = || {
+        let reply = s.trust("config-preview", &raw, "").unwrap();
+        assert!(reply.publication.is_none());
+        assert_eq!(
+            serde_json::from_slice::<Value>(&reply.bytes).unwrap()["applied"],
+            false
+        );
+        assert!(state() == before);
+    };
+    local_witness();
+    assert!(matches!(
+        s.trust("config-preview", &duplicate, ""),
+        Err(RootStoreError::Trust(cause)) if matches!(*cause, TrustError::Invalid(_))
+    ));
+    assert!(state() == before);
+    local_witness();
+    s.close().unwrap();
+    assert!(state() == before);
+    assert_eq!(f.call("show", &json!({}), ""), stored);
 }
