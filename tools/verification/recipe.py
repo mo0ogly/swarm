@@ -456,7 +456,9 @@ def check_portability(root, recipe_path):
     recipe_path = Path(recipe_path).resolve()
     data = load_recipe(recipe_path.read_bytes())
     tracked = set(
-        subprocess.check_output(['git', 'ls-files'], cwd=root, text=True).splitlines()
+        item for item in subprocess.check_output(
+            ['git', 'ls-files', '-z'], cwd=root
+        ).decode('utf-8').split('\0') if item
     )
     missing_inputs = []
     for pattern in data['inputs']:
@@ -470,11 +472,19 @@ def check_portability(root, recipe_path):
     untracked_scripts = []
     for step in data['steps']:
         for arg in step['command']:
-            if (arg and not arg.startswith('-') and '/' in arg
-                    and Path(arg).suffix in {'.py', '.sh', '.cjs', '.mjs', '.js'}
-                    and not Path(arg).is_absolute()
-                    and arg not in tracked):
-                untracked_scripts.append(f"{step['id']}:{arg}")
+            if not arg or arg.startswith('-'):
+                continue
+            normalized = arg
+            if normalized.startswith('{root}/'):
+                normalized = normalized[len('{root}/'):]
+            elif normalized.startswith('./'):
+                normalized = normalized[2:]
+            if ('/' in normalized
+                    and Path(normalized).suffix in {'.py', '.sh', '.cjs', '.mjs', '.js'}
+                    and not Path(normalized).is_absolute()):
+                rel = Path(os.path.normpath(normalized)).as_posix()
+                if rel not in tracked:
+                    untracked_scripts.append(f"{step['id']}:{arg}")
     if missing_inputs or untracked_scripts:
         parts = []
         if missing_inputs:

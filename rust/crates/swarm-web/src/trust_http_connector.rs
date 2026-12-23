@@ -130,6 +130,13 @@ pub fn classify_remote_response(
     status: u16,
     body: &[u8],
 ) -> RemoteEffectOutcome {
+    if !swarm_identity_contract::name(expected_key.as_bytes())
+        || !swarm_identity_contract::digest(expected_digest.as_bytes())
+    {
+        return RemoteEffectOutcome::OutcomeUnknown {
+            reason: "local-expected-binding-invalid",
+        };
+    }
     match status {
         200 | 201 => match serde_json::from_slice::<RemoteReceipt>(body) {
             Ok(receipt)
@@ -239,13 +246,20 @@ impl LoopbackEffectClient {
             self.address
         )
         .into_bytes();
+        // Read-only reconciliation: only HTTP 200 with a verified matching
+        // receipt proves Committed, and 409 indicates an in-flight execution.
+        // Unexpected 400/422/201/404/5xx on GET NEVER prove non-execution.
         Ok(match self.exchange(&wire) {
+            Ok((200, body)) => {
+                classify_remote_response(idempotency_key, expected_digest, 200, &body)
+            }
+            Ok((409, _)) => RemoteEffectOutcome::InFlightConcurrent,
             Ok((404, _)) => RemoteEffectOutcome::OutcomeUnknown {
                 reason: "remote-receipt-absent",
             },
-            Ok((status, body)) => {
-                classify_remote_response(idempotency_key, expected_digest, status, &body)
-            }
+            Ok(_) => RemoteEffectOutcome::OutcomeUnknown {
+                reason: "remote-reconcile-status-unexpected",
+            },
             Err(reason) => RemoteEffectOutcome::OutcomeUnknown { reason },
         })
     }
@@ -274,17 +288,44 @@ impl LoopbackEffectClient {
             .position(|window| window == b"\r\n\r\n")
             .ok_or("http1-response-truncated")?;
         let head = std::str::from_utf8(&raw[..split]).map_err(|_| "http1-head-utf8")?;
-        let status_line = head.lines().next().ok_or("http1-status-missing")?;
+        let mut lines = head.split("\r\n");
+        let status_line = lines.next().ok_or("http1-status-missing")?;
         let mut parts = status_line.split_whitespace();
         let version = parts.next().ok_or("http1-version-missing")?;
         if version != "HTTP/1.1" && version != "HTTP/1.0" {
             return Err("http1-version-invalid");
         }
-        let status: u16 = parts
-            .next()
-            .and_then(|code| code.parse().ok())
-            .ok_or("http1-status-invalid")?;
-        Ok((status, raw[split + 4..].to_vec()))
+        let code = parts.next().ok_or("http1-status-invalid")?;
+        if code.len() != 3 || !code.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err("http1-status-invalid");
+        }
+        let status: u16 = code.parse().map_err(|_| "http1-status-invalid")?;
+        let mut content_length: Option<usize> = None;
+        for line in lines {
+            if let Some((name, value)) = line.split_once(':') {
+                let lower = name.trim().to_ascii_lowercase();
+                if lower == "transfer-encoding" {
+                    return Err("http1-transfer-encoding-unsupported");
+                }
+                if lower == "content-length" {
+                    let parsed: usize = value
+                        .trim()
+                        .parse()
+                        .map_err(|_| "http1-content-length-invalid")?;
+                    if content_length.is_some_and(|prior| prior != parsed) {
+                        return Err("http1-content-length-conflict");
+                    }
+                    content_length = Some(parsed);
+                }
+            }
+        }
+        let body = raw[split + 4..].to_vec();
+        if let Some(expected_len) = content_length {
+            if body.len() != expected_len {
+                return Err("http1-body-length-mismatch");
+            }
+        }
+        Ok((status, body))
     }
 }
 
@@ -370,6 +411,18 @@ mod tests {
             classify_remote_response("k1", DIGEST, 200, b"not-json"),
             RemoteEffectOutcome::OutcomeUnknown {
                 reason: "remote-receipt-invalid-json"
+            }
+        );
+        assert_eq!(
+            classify_remote_response("", DIGEST, 200, ok_body.as_bytes()),
+            RemoteEffectOutcome::OutcomeUnknown {
+                reason: "local-expected-binding-invalid"
+            }
+        );
+        assert_eq!(
+            classify_remote_response("k1", "not-a-digest", 200, ok_body.as_bytes()),
+            RemoteEffectOutcome::OutcomeUnknown {
+                reason: "local-expected-binding-invalid"
             }
         );
     }

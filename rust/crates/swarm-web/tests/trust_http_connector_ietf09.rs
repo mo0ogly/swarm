@@ -93,6 +93,15 @@ fn handle_client(mut stream: TcpStream, state: &Arc<Mutex<SimulatedIetf09Ledger>
     };
     if method == "GET" && path.starts_with("/receipts/") {
         let key = &path["/receipts/".len()..];
+        if key == "unexpected-422-key" {
+            write_json(
+                &mut stream,
+                422,
+                "Unprocessable Content",
+                &json!({"error": "unexpected-on-get"}),
+            );
+            return;
+        }
         let guard = state.lock().unwrap();
         if let Some((_, receipt_id, action_digest)) = guard.entries.get(key) {
             write_json(
@@ -317,6 +326,16 @@ fn loopback_ietf09_connector_commit_replay_422_409_drop_and_reconcile() {
         absent,
         RemoteEffectOutcome::OutcomeUnknown {
             reason: "remote-receipt-absent",
+        }
+    );
+
+    // 8. An unexpected 422 on read-only GET /receipts/{key} MUST stay OutcomeUnknown,
+    // never FingerprintMismatch (which would falsely imply no remote commit occurred).
+    let unexpected = client.reconcile("unexpected-422-key", digest_b).unwrap();
+    assert_eq!(
+        unexpected,
+        RemoteEffectOutcome::OutcomeUnknown {
+            reason: "remote-reconcile-status-unexpected",
         }
     );
 

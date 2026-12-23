@@ -7,8 +7,8 @@
     },
     "items": [
       {
-        "fr": "Actions de confiance HTTP : en-tête facultatif Idempotency-Key (chaîne RFC 8941 entre guillemets) validé sur POST request avant ouverture du Root, avec compatibilité des clients JSON sans en-tête, tests filaires HTTP/1 sur boucle locale, contrat loopback IETF HTTPAPI -09 (422/409/reconciliation) et contrôle de portabilité des recettes (`recipe.py check-portability`). Aucune sortie internet distante activée.",
-        "en": "Trust HTTP actions: optional Idempotency-Key header (RFC 8941 quoted string) validated on POST request before opening the Root, preserving headerless JSON clients, real loopback HTTP/1 framing tests, IETF HTTPAPI -09 loopback connector contract (422/409/reconciliation) and recipe portability checks (`recipe.py check-portability`). No external internet egress enabled."
+        "fr": "Actions de confiance HTTP : en-tête facultatif Idempotency-Key (chaîne RFC 8941 entre guillemets) validé sur POST request avant ouverture du Root, avec compatibilité des clients JSON sans en-tête, tests filaires HTTP/1 sur boucle locale, contrat loopback IETF HTTPAPI -09 (422/409/réconciliation) et contrôle de portabilité des recettes (« recipe.py check-portability »). Aucune sortie internet distante activée.",
+        "en": "Trust HTTP actions: optional Idempotency-Key header (RFC 8941 quoted string) validated on POST request before opening the Root, preserving headerless JSON clients, real loopback HTTP/1 framing tests, IETF HTTPAPI -09 loopback connector contract (422/409/reconciliation) and recipe portability checks (\"recipe.py check-portability\"). No external internet egress enabled."
       },
       {
         "fr": "Aide du choix de fournisseur de l’assistant de page : les adaptateurs sont désignés par Claude, Codex ou GLM. Le routage et les fournisseurs configurés ne changent pas.",
