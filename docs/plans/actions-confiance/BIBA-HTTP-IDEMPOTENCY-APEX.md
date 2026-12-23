@@ -333,4 +333,9 @@ code de production (`idempotency.rs` et raccord `trust.rs`) et a émis
 - Étape 2 (`protected-trust-request-and-synthetic-effect`) : **PASS** (`1 passed; 0 failed; 0 ignored`, 10,73 s).
 - Nettoyage vérifié : aucun répertoire `trust-http-*` dans `/run/media/fpizzi/SWARM2/tmp/` ni `runner-tmp/`.
 - Contre-revue indépendante (`fe20255c-5f08-4907-b0f4-fdb39daf2a67`) : verdict **`approve`** sur les empreintes finales ci-dessus (M1, m1–m3 et O1 résolus, aucun défaut introduit ; le dossier `SWARM2` reste hors du sandbox de lecture du réviseur, vérifié par `recipe.py verify` côté coordinateur).
-- Reste ouvert pour H5 : validation finale Fabrice, fusion/livraison locale (hors binaire externe précompilé `dev.513`) et report Obsidian externe.
+- **Fusion dans `main` — 23 décembre 2026** (autorisation explicite Fabrice : push, merge et rapports Obsidian) :
+  - PR [#293](https://github.com/mo0ogly/swarm/pull/293) fusionnée dans `origin/main` au commit **`89e6edc87648397999aea2588507b336345e7440`** (commits portés : `8c2c75d4fa` + alignement recette `main` `ed42803d19`, sur base `40a2063ecc`).
+  - Recette `biba-http-idempotency` vérifiée directement sur le worktree `origin/main` (`ed42803d19`) : `/run/media/fpizzi/SWARM2/swarm-evidence/biba-http-idempotency-pr293-20261223T1343Z` (`recipe.py verify` = `VERIFIED`/`PASS`, `result.json` SHA-256 `78009def94d17dcb83c22fd884e4b2356035663bb82788cf155b0b910fb935e7`).
+  - CI GitHub Actions (run [`51334215646`](https://github.com/mo0ogly/swarm/actions/runs/51334215646)) : `CI/install` **PASS** (8m 55s) et `CI/checks` **PASS** (39m 16s).
+  - Rapports Obsidian actualisés dans `Swarm.md` et `BIBA — Validation dans Swarm.md`.
+  - Limite maintenue : installation locale non modifiée (`deploy/local-web.json` pointe sur le binaire précompilé externe `dev.513`, et la copie locale `claude/security-design` porte d'autres chantiers dirty non livrés).

@@ -92,5 +92,13 @@ rustdoc). All items were fixed:
 Independent re-review (`fe20255c-5f08-4907-b0f4-fdb39daf2a67`) returned **`approve`**
 on the final verified hashes (M1, m1–m3, O1 resolved; external SWARM2 receipt
 verified by `recipe.py verify` outside the reviewer's read-only sandbox).
-Remaining for H5: Fabrice acceptance, local delivery/merge qualification, and
-external Obsidian tracking update.
+Merged into `origin/main` via PR [#293](https://github.com/mo0ogly/swarm/pull/293)
+at commit **`89e6edc87648397999aea2588507b336345e7440`** (after aligning
+`biba-http-idempotency.json` to `main` recipe conventions in `ed42803d19`), with
+`CI/install` (8m 55s) and `CI/checks` (39m 16s) passing in run
+[`51334215646`](https://github.com/mo0ogly/swarm/actions/runs/51334215646) and
+direct `main`-base SWARM2 recipe proof
+`/run/media/fpizzi/SWARM2/swarm-evidence/biba-http-idempotency-pr293-20261223T1343Z`
+(`VERIFIED`/`PASS`, `result.json` SHA-256 `78009def…`). Obsidian reports updated
+in `Swarm.md` and `BIBA — Validation dans Swarm.md`. Local prebuilt server
+(`dev.513`) was not rebuilt or restarted.
