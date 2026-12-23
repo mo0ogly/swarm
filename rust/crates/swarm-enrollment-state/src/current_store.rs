@@ -1080,6 +1080,127 @@ impl std::fmt::Debug for CurrentJournal {
 }
 
 impl CurrentJournal {
+    /// Create or idempotently complete an unpublished staged v2 WAL journal
+    /// containing only the exact independently pinned initial genesis frame
+    /// `initial_frame` producing `expected_head`.
+    ///
+    /// Verifies `initial_frame` against `(authority, project, genesis)` before
+    /// touching disk and requires an absolute path. When `allow_existing_resume`
+    /// is false, creates a fresh `0600` regular file (`O_CREAT | O_EXCL`, never
+    /// following symlinks) and refuses `Error::Exists` if already present. When
+    /// `allow_existing_resume` is true, accepts an existing non-symlink `0600`
+    /// single-link regular file without resetting divergent history. Enables
+    /// WAL mode, initializes the v2 schema when empty, applies `[initial_frame]`
+    /// at genesis (exact replay only at `expected_head`), checkpoints WAL with
+    /// `TRUNCATE` (refusing busy checkpoints), and explicitly closes SQLite
+    /// preserving any `Error::Close`. Caller owns parent `0700` protection,
+    /// `fsync` and atomic publication.
+    pub fn create_staged_initial(
+        ctx: &Context,
+        path: &Path,
+        authority: current::Authority,
+        project: [u8; 32],
+        initial_frame: &[u8],
+        expected_head: &current::Head,
+        allow_existing_resume: bool,
+    ) -> Result<(), Error> {
+        ctx.check()?;
+        if !path.is_absolute() {
+            return Err(Error::Context);
+        }
+        let genesis = current::Head::genesis();
+        let verified = current::verify_change(initial_frame, &authority, project, &genesis)
+            .map_err(Error::CurrentWire)?;
+        if &verified.next_head() != expected_head {
+            return Err(Error::Head);
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(path)
+            {
+                Ok(file) => drop(file),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if !allow_existing_resume {
+                        return Err(Error::Exists);
+                    }
+                    let meta = std::fs::symlink_metadata(path).map_err(Error::Io)?;
+                    if meta.file_type().is_symlink()
+                        || !meta.file_type().is_file()
+                        || (meta.mode() & 0o7777) != 0o600
+                        || meta.nlink() != 1
+                    {
+                        return Err(Error::Context);
+                    }
+                }
+                Err(e) => return Err(Error::Io(e)),
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)
+            {
+                Ok(file) => drop(file),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if !allow_existing_resume {
+                        return Err(Error::Exists);
+                    }
+                }
+                Err(e) => return Err(Error::Io(e)),
+            }
+        }
+
+        let db = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
+                | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
+                | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
+        )?;
+        let core = JournalCore::new(authority, project);
+        let result = (|| -> Result<(), Error> {
+            Journal::configure(ctx, &db)?;
+            let mode: String = db.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
+            if mode != "wal" {
+                return Err(Error::Context);
+            }
+            match core.initialize_unpublished(ctx, &db) {
+                Ok(()) => (),
+                Err(Error::Exists) if allow_existing_resume => (),
+                Err(e) => return Err(e),
+            }
+            let head = core.apply_batch(ctx, &db, &genesis, &[initial_frame])?;
+            if &head != expected_head {
+                return Err(Error::Head);
+            }
+            let (busy, _, _): (i64, i64, i64) = db.query_row(
+                "PRAGMA wal_checkpoint(TRUNCATE)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+            if busy != 0 {
+                return Err(Error::Busy);
+            }
+            Ok(())
+        })();
+        match (result, db.close()) {
+            (Ok(()), Ok(())) => Ok(()),
+            (Ok(()), Err((_, close))) => Err(Error::Sqlite(close)),
+            (Err(cause), Ok(())) => Err(cause),
+            (Err(cause), Err((_, close))) => Err(Error::Close {
+                cause: Box::new(cause),
+                close,
+            }),
+        }
+    }
+
     /// Open an existing private absolute WAL path without following a final
     /// symlink, verify `journal_mode = wal` and full signed v2 history against
     /// caller-pinned `(authority, project)`. Preserves initialization and close

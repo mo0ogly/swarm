@@ -576,6 +576,13 @@ impl HybridServiceArtifact {
         &self.personal_ml_seed
     }
 
+    /// Compute the canonical SHA-256 hex pin of the encoded service-only handoff
+    /// without exposing private seed bytes outside the temporary zeroizing buffer.
+    pub fn pin(&self) -> Result<String, Error> {
+        let raw = self.encode_private()?;
+        Ok(sha256_hex(&raw))
+    }
+
     /// Encode the closed service-only handoff frame into one zeroizing buffer.
     pub fn encode_private(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
         let doc_bytes =
