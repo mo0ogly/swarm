@@ -17,16 +17,17 @@ struct RequestKey {
 /// POST request and only when its single quoted ASCII identifier exactly
 /// matches the command's internal key. Invalid form, multiple occurrences,
 /// unsupported operation or disagreement refuse before opening the Root.
-/// A missing header preserves legacy JSON clients. This pure binding neither
-/// authenticates the caller nor performs replay, IO, mutation or any effect.
+/// Returns `Ok(true)` when a valid header was supplied and bound, or
+/// `Ok(false)` when absent (preserving legacy JSON clients). This pure binding
+/// neither authenticates the caller nor performs replay, IO, mutation or effect.
 pub(super) fn validate(
     request: &Request<Vec<u8>>,
     operation: &str,
-) -> Result<(), HttpServiceError> {
+) -> Result<bool, HttpServiceError> {
     let values = request.headers().get_all("idempotency-key");
     let mut values = values.iter();
     let Some(value) = values.next() else {
-        return Ok(());
+        return Ok(false);
     };
     if values.next().is_some() {
         return Err(HttpServiceError::Refused(
@@ -56,7 +57,7 @@ pub(super) fn validate(
             "trust-idempotency-header-mismatch",
         ));
     }
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -77,9 +78,18 @@ mod tests {
 
     #[test]
     fn absent_header_preserves_legacy_callers() {
-        assert!(validate(&req(Method::POST, &[], b"{}"), "request").is_ok());
-        assert!(validate(&req(Method::POST, &[], b"{}"), "commit").is_ok());
-        assert!(validate(&req(Method::GET, &[], b""), "show").is_ok());
+        assert_eq!(
+            validate(&req(Method::POST, &[], b"{}"), "request").unwrap(),
+            false
+        );
+        assert_eq!(
+            validate(&req(Method::POST, &[], b"{}"), "commit").unwrap(),
+            false
+        );
+        assert_eq!(
+            validate(&req(Method::GET, &[], b""), "show").unwrap(),
+            false
+        );
     }
 
     #[test]
@@ -88,7 +98,10 @@ mod tests {
         for key in ["k", "http-intent_1", max_key.as_str()] {
             let header = HeaderValue::from_str(&format!("\"{key}\"")).unwrap();
             let body = format!("{{\"idempotency_key\":\"{key}\",\"amount_minor\":450}}");
-            assert!(validate(&req(Method::POST, &[header], body.as_bytes()), "request").is_ok());
+            assert_eq!(
+                validate(&req(Method::POST, &[header], body.as_bytes()), "request").unwrap(),
+                true
+            );
         }
     }
 

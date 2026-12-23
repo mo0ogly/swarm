@@ -58,7 +58,7 @@ impl NativeHttpService {
         swarm_engine::check_command_input_size(r.body()).map_err(HttpServiceError::Input)?;
         if r.headers().get_all(http::header::AUTHORIZATION).iter().count()>1 { return Err(HttpServiceError::Refused("trust-authentication-header")); }
         // Retain original command bytes; the Trust engine owns durable replay.
-        idempotency::validate(r, op)?;
+        let has_idempotency_header = idempotency::validate(r, op)?;
         if matches!(*r.method(), Method::GET | Method::HEAD)
             && (r.uri().query().is_some() || !r.body().is_empty())
         {
@@ -112,10 +112,10 @@ impl NativeHttpService {
                 let mut password=zeroize::Zeroizing::new(Vec::new());
                 URL_SAFE_NO_PAD.decode_vec(encoded, &mut password).map_err(|_|HttpServiceError::Refused("trust-enrollment-credential"))?;
                 if password.is_empty() { return Err(HttpServiceError::Refused("trust-enrollment-credential")); }
-                source.call(&store,op,r.body(),password.as_slice()).map_err(|e|root("trust-enrollment-command",e))?
+                source.call(&store,op,r.body(),password.as_slice()).map_err(|e|root(if op=="request"&&has_idempotency_header{"trust-enrollment-keyed-request"}else{"trust-enrollment-command"},e))?
             } else if authorization.is_empty() || authorization.starts_with("Bearer ") {
                 store.trust_as_principal(op, r.body(), authorization.strip_prefix("Bearer ").unwrap_or(""))
-                    .map_err(|e| root("trust-command", e))?
+                    .map_err(|e| root(if op == "request" && has_idempotency_header { "trust-keyed-request" } else { "trust-command" }, e))?
             } else { return Err(HttpServiceError::Refused("trust-authentication-scheme")); };
             if let Some(source)=self.trust_enrollment.as_ref().filter(|_|op=="show") {
                 let mut view:serde_json::Value=serde_json::from_slice(&reply.bytes).map_err(HttpServiceError::ResponseJson)?;

@@ -7489,5 +7489,8 @@
   "La correction concerne une tentative précédente.": "The correction concerns a previous attempt.",
   "Le rapport concerne une autre tentative.": "The report concerns another attempt.",
   "La consigne n’est pas citée dans le rapport vérifié.": "The instruction is not cited in the verified report.",
-  "Rapport non vérifié.": "Report not verified."
+  "Rapport non vérifié.": "Report not verified.",
+  "Conflit HTTP Idempotency-Key (requête discordante avec en-tête)": "HTTP Idempotency-Key conflict (discordant request with header)",
+  "409 Conflict (défaut historique)": "409 Conflict (historical default)",
+  "422 Unprocessable Entity (opt-in IETF HTTPAPI -09)": "422 Unprocessable Entity (IETF HTTPAPI -09 opt-in)"
 }

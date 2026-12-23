@@ -30,6 +30,7 @@ impl Serialize for ConfigDigest<'_> {
         let c = self.0;
         let mut map = s.serialize_map(None)?;
         if let Some(policy)=&c.role_separation{map.serialize_entry("role_separation",policy)?;}
+        if let Some(policy)=&c.http_idempotency{map.serialize_entry("http_idempotency",policy)?;}
         for key in [
             "kernel_observation",
             "kernel_check",
@@ -96,6 +97,7 @@ pub(crate) fn change(
     }
     c.policy.validate().map_err(E::Invalid)?;
     if let Some(policy)=&c.role_separation{policy.validate_shape()?;}
+    if let Some(policy)=&c.http_idempotency{policy.validate()?;}
     // Unported policy configuration cannot silently become effective. Validate
     // supplied structure even for a replay, and permit only byte-identical
     // inactive retained blocks (or null/omission preserving an existing block).
@@ -144,6 +146,8 @@ pub(crate) fn change(
     proposed.identities = identities;
     if let Some(policy)=c.role_separation{proposed.role_separation=Some(policy);}
     if let Some(policy)=&proposed.role_separation{policy.validate(&proposed.identities)?;}
+    if let Some(policy)=c.http_idempotency{proposed.http_idempotency=Some(policy);}
+    if let Some(policy)=&proposed.http_idempotency{policy.validate()?;}
     let controls = proposed.controls()?;
     for (name, value) in c.extensions {
         if !controls.contains_key(&name) && !matches!(name.as_str(), "oidc" | "workloads") {
@@ -162,6 +166,7 @@ pub(crate) fn change(
         let public = proposed.public()?;
         let mut value=json!({"schema_version":1,"current_revision":st.revision,"proposed_revision":next,"policy":proposed.policy,"identities":public["identities"],"identity_count":proposed.identities.len(),"applied":false});
         if let Some(policy)=public.get("role_separation"){value["role_separation"]=policy.clone();}
+        if let Some(policy)=public.get("http_idempotency"){value["http_idempotency"]=policy.clone();}
         // Go's preview projects the effective data policy (supplied or stored,
         // defaulted when nil) so an operator sees the admission path that the
         // proposal would activate before applying it.
@@ -175,6 +180,7 @@ pub(crate) fn change(
         .map_err(|_| E::Invalid("horloge non représentable"))?;
     proposed.history.push(json!({"revision":next,"policy":proposed.policy,"actor":operator,"reason":c.reason,"event_id":c.event_id,"at":at}));
     if let Some(policy)=&proposed.role_separation{proposed.history.last_mut().ok_or(E::Integrity("trust-history-missing"))?["role_separation"]=serde_json::to_value(policy)?;}
+    if let Some(policy)=&proposed.http_idempotency{proposed.history.last_mut().ok_or(E::Integrity("trust-history-missing"))?["http_idempotency"]=serde_json::to_value(policy)?;}
     for field in ["oidc_pending", "oidc_sessions", "workload_sessions"] {
         proposed.extensions.remove(field);
     }

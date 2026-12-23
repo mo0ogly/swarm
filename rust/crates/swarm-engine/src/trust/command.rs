@@ -95,6 +95,8 @@ pub(crate) struct Command {
 pub(crate) struct ConfigChange {
     #[serde(default,deserialize_with="super::separation::present")]
     pub role_separation:Option<super::separation::RoleSeparation>,
+    #[serde(default,deserialize_with="super::http_idempotency::present")]
+    pub http_idempotency:Option<super::http_idempotency::HttpIdempotencyPolicy>,
     pub schema_version: i64,
     pub event_id: String,
     pub expected_revision: i64,
@@ -168,6 +170,7 @@ impl ConfigChange {
                 "identities",
                 "reason",
                 "role_separation",
+                "http_idempotency",
             ],
         )?;
         Ok(c)

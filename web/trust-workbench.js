@@ -15,7 +15,7 @@
   /** Show exactly one known group with roving keyboard focus; no remote action. */
   function select(key){for(const [name,{button,panel}]of panels){const on=key===name;button.setAttribute('aria-selected',String(on));button.tabIndex=on?0:-1;panel.hidden=!on}}
   const policy=document.getElementById('policy'),technical=policy?.nextElementSibling,separation=document.getElementById('separation')?.closest('label'),ids=document.getElementById('identities')?.closest('label');
-  const groups={biba:[policy,technical,separation],blp:[document.getElementById('blp-settings')],roles:[document.getElementById('trust-role-settings')],identities:[ids,ids?.nextElementSibling],keys:[document.getElementById('trust-signing-enabled')?.closest('fieldset')]};
+  const groups={biba:[policy,technical,separation,document.getElementById('trust-http-idempotency-setting')],blp:[document.getElementById('blp-settings')],roles:[document.getElementById('trust-role-settings')],identities:[ids,ids?.nextElementSibling],keys:[document.getElementById('trust-signing-enabled')?.closest('fieldset')]};
   const anchor=document.getElementById('admin-message');form.insertBefore(bar,anchor);for(const [name,nodes]of Object.entries(groups)){const panel=panels.get(name).panel;for(const node of nodes)if(node)panel.append(node);form.insertBefore(panel,anchor)}select('biba');
  }
  /** Recorded transaction state → badge tone. Unknown codes stay neutral. */

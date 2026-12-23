@@ -136,13 +136,21 @@ caractères de l'identifiant métier (ASCII alphanumérique, `-`, `_`). Les
 en-têtes dupliqués, mal formés, discordants, présents sur une autre opération
 Trust, ou associés à un JSON sans `idempotency_key` valide produisent un refus
 HTTP 400 avant ouverture du Root (`trust-idempotency-header-*` ou
-`web-document-invalid`). La validation métier et le conflit HTTP 409 restent
-gérés par le moteur. `event_id`, l'accord, l'identité et les identifiants de
-`commit` et `reconcile` restent requis comme auparavant. Le registre du Root
-conserve sa clé et son reçu simulé, sans nouvelle purge.
-Voir le [contrat et les limites](plans/actions-confiance/BIBA-HTTP-IDEMPOTENCY-APEX.md).
-Recette permanente disponible (`biba-http-idempotency`) ; revue indépendante et
-qualification de livraison restent requises.
+`web-document-invalid`). La validation métier et le conflit HTTP 409 restent gérés par le moteur par
+défaut. Une politique persistée optionnelle `http_idempotency.conflict_status`
+(`409` par défaut lorsqu’elle est absente ou réglée à `409`, `422` en opt-in
+IETF HTTPAPI -09, administrable par `config-preview`/`config-apply` et dans
+l’Administration Biba) permet de renvoyer `422 Unprocessable Entity` avec le
+même code `idempotency_conflict` uniquement lorsqu’une requête `POST request`
+porte l’en-tête `Idempotency-Key` sur un contenu discordant ; les requêtes sans
+en-tête conservent `409 Conflict`. Toute autre valeur que `409` ou `422` (y
+compris `null` ou champ inconnu) refuse HTTP 400 sans mutation. `event_id`,
+l'accord, l'identité et les identifiants de `commit` et `reconcile` restent
+requis comme auparavant. Le registre du Root conserve sa clé et son reçu simulé,
+sans nouvelle purge. Voir le
+[contrat et les limites](plans/actions-confiance/BIBA-HTTP-IDEMPOTENCY-APEX.md)
+et la [qualification `REDDIT-SWARM-QUALIF R1`](plans/actions-confiance/REDDIT-SWARM-QUALIF-R1-APEX.md).
+Recettes permanentes disponibles (`biba-http-idempotency`, `reddit-swarm-qualif-r1`).
 
 ## Confidentialité Bell-LaPadula — administration de politique, sans contrôle d’exécution
 

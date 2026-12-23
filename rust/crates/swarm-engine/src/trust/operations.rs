@@ -807,6 +807,11 @@ pub(crate) fn execute<'a>(
                     text(a, "idempotency_key") == cmd.idempotency_key
                         && text(a, "content_digest") != content
                 }) {
+                    if st.http_idempotency.is_some_and(|policy| {
+                        policy.conflict_status == super::http_idempotency::CONFLICT_STATUS_422
+                    }) {
+                        return Err(E::IdempotencyConflictHttp422);
+                    }
                     return Err(E::Conflict("idempotency_conflict"));
                 }
                 let id = format!("act-{}", &content[..20]);

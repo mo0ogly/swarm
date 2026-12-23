@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "id": "reddit-swarm-qualif-r1",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/*/Cargo.toml",
+    "rust/crates/*/src/**/*",
+    "rust/crates/swarm-engine/config/*.json",
+    "rust/crates/swarm-web/tests/reddit_r1_qualification.rs",
+    "web/**/*",
+    "frontend/engine-settings/*",
+    "version_history.json",
+    "config/*.json",
+    "locales/*.json",
+    "tests/fixture_area.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tools/verification/recipe.py",
+    "tools/verification/recipes/reddit-swarm-qualif-r1.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "reddit-r1-six-scenario-qualification",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-web",
+        "--test",
+        "reddit_r1_qualification",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test reddit_r1_h01b_observed_original_vs_mediated_summary ... ok",
+        "test reddit_r1_p1_07_contract_recipient_and_delegation_narrowing ... ok",
+        "test reddit_r1_h05_version_decision_effect_binding ... ok",
+        "test reddit_r1_h06_d01_authority_separation_and_root_isolation ... ok",
+        "test reddit_r1_p0_02_h04_unknown_outcome_reopen_and_reconciliation ... ok",
+        "test reddit_r1_couverture_authoritative_audit_and_explicit_limits ... ok",
+        "6 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

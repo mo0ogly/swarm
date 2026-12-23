@@ -7,6 +7,10 @@
     },
     "items": [
       {
+        "fr": "Actions de confiance HTTP : politique persistée optionnelle http_idempotency.conflict_status (409 historique par défaut ou 422 opt-in IETF HTTPAPI -09 sur requête discordante avec en-tête Idempotency-Key, éditable dans Administration Biba et config-preview/config-apply) et qualification technique déterministe REDDIT-SWARM-QUALIF R1 (6 scénarios isolés H01b, P1-07, H05, H06/D01, P0-02/H04, COUVERTURE avec recette permanente dédiée).",
+        "en": "Trust HTTP actions: optional persisted http_idempotency.conflict_status policy (409 historical default or 422 IETF HTTPAPI -09 opt-in on discordant keyed Idempotency-Key requests, editable in Biba Administration and config-preview/config-apply) and deterministic REDDIT-SWARM-QUALIF R1 technical qualification (6 isolated scenarios H01b, P1-07, H05, H06/D01, P0-02/H04, COUVERTURE with a dedicated permanent recipe)."
+      },
+      {
         "fr": "Actions de confiance HTTP : en-tête facultatif Idempotency-Key (chaîne RFC 8941 entre guillemets) validé sur POST request avant ouverture du Root, avec compatibilité des clients JSON sans en-tête, tests filaires HTTP/1 sur boucle locale, contrat loopback IETF HTTPAPI -09 (422/409/réconciliation) et contrôle de portabilité des recettes (« recipe.py check-portability »). Aucune sortie internet distante activée.",
         "en": "Trust HTTP actions: optional Idempotency-Key header (RFC 8941 quoted string) validated on POST request before opening the Root, preserving headerless JSON clients, real loopback HTTP/1 framing tests, IETF HTTPAPI -09 loopback connector contract (422/409/reconciliation) and recipe portability checks (\"recipe.py check-portability\"). No external internet egress enabled."
       },

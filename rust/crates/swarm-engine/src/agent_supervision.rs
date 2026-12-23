@@ -228,6 +228,7 @@ impl Control<'_> {
                     RootStoreError::Trust(cause) => matches!(cause.as_ref(),
                         crate::TrustError::Authorization | crate::TrustError::Data(_)
                         | crate::TrustError::Invalid(_) | crate::TrustError::Conflict(_)
+                        | crate::TrustError::IdempotencyConflictHttp422
                         | crate::TrustError::Unsupported(_)),
                     _ => false,
                 };
