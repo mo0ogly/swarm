@@ -3,7 +3,7 @@
 //! and `CurrentJournal` v2 WAL. No production CLI, `PersonalLifecycle` cutover,
 //! external freshness witness or PRE-02 operational authority is implied.
 use super::{
-    commitment::{self, Batch, EnrollmentParent, JournalPin, Parent},
+    commitment::{self, Batch, EnrollmentParent, JournalPin, ObservationRequest, Parent},
     declaration::{HybridStartupInputs, PreparedHybridStartup},
 };
 use crate::personal;
@@ -244,6 +244,19 @@ impl fmt::Debug for RecoverError {
 impl StdError for RecoverError {
     fn source(&self) -> Option<&(dyn StdError + 'static)> {
         Some(&self.cause)
+    }
+}
+
+/// One-shot verifier-side challenge owner for an independent hybrid observer.
+/// Non-Clone, non-Serialize and redacted in `Debug`. Consumed on the first
+/// `verify_observation` call (success or failure) so a challenge can never be
+/// replayed or probed twice. Does not establish physical observer independence.
+pub struct ObserverChallenge<'a>(ObservationRequest<'a>);
+
+impl fmt::Debug for ObserverChallenge<'_> {
+    /// Fixed redacted label; omits challenge bytes, commitment digest and head.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ObserverChallenge { <one-shot> }")
     }
 }
 
@@ -586,6 +599,87 @@ impl HybridEnrollmentCoordinator {
                 &self.documents,
                 inputs.personal_journal_path(),
                 inputs.issuer_authority(),
+            )
+            .map_err(|err| RecoverError {
+                cause: err.cause,
+                cleanup: err.cleanup,
+            })
+    }
+
+    /// Issue a one-shot 32-byte OS challenge bound to the durably read
+    /// `personal-pending-v2.bin` commitment `C` and locally confirmed WAL head
+    /// `H2`. Rejects any observer sharing its Ed25519 or ML-DSA-65 key half
+    /// with the personal journal authority or detached approval issuer, and
+    /// refuses OS randomness errors without fallback. Never writes or signs.
+    pub fn issue_observation<'a>(
+        &self,
+        files_ctx: &store::Context,
+        journal_ctx: &state::Context,
+        bootstrap: &personal::Bootstrap,
+        lot: &str,
+        observer: &'a current::Authority,
+    ) -> Result<(ObserverChallenge<'a>, [u8; 32]), RecoverError> {
+        let batch = self.batch(bootstrap, lot).map_err(|cause| RecoverError {
+            cause,
+            cleanup: None,
+        })?;
+        let inputs = self.startup.inputs();
+        let (request, nonce) = batch
+            .issue_observed_intent(
+                files_ctx,
+                journal_ctx,
+                &self.documents,
+                inputs.personal_journal_path(),
+                inputs.issuer_authority(),
+                observer,
+            )
+            .map_err(|err| RecoverError {
+                cause: err.cause,
+                cleanup: err.cleanup,
+            })?;
+        Ok((ObserverChallenge(request), nonce))
+    }
+
+    /// Consume `challenge` once and verify an external hybrid observer receipt
+    /// (`Ed25519 + ML-DSA-65` under `swarm-personal-observed-v1`) against the
+    /// durably read `personal-pending-v2.bin` originals and read-only WAL `H2`.
+    /// Already spent challenges fail immediately with `Error::Spent` before IO.
+    /// Never writes, signs or retries; physical observer separation stays PRE-02.
+    pub fn verify_observation(
+        &self,
+        files_ctx: &store::Context,
+        journal_ctx: &state::Context,
+        bootstrap: &personal::Bootstrap,
+        lot: &str,
+        challenge: &mut ObserverChallenge<'_>,
+        witness_signature: &[u8],
+    ) -> Result<current::Head, RecoverError> {
+        if !challenge.0.has_pending() {
+            return Err(RecoverError {
+                cause: commitment::Error::Spent,
+                cleanup: None,
+            });
+        }
+        let batch = match self.batch(bootstrap, lot) {
+            Ok(batch) => batch,
+            Err(cause) => {
+                challenge.0.consume();
+                return Err(RecoverError {
+                    cause,
+                    cleanup: None,
+                });
+            }
+        };
+        let inputs = self.startup.inputs();
+        batch
+            .verify_observed_intent(
+                files_ctx,
+                journal_ctx,
+                &self.documents,
+                inputs.personal_journal_path(),
+                inputs.issuer_authority(),
+                &mut challenge.0,
+                witness_signature,
             )
             .map_err(|err| RecoverError {
                 cause: err.cause,
@@ -1065,5 +1159,183 @@ mod tests {
         ));
         coord4.close().unwrap();
         b4.parent_writer.close().unwrap();
+    }
+
+    #[cfg(feature = "journal-test-fixtures")]
+    #[test]
+    fn hybrid_coordinator_verifies_one_shot_observer_receipt_and_refuses_replay() {
+        use crate::authenticated_startup::hybrid::commitment::{
+            inject_draw_error, observation, RECEIPT_DOMAIN,
+        };
+
+        let ctx = state::Context::new();
+        let files_ctx = store::Context::new();
+
+        let b1 = build_bench(&ctx, "observer-valid");
+        let startup = load_hybrid_startup(
+            b1.decl_path.to_str().unwrap(),
+            &b1.decl_pin,
+            &b1.ed_seed_path,
+            &b1.ml_seed_path,
+        )
+        .unwrap();
+        let coord = HybridEnrollmentCoordinator::open(&ctx, startup, None).unwrap();
+        let receipt = coord
+            .enroll_once(&files_ctx, &ctx, &b1.bootstrap, b1.lot, &b1.account_body, &b1.approval)
+            .unwrap();
+        coord.close().unwrap();
+
+        // Reopen fresh coordinator from v4 declaration.
+        let startup2 = load_hybrid_startup(
+            b1.decl_path.to_str().unwrap(),
+            &b1.decl_pin,
+            &b1.ed_seed_path,
+            &b1.ml_seed_path,
+        )
+        .unwrap();
+        let coord2 = HybridEnrollmentCoordinator::open(&ctx, startup2, None).unwrap();
+
+        let observer_key = HybridSigningKey::from_seeds(&[0x91u8; 32], &[0x92u8; 32]);
+        let observer_pub = B64.encode(observer_key.verifying_key().to_bytes());
+        let observer_pin =
+            current::Authority::new(&AuthorityPin::parse(&observer_pub).unwrap()).unwrap();
+
+        // Compute the expected batch commitment digest C independently for the test observer.
+        let batch_check = Batch {
+            project: coord2.inputs().personal_project(),
+            authority: coord2.inputs().personal_authority(),
+            grant: coord2.inputs().grant_id(),
+            generation: coord2.inputs().grant_generation(),
+            lot: b1.lot,
+            base: coord2.inputs().bootstrap_head(),
+            bootstrap: &b1.bootstrap,
+        };
+        let digest_c = batch_check.commit(&b1.account_body).unwrap();
+        let sign_receipt = |nonce: &[u8; 32], head: &current::Head| {
+            observer_key
+                .sign(RECEIPT_DOMAIN, &observation(nonce, &digest_c, head))
+                .unwrap()
+                .to_bytes()
+        };
+
+        // 1. Valid control: issue one-shot challenge -> observer signs -> verify succeeds.
+        let (mut challenge1, nonce1) = coord2
+            .issue_observation(&files_ctx, &ctx, &b1.bootstrap, b1.lot, &observer_pin)
+            .unwrap();
+        assert!(!format!("{challenge1:?}").contains("lot-c07"));
+        let sig1 = sign_receipt(&nonce1, &receipt.head);
+        assert_eq!(
+            coord2
+                .verify_observation(&files_ctx, &ctx, &b1.bootstrap, b1.lot, &mut challenge1, &sig1)
+                .unwrap(),
+            receipt.head
+        );
+
+        // 2. Spent refusal after success (never replays).
+        let spent_after_ok = coord2
+            .verify_observation(&files_ctx, &ctx, &b1.bootstrap, b1.lot, &mut challenge1, &sig1)
+            .unwrap_err();
+        assert!(matches!(spent_after_ok.cause, commitment::Error::Spent));
+
+        // 3. Altered Ed25519 half and altered ML-DSA-65 half each refuse Signature and spend challenge.
+        for bit_index in [0usize, swarm_hybrid_signature::ED25519_SIGNATURE_BYTES] {
+            let (mut ch, nonce) = coord2
+                .issue_observation(&files_ctx, &ctx, &b1.bootstrap, b1.lot, &observer_pin)
+                .unwrap();
+            let valid_sig = sign_receipt(&nonce, &receipt.head);
+            let mut bad_sig = valid_sig.clone();
+            bad_sig[bit_index] ^= 1;
+            let err = coord2
+                .verify_observation(&files_ctx, &ctx, &b1.bootstrap, b1.lot, &mut ch, &bad_sig)
+                .unwrap_err();
+            assert!(matches!(err.cause, commitment::Error::Signature(_)));
+            // Even presenting the valid signature on the spent challenge now refuses Spent.
+            let retry_err = coord2
+                .verify_observation(&files_ctx, &ctx, &b1.bootstrap, b1.lot, &mut ch, &valid_sig)
+                .unwrap_err();
+            assert!(matches!(retry_err.cause, commitment::Error::Spent));
+        }
+
+        // 4. Stale signature from an earlier challenge refuses Signature and spends the new challenge.
+        let (mut ch_stale, _nonce_stale) = coord2
+            .issue_observation(&files_ctx, &ctx, &b1.bootstrap, b1.lot, &observer_pin)
+            .unwrap();
+        let stale_err = coord2
+            .verify_observation(&files_ctx, &ctx, &b1.bootstrap, b1.lot, &mut ch_stale, &sig1)
+            .unwrap_err();
+        assert!(matches!(stale_err.cause, commitment::Error::Signature(_)));
+        assert!(matches!(
+            coord2
+                .verify_observation(&files_ctx, &ctx, &b1.bootstrap, b1.lot, &mut ch_stale, &sig1)
+                .unwrap_err()
+                .cause,
+            commitment::Error::Spent
+        ));
+
+        // 5. Observer sharing Ed25519 or ML-DSA-65 half with personal journal or issuer refuses Context.
+        let shared_cases = [
+            HybridSigningKey::from_seeds(&[0x11u8; 32], &[0x99u8; 32]), // shares personal Ed25519
+            HybridSigningKey::from_seeds(&[0x98u8; 32], &[0x22u8; 32]), // shares personal ML-DSA-65
+            HybridSigningKey::from_seeds(&[0x44u8; 32], &[0x97u8; 32]), // shares issuer Ed25519
+            HybridSigningKey::from_seeds(&[0x96u8; 32], &[0x55u8; 32]), // shares issuer ML-DSA-65
+        ];
+        for bad_obs in shared_cases {
+            let pub_str = B64.encode(bad_obs.verifying_key().to_bytes());
+            let pin = current::Authority::new(&AuthorityPin::parse(&pub_str).unwrap()).unwrap();
+            let err = coord2
+                .issue_observation(&files_ctx, &ctx, &b1.bootstrap, b1.lot, &pin)
+                .unwrap_err();
+            assert!(matches!(err.cause, commitment::Error::Context));
+        }
+
+        // 6. OS entropy fault refuses Random without issuing a challenge, then fresh issue recovers.
+        inject_draw_error(getrandom::Error::new_custom(7));
+        let rng_err = coord2
+            .issue_observation(&files_ctx, &ctx, &b1.bootstrap, b1.lot, &observer_pin)
+            .unwrap_err();
+        assert!(matches!(rng_err.cause, commitment::Error::Random(_)));
+
+        let (mut ch_rec, nonce_rec) = coord2
+            .issue_observation(&files_ctx, &ctx, &b1.bootstrap, b1.lot, &observer_pin)
+            .unwrap();
+        let sig_rec = sign_receipt(&nonce_rec, &receipt.head);
+        assert_eq!(
+            coord2
+                .verify_observation(&files_ctx, &ctx, &b1.bootstrap, b1.lot, &mut ch_rec, &sig_rec)
+                .unwrap(),
+            receipt.head
+        );
+        coord2.close().unwrap();
+        b1.parent_writer.close().unwrap();
+
+        // 7. Bench still at H0 (revoked parent before apply): issue_observation refuses Head.
+        let b2 = build_bench(&ctx, "observer-at-h0");
+        let revoke_grant = state::sign_change(
+            &b2.parent_owner,
+            b2.parent_project,
+            &b2.parent_live,
+            "revoke",
+            b2.grant_id,
+            b"",
+        )
+        .unwrap();
+        b2.parent_writer.apply(&ctx, &b2.parent_live, &revoke_grant).unwrap();
+        let startup_h0 = load_hybrid_startup(
+            b2.decl_path.to_str().unwrap(),
+            &b2.decl_pin,
+            &b2.ed_seed_path,
+            &b2.ml_seed_path,
+        )
+        .unwrap();
+        let coord_h0 = HybridEnrollmentCoordinator::open(&ctx, startup_h0, None).unwrap();
+        let _ = coord_h0
+            .enroll_once(&files_ctx, &ctx, &b2.bootstrap, b2.lot, &b2.account_body, &b2.approval)
+            .unwrap_err();
+        let h0_err = coord_h0
+            .issue_observation(&files_ctx, &ctx, &b2.bootstrap, b2.lot, &observer_pin)
+            .unwrap_err();
+        assert!(matches!(h0_err.cause, commitment::Error::Journal(state::Error::Head)));
+        coord_h0.close().unwrap();
+        b2.parent_writer.close().unwrap();
     }
 }

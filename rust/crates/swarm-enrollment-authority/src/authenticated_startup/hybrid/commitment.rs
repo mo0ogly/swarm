@@ -130,11 +130,11 @@ impl EnrollmentParent {
 }
 
 /// Separate signature context for the synthetic observation protocol.
-const RECEIPT_DOMAIN: &[u8] = b"swarm-personal-observed-v1\0";
+pub(super) const RECEIPT_DOMAIN: &[u8] = b"swarm-personal-observed-v1\0";
 
 /// Canonical digest of the verifier challenge, approved batch and observed H2.
 /// This pure encoding does not authenticate the observer or generate freshness.
-fn observation(challenge: &[u8; 32], batch: &[u8; 64], head: &current::Head) -> [u8; 64] {
+pub(super) fn observation(challenge: &[u8; 32], batch: &[u8; 64], head: &current::Head) -> [u8; 64] {
     let mut hash = Sha512::new();
     hash.update(challenge);
     hash.update(batch);
@@ -156,7 +156,7 @@ struct Witness<'a> {
 
 /// Single local verification request. Never serialize or reconstruct it from
 /// the receipt. This does not protect against a fork or a process snapshot.
-struct ObservationRequest<'a> {
+pub(super) struct ObservationRequest<'a> {
     observer: &'a current::Authority,
     pending: Option<[u8; 32]>,
     expected: [u8; 64],
@@ -168,6 +168,11 @@ std::thread_local! {
     // Fault only, local to this test thread and consumed by the next draw.
     static DRAW_ERROR: std::cell::Cell<Option<getrandom::Error>> =
         const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn inject_draw_error(err: getrandom::Error) {
+    DRAW_ERROR.with(|slot| slot.set(Some(err)));
 }
 
 /// Fill one challenge from the OS. On failure discard the entire buffer,
@@ -191,7 +196,7 @@ fn draw_challenge() -> Result<[u8; 32], Error> {
 impl<'a> ObservationRequest<'a> {
     /// Pin the expected batch and head and return a public challenge alongside
     /// its owner. OS randomness failures refuse issuance without a fallback.
-    fn issue(
+    pub(super) fn issue(
         observer: &'a current::Authority,
         expected: [u8; 64],
         terminal: &current::Head,
@@ -208,7 +213,18 @@ impl<'a> ObservationRequest<'a> {
     /// Consume before checking any untrusted response, even on refusal. Verify
     /// the originals, observed terminal head and detached witness. No signing,
     /// journal append or retry. A lost response requires another observation.
-    fn finish(
+    /// True while this request still holds an unspent challenge.
+    pub(super) fn has_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// Discard any unspent challenge on an early refusal so a challenge can
+    /// never be probed twice across failed attempts.
+    pub(super) fn consume(&mut self) {
+        self.pending = None;
+    }
+
+    pub(super) fn finish(
         &mut self,
         batch: &Batch<'_>,
         frames: [&[u8]; 2],
@@ -331,7 +347,7 @@ impl Batch<'_> {
 
     /// Keep predicted H2 and the verified parent binding together, without
     /// decoding mutable caller data again inside the reservation.
-    fn checked_pair(
+    pub(super) fn checked_pair(
         &self, revoke: &[u8], enroll: &[u8], issuer: &current::Authority, signature: &[u8],
     ) -> Result<(current::Head, [u8; 64]), Error> {
         let first = current::verify_change(revoke, self.authority, self.project, self.base)
@@ -355,6 +371,24 @@ impl Batch<'_> {
     /// must pin a separate observer and a fresh challenge. Verify both signature
     /// components, preserving typed causes. No write, signing or retry.
     /// Missing or divergent input is not evidence that the effect was absent.
+    /// Require that neither the Ed25519 half nor the ML-DSA-65 half of
+    /// `observer` matches the journal authority or the detached approval issuer.
+    pub(super) fn check_distinct_observer(
+        &self,
+        observer: &current::Authority,
+        issuer: &current::Authority,
+    ) -> Result<(), Error> {
+        let split = hybrid::ED25519_PUBLIC_BYTES;
+        let (ed, ml) = observer.public_bytes().split_at(split);
+        for signer in [issuer, self.authority] {
+            let (other_ed, other_ml) = signer.public_bytes().split_at(split);
+            if ed == other_ed || ml == other_ml {
+                return Err(Error::Context);
+            }
+        }
+        Ok(())
+    }
+
     fn reconcile_terminal(
         &self,
         frames: [&[u8]; 2],
@@ -368,14 +402,7 @@ impl Batch<'_> {
         if observed != &terminal || w.head != observed || w.bound != &digest {
             return Err(Error::Context);
         }
-        let split = hybrid::ED25519_PUBLIC_BYTES;
-        let (ed, ml) = w.observer.public_bytes().split_at(split);
-        for signer in [issuer, self.authority] {
-            let (other_ed, other_ml) = signer.public_bytes().split_at(split);
-            if ed == other_ed || ml == other_ml {
-                return Err(Error::Context);
-            }
-        }
+        self.check_distinct_observer(w.observer, issuer)?;
         let key = VerifyingKey::from_bytes(w.observer.public_bytes()).map_err(Error::Signature)?;
         let proof = Signature::from_bytes(w.signature).map_err(Error::Signature)?;
         let message = observation(w.challenge, w.bound, w.head);

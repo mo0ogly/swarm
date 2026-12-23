@@ -1,13 +1,13 @@
 //! Protected on-disk publication and durable readback of `swarm-personal-pending-v2`.
 //! Uses `Documents` for 0700/0600, O_NOFOLLOW, create-only NOREPLACE and fsync.
 //! Never touches v1 `personal-checkpoint.json`, signs, replays or infers authority.
-use super::{current, state, Batch, Error};
+use super::{current, state, Batch, Error, ObservationRequest};
 use std::{error::Error as StdError, fmt, path::Path};
 use swarm_enrollment_config::{
     self as config,
     store::{
         self,
-        documents::{Documents, Publication},
+        documents::{Documents, PrivateBytes, Publication},
     },
 };
 
@@ -149,6 +149,38 @@ impl Batch<'_> {
     /// exact originals against the independently pinned batch and issuer, and
     /// observe H2 on the read-only WAL snapshot. Never writes, signs or retries.
     /// Returns only local observation of H2, never external freshness or rights.
+    /// Durably read `personal-pending-v2.bin` into zeroizing memory and release
+    /// the directory reservation BEFORE returning, preserving cleanup errors.
+    fn read_intent_durable(
+        files_ctx: &store::Context,
+        documents: &Documents,
+    ) -> Result<PrivateBytes, RecoverError> {
+        let reservation = documents.reserve(files_ctx).map_err(|e| RecoverError {
+            cause: Error::Storage(e),
+            cleanup: None,
+        })?;
+        let read = reservation.read_trusted_private_durable(FILE);
+        let finish = reservation.finish();
+        match (read, finish) {
+            (Ok(raw), Ok(())) => Ok(raw),
+            (Ok(raw), Err(unlock)) => {
+                drop(raw);
+                Err(RecoverError {
+                    cause: Error::Storage(unlock),
+                    cleanup: None,
+                })
+            }
+            (Err(err), Ok(())) => Err(RecoverError {
+                cause: Error::Read(err),
+                cleanup: None,
+            }),
+            (Err(err), Err(unlock)) => Err(RecoverError {
+                cause: Error::Read(err),
+                cleanup: Some(unlock),
+            }),
+        }
+    }
+
     pub(in super::super) fn recover_intent(
         &self,
         files_ctx: &store::Context,
@@ -157,38 +189,115 @@ impl Batch<'_> {
         wal_path: &Path,
         issuer: &current::Authority,
     ) -> Result<current::Head, RecoverError> {
-        let reservation = documents.reserve(files_ctx).map_err(|e| RecoverError {
-            cause: Error::Storage(e),
-            cleanup: None,
-        })?;
-        let read = reservation.read_trusted_private_durable(FILE);
-        let finish = reservation.finish();
-        let raw = match (read, finish) {
-            (Ok(raw), Ok(())) => raw,
-            (Ok(raw), Err(unlock)) => {
-                drop(raw);
-                return Err(RecoverError {
-                    cause: Error::Storage(unlock),
-                    cleanup: None,
-                });
-            }
-            (Err(err), Ok(())) => {
-                return Err(RecoverError {
-                    cause: Error::Read(err),
-                    cleanup: None,
-                });
-            }
-            (Err(err), Err(unlock)) => {
-                return Err(RecoverError {
-                    cause: Error::Read(err),
-                    cleanup: Some(unlock),
-                });
-            }
-        };
+        let raw = Self::read_intent_durable(files_ctx, documents)?;
         self.confirm_intent(journal_ctx, wal_path, raw.as_bytes(), issuer)
             .map_err(|cause| RecoverError {
                 cause,
                 cleanup: None,
             })
+    }
+
+    /// Issue a one-shot OS challenge pinned to the durably read pending-v2
+    /// commitment `C` and locally confirmed WAL head `H2`, refusing observers
+    /// that share either key half with the journal authority or approval issuer.
+    pub(in super::super) fn issue_observed_intent<'a>(
+        &self,
+        files_ctx: &store::Context,
+        journal_ctx: &state::Context,
+        documents: &Documents,
+        wal_path: &Path,
+        issuer: &current::Authority,
+        observer: &'a current::Authority,
+    ) -> Result<(ObservationRequest<'a>, [u8; 32]), RecoverError> {
+        self.check_distinct_observer(observer, issuer)
+            .map_err(|cause| RecoverError {
+                cause,
+                cleanup: None,
+            })?;
+        let raw = Self::read_intent_durable(files_ctx, documents)?;
+        let saved = self
+            .restore_intent(raw.as_bytes(), issuer)
+            .map_err(|cause| RecoverError {
+                cause,
+                cleanup: None,
+            })?;
+        let (_, digest) = self
+            .checked_pair(saved.frames[0], saved.frames[1], issuer, saved.approval)
+            .map_err(|cause| RecoverError {
+                cause,
+                cleanup: None,
+            })?;
+        let observed = self
+            .confirm_intent(journal_ctx, wal_path, raw.as_bytes(), issuer)
+            .map_err(|cause| RecoverError {
+                cause,
+                cleanup: None,
+            })?;
+        ObservationRequest::issue(observer, digest, &observed).map_err(|cause| RecoverError {
+            cause,
+            cleanup: None,
+        })
+    }
+
+    /// Consume `request` on every path (refusing immediately with `Error::Spent`
+    /// if already consumed), durably read `personal-pending-v2.bin`, confirm H2
+    /// on the read-only WAL snapshot, and verify both observer signature halves.
+    pub(in super::super) fn verify_observed_intent(
+        &self,
+        files_ctx: &store::Context,
+        journal_ctx: &state::Context,
+        documents: &Documents,
+        wal_path: &Path,
+        issuer: &current::Authority,
+        request: &mut ObservationRequest<'_>,
+        witness_signature: &[u8],
+    ) -> Result<current::Head, RecoverError> {
+        if !request.has_pending() {
+            return Err(RecoverError {
+                cause: Error::Spent,
+                cleanup: None,
+            });
+        }
+        let raw = match Self::read_intent_durable(files_ctx, documents) {
+            Ok(raw) => raw,
+            Err(err) => {
+                request.consume();
+                return Err(err);
+            }
+        };
+        let saved = match self.restore_intent(raw.as_bytes(), issuer) {
+            Ok(saved) => saved,
+            Err(cause) => {
+                request.consume();
+                return Err(RecoverError {
+                    cause,
+                    cleanup: None,
+                });
+            }
+        };
+        let observed = match self.confirm_intent(journal_ctx, wal_path, raw.as_bytes(), issuer) {
+            Ok(observed) => observed,
+            Err(cause) => {
+                request.consume();
+                return Err(RecoverError {
+                    cause,
+                    cleanup: None,
+                });
+            }
+        };
+        request
+            .finish(
+                self,
+                saved.frames,
+                issuer,
+                saved.approval,
+                &observed,
+                witness_signature,
+            )
+            .map_err(|cause| RecoverError {
+                cause,
+                cleanup: None,
+            })?;
+        Ok(observed)
     }
 }
