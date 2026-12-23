@@ -9,6 +9,7 @@ use sha2::{Digest, Sha512};
 use std::fmt;
 use swarm_enrollment_state::{self as state, current};
 use swarm_hybrid_signature::{self as hybrid, Signature, VerifyingKey};
+use zeroize::Zeroizing;
 
 /// Detached hybrid signature domain for the exact 64 bytes returned by
 /// [Batch::commit]. This is separate from both grant v1 and v2 journal frames.
@@ -159,7 +160,7 @@ struct Witness<'a> {
 pub(super) struct ObservationRequest<'a> {
     observer: &'a current::Authority,
     pending: Option<[u8; 32]>,
-    expected: [u8; 64],
+    expected: Zeroizing<[u8; 64]>,
     terminal: current::Head,
 }
 
@@ -170,7 +171,7 @@ std::thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "journal-test-fixtures"))]
 pub(super) fn inject_draw_error(err: getrandom::Error) {
     DRAW_ERROR.with(|slot| slot.set(Some(err)));
 }
@@ -205,14 +206,11 @@ impl<'a> ObservationRequest<'a> {
         Ok((Self {
             observer,
             pending: Some(nonce),
-            expected,
+            expected: Zeroizing::new(expected),
             terminal: terminal.clone(),
         }, nonce))
     }
 
-    /// Consume before checking any untrusted response, even on refusal. Verify
-    /// the originals, observed terminal head and detached witness. No signing,
-    /// journal append or retry. A lost response requires another observation.
     /// True while this request still holds an unspent challenge.
     pub(super) fn has_pending(&self) -> bool {
         self.pending.is_some()
@@ -224,6 +222,9 @@ impl<'a> ObservationRequest<'a> {
         self.pending = None;
     }
 
+    /// Consume before checking any untrusted response, even on refusal. Verify
+    /// the originals, observed terminal head and detached witness. No signing,
+    /// journal append or retry. A lost response requires another observation.
     pub(super) fn finish(
         &mut self,
         batch: &Batch<'_>,
@@ -321,10 +322,17 @@ impl Batch<'_> {
         self.checked_digest(body, issuer, signature).map(|_| ())
     }
 
-    /// Return only the exact commitment verified by both algorithms.
+    /// Return only the exact commitment verified by both algorithms, requiring
+    /// neither Ed25519 nor ML-DSA-65 half of `issuer` to match `self.authority`.
     fn checked_digest(
         &self, body: &[u8], issuer: &current::Authority, signature: &[u8],
     ) -> Result<[u8; 64], Error> {
+        let split = hybrid::ED25519_PUBLIC_BYTES;
+        let (auth_ed, auth_ml) = self.authority.public_bytes().split_at(split);
+        let (iss_ed, iss_ml) = issuer.public_bytes().split_at(split);
+        if auth_ed == iss_ed || auth_ml == iss_ml {
+            return Err(Error::Context);
+        }
         let digest = self.commit(body)?;
         let key = VerifyingKey::from_bytes(issuer.public_bytes()).map_err(Error::Signature)?;
         let pair = Signature::from_bytes(signature).map_err(Error::Signature)?;
@@ -366,11 +374,6 @@ impl Batch<'_> {
         Ok((second.next_head(), digest))
     }
 
-    /// Reconcile original signed frames with an exact journal readback and
-    /// a separately supplied (commitment, terminal head) observation. The caller
-    /// must pin a separate observer and a fresh challenge. Verify both signature
-    /// components, preserving typed causes. No write, signing or retry.
-    /// Missing or divergent input is not evidence that the effect was absent.
     /// Require that neither the Ed25519 half nor the ML-DSA-65 half of
     /// `observer` matches the journal authority or the detached approval issuer.
     pub(super) fn check_distinct_observer(
@@ -389,6 +392,11 @@ impl Batch<'_> {
         Ok(())
     }
 
+    /// Reconcile original signed frames with an exact journal readback and
+    /// a separately supplied (commitment, terminal head) observation. The caller
+    /// must pin a separate observer and a fresh challenge. Verify both signature
+    /// components, preserving typed causes. No write, signing or retry.
+    /// Missing or divergent input is not evidence that the effect was absent.
     fn reconcile_terminal(
         &self,
         frames: [&[u8]; 2],
@@ -1196,16 +1204,31 @@ mod tests {
             &journal, &authority, project, &base, "revoke", personal::ACCOUNT_ID, b"",
         ).unwrap();
         assert!(matches!(check(&other, &enroll, &approval), Err(Error::Context)));
+        let other_authority = pin(&SigningKey::from_seeds(&[15; 32], &[16; 32]));
         for changed in [
             Batch { grant: "other", ..batch },
             Batch { generation: 4, ..batch },
             Batch { lot: "other", ..batch },
             Batch { base: &middle, ..batch },
             Batch { project: [8; 32], ..batch },
-            Batch { authority: &issuer, ..batch },
+            Batch { authority: &other_authority, ..batch },
         ] {
             assert!(matches!(changed.verify_commitment(&body, &issuer, &approval),
                 Err(Error::Signature(_))));
+        }
+        // Partial Ed25519 or ML-DSA-65 overlap between journal authority and issuer refuses Context
+        // even when the signature itself is cryptographically valid.
+        for overlapping in [
+            SigningKey::from_seeds(&[1; 32], &[17; 32]),
+            SigningKey::from_seeds(&[18; 32], &[2; 32]),
+            SigningKey::from_seeds(&[1; 32], &[2; 32]),
+        ] {
+            let bad_issuer = pin(&overlapping);
+            let bad_approval = overlapping.sign(DOMAIN, &digest).unwrap().to_bytes();
+            assert!(matches!(
+                batch.verify_commitment(&body, &bad_issuer, &bad_approval),
+                Err(Error::Context)
+            ));
         }
         let full = current::Head::new(i64::MAX - 1, base.digest()).unwrap();
         assert!(matches!((Batch { base: &full, ..batch }).commit(&body), Err(Error::Context)));

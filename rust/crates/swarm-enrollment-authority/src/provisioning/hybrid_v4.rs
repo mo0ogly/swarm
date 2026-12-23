@@ -9,12 +9,13 @@ use ed25519_dalek::SigningKey as EdSigningKey;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fmt, path::Path};
+use subtle::ConstantTimeEq;
 use swarm_enrollment_bootstrap::{
     self as bootstrap, ControlDocument, EnrollmentParentDeclaration, HybridAuthenticatedDocument,
     HybridHead, HybridPersonalDeclaration,
 };
 use swarm_enrollment_config::{AuthorityPin, Pins};
-use swarm_enrollment_state::{current, Head};
+use swarm_enrollment_state::{self as state, current, Head};
 use swarm_hybrid_signature::{SigningKey as HybridSigningKey, ED25519_PUBLIC_BYTES};
 use swarm_identity_contract::{digest, text};
 use swarm_wire_json as wire;
@@ -57,7 +58,8 @@ impl fmt::Debug for HybridRequest {
 }
 
 /// Validate a closed v4 provisioning request before any entropy draw or signing.
-fn validate_hybrid_request(r: &HybridRequest) -> Result<AuthorityPin, Error> {
+/// Returns the validated hybrid issuer pin and decoded 32-byte enrollment-parent Ed25519 key.
+fn validate_hybrid_request(r: &HybridRequest) -> Result<(AuthorityPin, [u8; 32]), Error> {
     validate(&r.base)?;
     if r.schema_version != 2
         || !digest(r.enrollment_parent_project_context_digest.as_bytes())
@@ -82,10 +84,21 @@ fn validate_hybrid_request(r: &HybridRequest) -> Result<AuthorityPin, Error> {
     parent_pins
         .validate()
         .map_err(|e| Error::Declaration(bootstrap::Error::Binding(e)))?;
+    let parent_ed: [u8; 32] = URL_SAFE_NO_PAD
+        .decode(&r.enrollment_parent_public_key)
+        .map_err(|_| Error::Request)?
+        .try_into()
+        .map_err(|_| Error::Request)?;
 
-    // Validate full Ed25519+ML-DSA-65 detached approval issuer pin.
-    AuthorityPin::parse(&r.issuer_public_key)
-        .map_err(|e| Error::Declaration(bootstrap::Error::HybridPin(e)))
+    // Validate full Ed25519+ML-DSA-65 detached approval issuer pin and reject Ed25519 overlap.
+    let issuer_pin = AuthorityPin::parse(&r.issuer_public_key)
+        .map_err(|e| Error::Declaration(bootstrap::Error::HybridPin(e)))?;
+    let i_bytes = issuer_pin.public_bytes();
+    let (i_ed, _) = i_bytes.split_at(ED25519_PUBLIC_BYTES);
+    if i_ed == parent_ed {
+        return Err(Error::Request);
+    }
+    Ok((issuer_pin, parent_ed))
 }
 
 /// Canonically encode a validated `HybridRequest`.
@@ -152,8 +165,8 @@ fn from_material(
     request: &HybridRequest,
     raw: &[u8; PRIVATE_SECRET_BYTES],
 ) -> Result<PreparedHybrid, Error> {
-    let issuer_pin = validate_hybrid_request(request)?;
-    let biz_seed: [u8; 32] = raw[0..32].try_into().map_err(|_| Error::Request)?;
+    let (issuer_pin, parent_ed) = validate_hybrid_request(request)?;
+    let biz_seed: &[u8; 32] = raw[0..32].try_into().map_err(|_| Error::Request)?;
     let mut personal_ed_seed = Zeroizing::new([0u8; 32]);
     let mut personal_ml_seed = Zeroizing::new([0u8; 32]);
     let mut proof = Zeroizing::new([0u8; 32]);
@@ -163,15 +176,15 @@ fn from_material(
 
     // Refuse identical seed halves or reuse of the business seed.
     if *personal_ed_seed == *personal_ml_seed
-        || *personal_ed_seed == biz_seed
-        || *personal_ml_seed == biz_seed
+        || *personal_ed_seed == *biz_seed
+        || *personal_ml_seed == *biz_seed
     {
         return Err(Error::Request);
     }
 
-    let business_key = EdSigningKey::from_bytes(&biz_seed);
-    let biz_pub_b64 = URL_SAFE_NO_PAD.encode(business_key.verifying_key().to_bytes());
-    if biz_pub_b64 == request.enrollment_parent_public_key {
+    let business_key = EdSigningKey::from_bytes(biz_seed);
+    let biz_ed = business_key.verifying_key().to_bytes();
+    if biz_ed == parent_ed {
         return Err(Error::Request);
     }
 
@@ -181,20 +194,24 @@ fn from_material(
     let personal_pin = AuthorityPin::parse(&personal_pub_b64)
         .map_err(|e| Error::Declaration(bootstrap::Error::HybridPin(e)))?;
 
-    // Require neither Ed25519 nor ML-DSA-65 half of personal key to collide with issuer or business.
+    // Require neither Ed25519 nor ML-DSA-65 half of personal or issuer key to collide with
+    // each other, the business key, or the enrollment-parent key.
     let p_bytes = personal_pin.public_bytes();
     let i_bytes = issuer_pin.public_bytes();
     let (p_ed, p_ml) = p_bytes.split_at(ED25519_PUBLIC_BYTES);
     let (i_ed, i_ml) = i_bytes.split_at(ED25519_PUBLIC_BYTES);
     if p_ed == i_ed
         || p_ml == i_ml
-        || p_ed == business_key.verifying_key().as_bytes()
+        || p_ed == biz_ed
+        || i_ed == biz_ed
+        || p_ed == parent_ed
+        || i_ed == parent_ed
     {
         return Err(Error::Request);
     }
 
     let personal_authority = current::Authority::new(&personal_pin)
-        .map_err(|_| Error::Declaration(bootstrap::Error::Document))?;
+        .map_err(|e| Error::Personal(personal::Error::State(state::Error::CurrentWire(e))))?;
 
     let business_initial = crate::sign_enrollment(
         &business_key,
@@ -226,14 +243,14 @@ fn from_material(
         personal::BOOTSTRAP_ID,
         &bootstrap_bytes,
     )
-    .map_err(|_| Error::Declaration(bootstrap::Error::Document))?;
+    .map_err(|e| Error::Personal(personal::Error::State(state::Error::CurrentWire(e))))?;
     let personal_initial_head = current::verify_change(
         &personal_initial,
         &personal_authority,
         personal_project,
         &genesis,
     )
-    .map_err(|_| Error::Declaration(bootstrap::Error::Document))?
+    .map_err(|e| Error::Personal(personal::Error::State(state::Error::CurrentWire(e))))?
     .next_head();
 
     let prepared = PreparedHybrid {
@@ -379,7 +396,7 @@ pub fn stage_declaration(
     doc: &HybridAuthenticatedDocument,
     stage_root: &Path,
 ) -> Result<HybridAuthenticatedDocument, Error> {
-    bootstrap::encode_hybrid_authenticated(doc).map_err(Error::Declaration)?;
+    canonical_root(doc)?;
     let root = stage_root.to_str().ok_or(Error::Request)?;
     let p = |sub: &str| format!("{root}/{sub}");
     let mut staged = doc.clone();
@@ -477,7 +494,7 @@ fn verify_service_binding(
     let pin = AuthorityPin::parse(&doc.personal.authority_public_key)
         .map_err(|e| Error::Declaration(bootstrap::Error::HybridPin(e)))?;
     let authority = current::Authority::new(&pin)
-        .map_err(|_| Error::Declaration(bootstrap::Error::Document))?;
+        .map_err(|e| Error::Personal(personal::Error::State(state::Error::CurrentWire(e))))?;
     let personal_project = project(&doc.personal.project_context_digest)?;
     let verified = current::verify_change(
         personal_initial,
@@ -485,7 +502,17 @@ fn verify_service_binding(
         personal_project,
         &current::Head::genesis(),
     )
-    .map_err(|_| Error::Declaration(bootstrap::Error::Document))?;
+    .map_err(|e| Error::Personal(personal::Error::State(state::Error::CurrentWire(e))))?;
+    if verified.operation() != "enroll" || verified.id() != personal::BOOTSTRAP_ID {
+        return Err(Error::Request);
+    }
+    let bootstrap = personal::decode_bootstrap(verified.body()).map_err(Error::Personal)?;
+    if bootstrap.installation_digest != doc.control.installation.pins.installation_digest
+        || bootstrap.principal != doc.control.installation.pins.principal
+        || bootstrap.generation != doc.personal.generation
+    {
+        return Err(Error::Request);
+    }
     let expected_h0 = doc
         .personal
         .bootstrap_head
@@ -586,7 +613,9 @@ impl HybridServiceArtifact {
     /// declaration, full hybrid public key, business SHA-256 head, personal
     /// hybrid v2 signature/SHA3-512 head and exact EOF.
     pub fn decode_private(raw: &[u8], expected_pin: &str) -> Result<Self, Error> {
-        if !digest(expected_pin.as_bytes()) || sha256_hex(raw) != expected_pin {
+        if !digest(expected_pin.as_bytes())
+            || !bool::from(sha256_hex(raw).as_bytes().ct_eq(expected_pin.as_bytes()))
+        {
             return Err(Error::Declaration(bootstrap::Error::Pin));
         }
         if !raw.starts_with(SERVICE_HEADER) {
@@ -801,11 +830,123 @@ mod tests {
             Err(Error::Request)
         ));
 
-        // 3g. Relative stage_root refuses Declaration.
+        // 3g. Relative or trailing-slash stage_root and non-canonical source doc refuse.
         assert!(matches!(
             stage_declaration(&doc, Path::new("relative/stage")),
             Err(Error::Declaration(bootstrap::Error::Document))
         ));
+        assert!(matches!(
+            stage_declaration(&doc, Path::new("/tmp/stage/")),
+            Err(Error::Declaration(bootstrap::Error::Document))
+        ));
+        let mut non_canon_doc = doc.clone();
+        non_canon_doc.enrollment_parent.journal_path = "/var/lib/other-parent/journal.sqlite".into();
+        assert!(matches!(
+            stage_declaration(&non_canon_doc, Path::new("/tmp/stage")),
+            Err(Error::Request)
+        ));
+
+        // 3h. Issuer Ed25519 half colliding with parent or business key, or personal Ed25519 half
+        //     colliding with parent key refuses Request.
+        let mut issuer_matches_parent = req.clone();
+        let bad_issuer = HybridSigningKey::from_seeds(&[0x71u8; 32], &[0x89u8; 32]);
+        issuer_matches_parent.issuer_public_key =
+            URL_SAFE_NO_PAD.encode(bad_issuer.verifying_key().to_bytes());
+        assert!(matches!(
+            prepare_hybrid(&issuer_matches_parent),
+            Err(Error::Request)
+        ));
+        let mut personal_matches_parent = [0u8; PRIVATE_SECRET_BYTES];
+        personal_matches_parent[0..32].fill(0x51);
+        personal_matches_parent[32..64].fill(0x71);
+        personal_matches_parent[64..96].fill(0x52);
+        personal_matches_parent[96..128].fill(0x53);
+        assert!(matches!(
+            from_material(&req, &personal_matches_parent),
+            Err(Error::Request)
+        ));
+        let mut biz_matches_issuer = [0u8; PRIVATE_SECRET_BYTES];
+        biz_matches_issuer[0..32].fill(0x81);
+        biz_matches_issuer[32..64].fill(0x54);
+        biz_matches_issuer[64..96].fill(0x55);
+        biz_matches_issuer[96..128].fill(0x56);
+        assert!(matches!(
+            from_material(&req, &biz_matches_issuer),
+            Err(Error::Request)
+        ));
+
+        // 3i. Non-bootstrap personal_initial frame (wrong ID, validly signed with matching H0)
+        //     refuses Request in HybridServiceArtifact::decode_private.
+        let fake_key = HybridSigningKey::from_seeds(
+            artifact.personal_ed_seed(),
+            artifact.personal_ml_seed(),
+        );
+        let fake_pin = AuthorityPin::parse(&doc.personal.authority_public_key).unwrap();
+        let fake_auth = current::Authority::new(&fake_pin).unwrap();
+        let fake_proj = project(&doc.personal.project_context_digest).unwrap();
+        let non_bootstrap_frame = current::sign_change(
+            &fake_key,
+            &fake_auth,
+            fake_proj,
+            &current::Head::genesis(),
+            "enroll",
+            personal::ACCOUNT_ID,
+            b"{}",
+        )
+        .unwrap();
+        let fake_h0 = current::verify_change(
+            &non_bootstrap_frame,
+            &fake_auth,
+            fake_proj,
+            &current::Head::genesis(),
+        )
+        .unwrap()
+        .next_head();
+        let mut fake_doc = doc.clone();
+        fake_doc.personal.bootstrap_head = HybridHead { sequence: fake_h0.sequence(), digest: fake_h0.digest().into() };
+        let fake_doc_bytes = bootstrap::encode_hybrid_authenticated(&fake_doc).unwrap();
+        let mut fake_raw = Vec::new();
+        fake_raw.extend_from_slice(SERVICE_HEADER);
+        fake_raw.extend_from_slice(artifact.personal_ed_seed());
+        fake_raw.extend_from_slice(artifact.personal_ml_seed());
+        for piece in [
+            fake_doc_bytes.as_slice(),
+            artifact.business_initial(),
+            non_bootstrap_frame.as_slice(),
+        ] {
+            fake_raw.extend_from_slice(&(piece.len() as u64).to_be_bytes());
+            fake_raw.extend_from_slice(piece);
+        }
+        let fake_pin_hex = sha256_hex(&fake_raw);
+        assert!(matches!(
+            HybridServiceArtifact::decode_private(&fake_raw, &fake_pin_hex),
+            Err(Error::Request)
+        ));
+
+        // 3j. Tampered personal_initial frame preserves typed current::Error through source().
+        let mut bad_frame_bytes = artifact.personal_initial().to_vec();
+        let last = bad_frame_bytes.len() - 2;
+        bad_frame_bytes[last] ^= 1;
+        let mut bad_art_raw = Vec::new();
+        bad_art_raw.extend_from_slice(SERVICE_HEADER);
+        bad_art_raw.extend_from_slice(artifact.personal_ed_seed());
+        bad_art_raw.extend_from_slice(artifact.personal_ml_seed());
+        for piece in [
+            bootstrap::encode_hybrid_authenticated(&doc).unwrap().as_slice(),
+            artifact.business_initial(),
+            bad_frame_bytes.as_slice(),
+        ] {
+            bad_art_raw.extend_from_slice(&(piece.len() as u64).to_be_bytes());
+            bad_art_raw.extend_from_slice(piece);
+        }
+        let bad_art_pin = sha256_hex(&bad_art_raw);
+        let wire_err =
+            HybridServiceArtifact::decode_private(&bad_art_raw, &bad_art_pin).unwrap_err();
+        assert!(matches!(
+            wire_err,
+            Error::Personal(personal::Error::State(state::Error::CurrentWire(_)))
+        ));
+        assert!(std::error::Error::source(&wire_err).is_some());
 
         // 4. Recovery: original service artifact still decodes and loads cleanly.
         let again = HybridServiceArtifact::decode_private(&service_bytes, &service_pin).unwrap();

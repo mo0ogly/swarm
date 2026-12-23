@@ -704,13 +704,13 @@ impl HybridEnrollmentCoordinator {
         Ok(())
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "journal-test-fixtures"))]
     fn fixture_document_faults(&self, faults: &[store::FixtureFault]) {
         self.documents.fixture_faults(faults);
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "journal-test-fixtures"))]
 mod tests {
     use super::*;
     use crate::{
@@ -782,7 +782,6 @@ mod tests {
         (bootstrap, body)
     }
 
-    #[cfg(feature = "journal-test-fixtures")]
     struct Bench {
         _root: tempfile::TempDir,
         decl_path: PathBuf,
@@ -802,7 +801,6 @@ mod tests {
         _child_guard: state::JournalFixture,
     }
 
-    #[cfg(feature = "journal-test-fixtures")]
     fn build_bench(ctx: &state::Context, name: &str) -> Bench {
         let root = tempfile::tempdir().unwrap();
         std::fs::set_permissions(root.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -992,7 +990,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "journal-test-fixtures")]
     #[test]
     fn hybrid_coordinator_enrolls_once_refuses_violations_and_recovers_after_reopen() {
         let ctx = state::Context::new();
@@ -1159,9 +1156,50 @@ mod tests {
         ));
         coord4.close().unwrap();
         b4.parent_writer.close().unwrap();
+
+        // 7. OpenError partial-cleanup: missing child journal closes parent and documents cleanly.
+        let b5 = build_bench(&ctx, "open-partial-cleanup");
+        let startup5 = load_hybrid_startup(
+            b5.decl_path.to_str().unwrap(),
+            &b5.decl_pin,
+            &b5.ed_seed_path,
+            &b5.ml_seed_path,
+        )
+        .unwrap();
+        let child_path = startup5.inputs().personal_journal_path().to_path_buf();
+        std::fs::remove_file(&child_path).unwrap();
+        let open_err = HybridEnrollmentCoordinator::open(&ctx, startup5, None).unwrap_err();
+        assert!(matches!(open_err.cause, OpenCause::Journal(_)));
+        assert!(open_err.parent_close.is_none());
+        assert!(open_err.documents_close.is_none());
+        b5.parent_writer.close().unwrap();
+
+        // 8. Child WAL write failure (contended external BEGIN IMMEDIATE writer) preserves
+        //    intent=Durable and reports JournalOutcome::Unknown rather than claiming NotAttempted.
+        let b6 = build_bench(&ctx, "journal-unknown");
+        let startup6 = load_hybrid_startup(
+            b6.decl_path.to_str().unwrap(),
+            &b6.decl_pin,
+            &b6.ed_seed_path,
+            &b6.ml_seed_path,
+        )
+        .unwrap();
+        let child6 = startup6.inputs().personal_journal_path().to_path_buf();
+        let coord6 = HybridEnrollmentCoordinator::open(&ctx, startup6, None).unwrap();
+        let blocker = rusqlite::Connection::open(&child6).unwrap();
+        blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let err_unk = coord6
+            .enroll_once(&files_ctx, &ctx, &b6.bootstrap, b6.lot, &b6.account_body, &b6.approval)
+            .unwrap_err();
+        assert_eq!(err_unk.progress.intent, Publication::Durable);
+        assert_eq!(err_unk.progress.journal, JournalOutcome::Unknown);
+        assert!(matches!(err_unk.cause, EnrollCause::Journal(ref e) if e.is_busy()));
+        blocker.execute_batch("ROLLBACK").unwrap();
+        blocker.close().unwrap();
+        coord6.close().unwrap();
+        b6.parent_writer.close().unwrap();
     }
 
-    #[cfg(feature = "journal-test-fixtures")]
     #[test]
     fn hybrid_coordinator_verifies_one_shot_observer_receipt_and_refuses_replay() {
         use crate::authenticated_startup::hybrid::commitment::{
@@ -1255,6 +1293,58 @@ mod tests {
                 .unwrap_err();
             assert!(matches!(retry_err.cause, commitment::Error::Spent));
         }
+
+        // 3b. Early failure (bad lot) consumes challenge; follow-up refuses Spent with zero IO
+        //     even under pre-canceled file and journal contexts.
+        let (mut ch_early, nonce_early) = coord2
+            .issue_observation(&files_ctx, &ctx, &b1.bootstrap, b1.lot, &observer_pin)
+            .unwrap();
+        let sig_early = sign_receipt(&nonce_early, &receipt.head);
+        let early_err = coord2
+            .verify_observation(&files_ctx, &ctx, &b1.bootstrap, " ", &mut ch_early, &sig_early)
+            .unwrap_err();
+        assert!(matches!(early_err.cause, commitment::Error::Context));
+        let canceled_files = store::Context::new();
+        canceled_files.cancel();
+        let canceled_journal = state::Context::new();
+        canceled_journal.cancel();
+        let zero_io_spent = coord2
+            .verify_observation(
+                &canceled_files,
+                &canceled_journal,
+                &b1.bootstrap,
+                b1.lot,
+                &mut ch_early,
+                &sig_early,
+            )
+            .unwrap_err();
+        assert!(matches!(zero_io_spent.cause, commitment::Error::Spent));
+
+        // 3b. Early failure (bad lot) consumes challenge; follow-up refuses Spent with zero IO
+        //     even under pre-canceled file and journal contexts.
+        let (mut ch_early, nonce_early) = coord2
+            .issue_observation(&files_ctx, &ctx, &b1.bootstrap, b1.lot, &observer_pin)
+            .unwrap();
+        let sig_early = sign_receipt(&nonce_early, &receipt.head);
+        let early_err = coord2
+            .verify_observation(&files_ctx, &ctx, &b1.bootstrap, " ", &mut ch_early, &sig_early)
+            .unwrap_err();
+        assert!(matches!(early_err.cause, commitment::Error::Context));
+        let canceled_files = store::Context::new();
+        canceled_files.cancel();
+        let canceled_journal = state::Context::new();
+        canceled_journal.cancel();
+        let zero_io_spent = coord2
+            .verify_observation(
+                &canceled_files,
+                &canceled_journal,
+                &b1.bootstrap,
+                b1.lot,
+                &mut ch_early,
+                &sig_early,
+            )
+            .unwrap_err();
+        assert!(matches!(zero_io_spent.cause, commitment::Error::Spent));
 
         // 4. Stale signature from an earlier challenge refuses Signature and spends the new challenge.
         let (mut ch_stale, _nonce_stale) = coord2

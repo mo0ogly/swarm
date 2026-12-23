@@ -82,7 +82,13 @@ impl HybridStartupInputs {
             .map_err(|e| Error::Bootstrap(bootstrap::Error::HybridPin(e)))?;
         let personal_authority = current::Authority::new(&personal_pin).map_err(|_| Error::Binding)?;
         let issuer_authority = current::Authority::new(&issuer_pin).map_err(|_| Error::Binding)?;
-        if personal_authority.public_bytes() == issuer_authority.public_bytes() {
+        let (p_ed, p_ml) = personal_authority
+            .public_bytes()
+            .split_at(swarm_hybrid_signature::ED25519_PUBLIC_BYTES);
+        let (i_ed, i_ml) = issuer_authority
+            .public_bytes()
+            .split_at(swarm_hybrid_signature::ED25519_PUBLIC_BYTES);
+        if p_ed == i_ed || p_ml == i_ml {
             return Err(Error::Binding);
         }
 
@@ -98,6 +104,10 @@ impl HybridStartupInputs {
 
         let parent_key = ed25519_key(&d.enrollment_parent.authority_public_key)?;
         let business_key = ed25519_key(&d.control.installation.pins.public_key)?;
+        if p_ed == parent_key || p_ed == business_key || i_ed == parent_key || i_ed == business_key
+        {
+            return Err(Error::Binding);
+        }
         let bootstrap_head = d
             .personal
             .bootstrap_head
@@ -482,6 +492,7 @@ mod tests {
         assert!(!dbg_prepared.contains("enroll-grant"));
         assert!(!dbg_inputs.contains("pending-v2"));
         assert!(!dbg_inputs.contains(&"d".repeat(16)));
+        let control_key_id = prepared.inputs().personal_authority().key_id().to_owned();
         drop(prepared);
 
         // 2. Strict v3/v4 cross-rejection: v3 stays intact for v3, refuses v4; v4 refuses v3.
@@ -502,14 +513,55 @@ mod tests {
             Err(Error::Bootstrap(bootstrap::Error::Frame(_)))
         ));
 
-        // 3. Classical 32-byte key in personal.authority_public_key refuses HybridPin(Length).
+        // 3. Classical 32-byte key in personal.authority_public_key refuses HybridPin(Length)
+        //    and preserves the nested pin code through `Error::contains_code`.
         let mut classical_key_doc = fx.doc.clone();
         classical_key_doc.personal.authority_public_key =
             fx.doc.enrollment_parent.authority_public_key.clone();
+        let pin_err = encode_hybrid_authenticated(&classical_key_doc).unwrap_err();
         assert!(matches!(
-            encode_hybrid_authenticated(&classical_key_doc),
-            Err(bootstrap::Error::HybridPin(AuthorityPinError::Length))
+            pin_err,
+            bootstrap::Error::HybridPin(AuthorityPinError::Length)
         ));
+        assert!(pin_err.contains_code("document"));
+        assert!(pin_err.contains_code("authority-pin-length"));
+
+        // 3b. Partial Ed25519 or ML-DSA-65 half overlap between personal and issuer refuses
+        //     at both bootstrap encode and HybridStartupInputs::from_document.
+        let shared_ed_issuer = HybridSigningKey::from_seeds(&[0x11u8; 32], &[0x91u8; 32]);
+        let shared_ml_issuer = HybridSigningKey::from_seeds(&[0x92u8; 32], &[0x22u8; 32]);
+        for bad_issuer in [shared_ed_issuer, shared_ml_issuer] {
+            let mut overlap = fx.doc.clone();
+            overlap.personal.issuer_public_key =
+                URL_SAFE_NO_PAD.encode(bad_issuer.verifying_key().to_bytes());
+            assert!(matches!(
+                encode_hybrid_authenticated(&overlap),
+                Err(bootstrap::Error::Document)
+            ));
+            assert!(matches!(
+                HybridStartupInputs::from_document(&overlap),
+                Err(Error::Bootstrap(bootstrap::Error::Document))
+            ));
+        }
+
+        // 3c. Personal or issuer Ed25519 half colliding with parent or business key refuses Binding.
+        for bad_ed_seed in [[0x66u8; 32], [0x77u8; 32]] {
+            let colliding = HybridSigningKey::from_seeds(&bad_ed_seed, &[0x93u8; 32]);
+            let mut bad_personal = fx.doc.clone();
+            bad_personal.personal.authority_public_key =
+                URL_SAFE_NO_PAD.encode(colliding.verifying_key().to_bytes());
+            assert!(matches!(
+                HybridStartupInputs::from_document(&bad_personal),
+                Err(Error::Binding)
+            ));
+            let mut bad_issuer = fx.doc.clone();
+            bad_issuer.personal.issuer_public_key =
+                URL_SAFE_NO_PAD.encode(colliding.verifying_key().to_bytes());
+            assert!(matches!(
+                HybridStartupInputs::from_document(&bad_issuer),
+                Err(Error::Binding)
+            ));
+        }
 
         // 4. Identical personal & issuer hybrid keys refuse Document.
         let mut same_issuer = fx.doc.clone();
@@ -650,7 +702,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             recovered.inputs().personal_authority().key_id(),
-            recovered.inputs().personal_authority().key_id()
+            control_key_id
         );
         assert_ne!(
             recovered.inputs().personal_authority().key_id(),

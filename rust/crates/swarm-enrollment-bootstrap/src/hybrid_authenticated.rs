@@ -8,6 +8,9 @@ use swarm_enrollment_config::AuthorityPin;
 use swarm_enrollment_state::{current, Head};
 use swarm_identity_contract::{digest, text};
 
+/// Ed25519 public-key prefix width inside `AuthorityPin::public_bytes()` (protocol constant).
+const ED25519_PUBLIC_BYTES: usize = 32;
+
 /// Closed v2 chain head for hybrid personal startup (`sequence > 0`, 128 lowercase
 /// hex SHA3-512 digest). Never accepts v1 64-hex digests or genesis 0 as a base.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,7 +168,11 @@ pub fn encode_hybrid_authenticated(d: &HybridAuthenticatedDocument) -> Result<Ve
 
     let personal_pin = AuthorityPin::parse(&p.authority_public_key).map_err(Error::HybridPin)?;
     let issuer_pin = AuthorityPin::parse(&p.issuer_public_key).map_err(Error::HybridPin)?;
-    if personal_pin == issuer_pin {
+    let p_bytes = personal_pin.public_bytes();
+    let i_bytes = issuer_pin.public_bytes();
+    let (p_ed, p_ml) = p_bytes.split_at(ED25519_PUBLIC_BYTES);
+    let (i_ed, i_ml) = i_bytes.split_at(ED25519_PUBLIC_BYTES);
+    if p_ed == i_ed || p_ml == i_ml {
         return Err(Error::Document);
     }
     p.bootstrap_head.to_current_head()?;

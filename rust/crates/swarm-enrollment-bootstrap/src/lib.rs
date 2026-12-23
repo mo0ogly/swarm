@@ -78,6 +78,7 @@ impl Error {
         self.code() == code
             || match self {
                 Self::Binding(cause) => cause.contains_code(code),
+                Self::HybridPin(cause) => cause.code() == code,
                 Self::Joined { cause, cleanup } => {
                     cause.contains_code(code) || cleanup.contains_code(code)
                 }
