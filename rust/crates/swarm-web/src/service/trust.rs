@@ -2,6 +2,7 @@
 use super::{close, root, HttpServiceError, NativeHttpService, RouteBody};
 use http::{Method, Request};
 use swarm_engine::RootStore;
+mod idempotency;
 impl NativeHttpService {
     /// Decode only fixed operations behind Host/session/CSRF admission. No input
     /// selects a root, executable, URL or integrity authority. Close failures
@@ -13,6 +14,8 @@ impl NativeHttpService {
     /// Session admission alone grants no classification or declassification rights.
     /// `security-show` uses the same I3/admin admission, shared read reservation
     /// and close path; its metadata includes no evidence-import or execution grant.
+    /// Optional `Idempotency-Key` admission runs on `POST request` before opening
+    /// the Root and refuses malformed, duplicate, mismatching or misplaced headers.
     pub(super) fn trust_actions(
         &self,
         r: &Request<Vec<u8>>,
@@ -54,6 +57,8 @@ impl NativeHttpService {
         }
         swarm_engine::check_command_input_size(r.body()).map_err(HttpServiceError::Input)?;
         if r.headers().get_all(http::header::AUTHORIZATION).iter().count()>1 { return Err(HttpServiceError::Refused("trust-authentication-header")); }
+        // Retain original command bytes; the Trust engine owns durable replay.
+        idempotency::validate(r, op)?;
         if matches!(*r.method(), Method::GET | Method::HEAD)
             && (r.uri().query().is_some() || !r.body().is_empty())
         {
