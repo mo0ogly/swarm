@@ -123,6 +123,22 @@ settlement; the second connector uses CLI/API.
 remote mode `--server` is not ported here: use local CLI or the protected API,
 without fallback to another root.
 
+On `POST /api/v1/trust-actions?action=request`, an optional
+`Idempotency-Key: "my-key"` header must exactly match `idempotency_key` in the
+JSON command. Its value is a quoted string using the existing business
+identifier alphabet (1 to 100 ASCII alphanumeric characters, `-`, `_`).
+Duplicate, malformed, mismatching headers, headers on other Trust operations,
+and requests supplying the header with a missing or invalid JSON
+`idempotency_key` result in HTTP 400 before opening the Root
+(`trust-idempotency-header-*` or `web-document-invalid`). The engine retains
+business validation and HTTP 409 conflict handling. `event_id`, identity,
+agreement and the action IDs used by `commit` and `reconcile` retain their
+existing contract. Each Root retains its business key and simulated receipt,
+with no new purge.
+See the [contract and limits](plans/actions-confiance/BIBA-HTTP-IDEMPOTENCY-APEX.md).
+Permanent recipe available (`biba-http-idempotency`); independent review and
+delivery qualification remain required.
+
 ## Bell-LaPadula confidentiality — policy administration, no runtime control
 
 A Bell-LaPadula confidentiality policy (ordered level + compartments, separate

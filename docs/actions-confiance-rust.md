@@ -129,6 +129,21 @@ validations. `GET /api/v1/trust-actions` lit l’audit. Les POST de lecture util
 `{}`. Le mode CLI distant `--server` historique n’est pas porté dans ce noyau ;
 utiliser le CLI local ou l’API protégée, sans repli vers une autre racine.
 
+Sur `POST /api/v1/trust-actions?action=request`, l'en-tête facultatif
+`Idempotency-Key: "ma-cle"` doit correspondre exactement à `idempotency_key`
+dans le JSON. La valeur est une chaîne entre guillemets, avec les 1 à 100
+caractères de l'identifiant métier (ASCII alphanumérique, `-`, `_`). Les
+en-têtes dupliqués, mal formés, discordants, présents sur une autre opération
+Trust, ou associés à un JSON sans `idempotency_key` valide produisent un refus
+HTTP 400 avant ouverture du Root (`trust-idempotency-header-*` ou
+`web-document-invalid`). La validation métier et le conflit HTTP 409 restent
+gérés par le moteur. `event_id`, l'accord, l'identité et les identifiants de
+`commit` et `reconcile` restent requis comme auparavant. Le registre du Root
+conserve sa clé et son reçu simulé, sans nouvelle purge.
+Voir le [contrat et les limites](plans/actions-confiance/BIBA-HTTP-IDEMPOTENCY-APEX.md).
+Recette permanente disponible (`biba-http-idempotency`) ; revue indépendante et
+qualification de livraison restent requises.
+
 ## Confidentialité Bell-LaPadula — administration de politique, sans contrôle d’exécution
 
 Une politique de confidentialité Bell-LaPadula (niveau ordonné + compartiments,
