@@ -371,8 +371,16 @@ pub(crate) fn error_links<'a>(
                 }
             }
             Error::Output {
-                cause, failure, ..
+                cause,
+                phase,
+                failure,
+                ..
             } => {
+                labels.push(match phase {
+                    OutputPhase::Encode => "output-encode".into(),
+                    OutputPhase::Write => "output-write".into(),
+                    OutputPhase::Flush => "output-flush".into(),
+                });
                 children.push(cause);
                 if let Some(f) = failure {
                     children.push(f.as_ref());
@@ -393,6 +401,38 @@ pub(crate) fn error_links<'a>(
         if let core_install::Error::Joined { cause, cleanup } = inst {
             children.push(cause.as_ref());
             children.push(cleanup.as_ref());
+        }
+    }
+    if let Some(open) = e.downcast_ref::<OpenError>() {
+        if let Some(pc) = &open.parent_close {
+            children.push(pc);
+        }
+        if let Some(dc) = &open.documents_close {
+            children.push(dc);
+        }
+    }
+    if let Some(close) = e.downcast_ref::<CloseError>() {
+        if let Some(pj) = &close.personal_journal {
+            children.push(pj);
+        }
+        if let Some(docs) = &close.documents {
+            children.push(docs);
+        }
+        if let Some(parent) = &close.parent {
+            children.push(parent);
+        }
+    }
+    if let Some(enroll) = e.downcast_ref::<EnrollError>() {
+        if let Some(fc) = &enroll.file_cleanup {
+            children.push(fc);
+        }
+        if let Some(rc) = &enroll.reservation_cleanup {
+            children.push(rc);
+        }
+    }
+    if let Some(rec) = e.downcast_ref::<RecoverError>() {
+        if let Some(c) = &rec.cleanup {
+            children.push(c);
         }
     }
     (labels, children)
@@ -508,7 +548,7 @@ fn load_bootstrap(path: &Path) -> Result<personal::Bootstrap, InputFailure> {
         let inner = (|| {
             let raw = match r.read_trusted_private_durable(name) {
                 Ok(raw) => {
-                    progress.validation = ReadValidation::PinMatched;
+                    progress.validation = ReadValidation::BytesRead;
                     progress.durability = ReadDurability::DirectoryAcknowledged;
                     raw
                 }
@@ -599,7 +639,9 @@ fn run_service(
     let pin = &a.pos[2];
     let artifact = load_artifact(Path::new(&a.input), pin).map_err(Error::Input)?;
     let ctx = core_install::Context::new();
-    match core_install::install(&ctx, &artifact, pin, mode) {
+    let install_result = core_install::install(&ctx, &artifact, pin, mode);
+    drop(artifact);
+    match install_result {
         Ok(installed) => {
             let report = ServiceReport {
                 schema_version: 4,
@@ -1158,5 +1200,108 @@ mod tests {
         assert!(!String::from_utf8_lossy(&err_v3).contains(ctrl_pin));
 
         parent_writer.close().unwrap();
+
+        // 8. `hybrid-service-resume` completes an existing `.paea-stage-v4` root via CLI.
+        let resume_root = area.path().join("cli-service-v4-resume");
+        let req_res = build_request(
+            &resume_root,
+            uid,
+            &parent_pub,
+            &issuer_pub,
+            Head {
+                sequence: 1,
+                digest: "e".repeat(64),
+            },
+        );
+        let prep_res = prepare_hybrid(&req_res).unwrap();
+        let art_res = HybridServiceArtifact::from_prepared(&prep_res).unwrap();
+        let art_res_bytes = art_res.encode_private().unwrap();
+        let art_res_pin = art_res.pin().unwrap();
+        let art_res_path = handoff_dir.join("service-v4-resume.artifact");
+        std::fs::write(&art_res_path, art_res_bytes.as_slice()).unwrap();
+        std::fs::set_permissions(&art_res_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let stage_dir = area.path().join("cli-service-v4-resume.paea-stage-v4");
+        std::fs::create_dir(&stage_dir).unwrap();
+        std::fs::set_permissions(&stage_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let (code_sres, out_sres, _err_sres) = run_cli(&[
+            "identity",
+            "hybrid-service-resume",
+            &art_res_pin,
+            "--input",
+            art_res_path.to_str().unwrap(),
+            "--json",
+        ]);
+        assert_eq!(code_sres, 0);
+        let v_sres: serde_json::Value = serde_json::from_slice(&out_sres).unwrap();
+        assert_eq!(v_sres["operation"], "hybrid-service-resume");
+        assert_eq!(v_sres["publication"], "durable");
+
+        // 9. Failing stdout write retains primary + OutputPhase label in `error_links`,
+        //    and `error_links` traverses all secondary cleanup/close fields.
+        struct BrokenWrite;
+        impl Write for BrokenWrite {
+            fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+                Err(io::Error::new(io::ErrorKind::BrokenPipe, "synthetic broken stdout"))
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let parsed_rec = crate::parse(
+            &[
+                "identity",
+                "hybrid-service-reconcile",
+                &artifact_pin,
+                "--input",
+                artifact_path.to_str().unwrap(),
+                "--json",
+            ]
+            .map(str::to_owned),
+            "en",
+        )
+        .unwrap();
+        let mut broken = BrokenWrite;
+        let out_err = execute(&parsed_rec, &mut broken).unwrap_err();
+        let (labels_out, _) = error_links(out_err.source().unwrap());
+        assert!(labels_out.iter().any(|l| l == "output-write"));
+
+        let open_multi = OpenError {
+            cause: swarm_enrollment_authority::authenticated_startup::hybrid::coordinator::OpenCause::Journal(
+                swarm_enrollment_state::Error::Closed,
+            ),
+            parent_close: Some(swarm_enrollment_state::Error::Busy),
+            documents_close: Some(config::Error::Busy),
+        };
+        assert_eq!(error_links(&open_multi).1.len(), 2);
+
+        let close_multi = CloseError {
+            personal_journal: Some(swarm_enrollment_state::Error::Closed),
+            documents: Some(config::Error::Busy),
+            parent: Some(swarm_enrollment_state::Error::Busy),
+        };
+        assert_eq!(error_links(&close_multi).1.len(), 3);
+
+        let enroll_multi = EnrollError {
+            progress: CoordProgress::default(),
+            cause: swarm_enrollment_authority::authenticated_startup::hybrid::coordinator::EnrollCause::Journal(
+                swarm_enrollment_state::Error::Busy,
+            ),
+            file_cleanup: Some(config::Error::Busy),
+            reservation_cleanup: Some(swarm_enrollment_state::Error::Canceled),
+        };
+        assert_eq!(error_links(&enroll_multi).1.len(), 2);
+
+        let rec_multi = RecoverError {
+            cause: swarm_enrollment_authority::authenticated_startup::hybrid::commitment::Error::Context,
+            cleanup: Some(config::Error::Busy),
+        };
+        assert_eq!(error_links(&rec_multi).1.len(), 1);
+
+        // Unpinned bootstrap decode failure reports BytesRead (never PinMatched).
+        let bad_boot_file = handoff_dir.join("bad-bootstrap.json");
+        std::fs::write(&bad_boot_file, b"{}").unwrap();
+        std::fs::set_permissions(&bad_boot_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let boot_err = load_bootstrap(&bad_boot_file).unwrap_err();
+        assert_eq!(boot_err.progress.validation, ReadValidation::BytesRead);
     }
 }

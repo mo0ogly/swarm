@@ -1622,6 +1622,30 @@ mod tests {
                 .cause,
             commitment::Error::Journal(state::Error::Head)
         ));
+
+        // 6. Post-read Unlock fault during resume_pending preserves intent=Durable (observed_durable).
+        coord2.fixture_document_faults(&[store::FixtureFault::Unlock]);
+        let err_read_unlock = coord2
+            .resume_pending(&files_ctx, &ctx, &b2.bootstrap, b2.lot)
+            .unwrap_err();
+        assert_eq!(err_read_unlock.progress.intent, Publication::Durable);
+        assert_eq!(err_read_unlock.progress.journal, JournalOutcome::NotAttempted);
+        assert!(matches!(
+            err_read_unlock.cause,
+            EnrollCause::Commitment(commitment::Error::Storage(_))
+        ));
+        coord2.fixture_document_faults(&[]);
+
+        // 7. Corrupted personal-pending-v2.bin refuses resume_pending before touching SQLite.
+        let pending_file = b2.pending_dir.join("personal-pending-v2.bin");
+        write_0600(&pending_file, b"corrupted-pending-v2");
+        let err_corrupt = coord2
+            .resume_pending(&files_ctx, &ctx, &b2.bootstrap, b2.lot)
+            .unwrap_err();
+        assert_eq!(err_corrupt.progress.intent, Publication::Durable);
+        assert_eq!(err_corrupt.progress.journal, JournalOutcome::NotAttempted);
+        assert!(matches!(err_corrupt.cause, EnrollCause::Commitment(_)));
+
         coord2.close().unwrap();
         b2.parent_writer.close().unwrap();
     }

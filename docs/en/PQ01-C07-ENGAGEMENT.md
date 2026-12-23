@@ -1,6 +1,6 @@
 # C07 — Private personal batch commitment
 
-Internal source proposal, inactive. The [module](../../rust/crates/swarm-enrollment-authority/src/authenticated_startup/hybrid/commitment.rs) stays private. The [current path](AGENT-IDENTITY-CONTRACT.md) retains classical startup and the v1 personal journal. Never send the private body to `hybrid::grant_body`, which copies the body into the request.
+Internal source proposal, inactive. The [module](../../rust/crates/swarm-enrollment-authority/src/authenticated_startup/hybrid/commitment.rs) publicly exposes only the pure commitment codec (`Batch`, `DOMAIN`, `Error`), while its internal storage, reservation and `pending-v2` helpers remain crate-private. The [current path](AGENT-IDENTITY-CONTRACT.md) retains classical startup and the v1 personal journal. Never send the private body to `hybrid::grant_body`, which copies the body into the request.
 
 ## Proposed encoding
 

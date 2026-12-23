@@ -1,6 +1,6 @@
 # C07 — Engagement privé du lot personnel
 
-Proposition interne en source, sans activation. Le [module](../rust/crates/swarm-enrollment-authority/src/authenticated_startup/hybrid/commitment.rs) reste privé. Le [parcours actuel](architecture/AGENT-IDENTITY-CONTRACT.md) conserve le démarrage classique et le journal personnel v1. Ne pas transmettre le corps privé à `hybrid::grant_body`, qui recopie le corps dans la demande.
+Proposition interne en source, sans activation. Le [module](../rust/crates/swarm-enrollment-authority/src/authenticated_startup/hybrid/commitment.rs) n’expose publiquement que le codec pur (`Batch`, `DOMAIN`, `Error`), tandis que ses helpers internes de stockage, réservation et fichier `pending-v2` restent privés au crate. Le [parcours actuel](architecture/AGENT-IDENTITY-CONTRACT.md) conserve le démarrage classique et le journal personnel v1. Ne pas transmettre le corps privé à `hybrid::grant_body`, qui recopie le corps dans la demande.
 
 ## Encodage proposé
 
