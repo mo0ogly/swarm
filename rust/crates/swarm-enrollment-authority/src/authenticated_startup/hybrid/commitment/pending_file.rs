@@ -64,6 +64,7 @@ impl StdError for PersistError {
 pub(in super::super) struct RecoverError {
     pub(in super::super) cause: Error,
     pub(in super::super) cleanup: Option<config::Error>,
+    pub(in super::super) observed_durable: bool,
 }
 
 impl RecoverError {
@@ -145,14 +146,16 @@ impl Batch<'_> {
     }
 
     /// Durably read `personal-pending-v2.bin` into zeroizing memory and release
-    /// the directory reservation BEFORE returning, preserving cleanup errors.
-    fn read_intent_durable(
+    /// the directory reservation BEFORE returning, preserving cleanup errors and
+    /// whether durable presence on disk was already observed.
+    pub(in super::super) fn read_intent_durable(
         files_ctx: &store::Context,
         documents: &Documents,
     ) -> Result<PrivateBytes, RecoverError> {
         let reservation = documents.reserve(files_ctx).map_err(|e| RecoverError {
             cause: Error::Storage(e),
             cleanup: None,
+            observed_durable: false,
         })?;
         let read = reservation.read_trusted_private_durable(FILE);
         let finish = reservation.finish();
@@ -163,16 +166,27 @@ impl Batch<'_> {
                 Err(RecoverError {
                     cause: Error::Storage(unlock),
                     cleanup: None,
+                    observed_durable: true,
                 })
             }
-            (Err(err), Ok(())) => Err(RecoverError {
-                cause: Error::Read(err),
-                cleanup: None,
-            }),
-            (Err(err), Err(unlock)) => Err(RecoverError {
-                cause: Error::Read(err),
-                cleanup: Some(unlock),
-            }),
+            (Err(err), Ok(())) => {
+                let observed_durable =
+                    err.durability == store::documents::ReadDurability::DirectoryAcknowledged;
+                Err(RecoverError {
+                    cause: Error::Read(err),
+                    cleanup: None,
+                    observed_durable,
+                })
+            }
+            (Err(err), Err(unlock)) => {
+                let observed_durable =
+                    err.durability == store::documents::ReadDurability::DirectoryAcknowledged;
+                Err(RecoverError {
+                    cause: Error::Read(err),
+                    cleanup: Some(unlock),
+                    observed_durable,
+                })
+            }
         }
     }
 
@@ -194,6 +208,7 @@ impl Batch<'_> {
             .map_err(|cause| RecoverError {
                 cause,
                 cleanup: None,
+                observed_durable: true,
             })
     }
 
@@ -213,6 +228,7 @@ impl Batch<'_> {
             .map_err(|cause| RecoverError {
                 cause,
                 cleanup: None,
+                observed_durable: false,
             })?;
         let raw = Self::read_intent_durable(files_ctx, documents)?;
         let saved = self
@@ -220,22 +236,26 @@ impl Batch<'_> {
             .map_err(|cause| RecoverError {
                 cause,
                 cleanup: None,
+                observed_durable: true,
             })?;
         let (_, digest) = self
             .checked_pair(saved.frames[0], saved.frames[1], issuer, saved.approval)
             .map_err(|cause| RecoverError {
                 cause,
                 cleanup: None,
+                observed_durable: true,
             })?;
         let observed = self
             .confirm_intent(journal_ctx, wal_path, raw.as_bytes(), issuer)
             .map_err(|cause| RecoverError {
                 cause,
                 cleanup: None,
+                observed_durable: true,
             })?;
         ObservationRequest::issue(observer, digest, &observed).map_err(|cause| RecoverError {
             cause,
             cleanup: None,
+            observed_durable: true,
         })
     }
 
@@ -256,6 +276,7 @@ impl Batch<'_> {
             return Err(RecoverError {
                 cause: Error::Spent,
                 cleanup: None,
+                observed_durable: false,
             });
         }
         let raw = match Self::read_intent_durable(files_ctx, documents) {
@@ -272,6 +293,7 @@ impl Batch<'_> {
                 return Err(RecoverError {
                     cause,
                     cleanup: None,
+                    observed_durable: true,
                 });
             }
         };
@@ -282,6 +304,7 @@ impl Batch<'_> {
                 return Err(RecoverError {
                     cause,
                     cleanup: None,
+                    observed_durable: true,
                 });
             }
         };
@@ -297,6 +320,7 @@ impl Batch<'_> {
             .map_err(|cause| RecoverError {
                 cause,
                 cleanup: None,
+                observed_durable: true,
             })?;
         Ok(observed)
     }

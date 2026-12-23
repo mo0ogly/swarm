@@ -7,9 +7,9 @@ const TAG: &[u8] = b"swarm-personal-pending-v2\0";
 
 /// Borrow the original signed frames and approval from protected storage.
 /// The terminal head is a prediction, never an acknowledgement or effect permit.
-pub(super) struct Restored<'a> {
-    pub(super) frames: [&'a [u8]; 2],
-    pub(super) approval: &'a [u8],
+pub(in super::super) struct Restored<'a> {
+    pub(in super::super) frames: [&'a [u8]; 2],
+    pub(in super::super) approval: &'a [u8],
     pub(super) terminal: current::Head,
 }
 
@@ -29,7 +29,7 @@ impl Batch<'_> {
     /// The issuer, batch pins and path must be admitted independently. Return
     /// only the locally observed H2. A missing, canceled or inconsistent read
     /// preserves its cause and never permits a new write or replaces a witness.
-    pub(super) fn confirm_intent(
+    pub(in super::super) fn confirm_intent(
         &self,
         ctx: &super::state::Context,
         path: &std::path::Path,
@@ -73,7 +73,7 @@ impl Batch<'_> {
     /// Recheck a closed record against separately pinned context and issuer.
     /// Reject mismatched format, trailing bytes, signatures or chain. The caller
     /// must confirm the exact pair at H2 independently. Never append on error.
-    pub(super) fn restore_intent<'a>(
+    pub(in super::super) fn restore_intent<'a>(
         &self,
         input: &'a [u8],
         issuer: &current::Authority,

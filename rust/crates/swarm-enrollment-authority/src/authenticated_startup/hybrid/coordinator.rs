@@ -505,6 +505,21 @@ impl HybridEnrollmentCoordinator {
             }
         }
 
+        self.apply_reserved_pair(journal_ctx, &batch, frames, detached_approval, progress)
+    }
+
+    /// Apply one verified original pair under the dedicated `EnrollmentParent`
+    /// reservation, preserving `Progress { intent, journal }` and any secondary
+    /// reservation cleanup error across all outcomes.
+    fn apply_reserved_pair(
+        &self,
+        journal_ctx: &state::Context,
+        batch: &Batch<'_>,
+        frames: [&[u8]; 2],
+        detached_approval: &[u8],
+        mut progress: Progress,
+    ) -> Result<EnrollReceipt, EnrollError> {
+        let inputs = self.startup.inputs();
         let parent = Parent {
             journal: &self.parent,
             expected: inputs.parent_head(),
@@ -573,6 +588,81 @@ impl HybridEnrollmentCoordinator {
                 reservation_cleanup: None,
             }),
         }
+    }
+
+    /// Explicitly resume a previously published `personal-pending-v2.bin` intent
+    /// when `enroll_once` left the personal WAL at `H0` (e.g., transient SQLite
+    /// `Busy` contention or post-publish `Unlock` refusal).
+    ///
+    /// Never runs automatically, never re-signs, and never rewrites
+    /// `personal-pending-v2.bin`. Durably reads the saved intent into zeroizing
+    /// memory, releases the `Documents` lock BEFORE touching SQLite, re-verifies
+    /// both original frames and the detached hybrid approval against v4 pins,
+    /// confirms whether the WAL is already at exact `H2` (returning idempotently
+    /// with zero writes if so), and otherwise applies the exact saved original
+    /// pair under the live `EnrollmentParent` reservation. Refuses revoked or
+    /// stale parent grants before writing the WAL.
+    pub fn resume_pending(
+        &self,
+        files_ctx: &store::Context,
+        journal_ctx: &state::Context,
+        bootstrap: &personal::Bootstrap,
+        lot: &str,
+    ) -> Result<EnrollReceipt, EnrollError> {
+        let mut progress = Progress::default();
+        let batch = self.batch(bootstrap, lot).map_err(|cause| EnrollError {
+            progress: progress.clone(),
+            cause: EnrollCause::Commitment(cause),
+            file_cleanup: None,
+            reservation_cleanup: None,
+        })?;
+        let raw = Batch::read_intent_durable(files_ctx, &self.documents).map_err(|err| {
+            if err.observed_durable {
+                progress.intent = Publication::Durable;
+            }
+            EnrollError {
+                progress: progress.clone(),
+                cause: EnrollCause::Commitment(err.cause),
+                file_cleanup: err.cleanup,
+                reservation_cleanup: None,
+            }
+        })?;
+        progress.intent = Publication::Durable;
+
+        let inputs = self.startup.inputs();
+        let saved = batch
+            .restore_intent(raw.as_bytes(), inputs.issuer_authority())
+            .map_err(|cause| EnrollError {
+                progress: progress.clone(),
+                cause: EnrollCause::Commitment(cause),
+                file_cleanup: None,
+                reservation_cleanup: None,
+            })?;
+
+        match batch.confirm_intent(
+            journal_ctx,
+            inputs.personal_journal_path(),
+            raw.as_bytes(),
+            inputs.issuer_authority(),
+        ) {
+            Ok(head) => {
+                progress.journal = JournalOutcome::Acknowledged(head.clone());
+                return Ok(EnrollReceipt { head, progress });
+            }
+            Err(commitment::Error::Journal(state::Error::Head)) => {
+                // WAL has not reached H2 yet (expected H0); proceed under parent lock.
+            }
+            Err(cause) => {
+                return Err(EnrollError {
+                    progress,
+                    cause: EnrollCause::Commitment(cause),
+                    file_cleanup: None,
+                    reservation_cleanup: None,
+                });
+            }
+        }
+
+        self.apply_reserved_pair(journal_ctx, &batch, saved.frames, saved.approval, progress)
     }
 
     /// Durably read `personal-pending-v2.bin`, finish the file reservation
@@ -1400,6 +1490,139 @@ mod tests {
             .unwrap_err();
         assert!(matches!(h0_err.cause, commitment::Error::Journal(state::Error::Head)));
         coord_h0.close().unwrap();
+        b2.parent_writer.close().unwrap();
+    }
+
+    #[test]
+    fn hybrid_coordinator_resumes_pending_intent_from_h0_and_refuses_revoked_parent() {
+        let ctx = state::Context::new();
+        let files_ctx = store::Context::new();
+
+        // 1. Missing pending-v2.bin refuses before touching SQLite WAL.
+        let b1 = build_bench(&ctx, "resume-h0");
+        let startup1 = load_hybrid_startup(
+            b1.decl_path.to_str().unwrap(),
+            &b1.decl_pin,
+            &b1.ed_seed_path,
+            &b1.ml_seed_path,
+        )
+        .unwrap();
+        let child1 = startup1.inputs().personal_journal_path().to_path_buf();
+        let coord1 = HybridEnrollmentCoordinator::open(&ctx, startup1, None).unwrap();
+        let err_missing = coord1
+            .resume_pending(&files_ctx, &ctx, &b1.bootstrap, b1.lot)
+            .unwrap_err();
+        assert_eq!(err_missing.progress.intent, Publication::NotAttempted);
+        assert_eq!(err_missing.progress.journal, JournalOutcome::NotAttempted);
+        assert!(matches!(err_missing.cause, EnrollCause::Commitment(commitment::Error::Read(_))));
+
+        // 2. First enroll_once persists pending-v2.bin durably, then hits Busy on child WAL
+        //    leaving WAL at H0 (intent=Durable, journal=Unknown).
+        let blocker = rusqlite::Connection::open(&child1).unwrap();
+        blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let err_busy = coord1
+            .enroll_once(&files_ctx, &ctx, &b1.bootstrap, b1.lot, &b1.account_body, &b1.approval)
+            .unwrap_err();
+        assert_eq!(err_busy.progress.intent, Publication::Durable);
+        assert_eq!(err_busy.progress.journal, JournalOutcome::Unknown);
+        assert!(matches!(err_busy.cause, EnrollCause::Journal(ref e) if e.is_busy()));
+        blocker.execute_batch("ROLLBACK").unwrap();
+        blocker.close().unwrap();
+
+        // Re-running enroll_once refuses Exists without overwriting pending-v2.bin.
+        let err_exists = coord1
+            .enroll_once(&files_ctx, &ctx, &b1.bootstrap, b1.lot, &b1.account_body, &b1.approval)
+            .unwrap_err();
+        assert!(matches!(
+            err_exists.cause,
+            EnrollCause::Commitment(commitment::Error::Write(_))
+        ));
+
+        // 3. Explicit resume_pending applies the saved original pair from H0 -> H2 cleanly.
+        let receipt = coord1
+            .resume_pending(&files_ctx, &ctx, &b1.bootstrap, b1.lot)
+            .unwrap();
+        assert_eq!(receipt.progress.intent, Publication::Durable);
+        assert_eq!(receipt.head.sequence(), 3);
+        assert_eq!(
+            receipt.progress.journal,
+            JournalOutcome::Acknowledged(receipt.head.clone())
+        );
+
+        // 4. Second resume_pending observes already-committed H2 idempotently without writing
+        //    (even if parent grant is subsequently revoked!).
+        let revoke_after = state::sign_change(
+            &b1.parent_owner,
+            b1.parent_project,
+            &b1.parent_live,
+            "revoke",
+            b1.grant_id,
+            b"",
+        )
+        .unwrap();
+        b1.parent_writer.apply(&ctx, &b1.parent_live, &revoke_after).unwrap();
+        let idem = coord1
+            .resume_pending(&files_ctx, &ctx, &b1.bootstrap, b1.lot)
+            .unwrap();
+        assert_eq!(idem.head, receipt.head);
+        assert_eq!(
+            coord1
+                .recover_committed(&files_ctx, &ctx, &b1.bootstrap, b1.lot)
+                .unwrap(),
+            receipt.head
+        );
+        coord1.close().unwrap();
+        b1.parent_writer.close().unwrap();
+
+        // 5. Bench still at H0 with pending-v2.bin durable and parent revoked BEFORE resume:
+        //    resume_pending refuses Reservation(Revoked) with journal=NotAttempted and leaves WAL at H0.
+        let b2 = build_bench(&ctx, "resume-revoked-parent");
+        let startup2 = load_hybrid_startup(
+            b2.decl_path.to_str().unwrap(),
+            &b2.decl_pin,
+            &b2.ed_seed_path,
+            &b2.ml_seed_path,
+        )
+        .unwrap();
+        let coord2 = HybridEnrollmentCoordinator::open(&ctx, startup2, None).unwrap();
+        coord2.fixture_document_faults(&[store::FixtureFault::Unlock]);
+        let err_unlock = coord2
+            .enroll_once(&files_ctx, &ctx, &b2.bootstrap, b2.lot, &b2.account_body, &b2.approval)
+            .unwrap_err();
+        assert_eq!(err_unlock.progress.intent, Publication::Durable);
+        assert_eq!(err_unlock.progress.journal, JournalOutcome::NotAttempted);
+        coord2.fixture_document_faults(&[]);
+
+        // Revoke parent grant while WAL is still at H0.
+        let revoke_before = state::sign_change(
+            &b2.parent_owner,
+            b2.parent_project,
+            &b2.parent_live,
+            "revoke",
+            b2.grant_id,
+            b"",
+        )
+        .unwrap();
+        b2.parent_writer.apply(&ctx, &b2.parent_live, &revoke_before).unwrap();
+
+        let err_revoked = coord2
+            .resume_pending(&files_ctx, &ctx, &b2.bootstrap, b2.lot)
+            .unwrap_err();
+        assert_eq!(err_revoked.progress.intent, Publication::Durable);
+        assert_eq!(err_revoked.progress.journal, JournalOutcome::NotAttempted);
+        assert!(matches!(
+            err_revoked.cause,
+            EnrollCause::Reservation(state::Error::Head | state::Error::Revoked)
+        ));
+        // WAL remains untouched at H0.
+        assert!(matches!(
+            coord2
+                .recover_committed(&files_ctx, &ctx, &b2.bootstrap, b2.lot)
+                .unwrap_err()
+                .cause,
+            commitment::Error::Journal(state::Error::Head)
+        ));
+        coord2.close().unwrap();
         b2.parent_writer.close().unwrap();
     }
 }
