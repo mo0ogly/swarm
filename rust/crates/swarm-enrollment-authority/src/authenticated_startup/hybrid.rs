@@ -1,6 +1,6 @@
 //! Explicit v2 proposal startup. The independent, still-classical grant
 //! journal is not a v2 journal. No fallback or implicit authority migration.
-pub(crate) mod commitment;
+pub mod commitment;
 pub mod coordinator;
 pub mod declaration;
 
