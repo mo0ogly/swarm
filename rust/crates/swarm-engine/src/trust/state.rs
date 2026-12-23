@@ -18,6 +18,8 @@ pub(crate) struct State {
     pub public_evidence_registry:Option<super::public_evidence::Registry>,
     #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="super::separation::present")]
     pub role_separation:Option<super::separation::RoleSeparation>,
+    #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="super::http_idempotency::present")]
+    pub http_idempotency:Option<super::http_idempotency::HttpIdempotencyPolicy>,
     pub schema_version: i64,
     pub revision: i64,
     pub policy: TrustPolicy,
@@ -59,6 +61,7 @@ impl State {
                 "schema_version",
                 "confidentiality",
                 "role_separation",
+                "http_idempotency",
                 "public_evidence_registry",
                 "revision",
                 "policy",
@@ -84,6 +87,7 @@ impl State {
         Self {
             confidentiality:None,
             role_separation:None,
+            http_idempotency:None,
             public_evidence_registry:None,
             schema_version: 1,
             revision: 0,
@@ -133,6 +137,7 @@ impl State {
             }
         }
         if let Some(policy)=&self.role_separation{policy.validate(&self.identities)?;}
+        if let Some(policy)=&self.http_idempotency{policy.validate()?;}
         let decisions:Vec<_>=self.evidence.iter().filter(|e|matches!(e.kind.as_str(),"evidence-key-prepare"|"evidence-key-activate"|"evidence-key-revoke")).collect();
         if let Some(registry)=&self.public_evidence_registry{
             registry.validate()?;
@@ -276,6 +281,7 @@ impl State {
         }
         view["policy_bounds"] = serde_json::json!({"mandate_ttl_seconds":{"min":0,"max":9223372036_i64},"unknown_reconcile_seconds":{"min":0,"max":9223372036_i64},"evidence_retention_days":{"min":1,"max":9007199254740991_i64},"state_max_bytes":8388608,"command_max_bytes":crate::COMMAND_INPUT_MAX_BYTES,"proof_key_bytes":32});
         if let Some(policy)=&self.role_separation{view["role_separation"]=serde_json::to_value(policy)?;}
+        if let Some(policy)=&self.http_idempotency{view["http_idempotency"]=serde_json::to_value(policy)?;}
         if let Some(registry)=&self.public_evidence_registry{view["public_evidence_registry"]=serde_json::to_value(registry)?;}
         Ok(view)
     }

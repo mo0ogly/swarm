@@ -8,6 +8,7 @@ pub(crate) mod confidentiality;
 pub(crate) mod data_policy;
 pub(crate) mod extensions;
 pub mod error;
+pub(crate) mod http_idempotency;
 pub(crate) mod json;
 pub(crate) mod operations;
 pub(crate) mod proof;

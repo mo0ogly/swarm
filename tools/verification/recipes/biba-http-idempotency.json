@@ -71,7 +71,8 @@
       "required_stdout": [
         "test trust_http_idempotency_protected_effect_and_reconciliation ... ok",
         "test trust_http_idempotency_real_http1_wire_framing ... ok",
-        "2 passed; 0 failed"
+        "test trust_http_idempotency_persisted_conflict_status_policy_and_reopen ... ok",
+        "3 passed; 0 failed"
       ],
       "required_stderr": []
     },

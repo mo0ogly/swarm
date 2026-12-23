@@ -130,14 +130,20 @@ identifier alphabet (1 to 100 ASCII alphanumeric characters, `-`, `_`).
 Duplicate, malformed, mismatching headers, headers on other Trust operations,
 and requests supplying the header with a missing or invalid JSON
 `idempotency_key` result in HTTP 400 before opening the Root
-(`trust-idempotency-header-*` or `web-document-invalid`). The engine retains
-business validation and HTTP 409 conflict handling. `event_id`, identity,
-agreement and the action IDs used by `commit` and `reconcile` retain their
-existing contract. Each Root retains its business key and simulated receipt,
-with no new purge.
-See the [contract and limits](plans/actions-confiance/BIBA-HTTP-IDEMPOTENCY-APEX.md).
-Permanent recipe available (`biba-http-idempotency`); independent review and
-delivery qualification remain required.
+(`trust-idempotency-header-*` or `web-document-invalid`). The engine retains business validation and HTTP 409 conflict handling by
+default. An optional persisted policy `http_idempotency.conflict_status` (`409`
+when omitted or set to `409`, `422` for IETF HTTPAPI -09 opt-in, configurable
+via `config-preview`/`config-apply` and Biba Administration) returns HTTP
+`422 Unprocessable Entity` with the same `idempotency_conflict` code only when
+a discordant `POST request` carries an `Idempotency-Key` header; headerless
+JSON requests stay on `409 Conflict`. Any value other than `409` or `422`
+(including `null` or unknown fields) refuses with HTTP 400 without mutation.
+`event_id`, identity, agreement and the action IDs used by `commit` and
+`reconcile` retain their existing contract. Each Root retains its business key
+and simulated receipt, with no new purge. See the
+[contract and limits](plans/actions-confiance/BIBA-HTTP-IDEMPOTENCY-APEX.md)
+and the [`REDDIT-SWARM-QUALIF R1` qualification](plans/actions-confiance/REDDIT-SWARM-QUALIF-R1-APEX.md).
+Permanent recipes available (`biba-http-idempotency`, `reddit-swarm-qualif-r1`).
 
 ## Bell-LaPadula confidentiality — policy administration, no runtime control
 

@@ -701,3 +701,248 @@ fn trust_http_idempotency_real_http1_wire_framing() {
     let report = handle.join().unwrap().unwrap();
     assert_eq!(report.connection_failures, 0);
 }
+
+/// Persisted operator policy `http_idempotency.conflict_status` (`409` default
+/// vs `422` IETF HTTPAPI -09 opt-in): preview without mutation, invalid value
+/// rejection, persistence across Root close/reopen, keyed 422 vs headerless
+/// 409 separation, and return to `409`.
+#[test]
+fn trust_http_idempotency_persisted_conflict_status_policy_and_reopen() {
+    let area = swarm_engine::fixture_area();
+    let root = tempfile::Builder::new()
+        .prefix("trust-http-policy-")
+        .tempdir_in(&area)
+        .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let service = initialize(root.path(), &listener);
+
+    // 1. Default (omitted policy): `show` omits `http_idempotency` and keyed conflict stays 409.
+    let initial_view = success(get_trust(&service, &listener, &[]));
+    assert!(initial_view.get("http_idempotency").is_none());
+
+    let intent_rev1 = command(
+        "policy-req-1",
+        json!({"mandate_id":"m-one","resource":"invoice/one",
+        "amount_minor":200,"currency":"EUR","beneficiary":"supplier-one","idempotency_key":"pol-key-1"}),
+    );
+    assert_eq!(
+        success(post(
+            &service,
+            &listener,
+            "request",
+            &serde_json::to_vec(&intent_rev1).unwrap(),
+            REQUESTER,
+            &["\"pol-key-1\""],
+            true,
+        ))["state"],
+        "pending_approval"
+    );
+    let mut discordant_rev1 = intent_rev1.clone();
+    discordant_rev1["event_id"] = "policy-req-1-diff".into();
+    discordant_rev1["amount_minor"] = 201.into();
+    let snap = journal(root.path());
+    let conflict_default = post(
+        &service,
+        &listener,
+        "request",
+        &serde_json::to_vec(&discordant_rev1).unwrap(),
+        REQUESTER,
+        &["\"pol-key-1\""],
+        true,
+    );
+    assert_eq!(conflict_default.response.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        serde_json::from_slice::<Value>(conflict_default.response.body()).unwrap()["failure"]
+            ["code"],
+        "idempotency_conflict"
+    );
+    assert_eq!(journal(root.path()), snap);
+
+    // 2. Invalid conflict_status values (418, 200, null, unknown field) refuse 400 without mutation.
+    for (ev, bad_block) in [
+        ("cfg-bad-418", json!({"conflict_status": 418})),
+        ("cfg-bad-200", json!({"conflict_status": 200})),
+        ("cfg-bad-null", Value::Null),
+        (
+            "cfg-bad-extra",
+            json!({"conflict_status": 422, "extra": true}),
+        ),
+    ] {
+        let mut cfg = configuration(ev, 1);
+        cfg["http_idempotency"] = bad_block;
+        for op in ["config-preview", "config-apply"] {
+            let refused = post(
+                &service,
+                &listener,
+                op,
+                &serde_json::to_vec(&cfg).unwrap(),
+                ADMIN,
+                &[],
+                true,
+            );
+            assert_eq!(refused.response.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(journal(root.path()), snap);
+        }
+    }
+
+    // 3. `config-preview` with 422 validates without mutating state (conflicts stay 409).
+    let mut cfg_422 = configuration("cfg-opt-422", 1);
+    cfg_422["http_idempotency"] = json!({"conflict_status": 422});
+    let preview = call(&service, &listener, "config-preview", &cfg_422, ADMIN);
+    assert_eq!(preview["applied"], false);
+    assert_eq!(preview["proposed_revision"], 2);
+    assert_eq!(preview["http_idempotency"]["conflict_status"], 422);
+    assert_eq!(journal(root.path()), snap);
+    assert_eq!(
+        post(
+            &service,
+            &listener,
+            "request",
+            &serde_json::to_vec(&discordant_rev1).unwrap(),
+            REQUESTER,
+            &["\"pol-key-1\""],
+            true,
+        )
+        .response
+        .status(),
+        StatusCode::CONFLICT
+    );
+
+    // 4. `config-apply` persists 422; verify persistence across close + reopen.
+    let applied = call(&service, &listener, "config-apply", &cfg_422, ADMIN);
+    assert_eq!(applied["revision"], 2);
+    assert_eq!(applied["http_idempotency"]["conflict_status"], 422);
+    service.close().unwrap();
+
+    let reopened = NativeHttpService::open(
+        root.path(),
+        LocalWebAuthority::from_listener(&listener, SESSION).unwrap(),
+    )
+    .unwrap();
+    let view = success(get_trust(&reopened, &listener, &[]));
+    assert_eq!(view["revision"], 2);
+    assert_eq!(view["http_idempotency"]["conflict_status"], 422);
+
+    // Renew mandate under revision 2.
+    let m2 = command(
+        "m-rev2",
+        json!({"mandate_id":"m-rev2","subject":"requester",
+        "actions":["settle"],"resource":"invoice/one","max_amount_minor":1000,
+        "currency":"EUR","beneficiary":"supplier-one"}),
+    );
+    assert_eq!(
+        call(&reopened, &listener, "mandate-create", &m2, ADMIN)["state"],
+        "admitted"
+    );
+
+    let intent_rev2 = command(
+        "policy-req-2",
+        json!({"mandate_id":"m-rev2","resource":"invoice/one",
+        "amount_minor":350,"currency":"EUR","beneficiary":"supplier-one","idempotency_key":"pol-key-2"}),
+    );
+    let orig_rev2 = serde_json::to_vec(&intent_rev2).unwrap();
+    let created = success(post(
+        &reopened,
+        &listener,
+        "request",
+        &orig_rev2,
+        REQUESTER,
+        &["\"pol-key-2\""],
+        true,
+    ));
+    assert_eq!(created["state"], "pending_approval");
+    let snap2 = journal(root.path());
+
+    // Exact keyed replay stays HTTP 200 without mutation.
+    assert_eq!(
+        success(post(
+            &reopened,
+            &listener,
+            "request",
+            &orig_rev2,
+            REQUESTER,
+            &["\"pol-key-2\""],
+            true,
+        )),
+        created
+    );
+    assert_eq!(journal(root.path()), snap2);
+
+    // Discordant keyed request -> HTTP 422 Unprocessable Entity + `idempotency_conflict`, zero mutation.
+    let mut discordant_rev2 = intent_rev2.clone();
+    discordant_rev2["event_id"] = "policy-req-2-diff".into();
+    discordant_rev2["amount_minor"] = 351.into();
+    let keyed_422 = post(
+        &reopened,
+        &listener,
+        "request",
+        &serde_json::to_vec(&discordant_rev2).unwrap(),
+        REQUESTER,
+        &["\"pol-key-2\""],
+        true,
+    );
+    assert_eq!(
+        keyed_422.response.status(),
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(keyed_422.response.body()).unwrap()["failure"]["code"],
+        "idempotency_conflict"
+    );
+    assert_eq!(journal(root.path()), snap2);
+
+    // Discordant HEADERLESS request stays HTTP 409 Conflict (legacy JSON compatibility preserved).
+    let headerless_409 = post(
+        &reopened,
+        &listener,
+        "request",
+        &serde_json::to_vec(&discordant_rev2).unwrap(),
+        REQUESTER,
+        &[],
+        true,
+    );
+    assert_eq!(headerless_409.response.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        serde_json::from_slice::<Value>(headerless_409.response.body()).unwrap()["failure"]["code"],
+        "idempotency_conflict"
+    );
+    assert_eq!(journal(root.path()), snap2);
+
+    // 5. Switch back to 409 -> discordant keyed request returns HTTP 409 again.
+    let mut cfg_409 = configuration("cfg-back-409", 2);
+    cfg_409["http_idempotency"] = json!({"conflict_status": 409});
+    assert_eq!(
+        call(&reopened, &listener, "config-apply", &cfg_409, ADMIN)["http_idempotency"]
+            ["conflict_status"],
+        409
+    );
+    let m3 = command(
+        "m-rev3",
+        json!({"mandate_id":"m-rev3","subject":"requester",
+        "actions":["settle"],"resource":"invoice/one","max_amount_minor":1000,
+        "currency":"EUR","beneficiary":"supplier-one"}),
+    );
+    assert_eq!(
+        call(&reopened, &listener, "mandate-create", &m3, ADMIN)["state"],
+        "admitted"
+    );
+    let mut discordant_rev3 = discordant_rev2;
+    discordant_rev3["mandate_id"] = "m-rev3".into();
+    discordant_rev3["event_id"] = "policy-req-3-diff".into();
+    let back_409 = post(
+        &reopened,
+        &listener,
+        "request",
+        &serde_json::to_vec(&discordant_rev3).unwrap(),
+        REQUESTER,
+        &["\"pol-key-2\""],
+        true,
+    );
+    assert_eq!(back_409.response.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        serde_json::from_slice::<Value>(back_409.response.body()).unwrap()["failure"]["code"],
+        "idempotency_conflict"
+    );
+
+    reopened.close().unwrap();
+}
