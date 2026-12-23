@@ -1,8 +1,10 @@
 //! Private C07 commitment and local reservation boundary. No production
 //! issuer, transaction sink, independent anchor or single-signature fallback.
 mod intent;
+mod pending_file;
 
 use crate::{credentials, personal};
+use swarm_enrollment_config::{self as config, store::documents::{DurableReadError, WriteError}};
 use sha2::{Digest, Sha512};
 use std::fmt;
 use swarm_enrollment_state::{self as state, current};
@@ -29,6 +31,9 @@ pub struct Batch<'a> {
 /// outer label to logs. Nested causes are for protected inspection.
 pub enum Error {
     Journal(state::Error),
+    Storage(config::Error),
+    Write(WriteError),
+    Read(DurableReadError),
     Random(getrandom::Error),
     Spent,
     Context,
@@ -43,6 +48,9 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Journal(_) => "personal journal confirmation refused",
+            Self::Storage(_) => "personal pending-v2 storage refused",
+            Self::Write(_) => "personal pending-v2 write refused",
+            Self::Read(_) => "personal pending-v2 read refused",
             Self::Random(_) => "observation challenge unavailable",
             Self::Spent => "observation challenge already consumed",
             Self::Context => "personal batch context refused",
@@ -65,6 +73,9 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Journal(e) => Some(e),
+            Self::Storage(e) => Some(e),
+            Self::Write(e) => Some(e),
+            Self::Read(e) => Some(e),
             Self::Random(e) => Some(e),
             Self::Spent | Self::Context => None,
             Self::Bootstrap(e) => Some(e),
@@ -483,9 +494,19 @@ mod tests {
         exercise_reservation(Scenario::Confirm);
     }
 
+    /// Exercise atomic on-disk publication, refusal without mutation, storage
+    /// fault retention and read-only WAL recovery of `personal-pending-v2.bin`.
+    #[cfg(feature = "journal-test-fixtures")]
+    #[test]
+    fn durable_pending_v2_file_and_recovery() {
+        exercise_reservation(Scenario::PendingFile);
+    }
+
     enum Scenario {
         #[cfg(feature = "journal-test-fixtures")]
         Confirm,
+        #[cfg(feature = "journal-test-fixtures")]
+        PendingFile,
         Probe,
         #[cfg(feature = "journal-test-fixtures")]
         Durable,
@@ -551,6 +572,259 @@ mod tests {
         assert_eq!(writer.snapshot(&ctx).unwrap().0, live);
         let parent = |expected| Parent { journal: &journal, expected, issuer: &issuer };
         let mut calls = 0;
+        #[cfg(feature = "journal-test-fixtures")]
+        if matches!(scenario, Scenario::PendingFile) {
+            use std::os::unix::fs::PermissionsExt;
+            use swarm_enrollment_config::store::{
+                self,
+                documents::{Documents, Publication},
+                FixtureFault,
+            };
+
+            let uid = rustix::process::geteuid().as_raw();
+            let make_dir = |name: &str| {
+                let p = dir.path().join(name);
+                std::fs::create_dir(&p).unwrap();
+                std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o700)).unwrap();
+                p
+            };
+
+            let child = state::JournalFixture::seed(&ctx, authority.clone(), project, &start, &base);
+            let wal_path = child.path();
+            let files_ctx = store::Context::new();
+
+            // 1. Valid control: atomic publish into 0700 dir creates 0600 personal-pending-v2.bin.
+            let pending_dir = make_dir("pending-v2-valid");
+            let docs = Documents::open(&pending_dir, uid).unwrap();
+            let published = batch
+                .persist_intent(&files_ctx, &docs, frames, &issuer, &approval)
+                .unwrap();
+            assert_eq!(published, Publication::Durable);
+            let pending_path = pending_dir.join(pending_file::FILE);
+            let meta = std::fs::symlink_metadata(&pending_path).unwrap();
+            assert!(meta.file_type().is_file());
+            assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+            let original_bytes = std::fs::read(&pending_path).unwrap();
+
+            // 2. Before WAL apply (still at H0): recover_intent refuses Head and never writes.
+            let pre_apply = batch
+                .recover_intent(&files_ctx, &ctx, &docs, &wal_path, &issuer)
+                .unwrap_err();
+            assert!(matches!(pre_apply.cause, Error::Journal(state::Error::Head)));
+            assert!(pre_apply.cleanup_error().is_none());
+
+            // 3. Single reserved WAL apply with late cancellation, then reopen fresh Documents.
+            let operation = state::Context::new();
+            let result = batch
+                .with_reserved_effect(
+                    &operation,
+                    parent(&live),
+                    frames,
+                    &approval,
+                    |h0, pair, _, expected| {
+                        calls += 1;
+                        let head = child.apply(&operation, h0, pair, expected)?;
+                        operation.cancel();
+                        Ok::<_, state::Error>(head)
+                    },
+                )
+                .unwrap();
+            assert!(matches!(result.reservation, Err(state::Error::Canceled)));
+            let terminal = result.action.unwrap().unwrap();
+            docs.close().unwrap();
+
+            let reopened = Documents::open(&pending_dir, uid).unwrap();
+            assert_eq!(
+                batch
+                    .recover_intent(&files_ctx, &ctx, &reopened, &wal_path, &issuer)
+                    .unwrap(),
+                terminal
+            );
+            assert_eq!(
+                batch
+                    .recover_intent(&files_ctx, &ctx, &reopened, &wal_path, &issuer)
+                    .unwrap(),
+                terminal
+            );
+
+            // 4. Refusal: invalid signature fails before IO, leaving zero file on disk.
+            let bad_sig_dir = make_dir("pending-v2-bad-sig");
+            let bad_sig_docs = Documents::open(&bad_sig_dir, uid).unwrap();
+            let mut bad_approval = approval.clone();
+            bad_approval[0] ^= 1;
+            let bad_sig = batch
+                .persist_intent(&files_ctx, &bad_sig_docs, frames, &issuer, &bad_approval)
+                .unwrap_err();
+            assert_eq!(bad_sig.publication, Publication::NotAttempted);
+            assert!(matches!(bad_sig.cause, Error::Signature(_)));
+            assert!(bad_sig.cleanup_error().is_none());
+            assert!(!bad_sig_dir.join(pending_file::FILE).try_exists().unwrap());
+            bad_sig_docs.close().unwrap();
+
+            // 5. Refusal: second persist_intent on existing file refuses Exists without overwrite.
+            let dup = batch
+                .persist_intent(&files_ctx, &reopened, frames, &issuer, &approval)
+                .unwrap_err();
+            assert_eq!(dup.publication, Publication::NotAttempted);
+            assert!(matches!(
+                dup.cause,
+                Error::Write(ref w) if matches!(w.cause, config::Error::Exists)
+            ));
+            assert!(dup.cleanup_error().is_none());
+            assert_eq!(std::fs::read(&pending_path).unwrap(), original_bytes);
+            let dup_display = format!("{dup}");
+            let dup_debug = format!("{dup:?}");
+            assert!(!dup_display.contains(pending_file::FILE));
+            assert!(!dup_debug.contains(pending_file::FILE));
+
+            // 6. Refusal: missing file on fresh directory refuses NotConfigured.
+            let empty_dir = make_dir("pending-v2-empty");
+            let empty_docs = Documents::open(&empty_dir, uid).unwrap();
+            let missing = batch
+                .recover_intent(&files_ctx, &ctx, &empty_docs, &wal_path, &issuer)
+                .unwrap_err();
+            assert!(matches!(
+                missing.cause,
+                Error::Read(ref r) if matches!(r.cause, config::Error::NotConfigured)
+            ));
+            assert!(missing.cleanup_error().is_none());
+            let miss_display = format!("{missing}");
+            assert!(!miss_display.contains(pending_file::FILE));
+            empty_docs.close().unwrap();
+
+            // 7. Refusal: v1 JSON placed at pending-v2 path refuses Context.
+            let v1_dir = make_dir("pending-v2-v1json");
+            let v1_path = v1_dir.join(pending_file::FILE);
+            std::fs::write(&v1_path, br#"{"schema_version":1}"#).unwrap();
+            std::fs::set_permissions(&v1_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            let v1_docs = Documents::open(&v1_dir, uid).unwrap();
+            let v1_err = batch
+                .recover_intent(&files_ctx, &ctx, &v1_docs, &wal_path, &issuer)
+                .unwrap_err();
+            assert!(matches!(v1_err.cause, Error::Context));
+            v1_docs.close().unwrap();
+
+            // 8. Refusal: corrupted byte in pending-v2 file refuses Signature.
+            let corrupt_dir = make_dir("pending-v2-corrupt");
+            let corrupt_path = corrupt_dir.join(pending_file::FILE);
+            let mut tampered = original_bytes.clone();
+            *tampered.last_mut().unwrap() ^= 1;
+            std::fs::write(&corrupt_path, &tampered).unwrap();
+            std::fs::set_permissions(&corrupt_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            let corrupt_docs = Documents::open(&corrupt_dir, uid).unwrap();
+            let corrupt_err = batch
+                .recover_intent(&files_ctx, &ctx, &corrupt_docs, &wal_path, &issuer)
+                .unwrap_err();
+            assert!(matches!(corrupt_err.cause, Error::Signature(_)));
+            corrupt_docs.close().unwrap();
+
+            // 9. Refusal: symlink at pending-v2 path is never followed.
+            let link_dir = make_dir("pending-v2-symlink");
+            std::os::unix::fs::symlink(&pending_path, link_dir.join(pending_file::FILE)).unwrap();
+            let link_docs = Documents::open(&link_dir, uid).unwrap();
+            let link_err = batch
+                .recover_intent(&files_ctx, &ctx, &link_docs, &wal_path, &issuer)
+                .unwrap_err();
+            assert!(matches!(link_err.cause, Error::Read(_)));
+            link_docs.close().unwrap();
+
+            // 10. Refusal: pre-canceled file and journal contexts fail cleanly.
+            let canceled_files = store::Context::new();
+            canceled_files.cancel();
+            let cancel_dir = make_dir("pending-v2-canceled");
+            let cancel_docs = Documents::open(&cancel_dir, uid).unwrap();
+            let cf_persist = batch
+                .persist_intent(&canceled_files, &cancel_docs, frames, &issuer, &approval)
+                .unwrap_err();
+            assert_eq!(cf_persist.publication, Publication::NotAttempted);
+            assert!(matches!(cf_persist.cause, Error::Storage(config::Error::Canceled)));
+            assert!(!cancel_dir.join(pending_file::FILE).try_exists().unwrap());
+            cancel_docs.close().unwrap();
+
+            let cf_recover = batch
+                .recover_intent(&canceled_files, &ctx, &reopened, &wal_path, &issuer)
+                .unwrap_err();
+            assert!(matches!(cf_recover.cause, Error::Storage(config::Error::Canceled)));
+
+            let canceled_journal = state::Context::new();
+            canceled_journal.cancel();
+            let cj_recover = batch
+                .recover_intent(&files_ctx, &canceled_journal, &reopened, &wal_path, &issuer)
+                .unwrap_err();
+            assert!(matches!(cj_recover.cause, Error::Journal(state::Error::Canceled)));
+
+            // 11. Storage faults: Write, Write+Unlock, Unlock after publish, ReadClose, Read+Unlock.
+            let write_fault_dir = make_dir("pending-v2-write-fault");
+            let write_fault_docs = Documents::open(&write_fault_dir, uid).unwrap();
+            write_fault_docs.fixture_faults(&[FixtureFault::Write]);
+            let wf = batch
+                .persist_intent(&files_ctx, &write_fault_docs, frames, &issuer, &approval)
+                .unwrap_err();
+            assert_eq!(wf.publication, Publication::NotAttempted);
+            assert!(matches!(wf.cause, Error::Write(_)));
+            assert!(wf.cleanup_error().is_none());
+            assert!(!write_fault_dir.join(pending_file::FILE).try_exists().unwrap());
+
+            write_fault_docs.fixture_faults(&[FixtureFault::Write, FixtureFault::Unlock]);
+            let wfu = batch
+                .persist_intent(&files_ctx, &write_fault_docs, frames, &issuer, &approval)
+                .unwrap_err();
+            assert_eq!(wfu.publication, Publication::NotAttempted);
+            assert!(matches!(wfu.cause, Error::Write(_)));
+            assert!(wfu.cleanup_error().is_some());
+            write_fault_docs.fixture_faults(&[]);
+            write_fault_docs.close().unwrap();
+
+            let unlock_fault_dir = make_dir("pending-v2-unlock-fault");
+            let unlock_fault_docs = Documents::open(&unlock_fault_dir, uid).unwrap();
+            unlock_fault_docs.fixture_faults(&[FixtureFault::Unlock]);
+            let uf = batch
+                .persist_intent(&files_ctx, &unlock_fault_docs, frames, &issuer, &approval)
+                .unwrap_err();
+            assert_eq!(uf.publication, Publication::Durable);
+            assert!(matches!(uf.cause, Error::Storage(_)));
+            assert!(unlock_fault_dir.join(pending_file::FILE).is_file());
+            unlock_fault_docs.fixture_faults(&[]);
+            assert_eq!(
+                batch
+                    .recover_intent(&files_ctx, &ctx, &unlock_fault_docs, &wal_path, &issuer)
+                    .unwrap(),
+                terminal
+            );
+            unlock_fault_docs.close().unwrap();
+
+            reopened.fixture_faults(&[FixtureFault::ReadClose]);
+            let rc = batch
+                .recover_intent(&files_ctx, &ctx, &reopened, &wal_path, &issuer)
+                .unwrap_err();
+            assert!(matches!(rc.cause, Error::Read(_)));
+            reopened.fixture_faults(&[FixtureFault::Unlock]);
+            let ru = batch
+                .recover_intent(&files_ctx, &ctx, &reopened, &wal_path, &issuer)
+                .unwrap_err();
+            assert!(matches!(ru.cause, Error::Storage(_)));
+            reopened.fixture_faults(&[FixtureFault::ReadClose, FixtureFault::Unlock]);
+            let rcu = batch
+                .recover_intent(&files_ctx, &ctx, &reopened, &wal_path, &issuer)
+                .unwrap_err();
+            assert!(matches!(rcu.cause, Error::Read(_)));
+            assert!(rcu.cleanup_error().is_some());
+
+            // 12. Clean recovery after faults are cleared; single write preserved.
+            reopened.fixture_faults(&[]);
+            assert_eq!(
+                batch
+                    .recover_intent(&files_ctx, &ctx, &reopened, &wal_path, &issuer)
+                    .unwrap(),
+                terminal
+            );
+            assert_eq!(calls, 1);
+            assert_eq!(writer.snapshot(&ctx).unwrap().0, live);
+            reopened.close().unwrap();
+            journal.close().unwrap();
+            writer.close().unwrap();
+            return;
+        }
         #[cfg(feature = "journal-test-fixtures")]
         if matches!(scenario, Scenario::Confirm) {
             let child = state::JournalFixture::seed(&ctx, authority.clone(), project, &start, &base);
