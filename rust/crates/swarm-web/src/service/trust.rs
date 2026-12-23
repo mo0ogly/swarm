@@ -112,10 +112,10 @@ impl NativeHttpService {
                 let mut password=zeroize::Zeroizing::new(Vec::new());
                 URL_SAFE_NO_PAD.decode_vec(encoded, &mut password).map_err(|_|HttpServiceError::Refused("trust-enrollment-credential"))?;
                 if password.is_empty() { return Err(HttpServiceError::Refused("trust-enrollment-credential")); }
-                source.call(&store,op,r.body(),password.as_slice()).map_err(|e|Self::trust_conflict_error(&store,op,has_idempotency_header,"trust-enrollment-command",e))?
+                source.call(&store,op,r.body(),password.as_slice()).map_err(|e|root(if op=="request"&&has_idempotency_header{"trust-enrollment-keyed-request"}else{"trust-enrollment-command"},e))?
             } else if authorization.is_empty() || authorization.starts_with("Bearer ") {
                 store.trust_as_principal(op, r.body(), authorization.strip_prefix("Bearer ").unwrap_or(""))
-                    .map_err(|e| Self::trust_conflict_error(&store, op, has_idempotency_header, "trust-command", e))?
+                    .map_err(|e| root(if op == "request" && has_idempotency_header { "trust-keyed-request" } else { "trust-command" }, e))?
             } else { return Err(HttpServiceError::Refused("trust-authentication-scheme")); };
             if let Some(source)=self.trust_enrollment.as_ref().filter(|_|op=="show") {
                 let mut view:serde_json::Value=serde_json::from_slice(&reply.bytes).map_err(HttpServiceError::ResponseJson)?;
@@ -135,34 +135,5 @@ impl NativeHttpService {
             None => e,
         });
         close(result, closed)
-    }
-
-    /// Map a discordant keyed `POST request` idempotency conflict to the
-    /// operator-persisted HTTP status (`409` historical default or `422`
-    /// IETF HTTPAPI -09 opt-in) while keeping headerless requests on `409`,
-    /// preserving any recorded publication as `500`, and propagating storage
-    /// errors typed instead of falling back.
-    fn trust_conflict_error(
-        store: &RootStore,
-        op: &str,
-        has_idempotency_header: bool,
-        operation: &'static str,
-        error: swarm_engine::RootStoreError,
-    ) -> HttpServiceError {
-        let is_keyed_conflict = op == "request"
-            && has_idempotency_header
-            && error.trust_publication().is_none()
-            && matches!(
-                error.trust_failure(),
-                Some(swarm_engine::TrustError::Conflict("idempotency_conflict"))
-            );
-        if !is_keyed_conflict {
-            return root(operation, error);
-        }
-        match store.trust_http_idempotency_conflict_status() {
-            Ok(422) => root("trust-idempotency-conflict-422", error),
-            Ok(_) => root(operation, error),
-            Err(policy_error) => root("trust-http-idempotency-policy", policy_error),
-        }
     }
 }

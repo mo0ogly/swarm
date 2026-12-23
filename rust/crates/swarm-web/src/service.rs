@@ -367,8 +367,8 @@ impl HttpServiceError {
     fn status(&self) -> StatusCode {
         if let Self::Root{operation,cause}=self {if let Some(status)=graph_batch::status(operation,cause){return status}}
         if self.trust_publication().is_some(){return StatusCode::INTERNAL_SERVER_ERROR;}
-        if let Self::Root{operation,cause}=self {if cause.trust_publication().is_some(){return StatusCode::INTERNAL_SERVER_ERROR;}
-        if let Some(e)=cause.trust_failure(){if *operation=="trust-idempotency-conflict-422"&&matches!(e,swarm_engine::TrustError::Conflict("idempotency_conflict")){return StatusCode::UNPROCESSABLE_ENTITY;}return match e{swarm_engine::TrustError::Authorization|swarm_engine::TrustError::Data(_)=>StatusCode::FORBIDDEN,swarm_engine::TrustError::Conflict(_)|swarm_engine::TrustError::Integrity(_)=>StatusCode::CONFLICT,swarm_engine::TrustError::Unsupported(_)=>StatusCode::NOT_IMPLEMENTED,_=>StatusCode::BAD_REQUEST};}}
+        if let Self::Root{operation,cause}=self {if cause.trust_publication().is_some()||matches!(cause.as_ref(),RootStoreError::Cleanup{..}){return StatusCode::INTERNAL_SERVER_ERROR;}
+        if let Some(e)=cause.trust_failure(){return match e{swarm_engine::TrustError::Authorization|swarm_engine::TrustError::Data(_)=>StatusCode::FORBIDDEN,swarm_engine::TrustError::IdempotencyConflictHttp422 if matches!(*operation,"trust-keyed-request"|"trust-enrollment-keyed-request")=>StatusCode::UNPROCESSABLE_ENTITY,swarm_engine::TrustError::Conflict(_)|swarm_engine::TrustError::IdempotencyConflictHttp422|swarm_engine::TrustError::Integrity(_)=>StatusCode::CONFLICT,swarm_engine::TrustError::Unsupported(_)=>StatusCode::NOT_IMPLEMENTED,_=>StatusCode::BAD_REQUEST};}}
 
         if self.recorded_preparation().is_some() || self.recorded_work().is_some() || self.configuration_may_be_recorded() {
             return StatusCode::INTERNAL_SERVER_ERROR;
@@ -1984,6 +1984,55 @@ mod tests {
             let error=root("quotas-preview",RootStoreError::Launch(Box::new(swarm_engine::AgentLaunchError::Refused(code))));
             assert_eq!(error.status(),status,"{code}");
         }
+    }
+    /// Keyed Trust request conflict maps to 422 only when the locked engine
+    /// observed `http_idempotency.conflict_status == 422`; headerless requests
+    /// stay 409, and Cleanup / TrustPublished wrappers stay 500 without losing
+    /// either cause.
+    #[test]
+    fn trust_http_idempotency_status_maps_keyed_422_headerless_409_and_cleanup_500() {
+        let keyed = root(
+            "trust-keyed-request",
+            RootStoreError::Trust(Box::new(swarm_engine::TrustError::IdempotencyConflictHttp422)),
+        );
+        assert_eq!(keyed.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(keyed.code(), "idempotency_conflict");
+
+        let keyed_enrollment = root(
+            "trust-enrollment-keyed-request",
+            RootStoreError::Trust(Box::new(swarm_engine::TrustError::IdempotencyConflictHttp422)),
+        );
+        assert_eq!(keyed_enrollment.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(keyed_enrollment.code(), "idempotency_conflict");
+
+        let headerless = root(
+            "trust-command",
+            RootStoreError::Trust(Box::new(swarm_engine::TrustError::IdempotencyConflictHttp422)),
+        );
+        assert_eq!(headerless.status(), StatusCode::CONFLICT);
+        assert_eq!(headerless.code(), "idempotency_conflict");
+
+        let cleanup = root(
+            "trust-keyed-request",
+            RootStoreError::Cleanup {
+                primary: Some(Box::new(RootStoreError::Trust(Box::new(
+                    swarm_engine::TrustError::IdempotencyConflictHttp422,
+                )))),
+                cleanup: Box::new(RootStoreError::Refused("fixture-lock-release-failed")),
+            },
+        );
+        assert_eq!(cleanup.status(), StatusCode::INTERNAL_SERVER_ERROR);
+
+        let published = root(
+            "trust-keyed-request",
+            RootStoreError::TrustPublished {
+                primary: Box::new(RootStoreError::Trust(Box::new(
+                    swarm_engine::TrustError::IdempotencyConflictHttp422,
+                ))),
+                publication: "recorded",
+            },
+        );
+        assert_eq!(published.status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
 
     /// Extractive-summary refusal codes keep their typed caller states: an

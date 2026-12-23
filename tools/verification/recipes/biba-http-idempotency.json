@@ -52,6 +52,29 @@
       "required_stderr": []
     },
     {
+      "id": "http-idempotency-status-mapping-and-cleanup-guard",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-web",
+        "--lib",
+        "service::tests::trust_http_idempotency_status_maps_keyed_422_headerless_409_and_cleanup_500",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test service::tests::trust_http_idempotency_status_maps_keyed_422_headerless_409_and_cleanup_500 ... ok",
+        "1 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
       "id": "protected-trust-request-and-synthetic-effect",
       "command": [
         "cargo",

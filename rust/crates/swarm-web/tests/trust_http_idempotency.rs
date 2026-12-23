@@ -944,5 +944,29 @@ fn trust_http_idempotency_persisted_conflict_status_policy_and_reopen() {
         "idempotency_conflict"
     );
 
+    // 6. Verify embedded Admin UI assets expose the persisted policy selector & FR/EN labels.
+    let authority = LocalWebAuthority::from_listener(&listener, SESSION).unwrap();
+    for (uri, needle) in [
+        ("/trust-actions.html", "trust-http-idempotency-status"),
+        ("/trust-native.js", "http_idempotency"),
+        ("/trust-workbench.js", "trust-http-idempotency-setting"),
+        (
+            "/i18n-en.js",
+            "422 Unprocessable Entity (IETF HTTPAPI -09 opt-in)",
+        ),
+    ] {
+        let req = Request::builder()
+            .method("GET")
+            .uri(uri)
+            .header(HOST, authority.host())
+            .header(COOKIE, format!("{}={SESSION}", authority.cookie_name()))
+            .body(Vec::new())
+            .unwrap();
+        let reply = reopened.handle(req).unwrap();
+        assert_eq!(reply.response.status(), StatusCode::OK, "{uri}");
+        let body = String::from_utf8_lossy(reply.response.body());
+        assert!(body.contains(needle), "{uri} missing {needle}");
+    }
+
     reopened.close().unwrap();
 }

@@ -22,35 +22,6 @@ fn retained(e: R, publication: Option<&'static str>) -> R {
     }
 }
 impl RootStore {
-    /// Read-only observation of the current persisted Trust HTTP idempotency
-    /// conflict status (`409` default when omitted or journal absent, or `422`
-    /// when explicitly configured by the operator). Bound to the opened Root
-    /// instance under a shared Trust reservation; decode, validation, storage,
-    /// or lock-release errors propagate typed and never fall back to `409`.
-    pub fn trust_http_idempotency_conflict_status(&self) -> Result<u16, R> {
-        let initial = self.instance()?;
-        let reservation = self.directory.reserve_trust(false).map_err(R::Storage)?;
-        let result = (|| {
-            if self.instance()? != initial {
-                return Err(R::Refused("root-instance-changed"));
-            }
-            match self.directory.read_bounded(STATE, MAX_STATE) {
-                Ok(raw) => {
-                    let state = State::decode(&raw).map_err(failure)?;
-                    state.validate().map_err(failure)?;
-                    state.require_supported().map_err(failure)?;
-                    Ok(state
-                        .http_idempotency
-                        .map_or(trust::http_idempotency::CONFLICT_STATUS_409, |policy| {
-                            policy.conflict_status
-                        }))
-                }
-                Err(e) if absent(&e) => Ok(trust::http_idempotency::CONFLICT_STATUS_409),
-                Err(e) => Err(R::Storage(e)),
-            }
-        })();
-        finished(result, reservation.close().map_err(R::Storage))
-    }
     /// Read-only observation of the current persisted Trust revision, without
     /// executing any trust operation or reserving the trust lock: a shared
     /// reader is deliberately NOT taken because this is presentation-only

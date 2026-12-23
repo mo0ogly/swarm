@@ -160,7 +160,7 @@ function initializeInlineAdmin(){if(initialAdminPending&&initialReadReady&&inlin
  * error in the form and require explicit readback; never silently retry. */
 document.addEventListener('swarm-trust-layout-ready',()=>{try{initializeInlineAdmin();}catch(e){$('admin-message').textContent=e.message+' — '+t('Vérifier l’état avant reprise');}});
 /** Fill the configuration form from the last `show` projection: policy fields,
- * separation, roles, identities and signing. Drops any pending preview and
+ * separation, HTTP idempotency conflict status, roles, identities and signing. Drops any pending preview and
  * the private identities JSON. In the dialog the admin token is cleared too
  * (a new opening is a new gesture); inline, the typed token stays in page
  * memory until navigation. No request; `state` must already be loaded.
@@ -173,7 +173,7 @@ $('configuration').addEventListener('input',()=>{initialAdminPending=false;propo
 $('trust-role-settings').addEventListener('input',()=>{roleTouched=true;});
 $('trust-signing-enabled').addEventListener('input',()=>{signingTouched=true;});
 $('trust-signing-ttl').addEventListener('input',()=>{signingTouched=true;});
-$('trust-http-idempotency-status')?.addEventListener('change',()=>{idempotencyTouched=true;});
+$('trust-http-idempotency-status')?.addEventListener('change',()=>{initialAdminPending=false;proposal=null;$('save').disabled=true;idempotencyTouched=true;});
 $('trust-key-id').addEventListener('change',()=>{keyStatus();syncGovernance();});
 for(const [id,op] of [['trust-key-prepare','evidence-key-prepare'],['trust-key-activate','evidence-key-activate'],['trust-key-revoke','evidence-key-revoke']])$(id).addEventListener('click',()=>guarded(async()=>{
  const body={schema_version:1,event_id:'key-'+crypto.randomUUID(),expected_registry_revision:state.public_evidence_registry?.revision||0,reason:$('reason').value};
@@ -199,7 +199,7 @@ $('trust-audit-read').addEventListener('click',()=>guarded(async()=>{
  $('trust-audit-summary').textContent=t(v.transaction_verified?'Chaîne de transaction vérifiée':'Chaîne de transaction incomplète')+' · '+t('Événements')+' : '+v.events.length+' · '+t('Simulation locale, sans certification ni immutabilité physique');
  $('trust-audit-report').textContent=JSON.stringify(v,null,2);
 }));
-$('configuration').addEventListener('submit',event=>{event.preventDefault();guarded(async()=>{const policy={require_separation:$('separation').checked};for(const key of ['mandate_ttl_seconds','unknown_reconcile_seconds','evidence_retention_days'])policy[key]=$('p-'+key).value;const v={schema_version:1,event_id:'config-'+crypto.randomUUID(),expected_revision:state.revision,policy,identities:JSON.parse($('identities').value),reason:$('reason').value};if(roleTouched||state.role_separation)v.role_separation=roleProposal();if(signingTouched)v.evidence_signing={enabled:$('trust-signing-enabled').checked,key_ttl_seconds:$('trust-signing-ttl').value};if(idempotencyTouched||state.http_idempotency)v.http_idempotency={conflict_status:Number($('trust-http-idempotency-status').value)};const raw=encode(v),reply=await api('config-preview',raw);if(reply.result.applied!==false||reply.result.current_revision!==state.revision)throw Error(t('Réponse invalide'));proposal=raw;$('admin-message').textContent=t('Prévisualisation validée ; aucun changement appliqué');});});
+$('configuration').addEventListener('submit',event=>{event.preventDefault();guarded(async()=>{const policy={require_separation:$('separation').checked};for(const key of ['mandate_ttl_seconds','unknown_reconcile_seconds','evidence_retention_days'])policy[key]=$('p-'+key).value;const v={schema_version:1,event_id:'config-'+crypto.randomUUID(),expected_revision:state.revision,policy,identities:JSON.parse($('identities').value),reason:$('reason').value};if(roleTouched||state.role_separation)v.role_separation=roleProposal();if(signingTouched)v.evidence_signing={enabled:$('trust-signing-enabled').checked,key_ttl_seconds:$('trust-signing-ttl').value};if((idempotencyTouched||state.http_idempotency)&&$('trust-http-idempotency-status'))v.http_idempotency={conflict_status:Number($('trust-http-idempotency-status').value)};const raw=encode(v),reply=await api('config-preview',raw);if(reply.result.applied!==false||reply.result.current_revision!==state.revision)throw Error(t('Réponse invalide'));proposal=raw;$('admin-message').textContent=t('Prévisualisation validée ; aucun changement appliqué');});});
 $('save').addEventListener('click',()=>guarded(async()=>{if(!proposal)return;const raw=proposal;proposal=null;const reply=await api('config-apply',raw);if(!Number.isSafeInteger(reply.result.revision)||reply.result.revision!==state.revision+1)throw Error(t('Réponse invalide'));$('identities').value='';await load();$('admin-message').textContent=t('Configuration enregistrée et relue');if($('trust-http-idempotency-status'))$('trust-http-idempotency-status').value=String(state.http_idempotency?.conflict_status??409);idempotencyTouched=false;roleSettings();fields('policy',['mandate_ttl_seconds','unknown_reconcile_seconds','evidence_retention_days'],'p-',state.policy);}));
 /** Send original UTF-8 textarea bytes under explicit enrollment authentication.
  * No JSON reserialization, role inference, automatic retry or bearer fallback. */

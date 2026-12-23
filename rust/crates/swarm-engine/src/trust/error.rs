@@ -10,6 +10,13 @@ pub enum TrustError {
     /// classifies by code: HTTP 403, CLI exit 4, managed wrapper families.
     Data(&'static str),
     Conflict(&'static str),
+    /// Discordant `request` idempotency-key reuse observed under a locked
+    /// Trust state whose persisted `http_idempotency.conflict_status` is `422`.
+    /// Preserves the historical diagnostic code and reason
+    /// (`idempotency_conflict`) for CLI/JSON consumers while letting the HTTP
+    /// boundary map keyed `POST request` conflicts to `422 Unprocessable Entity`
+    /// without a second lock or TOCTOU window.
+    IdempotencyConflictHttp422,
     Integrity(&'static str),
     Unsupported(&'static str),
     Json(serde_json::Error),
@@ -20,6 +27,7 @@ impl TrustError {
         match self {
             Self::Authorization | Self::Data(_) => "authorization_required",
             Self::Conflict(code) => code,
+            Self::IdempotencyConflictHttp422 => "idempotency_conflict",
             Self::Integrity(_) => "trust-proof-integrity",
             Self::Unsupported(_) => "command_not_ported",
             Self::Invalid(_) | Self::Json(_) => "format",
@@ -34,6 +42,7 @@ impl TrustError {
             | Self::Conflict(reason)
             | Self::Integrity(reason)
             | Self::Unsupported(reason) => reason,
+            Self::IdempotencyConflictHttp422 => "idempotency_conflict",
             Self::Json(_) => "document Actions de confiance invalide",
         }
     }
