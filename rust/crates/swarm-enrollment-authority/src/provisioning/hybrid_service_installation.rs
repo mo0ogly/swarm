@@ -145,6 +145,7 @@ impl Context {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IoPhase {
     Open,
+    Read,
     Stat,
     Create,
     Sync,
@@ -236,6 +237,7 @@ impl Error {
             Self::Signing(_) => "hybrid-signing",
             Self::Io { phase, .. } => match phase {
                 IoPhase::Open => "io-open",
+                IoPhase::Read => "io-read",
                 IoPhase::Stat => "io-stat",
                 IoPhase::Create => "io-create",
                 IoPhase::Sync => "io-sync",
@@ -581,6 +583,7 @@ impl Tree {
         };
         let parent = store::open_private_directory(&parent_path, uid).map_err(Error::Storage)?;
         let mut files = vec![parent];
+        let mut locked = false;
         let result = (|| {
             ctx.check()?;
             if mode != Mode::RecoverPublished {
@@ -598,16 +601,21 @@ impl Tree {
                 }
             }
             files.push(open_dir(&files[0], &name)?);
-            unix::flock(&files[1], unix::FlockOperation::NonBlockingLockExclusive)
-                .map_err(|e| io(IoPhase::Open, e))?;
+            match unix::flock(&files[1], unix::FlockOperation::NonBlockingLockExclusive) {
+                Ok(()) => locked = true,
+                Err(rustix::io::Errno::WOULDBLOCK) => {
+                    return Err(Error::Storage(config::Error::Busy));
+                }
+                Err(e) => return Err(io(IoPhase::Open, e)),
+            }
             check_directory(&files[0], OsStr::new(&name), &files[1], uid)?;
-            if mode == Mode::RecoverPublished {
-                progress.stage = Publication::Durable;
+            if mode != Mode::Create {
+                progress.stage = Publication::Visible;
             }
             Ok(())
         })();
         if let Err(cause) = result {
-            let close_res = if files.len() > 1 {
+            let close_res = if locked {
                 let unlock = unix::flock(&files[1], unix::FlockOperation::Unlock)
                     .map_err(|e| io(IoPhase::Close, e));
                 combined(unlock, close_all(files))
@@ -822,7 +830,7 @@ impl Tree {
     }
 
     /// Prepare `business/journal.sqlite` (`0600`) and verify no unsafe object
-    /// sits in `business/` or `personal/` before SQLite opens them.
+    /// sits in `business/` before SQLite opens it.
     fn prepare_business_journal(&self, ctx: &Context, mode: Mode) -> Result<(), Error> {
         self.check(ctx)?;
         self.inventory(mode)?;
@@ -833,6 +841,30 @@ impl Tree {
                 Err(rustix::io::Errno::NOENT) => (),
                 Err(e) => return Err(io(IoPhase::Stat, e)),
                 Ok(_) => self.checked_file(biz_dir, OsStr::new(name), false)?,
+            }
+        }
+        self.check(ctx)
+    }
+
+    /// Descriptor-bound pre-open check of `personal/` and any existing
+    /// `journal.sqlite{,-wal,-shm}` before invoking `CurrentJournal::create_staged_initial`.
+    /// Requires `journal.sqlite` absent on `Create`, and regular `0600` owned
+    /// by euid on `ResumeStage`.
+    fn prepare_personal_journal(&self, ctx: &Context, mode: Mode) -> Result<(), Error> {
+        self.check(ctx)?;
+        self.inventory(mode)?;
+        let p_dir = self.child("personal")?;
+        if mode == Mode::Create {
+            require_absent(p_dir, "journal.sqlite")?;
+            require_absent(p_dir, "journal.sqlite-wal")?;
+            require_absent(p_dir, "journal.sqlite-shm")?;
+        } else {
+            for name in ["journal.sqlite", "journal.sqlite-wal", "journal.sqlite-shm"] {
+                match unix::statat(p_dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+                    Err(rustix::io::Errno::NOENT) => (),
+                    Err(e) => return Err(io(IoPhase::Stat, e)),
+                    Ok(_) => self.checked_file(p_dir, OsStr::new(name), false)?,
+                }
             }
         }
         self.check(ctx)
@@ -908,10 +940,11 @@ impl Tree {
         self.check(ctx)
     }
 
-    /// Fsync parent directory to acknowledge durable publication.
+    /// Fsync parent directory to acknowledge durable publication (and stage).
     fn acknowledge_published(&self, ctx: &Context, progress: &mut Progress) -> Result<(), Error> {
         self.check(ctx)?;
         self.files[0].sync_all().map_err(|e| io(IoPhase::Sync, e))?;
+        progress.stage = Publication::Durable;
         progress.published = Publication::Durable;
         self.check(ctx)
     }
@@ -945,17 +978,22 @@ fn persist_intent(
         let inner = exact(&r, PrivateDocument::Intent, &raw, allow_create, &mut progress.intent);
         combined(inner, r.finish().map_err(Error::Storage))
     })();
-    combined(res, docs.close().map_err(Error::Storage))
+    combined(res, docs.close().map_err(Error::Storage))?;
+    if mode == Mode::RecoverPublished {
+        progress.published = Publication::Visible;
+    }
+    Ok(())
 }
 
 /// Persist or verify all six v4 private files inside `identity/` via `Documents`.
+/// All canonical encodings run before opening `Documents` so every post-open
+/// exit path closes the directory handle and retains close errors.
 fn persist_identity_documents(
     ctx: &Context,
     tree: &Tree,
     a: &HybridServiceArtifact,
     mode: Mode,
 ) -> Result<(String, String), Error> {
-    let docs = Documents::open(&tree.path.join("identity"), tree.owner).map_err(Error::Storage)?;
     let final_raw =
         bootstrap::encode_hybrid_authenticated(a.document()).map_err(Error::Bootstrap)?;
     let final_control =
@@ -967,6 +1005,7 @@ fn persist_identity_documents(
     let stage_raw = bootstrap::encode_hybrid_authenticated(&staged).map_err(Error::Bootstrap)?;
     let stage_control = bootstrap::encode_control(&staged.control).map_err(Error::Bootstrap)?;
 
+    let docs = Documents::open(&tree.path.join("identity"), tree.owner).map_err(Error::Storage)?;
     let res = (|| {
         let r = docs.reserve(&ctx.files).map_err(Error::Storage)?;
         let inner = (|| {
@@ -1058,7 +1097,7 @@ fn verify_installed(
             (&decl_fd)
                 .read_to_end(&mut read_decl)
                 .map(|_| ())
-                .map_err(|e| io(IoPhase::Open, e))
+                .map_err(|e| io(IoPhase::Read, e))
         })
         .and_then(|()| check_named_file(id_dir, OsStr::new(&decl_name), &decl_fd, tree.owner));
     combined(read_res, close_fd(decl_fd))?;
@@ -1175,7 +1214,7 @@ pub fn install(
                 &mut progress.business,
             )?;
             ctx.check()?;
-            tree.check(ctx)?;
+            tree.prepare_personal_journal(ctx, mode)?;
 
             progress.personal = JournalProgress::Unknown;
             CurrentJournal::create_staged_initial(
@@ -1416,12 +1455,92 @@ mod tests {
                 ..
             }
         ));
+        assert_eq!(err_mismatch.progress.stage, Publication::Visible);
         assert!(err_mismatch.progress.published != Publication::Durable);
 
-        // Matching artifact completes ResumeStage and publishes cleanly.
+        // Pre-populate personal/journal.sqlite at H0 in the stage so ResumeStage exercises
+        // `CurrentJournal::create_staged_initial(..., allow_existing_resume = true)` over an
+        // already-created v2 WAL (plus direct refusals of Exists and tampered frame).
+        let stage_personal_dir = stage_dir.join("personal");
+        std::fs::create_dir(&stage_personal_dir).unwrap();
+        std::fs::set_permissions(&stage_personal_dir, std::fs::Permissions::from_mode(0o700))
+            .unwrap();
+        let stage_personal_db = stage_personal_dir.join("journal.sqlite");
+        let res_inputs = HybridStartupInputs::from_document(art_res.document()).unwrap();
+        let state_ctx_res = state::Context::new();
+        // Tampered initial frame refuses CurrentWire before touching disk.
+        let mut tampered_init = art_res.personal_initial().to_vec();
+        let last_idx = tampered_init.len() - 2;
+        tampered_init[last_idx] ^= 1;
+        assert!(matches!(
+            CurrentJournal::create_staged_initial(
+                &state_ctx_res,
+                &stage_personal_db,
+                res_inputs.personal_authority().clone(),
+                res_inputs.personal_project(),
+                &tampered_init,
+                res_inputs.bootstrap_head(),
+                false,
+            ),
+            Err(state::Error::CurrentWire(_))
+        ));
+        assert!(!stage_personal_db.exists());
+        // Valid first creation succeeds; second call with allow_existing_resume=false refuses Exists.
+        CurrentJournal::create_staged_initial(
+            &state_ctx_res,
+            &stage_personal_db,
+            res_inputs.personal_authority().clone(),
+            res_inputs.personal_project(),
+            art_res.personal_initial(),
+            res_inputs.bootstrap_head(),
+            false,
+        )
+        .unwrap();
+        assert!(matches!(
+            CurrentJournal::create_staged_initial(
+                &state_ctx_res,
+                &stage_personal_db,
+                res_inputs.personal_authority().clone(),
+                res_inputs.personal_project(),
+                art_res.personal_initial(),
+                res_inputs.bootstrap_head(),
+                false,
+            ),
+            Err(state::Error::Exists)
+        ));
+
+        // Non-empty `enrollment-parent/` in stage refuses Binding before publication.
+        let stage_ep_dir = stage_dir.join("enrollment-parent");
+        std::fs::create_dir(&stage_ep_dir).unwrap();
+        std::fs::set_permissions(&stage_ep_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let rogue_ep = stage_ep_dir.join("journal.sqlite");
+        std::fs::write(&rogue_ep, b"rogue").unwrap();
+        std::fs::set_permissions(&rogue_ep, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let err_rogue_ep = install(&ctx, &art_res, &pin_res, Mode::ResumeStage).unwrap_err();
+        assert_eq!(err_rogue_ep.cause.code(), "binding");
+        std::fs::remove_file(&rogue_ep).unwrap();
+
+        // Concurrent flock contention on stage refuses Storage(Busy) ("busy").
+        let held_stage = open_dir(&File::open(area.path()).unwrap(), &format!("service-v4-resume{STAGE_SUFFIX}")).unwrap();
+        unix::flock(&held_stage, unix::FlockOperation::NonBlockingLockExclusive).unwrap();
+        let err_busy = install(&ctx, &art_res, &pin_res, Mode::ResumeStage).unwrap_err();
+        assert_eq!(err_busy.cause.code(), "busy");
+        unix::flock(&held_stage, unix::FlockOperation::Unlock).unwrap();
+        close_fd(held_stage).unwrap();
+
+        // Matching artifact completes ResumeStage (exercising allow_existing_resume = true) and publishes.
         let resumed = install(&ctx, &art_res, &pin_res, Mode::ResumeStage).unwrap();
+        assert_eq!(resumed.progress.stage, Publication::Durable);
+        assert_eq!(resumed.progress.personal, JournalProgress::Acknowledged);
         assert_eq!(resumed.progress.published, Publication::Durable);
         assert!(resume_root.join("personal/journal.sqlite").is_file());
+
+        // RecoverPublished failing after intent verification preserves published == Publication::Visible.
+        let bad_seed_path = resume_root.join("identity/personal-ed25519.seed");
+        std::fs::write(&bad_seed_path, [0xAAu8; 32]).unwrap();
+        std::fs::set_permissions(&bad_seed_path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let err_rec_fail = install(&ctx, &art_res, &pin_res, Mode::RecoverPublished).unwrap_err();
+        assert_eq!(err_rec_fail.progress.published, Publication::Visible);
 
         // Wrong service_uid refuses Binding before touching disk.
         let wrong_uid_root = area.path().join("service-v4-wrong-uid");

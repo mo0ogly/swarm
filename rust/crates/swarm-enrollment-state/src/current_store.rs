@@ -1094,7 +1094,9 @@ impl CurrentJournal {
     /// at genesis (exact replay only at `expected_head`), checkpoints WAL with
     /// `TRUNCATE` (refusing busy checkpoints), and explicitly closes SQLite
     /// preserving any `Error::Close`. Caller owns parent `0700` protection,
-    /// `fsync` and atomic publication.
+    /// `fsync` and atomic publication. Callers also own owner-UID verification
+    /// and pre-open inspection of any `-wal`/`-shm` sidecars before calling
+    /// (especially when `allow_existing_resume` is true).
     pub fn create_staged_initial(
         ctx: &Context,
         path: &Path,
@@ -1124,7 +1126,13 @@ impl CurrentJournal {
                 .mode(0o600)
                 .open(path)
             {
-                Ok(file) => drop(file),
+                Ok(file) => {
+                    let meta = file.metadata().map_err(Error::Io)?;
+                    if (meta.mode() & 0o7777) != 0o600 || meta.nlink() != 1 {
+                        return Err(Error::Context);
+                    }
+                    drop(file);
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                     if !allow_existing_resume {
                         return Err(Error::Exists);

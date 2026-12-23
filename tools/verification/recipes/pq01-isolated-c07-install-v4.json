@@ -43,8 +43,9 @@
       ],
       "expected_exit": 0,
       "required_stdout": [
+        "running 1 test",
         "test provisioning::hybrid_service_installation::tests::hybrid_v4_service_installation_publishes_recovers_and_runs_full_c07_chain ... ok",
-        "1 passed; 0 failed"
+        "1 passed; 0 failed; 0 ignored"
       ],
       "required_stderr": []
     }
