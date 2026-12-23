@@ -440,8 +440,58 @@ def verify_evidence(output):
     return {'integrity': 'VERIFIED', 'recorded_status': result['status'], 'recipe': recipe['id']}
 
 
+def check_portability(root, recipe_path):
+    """Verify a recipe manifest references only Git-tracked inputs and scripts.
+
+    Inputs: `root` (Git checkout) and `recipe_path` (v1 recipe JSON).
+    Output: dict with `status='PASS'`, `recipe`, `inputs_checked`, `steps_checked`.
+    Errors: raises ValueError on invalid recipe schema, any `inputs` glob matching
+    zero Git-tracked files (e.g. local workstation files such as
+    `.cargo/external-targets.json`), or any step command invoking a repo-relative
+    script path that is not tracked in Git (e.g. `tools/verification/build_entry.py`).
+    Limits: static Git-index check only; does not execute the recipe or guarantee
+    compiler-graph completeness.
+    """
+    root = Path(root).resolve()
+    recipe_path = Path(recipe_path).resolve()
+    data = load_recipe(recipe_path.read_bytes())
+    tracked = set(
+        subprocess.check_output(['git', 'ls-files'], cwd=root, text=True).splitlines()
+    )
+    missing_inputs = []
+    for pattern in data['inputs']:
+        matches = [
+            path.relative_to(root).as_posix()
+            for path in root.glob(pattern)
+            if path.is_file() and path.resolve().is_relative_to(root)
+        ]
+        if not any(match in tracked for match in matches):
+            missing_inputs.append(pattern)
+    untracked_scripts = []
+    for step in data['steps']:
+        for arg in step['command']:
+            if (arg and not arg.startswith('-') and '/' in arg
+                    and Path(arg).suffix in {'.py', '.sh', '.cjs', '.mjs', '.js'}
+                    and not Path(arg).is_absolute()
+                    and arg not in tracked):
+                untracked_scripts.append(f"{step['id']}:{arg}")
+    if missing_inputs or untracked_scripts:
+        parts = []
+        if missing_inputs:
+            parts.append('untracked-or-empty-inputs=' + ','.join(missing_inputs))
+        if untracked_scripts:
+            parts.append('untracked-command-scripts=' + ','.join(untracked_scripts))
+        raise ValueError('recipe-not-portable: ' + '; '.join(parts))
+    return {
+        'status': 'PASS',
+        'recipe': data['id'],
+        'inputs_checked': len(data['inputs']),
+        'steps_checked': len(data['steps']),
+    }
+
+
 def main():
-    """Expose explicit run/verify; nonzero/incomplete evidence never exits as PASS."""
+    """Expose explicit run/verify/check-portability; failures never exit as PASS."""
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
     run = sub.add_parser('run')
@@ -450,12 +500,19 @@ def main():
     run.add_argument('--root', type=Path, default=REPOSITORY)
     verify = sub.add_parser('verify')
     verify.add_argument('--evidence', type=Path, required=True)
+    portability = sub.add_parser('check-portability')
+    portability.add_argument('--recipe', type=Path, required=True)
+    portability.add_argument('--root', type=Path, default=REPOSITORY)
     args = parser.parse_args()
     try:
         if args.action == 'run':
             value = run_recipe(args.root, args.recipe, args.output)
             print(json.dumps({'status': value['status'], 'evidence': str(args.output), 'steps': len(value['steps'])}))
             return 0 if value['status'] == 'PASS' else 1
+        if args.action == 'check-portability':
+            value = check_portability(args.root, args.recipe)
+            print(json.dumps(value))
+            return 0
         value = verify_evidence(args.evidence)
         print(json.dumps(value))
         return 0 if value['recorded_status'] == 'PASS' else 1
