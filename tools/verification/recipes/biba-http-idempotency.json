@@ -10,7 +10,10 @@
     "rust/crates/*/src/**/*",
     "rust/crates/swarm-engine/config/*.json",
     "rust/crates/swarm-web/tests/trust_http_idempotency.rs",
-    "web/*",
+    "rust/crates/swarm-web/tests/trust_http_connector_ietf09.rs",
+    "web/**/*",
+    "frontend/engine-settings/*",
+    "version_history.json",
     "config/*.json",
     "locales/*.json",
     "tests/fixture_area.py",
@@ -26,9 +29,18 @@
     {
       "id": "pure-idempotency-header-unit-matrix",
       "command": [
-        "cargo", "test", "--manifest-path", "rust/Cargo.toml", "--offline", "--locked",
-        "-p", "swarm-web", "--lib",
-        "service::trust::idempotency::tests", "--", "--nocapture"
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-web",
+        "--lib",
+        "service::trust::idempotency::tests",
+        "--",
+        "--nocapture"
       ],
       "expected_exit": 0,
       "required_stdout": [
@@ -42,13 +54,71 @@
     {
       "id": "protected-trust-request-and-synthetic-effect",
       "command": [
-        "cargo", "test", "--manifest-path", "rust/Cargo.toml", "--offline", "--locked",
-        "-p", "swarm-web", "--test", "trust_http_idempotency",
-        "trust_http_idempotency_protected_effect_and_reconciliation", "--", "--exact", "--nocapture"
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-web",
+        "--test",
+        "trust_http_idempotency",
+        "--",
+        "--nocapture"
       ],
       "expected_exit": 0,
       "required_stdout": [
         "test trust_http_idempotency_protected_effect_and_reconciliation ... ok",
+        "test trust_http_idempotency_real_http1_wire_framing ... ok",
+        "2 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "ietf09-and-loopback-connector-reconciliation",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-web",
+        "--lib",
+        "trust_http_connector::tests",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test trust_http_connector::tests::rfc8941_header_format_and_parse_enforce_identifier_bounds ... ok",
+        "test trust_http_connector::tests::ietf09_response_classifier_distinguishes_422_409_400_5xx_and_receipt_mismatch ... ok",
+        "test trust_http_connector::tests::client_refuses_non_loopback_address_and_zero_timeout ... ok",
+        "3 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "loopback-http1-connector-drop-and-reconcile",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-web",
+        "--test",
+        "trust_http_connector_ietf09",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test loopback_ietf09_connector_commit_replay_422_409_drop_and_reconcile ... ok",
         "1 passed; 0 failed"
       ],
       "required_stderr": []

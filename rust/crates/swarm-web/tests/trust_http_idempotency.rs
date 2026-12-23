@@ -6,9 +6,15 @@ use http::{
     Request, StatusCode,
 };
 use serde_json::{json, Value};
-use std::{error::Error, net::TcpListener, path::Path};
+use sha2::{Digest, Sha256};
+use std::{
+    error::Error,
+    io::{Read, Write},
+    net::{TcpListener, TcpStream},
+    path::Path,
+};
 use swarm_engine::{RootStore, SystemEnvironment};
-use swarm_web::{HttpReply, LocalWebAuthority, NativeHttpService};
+use swarm_web::{HttpReply, LocalWebAuthority, NativeHttpServer, NativeHttpService};
 
 const SESSION: &str = "session-0123456789abcdef01234567";
 const REQUESTER: &str = "fixture-requester-token";
@@ -562,4 +568,136 @@ fn trust_http_idempotency_protected_effect_and_reconciliation() {
     assert_eq!(journal(second.path()), isolated);
     service.close().unwrap();
     separate.close().unwrap();
+}
+
+/// Exchange one raw HTTP/1.1 request over loopback TCP with Connection: close.
+fn exchange_http1(address: std::net::SocketAddr, request: String) -> (String, Value) {
+    let mut stream = TcpStream::connect(address).unwrap();
+    stream.write_all(request.as_bytes()).unwrap();
+    stream.flush().unwrap();
+    let mut raw = String::new();
+    stream.read_to_string(&mut raw).unwrap();
+    let (head, body) = raw.split_once("\r\n\r\n").expect("HTTP/1 response framing");
+    let status = head.lines().next().unwrap_or("").to_string();
+    let doc: Value = serde_json::from_str(body).expect("JSON HTTP/1 body");
+    (status, doc)
+}
+
+/// Exercise real HTTP/1 TCP wire framing through `NativeHttpServer`: OWS
+/// trimming around a valid quoted `Idempotency-Key`, exact wire replay,
+/// duplicate wire header refusal, and GET-with-header refusal without mutation.
+#[test]
+fn trust_http_idempotency_real_http1_wire_framing() {
+    let area = swarm_engine::fixture_area();
+    let root = tempfile::Builder::new()
+        .prefix("trust-http-wire-")
+        .tempdir_in(&area)
+        .unwrap();
+    let bootstrap_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let bootstrap = initialize(root.path(), &bootstrap_listener);
+    bootstrap.close().unwrap();
+    drop(bootstrap_listener);
+
+    let server = NativeHttpServer::bind(root.path(), None).unwrap();
+    let address = server.local_addr().unwrap();
+    let session_file = std::fs::read_dir(root.path().join(".swarm"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("web-session-")
+        })
+        .expect("native web session file");
+    let key = std::fs::read_to_string(session_file).unwrap();
+    let namespace = format!(
+        "swarm_session_{:.12}",
+        format!("{:x}", Sha256::digest(address.to_string().as_bytes()))
+    );
+    let cookie = format!("{namespace}={key}");
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let handle = std::thread::spawn(move || {
+        server.serve_until(
+            async {
+                let _ = rx.await;
+            },
+            &mut |_: &swarm_web::NativeJobOutcome| Ok(()),
+        )
+    });
+
+    let intent = command(
+        "wire-request-1",
+        json!({"mandate_id":"m-one","resource":"invoice/one",
+        "amount_minor":325,"currency":"EUR","beneficiary":"supplier-one","idempotency_key":"wire-key-1"}),
+    );
+    let body = serde_json::to_string(&intent).unwrap();
+
+    // HTTP/1 OWS around the quoted identifier is trimmed by hyper before header admission.
+    let valid_wire = format!(
+        "POST /api/v1/trust-actions?action=request HTTP/1.1\r\n\
+         Host: {address}\r\n\
+         Cookie: {cookie}\r\n\
+         Origin: http://{address}\r\n\
+         X-Swarm-CSRF: {key}\r\n\
+         Authorization: Bearer {REQUESTER}\r\n\
+         Idempotency-Key:   \"wire-key-1\"  \r\n\
+         Content-Length: {}\r\n\
+         Connection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let (status, initial) = exchange_http1(address, valid_wire.clone());
+    assert!(status.starts_with("HTTP/1.1 200"), "{status}: {initial}");
+    assert_eq!(initial["state"], "pending_approval");
+    assert_eq!(initial["idempotency_key"], "wire-key-1");
+    let before = journal(root.path());
+
+    let (replay_status, replayed) = exchange_http1(address, valid_wire);
+    assert!(replay_status.starts_with("HTTP/1.1 200"), "{replay_status}");
+    assert_eq!(replayed, initial);
+    assert_eq!(journal(root.path()), before);
+
+    // Two distinct Idempotency-Key wire header lines must refuse HTTP 400 without leaking key.
+    let dup_wire = format!(
+        "POST /api/v1/trust-actions?action=request HTTP/1.1\r\n\
+         Host: {address}\r\n\
+         Cookie: {cookie}\r\n\
+         Origin: http://{address}\r\n\
+         X-Swarm-CSRF: {key}\r\n\
+         Authorization: Bearer {REQUESTER}\r\n\
+         Idempotency-Key: \"wire-key-1\"\r\n\
+         Idempotency-Key: \"wire-key-1\"\r\n\
+         Content-Length: {}\r\n\
+         Connection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let (dup_status, dup_doc) = exchange_http1(address, dup_wire);
+    assert!(dup_status.starts_with("HTTP/1.1 400"), "{dup_status}");
+    assert_eq!(
+        dup_doc["failure"]["code"],
+        "trust-idempotency-header-duplicate"
+    );
+    assert!(!dup_doc.to_string().contains("wire-key-1"));
+    assert_eq!(journal(root.path()), before);
+
+    // GET /api/v1/trust-actions with Idempotency-Key on the wire must refuse HTTP 400.
+    let get_wire = format!(
+        "GET /api/v1/trust-actions HTTP/1.1\r\n\
+         Host: {address}\r\n\
+         Cookie: {cookie}\r\n\
+         Idempotency-Key: \"wire-key-1\"\r\n\
+         Connection: close\r\n\r\n"
+    );
+    let (get_status, get_doc) = exchange_http1(address, get_wire);
+    assert!(get_status.starts_with("HTTP/1.1 400"), "{get_status}");
+    assert_eq!(
+        get_doc["failure"]["code"],
+        "trust-idempotency-header-operation"
+    );
+    assert!(!get_doc.to_string().contains("wire-key-1"));
+    assert_eq!(journal(root.path()), before);
+
+    tx.send(()).unwrap();
+    let report = handle.join().unwrap().unwrap();
+    assert_eq!(report.connection_failures, 0);
 }
