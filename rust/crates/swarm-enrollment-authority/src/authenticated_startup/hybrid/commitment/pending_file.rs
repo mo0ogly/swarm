@@ -18,10 +18,10 @@ pub(super) const FILE: &str = "personal-pending-v2.bin";
 /// Failure while publishing `personal-pending-v2.bin`. Always retains the last
 /// acknowledged publication phase and any independent reservation-release error
 /// so post-publication cleanup failures never relabel a durable file as absent.
-pub(super) struct PersistError {
-    pub(super) publication: Publication,
-    pub(super) cause: Error,
-    pub(super) cleanup: Option<config::Error>,
+pub(in super::super) struct PersistError {
+    pub(in super::super) publication: Publication,
+    pub(in super::super) cause: Error,
+    pub(in super::super) cleanup: Option<config::Error>,
 }
 
 impl PersistError {
@@ -61,9 +61,9 @@ impl StdError for PersistError {
 /// Failure while durably reading `personal-pending-v2.bin` or confirming the
 /// exact pair at H2 on the read-only WAL snapshot. Never implies absence of a
 /// prior journal effect or permits automatic replay.
-pub(super) struct RecoverError {
-    pub(super) cause: Error,
-    pub(super) cleanup: Option<config::Error>,
+pub(in super::super) struct RecoverError {
+    pub(in super::super) cause: Error,
+    pub(in super::super) cleanup: Option<config::Error>,
 }
 
 impl RecoverError {
@@ -102,7 +102,7 @@ impl Batch<'_> {
     /// 0600, file+dir fsync) inside an independently opened `Documents` store.
     /// Existing files refuse `Exists` without overwriting. Always finishes the
     /// file reservation and preserves `Publication` alongside release causes.
-    pub(super) fn persist_intent(
+    pub(in super::super) fn persist_intent(
         &self,
         files_ctx: &store::Context,
         documents: &Documents,
@@ -149,7 +149,7 @@ impl Batch<'_> {
     /// exact originals against the independently pinned batch and issuer, and
     /// observe H2 on the read-only WAL snapshot. Never writes, signs or retries.
     /// Returns only local observation of H2, never external freshness or rights.
-    pub(super) fn recover_intent(
+    pub(in super::super) fn recover_intent(
         &self,
         files_ctx: &store::Context,
         journal_ctx: &state::Context,

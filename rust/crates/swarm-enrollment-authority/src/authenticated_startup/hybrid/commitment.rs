@@ -96,21 +96,21 @@ fn field(hash: &mut Sha512, bytes: &[u8]) {
 /// Public key and project selected by protected startup for a signed journal.
 /// Equal pins identify interchangeable signature domains, even on different paths.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct JournalPin {
-    key: [u8; 32],
-    project: [u8; 32],
+pub(super) struct JournalPin {
+    pub(super) key: [u8; 32],
+    pub(super) project: [u8; 32],
 }
 
 /// Dedicated enrollment authorization. Neither a business grant nor a Trust
 /// parent can be borrowed as this type. Startup owns physical isolation.
-struct EnrollmentParent(state::BoundJournal);
+pub(super) struct EnrollmentParent(state::BoundJournal);
 
 impl EnrollmentParent {
     /// Refuse overlap with the configured business or optional Trust parent
     /// signature domain before opening. Validate the existing file against the
     /// independent enrollment pins. Propagate storage and cancellation causes.
     /// No path isolation, freshness or permission is inferred from this check.
-    fn open(
+    pub(super) fn open(
         ctx: &state::Context,
         path: &std::path::Path,
         enrollment: JournalPin,
@@ -124,7 +124,7 @@ impl EnrollmentParent {
     }
 
     /// Close the retained connection explicitly and preserve a close failure.
-    fn close(&self) -> Result<(), state::Error> {
+    pub(super) fn close(&self) -> Result<(), state::Error> {
         self.0.close()
     }
 }
@@ -230,18 +230,18 @@ impl<'a> ObservationRequest<'a> {
 
 /// Independently pinned inputs. The parent journal serializes local withdrawal
 /// only. Its expected head and the hybrid issuer must not come from the frames.
-struct Parent<'a> {
-    journal: &'a EnrollmentParent,
-    expected: &'a state::Head,
-    issuer: &'a current::Authority,
+pub(super) struct Parent<'a> {
+    pub(super) journal: &'a EnrollmentParent,
+    pub(super) expected: &'a state::Head,
+    pub(super) issuer: &'a current::Authority,
 }
 
 /// Completion can fail after the action ran. Preserve both outcomes privately.
 /// Only None proves that this call never entered the action.
 #[must_use]
-struct Outcome<T, E> {
-    reservation: Result<(), state::Error>,
-    action: Option<Result<T, E>>,
+pub(super) struct Outcome<T, E> {
+    pub(super) reservation: Result<(), state::Error>,
+    pub(super) action: Option<Result<T, E>>,
 }
 
 impl Batch<'_> {
@@ -388,7 +388,7 @@ impl Batch<'_> {
     /// The trusted sink must check H0, the active bootstrap in its transaction
     /// and independent freshness before completing the transaction.
     /// Never queue work or retry on either error. No distributed atomicity.
-    fn with_reserved_effect<T, E>(
+    pub(super) fn with_reserved_effect<T, E>(
         &self,
         ctx: &state::Context,
         parent: Parent<'_>,

@@ -5,7 +5,7 @@
 mod bound;
 mod reply;
 mod current_store;
-pub use current_store::confirmation::confirm_current_pair;
+pub use current_store::{confirmation::confirm_current_pair, CurrentJournal};
 #[cfg(feature = "journal-test-fixtures")]
 pub use current_store::JournalFixture;
 /// B1 pure memory codec (proposal `enrollment-current-wire`): in-memory

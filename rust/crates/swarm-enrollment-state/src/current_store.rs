@@ -16,7 +16,7 @@ enum WriteMode<'a> {
 
 use crate::{current, event_bytes, transaction, Context, Entry, Error, Journal, Record};
 use rusqlite::{params, Connection};
-use std::collections::HashMap;
+use std::{collections::HashMap, path::Path};
 
 /// SQLite metadata discriminator, distinct from the unchanged legacy schema.
 const SCHEMA_VERSION: i64 = 2;
@@ -1061,5 +1061,66 @@ impl JournalFixture {
         journal.close().unwrap();
         self.dir.close().unwrap();
         observed
+    }
+}
+
+/// Retained existing-only handle to a signed v2 SQLite WAL journal.
+///
+/// Opens only an already created private WAL file (`O_NOFOLLOW`, no create or
+/// migration), verifies its complete signed history against independently
+/// supplied `(authority, project)` pins before returning, and retains the
+/// connection across operations. Callers own directory protection, independent
+/// parent/freshness authority and explicit `close()`. Debug redacts all pins.
+pub struct CurrentJournal(existing::Existing);
+
+impl std::fmt::Debug for CurrentJournal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CurrentJournal { .. }")
+    }
+}
+
+impl CurrentJournal {
+    /// Open an existing private absolute WAL path without following a final
+    /// symlink, verify `journal_mode = wal` and full signed v2 history against
+    /// caller-pinned `(authority, project)`. Preserves initialization and close
+    /// errors. Never creates or migrates a database.
+    pub fn open(
+        ctx: &Context,
+        path: &Path,
+        authority: current::Authority,
+        project: [u8; 32],
+    ) -> Result<Self, Error> {
+        existing::Existing::open(ctx, path, JournalCore::new(authority, project)).map(Self)
+    }
+
+    /// Atomically replace one active record with a signed two-frame batch at
+    /// `base`, requiring the revocation target body to match `expected` bytes
+    /// exactly. Refuses stale heads, absent/revoked/mismatched records and
+    /// closed handles before insertion. Caller owns parent/freshness checks.
+    pub fn replace_active(
+        &self,
+        ctx: &Context,
+        base: &current::Head,
+        pair: [&[u8]; 2],
+        expected: &[u8],
+    ) -> Result<current::Head, Error> {
+        self.0.replace_active(ctx, base, pair, expected)
+    }
+
+    /// Observe and confirm the exact terminal signed batch on this retained
+    /// connection without appending or retrying.
+    pub fn confirm(
+        &self,
+        ctx: &Context,
+        base: &current::Head,
+        frames: &[&[u8]],
+    ) -> Result<current::Head, Error> {
+        self.0.confirm(ctx, base, frames)
+    }
+
+    /// Explicitly close the retained SQLite connection. On close failure the
+    /// handle remains non-callable and retained for another explicit close.
+    pub fn close(&mut self) -> Result<(), Error> {
+        self.0.close()
     }
 }
