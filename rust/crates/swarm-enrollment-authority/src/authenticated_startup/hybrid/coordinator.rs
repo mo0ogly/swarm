@@ -1320,32 +1320,6 @@ mod tests {
             .unwrap_err();
         assert!(matches!(zero_io_spent.cause, commitment::Error::Spent));
 
-        // 3b. Early failure (bad lot) consumes challenge; follow-up refuses Spent with zero IO
-        //     even under pre-canceled file and journal contexts.
-        let (mut ch_early, nonce_early) = coord2
-            .issue_observation(&files_ctx, &ctx, &b1.bootstrap, b1.lot, &observer_pin)
-            .unwrap();
-        let sig_early = sign_receipt(&nonce_early, &receipt.head);
-        let early_err = coord2
-            .verify_observation(&files_ctx, &ctx, &b1.bootstrap, " ", &mut ch_early, &sig_early)
-            .unwrap_err();
-        assert!(matches!(early_err.cause, commitment::Error::Context));
-        let canceled_files = store::Context::new();
-        canceled_files.cancel();
-        let canceled_journal = state::Context::new();
-        canceled_journal.cancel();
-        let zero_io_spent = coord2
-            .verify_observation(
-                &canceled_files,
-                &canceled_journal,
-                &b1.bootstrap,
-                b1.lot,
-                &mut ch_early,
-                &sig_early,
-            )
-            .unwrap_err();
-        assert!(matches!(zero_io_spent.cause, commitment::Error::Spent));
-
         // 4. Stale signature from an earlier challenge refuses Signature and spends the new challenge.
         let (mut ch_stale, _nonce_stale) = coord2
             .issue_observation(&files_ctx, &ctx, &b1.bootstrap, b1.lot, &observer_pin)

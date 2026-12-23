@@ -181,16 +181,6 @@ impl Batch<'_> {
     /// exact originals against the independently pinned batch and issuer, and
     /// observe H2 on the read-only WAL snapshot. Never writes, signs or retries.
     /// Returns only local observation of H2, never external freshness or rights.
-    /// Durably read `personal-pending-v2.bin` into zeroizing memory, release
-    /// the directory reservation BEFORE opening the SQLite WAL, re-verify the
-    /// exact originals against the independently pinned batch and issuer, and
-    /// observe H2 on the read-only WAL snapshot. Never writes, signs or retries.
-    /// Returns only local observation of H2, never external freshness or rights.
-    /// Durably read `personal-pending-v2.bin` into zeroizing memory, release
-    /// the directory reservation BEFORE opening the SQLite WAL, re-verify the
-    /// exact originals against the independently pinned batch and issuer, and
-    /// observe H2 on the read-only WAL snapshot. Never writes, signs or retries.
-    /// Returns only local observation of H2, never external freshness or rights.
     pub(in super::super) fn recover_intent(
         &self,
         files_ctx: &store::Context,
