@@ -1,0 +1,62 @@
+diff --git a/rust/crates/swarm-web/src/service/trust.rs b/rust/crates/swarm-web/src/service/trust.rs
+--- a/rust/crates/swarm-web/src/service/trust.rs
++++ b/rust/crates/swarm-web/src/service/trust.rs
+@@ -2,5 +2,6 @@
+ use super::{close, root, HttpServiceError, NativeHttpService, RouteBody};
+ use http::{Method, Request};
+ use swarm_engine::RootStore;
++mod idempotency;
+ impl NativeHttpService {
+     /// Decode only fixed operations behind Host/session/CSRF admission. No input
+@@ -55,5 +56,7 @@
+         swarm_engine::check_command_input_size(r.body()).map_err(HttpServiceError::Input)?;
+         if r.headers().get_all(http::header::AUTHORIZATION).iter().count()>1 { return Err(HttpServiceError::Refused("trust-authentication-header")); }
++        // Retain original command bytes; the Trust engine owns durable replay.
++        idempotency::validate(r, op)?;
+         if matches!(*r.method(), Method::GET | Method::HEAD)
+             && (r.uri().query().is_some() || !r.body().is_empty())
+         {
+diff --git a/docs/actions-confiance-rust.md b/docs/actions-confiance-rust.md
+--- a/docs/actions-confiance-rust.md
++++ b/docs/actions-confiance-rust.md
+@@ -115,6 +115,18 @@
+ validations. `GET /api/v1/trust-actions` lit l’audit. Les POST de lecture utilisent
+ `{}`. Le mode CLI distant `--server` historique n’est pas porté dans ce noyau ;
+ utiliser le CLI local ou l’API protégée, sans repli vers une autre racine.
++
++Sur `POST /api/v1/trust-actions?action=request`, l'en-tête facultatif
++`Idempotency-Key: "ma-cle"` doit correspondre exactement à `idempotency_key`
++dans le JSON. La valeur est une chaîne entre guillemets, avec les 1 à 100
++caractères de l'identifiant métier (ASCII alphanumérique, `-`, `_`). Les
++en-têtes dupliqués, mal formés, discordants ou présents sur une autre
++opération Trust produisent un refus HTTP 400. La validation métier et le
++conflit HTTP 409 restent gérés par le moteur. `event_id`, l'accord, l'identité
++et les identifiants de `commit` et `reconcile` restent requis comme auparavant.
++Le registre du Root conserve sa clé et son reçu simulé, sans nouvelle purge.
++Voir le [contrat et les limites](plans/actions-confiance/BIBA-HTTP-IDEMPOTENCY-APEX.md).
++Validation de la recette et qualification de livraison encore requises.
+ 
+ ## Confidentialité Bell-LaPadula — administration de politique, sans contrôle d’exécution
+ 
+diff --git a/docs/en/actions-confiance-rust.md b/docs/en/actions-confiance-rust.md
+--- a/docs/en/actions-confiance-rust.md
++++ b/docs/en/actions-confiance-rust.md
+@@ -109,6 +109,18 @@
+ `GET /api/v1/trust-actions` reads the audit. Read POSTs use `{}`. Historical CLI
+ remote mode `--server` is not ported here: use local CLI or the protected API,
+ without fallback to another root.
++
++On `POST /api/v1/trust-actions?action=request`, an optional
++`Idempotency-Key: "my-key"` header must exactly match `idempotency_key` in the
++JSON command. Its value is a quoted string using the existing business
++identifier alphabet (1 to 100 ASCII alphanumeric characters, `-`, `_`).
++Duplicate, malformed, mismatching headers and headers on other Trust
++operations result in HTTP 400. The engine retains business validation and
++HTTP 409 conflict handling. `event_id`, identity, agreement and the action IDs
++used by `commit` and `reconcile` retain their existing contract.
++Each Root retains its business key and simulated receipt, with no new purge.
++See the [contract and limits](plans/actions-confiance/BIBA-HTTP-IDEMPOTENCY-APEX.md).
++Recipe validation and delivery qualification are still required.
+ 
+ ## Bell-LaPadula confidentiality — policy administration, no runtime control
+ 
