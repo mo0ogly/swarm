@@ -6,6 +6,7 @@ mod access;
 #[cfg(target_os = "linux")]
 mod authority_ledger;
 mod error;
+pub mod trust_http_connector;
 #[cfg(target_os = "linux")]
 mod service;
 pub use access::{LocalWebAuthority, WebAuthMethod, WebPrincipal};
