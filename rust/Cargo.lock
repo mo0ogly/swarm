@@ -1650,6 +1650,7 @@ dependencies = [
  "serde_stacker",
  "sha2 0.10.9",
  "sha2 0.11.1",
+ "sha3",
  "subtle",
  "swarm-biba-linux",
  "swarm-confidentiality",

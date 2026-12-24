@@ -2243,3 +2243,10 @@ La sortie doit être sous le répertoire de preuves admis. Le test vérifie
 l’empreinte, arrête ses deux lecteurs avant la réservation, applique le
 retrait, réattribue la classe inchangée et exige deux refus JSON sans sortie
 standard. Les identités sont fictives. Conserver les traces en privé.
+
+
+### Lecteur de reçus natifs SR2 (étape lecteur)
+
+Le lecteur proposé reconnaît SR1 et SR2 par leur magie exacte. SR1 conserve ses octets et son empreinte historique. SR2 : `SR2\n`, longueur u64 sur 20 chiffres ASCII décimaux, LF, 128 hex minuscules, LF et corps exact. SHA3-512 porte sur `SWARM-NATIVE-RECEIPT-SR2` suivi d’un NUL, des vingt chiffres, LF et du corps. Le lecteur ancré vérifie étendue avant allocation, EOF, stabilité et empreinte, sans repli de version ; les erreurs de lecture et fermeture restent sous le contrat existant de `LocalDirectory::read_native_receipt`. Le corps est ensuite validé par le lecteur métier. Les écrivains restent SR1 dans cette étape, et les archives ne sont pas réécrites. L’intégrité de trame ne crée aucune autorité. La recette `native-receipt-sr2-reader` cible les vecteurs indépendants et la lecture réelle CLI/HTTP ; aucune activation d’écrivain ni qualification installée n’est revendiquée par cette proposition.
+
+La recette SR2 exige la filiation au profil natif vérifié : empreinte du codec attendu par le coordinateur, inventaire effectif, archive source vérifiée et concordance des sources codec/lecteur/admission et manifestes avec le candidat. Le refus du digest doit être visible en CLI et HTTP avec le code `local-storage`, avant reprise des deux parcours. Le lanceur et les fixtures doivent être admis avant création sur SWARM2, sans repli local ; le runner historique ne suffit pas.

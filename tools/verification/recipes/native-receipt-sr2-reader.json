@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "id": "native-receipt-sr2-reader",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/swarm-engine/**/*",
+    "rust/crates/swarm-protection-contract/**/*",
+    "tools/verification/recipe.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tests/fixture_area.py",
+    "tests/blp_admission_public.py",
+    "tests/rust_agent_model_route.py",
+    "tests/rust_native_http_cli.py",
+    "tests/blp_attribution_history_cli.py",
+    "tests/blp_preparation_check.py",
+    "docs/architecture/NATIVE-REVIEWER.md",
+    "docs/en/NATIVE-REVIEWER.md",
+    "tools/verification/recipes/native-receipt-sr2-reader.json",
+    "tools/verification/verify_native_profile.py"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "native-receipt-reader-unit",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "native_receipt::tests::",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "native_receipt_frame_extent_and_hash_refuse_corruption",
+        "native_receipt_empty_extent_is_not_domain_completion",
+        "native_receipt_sr2_independent_vectors_and_sr1_writer_unchanged",
+        "native_receipt_sr2_invalid_frames_refuse_and_recover",
+        "4 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "native-receipt-reader-public",
+      "command": [
+        "python3",
+        "-B",
+        "-c",
+        "import os,subprocess; subprocess.run(['python3','-B','tests/blp_admission_public.py','--sr2-reader','--sr2-expected-codec-sha256',os.environ['SWARM_SR2_CODEC_SHA256'],'--binary',os.environ['SWARM_BLP_BINARY'],'--profile',os.environ['SWARM_BLP_PROFILE'],'--output',os.environ['SWARM_BLP_PROOF_OUTPUT']],check=True)"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS sr2-profile-source-binding",
+        "PASS sr2-sr1-writer-unchanged",
+        "PASS sr2-original-cli-control",
+        "PASS sr2-same-body-cli",
+        "PASS sr2-same-body-http",
+        "PASS sr2-invalid-digest-cli-refused",
+        "PASS sr2-invalid-digest-refused",
+        "PASS sr2-recovery",
+        "PASS sr2-http-recovery",
+        "PASS sr2-no-business-mutation",
+        "PASS sr2-original-restored",
+        "BLP_ADMISSION_PUBLIC_PASS",
+        "BLP_ADMISSION_JOURNEY_SHA256"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

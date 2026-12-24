@@ -5,12 +5,61 @@ Owned roots only. All business/Trust mutations use public operations. SQL only
 observes state; file corruption is limited to this fixture's emitted capsule,
 with a valid control and exact atomic restore. No paid provider or watchdog.
 """
-import argparse, copy, hashlib, http.client, json, os, sqlite3, subprocess
+import argparse, copy, hashlib, http.client, json, os, sqlite3, subprocess, tarfile
 from contextlib import contextmanager
 from pathlib import Path
 from rust_agent_model_route import Fixture, publish
 from rust_native_http_cli import Server
 from blp_attribution_history_cli import digest, admission_evidence_only
+
+
+def sr2_source_binding(profile_path, profile, expected_codec):
+    """Check the qualified native profile against its retained compiler inputs.
+
+    This is a read-only check on the qualified profile/archive and the actual
+    checkout used for the recipe. Expected codec digest is supplied by the
+    coordinator for the reviewed candidate. It does not qualify a build or
+    replace the independent source/binary and storage admission checks.
+    """
+    assert expected_codec and len(expected_codec) == 64
+    assert all(c in '0123456789abcdef' for c in expected_codec)
+    proof = profile['effective_sources_archived']
+    assert proof['all_members_verified'] is True and proof['source_stable_after_archive'] is True
+    assert profile['actual_dependencies_stable'] is True
+    directory = profile_path.resolve(strict=True).parent
+    archive_path = directory / 'effective-sources.tar.gz'
+    manifest_path = directory / 'after.json'
+    assert digest(archive_path) == proof['sha256']
+    effective = json.loads(manifest_path.read_bytes())
+    assert isinstance(effective, dict) and len(effective) == proof['inputs']
+    root = Path(__file__).resolve().parents[1]
+    names = (
+        'rust/crates/swarm-engine/src/native_receipt.rs',
+        'rust/crates/swarm-engine/src/local_storage.rs',
+        'rust/crates/swarm-engine/src/root_store/preparation_admission.rs',
+        'rust/crates/swarm-engine/Cargo.toml',
+        'rust/Cargo.lock',
+    )
+    matched = {}
+    with tarfile.open(archive_path, 'r:gz') as archive:
+        members = archive.getnames()
+        assert len(members) == proof['inputs'] and set(members) == set(effective)
+        for name in names:
+            member = archive.getmember(name)
+            assert member.isfile()
+            with archive.extractfile(member) as fil:
+                archived_sha = hashlib.sha256(fil.read()).hexdigest()
+            assert archived_sha == effective[name] == digest(root / name)
+            matched[name] = archived_sha
+    assert matched[names[0]] == expected_codec
+    return dict(
+        binary_sha256=profile['sha256'],
+        profile_sha256=digest(profile_path),
+        archive_sha256=proof['sha256'],
+        manifest_sha256=digest(manifest_path),
+        expected_codec_sha256=expected_codec,
+        matched=matched,
+    )
 
 
 @contextmanager
@@ -56,15 +105,24 @@ def main():
         raise RuntimeError("admission evidence requires Python assertions enabled")
     ap=argparse.ArgumentParser(description=__doc__)
     for name in ['binary','profile','output']:ap.add_argument('--'+name,type=Path,required=True)
-    a=ap.parse_args();binary=a.binary.resolve(strict=True);out=a.output.resolve();out.mkdir(mode=0o700,exist_ok=False)
+    ap.add_argument('--sr2-reader', action='store_true', help='Exercise the explicitly attributed SR2 reader in this owned fixture; retain SR1 writers')
+    ap.add_argument('--sr2-expected-codec-sha256', help='SHA-256 of the reviewed native_receipt.rs for the actual candidate')
+    a=ap.parse_args();binary=a.binary.resolve(strict=True);out=a.output.resolve()
     profile=json.loads(a.profile.read_bytes());assert profile['sha256']==digest(binary)
     assert profile['status']=='VERIFIED_DEFAULT_NATIVE_PROFILE' and profile['no_fixture_feature'] and profile['all_core_features_empty'] and profile['all_core_test_false']
+    sr2_binding = sr2_source_binding(a.profile, profile, a.sr2_expected_codec_sha256) if a.sr2_reader else None
+    out.mkdir(mode=0o700,exist_ok=False)
     publish(out/'qualified-profile.json',profile)
+    if sr2_binding is not None:
+        publish(out/'sr2-source-binding.json', sr2_binding)
     f=Fixture(binary,out,'blp-admission');checks=[];web=None
 
     def check(name,value):
         """Persist each exact assertion before failure; no empty PASS result."""
         checks.append(dict(name=name,passed=bool(value)));publish(out/'checks.json',checks);assert value,name;print('PASS '+name,flush=True)
+
+    if sr2_binding is not None:
+        check('sr2-profile-source-binding', sr2_binding['binary_sha256'] == profile['sha256'])
 
     def trust(op,value,token='fixture-admin-token',success=True):
         """Invoke actual CLI, keeping synthetic bearer values in environment."""
@@ -185,6 +243,54 @@ def main():
               trust('blp-preparation-admit',admission,token='fixture-sender-token')==accepted
               and receipt.read_bytes()==original and observed_state()==baseline
               and state.read_bytes()==before and not sentinel.exists())
+        if a.sr2_reader:
+            # Same synthetic domain body, independently framed for the reader;
+            # no new production SR2 writer or change of admission rights.
+            magic, length, sha, payload = original.split(b'\n', 3)
+            check('sr2-sr1-writer-unchanged', magic == b'SR1' and len(length) == 20
+                  and int(length) == len(payload) and hashlib.sha256(payload).hexdigest().encode() == sha)
+            digest_v2 = hashlib.sha3_512(b'SWARM-NATIVE-RECEIPT-SR2\0' + length + b'\n' + payload).hexdigest().encode()
+            sr2 = b'SR2\n' + length + b'\n' + digest_v2 + b'\n' + payload
+            before_sr2 = state.read_bytes()
+            sr2_primary = None
+            publish(out/'sr2-original-fixture.receipt', original)
+            publish(out/'sr2-valid-fixture.receipt', sr2)
+            try:
+                check('sr2-original-cli-control', trust('blp-preparation-admission-show', show, token='fixture-sender-token') == accepted)
+                publish(receipt, sr2)
+                check('sr2-same-body-cli', trust('blp-preparation-admission-show', show, token='fixture-sender-token') == accepted)
+                status, result, _ = request_http('blp-preparation-admission-show', show)
+                check('sr2-same-body-http', status == 200 and result == accepted and receipt.read_bytes() == sr2)
+                bad_digest = (b'0' if digest_v2[:1] != b'0' else b'1') + digest_v2[1:]
+                invalid_frame = b'SR2\n' + length + b'\n' + bad_digest + b'\n' + payload
+                publish(out/'sr2-invalid-fixture.receipt', invalid_frame)
+                publish(receipt, invalid_frame)
+                refused_result = trust('blp-preparation-admission-show', show, token='fixture-sender-token', success=False)
+                check('sr2-invalid-digest-cli-refused', refused_result['failure']['code'] == 'local-storage'
+                      and 'PRIVATE_ADMISSION_INPUT' not in json.dumps(refused_result)
+                      and receipt.read_bytes() == invalid_frame and state.read_bytes() == before_sr2
+                      and observed_state() == baseline)
+                status, result, body = request_http('blp-preparation-admission-show', show)
+                check('sr2-invalid-digest-refused', status == 500 and result['failure']['code'] == 'local-storage'
+                      and b'PRIVATE_ADMISSION_INPUT' not in body
+                      and receipt.read_bytes() == invalid_frame and state.read_bytes() == before_sr2
+                      and observed_state() == baseline)
+                publish(receipt, sr2)
+                check('sr2-recovery', trust('blp-preparation-admission-show', show, token='fixture-sender-token') == accepted)
+                status, result, _ = request_http('blp-preparation-admission-show', show)
+                check('sr2-http-recovery', status == 200 and result == accepted and receipt.read_bytes() == sr2)
+                check('sr2-no-business-mutation', state.read_bytes() == before_sr2 and observed_state() == baseline)
+            except BaseException as error:
+                sr2_primary = error
+                raise
+            finally:
+                try:
+                    publish(receipt, original)
+                except BaseException as cleanup:
+                    if sr2_primary is not None:
+                        raise BaseExceptionGroup('SR2 reader check and fixture restoration failed', [sr2_primary, cleanup])
+                    raise
+            check('sr2-original-restored', receipt.read_bytes() == original and trust('blp-preparation-admission-show', show, token='fixture-sender-token') == accepted)
         # Valid control precedes every fault; restores use same-dir atomic publish.
         for name,mutate in [('truncated-frame',lambda raw:b'invalid owned frame'),('root-mismatch',lambda raw:reframe(raw,'root')),('label-downgrade',lambda raw:reframe(raw,'classification')),('invalid-stored-json',lambda raw:reframe(raw,'schema'))]:
             check('control-before-'+name,trust('blp-preparation-admission-show',show,token='fixture-sender-token')==accepted)
