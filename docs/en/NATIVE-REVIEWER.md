@@ -2131,3 +2131,10 @@ Output must be under the admitted evidence directory. The test checks the
 binary digest, stops both readers before reservation, applies withdrawal,
 rebinds the unchanged classification and requires two JSON refusals with
 empty stdout. Identities are synthetic. Keep the traces private.
+
+
+### SR2 native receipt reader (reader stage)
+
+The proposed reader recognizes SR1 and SR2 by their exact magic. SR1 retains its historical bytes and digest. SR2 consists of `SR2\n`, the u64 length as 20 ASCII decimal digits, LF, 128 lowercase hex digits, LF, and the exact body. SHA3-512 covers `SWARM-NATIVE-RECEIPT-SR2` followed by NUL, the twenty digits, LF, and the body. The anchored reader checks extent before allocation, EOF, stability and digest without version fallback; read and close errors remain under the existing `LocalDirectory::read_native_receipt` contract. The domain reader then validates the body. Writers remain SR1 during this stage and archives are never rewritten. Frame integrity grants no authority. The `native-receipt-sr2-reader` recipe targets independent vectors and actual CLI/HTTP reading; this proposal makes no writer activation or installed qualification claim.
+
+The SR2 recipe requires binding to the verified native profile: reviewed codec SHA-256 supplied by the coordinator, effective inventory, verified source archive, and matching codec/reader/admission sources and manifests for the candidate. A digest refusal must be visible in CLI and HTTP with code `local-storage`, followed by recovery in both paths. The runner and fixture placement must be admitted before creation on SWARM2 without local fallback; the historical runner alone is insufficient.
