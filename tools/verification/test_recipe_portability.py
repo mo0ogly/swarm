@@ -157,6 +157,126 @@ class RecipePortabilityTests(unittest.TestCase):
             self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
             self.assertEqual(json.loads(refused.stdout)['status'], 'REFUSED')
 
+    def test_changed_since_and_all_modes_reject_new_untracked_and_invalid_refs(self):
+        area = fixture_area()
+        with tempfile.TemporaryDirectory(dir=area, prefix='recipe-port-batch-') as raw:
+            root = Path(raw).resolve()
+            _init_repo(root)
+            subprocess.run(['git', 'config', 'user.name', 'Test'], cwd=root, check=True)
+            subprocess.run(['git', 'config', 'user.email', 'test@example.invalid'], cwd=root, check=True)
+            recipes_dir = root / 'tools/verification/recipes'
+            recipes_dir.mkdir(parents=True)
+            # Pre-existing legacy non-portable recipe committed in base.
+            legacy = recipes_dir / 'legacy-nonportable.json'
+            legacy.write_text(json.dumps({
+                'schema_version': 1,
+                'id': 'legacy-nonportable',
+                'inputs': ['local.json'],
+                'environment': {},
+                'steps': [{'id': 's', 'command': ['cargo', 'test'], 'expected_exit': 0, 'required_stdout': ['ok'], 'required_stderr': []}],
+            }), encoding='utf-8')
+            subprocess.run(['git', 'add', str(legacy)], cwd=root, check=True)
+            subprocess.run(['git', 'commit', '-q', '-m', 'base'], cwd=root, check=True)
+            base_sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip()
+
+            # --all fails because legacy-nonportable is non-portable.
+            all_bad = subprocess.run(
+                [sys.executable, '-B', str(Path(__file__).resolve().parent / 'recipe.py'),
+                 'check-portability', '--root', str(root), '--all'],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(all_bad.returncode, 2)
+            self.assertIn('legacy-nonportable.json', json.loads(all_bad.stdout)['cause'])
+
+            # --changed-since base_sha with zero changed recipes passes.
+            zero = subprocess.run(
+                [sys.executable, '-B', str(Path(__file__).resolve().parent / 'recipe.py'),
+                 'check-portability', '--root', str(root), '--changed-since', base_sha],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(zero.returncode, 0, zero.stdout + zero.stderr)
+            self.assertEqual(json.loads(zero.stdout)['recipes_checked'], 0)
+
+            # Invalid base ref MUST refuse (never silent empty PASS).
+            bad_ref = subprocess.run(
+                [sys.executable, '-B', str(Path(__file__).resolve().parent / 'recipe.py'),
+                 'check-portability', '--root', str(root), '--changed-since', 'nonexistent-ref-000'],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(bad_ref.returncode, 2)
+            self.assertIn('recipe-portability-invalid-base-ref', json.loads(bad_ref.stdout)['cause'])
+
+            # Adding a new portable recipe passes --changed-since even while legacy exists.
+            added_good = recipes_dir / 'new-portable.json'
+            added_good.write_text(json.dumps({
+                'schema_version': 1,
+                'id': 'new-portable',
+                'inputs': ['src/*.rs'],
+                'environment': {},
+                'steps': [{'id': 's', 'command': ['cargo', 'test'], 'expected_exit': 0, 'required_stdout': ['ok'], 'required_stderr': []}],
+            }), encoding='utf-8')
+            subprocess.run(['git', 'add', str(added_good)], cwd=root, check=True)
+            subprocess.run(['git', 'commit', '-q', '-m', 'add portable'], cwd=root, check=True)
+            ok_changed = subprocess.run(
+                [sys.executable, '-B', str(Path(__file__).resolve().parent / 'recipe.py'),
+                 'check-portability', '--root', str(root), '--changed-since', base_sha],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(ok_changed.returncode, 0, ok_changed.stdout + ok_changed.stderr)
+            payload = json.loads(ok_changed.stdout)
+            self.assertEqual(payload['recipes_checked'], 1)
+            self.assertEqual(payload['recipes'], ['new-portable'])
+
+            # Adding a new non-portable recipe fails --changed-since.
+            added_bad = recipes_dir / 'new-broken.json'
+            added_bad.write_text(json.dumps({
+                'schema_version': 1,
+                'id': 'new-broken',
+                'inputs': ['local.json'],
+                'environment': {},
+                'steps': [{'id': 's', 'command': ['cargo', 'test'], 'expected_exit': 0, 'required_stdout': ['ok'], 'required_stderr': []}],
+            }), encoding='utf-8')
+            subprocess.run(['git', 'add', str(added_bad)], cwd=root, check=True)
+            subprocess.run(['git', 'commit', '-q', '-m', 'add broken'], cwd=root, check=True)
+            fail_changed = subprocess.run(
+                [sys.executable, '-B', str(Path(__file__).resolve().parent / 'recipe.py'),
+                 'check-portability', '--root', str(root), '--changed-since', base_sha],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(fail_changed.returncode, 2)
+            self.assertIn('new-broken.json', json.loads(fail_changed.stdout)['cause'])
+
+            # Renaming a pre-existing legacy non-portable recipe MUST also be caught (ACMR).
+            subprocess.run(['git', 'rm', '-q', str(added_bad)], cwd=root, check=True)
+            renamed = recipes_dir / 'legacy-renamed.json'
+            subprocess.run(['git', 'mv', str(legacy), str(renamed)], cwd=root, check=True)
+            subprocess.run(['git', 'commit', '-q', '-m', 'rename legacy'], cwd=root, check=True)
+            fail_renamed = subprocess.run(
+                [sys.executable, '-B', str(Path(__file__).resolve().parent / 'recipe.py'),
+                 'check-portability', '--root', str(root), '--changed-since', base_sha],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(fail_renamed.returncode, 2)
+            self.assertIn('legacy-renamed.json', json.loads(fail_renamed.stdout)['cause'])
+
+            # Tracked symlink escaping root MUST refuse containment check.
+            with tempfile.TemporaryDirectory(dir=area, prefix='recipe-port-outside-') as outside_raw:
+                outside_file = Path(outside_raw).resolve() / 'secret.txt'
+                outside_file.write_text('outside\n', encoding='utf-8')
+                escape_link = root / 'src/escape.rs'
+                escape_link.symlink_to(outside_file)
+                subprocess.run(['git', 'add', str(escape_link)], cwd=root, check=True)
+                escape_recipe = root / 'escape.json'
+                escape_recipe.write_text(json.dumps({
+                    'schema_version': 1,
+                    'id': 'escape-symlink',
+                    'inputs': ['src/escape.rs'],
+                    'environment': {},
+                    'steps': [{'id': 's', 'command': ['cargo', 'test'], 'expected_exit': 0, 'required_stdout': ['ok'], 'required_stderr': []}],
+                }), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'untracked-or-empty-inputs=src/escape.rs'):
+                    recipe.check_portability(root, escape_recipe)
+
 
 if __name__ == '__main__':
     unittest.main()

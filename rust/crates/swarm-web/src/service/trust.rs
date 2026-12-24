@@ -136,4 +136,19 @@ impl NativeHttpService {
         });
         close(result, closed)
     }
+
+    /// Read-only preflight verifying that `token` authenticates a current,
+    /// non-disabled Trust identity with `effect` invoke authority on this
+    /// bound Root before dispatching any external loopback IO. Performs no
+    /// mutation and does not substitute for Trust's authoritative `commit`.
+    pub(crate) fn verify_trust_effect_bearer(&self, token: &str) -> Result<(), HttpServiceError> {
+        let store = RootStore::open(&self.root, false).map_err(|e| root("trust-open", e))?;
+        let result = (|| {
+            self.check_binding(&store)?;
+            store
+                .trust_check_effect_authority(token)
+                .map_err(|e| root("trust-effect-preflight", e))
+        })();
+        close(result, store.close())
+    }
 }

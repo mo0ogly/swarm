@@ -42,6 +42,19 @@ jobs:
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: python3 tools/check_distribution.py
       - run: python3 tools/agent-workflows/check.py
+      - name: Verify recipe portability tooling and permanent Trust/R1 recipes
+        run: |
+          python3 -B tools/verification/test_recipe_portability.py
+          python3 -B tools/verification/recipe.py check-portability --root "$PWD" --recipe tools/verification/recipes/biba-http-idempotency.json
+          python3 -B tools/verification/recipe.py check-portability --root "$PWD" --recipe tools/verification/recipes/reddit-swarm-qualif-r1.json
+      - name: Verify portability of recipes added or modified in pull requests
+        if: github.event_name == 'pull_request'
+        run: |
+          base="${{ github.event.pull_request.base.sha }}"
+          if ! git cat-file -e "${base}^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "$base"
+          fi
+          python3 -B tools/verification/recipe.py check-portability --root "$PWD" --changed-since "$base"
       - run: bash -n install.sh swarm.sh && sh -n deploy/entrypoint.sh
       - run: python3 tests/test_authority_restart_verification.py -v
       - name: Build and bind the native candidate receipt

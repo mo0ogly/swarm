@@ -22,6 +22,46 @@ fn retained(e: R, publication: Option<&'static str>) -> R {
     }
 }
 impl RootStore {
+    /// Read-only preflight checking that `token` authenticates a current,
+    /// non-disabled Trust identity holding the `effect` role with Biba invoke
+    /// clearance (`I2` or `I3`). Bound to the opened Root under a shared Trust
+    /// reservation; performs no mutation and grants no effect authority by
+    /// itself (the authoritative `commit` transition repeats full checks).
+    pub fn trust_check_effect_authority(&self, token: &str) -> Result<(), R> {
+        let initial = self.instance()?;
+        let reservation = self.directory.reserve_trust(false).map_err(R::Storage)?;
+        let result = (|| {
+            if self.instance()? != initial {
+                return Err(R::Refused("root-instance-changed"));
+            }
+            let st = match self.directory.read_bounded(STATE, MAX_STATE) {
+                Ok(bytes) => State::decode(&bytes).map_err(failure)?,
+                Err(e) if absent(&e) => State::initial(),
+                Err(e) => return Err(R::Storage(e)),
+            };
+            st.validate().map_err(failure)?;
+            st.require_supported().map_err(failure)?;
+            let actor = trust::operations::authenticated(&st, Source::Local(token))
+                .map_err(failure)?;
+            if !actor.roles.iter().any(|r| r == "effect") {
+                return Err(failure(E::Authorization));
+            }
+            let level = match actor.integrity {
+                0 => crate::biba::Integrity::I0,
+                1 => crate::biba::Integrity::I1,
+                2 => crate::biba::Integrity::I2,
+                3 => crate::biba::Integrity::I3,
+                _ => return Err(failure(E::Integrity("trust-identity-level"))),
+            };
+            crate::biba::check_biba(
+                level,
+                crate::biba::Integrity::I2,
+                crate::biba::BibaAccess::Invoke,
+            )
+            .map_err(|_| failure(E::Authorization))
+        })();
+        finished(result, reservation.close().map_err(R::Storage))
+    }
     /// Read-only observation of the current persisted Trust revision, without
     /// executing any trust operation or reserving the trust lock: a shared
     /// reader is deliberately NOT taken because this is presentation-only

@@ -38,14 +38,23 @@ Deux voies comparées :
 
 - Module pur + client loopback : [`trust_http_connector.rs`](../../../rust/crates/swarm-web/src/trust_http_connector.rs) (`#![forbid(unsafe_code)]`, 3 tests unitaires).
 - Témoin HTTP/1 loopback bout-en-bout : [`trust_http_connector_ietf09.rs`](../../../rust/crates/swarm-web/tests/trust_http_connector_ietf09.rs) (refus non-loopback `198.51.100.1:443`, `201` commit, `200` rejeu, `422` discordance, `409` concurrence, coupure TCP après écriture durable → `OutcomeUnknown` → réconciliation `GET /receipts/{key}` à une seule ligne).
-- Recette étendue : [`biba-http-idempotency.json`](../../../tools/verification/recipes/biba-http-idempotency.json) (4 étapes nommées).
+- Recette étendue : [`biba-http-idempotency.json`](../../../tools/verification/recipes/biba-http-idempotency.json) (5 étapes nommées).
+
+## Pont Trust ↔ connecteur loopback IETF -09 — 24 décembre 2026
+
+- Politique persistée `http_idempotency.conflict_status` (`409` historique par défaut ou `422` opt-in sur `POST request` avec en-tête) fusionnée dans PR #295 (`84c0af4d42`) avec contrôle Admin Biba.
+- Pont `TrustLoopbackEffectBridge` ajouté dans [`trust_http_connector.rs`](../../../rust/crates/swarm-web/src/trust_http_connector.rs) (`#[cfg(target_os = "linux")]`) : relie le cycle protégé `NativeHttpService` (`show`, `commit`, `reconcile` avec session, Host/Origin, CSRF et jeton Bearer `effect`) à `LoopbackEffectClient` sans contourner Biba ni injecter d'IO dans `swarm-engine` :
+  - refuse toute adresse non-loopback et toute action non `approved` avant ouverture de socket ;
+  - `200`/`201` avec reçu concordant → `commit(lose_response: false)` (`approved -> committed`) ;
+  - coupure TCP / `5xx` / `409` concurrent → `commit(lose_response: true)` (`approved -> unknown` durable à travers fermeture/réouverture du Root) ;
+  - `422` discordance ou `400` en-tête → aucune mutation Trust (`trust_mutated: false`, action maintenue `approved`) ;
+  - `reconcile_unknown` ne passe `unknown -> reconciled` qu'après preuve `GET /receipts/{key}` concordante (`idempotency_key` + `content_digest`), sinon laisse `unknown` intact.
+- Témoin bout-en-bout ajouté dans [`trust_http_connector_ietf09.rs`](../../../rust/crates/swarm-web/tests/trust_http_connector_ietf09.rs) (`trust_loopback_effect_bridge_commit_drop_reopen_reconcile_and_refusals`) et verrouillé dans l'étape 5 de `biba-http-idempotency.json`.
 
 ## Ce qui reste explicitement non activé en production (lot ultérieur si mandaté)
 
 - Aucun appel HTTP sortant vers internet : toute adresse non-loopback est
   refusée avant socket (`trust-connector-non-loopback-refused`).
-- Aucun changement de statut `409` → `422` sur les clients existants de
-  `POST /api/v1/trust-actions?action=request` sans profil opt-in explicite.
 - Toute future politique d'expiration/rétention de clés HTTP, timeout sortant,
   liste blanche TLS/hôtes et contrôle d'egress Biba+BLP devra être persistée
   dans `.swarm/engine-settings.json` et éditable dans la modale Admin avant

@@ -12,7 +12,7 @@ import hashlib
 import io
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
 import tarfile
@@ -440,13 +440,48 @@ def verify_evidence(output):
     return {'integrity': 'VERIFIED', 'recorded_status': result['status'], 'recipe': recipe['id']}
 
 
-def check_portability(root, recipe_path):
+def _git_tracked_files(root):
+    """Return the set of Git-tracked POSIX paths relative to `root`."""
+    return set(
+        item for item in subprocess.check_output(
+            ['git', 'ls-files', '-z'], cwd=root
+        ).decode('utf-8').split('\0') if item
+    )
+
+
+def _tracked_file_contained(root, rel):
+    """Return True if `root / rel` is an existing regular file contained under `root`."""
+    candidate = root / rel
+    try:
+        return candidate.is_file() and candidate.resolve().is_relative_to(root)
+    except OSError:
+        return False
+
+
+def _pattern_matches_tracked(root, tracked, pattern):
+    """Return True if `pattern` matches at least one existing contained Git-tracked file."""
+    if not any(ch in pattern for ch in '*?['):
+        return pattern in tracked and _tracked_file_contained(root, pattern)
+    if hasattr(PurePosixPath, 'full_match'):
+        for rel in tracked:
+            if PurePosixPath(rel).full_match(pattern) and _tracked_file_contained(root, rel):
+                return True
+        return False
+    for path in root.glob(pattern):
+        if path.is_file() and path.resolve().is_relative_to(root):
+            if path.relative_to(root).as_posix() in tracked:
+                return True
+    return False
+
+
+def check_portability(root, recipe_path, *, tracked=None):
     """Verify a recipe manifest references only Git-tracked inputs and scripts.
 
-    Inputs: `root` (Git checkout) and `recipe_path` (v1 recipe JSON).
+    Inputs: `root` (Git checkout), `recipe_path` (v1 recipe JSON), and optional
+    precomputed `tracked` set from `_git_tracked_files(root)`.
     Output: dict with `status='PASS'`, `recipe`, `inputs_checked`, `steps_checked`.
     Errors: raises ValueError on invalid recipe schema, any `inputs` glob matching
-    zero Git-tracked files (e.g. local workstation files such as
+    zero existing Git-tracked files (e.g. local workstation files such as
     `.cargo/external-targets.json`), or any step command invoking a repo-relative
     script path that is not tracked in Git (e.g. `tools/verification/build_entry.py`).
     Limits: static Git-index check only; does not execute the recipe or guarantee
@@ -455,20 +490,12 @@ def check_portability(root, recipe_path):
     root = Path(root).resolve()
     recipe_path = Path(recipe_path).resolve()
     data = load_recipe(recipe_path.read_bytes())
-    tracked = set(
-        item for item in subprocess.check_output(
-            ['git', 'ls-files', '-z'], cwd=root
-        ).decode('utf-8').split('\0') if item
-    )
-    missing_inputs = []
-    for pattern in data['inputs']:
-        matches = [
-            path.relative_to(root).as_posix()
-            for path in root.glob(pattern)
-            if path.is_file() and path.resolve().is_relative_to(root)
-        ]
-        if not any(match in tracked for match in matches):
-            missing_inputs.append(pattern)
+    if tracked is None:
+        tracked = _git_tracked_files(root)
+    missing_inputs = [
+        pattern for pattern in data['inputs']
+        if not _pattern_matches_tracked(root, tracked, pattern)
+    ]
     untracked_scripts = []
     for step in data['steps']:
         for arg in step['command']:
@@ -500,6 +527,63 @@ def check_portability(root, recipe_path):
     }
 
 
+def check_portability_batch(root, recipe_paths):
+    """Check portability of multiple recipes using one shared Git file inventory.
+
+    Inputs: `root` (Git checkout) and iterable of recipe `Path`s.
+    Output: dict with `status='PASS'`, `recipes_checked`, and `recipes` list.
+    Errors: raises ValueError listing every failing recipe if any check fails.
+    """
+    root = Path(root).resolve()
+    tracked = _git_tracked_files(root)
+    checked = []
+    failures = []
+    for path in sorted(Path(p).resolve() for p in recipe_paths):
+        rel = path.relative_to(root).as_posix() if path.is_relative_to(root) else str(path)
+        try:
+            res = check_portability(root, path, tracked=tracked)
+            checked.append(res['recipe'])
+        except Exception as error:
+            failures.append(f'{rel}: {error}')
+    if failures:
+        raise ValueError(
+            f'recipes-not-portable ({len(failures)}/{len(checked) + len(failures)}): '
+            + ' | '.join(failures)
+        )
+    return {
+        'status': 'PASS',
+        'recipes_checked': len(checked),
+        'recipes': checked,
+    }
+
+
+def changed_recipes_since(root, base_ref):
+    """Return paths of recipes added or modified since `base_ref`.
+
+    Inputs: `root` (Git checkout) and valid Git commit/ref `base_ref`.
+    Output: sorted list of existing `Path`s under `tools/verification/recipes/*.json`.
+    Errors: raises ValueError if `base_ref` does not resolve to a valid commit
+    (never turns an invalid/missing base ref into a silent empty PASS).
+    """
+    root = Path(root).resolve()
+    verify = subprocess.run(
+        ['git', 'rev-parse', '--verify', f'{base_ref}^{{commit}}'],
+        cwd=root, capture_output=True, text=True, check=False,
+    )
+    if verify.returncode != 0:
+        raise ValueError(f'recipe-portability-invalid-base-ref: {base_ref}')
+    raw = subprocess.check_output(
+        ['git', 'diff', '--name-only', '-z', '--diff-filter=ACMR', base_ref, '--',
+         'tools/verification/recipes/*.json'],
+        cwd=root,
+    )
+    paths = [
+        root / rel for rel in raw.decode('utf-8').split('\0')
+        if rel and (root / rel).is_file()
+    ]
+    return sorted(paths)
+
+
 def main():
     """Expose explicit run/verify/check-portability; failures never exit as PASS."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -511,7 +595,10 @@ def main():
     verify = sub.add_parser('verify')
     verify.add_argument('--evidence', type=Path, required=True)
     portability = sub.add_parser('check-portability')
-    portability.add_argument('--recipe', type=Path, required=True)
+    target_group = portability.add_mutually_exclusive_group(required=True)
+    target_group.add_argument('--recipe', type=Path)
+    target_group.add_argument('--all', action='store_true')
+    target_group.add_argument('--changed-since', type=str)
     portability.add_argument('--root', type=Path, default=REPOSITORY)
     args = parser.parse_args()
     try:
@@ -520,7 +607,16 @@ def main():
             print(json.dumps({'status': value['status'], 'evidence': str(args.output), 'steps': len(value['steps'])}))
             return 0 if value['status'] == 'PASS' else 1
         if args.action == 'check-portability':
-            value = check_portability(args.root, args.recipe)
+            if args.recipe is not None:
+                value = check_portability(args.root, args.recipe)
+            elif args.all:
+                root = Path(args.root).resolve()
+                recipes = sorted((root / 'tools/verification/recipes').glob('*.json'))
+                value = check_portability_batch(root, recipes)
+            else:
+                recipes = changed_recipes_since(args.root, args.changed_since)
+                value = check_portability_batch(args.root, recipes)
+                value['base_ref'] = args.changed_since
             print(json.dumps(value))
             return 0
         value = verify_evidence(args.evidence)
