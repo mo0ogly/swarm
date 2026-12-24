@@ -39,14 +39,13 @@ pub(super) fn validate(
             "trust-idempotency-header-operation",
         ));
     }
-    // The advertised identifier alphabet needs no Structured Field escaping.
-    // Reject parameters, lists, bare tokens and non-ASCII identifiers as well.
+    // Reuse the single authoritative RFC 8941 quoted-string parser shared with
+    // the loopback IETF HTTPAPI -09 connector (trims RFC 9110 OWS outside quotes
+    // only; rejects parameters, lists, bare tokens, inner whitespace and non-ASCII).
     let key = value
         .to_str()
         .ok()
-        .and_then(|value| value.strip_prefix('"'))
-        .and_then(|value| value.strip_suffix('"'))
-        .filter(|value| swarm_identity_contract::name(value.as_bytes()))
+        .and_then(|raw| crate::trust_http_connector::parse_idempotency_key_header(raw).ok())
         .ok_or(HttpServiceError::Refused(
             "trust-idempotency-header-invalid",
         ))?;
@@ -103,6 +102,13 @@ mod tests {
                 true
             );
         }
+        // RFC 9110 OWS (SP / HTAB) outside the quotes is accepted via the shared parser.
+        let ows_header = HeaderValue::from_static(" \t \"http-intent_1\" \t ");
+        let body = br#"{"idempotency_key":"http-intent_1","amount_minor":450}"#;
+        assert_eq!(
+            validate(&req(Method::POST, &[ows_header], body), "request").unwrap(),
+            true
+        );
     }
 
     #[test]

@@ -806,3 +806,495 @@ fn trust_loopback_effect_bridge_commit_drop_reopen_reconcile_and_refusals() {
     let _ = TcpStream::connect(peer_addr);
     handle.join().unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn trust_loopback_effect_bridge_preflight_guards_409_and_sync_failure() {
+    use http::{header, Request};
+    use swarm_engine::{RootStore, SystemEnvironment};
+    use swarm_web::{
+        trust_http_connector::{BridgeError, BridgeOutcome, TrustLoopbackEffectBridge},
+        LocalWebAuthority, NativeHttpService,
+    };
+
+    const SESSION: &str = "session-fedcba9876543210fedcba98";
+    const ADMIN: &str = "admin-bridge-guard-01";
+    const REQUESTER: &str = "req-bridge-guard-012";
+    const APPROVER_EFFECT: &str = "app-eff-bridge-guard1";
+    const EFFECT_ONLY: &str = "eff-only-bridge-guard";
+
+    let area = swarm_engine::fixture_area();
+    let dir = tempfile::Builder::new()
+        .prefix("trust-bridge-guards-")
+        .tempdir_in(&area)
+        .unwrap();
+    let web_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let authority = LocalWebAuthority::from_listener(&web_listener, SESSION).unwrap();
+    RootStore::initialize(dir.path(), &mut SystemEnvironment)
+        .unwrap()
+        .close()
+        .unwrap();
+    let service = NativeHttpService::open(
+        dir.path(),
+        LocalWebAuthority::from_listener(&web_listener, SESSION).unwrap(),
+    )
+    .unwrap();
+
+    let trust_call = |svc: &NativeHttpService, op: &str, body: &Value, token: &str| -> Value {
+        let req = Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/trust-actions?action={op}"))
+            .header(header::HOST, authority.host())
+            .header(header::COOKIE, format!("{}={SESSION}", authority.cookie_name()))
+            .header(header::ORIGIN, format!("http://{}", authority.host()))
+            .header("x-swarm-csrf", authority.csrf_token())
+            .header("authorization", format!("Bearer {token}"))
+            .body(serde_json::to_vec(body).unwrap())
+            .unwrap();
+        let reply = svc.handle(req).unwrap();
+        assert_eq!(
+            reply.response.status().as_u16(),
+            200,
+            "{op}: {}",
+            String::from_utf8_lossy(reply.response.body())
+        );
+        serde_json::from_slice(reply.response.body()).unwrap()
+    };
+
+    // Configure role_separation forbidding approver == effect on the same principal.
+    trust_call(
+        &service,
+        "config-apply",
+        &json!({
+            "schema_version": 1,
+            "event_id": "cfg-guard-1",
+            "expected_revision": 0,
+            "reason": "Bridge preflight guard fixture",
+            "policy": {
+                "mandate_ttl_seconds": 3600,
+                "unknown_reconcile_seconds": 3600,
+                "evidence_retention_days": 30,
+                "require_separation": true
+            },
+            "role_separation": {
+                "enabled": true,
+                "incompatible_roles": [["approver", "effect"]],
+                "principals": {
+                    "admin": "p-admin",
+                    "requester": "p-req",
+                    "approver-effect": "p-dual",
+                    "effect-only": "p-effect"
+                }
+            },
+            "identities": [
+                {"subject": "admin", "token": ADMIN, "integrity": 3, "roles": ["admin", "effect"]},
+                {"subject": "requester", "token": REQUESTER, "integrity": 1, "roles": ["requester"]},
+                {"subject": "approver-effect", "token": APPROVER_EFFECT, "integrity": 2, "roles": ["approver", "effect"]},
+                {"subject": "effect-only", "token": EFFECT_ONLY, "integrity": 2, "roles": ["effect"]}
+            ]
+        }),
+        "",
+    );
+    trust_call(
+        &service,
+        "mandate-create",
+        &json!({
+            "schema_version": 1,
+            "event_id": "m-guard-1",
+            "mandate_id": "m-guard",
+            "subject": "requester",
+            "actions": ["settle"],
+            "resource": "invoice/guard",
+            "max_amount_minor": 1000,
+            "currency": "EUR",
+            "beneficiary": "supplier-guard"
+        }),
+        ADMIN,
+    );
+
+    let act1 = trust_call(
+        &service,
+        "request",
+        &json!({
+            "schema_version": 1,
+            "event_id": "req-guard-1",
+            "mandate_id": "m-guard",
+            "resource": "invoice/guard",
+            "amount_minor": 200,
+            "currency": "EUR",
+            "beneficiary": "supplier-guard",
+            "idempotency_key": "guard-inflight-key"
+        }),
+        REQUESTER,
+    );
+    let act1_id = act1["id"].as_str().unwrap().to_string();
+    let act1_digest = act1["content_digest"].as_str().unwrap().to_string();
+    assert_eq!(
+        trust_call(
+            &service,
+            "approve",
+            &json!({
+                "schema_version": 1,
+                "event_id": "app-guard-1",
+                "action_id": act1_id,
+                "mandate_id": "m-guard",
+                "content_digest": act1_digest,
+                "resource": "invoice/guard",
+                "amount_minor": 200,
+                "currency": "EUR",
+                "beneficiary": "supplier-guard"
+            }),
+            APPROVER_EFFECT,
+        )["state"],
+        "approved"
+    );
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let peer_addr = listener.local_addr().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let state = Arc::new(Mutex::new(SimulatedIetf09Ledger::default()));
+    state
+        .lock()
+        .unwrap()
+        .in_flight
+        .insert("guard-inflight-key".into());
+    let stop = Arc::new(AtomicBool::new(false));
+    let server_state = Arc::clone(&state);
+    let server_stop = Arc::clone(&stop);
+    let handle = std::thread::spawn(move || {
+        while !server_stop.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    handle_client(stream, &server_state);
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    let bridge = TrustLoopbackEffectBridge::new(peer_addr, Duration::from_secs(2)).unwrap();
+
+    // 1. Pre-socket role separation guard: approver-effect holds `effect` role
+    //    at I2, but approved act1 so role_separation MUST refuse at 0 TCP calls.
+    let snap_before = std::fs::read(dir.path().join(".swarm/trust-actions.json")).unwrap();
+    let sep_err = bridge
+        .commit_approved(
+            &service,
+            &authority,
+            SESSION,
+            APPROVER_EFFECT,
+            "ev-sep-blocked",
+            &act1_id,
+        )
+        .unwrap_err();
+    assert_eq!(sep_err, BridgeError::RoleSeparationConflict);
+    assert_eq!(state.lock().unwrap().total_requests, 0);
+    assert_eq!(
+        std::fs::read(dir.path().join(".swarm/trust-actions.json")).unwrap(),
+        snap_before
+    );
+
+    // 2. Pre-socket event_id reuse guard: already-used event_id refuses at 0 TCP calls.
+    let dup_ev_err = bridge
+        .commit_approved(
+            &service,
+            &authority,
+            SESSION,
+            EFFECT_ONLY,
+            "app-guard-1",
+            &act1_id,
+        )
+        .unwrap_err();
+    assert_eq!(dup_ev_err, BridgeError::EventAlreadyUsed);
+    assert_eq!(state.lock().unwrap().total_requests, 0);
+
+    // 3. 409 InFlightConcurrent -> Trust durably records `unknown` (`UnknownRecorded`).
+    let inflight = bridge
+        .commit_approved(
+            &service,
+            &authority,
+            SESSION,
+            EFFECT_ONLY,
+            "ev-inflight-1",
+            &act1_id,
+        )
+        .unwrap();
+    assert_eq!(
+        inflight,
+        BridgeOutcome::UnknownRecorded {
+            action_id: act1_id.clone(),
+            action_digest: act1_digest.clone(),
+            reason: "remote-in-flight-409",
+        }
+    );
+    assert_eq!(state.lock().unwrap().total_requests, 1);
+
+    // 4. Pre-socket unknown_reconcile_seconds cooldown guard: reconcile refuses at 0 extra TCP calls.
+    let cooldown_err = bridge
+        .reconcile_unknown(
+            &service,
+            &authority,
+            SESSION,
+            EFFECT_ONLY,
+            "ev-rec-early",
+            &act1_id,
+        )
+        .unwrap_err();
+    assert_eq!(cooldown_err, BridgeError::ReconcileNotReady);
+    assert_eq!(state.lock().unwrap().total_requests, 1);
+
+    // 5. Lower unknown_reconcile_seconds to 0, confirm peer commits, then reconcile_unknown -> Reconciled.
+    let current_rev = {
+        let req = Request::builder()
+            .method("GET")
+            .uri("/api/v1/trust-actions")
+            .header(header::HOST, authority.host())
+            .header(header::COOKIE, format!("{}={SESSION}", authority.cookie_name()))
+            .body(Vec::new())
+            .unwrap();
+        let reply = service.handle(req).unwrap();
+        serde_json::from_slice::<Value>(reply.response.body()).unwrap()["revision"]
+            .as_i64()
+            .unwrap()
+    };
+    trust_call(
+        &service,
+        "config-apply",
+        &json!({
+            "schema_version": 1,
+            "event_id": "cfg-guard-2",
+            "expected_revision": current_rev,
+            "reason": "Allow immediate reconciliation after cooldown test",
+            "policy": {
+                "mandate_ttl_seconds": 3600,
+                "unknown_reconcile_seconds": 0,
+                "evidence_retention_days": 30,
+                "require_separation": true
+            },
+            "role_separation": {
+                "enabled": true,
+                "incompatible_roles": [["approver", "effect"]],
+                "principals": {
+                    "admin": "p-admin",
+                    "requester": "p-req",
+                    "approver-effect": "p-dual",
+                    "effect-only": "p-effect"
+                }
+            },
+            "identities": [
+                {"subject": "admin", "token": ADMIN, "integrity": 3, "roles": ["admin", "effect"]},
+                {"subject": "requester", "token": REQUESTER, "integrity": 1, "roles": ["requester"]},
+                {"subject": "approver-effect", "token": APPROVER_EFFECT, "integrity": 2, "roles": ["approver", "effect"]},
+                {"subject": "effect-only", "token": EFFECT_ONLY, "integrity": 2, "roles": ["effect"]}
+            ]
+        }),
+        ADMIN,
+    );
+    {
+        let mut guard = state.lock().unwrap();
+        guard.in_flight.remove("guard-inflight-key");
+        guard.entries.insert(
+            "guard-inflight-key".into(),
+            (Vec::new(), "rcpt-inflight-1".into(), act1_digest.clone()),
+        );
+    }
+    let reconciled = bridge
+        .reconcile_unknown(
+            &service,
+            &authority,
+            SESSION,
+            EFFECT_ONLY,
+            "ev-rec-ok",
+            &act1_id,
+        )
+        .unwrap();
+    assert_eq!(
+        reconciled,
+        BridgeOutcome::Reconciled {
+            action_id: act1_id,
+            remote_receipt_id: "rcpt-inflight-1".into(),
+            action_digest: act1_digest,
+        }
+    );
+
+    stop.store(true, Ordering::Relaxed);
+    let _ = TcpStream::connect(peer_addr);
+    handle.join().unwrap();
+
+    // 6. Post-remote Trust sync failure MUST retain the observed RemoteEffectOutcome
+    //    via BridgeError::TrustSyncFailedAfterRemote (never mistaken for non-mutating refusal).
+    //    Also exercises echoed Idempotency-Key response header matching on 201 Created.
+    let m2_act = {
+        trust_call(
+            &service,
+            "mandate-create",
+            &json!({
+                "schema_version": 1,
+                "event_id": "m-guard-2",
+                "mandate_id": "m-guard-2",
+                "subject": "requester",
+                "actions": ["settle"],
+                "resource": "invoice/guard-2",
+                "max_amount_minor": 1000,
+                "currency": "EUR",
+                "beneficiary": "supplier-guard"
+            }),
+            ADMIN,
+        );
+        let a = trust_call(
+            &service,
+            "request",
+            &json!({
+                "schema_version": 1,
+                "event_id": "req-guard-2",
+                "mandate_id": "m-guard-2",
+                "resource": "invoice/guard-2",
+                "amount_minor": 150,
+                "currency": "EUR",
+                "beneficiary": "supplier-guard",
+                "idempotency_key": "guard-sync-fail-key"
+            }),
+            REQUESTER,
+        );
+        let aid = a["id"].as_str().unwrap().to_string();
+        let adig = a["content_digest"].as_str().unwrap().to_string();
+        assert_eq!(
+            trust_call(
+                &service,
+                "approve",
+                &json!({
+                    "schema_version": 1,
+                    "event_id": "app-guard-2",
+                    "action_id": aid,
+                    "mandate_id": "m-guard-2",
+                    "content_digest": adig,
+                    "resource": "invoice/guard-2",
+                    "amount_minor": 150,
+                    "currency": "EUR",
+                    "beneficiary": "supplier-guard"
+                }),
+                APPROVER_EFFECT,
+            )["state"],
+            "approved"
+        );
+        (aid, adig)
+    };
+    let (act2_id, act2_digest) = m2_act;
+
+    // Peer commits remotely AND revokes m-guard-2 in Trust mid-flight before replying 201 Created.
+    let sync_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let sync_addr = sync_listener.local_addr().unwrap();
+    let root_for_peer = dir.path().to_path_buf();
+    let digest_for_peer = act2_digest.clone();
+    let peer_thread = std::thread::spawn(move || {
+        let (mut stream, _) = sync_listener.accept().unwrap();
+        let _ = read_http1_request(&mut stream);
+        // Simulate concurrent revocation occurring after preflight & remote commit.
+        let peer_web_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let auth_for_peer = LocalWebAuthority::from_listener(&peer_web_listener, SESSION).unwrap();
+        let peer_svc = NativeHttpService::open(
+            &root_for_peer,
+            LocalWebAuthority::from_listener(&peer_web_listener, SESSION).unwrap(),
+        )
+        .unwrap();
+        let rev_req = Request::builder()
+            .method("POST")
+            .uri("/api/v1/trust-actions?action=mandate-revoke")
+            .header(header::HOST, auth_for_peer.host())
+            .header(header::COOKIE, format!("{}={SESSION}", auth_for_peer.cookie_name()))
+            .header(header::ORIGIN, format!("http://{}", auth_for_peer.host()))
+            .header("x-swarm-csrf", auth_for_peer.csrf_token())
+            .header("authorization", format!("Bearer {ADMIN}"))
+            .body(
+                serde_json::to_vec(&json!({
+                    "schema_version": 1,
+                    "event_id": "revoke-midflight",
+                    "mandate_id": "m-guard-2",
+                    "reason": "Revoked concurrently during remote effect"
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+        assert_eq!(peer_svc.handle(rev_req).unwrap().response.status().as_u16(), 200);
+        peer_svc.close().unwrap();
+
+        let raw = serde_json::to_vec(&json!({
+            "idempotency_key": "guard-sync-fail-key",
+            "receipt_id": "rcpt-sync-fail",
+            "action_digest": digest_for_peer,
+            "replayed": false
+        }))
+        .unwrap();
+        let head = format!(
+            "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nIdempotency-Key: \"guard-sync-fail-key\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            raw.len()
+        );
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(&raw);
+        let _ = stream.flush();
+    });
+
+    let sync_bridge = TrustLoopbackEffectBridge::new(sync_addr, Duration::from_secs(2)).unwrap();
+    let sync_err = sync_bridge
+        .commit_approved(
+            &service,
+            &authority,
+            SESSION,
+            EFFECT_ONLY,
+            "ev-sync-fail",
+            &act2_id,
+        )
+        .unwrap_err();
+    peer_thread.join().unwrap();
+    assert_eq!(
+        sync_err,
+        BridgeError::TrustSyncFailedAfterRemote {
+            remote_outcome: RemoteEffectOutcome::Committed {
+                receipt_id: "rcpt-sync-fail".into(),
+                action_digest: act2_digest,
+                replayed: false,
+            },
+            trust_code: "trust-bridge-trust-denied".into(),
+        }
+    );
+
+    // 7. Echoed Idempotency-Key header mismatch on 201 Created -> OutcomeUnknown (never Committed).
+    let bad_echo_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let bad_echo_addr = bad_echo_listener.local_addr().unwrap();
+    let bad_echo_digest = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+    let bad_echo_thread = std::thread::spawn(move || {
+        let (mut stream, _) = bad_echo_listener.accept().unwrap();
+        let _ = read_http1_request(&mut stream);
+        let raw = serde_json::to_vec(&json!({
+            "idempotency_key": "echo-key-expected",
+            "receipt_id": "rcpt-bad-echo",
+            "action_digest": bad_echo_digest,
+            "replayed": false
+        }))
+        .unwrap();
+        let head = format!(
+            "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nIdempotency-Key: \"echo-key-wrong\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            raw.len()
+        );
+        let _ = stream.write_all(head.as_bytes());
+        let _ = stream.write_all(&raw);
+        let _ = stream.flush();
+    });
+    let echo_client = LoopbackEffectClient::new(bad_echo_addr, Duration::from_secs(2)).unwrap();
+    let echo_outcome = echo_client
+        .commit("echo-key-expected", bad_echo_digest, b"{}")
+        .unwrap();
+    bad_echo_thread.join().unwrap();
+    assert_eq!(
+        echo_outcome,
+        RemoteEffectOutcome::OutcomeUnknown {
+            reason: "remote-idempotency-header-mismatch",
+        }
+    );
+
+    service.close().unwrap();
+}

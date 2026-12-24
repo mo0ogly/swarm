@@ -277,6 +277,73 @@ class RecipePortabilityTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'untracked-or-empty-inputs=src/escape.rs'):
                     recipe.check_portability(root, escape_recipe)
 
+    def test_refuses_hardcoded_workstation_temp_paths_and_parent_escapes(self):
+        area = fixture_area()
+        with tempfile.TemporaryDirectory(dir=area, prefix='recipe-port-leak-') as raw:
+            root = Path(raw).resolve()
+            _init_repo(root)
+            cases = [
+                (
+                    'home-cmd',
+                    {'command': ['python3', '/home/alice/local.py'], 'environment': {}},
+                    r'machine-local-paths=s:/home/alice/local.py',
+                ),
+                (
+                    'media-flag',
+                    {'command': ['cargo', 'test', '--target-dir=/run/media/alice/DISK/cargo'], 'environment': {}},
+                    r'machine-local-paths=s:--target-dir=/run/media/alice/DISK/cargo',
+                ),
+                (
+                    'tmp-env',
+                    {'command': ['cargo', 'test'], 'environment': {'TMPDIR': '/tmp/swarm-bad'}},
+                    r'machine-local-paths=env:TMPDIR',
+                ),
+                (
+                    'root-escape',
+                    {'command': ['python3', '{root}/../outside.py'], 'environment': {}},
+                    r'machine-local-paths=s:\{root\}/\.\./outside\.py',
+                ),
+                (
+                    'rel-escape',
+                    {'command': ['python3', '../outside.py'], 'environment': {}},
+                    r'machine-local-paths=s:\.\./outside\.py',
+                ),
+            ]
+            for name, cfg, pattern in cases:
+                manifest = root / f'{name}.json'
+                manifest.write_text(json.dumps({
+                    'schema_version': 1,
+                    'id': name,
+                    'inputs': ['src/*.rs'],
+                    'environment': cfg['environment'],
+                    'steps': [{
+                        'id': 's',
+                        'command': cfg['command'],
+                        'expected_exit': 0,
+                        'required_stdout': ['ok'],
+                        'required_stderr': [],
+                    }],
+                }), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, pattern, msg=name):
+                    recipe.check_portability(root, manifest)
+
+            # Benign git ranges (a..b) and {output} placeholders MUST stay accepted.
+            benign = root / 'benign.json'
+            benign.write_text(json.dumps({
+                'schema_version': 1,
+                'id': 'benign-range',
+                'inputs': ['src/*.rs'],
+                'environment': {'CARGO_TERM_COLOR': 'never'},
+                'steps': [{
+                    'id': 's',
+                    'command': ['git', 'diff', 'HEAD~1..HEAD', '--output={output}/diff.txt'],
+                    'expected_exit': 0,
+                    'required_stdout': ['ok'],
+                    'required_stderr': [],
+                }],
+            }), encoding='utf-8')
+            self.assertEqual(recipe.check_portability(root, benign)['status'], 'PASS')
+
 
 if __name__ == '__main__':
     unittest.main()
