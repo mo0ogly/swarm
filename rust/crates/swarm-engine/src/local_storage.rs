@@ -680,15 +680,48 @@ impl LocalDirectory {
     }
 
     /// Read a framed native receipt through the existing private anchored regular
+    /// file checks, returning both the verified framing format (`Sr1` or `Sr2`)
+    /// and the body bytes. Actual extent/header/hash are checked before
+    /// allocation; this adds no operator byte ceiling. Preserve read and close
+    /// errors together. Returned bytes are untrusted domain data, not
+    /// authenticated run authority.
+    #[cfg(target_os = "linux")]
+    #[allow(dead_code)]
+    pub(crate) fn read_native_receipt_with_format(
+        &self,
+        name: &str,
+    ) -> Result<(crate::native_receipt::FrameFormat, Vec<u8>), LocalStorageError> {
+        let mut file = self.open_file(name, OFlags::RDONLY)?;
+        let result = crate::native_receipt::read_with_format(&mut file)
+            .map_err(|e| LocalStorageError::new(LocalStorageOperation::Read, e));
+        close_after(result, file)
+    }
+
+    /// Read a framed native receipt through the existing private anchored regular
     /// file checks. Actual extent/header/hash are checked before allocation; this
     /// adds no operator byte ceiling. Preserve read and close errors together.
     /// Returned bytes are untrusted domain data, not authenticated run authority.
     #[cfg(target_os = "linux")]
     pub(crate) fn read_native_receipt(&self, name: &str) -> Result<Vec<u8>, LocalStorageError> {
-        let mut file = self.open_file(name, OFlags::RDONLY)?;
-        let result = crate::native_receipt::read(&mut file)
-            .map_err(|e| LocalStorageError::new(LocalStorageOperation::Read, e));
-        close_after(result, file)
+        self.read_native_receipt_with_format(name)
+            .map(|(_, body)| body)
+    }
+
+    /// Frame `body` with SR2 (domain-separated SHA3-512) and publish it
+    /// atomically as a new private file without overwriting an existing entry.
+    /// Encoding errors surface before filesystem publication; storage and close
+    /// errors follow `publish_new_with_fault`. Framing integrity grants no
+    /// business authority.
+    #[cfg(target_os = "linux")]
+    #[allow(dead_code)]
+    pub(crate) fn publish_native_receipt_sr2(
+        &self,
+        name: &str,
+        body: &[u8],
+    ) -> Result<(), LocalStorageError> {
+        let frame = crate::native_receipt::encode_sr2(body)
+            .map_err(|e| LocalStorageError::new(LocalStorageOperation::Write, e))?;
+        self.publish_new_with_fault(name, &frame, AtomicStorageFault::None)
     }
     pub(crate) fn read(&self, name: &str) -> Result<Vec<u8>, LocalStorageError> {
         let mut file = self.open_file(name, OFlags::RDONLY)?;
