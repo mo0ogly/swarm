@@ -270,6 +270,8 @@ Rust ou une autonomie sans intervention.
 
 ### Application locale Rust
 
+**Transition Rust (24 décembre 2026).** Rust/Cargo 1.101.0 stable est la cible de développement, vérifiée au niveau de la chaîne de compilation seule. La qualification de Swarm avec cette version reste ouverte ; la référence de recette historique et l’image Docker de construction restent en 1.96. Ne pas interpréter la disponibilité de 1.101.0 comme une nouvelle version minimale prise en charge. Voir [le guide d’installation](INSTALL.md) et [l’annonce Rust](https://blog.rust-lang.org/2026/12/24/Rust-1.101.0/).
+
 Prérequis : Linux, Git, Bash, Python 3, Rust/Cargo (toolchain validée : 1.96.0) et un compilateur C pour SQLite embarqué. Récupérez les dépendances verrouillées une fois, puis utilisez le lanceur pris en charge :
 
 ```sh

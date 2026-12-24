@@ -1,5 +1,7 @@
 # Installer Swarm
 
+**Point de transition — 24 décembre 2026.** La cible de développement est Rust/Cargo 1.101.0 stable, avec une vérification autonome du compilateur et conservation de la chaîne précédente. Cela ne qualifie pas encore Swarm sous 1.101.0 ; les références de recette 1.96.0 ci-dessous ne sont pas remplacées. Le Dockerfile reste basé sur `rust:1.96-bookworm` jusqu’à qualification d’une nouvelle image. La mise à niveau du moteur Docker de l’hôte est un chantier distinct ; elle ne se déduit pas de celle de Rust. [Notes Rust 1.101.0](https://blog.rust-lang.org/2026/12/24/Rust-1.101.0/) · [Docker Engine](https://docs.docker.com/engine/).
+
 **Installation Rust — 24 octobre 2026.** La CLI native, le serveur géré et l’image Docker utilisent exclusivement Rust. Aucun compilateur Go ni repli Go. Toolchain validée : Rust/Cargo 1.96.0 et compilateur C pour SQLite embarqué ; l’installation native récupère explicitement les dépendances Cargo.lock avant le build qualifié hors ligne. Docker fournit son environnement de compilation. Un build Docker direct sans métadonnées fournies indique honnêtement `devel` et un commit inconnu, sans inventer une release. Le plan de migration actif précise les commandes disponibles ; les capacités historiques décrites plus bas ne prouvent pas leur disponibilité Rust.
 
 

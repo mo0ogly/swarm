@@ -8,6 +8,8 @@ installation neuve ne doit pas réutiliser une base `.swarm` de démonstration.
 
 ## Installation native
 
+**Transition de la chaîne de compilation (24 décembre 2026).** La cible de développement est Rust/Cargo 1.101.0 stable ; la chaîne seule a été vérifiée. Le périmètre Swarm et l’image Docker doivent être qualifiés séparément avant de modifier les prérequis historiques ci-dessous. Voir [le guide d’installation](../INSTALL.md).
+
 Prérequis : Git, Bash, Python 3, Rust/Cargo (toolchain validée : 1.96.0) et un compilateur C. Depuis un dossier où
 `swarm` n’existe pas encore :
 

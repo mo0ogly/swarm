@@ -8,6 +8,8 @@ an empty project rather than copying a demonstration `.swarm` database.
 
 ## Native installation
 
+**Development toolchain update — December 24, 2026.** [Rust/Cargo 1.101.0](https://blog.rust-lang.org/2026/12/24/Rust-1.101.0/) is the current development target; the toolchain installation, selection and standalone compiler check were verified. This is not a qualification of Swarm on Rust 1.101.0. The historical validated baseline (1.96.0) remains recorded; the Docker build image has not changed.
+
 Requirements: Git, Bash, Python 3, Rust/Cargo (validated: 1.96.0) and a C compiler. From a directory with no
 existing `swarm` checkout:
 

@@ -258,6 +258,8 @@ parity or unattended autonomy. User-authored task names remain French.
 
 ### Local Rust application
 
+**Rust transition (24 December 2026).** Stable Rust/Cargo 1.101.0 is the development target, verified at toolchain level only. Swarm qualification on this release remains open; the historical qualification baseline and Docker build image remain at 1.96. Availability of 1.101.0 does not establish a new minimum supported version. See the [installation guide](INSTALL.md) and [Rust release announcement](https://blog.rust-lang.org/2026/12/24/Rust-1.101.0/).
+
 Requirements: Linux, Git, Bash, Python 3, Rust/Cargo (validated toolchain 1.96.0) and a C compiler for bundled SQLite. Fetch locked dependencies once, then use the supported launcher:
 
 ```sh

@@ -1,5 +1,7 @@
 # Install Swarm
 
+**Development toolchain update — December 24, 2026.** [Rust/Cargo 1.101.0](https://blog.rust-lang.org/2026/12/24/Rust-1.101.0/) is the current development target; the toolchain installation, selection and standalone compiler check were verified. This is not a qualification of Swarm on Rust 1.101.0. The historical validated baseline (1.96.0) remains recorded; the Docker build image has not changed.
+
 **Rust installation — October 24, 2026.** Native CLI, source-managed server and Docker image use Rust exclusively. No Go compiler or fallback is required. Validated toolchain: Rust/Cargo 1.96.0, with a C compiler for bundled SQLite; native installation explicitly fetches Cargo.lock dependencies before the offline qualified build. Docker builds its own toolchain environment. Direct Docker source builds without supplied build metadata truthfully report `devel` and unknown commit; they do not fabricate a release. The active migration plan defines available commands; legacy capabilities described below are not proof of Rust availability.
 
 
