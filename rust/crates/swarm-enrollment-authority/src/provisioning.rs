@@ -30,6 +30,10 @@ pub mod operator_handoff;
 pub mod service_artifact;
 /// Private initial-root publication; no account, listener or OS identity created.
 pub mod service_installation;
+/// Distinct v4 hybrid declaration producer and service-only handoff; no v3 fallback.
+pub mod hybrid_v4;
+/// Distinct v4 hybrid private initial-root publisher; leaves v3 service_installation untouched.
+pub mod hybrid_service_installation;
 
 /// Private package framing: two Ed25519 seeds and one installation proof, each
 /// raw32 bytes, followed by the exact canonical request through EOF. These are

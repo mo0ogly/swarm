@@ -3,8 +3,13 @@
 #![forbid(unsafe_code)]
 mod authenticated;
 mod control;
+mod hybrid_authenticated;
 pub use authenticated::{
     decode_authenticated, encode_authenticated, AuthenticatedDocument, PersonalDeclaration,
+};
+pub use hybrid_authenticated::{
+    decode_hybrid_authenticated, encode_hybrid_authenticated, EnrollmentParentDeclaration,
+    HybridAuthenticatedDocument, HybridHead, HybridPersonalDeclaration,
 };
 pub use control::{decode_control, encode_control, ControlDocument};
 use serde::{Deserialize, Serialize};
@@ -14,10 +19,11 @@ use swarm_wire_json as wire;
 #[cfg(target_os = "linux")]
 mod loader;
 #[cfg(target_os = "linux")]
-pub use loader::{load, load_authenticated, load_control};
+pub use loader::{load, load_authenticated, load_control, load_hybrid_authenticated};
 #[cfg(all(target_os = "linux", feature = "test-fixtures"))]
 pub use loader::{
-    load_authenticated_with_faults, load_control_with_faults, load_with_faults, FixtureFaults,
+    load_authenticated_with_faults, load_control_with_faults,
+    load_hybrid_authenticated_with_faults, load_with_faults, FixtureFaults,
 };
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,6 +45,7 @@ pub enum IoOperation {
 pub enum Error {
     Document,
     Binding(swarm_enrollment_config::Error),
+    HybridPin(swarm_enrollment_config::AuthorityPinError),
     Frame(serde_json::Error),
     Pin,
     Path,
@@ -56,7 +63,7 @@ impl Error {
     /// Safe validation/storage category; typed Binding preserves shared Pins refusal.
     pub fn code(&self) -> &'static str {
         match self {
-            Self::Document | Self::Frame(_) | Self::Binding(_) => "document",
+            Self::Document | Self::Frame(_) | Self::Binding(_) | Self::HybridPin(_) => "document",
             Self::Pin => "pin",
             Self::Path | Self::Protected(_) => "path",
             Self::Io {
@@ -71,6 +78,7 @@ impl Error {
         self.code() == code
             || match self {
                 Self::Binding(cause) => cause.contains_code(code),
+                Self::HybridPin(cause) => cause.code() == code,
                 Self::Joined { cause, cleanup } => {
                     cause.contains_code(code) || cleanup.contains_code(code)
                 }
@@ -89,6 +97,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Binding(cause) => write!(f, "enrollment bootstrap: binding ({})", cause.code()),
+            Self::HybridPin(cause) => write!(f, "enrollment bootstrap: hybrid pin ({})", cause.code()),
             Self::Frame(e) => write!(
                 f,
                 "enrollment bootstrap: document ({:?}, line {}, column {})",
@@ -121,6 +130,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Binding(cause) => Some(cause),
+            Self::HybridPin(cause) => Some(cause),
             Self::Frame(e) => Some(e),
             Self::Protected(e) => Some(e),
             Self::Io { cause, .. } => Some(cause),

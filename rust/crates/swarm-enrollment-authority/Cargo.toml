@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [features]
+journal-test-fixtures = ["swarm-enrollment-state/journal-test-fixtures"]
 test-fixtures = ["swarm-enrollment-proof/test-fixtures", "swarm-enrollment-config/test-fixtures"]
 
 [dependencies]

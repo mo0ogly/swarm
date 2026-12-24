@@ -267,6 +267,26 @@ fn authenticated_roots(d: &AuthenticatedDocument) -> Result<Vec<StorageRoot<'_>>
     });
     Ok(roots)
 }
+/// V4 adds a dedicated enrollment-parent journal root plus the hybrid personal
+/// checkpoint directory and v2 WAL root. Complete logical checks run in the codec.
+fn hybrid_authenticated_roots(
+    d: &HybridAuthenticatedDocument,
+) -> Result<Vec<StorageRoot<'_>>, Error> {
+    let mut roots = control_roots(&d.control)?;
+    roots.push(StorageRoot {
+        directory: d.enrollment_parent.journal_directory()?,
+        journal: Some(&d.enrollment_parent.journal_path),
+    });
+    roots.push(StorageRoot {
+        directory: &d.personal.checkpoint_directory,
+        journal: None,
+    });
+    roots.push(StorageRoot {
+        directory: d.personal.journal_directory()?,
+        journal: Some(&d.personal.journal_path),
+    });
+    Ok(roots)
+}
 /// Compare real retained descriptors, including bootstrap parent, to reject one
 /// physical directory serving multiple domains. Owned FDs prevent inode reuse
 /// during comparison. Invalid internal indices refuse; fstat failures keep cause.
@@ -314,6 +334,39 @@ pub fn load_authenticated_with_faults(
         decode_authenticated,
         |d| &d.control.installation,
         authenticated_roots,
+    )
+}
+/// Read the independently pinned v4 hybrid declaration and inspect all six
+/// private existing storage roots and all three journal files without opening
+/// SQLite or falling back to v3. Preserves exact owner/mode/link/close causes.
+pub fn load_hybrid_authenticated(
+    path: &str,
+    expected_digest: &str,
+) -> Result<HybridAuthenticatedDocument, Error> {
+    load_inner(
+        path,
+        expected_digest,
+        Hooks::default(),
+        decode_hybrid_authenticated,
+        |d| &d.control.installation,
+        hybrid_authenticated_roots,
+    )
+}
+/// Same actual v4 descriptor/cleanup path with isolated read/stat/close hooks,
+/// absent in normal profile. No alias, fallback or authorization is injected.
+#[cfg(feature = "test-fixtures")]
+pub fn load_hybrid_authenticated_with_faults(
+    path: &str,
+    expected_digest: &str,
+    faults: FixtureFaults,
+) -> Result<HybridAuthenticatedDocument, Error> {
+    load_inner(
+        path,
+        expected_digest,
+        Hooks { faults },
+        decode_hybrid_authenticated,
+        |d| &d.control.installation,
+        hybrid_authenticated_roots,
     )
 }
 #[cfg(test)]

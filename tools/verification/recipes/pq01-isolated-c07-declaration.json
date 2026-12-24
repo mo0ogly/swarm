@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "id": "pq01-isolated-c07-declaration",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    "rust/crates/*/Cargo.toml",
+    "rust/crates/*/src/**/*",
+    "rust/crates/swarm-engine/config/**/*",
+    "tests/fixture_area.py",
+    "tests/fixtures/paea_provisioning_request.json",
+    "tools/verification/recipe.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "docs/PQ01-C07-ENGAGEMENT.md",
+    "docs/en/PQ01-C07-ENGAGEMENT.md",
+    "tools/verification/recipes/pq01-isolated-c07-declaration.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "hybrid-v4-declaration-and-startup",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-enrollment-authority",
+        "--lib",
+        "authenticated_startup::hybrid::declaration::tests::v4_hybrid_declaration_strict_separation_and_startup_binding",
+        "--",
+        "--exact"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "running 1 test",
+        "test authenticated_startup::hybrid::declaration::tests::v4_hybrid_declaration_strict_separation_and_startup_binding ... ok",
+        "1 passed; 0 failed; 0 ignored"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

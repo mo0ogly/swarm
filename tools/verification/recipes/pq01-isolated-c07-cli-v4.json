@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "id": "pq01-isolated-c07-cli-v4",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    "rust/crates/*/Cargo.toml",
+    "rust/crates/*/src/**/*",
+    "rust/crates/swarm-engine/config/**/*",
+    "tests/fixture_area.py",
+    "tests/fixtures/paea_provisioning_request.json",
+    "tools/verification/recipe.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "docs/PQ01-C07-ENGAGEMENT.md",
+    "docs/en/PQ01-C07-ENGAGEMENT.md",
+    "tools/verification/recipes/pq01-isolated-c07-cli-v4.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "hybrid-v4-cli-install-resume-recover",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-cli",
+        "--lib",
+        "identity_hybrid::tests::hybrid_v4_cli_installs_reconciles_resumes_from_h0_and_recovers_without_v3_fallback",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "running 1 test",
+        "test identity_hybrid::tests::hybrid_v4_cli_installs_reconciles_resumes_from_h0_and_recovers_without_v3_fallback ... ok",
+        "1 passed; 0 failed; 0 ignored"
+      ],
+      "required_stderr": []
+    }
+  ]
+}
