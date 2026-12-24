@@ -4,6 +4,16 @@
 #![forbid(unsafe_code)]
 mod bound;
 mod reply;
+mod current_store;
+pub use current_store::{confirmation::confirm_current_pair, CurrentJournal};
+#[cfg(feature = "journal-test-fixtures")]
+pub use current_store::JournalFixture;
+/// B1 pure memory codec (proposal `enrollment-current-wire`): in-memory
+/// sign/verify of the v2 enrollment change frame only. No storage, adapter,
+/// runtime or admission is wired by this declaration; B2 storage/close and
+/// B3 stay owned by the root.
+pub mod current;
+
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 pub use bound::{BatchPreview, BoundJournal};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier as _, VerifyingKey};
@@ -30,8 +40,15 @@ const PROTOCOL: &str = "swarm-enrollment-change-v1";
 /// alone establishes whether an earlier external effect was published.
 pub enum Error {
     Context,
+    /// Journal objects must be main tables with no write-intercepting triggers.
+    /// The fixed diagnostic never includes schema text or private values.
+    Schema,
+    /// TEMP tables/views must not mask either journal table on this connection.
+    Namespace,
     Head,
     Change,
+    /// Typed refusal from the separate v2 codec; public formatting stays fixed.
+    CurrentWire(current::Error),
     History(Box<Error>),
     Exists,
     Missing,
@@ -65,8 +82,11 @@ impl Error {
     pub fn code(&self) -> &'static str {
         match self {
             Self::Context => "context",
+            Self::Schema => "journal-schema",
+            Self::Namespace => "journal-namespace",
             Self::Head => "head",
             Self::Change | Self::History(_) => "change",
+            Self::CurrentWire(cause) => cause.code(),
             Self::Exists => "exists",
             Self::Missing => "missing",
             Self::Revoked => "revoked",
@@ -93,6 +113,8 @@ impl fmt::Display for Error {
     /// Render fixed public classes only, preserving private typed causes in source/fields.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Schema => write!(f, "enrollment state: journal schema refused; inspect without modifying the journal"),
+            Self::Namespace => write!(f, "enrollment state: temporary journal namespace refused; use an independently opened connection"),
             Self::Sqlite(_) => write!(f, "enrollment state: sqlite; typed cause retained"),
             Self::Io(_) => write!(f, "enrollment state: io; typed cause retained"),
             Self::Proof(e) => write!(f, "enrollment state: proof: {}", e.code()),
@@ -135,6 +157,7 @@ impl std::error::Error for Error {
     /// Borrow the entire primary cause; inspect Rollback/Close fields separately for cleanup.
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
+            Self::CurrentWire(cause) => Some(cause),
             Self::Sqlite(e) => Some(e),
             Self::Io(e) => Some(e),
             Self::Proof(e) => Some(e),
@@ -325,8 +348,9 @@ impl Journal {
             return Err(Error::Context);
         }
         j.transaction(ctx,&c,|c|{
-   c.execute_batch("CREATE TABLE IF NOT EXISTS enrollment_meta (singleton INTEGER PRIMARY KEY CHECK(singleton=1), schema_version INTEGER NOT NULL, authority_key_id TEXT NOT NULL, project_digest TEXT NOT NULL, sequence INTEGER NOT NULL CHECK(sequence>=0), digest TEXT NOT NULL); CREATE TABLE IF NOT EXISTS enrollment_events (sequence INTEGER PRIMARY KEY CHECK(sequence>0), body BLOB NOT NULL)")?;
-   c.execute("INSERT INTO enrollment_meta(singleton,schema_version,authority_key_id,project_digest,sequence,digest) VALUES(1,1,?,?,0,'') ON CONFLICT(singleton) DO NOTHING",params![j.key_id,j.project])?;j.load(ctx,c)?;Ok(())
+   check_journal_namespace(c)?;
+   c.execute_batch("CREATE TABLE IF NOT EXISTS main.enrollment_meta (singleton INTEGER PRIMARY KEY CHECK(singleton=1), schema_version INTEGER NOT NULL, authority_key_id TEXT NOT NULL, project_digest TEXT NOT NULL, sequence INTEGER NOT NULL CHECK(sequence>=0), digest TEXT NOT NULL); CREATE TABLE IF NOT EXISTS main.enrollment_events (sequence INTEGER PRIMARY KEY CHECK(sequence>0), body BLOB NOT NULL)")?;
+   c.execute("INSERT INTO main.enrollment_meta(singleton,schema_version,authority_key_id,project_digest,sequence,digest) VALUES(1,1,?,?,0,'') ON CONFLICT(singleton) DO NOTHING",params![j.key_id,j.project])?;j.load(ctx,c)?;Ok(())
   })?;
         Ok(j)
     }
@@ -382,46 +406,9 @@ impl Journal {
         c: &Connection,
         f: impl FnOnce(&Connection) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        ctx.check()?;
-        let result = (|| {
-            c.execute_batch("BEGIN IMMEDIATE")?;
-            let out = f(c)?;
-            ctx.check()?;
-            c.execute_batch("COMMIT")?;
-            Ok(out)
-        })();
-        // A canceled progress hook must not prevent cleanup; no errors are swallowed.
-        c.progress_handler(0, None::<fn() -> bool>)?;
-        match result {
-            Ok(value) => Ok(value),
-            Err(e) => {
-                // Explicit cancellation carrier: when cancellation is also
-                // observed, the entire original primary error is retained
-                // instead of being discarded. A plain Canceled, or a cause
-                // that already carries cancellation, is never wrapped again.
-                // No context reset, retry, timeout or policy change; the
-                // success/CAS/commit paths are untouched.
-                let cause = if ctx.check().is_err() {
-                    match e {
-                        Error::Canceled => Error::Canceled,
-                        already @ Error::CanceledWithCause(_) => already,
-                        original => Error::CanceledWithCause(Box::new(original)),
-                    }
-                } else {
-                    e
-                };
-                if !c.is_autocommit() {
-                    if let Err(rollback) = c.execute_batch("ROLLBACK") {
-                        return Err(Error::Rollback {
-                            cause: Box::new(cause),
-                            rollback,
-                        });
-                    }
-                }
-                Err(cause)
-            }
-        }
+        transaction(ctx, c, f)
     }
+
     fn decode(&self, raw: &[u8]) -> Result<Change, Error> {
         let c: Change = wire::decode(raw).map_err(|_| Error::Change)?;
         if wire::encode(&c).map_err(|_| Error::Change)? != raw || !c.valid() {
@@ -438,13 +425,16 @@ impl Journal {
         Ok(c)
     }
     fn load(&self, ctx: &Context, c: &Connection) -> Result<Loaded, Error> {
-        let(version,key,project,sequence,digest):(i64,String,String,i64,String)=c.query_row("SELECT schema_version,authority_key_id,project_digest,sequence,digest FROM enrollment_meta WHERE singleton=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
+        check_journal_schema(c)?;
+        let count: i64 = c.query_row("SELECT count(*) FROM main.enrollment_meta", [], |row| row.get(0))?;
+        if count != 1 { return Err(Error::Schema); }
+        let(version,key,project,sequence,digest):(i64,String,String,i64,String)=c.query_row("SELECT schema_version,authority_key_id,project_digest,sequence,digest FROM main.enrollment_meta WHERE singleton=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?;
         if version != 1 || key != self.key_id || project != self.project {
             return Err(Error::Context);
         }
         let declared = Head { sequence, digest };
         let mut query =
-            c.prepare("SELECT sequence,body FROM enrollment_events ORDER BY sequence")?;
+            c.prepare("SELECT sequence,body FROM main.enrollment_events ORDER BY sequence")?;
         let mut rows = query.query([])?;
         let mut head = Head::default();
         let mut records = HashMap::new();
@@ -554,7 +544,7 @@ impl Journal {
             if &head == next {
                 for (change, raw) in changes.iter().zip(raws) {
                     let stored = c.query_row(
-                        "SELECT body FROM enrollment_events WHERE sequence=?",
+                        "SELECT body FROM main.enrollment_events WHERE sequence=?",
                         [change.sequence],
                         |r| Ok(event_bytes(r.get_ref(0)?)),
                     )??;
@@ -570,15 +560,28 @@ impl Journal {
             for (change, raw) in changes.iter().zip(raws) {
                 ctx.check()?;
                 advance(&mut records, change)?;
-                c.execute(
-                    "INSERT INTO enrollment_events(sequence,body) VALUES(?,?)",
+                let inserted = c.execute(
+                    "INSERT INTO main.enrollment_events(sequence,body) VALUES(?,?)",
                     params![change.sequence, *raw],
                 )?;
+                if inserted != 1 { return Err(Error::Change); }
             }
-            c.execute(
-                "UPDATE enrollment_meta SET sequence=?,digest=? WHERE singleton=1",
-                params![next.sequence, next.digest],
+            let updated = c.execute(
+                "UPDATE main.enrollment_meta SET sequence=?,digest=? WHERE singleton=1 AND sequence=? AND digest=?",
+                params![next.sequence, next.digest, base.sequence, base.digest],
             )?;
+            if updated != 1 { return Err(Error::Head); }
+            // Reauthenticate the actual final MAIN state, still reserved, rather
+            // than treating SQLite changed-row counts as proof of persistence.
+            if self.load(ctx, c)?.head != *next { return Err(Error::Head); }
+            for (change, raw) in changes.iter().zip(raws) {
+                ctx.check()?;
+                let stored = c.query_row(
+                    "SELECT body FROM main.enrollment_events WHERE sequence=?",
+                    [change.sequence], |row| Ok(event_bytes(row.get_ref(0)?)),
+                )??;
+                if stored != *raw { return Err(Error::Change); }
+            }
             Ok(next.clone())
         })
     }
@@ -671,6 +674,131 @@ impl Journal {
         })
     }
 }
+
+
+/// Check the journal namespace before either initialization or existing reads.
+/// Requires the caller's SQLite reservation. MAIN views at journal names and
+/// MAIN/TEMP triggers on either journal table refuse as Schema; TEMP table/view
+/// homonyms refuse as Namespace, case-insensitively as SQLite resolves names.
+/// Unrelated triggers, including journal-named triggers on other tables, and
+/// unrelated TEMP objects remain allowed. Queries are fixed and data-free; typed
+/// SQLite failures propagate. No schema repair, deletion or privilege is inferred.
+fn check_journal_namespace(connection: &Connection) -> Result<(), Error> {
+    let shadows: i64 = connection.query_row(
+        "SELECT count(*) FROM temp.sqlite_master WHERE type IN ('table','view') AND name COLLATE NOCASE IN ('enrollment_meta','enrollment_events')",
+        [], |row| row.get(0),
+    )?;
+    if shadows != 0 { return Err(Error::Namespace); }
+    let invalid_main: i64 = connection.query_row(
+        "SELECT count(*) FROM main.sqlite_master WHERE type='view' AND name COLLATE NOCASE IN ('enrollment_meta','enrollment_events')",
+        [], |row| row.get(0),
+    )?;
+    let interceptors: i64 = connection.query_row(
+        "SELECT (SELECT count(*) FROM main.sqlite_master WHERE type='trigger' AND tbl_name COLLATE NOCASE IN ('enrollment_meta','enrollment_events')) + (SELECT count(*) FROM temp.sqlite_master WHERE type='trigger' AND tbl_name COLLATE NOCASE IN ('enrollment_meta','enrollment_events'))",
+        [], |row| row.get(0),
+    )?;
+    if invalid_main != 0 || interceptors != 0 { return Err(Error::Schema); }
+    Ok(())
+}
+
+/// Require both journal objects to be MAIN tables, after namespace checks.
+/// Column values and exact authenticated history are checked by the respective
+/// v1/v2 loaders; no equivalence of arbitrary SQLite schema text is claimed.
+/// Foreign keys from or to journal tables refuse independently of their current
+/// enforcement setting: their actions could mutate data outside this history.
+/// Unrelated foreign keys remain allowed. MAIN is explicit in the read-only
+/// pragma function, so TEMP cannot redirect schema inspection. Unsupported SQL
+/// or malformed schema preserves the typed SQLite error, never an empty success.
+/// Missing/view/intercepted objects refuse without repairs or empty fallbacks.
+fn check_journal_schema(connection: &Connection) -> Result<(), Error> {
+    check_journal_namespace(connection)?;
+    let tables: i64 = connection.query_row(
+        "SELECT count(*) FROM main.sqlite_master WHERE type='table' AND name COLLATE NOCASE IN ('enrollment_meta','enrollment_events')",
+        [], |row| row.get(0),
+    )?;
+    if tables != 2 { return Err(Error::Schema); }
+    let related_foreign_keys: i64 = connection.query_row(
+        "SELECT count(*) FROM main.sqlite_master AS owner JOIN pragma_foreign_key_list(owner.name, 'main') AS relation WHERE owner.type='table' AND (owner.name COLLATE NOCASE IN ('enrollment_meta','enrollment_events') OR relation.\"table\" COLLATE NOCASE IN ('enrollment_meta','enrollment_events'))",
+        [], |row| row.get(0),
+    )?;
+    if related_foreign_keys != 0 { return Err(Error::Schema); }
+    Ok(())
+}
+
+/// Shared owned-connection SQLite reservation for legacy and current journals.
+/// Inputs are an explicit cancellation context, an owned connection borrowed for
+/// this call, and a local callback. Returns its value only after COMMIT; preserves
+/// the complete primary error, cancellation carrier and secondary rollback cause.
+/// Effects are BEGIN IMMEDIATE/COMMIT or rollback, with no retry, deadline or
+/// context reset. Configure the owned connection before use. Callback external
+/// effects cannot be undone. This extraction retains the existing implementation;
+/// it supplies no file publication, object binding or business authority.
+fn transaction<T>(
+    ctx: &Context,
+    c: &Connection,
+    f: impl FnOnce(&Connection) -> Result<T, Error>,
+) -> Result<T, Error> {
+    scoped_transaction(ctx, c, TransactionStart::Reserve, f)
+}
+
+enum TransactionStart {
+    Reserve,
+    ReadSnapshot,
+}
+
+/// Share cancellation and rollback handling for a single owned connection.
+/// Writers always reserve immediately. Only the read-only confirmation path
+/// requests a deferred snapshot. Neither path retries a failed transaction.
+fn scoped_transaction<T>(
+    ctx: &Context,
+    c: &Connection,
+    start: TransactionStart,
+    f: impl FnOnce(&Connection) -> Result<T, Error>,
+) -> Result<T, Error> {
+    ctx.check()?;
+    let result = (|| {
+        c.execute_batch(match start {
+            TransactionStart::Reserve => "BEGIN IMMEDIATE",
+            TransactionStart::ReadSnapshot => "BEGIN DEFERRED",
+        })?;
+        let out = f(c)?;
+        ctx.check()?;
+        c.execute_batch("COMMIT")?;
+        Ok(out)
+    })();
+    // A canceled progress hook must not prevent cleanup; no errors are swallowed.
+    c.progress_handler(0, None::<fn() -> bool>)?;
+    match result {
+        Ok(value) => Ok(value),
+        Err(e) => {
+            // Explicit cancellation carrier: when cancellation is also
+            // observed, the entire original primary error is retained
+            // instead of being discarded. A plain Canceled, or a cause
+            // that already carries cancellation, is never wrapped again.
+            // No context reset, retry, timeout or policy change; the
+            // success/CAS/commit paths are untouched.
+            let cause = if ctx.check().is_err() {
+                match e {
+                    Error::Canceled => Error::Canceled,
+                    already @ Error::CanceledWithCause(_) => already,
+                    original => Error::CanceledWithCause(Box::new(original)),
+                }
+            } else {
+                e
+            };
+            if !c.is_autocommit() {
+                if let Err(rollback) = c.execute_batch("ROLLBACK") {
+                    return Err(Error::Rollback {
+                        cause: Box::new(cause),
+                        rollback,
+                    });
+                }
+            }
+            Err(cause)
+        }
+    }
+}
+
 fn advance(records: &mut HashMap<String, Entry>, c: &Change) -> Result<(), Error> {
     if c.operation == "enroll" {
         if records.contains_key(&c.id) {

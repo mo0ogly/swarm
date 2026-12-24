@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "id": "pq01-isolated-c07-provisioning-v4",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    "rust/crates/*/Cargo.toml",
+    "rust/crates/*/src/**/*",
+    "rust/crates/swarm-engine/config/**/*",
+    "tests/fixture_area.py",
+    "tests/fixtures/paea_provisioning_request.json",
+    "tools/verification/recipe.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "docs/PQ01-C07-ENGAGEMENT.md",
+    "docs/en/PQ01-C07-ENGAGEMENT.md",
+    "tools/verification/recipes/pq01-isolated-c07-provisioning-v4.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "hybrid-v4-provisioning-and-staging",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-enrollment-authority",
+        "--lib",
+        "provisioning::hybrid_v4::tests::v4_provisioning_produces_verified_service_artifact_stages_and_loads_into_hybrid_startup",
+        "--",
+        "--exact"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "running 1 test",
+        "test provisioning::hybrid_v4::tests::v4_provisioning_produces_verified_service_artifact_stages_and_loads_into_hybrid_startup ... ok",
+        "1 passed; 0 failed; 0 ignored"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

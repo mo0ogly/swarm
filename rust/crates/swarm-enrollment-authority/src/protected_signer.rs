@@ -116,15 +116,20 @@ impl fmt::Debug for ProtectedSigner {
 /// Owned, non-clonable/non-serializable hybrid key snapshot holding both
 /// private halves. Deliberately no `Debug` at all — not even a redacted form —
 /// so the successful signer cannot be printed, logged or serialized by
-/// accident. No seed export, public arbitrary-signing method, or unused
-/// production key-borrow API is introduced; a future controlled consumer must
-/// still verify signed context. Drop zeroizes both underlying keys (dalek zeroize feature and
+/// accident. The v2 proposal consumer borrows the key internally only
+/// under its exact grant reservation. No public key-borrow API. Drop zeroizes both underlying keys (dalek zeroize feature and
 /// the ml-dsa key drop); compiler/OS copies, swap/disk and hostile same-UID
 /// access are not confined by this type.
 pub struct ProtectedHybridSigner {
     key: HybridSigningKey,
 }
 impl ProtectedHybridSigner {
+    /// Borrow both halves inside the trusted v2 proposal consumer. The
+    /// caller checks the exact active grant and verifies before release.
+    pub(crate) fn signing_key(&self) -> &HybridSigningKey {
+        &self.key
+    }
+
     /// Full public identity of the loaded snapshot: exactly
     /// swarm_hybrid_signature::PUBLIC_KEY_BYTES bytes, Ed25519 half then
     /// ML-DSA-65 half. Identity is not proof of current authorization, and

@@ -1,5 +1,6 @@
 //! Open a pinned v3composition on existing protected sources. This starts no
 //! service, initializes no account/checkpoint and authenticates no human/session.
+pub mod hybrid;
 use crate::{
     authenticated_control::AuthenticatedControl,
     control::{self, Control},
