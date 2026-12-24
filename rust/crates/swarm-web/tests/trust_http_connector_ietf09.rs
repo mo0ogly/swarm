@@ -15,8 +15,7 @@ use std::{
     time::Duration,
 };
 use swarm_web::trust_http_connector::{
-    parse_idempotency_key_header, BridgeError, BridgeOutcome, ConnectorContractError,
-    LoopbackEffectClient, RemoteEffectOutcome, TrustLoopbackEffectBridge,
+    parse_idempotency_key_header, ConnectorContractError, LoopbackEffectClient, RemoteEffectOutcome,
 };
 
 #[derive(Default)]
@@ -384,7 +383,10 @@ fn trust_loopback_effect_bridge_commit_drop_reopen_reconcile_and_refusals() {
         Request, StatusCode,
     };
     use swarm_engine::{RootStore, SystemEnvironment};
-    use swarm_web::{LocalWebAuthority, NativeHttpService};
+    use swarm_web::{
+        trust_http_connector::{BridgeError, BridgeOutcome, TrustLoopbackEffectBridge},
+        LocalWebAuthority, NativeHttpService,
+    };
 
     const SESSION: &str = "session-0123456789abcdef01234567";
     const REQUESTER: &str = "bridge-requester-token-1";
@@ -569,8 +571,28 @@ fn trust_loopback_effect_bridge_commit_drop_reopen_reconcile_and_refusals() {
         "approved"
     );
 
-    // 3. Peer returns 422 FingerprintMismatch -> Trust NOT mutated, action remains `approved`.
+    // 3. Unauthorized effect_token (unknown, requester, approver) refuses BEFORE any TCP contact.
     let snap_approved = std::fs::read(dir.path().join(".swarm/trust-actions.json")).unwrap();
+    for (ev, bad_token) in [
+        ("ev-bad-unknown", "not-a-valid-token-at-all"),
+        ("ev-bad-req", REQUESTER),
+        ("ev-bad-app", APPROVER),
+    ] {
+        let err = bridge
+            .commit_approved(&service, &authority, SESSION, bad_token, ev, &act1_id)
+            .unwrap_err();
+        assert!(
+            matches!(err, BridgeError::EffectUnauthorized { .. }),
+            "{err:?}"
+        );
+    }
+    assert_eq!(state.lock().unwrap().total_requests, 0);
+    assert_eq!(
+        std::fs::read(dir.path().join(".swarm/trust-actions.json")).unwrap(),
+        snap_approved
+    );
+
+    // 4. Peer returns 422 FingerprintMismatch -> Trust NOT mutated, action remains `approved`.
     assert_eq!(
         bridge
             .commit_approved(&service, &authority, SESSION, ADMIN, "ev-422", &act1_id)
@@ -702,6 +724,82 @@ fn trust_loopback_effect_bridge_commit_drop_reopen_reconcile_and_refusals() {
         }
     );
     assert_eq!(state.lock().unwrap().entries.len(), 2);
+
+    // 7. Revoked mandate refuses BEFORE any TCP contact even while action state is `approved`.
+    let act3 = trust_call(
+        &reopened,
+        "request",
+        &json!({
+            "schema_version": 1,
+            "event_id": "req-bridge-3",
+            "mandate_id": "m-bridge",
+            "resource": "invoice/bridge",
+            "amount_minor": 90,
+            "currency": "EUR",
+            "beneficiary": "supplier-bridge",
+            "idempotency_key": "bridge-key-revoked"
+        }),
+        REQUESTER,
+    );
+    let act3_id = act3["id"].as_str().unwrap().to_string();
+    let act3_digest = act3["content_digest"].as_str().unwrap().to_string();
+    assert_eq!(
+        trust_call(
+            &reopened,
+            "approve",
+            &json!({
+                "schema_version": 1,
+                "event_id": "app-bridge-3",
+                "action_id": act3_id,
+                "mandate_id": "m-bridge",
+                "content_digest": act3_digest,
+                "resource": "invoice/bridge",
+                "amount_minor": 90,
+                "currency": "EUR",
+                "beneficiary": "supplier-bridge"
+            }),
+            APPROVER,
+        )["state"],
+        "approved"
+    );
+    assert_eq!(
+        trust_call(
+            &reopened,
+            "mandate-revoke",
+            &json!({
+                "schema_version": 1,
+                "event_id": "revoke-m-bridge",
+                "mandate_id": "m-bridge",
+                "reason": "Revoke before bridge commit"
+            }),
+            ADMIN,
+        )["state"],
+        "revoked"
+    );
+    let req_count_before_revoked = state.lock().unwrap().total_requests;
+    let snap_revoked = std::fs::read(dir.path().join(".swarm/trust-actions.json")).unwrap();
+    let revoked_err = bridge
+        .commit_approved(
+            &reopened,
+            &authority,
+            SESSION,
+            ADMIN,
+            "ev-revoked",
+            &act3_id,
+        )
+        .unwrap_err();
+    assert!(
+        matches!(revoked_err, BridgeError::MandateUnavailable { .. }),
+        "{revoked_err:?}"
+    );
+    assert_eq!(
+        state.lock().unwrap().total_requests,
+        req_count_before_revoked
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join(".swarm/trust-actions.json")).unwrap(),
+        snap_revoked
+    );
 
     reopened.close().unwrap();
     stop.store(true, Ordering::Relaxed);

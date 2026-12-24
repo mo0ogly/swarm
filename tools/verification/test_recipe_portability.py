@@ -246,6 +246,37 @@ class RecipePortabilityTests(unittest.TestCase):
             self.assertEqual(fail_changed.returncode, 2)
             self.assertIn('new-broken.json', json.loads(fail_changed.stdout)['cause'])
 
+            # Renaming a pre-existing legacy non-portable recipe MUST also be caught (ACMR).
+            subprocess.run(['git', 'rm', '-q', str(added_bad)], cwd=root, check=True)
+            renamed = recipes_dir / 'legacy-renamed.json'
+            subprocess.run(['git', 'mv', str(legacy), str(renamed)], cwd=root, check=True)
+            subprocess.run(['git', 'commit', '-q', '-m', 'rename legacy'], cwd=root, check=True)
+            fail_renamed = subprocess.run(
+                [sys.executable, '-B', str(Path(__file__).resolve().parent / 'recipe.py'),
+                 'check-portability', '--root', str(root), '--changed-since', base_sha],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(fail_renamed.returncode, 2)
+            self.assertIn('legacy-renamed.json', json.loads(fail_renamed.stdout)['cause'])
+
+            # Tracked symlink escaping root MUST refuse containment check.
+            with tempfile.TemporaryDirectory(dir=area, prefix='recipe-port-outside-') as outside_raw:
+                outside_file = Path(outside_raw).resolve() / 'secret.txt'
+                outside_file.write_text('outside\n', encoding='utf-8')
+                escape_link = root / 'src/escape.rs'
+                escape_link.symlink_to(outside_file)
+                subprocess.run(['git', 'add', str(escape_link)], cwd=root, check=True)
+                escape_recipe = root / 'escape.json'
+                escape_recipe.write_text(json.dumps({
+                    'schema_version': 1,
+                    'id': 'escape-symlink',
+                    'inputs': ['src/escape.rs'],
+                    'environment': {},
+                    'steps': [{'id': 's', 'command': ['cargo', 'test'], 'expected_exit': 0, 'required_stdout': ['ok'], 'required_stderr': []}],
+                }), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'untracked-or-empty-inputs=src/escape.rs'):
+                    recipe.check_portability(root, escape_recipe)
+
 
 if __name__ == '__main__':
     unittest.main()

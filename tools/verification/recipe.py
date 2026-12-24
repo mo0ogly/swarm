@@ -449,13 +449,22 @@ def _git_tracked_files(root):
     )
 
 
+def _tracked_file_contained(root, rel):
+    """Return True if `root / rel` is an existing regular file contained under `root`."""
+    candidate = root / rel
+    try:
+        return candidate.is_file() and candidate.resolve().is_relative_to(root)
+    except OSError:
+        return False
+
+
 def _pattern_matches_tracked(root, tracked, pattern):
-    """Return True if `pattern` matches at least one existing Git-tracked file."""
+    """Return True if `pattern` matches at least one existing contained Git-tracked file."""
     if not any(ch in pattern for ch in '*?['):
-        return pattern in tracked and (root / pattern).is_file()
+        return pattern in tracked and _tracked_file_contained(root, pattern)
     if hasattr(PurePosixPath, 'full_match'):
         for rel in tracked:
-            if PurePosixPath(rel).full_match(pattern) and (root / rel).is_file():
+            if PurePosixPath(rel).full_match(pattern) and _tracked_file_contained(root, rel):
                 return True
         return False
     for path in root.glob(pattern):
@@ -564,7 +573,7 @@ def changed_recipes_since(root, base_ref):
     if verify.returncode != 0:
         raise ValueError(f'recipe-portability-invalid-base-ref: {base_ref}')
     raw = subprocess.check_output(
-        ['git', 'diff', '--name-only', '-z', '--diff-filter=AM', base_ref, '--',
+        ['git', 'diff', '--name-only', '-z', '--diff-filter=ACMR', base_ref, '--',
          'tools/verification/recipes/*.json'],
         cwd=root,
     )

@@ -346,15 +346,27 @@ pub enum BridgeError {
     ActionNotFound,
     /// Action is not in the required Trust state before dispatching (`approved` or `unknown`).
     ActionStateInvalid { expected: &'static str },
+    /// Action's bound mandate is no longer currently available in Trust (`mandate_status`).
+    MandateUnavailable { reason: String },
+    /// Pre-socket Trust authorization check refused `effect_token` (unknown, disabled,
+    /// missing `effect` role, or insufficient Biba level); zero remote TCP IO occurred.
+    EffectUnauthorized { code: String },
     /// Stored Trust action projection missed a required binding (`idempotency_key`, `content_digest`, etc.).
     TrustActionMalformed(&'static str),
-    /// Protected Trust HTTP endpoint returned a non-200 status without uncertain publication.
+    /// Protected Trust HTTP endpoint returned a non-200 status before any remote IO.
     TrustHttp { status: u16, code: String },
     /// Protected Trust HTTP endpoint reported uncertain/preserved state (`trust_state_may_be_recorded`)
-    /// or failed JSON decoding after dispatch; caller must reread Trust state before any action.
+    /// or failed JSON decoding; caller must reread Trust state before any action.
     TrustStateUncertain { operation: &'static str },
     /// Trust engine returned HTTP 200 with a journaled business denial (`state == "denied"`).
     TrustDenied { reason: String },
+    /// Trust persistence failed AFTER the loopback peer was already contacted and
+    /// produced `remote_outcome`; callers must treat the remote effect as possibly
+    /// or certainly executed and reconcile rather than assuming rollback.
+    TrustSyncFailedAfterRemote {
+        remote_outcome: RemoteEffectOutcome,
+        trust_code: String,
+    },
 }
 
 #[cfg(target_os = "linux")]
@@ -368,10 +380,13 @@ impl BridgeError {
             Self::EmptyCredential => "trust-bridge-credential-required",
             Self::ActionNotFound => "trust-bridge-action-not-found",
             Self::ActionStateInvalid { .. } => "trust-bridge-action-state-invalid",
+            Self::MandateUnavailable { .. } => "trust-bridge-mandate-unavailable",
+            Self::EffectUnauthorized { .. } => "trust-bridge-effect-unauthorized",
             Self::TrustActionMalformed(_) => "trust-bridge-action-malformed",
             Self::TrustHttp { .. } => "trust-bridge-trust-http-refused",
             Self::TrustStateUncertain { .. } => "trust-bridge-trust-state-uncertain",
             Self::TrustDenied { .. } => "trust-bridge-trust-denied",
+            Self::TrustSyncFailedAfterRemote { .. } => "trust-bridge-sync-failed-after-remote",
         }
     }
 }
@@ -471,12 +486,21 @@ impl TrustLoopbackEffectBridge {
     /// Execute one already-approved Trust action against the loopback peer and
     /// record the resulting state (`committed` or durable `unknown`) in Trust.
     ///
-    /// - Refuses before any TCP IO if `action_id` is absent or not `approved`.
+    /// Pre-socket guards verify `effect_token` authentication + `effect` invoke
+    /// authority on the bound Root, `action.state == "approved"`, and current
+    /// `mandate_status[mandate_id] == "Mandat disponible"` before opening any
+    /// TCP socket. Authoritative write admission is repeated by Trust on
+    /// `commit`; full write-ahead mutual exclusion across concurrent callers
+    /// remains an engine-side reservation concern.
+    ///
     /// - `RemoteEffectOutcome::Committed` -> Trust `commit` (`lose_response: false`).
     /// - `RemoteEffectOutcome::OutcomeUnknown` / `InFlightConcurrent` -> Trust
     ///   `commit` (`lose_response: true`) so `unknown` survives close/reopen.
     /// - `RemoteEffectOutcome::FingerprintMismatch` (422) / `HeaderRejected` (400)
     ///   -> zero Trust mutation (`trust_mutated: false`).
+    /// - Any Trust failure after remote contact returns
+    ///   `BridgeError::TrustSyncFailedAfterRemote` retaining the observed
+    ///   `RemoteEffectOutcome` so callers never mistake it for a non-mutating refusal.
     pub fn commit_approved(
         &self,
         service: &crate::NativeHttpService,
@@ -487,12 +511,35 @@ impl TrustLoopbackEffectBridge {
         action_id: &str,
     ) -> Result<BridgeOutcome, BridgeError> {
         Self::validate_inputs(session_token, effect_token, event_id, action_id)?;
-        let action = Self::load_action(service, authority, session_token, action_id)?;
+        let (view, action) =
+            Self::load_view_and_action(service, authority, session_token, action_id)?;
         if action.get("state").and_then(serde_json::Value::as_str) != Some("approved") {
             return Err(BridgeError::ActionStateInvalid {
                 expected: "approved",
             });
         }
+        let mandate_id = action
+            .get("mandate_id")
+            .and_then(serde_json::Value::as_str)
+            .ok_or(BridgeError::TrustActionMalformed("mandate_id"))?;
+        match view
+            .get("mandate_status")
+            .and_then(|status| status.get(mandate_id))
+            .and_then(serde_json::Value::as_str)
+        {
+            Some("Mandat disponible") => {}
+            Some(reason) => {
+                return Err(BridgeError::MandateUnavailable {
+                    reason: reason.to_owned(),
+                });
+            }
+            None => return Err(BridgeError::TrustActionMalformed("mandate_status")),
+        }
+        service
+            .verify_trust_effect_bearer(effect_token)
+            .map_err(|err| BridgeError::EffectUnauthorized {
+                code: err.code().to_owned(),
+            })?;
         let (key, content_digest) = Self::extract_bindings(&action)?;
         let resource = action
             .get("resource")
@@ -521,7 +568,8 @@ impl TrustLoopbackEffectBridge {
         }))
         .map_err(|_| BridgeError::TrustActionMalformed("payload-encoding"))?;
 
-        match self.client.commit(key, content_digest, &payload)? {
+        let remote_outcome = self.client.commit(key, content_digest, &payload)?;
+        match &remote_outcome {
             RemoteEffectOutcome::Committed {
                 receipt_id,
                 action_digest,
@@ -539,17 +587,25 @@ impl TrustLoopbackEffectBridge {
                         "action_id": action_id,
                         "lose_response": false,
                     }),
-                )?;
-                Self::expect_trust_state(&doc, "committed", "commit")?;
+                )
+                .and_then(|doc| {
+                    Self::expect_trust_state(&doc, "committed", "commit")?;
+                    Ok(doc)
+                })
+                .map_err(|err| BridgeError::TrustSyncFailedAfterRemote {
+                    remote_outcome: remote_outcome.clone(),
+                    trust_code: err.code().to_owned(),
+                })?;
+                let _ = doc;
                 Ok(BridgeOutcome::Committed {
                     action_id: action_id.to_owned(),
-                    remote_receipt_id: receipt_id,
-                    action_digest,
-                    replayed,
+                    remote_receipt_id: receipt_id.clone(),
+                    action_digest: action_digest.clone(),
+                    replayed: *replayed,
                 })
             }
             RemoteEffectOutcome::OutcomeUnknown { reason } => {
-                let doc = Self::post_trust(
+                Self::post_trust(
                     service,
                     authority,
                     session_token,
@@ -561,8 +617,12 @@ impl TrustLoopbackEffectBridge {
                         "action_id": action_id,
                         "lose_response": true,
                     }),
-                )?;
-                Self::expect_trust_state(&doc, "unknown", "commit-unknown")?;
+                )
+                .and_then(|doc| Self::expect_trust_state(&doc, "unknown", "commit-unknown"))
+                .map_err(|err| BridgeError::TrustSyncFailedAfterRemote {
+                    remote_outcome: remote_outcome.clone(),
+                    trust_code: err.code().to_owned(),
+                })?;
                 Ok(BridgeOutcome::UnknownRecorded {
                     action_id: action_id.to_owned(),
                     action_digest: content_digest.to_owned(),
@@ -570,7 +630,7 @@ impl TrustLoopbackEffectBridge {
                 })
             }
             RemoteEffectOutcome::InFlightConcurrent => {
-                let doc = Self::post_trust(
+                Self::post_trust(
                     service,
                     authority,
                     session_token,
@@ -582,8 +642,12 @@ impl TrustLoopbackEffectBridge {
                         "action_id": action_id,
                         "lose_response": true,
                     }),
-                )?;
-                Self::expect_trust_state(&doc, "unknown", "commit-inflight")?;
+                )
+                .and_then(|doc| Self::expect_trust_state(&doc, "unknown", "commit-inflight"))
+                .map_err(|err| BridgeError::TrustSyncFailedAfterRemote {
+                    remote_outcome: remote_outcome.clone(),
+                    trust_code: err.code().to_owned(),
+                })?;
                 Ok(BridgeOutcome::UnknownRecorded {
                     action_id: action_id.to_owned(),
                     action_digest: content_digest.to_owned(),
@@ -606,6 +670,7 @@ impl TrustLoopbackEffectBridge {
     /// Reconcile a Trust action currently in state `unknown` by reading
     /// `GET /receipts/{key}` from the loopback peer without mutation.
     ///
+    /// Pre-socket checks verify `effect_token` authority and `state == "unknown"`.
     /// Transitions Trust `unknown -> reconciled` ONLY when the peer returns a
     /// verified `RemoteEffectOutcome::Committed` matching both `idempotency_key`
     /// and `content_digest`. Any other outcome keeps Trust untouched in `unknown`.
@@ -619,20 +684,26 @@ impl TrustLoopbackEffectBridge {
         action_id: &str,
     ) -> Result<BridgeOutcome, BridgeError> {
         Self::validate_inputs(session_token, effect_token, event_id, action_id)?;
-        let action = Self::load_action(service, authority, session_token, action_id)?;
+        let (_, action) = Self::load_view_and_action(service, authority, session_token, action_id)?;
         if action.get("state").and_then(serde_json::Value::as_str) != Some("unknown") {
             return Err(BridgeError::ActionStateInvalid {
                 expected: "unknown",
             });
         }
+        service
+            .verify_trust_effect_bearer(effect_token)
+            .map_err(|err| BridgeError::EffectUnauthorized {
+                code: err.code().to_owned(),
+            })?;
         let (key, content_digest) = Self::extract_bindings(&action)?;
-        match self.client.reconcile(key, content_digest)? {
+        let remote_outcome = self.client.reconcile(key, content_digest)?;
+        match &remote_outcome {
             RemoteEffectOutcome::Committed {
                 receipt_id,
                 action_digest,
                 ..
             } => {
-                let doc = Self::post_trust(
+                Self::post_trust(
                     service,
                     authority,
                     session_token,
@@ -643,12 +714,16 @@ impl TrustLoopbackEffectBridge {
                         "event_id": event_id,
                         "action_id": action_id,
                     }),
-                )?;
-                Self::expect_trust_state(&doc, "reconciled", "reconcile")?;
+                )
+                .and_then(|doc| Self::expect_trust_state(&doc, "reconciled", "reconcile"))
+                .map_err(|err| BridgeError::TrustSyncFailedAfterRemote {
+                    remote_outcome: remote_outcome.clone(),
+                    trust_code: err.code().to_owned(),
+                })?;
                 Ok(BridgeOutcome::Reconciled {
                     action_id: action_id.to_owned(),
-                    remote_receipt_id: receipt_id,
-                    action_digest,
+                    remote_receipt_id: receipt_id.clone(),
+                    action_digest: action_digest.clone(),
                 })
             }
             RemoteEffectOutcome::InFlightConcurrent => Ok(BridgeOutcome::StillUnknown {
@@ -703,12 +778,12 @@ impl TrustLoopbackEffectBridge {
         Ok((key, digest))
     }
 
-    fn load_action(
+    fn load_view_and_action(
         service: &crate::NativeHttpService,
         authority: &crate::LocalWebAuthority,
         session_token: &str,
         action_id: &str,
-    ) -> Result<serde_json::Value, BridgeError> {
+    ) -> Result<(serde_json::Value, serde_json::Value), BridgeError> {
         let request = http::Request::builder()
             .method("GET")
             .uri("/api/v1/trust-actions")
@@ -732,10 +807,12 @@ impl TrustLoopbackEffectBridge {
                 .to_owned();
             return Err(BridgeError::TrustHttp { status, code });
         }
-        doc.get("actions")
+        let action = doc
+            .get("actions")
             .and_then(|actions| actions.get(action_id))
             .cloned()
-            .ok_or(BridgeError::ActionNotFound)
+            .ok_or(BridgeError::ActionNotFound)?;
+        Ok((doc, action))
     }
 
     fn post_trust(
@@ -764,6 +841,13 @@ impl TrustLoopbackEffectBridge {
         let reply = service
             .handle(request)
             .map_err(|_| BridgeError::TrustStateUncertain { operation: op })?;
+        if reply
+            .failure
+            .as_ref()
+            .is_some_and(|err| err.trust_publication().is_some())
+        {
+            return Err(BridgeError::TrustStateUncertain { operation: op });
+        }
         let status = reply.response.status().as_u16();
         let doc: serde_json::Value = serde_json::from_slice(reply.response.body())
             .map_err(|_| BridgeError::TrustStateUncertain { operation: op })?;
