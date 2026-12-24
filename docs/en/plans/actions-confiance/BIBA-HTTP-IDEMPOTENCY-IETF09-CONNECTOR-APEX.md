@@ -22,9 +22,19 @@ egress without Admin-managed policies, this slice delivers and verifies:
   mismatch, `409` concurrent in-flight refusal, TCP connection drop after
   durable remote commit (`OutcomeUnknown`, never inferred rollback), and
   idempotent `GET /receipts/{key}` reconciliation.
-- Extended 4-step permanent recipe
+- Extended 5-step permanent recipe
   [`biba-http-idempotency.json`](../../../../tools/verification/recipes/biba-http-idempotency.json).
+- **End-to-end Trust ↔ loopback bridge (24 December 2026)**:
+  `TrustLoopbackEffectBridge` (`#[cfg(target_os = "linux")]`) connects protected
+  `NativeHttpService` Trust transitions (`show`, `commit`, `reconcile`) with
+  `LoopbackEffectClient` without bypassing Biba or adding IO to `swarm-engine`:
+  refuses non-loopback and non-`approved` actions pre-socket, commits verified
+  `200`/`201` receipts, records durable `unknown` (`lose_response: true`) on
+  TCP drops / `5xx` / `409` across Root close+reopen, leaves Trust unmutated on
+  `422`/`400`, and reconciles `unknown -> reconciled` only on a verified
+  `GET /receipts/{key}` match (`trust_loopback_effect_bridge_commit_drop_reopen_reconcile_and_refusals`).
+  (Persisted opt-in `http_idempotency.conflict_status` `409`/`422` was already
+  merged in PR #295 `84c0af4d42`.)
 
-Production internet egress, Admin-persisted TTL/allowlist/TLS policies, and any
-opt-in `422` mode on `POST /api/v1/trust-actions?action=request` remain
-explicitly unactivated pending a dedicated operator mandate.
+Production internet egress and Admin-persisted TTL/allowlist/TLS egress policies
+remain explicitly unactivated pending a dedicated operator mandate.

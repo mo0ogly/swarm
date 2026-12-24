@@ -7,6 +7,10 @@
     },
     "items": [
       {
+        "fr": "Actions de confiance HTTP et garde CI de portabilité : pont loopback IETF HTTPAPI -09 relié au cycle réel Trust (commit approuvé, refus 422 sans mutation, enregistrement durable unknown sur coupure TCP ou 409 puis réconciliation après réouverture du Root) et contrôle automatique de portabilité des recettes en CI GitHub Actions (recipe.py check-portability --all et --changed-since). Aucune sortie internet distante activée.",
+        "en": "Trust HTTP actions and CI portability guard: loopback IETF HTTPAPI -09 bridge wired to the real Trust lifecycle (approved commit, non-mutating 422 refusal, durable unknown recording on TCP drop or 409 followed by reconciliation after Root reopen) and automated recipe portability checks in GitHub Actions CI (recipe.py check-portability --all and --changed-since). No external internet egress enabled."
+      },
+      {
         "fr": "Actions de confiance HTTP : politique persistée optionnelle http_idempotency.conflict_status (409 historique par défaut ou 422 opt-in IETF HTTPAPI -09 sur requête discordante avec en-tête Idempotency-Key, éditable dans Administration Biba et config-preview/config-apply) et qualification technique déterministe REDDIT-SWARM-QUALIF R1 (6 scénarios isolés H01b, P1-07, H05, H06/D01, P0-02/H04, COUVERTURE avec recette permanente dédiée).",
         "en": "Trust HTTP actions: optional persisted http_idempotency.conflict_status policy (409 historical default or 422 IETF HTTPAPI -09 opt-in on discordant keyed Idempotency-Key requests, editable in Biba Administration and config-preview/config-apply) and deterministic REDDIT-SWARM-QUALIF R1 technical qualification (6 isolated scenarios H01b, P1-07, H05, H06/D01, P0-02/H04, COUVERTURE with a dedicated permanent recipe)."
       },
