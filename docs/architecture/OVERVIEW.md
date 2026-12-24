@@ -1,5 +1,10 @@
 # Architecture interne de Swarm
 
+## Chaîne de compilation Rust : transition annoncée le 24 décembre 2026
+
+La cible de développement est Rust/Cargo 1.101.0 stable, vérifiée au niveau de la seule chaîne de compilation. Pour chaque artefact, la version du compilateur, de Cargo, la cible, le profil et les dépendances verrouillées doivent être identifiés ; les preuves historiques restent associées à leur version d’origine. La qualification intégrale de Swarm avec 1.101.0 et celle de l’image Docker ne sont pas établies. La référence historique 1.96.0 et l’image de construction actuelle ne sont donc pas requalifiées par ce changement. [Rust 1.101.0](https://blog.rust-lang.org/2026/12/24/Rust-1.101.0/) · [Guide d’installation](../../INSTALL.md).
+
+
 Historique de planification : [contrat de lecture natif](NATIVE-PLANNING-HISTORY.md), sans exécution des décisions.
 
 La consultation locale dispose de son [contrat natif API/CLI](NATIVE-SESSION-VISIT.md),
