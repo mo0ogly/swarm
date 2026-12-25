@@ -1,6 +1,6 @@
 # APEX Index — PQ Series (Swarm Post-Quantum Migration)
 
-December 23, 2026 · [Français](../../../plans/actions-confiance/PQ-SERIE-APEX-INDEX.md) · [APEX Queue](../../APEX-QUEUE.md) · [APEX Method](../../../../.claude/skills/apex/SKILL.md)
+December 25, 2026 · [Français](../../../plans/actions-confiance/PQ-SERIE-APEX-INDEX.md) · [APEX Queue](../../APEX-QUEUE.md) · [APEX Method](../../../../.claude/skills/apex/SKILL.md)
 
 Read-only navigation index so other Swarm discussions can quickly locate the
 canonical plans, rules, threads, branches and documents of the **PQ series**.
@@ -27,41 +27,28 @@ the actual Git state.
   - [SHA256-IDENTITE-CADRAGE-R1-20261209.md](../../../plans/actions-confiance/SHA256-IDENTITE-CADRAGE-R1-20261209.md) — `ID-HASH-01` framing, `BF25`, `PQ03-C1`, `C05/C11` and **cross-cutting SHA / SR2 APEX**.
   - [ED25519-HYBRID-INVENTAIRE-R1-20261212.md](../../../plans/actions-confiance/ED25519-HYBRID-INVENTAIRE-R1-20261212.md) — Ed25519-only inventory and hybrid slices `H1–H8`.
 
-## 2. The 6 Threads of the PQ Series
+## 2. The 6 Threads of the PQ Series — Technical Status Merged to `main` (December 25, 2026)
 
-Recorded in `active_work.continuity_recovery.pq_apex.threads_at_decision` of
-[REPRISE-SUPERVISION-20261115.json](../../../plans/actions-confiance/reprises-veille-x-20261108/REPRISE-SUPERVISION-20261115.json):
+All evidence below covers **isolated synthetic fixtures** verified on `SWARM2`, independently code-reviewed (`approve`), and green in GitHub Actions CI. Classical v1/v3 paths and primary `SR1` writers remain intact; no local binary installation or external third-party governance attestation (`PRE-01..PRE-08`) is claimed.
 
-| Slice | Title and Codex thread | APEX status | Scope, branches and source references |
+| Slice | Title and Codex thread | Technical status on `main` | Merged scope, PR, SHA and recipe references |
 | --- | --- | --- | --- |
-| **PQ 01** | **Identity, mandate and delegation** (`01a266d1-ee1d-7930-9a20-4903c6225d27`) | `acknowledged` | `C01/C07/C11`, `PRE-02` (isolated C01/C11 r3 bench validated Dec 14, VM bench r4 reported Dec 16, production open), `B2/C07` wiring (`claude/operator-correction-receipt` branch, `docs/PQ01-C07-ENGAGEMENT.md` on that branch), Python Desktop readers/continuity chain ([PQ01-READBACK.md](../../../../tools/verification/PQ01-READBACK.md), recipes [pq01-desktop-readers.json](../../../../tools/verification/recipes/pq01-desktop-readers.json), [pq01-desktop-measure.json](../../../../tools/verification/recipes/pq01-desktop-measure.json), [pq01-desktop-generation.json](../../../../tools/verification/recipes/pq01-desktop-generation.json)) and graph check case ([boucles-graphe.md](../../../../.claude/skills/reprise-mandat/references/boucles-graphe.md)). |
-| **PQ 02** | **Provenance and integrity** (`01a266d1-f540-7323-b127-9e675cf08ab9`) | `pending_next_assignment` | Independent review of the complete **BF25** candidate (SHA3-512 / Native 4 / admission v2 migration; PR #283 tracked through Dec 22 in [PLAN-HARNAIS-RUST-PQ-20261214.md](../../../recherche/PLAN-HARNAIS-RUST-PQ-20261214.md), awaiting independent non-restorable custody and verified CLI destination), PR #282 provenance tracking (`active_work.pq02_provenance_282`), branches `codex/pq02-lite-rust` and `origin/codex/pq02-swarm-lite-native`, `SR1/SR2` and definition-package contracts. |
-| **PQ 03** | **Confidentiality and memory** (`01a266d1-fc23-7f92-8a86-8b6262c06da6`) | `pending_next_assignment` | Documentary handbacks `PQ03-N2/N3/N4` integrated; **PQ03-C1** (`C1a` `AdmissionBinding` codec source-reviewed, `C1b` send replay / BF25 binding / Native 4) in [SHA256-IDENTITE-CADRAGE-R1-20261209.md](../../../plans/actions-confiance/SHA256-IDENTITE-CADRAGE-R1-20261209.md); document encryption and ephemeral keys (`PQ-P4/P5`). |
-| **PQ 04** | **Exact agreement and control…** (`01a266d2-00e0-7d11-b566-8806bd2ab7e5`) | `pending_next_assignment` | **BF-25 / D** decision for CLI `stdout` and HTTP (“Withdrawal after D” — halt controllable remainder under revoked grant, documentary target in [SHA256-IDENTITE-CADRAGE-R1-20261209.md](../../../plans/actions-confiance/SHA256-IDENTITE-CADRAGE-R1-20261209.md)), receiver ordering, in-memory sealed actions, packs and Git object format. |
-| **PQ 05** | **Replays and resumptions** (`01a266d2-0829-7720-9e3a-21c10c5422d6`) | `pending_next_assignment` | Post-restoration protocol **REC-01 to REC-14** (`C05/C11`, 14/14 variants documented and reviewed, 0 executed), `S0` boundary, observer mandates (`O-R`, etc.) in [SHA256-IDENTITE-CADRAGE-R1-20261209.md](../../../plans/actions-confiance/SHA256-IDENTITE-CADRAGE-R1-20261209.md); native receipts `SR1/SR2` and completion journals. |
-| **PQ 06** | **Confinement, traces and…** (`01a266d2-0f71-7132-a28f-f7a059353079`) | `pending_next_assignment` | Counter-review of `REC-01…14` and `C05/C11` mandates, `BF-25 / PQ-P1 / PQ-P7` handback in [SHA256-IDENTITE-CADRAGE-R1-20261209.md](../../../plans/actions-confiance/SHA256-IDENTITE-CADRAGE-R1-20261209.md), authority audit chain and local/public anchors. |
+| **PQ 01** | **Identity, mandate and delegation** (`01a266d1-ee1d-7930-9a20-4903c6225d27`) | `Merged to main (PR #297 & #304)` | **Isolated hybrid v4 chain + 7 explicit CLI v4 commands**: [PR #297](https://github.com/mo0ogly/swarm/pull/297) (`5dce6fd9e8`, `personal-pending-v2.bin`, v4 declaration/loader, `CurrentJournal`, `HybridEnrollmentCoordinator` + H0 `resume_pending`, `ObserverChallenge`, `HybridServiceArtifact`, `.paea-stage-v4` disk installer, `hybrid-service-{install,resume,reconcile,recover}`) and [PR #304](https://github.com/mo0ogly/swarm/pull/304) (`c779067712`, `hybrid-personal-{enroll,observe}`, recipe `pq01-isolated-c07-cli-v4` `r3` `bf11fd98…`, `approve`, CI green). Classical v1/v3 unchanged; historical Draft PR #296 preserved. |
+| **PQ 02** | **Provenance and integrity** (`01a266d1-f540-7323-b127-9e675cf08ab9`) | `SR2 reader + writers merged to main (PR #301 & #302)` | **Dual `SR1`/`SR2` SHA3-512 reader** ([PR #301](https://github.com/mo0ogly/swarm/pull/301), `f0198c6a7a`, `VERIFIED_DEFAULT_NATIVE_PROFILE` `e6dbbf08…`, 4/4 unit + 94/94 CLI/HTTP `70786955…`) and **`SR2` writers + BF25 `custody::stage` companion activation** ([PR #302](https://github.com/mo0ogly/swarm/pull/302), `d257e726a1`, recipe `native-receipt-sr2-writers` `r4` `8d35d287…`, 6/6 `native_receipt` + 1/1 `custody`, legacy `SR1` readback and primary `SR1` writers preserved). |
+| **PQ 03** | **Confidentiality and memory** (`01a266d1-fc23-7f92-8a86-8b6262c06da6`) | `Pure contract merged to main (PR #305)` | **`swarm_protection_contract::output_disclosure`** ([PR #305](https://github.com/mo0ogly/swarm/pull/305), `11c66068df`): fail-closed 7-surface O-D matrix (`ProviderCli`, `ProviderHttp`, `CliReturn`, `WebResponse`, `HistoryDialogue`, `UserDiagnostics`, `InternalTraces`), revision/freshness, canonical destinations, Bell-LaPadula dominance, universal secret/revoked/private-prompt exclusions; recipe `pq03-preparation-outputs` (`r2` `7d00e3c4…`, `r3` `6aedc134…`), `docs/en/PQ03-PQ04-CONTRATS.md`, 2-pass `approve`, 3/3 CI green. |
+| **PQ 04** | **Exact agreement and control…** (`01a266d2-00e0-7d11-b566-8806bd2ab7e5`) | `Pure contract merged to main (PR #305)` | **`swarm_protection_contract::effect_ordering`** ([PR #305](https://github.com/mo0ogly/swarm/pull/305), `11c66068df`): `AgreementBinding`, `evaluate_commitment_order` (withdrawal before start vs after confirmed commit vs mandatory unknown for started unconfirmed writes), `reconcile_independent_effect` (full E1 ledger validation, substitution/out-of-window/duplicate/incomplete detection); recipe `pq04-e1-ordering` (`r2` `7cf702a2…`, `r3` `dc1706a7…`), 2-pass `approve`, 3/3 CI green. |
+| **PQ 05** | **Replays and resumptions** (`01a266d2-0829-7720-9e3a-21c10c5422d6`) | `REC-01..14 protocol merged to main (PR #306)` | **`swarm_protection_contract::restoration_protocol`** ([PR #306](https://github.com/mo0ogly/swarm/pull/306), `ab52109f6a`): executable post-restoration protocol `REC-01..REC-14` with isolated `REC-03a` and `REC-04a..d`, observed safety failures taking precedence over `Unknown`, three independent conclusions (`suspension_verified`, `effect_known`, `recovery_verified`); recipe `pq05-restoration-rec-14` `r2` (`20285bb0…`, **14/14** `rec_01..rec_14`), `docs/en/PQ05-PQ06-CONTRATS.md`, 2-pass `approve`, 3/3 CI green. |
+| **PQ 06** | **Confinement, traces and…** (`01a266d2-0f71-7132-a28f-f7a059353079`) | `Trace conservation merged to main (PR #306)` | **`swarm_protection_contract::trace_conservation`** ([PR #306](https://github.com/mo0ogly/swarm/pull/306), `ab52109f6a`): 3-level proof model (`ActorIntent`, `TransportEvent`, `ReceiverEffect`), domain-separated (`SWARM-PQ06-TRACE-V1\0`) SHA3-512 hash-chain gap/reordering/substitution verification, missing/late receipt reconciliation without replay, `PRE-07` role separation (6 pairs + indirect overlap); recipe `pq06-trace-conservation` `r2` (`5ac3a0f9…`, **3/3**), 2-pass `approve`, 3/3 CI green. |
 
 ## 3. Cross-Cutting PQ APEX Plans and Increments
 
-1. **APEX H-PQ (r2 / r3 — December 14, 2026)** — [PLAN-HARNAIS-RUST-PQ-20261214.md](../../../recherche/PLAN-HARNAIS-RUST-PQ-20261214.md)  
-   Rust post-quantum programming harness (`HP0.1`–`HP0.5`): evidence
-   reconciliation without restarting Cargo and **B2** receipt (enrollment
-   journal SQLite core, 14/14 SQLite cases + 5/5 harness regressions + Swarm 00
-   independent readback `HP0.5`).
-2. **Cross-cutting APEX — Per-usage SHA migration decisions (December 22–23, 2026)** — [SHA256-IDENTITE-CADRAGE-R1-20261209.md](../../../plans/actions-confiance/SHA256-IDENTITE-CADRAGE-R1-20261209.md)  
-   Decision register across **21 contracts** complementing `ID-HASH-01` and
-   `H1–H8`, with first prepared increment **SR2 r1 / r2** (dual native receipt
-   reader `SR1/SR2`, private patch and archive reviewed by Swarm 00, runtime
-   qualification pending).
-3. **Cross-cutting PQ milestones**:
-   - `PQ-P1` through `PQ-P7` (`PQ-P7` covers SHA-256 dependency removal and is
-     distinct from historical `P7`, which was removed from active scope).
-   - `PQ-SITE-01/02` (signed procedure custody and rotation with a withdrawal
-     source independent of restoration).
-   - Historical BIBA/BLP/PQ log: [DAT-BIBA-BLP-execution-20261122.md](../../../recherche/biba-blp-swarm-20261119/DAT-BIBA-BLP-execution-20261122.md).
+1. **APEX H-PQ (r2 / r3 — December 14, 2026)** — [PLAN-HARNAIS-RUST-PQ-20261214.md](../../../recherche/PLAN-HARNAIS-RUST-PQ-20261214.md)
+   Rust post-quantum programming harness (`HP0.1`–`HP0.5`) and **B2** enrollment journal SQLite core.
+2. **Cross-cutting SHA / SR2 APEX (December 22–25, 2026)** — [SHA256-IDENTITE-CADRAGE-R1-20261209.md](../../../plans/actions-confiance/SHA256-IDENTITE-CADRAGE-R1-20261209.md)
+   Dual `SR1`/`SR2` SHA3-512 reader ([PR #301](https://github.com/mo0ogly/swarm/pull/301), `f0198c6a7a`) and `SR2` writers + BF25 `custody::stage` companion ([PR #302](https://github.com/mo0ogly/swarm/pull/302), `d257e726a1`) merged to `main`; primary `SR1` writers kept intact for full compatibility with existing verification recipes.
+3. **Cross-cutting PQ milestones**: `PQ-P1` through `PQ-P7`, `PQ-SITE-01/02`, and historical log [DAT-BIBA-BLP-execution-20261122.md](../../../recherche/biba-blp-swarm-20261119/DAT-BIBA-BLP-execution-20261122.md).
 
-## 4. Notable PQ Series Git Branches (as of December 23, 2026)
+## 4. Notable PQ Series Git Branches
 
-- `claude/operator-correction-receipt` — `PQ01 B2/C07` work and `pq01-isolated-*` recipes (including `docs/PQ01-C07-ENGAGEMENT.md`).
-- `codex/bf25-qualification-r2` (and `codex/bf25-*` series) — BF25 qualification increments tied to `PQ02` / PR #283.
-- `codex/pq02-lite-rust` and `origin/codex/pq02-swarm-lite-native` — Swarm-Lite work tied to `PQ02`.
+- `pq01/c07-hybrid-v4-main`, `pq/pq01-hybrid-personal-cli-main`, `pq/sr2-native-receipt-reader-main`, `pq/sr2-native-receipt-writers-main`, `pq/pq03-pq04-contracts-main`, `pq/pq05-pq06-contracts-main` — all merged into `main` (PRs #297, #301, #302, #304, #305, #306).
+- `claude/operator-correction-receipt` (historical Draft PR #296), `codex/bf25-qualification-r2`, `codex/pq02-lite-rust`, `origin/codex/pq02-swarm-lite-native`.
