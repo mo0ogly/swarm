@@ -7,6 +7,10 @@
     },
     "items": [
       {
+        "fr": "Durcissement du pont Trust loopback IETF HTTPAPI -09 et de la garde de portabilité : pré-contrôle moteur atomique en lecture seule avant toute socket TCP (chaîne de preuve, autorité effect I2, séparation des rôles, politique données, réutilisation d’event_id, validité moteur du mandat sans libellé localisé, délai unknown_reconcile_seconds), unification du parseur RFC 8941 Idempotency-Key, rejet des en-têtes HTTP/1 malformés ou réémis divergents, et refus des chemins machine/temporaires codés en dur dans recipe.py check-portability.",
+        "en": "Trust loopback IETF HTTPAPI -09 bridge and portability guard hardening: single-lock read-only engine preflight before any TCP socket (proof chain, I2 effect authority, role separation, data policy, event_id reuse, engine mandate freshness without localized display strings, unknown_reconcile_seconds cooldown), unified RFC 8941 Idempotency-Key parser, rejection of malformed HTTP/1 headers or mismatched echoed Idempotency-Key response headers, and hardcoded workstation/temp path refusal in recipe.py check-portability."
+      },
+      {
         "fr": "Actions de confiance HTTP et garde CI de portabilité : pont loopback IETF HTTPAPI -09 relié au cycle réel Trust (pré-contrôle mandat/identité effect avant socket, commit approuvé, refus 422 sans mutation, enregistrement durable unknown sur coupure TCP ou 409 puis réconciliation après réouverture du Root) et contrôle automatique de portabilité des recettes (modes CLI --all et --changed-since, garde CI GitHub Actions par --recipe et --changed-since sur les PR). Aucune sortie internet distante activée.",
         "en": "Trust HTTP actions and CI portability guard: loopback IETF HTTPAPI -09 bridge wired to the real Trust lifecycle (pre-socket mandate/effect-identity guard, approved commit, non-mutating 422 refusal, durable unknown recording on TCP drop or 409 followed by reconciliation after Root reopen) and automated recipe portability checks (CLI --all and --changed-since modes, GitHub Actions CI gate via --recipe and --changed-since on PRs). No external internet egress enabled."
       },

@@ -1356,6 +1356,216 @@ fn effect_transition(
     Ok(EffectDecision::Reply(action, Some(snapshot(st, a)?)))
 }
 
+/// Verified read-only snapshot of an eligible Trust action ready to be sent
+/// across the loopback IETF HTTPAPI -09 effect bridge.
+///
+/// Produced only after the engine's full preflight checks succeed under a
+/// shared read-only Trust reservation; confers no write lock or effect grant
+/// by itself (the subsequent `commit` or `reconcile` repeats authoritative
+/// checks under the exclusive Trust lock).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrustBridgePreflight {
+    pub action_id: String,
+    pub idempotency_key: String,
+    pub content_digest: String,
+    pub resource: String,
+    pub amount_minor: i64,
+    pub currency: String,
+    pub beneficiary: String,
+}
+
+/// Typed pre-socket business/policy refusal produced by [`preflight_effect_bridge`].
+/// Never embeds credentials, raw payloads, or localized UI guesswork.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TrustBridgePreflightRefusal {
+    /// Caller token does not authenticate a current, non-disabled `effect`
+    /// identity with Biba `I2` invoke clearance or violates native scope/approval rules.
+    EffectAuthorizationDenied,
+    /// `event_id` is already recorded in `event_replies`; reusing it would
+    /// conflict or replay a historical reply instead of persisting the new effect.
+    EventAlreadyUsed,
+    /// Target `action_id` does not exist in Trust state.
+    ActionNotFound,
+    /// Action state is not `approved` (for `commit`) or `unknown` (for `reconcile`).
+    ActionStateInvalid { expected: &'static str },
+    /// Bound mandate is no longer active according to the engine's `active()` predicate.
+    MandateUnavailable { reason: String },
+    /// Enabled `role_separation` policy forbids `effect` for this actor on this action.
+    RoleSeparationConflict,
+    /// Data provenance policy (`data_policy::action_admission`) refused `commit`.
+    DataPolicyDenied,
+    /// A connector receipt already exists for `idempotency_key` before `commit`.
+    IdempotencyConflict,
+    /// `reconcile` requires an existing matching connector receipt in Trust state.
+    ConnectorReceiptMissing,
+    /// `unknown_reconcile_seconds` cooldown has not yet elapsed since `updated_at`.
+    ReconcileNotReady,
+}
+
+/// Read-only authoritative engine preflight for `TrustLoopbackEffectBridge`.
+///
+/// Mirrors the exact admission checks of `execute()` + `effect_transition()`
+/// for `"commit"` and `"reconcile"` without mutating state:
+/// proof chain, supported policy, actor authentication, `effect` role + Biba
+/// `I2` invoke, `native_admission`, unused `event_id`, `bound_action`,
+/// `separation::conflict`, `data_policy::action_admission` (for `commit`),
+/// engine `active(mandate)` freshness (for `commit`), approval/separation
+/// invariants (for `commit`), and connector receipt + `unknown_reconcile_seconds`
+/// cooldown (for `reconcile`).
+///
+/// Errors: returns `Err(TrustError)` only for technical/integrity/unsupported
+/// state failures (never folded into a business refusal or empty success).
+pub(crate) fn preflight_effect_bridge<'a>(
+    st: &State,
+    op: &str,
+    action_id: &str,
+    event_id: &str,
+    token: impl Into<Source<'a>>,
+    now: OffsetDateTime,
+) -> Result<Result<TrustBridgePreflight, TrustBridgePreflightRefusal>, E> {
+    if !matches!(op, "commit" | "reconcile") {
+        return Err(E::Unsupported("opération Actions de confiance non portée"));
+    }
+    st.require_supported()?;
+    proof::verify_chain(&proof::export(st)?)?;
+    let actor = match authenticated(st, token) {
+        Ok(actor) => actor,
+        Err(E::Authorization) => {
+            return Ok(Err(TrustBridgePreflightRefusal::EffectAuthorizationDenied));
+        }
+        Err(other) => return Err(other),
+    };
+    let synthetic_raw = serde_json::to_vec(&serde_json::json!({
+        "schema_version": 1,
+        "event_id": event_id,
+        "action_id": action_id,
+    }))?;
+    let cmd = command::decode(&synthetic_raw)?;
+    match native_admission(st, op, &cmd, &actor, now) {
+        Ok(()) => {}
+        Err(E::Authorization) => {
+            return Ok(Err(TrustBridgePreflightRefusal::EffectAuthorizationDenied));
+        }
+        Err(other) => return Err(other),
+    }
+    if !role(&actor, "effect") || access(&actor, 2, BibaAccess::Invoke).is_err() {
+        return Ok(Err(TrustBridgePreflightRefusal::EffectAuthorizationDenied));
+    }
+    if st.event_digests.contains_key(event_id) || st.event_replies.contains_key(event_id) {
+        return Ok(Err(TrustBridgePreflightRefusal::EventAlreadyUsed));
+    }
+    let Some(a) = st.actions.get(action_id) else {
+        return Ok(Err(TrustBridgePreflightRefusal::ActionNotFound));
+    };
+    bound_action(st, a)?;
+    match super::separation::conflict(st, op, &cmd, &actor) {
+        Ok(true) => return Ok(Err(TrustBridgePreflightRefusal::RoleSeparationConflict)),
+        Ok(false) => {}
+        Err(E::Authorization) => {
+            return Ok(Err(TrustBridgePreflightRefusal::EffectAuthorizationDenied));
+        }
+        Err(other) => return Err(other),
+    }
+    let connector_id = a
+        .get("connector")
+        .map(|c| text(c, "id"))
+        .unwrap_or("local-ledger-simulation");
+    if connector_id != "local-ledger-simulation" {
+        return Err(E::Unsupported("trust-bridge-connector-unsupported"));
+    }
+    let key = a
+        .get("idempotency_key")
+        .and_then(Value::as_str)
+        .filter(|v| swarm_identity_contract::name(v.as_bytes()))
+        .ok_or(E::Integrity("trust-action-idempotency-key"))?;
+    let content_digest = a
+        .get("content_digest")
+        .and_then(Value::as_str)
+        .filter(|v| swarm_identity_contract::digest(v.as_bytes()))
+        .ok_or(E::Integrity("trust-action-content-digest"))?;
+    let resource = a
+        .get("resource")
+        .and_then(Value::as_str)
+        .ok_or(E::Integrity("trust-action-resource"))?;
+    let amount_minor = a
+        .get("amount_minor")
+        .and_then(Value::as_i64)
+        .ok_or(E::Integrity("trust-action-amount-minor"))?;
+    let currency = a
+        .get("currency")
+        .and_then(Value::as_str)
+        .ok_or(E::Integrity("trust-action-currency"))?;
+    let beneficiary = a
+        .get("beneficiary")
+        .and_then(Value::as_str)
+        .ok_or(E::Integrity("trust-action-beneficiary"))?;
+
+    if op == "commit" {
+        match data_policy::action_admission(st, "commit", action_id) {
+            Ok(()) => {}
+            Err(E::Data(_) | E::Authorization) => {
+                return Ok(Err(TrustBridgePreflightRefusal::DataPolicyDenied));
+            }
+            Err(other) => return Err(other),
+        }
+        if text(a, "state") != "approved" {
+            return Ok(Err(TrustBridgePreflightRefusal::ActionStateInvalid {
+                expected: "approved",
+            }));
+        }
+        let reason = active(st, text(a, "mandate_id"), now)?;
+        if !reason.is_empty() {
+            return Ok(Err(TrustBridgePreflightRefusal::MandateUnavailable {
+                reason,
+            }));
+        }
+        if st.connector_receipts.contains_key(key) {
+            return Ok(Err(TrustBridgePreflightRefusal::IdempotencyConflict));
+        }
+        let approvals_exist = st.evidence.iter().any(|e| {
+            e.kind == "approve"
+                && e.object_id == text(a, "id")
+                && e.content_digest == content_digest
+                && e.actor == text(a, "approver")
+                && e.result == "approved"
+        });
+        if !approvals_exist
+            || text(a, "approver").is_empty()
+            || (st.policy.require_separation && text(a, "approver") == text(a, "requester"))
+        {
+            return Ok(Err(TrustBridgePreflightRefusal::EffectAuthorizationDenied));
+        }
+    } else {
+        if text(a, "state") != "unknown" {
+            return Ok(Err(TrustBridgePreflightRefusal::ActionStateInvalid {
+                expected: "unknown",
+            }));
+        }
+        let Some(receipt) = st.connector_receipts.get(key) else {
+            return Ok(Err(TrustBridgePreflightRefusal::ConnectorReceiptMissing));
+        };
+        if receipt.action_id != action_id || receipt.content_digest != content_digest {
+            return Ok(Err(TrustBridgePreflightRefusal::ConnectorReceiptMissing));
+        }
+        let ready = timestamp(text(a, "updated_at"))?
+            .checked_add(time::Duration::seconds(st.policy.unknown_reconcile_seconds))
+            .ok_or(E::Integrity("trust-reconcile-time-representation"))?;
+        if now < ready {
+            return Ok(Err(TrustBridgePreflightRefusal::ReconcileNotReady));
+        }
+    }
+
+    Ok(Ok(TrustBridgePreflight {
+        action_id: action_id.to_owned(),
+        idempotency_key: key.to_owned(),
+        content_digest: content_digest.to_owned(),
+        resource: resource.to_owned(),
+        amount_minor,
+        currency: currency.to_owned(),
+        beneficiary: beneficiary.to_owned(),
+    }))
+}
+
 /// Historical root-digest pin: the canonical encoding of a root mandate (no
 /// connector, no ancestry layer) must never drift, because recorded children
 /// bind their parent's recorded digest bytes.

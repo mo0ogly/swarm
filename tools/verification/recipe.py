@@ -474,16 +474,75 @@ def _pattern_matches_tracked(root, tracked, pattern):
     return False
 
 
+_FORBIDDEN_WORKSTATION_PREFIXES = (
+    '/home/',
+    '/Users/',
+    '/run/media/',
+    '/mnt/',
+    '/tmp/',
+    '/var/tmp/',
+    '~/',
+)
+_FORBIDDEN_WORKSTATION_EXACT = ('/tmp', '/var/tmp', '~')
+
+
+def _is_forbidden_workstation_path(value):
+    """Return True if `value` hardcodes a workstation-local, home, or `/tmp` path."""
+    if value in _FORBIDDEN_WORKSTATION_EXACT:
+        return True
+    return any(value.startswith(prefix) for prefix in _FORBIDDEN_WORKSTATION_PREFIXES)
+
+
+def _has_forbidden_path_or_escape(value):
+    """Return True if `value` is a forbidden workstation path or escapes via `..`."""
+    if _is_forbidden_workstation_path(value):
+        return True
+    candidate = value[len('{root}/'):] if value.startswith('{root}/') else value
+    if not candidate.startswith('-') and '..' in PurePosixPath(candidate).parts:
+        return True
+    return False
+
+
+def _find_machine_local_paths(data):
+    """Find hardcoded workstation/temp paths or `{root}` escapes in a recipe.
+
+    Inspects `environment` values (including colon-separated path entries) and
+    every `step['command']` argument (including values after `=` in flags like
+    `--target-dir=/run/media/...` or `--manifest-path=../outside/Cargo.toml`),
+    plus `..` path-segment traversals escaping `{root}` in commands or
+    environment. Returns a list of safe diagnostic tokens.
+    """
+    violations = []
+    for env_key, env_val in sorted(data['environment'].items()):
+        candidates = [env_val]
+        if ':' in env_val:
+            candidates.extend(part for part in env_val.split(':') if part)
+        if any(_has_forbidden_path_or_escape(item) for item in candidates):
+            violations.append(f'env:{env_key}')
+    for step in data['steps']:
+        for arg in step['command']:
+            if not arg:
+                continue
+            candidates = [arg]
+            if '=' in arg:
+                candidates.append(arg.split('=', 1)[1])
+            if any(_has_forbidden_path_or_escape(item) for item in candidates):
+                violations.append(f"{step['id']}:{arg}")
+    return violations
+
+
 def check_portability(root, recipe_path, *, tracked=None):
-    """Verify a recipe manifest references only Git-tracked inputs and scripts.
+    """Verify a recipe manifest references only Git-tracked inputs and portable paths.
 
     Inputs: `root` (Git checkout), `recipe_path` (v1 recipe JSON), and optional
     precomputed `tracked` set from `_git_tracked_files(root)`.
     Output: dict with `status='PASS'`, `recipe`, `inputs_checked`, `steps_checked`.
     Errors: raises ValueError on invalid recipe schema, any `inputs` glob matching
     zero existing Git-tracked files (e.g. local workstation files such as
-    `.cargo/external-targets.json`), or any step command invoking a repo-relative
-    script path that is not tracked in Git (e.g. `tools/verification/build_entry.py`).
+    `.cargo/external-targets.json`), any step command invoking a repo-relative
+    script path that is not tracked in Git (e.g. `tools/verification/build_entry.py`),
+    or hardcoded workstation/temp paths (`/home/`, `/Users/`, `/run/media/`,
+    `/mnt/`, `/tmp`, `/var/tmp`) or `..` root-escapes in commands or environment.
     Limits: static Git-index check only; does not execute the recipe or guarantee
     compiler-graph completeness.
     """
@@ -512,12 +571,15 @@ def check_portability(root, recipe_path, *, tracked=None):
                 rel = Path(os.path.normpath(normalized)).as_posix()
                 if rel not in tracked:
                     untracked_scripts.append(f"{step['id']}:{arg}")
-    if missing_inputs or untracked_scripts:
+    machine_local = _find_machine_local_paths(data)
+    if missing_inputs or untracked_scripts or machine_local:
         parts = []
         if missing_inputs:
             parts.append('untracked-or-empty-inputs=' + ','.join(missing_inputs))
         if untracked_scripts:
             parts.append('untracked-command-scripts=' + ','.join(untracked_scripts))
+        if machine_local:
+            parts.append('machine-local-paths=' + ','.join(machine_local))
         raise ValueError('recipe-not-portable: ' + '; '.join(parts))
     return {
         'status': 'PASS',

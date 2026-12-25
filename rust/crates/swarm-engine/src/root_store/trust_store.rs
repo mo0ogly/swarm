@@ -62,6 +62,50 @@ impl RootStore {
         })();
         finished(result, reservation.close().map_err(R::Storage))
     }
+    /// Atomic read-only preflight for `TrustLoopbackEffectBridge` under one
+    /// shared Trust reservation bound to the opened Root instance.
+    ///
+    /// Runs the engine's exact admission predicates for `"commit"` or
+    /// `"reconcile"` (proof chain, actor auth + `effect` Biba `I2`, native
+    /// scope, unused `event_id`, action binding/state, `role_separation`,
+    /// `data_policy`, mandate freshness, approval invariants, and reconcile
+    /// receipt/cooldown) without mutating Trust state or relying on localized
+    /// presentation labels. Does not replace the authoritative exclusive-lock
+    /// write transition.
+    pub fn trust_preflight_effect_bridge(
+        &self,
+        op: &str,
+        action_id: &str,
+        event_id: &str,
+        token: &str,
+    ) -> Result<
+        Result<trust::TrustBridgePreflight, trust::TrustBridgePreflightRefusal>,
+        R,
+    > {
+        let initial = self.instance()?;
+        let reservation = self.directory.reserve_trust(false).map_err(R::Storage)?;
+        let result = (|| {
+            if self.instance()? != initial {
+                return Err(R::Refused("root-instance-changed"));
+            }
+            let st = match self.directory.read_bounded(STATE, MAX_STATE) {
+                Ok(bytes) => State::decode(&bytes).map_err(failure)?,
+                Err(e) if absent(&e) => State::initial(),
+                Err(e) => return Err(R::Storage(e)),
+            };
+            st.validate().map_err(failure)?;
+            trust::operations::preflight_effect_bridge(
+                &st,
+                op,
+                action_id,
+                event_id,
+                Source::Local(token),
+                OffsetDateTime::now_utc(),
+            )
+            .map_err(failure)
+        })();
+        finished(result, reservation.close().map_err(R::Storage))
+    }
     /// Read-only observation of the current persisted Trust revision, without
     /// executing any trust operation or reserving the trust lock: a shared
     /// reader is deliberately NOT taken because this is presentation-only

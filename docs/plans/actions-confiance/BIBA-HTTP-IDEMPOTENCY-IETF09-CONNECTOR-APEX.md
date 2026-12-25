@@ -50,6 +50,11 @@ Deux voies comparées :
   - `422` discordance ou `400` en-tête → aucune mutation Trust (`trust_mutated: false`, action maintenue `approved`) ;
   - `reconcile_unknown` ne passe `unknown -> reconciled` qu'après preuve `GET /receipts/{key}` concordante (`idempotency_key` + `content_digest`), sinon laisse `unknown` intact.
 - Témoin bout-en-bout ajouté dans [`trust_http_connector_ietf09.rs`](../../../rust/crates/swarm-web/tests/trust_http_connector_ietf09.rs) (`trust_loopback_effect_bridge_commit_drop_reopen_reconcile_and_refusals`) et verrouillé dans l'étape 5 de `biba-http-idempotency.json`.
+- **Durcissement pré-contrôle atomique, HTTP/1 et portabilité (24 décembre 2026)** :
+  - Pré-contrôle moteur unique en lecture seule `RootStore::trust_preflight_effect_bridge` (`swarm-engine` → `NativeHttpService::preflight_trust_effect_bridge`) vérifiant **avant toute socket TCP** : chaîne de preuve, autorité `effect` Biba `I2`, `native_admission`, réutilisation d'`event_id`, `role_separation`, `data_policy`, état action, fraîcheur moteur `active(mandate)` sans dépendance à un libellé localisé, absence/présence de reçu connecteur et délai `unknown_reconcile_seconds`.
+  - Unification du parseur RFC 8941 `Idempotency-Key` (`service/trust/idempotency.rs` réutilise `trust_http_connector::parse_idempotency_key_header`), rejet des lignes d'en-tête HTTP/1 sans `:` et validation stricte de tout en-tête `Idempotency-Key` réémis en réponse (rejet en `OutcomeUnknown` en cas de doublon ou divergence).
+  - Témoin dédié `trust_loopback_effect_bridge_preflight_guards_409_and_sync_failure` (gardes pré-socket `0` requête TCP sur séparation des rôles, réutilisation d'`event_id`, cooldown `unknown_reconcile_seconds`, cycle `409 -> unknown -> reconciled`, rétention `TrustSyncFailedAfterRemote`, et divergence d'en-tête `Idempotency-Key` réémis) verrouillé dans `biba-http-idempotency.json`.
+  - Durcissement de `tools/verification/recipe.py check-portability` contre les chemins machine/temporaires codés en dur (`/home/`, `/Users/`, `/run/media/`, `/mnt/`, `/tmp`, `/var/tmp`) et échappements `..` hors `{root}` (`test_recipe_portability.py`, 5/5 tests).
 
 ## Ce qui reste explicitement non activé en production (lot ultérieur si mandaté)
 
