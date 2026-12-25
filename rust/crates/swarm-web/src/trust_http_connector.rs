@@ -347,16 +347,19 @@ fn parse_http1_response(raw: &[u8]) -> Result<(u16, Vec<String>, Vec<u8>), &'sta
         let Some((name, value)) = line.split_once(':') else {
             return Err("http1-header-malformed");
         };
-        let lower = name.trim().to_ascii_lowercase();
-        if lower.is_empty() {
+        if name.is_empty() || name.bytes().any(|byte| byte.is_ascii_whitespace()) {
             return Err("http1-header-malformed");
         }
+        let lower = name.to_ascii_lowercase();
         if lower == "transfer-encoding" {
             return Err("http1-transfer-encoding-unsupported");
         }
         if lower == "content-length" {
-            let parsed: usize = value
-                .trim()
+            let trimmed = value.trim();
+            if trimmed.is_empty() || !trimmed.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err("http1-content-length-invalid");
+            }
+            let parsed: usize = trimmed
                 .parse()
                 .map_err(|_| "http1-content-length-invalid")?;
             if content_length.is_some_and(|prior| prior != parsed) {
@@ -1059,11 +1062,22 @@ mod tests {
             parse_http1_response(malformed).unwrap_err(),
             "http1-header-malformed"
         );
-        // Empty header name before ':' also refuses.
+        // Empty header name or whitespace in header name (RFC 9112 §5.1) refuses.
         let empty_name = b"HTTP/1.1 200 OK\r\n: value\r\nContent-Length: 2\r\n\r\n{}";
         assert_eq!(
             parse_http1_response(empty_name).unwrap_err(),
             "http1-header-malformed"
+        );
+        let ws_name = b"HTTP/1.1 200 OK\r\nContent-Length : 2\r\n\r\n{}";
+        assert_eq!(
+            parse_http1_response(ws_name).unwrap_err(),
+            "http1-header-malformed"
+        );
+        // Signed Content-Length ('+2') is rejected per RFC 9110 §8.6.
+        let signed_cl = b"HTTP/1.1 200 OK\r\nContent-Length: +2\r\n\r\n{}";
+        assert_eq!(
+            parse_http1_response(signed_cl).unwrap_err(),
+            "http1-content-length-invalid"
         );
         // Matching echoed Idempotency-Key response header is accepted.
         let echoed_ok =

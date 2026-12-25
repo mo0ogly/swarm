@@ -308,6 +308,26 @@ class RecipePortabilityTests(unittest.TestCase):
                     {'command': ['python3', '../outside.py'], 'environment': {}},
                     r'machine-local-paths=s:\.\./outside\.py',
                 ),
+                (
+                    'flag-escape',
+                    {'command': ['cargo', 'test', '--manifest-path=../outside/Cargo.toml'], 'environment': {}},
+                    r'machine-local-paths=s:--manifest-path=\.\./outside/Cargo\.toml',
+                ),
+                (
+                    'flag-root-escape',
+                    {'command': ['cargo', 'test', '--manifest-path={root}/../outside/Cargo.toml'], 'environment': {}},
+                    r'machine-local-paths=s:--manifest-path=\{root\}/\.\./outside/Cargo\.toml',
+                ),
+                (
+                    'env-escape',
+                    {'command': ['cargo', 'test'], 'environment': {'CARGO_TARGET_DIR': '{root}/../outside'}},
+                    r'machine-local-paths=env:CARGO_TARGET_DIR',
+                ),
+                (
+                    'tilde-home',
+                    {'command': ['python3', '~/local.py'], 'environment': {}},
+                    r'machine-local-paths=s:~/local\.py',
+                ),
             ]
             for name, cfg, pattern in cases:
                 manifest = root / f'{name}.json'

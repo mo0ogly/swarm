@@ -481,15 +481,26 @@ _FORBIDDEN_WORKSTATION_PREFIXES = (
     '/mnt/',
     '/tmp/',
     '/var/tmp/',
+    '~/',
 )
-_FORBIDDEN_WORKSTATION_EXACT = ('/tmp', '/var/tmp')
+_FORBIDDEN_WORKSTATION_EXACT = ('/tmp', '/var/tmp', '~')
 
 
 def _is_forbidden_workstation_path(value):
-    """Return True if `value` hardcodes a workstation-local or `/tmp` path."""
+    """Return True if `value` hardcodes a workstation-local, home, or `/tmp` path."""
     if value in _FORBIDDEN_WORKSTATION_EXACT:
         return True
     return any(value.startswith(prefix) for prefix in _FORBIDDEN_WORKSTATION_PREFIXES)
+
+
+def _has_forbidden_path_or_escape(value):
+    """Return True if `value` is a forbidden workstation path or escapes via `..`."""
+    if _is_forbidden_workstation_path(value):
+        return True
+    candidate = value[len('{root}/'):] if value.startswith('{root}/') else value
+    if not candidate.startswith('-') and '..' in PurePosixPath(candidate).parts:
+        return True
+    return False
 
 
 def _find_machine_local_paths(data):
@@ -497,15 +508,16 @@ def _find_machine_local_paths(data):
 
     Inspects `environment` values (including colon-separated path entries) and
     every `step['command']` argument (including values after `=` in flags like
-    `--target-dir=/run/media/...`), plus `..` path-segment traversals escaping
-    `{root}` in command arguments. Returns a list of safe diagnostic tokens.
+    `--target-dir=/run/media/...` or `--manifest-path=../outside/Cargo.toml`),
+    plus `..` path-segment traversals escaping `{root}` in commands or
+    environment. Returns a list of safe diagnostic tokens.
     """
     violations = []
     for env_key, env_val in sorted(data['environment'].items()):
         candidates = [env_val]
         if ':' in env_val:
             candidates.extend(part for part in env_val.split(':') if part)
-        if any(_is_forbidden_workstation_path(item) for item in candidates):
+        if any(_has_forbidden_path_or_escape(item) for item in candidates):
             violations.append(f'env:{env_key}')
     for step in data['steps']:
         for arg in step['command']:
@@ -514,14 +526,7 @@ def _find_machine_local_paths(data):
             candidates = [arg]
             if '=' in arg:
                 candidates.append(arg.split('=', 1)[1])
-            if any(_is_forbidden_workstation_path(item) for item in candidates):
-                violations.append(f"{step['id']}:{arg}")
-                continue
-            if arg.startswith('{root}/'):
-                rest = arg[len('{root}/'):]
-                if '..' in PurePosixPath(rest).parts:
-                    violations.append(f"{step['id']}:{arg}")
-            elif not arg.startswith('-') and '..' in PurePosixPath(arg).parts:
+            if any(_has_forbidden_path_or_escape(item) for item in candidates):
                 violations.append(f"{step['id']}:{arg}")
     return violations
 

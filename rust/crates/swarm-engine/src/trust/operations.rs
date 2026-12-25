@@ -1451,7 +1451,7 @@ pub(crate) fn preflight_effect_bridge<'a>(
     if !role(&actor, "effect") || access(&actor, 2, BibaAccess::Invoke).is_err() {
         return Ok(Err(TrustBridgePreflightRefusal::EffectAuthorizationDenied));
     }
-    if st.event_replies.contains_key(event_id) {
+    if st.event_digests.contains_key(event_id) || st.event_replies.contains_key(event_id) {
         return Ok(Err(TrustBridgePreflightRefusal::EventAlreadyUsed));
     }
     let Some(a) = st.actions.get(action_id) else {
@@ -1465,6 +1465,13 @@ pub(crate) fn preflight_effect_bridge<'a>(
             return Ok(Err(TrustBridgePreflightRefusal::EffectAuthorizationDenied));
         }
         Err(other) => return Err(other),
+    }
+    let connector_id = a
+        .get("connector")
+        .map(|c| text(c, "id"))
+        .unwrap_or("local-ledger-simulation");
+    if connector_id != "local-ledger-simulation" {
+        return Err(E::Unsupported("trust-bridge-connector-unsupported"));
     }
     let key = a
         .get("idempotency_key")
@@ -1496,7 +1503,7 @@ pub(crate) fn preflight_effect_bridge<'a>(
     if op == "commit" {
         match data_policy::action_admission(st, "commit", action_id) {
             Ok(()) => {}
-            Err(E::Authorization) => {
+            Err(E::Data(_) | E::Authorization) => {
                 return Ok(Err(TrustBridgePreflightRefusal::DataPolicyDenied));
             }
             Err(other) => return Err(other),

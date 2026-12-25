@@ -1296,5 +1296,72 @@ fn trust_loopback_effect_bridge_preflight_guards_409_and_sync_failure() {
         }
     );
 
+    // 8. Pre-socket data_policy refusal returns BridgeError::DataPolicyDenied at 0 TCP calls.
+    //    Reuses the approved action created before data_policy was enabled, then enables a
+    //    restrictive data_policy so data_policy::action_admission refuses with E::Data(_).
+    let dp_rev = {
+        let req = Request::builder()
+            .method("GET")
+            .uri("/api/v1/trust-actions")
+            .header(header::HOST, authority.host())
+            .header(header::COOKIE, format!("{}={SESSION}", authority.cookie_name()))
+            .body(Vec::new())
+            .unwrap();
+        let reply = service.handle(req).unwrap();
+        serde_json::from_slice::<Value>(reply.response.body()).unwrap()["revision"]
+            .as_i64()
+            .unwrap()
+    };
+    trust_call(
+        &service,
+        "config-apply",
+        &json!({
+            "schema_version": 1,
+            "event_id": "cfg-guard-dp",
+            "expected_revision": dp_rev,
+            "reason": "Enable restrictive data_policy to verify pre-socket DataPolicyDenied",
+            "policy": {
+                "mandate_ttl_seconds": 3600,
+                "unknown_reconcile_seconds": 0,
+                "evidence_retention_days": 30,
+                "require_separation": true
+            },
+            "data_policy": {
+                "enabled": true,
+                "resources": [],
+                "classifications": ["public"],
+                "destinations": ["local-ledger"],
+                "providers": ["swarm"],
+                "tools": ["simulated-settlement"]
+            },
+            "identities": [
+                {"subject": "admin", "token": ADMIN, "integrity": 3, "roles": ["admin", "effect"]},
+                {"subject": "requester", "token": REQUESTER, "integrity": 1, "roles": ["requester"]},
+                {"subject": "approver-effect", "token": APPROVER_EFFECT, "integrity": 2, "roles": ["approver", "effect"]},
+                {"subject": "effect-only", "token": EFFECT_ONLY, "integrity": 2, "roles": ["effect"]}
+            ]
+        }),
+        ADMIN,
+    );
+    let dp_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let dp_addr = dp_listener.local_addr().unwrap();
+    dp_listener.set_nonblocking(true).unwrap();
+    let dp_bridge = TrustLoopbackEffectBridge::new(dp_addr, Duration::from_secs(2)).unwrap();
+    let dp_err = dp_bridge
+        .commit_approved(
+            &service,
+            &authority,
+            SESSION,
+            EFFECT_ONLY,
+            "ev-dp-blocked",
+            &act2_id,
+        )
+        .unwrap_err();
+    assert_eq!(dp_err, BridgeError::DataPolicyDenied);
+    assert!(
+        matches!(dp_listener.accept(), Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "DataPolicyDenied must refuse before opening any TCP socket"
+    );
+
     service.close().unwrap();
 }
