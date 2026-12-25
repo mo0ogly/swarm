@@ -50,6 +50,7 @@ Deux voies comparées :
   - `422` discordance ou `400` en-tête → aucune mutation Trust (`trust_mutated: false`, action maintenue `approved`) ;
   - `reconcile_unknown` ne passe `unknown -> reconciled` qu'après preuve `GET /receipts/{key}` concordante (`idempotency_key` + `content_digest`), sinon laisse `unknown` intact.
 - Témoin bout-en-bout ajouté dans [`trust_http_connector_ietf09.rs`](../../../rust/crates/swarm-web/tests/trust_http_connector_ietf09.rs) (`trust_loopback_effect_bridge_commit_drop_reopen_reconcile_and_refusals`) et verrouillé dans l'étape 5 de `biba-http-idempotency.json`.
+- **Durcissement H05-Geoffrey-Swarm-R1 (25 décembre 2026)** : `commit_approved` exécute désormais `POST /effects` sous `RootStore::with_trust_effect_admission` (verrou partagé `reserve_trust(false)`, revalidation complète opération/ressource/révision/délégation et charge construite depuis `TrustEffectAdmission`). Voir [H05-GEOFFREY-SWARM-R1.md](H05-GEOFFREY-SWARM-R1.md) pour les preuves et l'écart résiduel post-TCP.
 
 ## Ce qui reste explicitement non activé en production (lot ultérieur si mandaté)
 

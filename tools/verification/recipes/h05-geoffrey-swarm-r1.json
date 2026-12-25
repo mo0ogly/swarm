@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "id": "h05-geoffrey-swarm-r1",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/*/Cargo.toml",
+    "rust/crates/*/src/**/*",
+    "rust/crates/swarm-engine/config/*.json",
+    "rust/crates/swarm-web/tests/h05_geoffrey_swarm_r1.rs",
+    "rust/crates/swarm-web/tests/trust_http_connector_ietf09.rs",
+    "version_history.json",
+    "docs/diagrams/identity-authority-fr.mmd",
+    "docs/diagrams/identity-authority-en.mmd",
+    "docs/plans/actions-confiance/H05-GEOFFREY-SWARM-R1.md",
+    "docs/en/plans/actions-confiance/H05-GEOFFREY-SWARM-R1.md",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tools/verification/recipe.py",
+    "tools/verification/recipes/h05-geoffrey-swarm-r1.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "engine-trust-store-cleanup-unit",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "root_store::trust_store::tests",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test root_store::trust_store::tests::admission_error_preserves_primary_and_cleanup_codes_without_leaking_outcome ... ok",
+        "1 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "h05-geoffrey-swarm-r1-e2e",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-web",
+        "--test",
+        "h05_geoffrey_swarm_r1",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test h05_01_justification_grants_no_authority_and_refusal_is_audited ... ok",
+        "test h05_02_last_use_checks_operation_resource_revision_and_delegation ... ok",
+        "test h05_03_shared_lock_excludes_revocation_and_admits_concurrent_c ... ok",
+        "test h05_04_withdrawn_b_blocked_while_independent_c_completes_and_persists ... ok",
+        "test h05_05_gap2_sync_failure_tampered_resource_and_role_separation ... ok",
+        "5 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "trust-loopback-bridge-regression",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-web",
+        "--test",
+        "trust_http_connector_ietf09",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test loopback_ietf09_connector_commit_replay_422_409_drop_and_reconcile ... ok",
+        "test trust_loopback_effect_bridge_commit_drop_reopen_reconcile_and_refusals ... ok",
+        "2 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

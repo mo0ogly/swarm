@@ -35,6 +35,12 @@ egress without Admin-managed policies, this slice delivers and verifies:
   `GET /receipts/{key}` match (`trust_loopback_effect_bridge_commit_drop_reopen_reconcile_and_refusals`).
   (Persisted opt-in `http_idempotency.conflict_status` `409`/`422` was already
   merged in PR #295 `84c0af4d42`.)
+- **H05-Geoffrey-Swarm-R1 hardening (25 December 2026)**: `commit_approved` now
+  executes `POST /effects` inside `RootStore::with_trust_effect_admission`
+  (held shared `reserve_trust(false)`, full operation/resource/revision/delegation
+  revalidation and payload built solely from `TrustEffectAdmission`). See
+  [H05-GEOFFREY-SWARM-R1.md](H05-GEOFFREY-SWARM-R1.md) for evidence and the
+  residual post-TCP window.
 
 Production internet egress and Admin-persisted TTL/allowlist/TLS egress policies
 remain explicitly unactivated pending a dedicated operator mandate.
