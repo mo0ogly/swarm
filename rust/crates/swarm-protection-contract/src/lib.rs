@@ -12,7 +12,9 @@
 mod approval;
 mod canonical;
 mod comparison;
+pub mod effect_ordering;
 mod inspection;
+pub mod output_disclosure;
 mod payment_registry;
 mod receipt;
 mod semantic_digest;
