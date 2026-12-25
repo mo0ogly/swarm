@@ -5,8 +5,9 @@
 [Pont loopback IETF -09](BIBA-HTTP-IDEMPOTENCY-IETF09-CONNECTOR-APEX.md)
 
 Périmètre strictement distinct du volet expérimental Swarm-Lite
-(`H05-Geoffrey-Lite-R1`, suivi séparément). Base Git : `origin/main`
-(`f0198c6a7ab49369ae3254107381f221db1c6c0e`), branche isolée
+(`H05-Geoffrey-Lite-R1`, suivi séparément). Base Git initiale : `origin/main`
+(`f0198c6a7ab49369ae3254107381f221db1c6c0e`), unifiée sur `origin/main`
+(`d3dfa703`, incluant PR #303 `trust_preflight_effect_bridge`), branche isolée
 `apex/h05-geoffrey-swarm-r1`.
 
 ## Question et défaut reproduit
@@ -91,17 +92,21 @@ sequenceDiagram
   `root_store.rs` et `lib.rs`) : `TrustEffectAdmission` (clone sans prolongation
   d’autorité), `TrustEffectAdmissionError<T>` (`RefusedWithCleanup`, `Display`/
   `Debug` sûrs, `safe_code_chain`, `root_code_chain`, `is_authorization_refusal`),
-  `verify_effect_actor` factorisé (exécuté **avant** `expected_revision`) et
-  `RootStore::with_trust_effect_admission`.
+  `verify_effect_actor` factorisé (exécuté **avant** `expected_revision`),
+  `RootStore::with_trust_effect_admission` et `RootStore::with_trust_effect_bridge_commit`
+  (qui combine `preflight_effect_bridge` de la PR #303 avec `expected_revision`
+  et la réservation partagée `reserve_trust(false)` tenue pendant `POST /effects`).
 - `rust/crates/swarm-web/src/service/trust.rs` :
-  `NativeHttpService::with_trust_effect_admission` (ouverture lecture seule,
+  `NativeHttpService::with_trust_effect_admission` et
+  `NativeHttpService::with_trust_effect_bridge_commit` (ouverture lecture seule,
   `check_binding`, conservation des variantes typées et causes de fermeture via
-  `RefusedWithCleanup` / `CloseFailedAfterUse`).
+  `RefusedWithCleanup` / `CloseFailedAfterUse`), en conservant
+  `preflight_trust_effect_bridge` pour `reconcile_unknown`.
 - `rust/crates/swarm-web/src/trust_http_connector.rs` :
   `BridgeError::RevisionChanged`, `BridgeError::OperationUnsupported`,
-  `BridgeError::AdmissionRefused`, `commit_approved_at_revision`, passage de
-  `expected_revision` lu sur `show` et construction de la charge TCP
-  exclusivement depuis `TrustEffectAdmission`.
+  `BridgeError::AdmissionRefused` (en conservant tous les variants PR #303),
+  `commit_approved` et `commit_approved_at_revision` exécutés sous
+  `with_trust_effect_bridge_commit` après `verify_native_session`.
 
 ## Matrice de qualification
 
@@ -111,7 +116,7 @@ sequenceDiagram
 | H05-2 | Contrôle au dernier usage sur opération, ressource, révision et délégation (TOCTOU) | `h05_02` + `h05_03` + `h05_05` | PASS | Révocation et dérive `1 -> 2` refusées directement via `commit_approved_at_revision` (0 sink, 0 TCP), auth avant `expected_revision`, parent révoqué refusé, `grant-access` refusé par le pont ledger, ressource altérée refusée, conflit de séparation refusé, `flock` exclusif en `WOULDBLOCK` |
 | H05-3 | Refus effectif après retrait, zéro mutation, cause et preuve conservées | `h05_01`, `h05_02`, `h05_04`, `root_store::trust_store::tests` | PASS | Pair distant vérifié indépendamment (`0` requête/entrée pour B), `.swarm/trust-actions.json` inchangé sur refus pont, `RefusedWithCleanup`/`root_code_chain` conservent toutes les causes feuilles, événement `denied` et chaîne HMAC vérifiés |
 | H05-4 | Poursuite de la tâche indépendante autorisée C pendant le blocage de B | `h05_03`, `h05_04_withdrawn_b_blocked_while_independent_c_completes_and_persists` | PASS | Verrou partagé non bloquant pour C ; en exécution parallèle synchronisée par `Barrier` (`commit_approved_at_revision` B refusé / `commit_approved` C engagé), persistant après fermeture/réouverture du Root (`ledger.len() == 1`, `invoice/c` seul) |
-| REG-1 | Régressions pont loopback, Gap 2 et REDDIT-SWARM-QUALIF R1 | `trust_http_connector_ietf09` (2/2), `h05_05` (Gap 2), `reddit_r1_qualification` (6/6) | PASS | Preuves conservées hors dépôt sur `SWARM2` (`evidence/repro-before.log`, `evidence/recipe-run-2` et `recipe-run-4` échecs d’assertion conservés, `evidence/recipe-run-3` antérieur conservé, `evidence/recipe-run-5` vérifié) |
+| REG-1 | Régressions pont loopback (PR #303), Gap 2 et REDDIT-SWARM-QUALIF R1 | `trust_http_connector_ietf09` (3/3), `h05_05` (PR #303 `EventAlreadyUsed` + Gap 2), `biba-http-idempotency`, `reddit_r1_qualification` (6/6) | PASS | Preuves conservées hors dépôt sur `SWARM2` (`evidence/repro-before.log`, historiques `recipe-run-2..5`, et `evidence/recipe-run-6` + `evidence/biba-run-1` vérifiés après fusion `origin/main` `d3dfa703`) |
 
 Recette portable associée :
 [`tools/verification/recipes/h05-geoffrey-swarm-r1.json`](../../../tools/verification/recipes/h05-geoffrey-swarm-r1.json).

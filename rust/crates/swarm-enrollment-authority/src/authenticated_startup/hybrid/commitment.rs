@@ -131,11 +131,11 @@ impl EnrollmentParent {
 }
 
 /// Separate signature context for the synthetic observation protocol.
-pub(crate) const RECEIPT_DOMAIN: &[u8] = b"swarm-personal-observed-v1\0";
+pub const RECEIPT_DOMAIN: &[u8] = b"swarm-personal-observed-v1\0";
 
 /// Canonical digest of the verifier challenge, approved batch and observed H2.
 /// This pure encoding does not authenticate the observer or generate freshness.
-pub(crate) fn observation(challenge: &[u8; 32], batch: &[u8; 64], head: &current::Head) -> [u8; 64] {
+pub fn observation(challenge: &[u8; 32], batch: &[u8; 64], head: &current::Head) -> [u8; 64] {
     let mut hash = Sha512::new();
     hash.update(challenge);
     hash.update(batch);

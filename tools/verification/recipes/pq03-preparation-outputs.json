@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "id": "pq03-preparation-outputs",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/swarm-identity-contract/Cargo.toml",
+    "rust/crates/swarm-identity-contract/src/lib.rs",
+    "rust/crates/swarm-protection-contract/Cargo.toml",
+    "rust/crates/swarm-protection-contract/src/approval.rs",
+    "rust/crates/swarm-protection-contract/src/canonical.rs",
+    "rust/crates/swarm-protection-contract/src/comparison.rs",
+    "rust/crates/swarm-protection-contract/src/effect_ordering.rs",
+    "rust/crates/swarm-protection-contract/src/inspection.rs",
+    "rust/crates/swarm-protection-contract/src/lib.rs",
+    "rust/crates/swarm-protection-contract/src/output_disclosure.rs",
+    "rust/crates/swarm-protection-contract/src/payment_registry.rs",
+    "rust/crates/swarm-protection-contract/src/receipt.rs",
+    "rust/crates/swarm-protection-contract/src/restoration_protocol.rs",
+    "rust/crates/swarm-protection-contract/src/semantic_digest.rs",
+    "rust/crates/swarm-protection-contract/src/strict_json.rs",
+    "rust/crates/swarm-protection-contract/src/trace_conservation.rs",
+    "rust/crates/swarm-protection-contract/src/types.rs",
+    "tools/verification/recipe.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tests/fixture_area.py",
+    "docs/PQ03-PQ04-CONTRATS.md",
+    "docs/en/PQ03-PQ04-CONTRATS.md",
+    "tools/verification/recipes/pq03-preparation-outputs.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "pq03-seven-surface-disclosure-contract",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-protection-contract",
+        "--lib",
+        "output_disclosure::tests::",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "pq03_all_seven_surfaces_allow_valid_and_refuse_violations",
+        "1 passed; 0 failed; 0 ignored"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "id": "native-receipt-sr2-writers",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/swarm-engine/src/native_receipt.rs",
+    "rust/crates/swarm-engine/src/local_storage.rs",
+    "rust/crates/swarm-engine/src/root_store/preparation_admission/custody.rs",
+    "rust/crates/swarm-engine/tests/preparation_calls.rs",
+    "rust/crates/swarm-engine/tests/preparation_worker_transport.rs",
+    "tools/verification/recipe.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tests/fixture_area.py",
+    "docs/architecture/NATIVE-REVIEWER.md",
+    "docs/en/NATIVE-REVIEWER.md",
+    "tools/verification/recipes/native-receipt-sr2-writers.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "native-receipt-sr2-writer-unit",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "native_receipt::tests::",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "native_receipt_frame_extent_and_hash_refuse_corruption",
+        "native_receipt_empty_extent_is_not_domain_completion",
+        "native_receipt_sr2_independent_vectors_and_sr1_writer_unchanged",
+        "native_receipt_sr2_invalid_frames_refuse_and_recover",
+        "native_receipt_encode_sr2_matches_independent_vectors_and_roundtrips",
+        "native_receipt_sr2_second_separator_and_read_with_format_refusal",
+        "6 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "custody-sr2-companion-and-legacy-sr1-readback",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "custody::tests::",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "custody_stage_emits_sr2_and_preserves_legacy_sr1_readback",
+        "1 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

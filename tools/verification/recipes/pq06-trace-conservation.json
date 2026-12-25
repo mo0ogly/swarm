@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "id": "pq06-trace-conservation",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/swarm-identity-contract/Cargo.toml",
+    "rust/crates/swarm-identity-contract/src/lib.rs",
+    "rust/crates/swarm-protection-contract/Cargo.toml",
+    "rust/crates/swarm-protection-contract/src/approval.rs",
+    "rust/crates/swarm-protection-contract/src/canonical.rs",
+    "rust/crates/swarm-protection-contract/src/comparison.rs",
+    "rust/crates/swarm-protection-contract/src/effect_ordering.rs",
+    "rust/crates/swarm-protection-contract/src/inspection.rs",
+    "rust/crates/swarm-protection-contract/src/lib.rs",
+    "rust/crates/swarm-protection-contract/src/output_disclosure.rs",
+    "rust/crates/swarm-protection-contract/src/payment_registry.rs",
+    "rust/crates/swarm-protection-contract/src/receipt.rs",
+    "rust/crates/swarm-protection-contract/src/restoration_protocol.rs",
+    "rust/crates/swarm-protection-contract/src/semantic_digest.rs",
+    "rust/crates/swarm-protection-contract/src/strict_json.rs",
+    "rust/crates/swarm-protection-contract/src/trace_conservation.rs",
+    "rust/crates/swarm-protection-contract/src/types.rs",
+    "tools/verification/recipe.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tests/fixture_area.py",
+    "docs/PQ05-PQ06-CONTRATS.md",
+    "docs/en/PQ05-PQ06-CONTRATS.md",
+    "tools/verification/recipes/pq06-trace-conservation.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "pq06-trace-conservation-receipts-and-role-separation",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-protection-contract",
+        "--lib",
+        "trace_conservation::tests::",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "pq06_trace_chain_verifies_three_levels_and_detects_gaps_reordering_and_tampering",
+        "pq06_missing_and_late_receipt_reconciliation_forbids_replay_and_preserves_refusal",
+        "pq06_role_separation_enforces_distinct_principals_and_independence",
+        "3 passed; 0 failed; 0 ignored"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

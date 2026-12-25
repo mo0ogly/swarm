@@ -50,7 +50,9 @@
         "native_receipt_empty_extent_is_not_domain_completion",
         "native_receipt_sr2_independent_vectors_and_sr1_writer_unchanged",
         "native_receipt_sr2_invalid_frames_refuse_and_recover",
-        "4 passed; 0 failed"
+        "native_receipt_encode_sr2_matches_independent_vectors_and_roundtrips",
+        "native_receipt_sr2_second_separator_and_read_with_format_refusal",
+        "6 passed; 0 failed"
       ],
       "required_stderr": []
     },
@@ -65,6 +67,7 @@
       "expected_exit": 0,
       "required_stdout": [
         "PASS sr2-profile-source-binding",
+        "PASS sr2-companion-writer-emits-sr2",
         "PASS sr2-sr1-writer-unchanged",
         "PASS sr2-original-cli-control",
         "PASS sr2-same-body-cli",

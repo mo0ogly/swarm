@@ -34,9 +34,9 @@ pub use native_task_scope::NativeTaskScope;
 mod trust;
 #[cfg(unix)]
 pub use trust::{
-    CheckpointUpdate, PublicCheckpointRetention,
-    TrustError, TrustReply, digest_trust, verify_public_trust, verify_public_trust_checkpoint,
-    verify_trust,
+    CheckpointUpdate, PublicCheckpointRetention, TrustBridgePreflight,
+    TrustBridgePreflightRefusal, TrustError, TrustReply, digest_trust, verify_public_trust,
+    verify_public_trust_checkpoint, verify_trust,
 };
 #[cfg(target_os = "linux")]
 mod agent_launch;

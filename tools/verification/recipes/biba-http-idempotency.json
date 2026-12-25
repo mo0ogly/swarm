@@ -120,7 +120,8 @@
         "test trust_http_connector::tests::rfc8941_header_format_and_parse_enforce_identifier_bounds ... ok",
         "test trust_http_connector::tests::ietf09_response_classifier_distinguishes_422_409_400_5xx_and_receipt_mismatch ... ok",
         "test trust_http_connector::tests::client_refuses_non_loopback_address_and_zero_timeout ... ok",
-        "3 passed; 0 failed"
+        "test trust_http_connector::tests::http1_parser_rejects_malformed_headers_and_validates_echoed_idempotency_key ... ok",
+        "4 passed; 0 failed"
       ],
       "required_stderr": []
     },
@@ -144,7 +145,8 @@
       "required_stdout": [
         "test loopback_ietf09_connector_commit_replay_422_409_drop_and_reconcile ... ok",
         "test trust_loopback_effect_bridge_commit_drop_reopen_reconcile_and_refusals ... ok",
-        "2 passed; 0 failed"
+        "test trust_loopback_effect_bridge_preflight_guards_409_and_sync_failure ... ok",
+        "3 passed; 0 failed"
       ],
       "required_stderr": []
     }

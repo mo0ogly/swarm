@@ -35,10 +35,30 @@ egress without Admin-managed policies, this slice delivers and verifies:
   `GET /receipts/{key}` match (`trust_loopback_effect_bridge_commit_drop_reopen_reconcile_and_refusals`).
   (Persisted opt-in `http_idempotency.conflict_status` `409`/`422` was already
   merged in PR #295 `84c0af4d42`.)
-- **H05-Geoffrey-Swarm-R1 hardening (25 December 2026)**: `commit_approved` now
-  executes `POST /effects` inside `RootStore::with_trust_effect_admission`
-  (held shared `reserve_trust(false)`, full operation/resource/revision/delegation
-  revalidation and payload built solely from `TrustEffectAdmission`). See
+- **Atomic engine preflight, HTTP/1 & portability hardening (24 December 2026)**:
+  - Single-lock read-only engine preflight `RootStore::trust_preflight_effect_bridge`
+    (`swarm-engine` → `NativeHttpService::preflight_trust_effect_bridge`) checks
+    proof chain, `effect` Biba `I2` authority, `native_admission`, unused
+    `event_id`, `role_separation`, `data_policy`, action state, engine
+    `active(mandate)` freshness (removing localized display-string coupling),
+    connector receipt presence/absence, and `unknown_reconcile_seconds` cooldown
+    before any TCP socket.
+  - Unified RFC 8941 `Idempotency-Key` parsing across inbound Trust admission
+    and outbound loopback connector, strict rejection of malformed HTTP/1 header
+    lines missing `:`, and verification of optional echoed `Idempotency-Key`
+    response headers (classifying duplicates/mismatches as `OutcomeUnknown`).
+  - Added end-to-end regression `trust_loopback_effect_bridge_preflight_guards_409_and_sync_failure`
+    (zero-TCP-request preflight guards for role separation, `event_id` reuse,
+    and reconcile cooldown; `409 -> unknown -> reconciled`; `TrustSyncFailedAfterRemote`
+    retention; echoed header mismatch) and hardened `recipe.py check-portability`
+    against hardcoded workstation/temp paths and `..` root escapes
+    (`test_recipe_portability.py`, 5/5 tests).
+- **H05-Geoffrey-Swarm-R1 hardening (25 December 2026)**: `commit_approved` and
+  `commit_approved_at_revision` now execute `POST /effects` inside
+  `RootStore::with_trust_effect_bridge_commit` (held shared `reserve_trust(false)`
+  spanning PR #303's full preflight + auth-before-revision `expected_revision` +
+  bounded TCP exchange, with cleanup/outcome preservation via
+  `RefusedWithCleanup`/`CloseFailedAfterUse`). See
   [H05-GEOFFREY-SWARM-R1.md](H05-GEOFFREY-SWARM-R1.md) for evidence and the
   residual post-TCP window.
 

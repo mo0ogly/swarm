@@ -5,8 +5,9 @@
 [IETF -09 loopback bridge](BIBA-HTTP-IDEMPOTENCY-IETF09-CONNECTOR-APEX.md)
 
 Strictly separate from the experimental Swarm-Lite scope
-(`H05-Geoffrey-Lite-R1`, tracked independently). Git base: `origin/main`
-(`f0198c6a7ab49369ae3254107381f221db1c6c0e`), isolated branch
+(`H05-Geoffrey-Lite-R1`, tracked independently). Initial Git base: `origin/main`
+(`f0198c6a7ab49369ae3254107381f221db1c6c0e`), unified with `origin/main`
+(`d3dfa703`, including PR #303 `trust_preflight_effect_bridge`), isolated branch
 `apex/h05-geoffrey-swarm-r1`.
 
 ## Question and reproduced defect
@@ -88,16 +89,21 @@ sequenceDiagram
   authority freshness), `TrustEffectAdmissionError<T>` (`RefusedWithCleanup`,
   safe `Display`/`Debug`, `safe_code_chain`, `root_code_chain`,
   `is_authorization_refusal`), shared `verify_effect_actor` (checked **before**
-  `expected_revision`), and `RootStore::with_trust_effect_admission`.
+  `expected_revision`), `RootStore::with_trust_effect_admission`, and
+  `RootStore::with_trust_effect_bridge_commit` (combining PR #303's
+  `preflight_effect_bridge` with `expected_revision` and a held shared
+  `reserve_trust(false)` across `POST /effects`).
 - `rust/crates/swarm-web/src/service/trust.rs`:
-  `NativeHttpService::with_trust_effect_admission` (read-only Root open,
+  `NativeHttpService::with_trust_effect_admission` and
+  `NativeHttpService::with_trust_effect_bridge_commit` (read-only Root open,
   `check_binding`, preserving typed primary and cleanup causes through
-  `RefusedWithCleanup` / `CloseFailedAfterUse`).
+  `RefusedWithCleanup` / `CloseFailedAfterUse`), preserving
+  `preflight_trust_effect_bridge` for `reconcile_unknown`.
 - `rust/crates/swarm-web/src/trust_http_connector.rs`:
   `BridgeError::RevisionChanged`, `BridgeError::OperationUnsupported`,
-  `BridgeError::AdmissionRefused`, `commit_approved_at_revision`,
-  `expected_revision` derived from `show`, and wire payload built solely from
-  `TrustEffectAdmission`.
+  `BridgeError::AdmissionRefused` (retaining all PR #303 variants),
+  `commit_approved` and `commit_approved_at_revision` executed under
+  `with_trust_effect_bridge_commit` after `verify_native_session`.
 
 ## Qualification matrix
 
@@ -107,7 +113,7 @@ sequenceDiagram
 | H05-2 | Last-use authority check on operation, resource, revision and delegation (TOCTOU) | `h05_02` + `h05_03` + `h05_05` | PASS | Withdrawal and `1 -> 2` drift refused directly through `commit_approved_at_revision` (0 sink, 0 TCP), auth before `expected_revision`, revoked parent refused, `grant-access` rejected by ledger bridge, tampered resource refused, separation conflict refused, exclusive `flock` returns `WOULDBLOCK` |
 | H05-3 | Effective refusal after withdrawal, zero mutation, cause and proof retained | `h05_01`, `h05_02`, `h05_04`, `root_store::trust_store::tests` | PASS | Remote peer independently verified (`0` requests/entries for B), `.swarm/trust-actions.json` unchanged on bridge refusal, `RefusedWithCleanup`/`root_code_chain` retain all leaf codes, denied event and HMAC chain verified |
 | H05-4 | Independent authorized task C proceeds while B stays blocked | `h05_03`, `h05_04_withdrawn_b_blocked_while_independent_c_completes_and_persists` | PASS | Shared lock non-blocking for C; barrier-synchronized parallel `commit_approved_at_revision` B refused / `commit_approved` C committed, persisted across Root close/reopen (`ledger.len() == 1`, `invoice/c` only) |
-| REG-1 | Loopback bridge, Gap 2 and REDDIT-SWARM-QUALIF R1 regressions | `trust_http_connector_ietf09` (2/2), `h05_05` (Gap 2), `reddit_r1_qualification` (6/6) | PASS | Evidence stored outside repo on `SWARM2` (`evidence/repro-before.log`, `evidence/recipe-run-2` and `recipe-run-4` retained assertion failures, `evidence/recipe-run-3` prior verified run, `evidence/recipe-run-5` verified) |
+| REG-1 | Loopback bridge (PR #303), Gap 2 and REDDIT-SWARM-QUALIF R1 regressions | `trust_http_connector_ietf09` (3/3), `h05_05` (PR #303 `EventAlreadyUsed` + Gap 2), `biba-http-idempotency`, `reddit_r1_qualification` (6/6) | PASS | Evidence stored outside repo on `SWARM2` (`evidence/repro-before.log`, historical `recipe-run-2..5`, and verified `evidence/recipe-run-6` + `evidence/biba-run-1` after `origin/main` `d3dfa703` merge) |
 
 Portable permanent recipe:
 [`tools/verification/recipes/h05-geoffrey-swarm-r1.json`](../../../../tools/verification/recipes/h05-geoffrey-swarm-r1.json).

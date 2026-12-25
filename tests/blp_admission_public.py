@@ -37,6 +37,7 @@ def sr2_source_binding(profile_path, profile, expected_codec):
         'rust/crates/swarm-engine/src/native_receipt.rs',
         'rust/crates/swarm-engine/src/local_storage.rs',
         'rust/crates/swarm-engine/src/root_store/preparation_admission.rs',
+        'rust/crates/swarm-engine/src/root_store/preparation_admission/custody.rs',
         'rust/crates/swarm-engine/Cargo.toml',
         'rust/Cargo.lock',
     )
@@ -244,8 +245,17 @@ def main():
               and receipt.read_bytes()==original and observed_state()==baseline
               and state.read_bytes()==before and not sentinel.exists())
         if a.sr2_reader:
+            # Verify the activated SR2 companion writer emits a valid SR2 frame
+            # (SWARM-NATIVE-RECEIPT-SR2\0 + SHA3-512), while primary admission
+            # receipts remain SR1 for historical verifier compatibility.
+            companion = f.root / '.swarm' / ('bf25-original-' + accepted['admission_id'] + '.receipt')
+            comp_raw = companion.read_bytes()
+            c_magic, c_len, c_sha, c_payload = comp_raw.split(b'\n', 3)
+            c_expected = hashlib.sha3_512(b'SWARM-NATIVE-RECEIPT-SR2\0' + c_len + b'\n' + c_payload).hexdigest().encode()
+            check('sr2-companion-writer-emits-sr2', c_magic == b'SR2' and len(c_len) == 20
+                  and c_len.isdigit() and int(c_len) == len(c_payload) and len(c_sha) == 128 and c_sha == c_expected)
             # Same synthetic domain body, independently framed for the reader;
-            # no new production SR2 writer or change of admission rights.
+            # primary admission writer stays SR1 in this stage.
             magic, length, sha, payload = original.split(b'\n', 3)
             check('sr2-sr1-writer-unchanged', magic == b'SR1' and len(length) == 20
                   and int(length) == len(payload) and hashlib.sha256(payload).hexdigest().encode() == sha)

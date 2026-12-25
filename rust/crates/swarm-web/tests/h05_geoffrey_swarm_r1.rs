@@ -1019,26 +1019,64 @@ fn h05_05_gap2_sync_failure_tampered_resource_and_role_separation() {
     let peer = LoopbackPeer::start();
     let bridge = TrustLoopbackEffectBridge::new(peer.addr, Duration::from_secs(2)).unwrap();
 
-    // 1. Gap 2: if Trust `commit` fails after the remote peer committed (here via a
-    // deterministic event_id conflict on `"mk-m-s"`), BridgeError::TrustSyncFailedAfterRemote
-    // preserves the observed RemoteEffectOutcome without claiming rollback.
+    // 1a. Reusing an already-recorded event_id (`"mk-m-s"`) is refused pre-socket
+    // (PR #303 preflight guard preserved: 0 TCP requests).
     h.create_mandate("m-s", "invoice/s", 500, "supplier-s");
     let (act_s_id, act_s_digest) =
         h.request_and_approve("s", "m-s", "invoice/s", 90, "supplier-s", "h05-c5-key-s");
-    let sync_err = bridge
+    let reused_err = bridge
         .commit_approved(&h.service, &h.authority, SESSION, ADMIN, "mk-m-s", &act_s_id)
         .unwrap_err();
+    assert_eq!(reused_err, BridgeError::EventAlreadyUsed);
+    assert_eq!(peer.snapshot().0, 0);
+
+    // 1b. Gap 2: if Trust `commit` fails after the remote peer committed (simulated
+    // deterministically via `.swarm/trust-actions.json.initializing` created after
+    // `POST /effects` is received), BridgeError::TrustSyncFailedAfterRemote
+    // preserves the observed RemoteEffectOutcome without claiming rollback.
+    let gap2_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let gap2_addr = gap2_listener.local_addr().unwrap();
+    let marker = h.root().join(".swarm/trust-actions.json.initializing");
+    let marker_bg = marker.clone();
+    let digest_bg = act_s_digest.clone();
+    let gap2_peer = thread::spawn(move || {
+        let (mut stream, _) = gap2_listener.accept().unwrap();
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+        let mut buf = [0u8; 4096];
+        let _ = stream.read(&mut buf);
+        std::fs::write(&marker_bg, b"pending").unwrap();
+        let body = serde_json::to_vec(&json!({
+            "idempotency_key": "h05-c5-key-s",
+            "receipt_id": "rcpt-gap2",
+            "action_digest": digest_bg,
+            "replayed": false
+        }))
+        .unwrap();
+        let resp = format!(
+            "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        let _ = stream.write_all(resp.as_bytes());
+        let _ = stream.write_all(&body);
+        let _ = stream.flush();
+    });
+    let gap2_bridge = TrustLoopbackEffectBridge::new(gap2_addr, Duration::from_secs(2)).unwrap();
+    let sync_err = gap2_bridge
+        .commit_approved(&h.service, &h.authority, SESSION, ADMIN, "ev-gap2-s", &act_s_id)
+        .unwrap_err();
+    gap2_peer.join().unwrap();
+    let _ = std::fs::remove_file(&marker);
     match sync_err {
         BridgeError::TrustSyncFailedAfterRemote {
             remote_outcome: RemoteEffectOutcome::Committed { action_digest, .. },
             trust_code,
         } => {
             assert_eq!(action_digest, act_s_digest);
-            assert!(!trust_code.is_empty());
+            assert_eq!(trust_code, "trust-bridge-trust-http-refused");
         }
         other => panic!("expected TrustSyncFailedAfterRemote, got {other:?}"),
     }
-    assert_eq!(peer.snapshot().0, 1);
+    assert_eq!(peer.snapshot().0, 0);
 
     // 2. Tampered stored resource on disk (digest mismatch) is caught by state
     // validation (`trust-proof-integrity`) before invoking sink: zero TCP and
@@ -1075,7 +1113,7 @@ fn h05_05_gap2_sync_failure_tampered_resource_and_role_separation() {
         .unwrap_err();
     store_corrupt.close().unwrap();
     assert_eq!(corrupt_adm.safe_code_chain(), "format");
-    assert_eq!(peer.snapshot().0, 1);
+    assert_eq!(peer.snapshot().0, 0);
 
     // 3. Role-separation conflict (`effect` and `approver` mapped to same principal)
     // refuses inside `with_trust_effect_admission` before sink entry.

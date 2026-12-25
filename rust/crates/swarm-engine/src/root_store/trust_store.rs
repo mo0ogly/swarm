@@ -461,6 +461,170 @@ impl RootStore {
             }),
         }
     }
+
+    /// Execute one bounded loopback-bridge `commit` sink under a held shared
+    /// Trust reservation (`reserve_trust(false)`), combining PR #303's full
+    /// `preflight_effect_bridge` predicates (`event_id` unused, `role_separation`,
+    /// `data_policy`, `bound_action`, `native_admission`, `active`, approvals,
+    /// `local-ledger-simulation` connector, receipt absence) with H05-Geoffrey-Swarm-R1's
+    /// auth-before-revision `expected_revision` check and held-lock sink barrier.
+    ///
+    /// Re-entrancy and limits: `sink` MUST NOT re-enter Trust with an exclusive
+    /// writer (`reserve_trust(true)`) on the same Root (self-deadlock on held
+    /// shared `flock`). Secondary close errors after a refusal return
+    /// [`TrustEffectAdmissionError::RefusedWithCleanup`]; close errors after
+    /// `sink` ran return [`TrustEffectAdmissionError::CloseFailedAfterUse`]
+    /// retaining `outcome`.
+    pub fn with_trust_effect_bridge_commit<T, F>(
+        &self,
+        token: &str,
+        action_id: &str,
+        event_id: &str,
+        expected_revision: Option<i64>,
+        sink: F,
+    ) -> Result<
+        Result<T, trust::TrustBridgePreflightRefusal>,
+        TrustEffectAdmissionError<Result<T, trust::TrustBridgePreflightRefusal>>,
+    >
+    where
+        F: FnOnce(&trust::TrustBridgePreflight) -> T,
+    {
+        type BridgeErr<T> =
+            TrustEffectAdmissionError<Result<T, trust::TrustBridgePreflightRefusal>>;
+        if !swarm_identity_contract::name(action_id.as_bytes()) {
+            return Err(TrustEffectAdmissionError::Refused(failure(E::Invalid(
+                "action_id invalide",
+            ))));
+        }
+        if !swarm_identity_contract::name(event_id.as_bytes()) {
+            return Err(TrustEffectAdmissionError::Refused(failure(E::Invalid(
+                "event_id invalide",
+            ))));
+        }
+        let initial = self.instance().map_err(TrustEffectAdmissionError::Refused)?;
+        let reservation = self
+            .directory
+            .reserve_trust(false)
+            .map_err(|e| TrustEffectAdmissionError::Refused(R::Storage(e)))?;
+        let preflight_result: Result<
+            Result<trust::TrustBridgePreflight, trust::TrustBridgePreflightRefusal>,
+            BridgeErr<T>,
+        > = (|| {
+            if self.instance().map_err(TrustEffectAdmissionError::Refused)? != initial {
+                return Err(TrustEffectAdmissionError::Refused(R::Refused(
+                    "root-instance-changed",
+                )));
+            }
+            let st = match self.directory.read_bounded(STATE, MAX_STATE) {
+                Ok(bytes) => State::decode(&bytes)
+                    .map_err(|e| TrustEffectAdmissionError::Refused(failure(e)))?,
+                Err(e) if absent(&e) => State::initial(),
+                Err(e) => return Err(TrustEffectAdmissionError::Refused(R::Storage(e))),
+            };
+            st.validate()
+                .map_err(|e| TrustEffectAdmissionError::Refused(failure(e)))?;
+            st.require_supported()
+                .map_err(|e| TrustEffectAdmissionError::Refused(failure(e)))?;
+            // Authenticate BEFORE checking expected_revision so unauthenticated
+            // callers cannot probe st.revision (H05 P2-3).
+            if let Err(err) = verify_effect_actor(&st, token) {
+                if TrustEffectAdmissionError::<()>::is_authorization_refusal(&err) {
+                    return Ok(Err(trust::TrustBridgePreflightRefusal::EffectAuthorizationDenied));
+                }
+                return Err(TrustEffectAdmissionError::Refused(err));
+            }
+            if let Some(expected) = expected_revision {
+                if st.revision != expected {
+                    return Err(TrustEffectAdmissionError::RevisionMismatch {
+                        expected,
+                        actual: st.revision,
+                    });
+                }
+            }
+            trust::operations::preflight_effect_bridge(
+                &st,
+                "commit",
+                action_id,
+                event_id,
+                Source::Local(token),
+                OffsetDateTime::now_utc(),
+            )
+            .map_err(|e| TrustEffectAdmissionError::Refused(failure(e)))
+        })();
+        match preflight_result {
+            Ok(Ok(preflight)) => {
+                let outcome = Ok(sink(&preflight));
+                match reservation.close() {
+                    Ok(()) => Ok(outcome),
+                    Err(cause) => Err(TrustEffectAdmissionError::CloseFailedAfterUse {
+                        outcome,
+                        cause: R::Storage(cause),
+                    }),
+                }
+            }
+            Ok(Err(refusal)) => match reservation.close() {
+                Ok(()) => Ok(Err(refusal)),
+                Err(cleanup) => Err(TrustEffectAdmissionError::RefusedWithCleanup {
+                    primary: Box::new(TrustEffectAdmissionError::Refused(R::Refused(
+                        "trust-bridge-preflight-refused",
+                    ))),
+                    cleanup: R::Storage(cleanup),
+                }),
+            },
+            Err(primary) => match reservation.close() {
+                Ok(()) => Err(primary),
+                Err(cleanup) => Err(TrustEffectAdmissionError::RefusedWithCleanup {
+                    primary: Box::new(primary),
+                    cleanup: R::Storage(cleanup),
+                }),
+            },
+        }
+    }
+
+    /// Atomic read-only preflight for `TrustLoopbackEffectBridge` under one
+    /// shared Trust reservation bound to the opened Root instance.
+    ///
+    /// Runs the engine's exact admission predicates for `"commit"` or
+    /// `"reconcile"` (proof chain, actor auth + `effect` Biba `I2`, native
+    /// scope, unused `event_id`, action binding/state, `role_separation`,
+    /// `data_policy`, mandate freshness, approval invariants, and reconcile
+    /// receipt/cooldown) without mutating Trust state or relying on localized
+    /// presentation labels. Does not replace the authoritative exclusive-lock
+    /// write transition.
+    pub fn trust_preflight_effect_bridge(
+        &self,
+        op: &str,
+        action_id: &str,
+        event_id: &str,
+        token: &str,
+    ) -> Result<
+        Result<trust::TrustBridgePreflight, trust::TrustBridgePreflightRefusal>,
+        R,
+    > {
+        let initial = self.instance()?;
+        let reservation = self.directory.reserve_trust(false).map_err(R::Storage)?;
+        let result = (|| {
+            if self.instance()? != initial {
+                return Err(R::Refused("root-instance-changed"));
+            }
+            let st = match self.directory.read_bounded(STATE, MAX_STATE) {
+                Ok(bytes) => State::decode(&bytes).map_err(failure)?,
+                Err(e) if absent(&e) => State::initial(),
+                Err(e) => return Err(R::Storage(e)),
+            };
+            st.validate().map_err(failure)?;
+            trust::operations::preflight_effect_bridge(
+                &st,
+                op,
+                action_id,
+                event_id,
+                Source::Local(token),
+                OffsetDateTime::now_utc(),
+            )
+            .map_err(failure)
+        })();
+        finished(result, reservation.close().map_err(R::Storage))
+    }
     /// Read-only observation of the current persisted Trust revision, without
     /// executing any trust operation or reserving the trust lock: a shared
     /// reader is deliberately NOT taken because this is presentation-only

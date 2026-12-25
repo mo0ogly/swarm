@@ -9,7 +9,7 @@ use serde::Serialize;
 use std::{
     error::Error as StdError,
     fmt,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::Path,
 };
 use swarm_enrollment_authority::{
@@ -36,7 +36,15 @@ use swarm_enrollment_config::{
         self,
         documents::{Documents, DurableReadError, Publication, ReadDurability, ReadValidation},
     },
+    AuthorityPin,
 };
+use swarm_enrollment_state::current;
+use zeroize::Zeroizing;
+
+/// Technical stdin framing ceiling for a single hex-encoded hybrid witness
+/// signature line (Ed25519 + ML-DSA-65 = 3373 bytes = 6746 hex chars).
+/// Representation transport bound only, never an operator business policy.
+const MAX_WITNESS_HEX_BYTES: usize = 16_384;
 
 /// Closed v4 hybrid CLI command vocabulary; never implies execution rights.
 #[derive(Clone, Copy)]
@@ -44,6 +52,8 @@ enum Action {
     ServiceInstall,
     ServiceResume,
     ServiceReconcile,
+    PersonalEnroll,
+    PersonalObserve,
     PersonalRecover,
     PersonalResume,
 }
@@ -55,6 +65,8 @@ impl Action {
             Self::ServiceInstall => "hybrid-service-install",
             Self::ServiceResume => "hybrid-service-resume",
             Self::ServiceReconcile => "hybrid-service-reconcile",
+            Self::PersonalEnroll => "hybrid-personal-enroll",
+            Self::PersonalObserve => "hybrid-personal-observe",
             Self::PersonalRecover => "hybrid-personal-recover",
             Self::PersonalResume => "hybrid-personal-resume",
         }
@@ -66,7 +78,10 @@ impl Action {
             Self::ServiceInstall => Some(core_install::Mode::Create),
             Self::ServiceResume => Some(core_install::Mode::ResumeStage),
             Self::ServiceReconcile => Some(core_install::Mode::RecoverPublished),
-            Self::PersonalRecover | Self::PersonalResume => None,
+            Self::PersonalEnroll
+            | Self::PersonalObserve
+            | Self::PersonalRecover
+            | Self::PersonalResume => None,
         }
     }
 }
@@ -93,6 +108,10 @@ impl Default for InputProgress {
 pub enum InputCause {
     Path,
     Pin,
+    ObserverPin(config::AuthorityPinError),
+    ObserverAuthority(current::Error),
+    ObserverSignature,
+    ObserverIo(io::Error),
     Storage(config::Error),
     Read(DurableReadError),
     Artifact(provisioning::Error),
@@ -108,6 +127,10 @@ impl InputCause {
         match self {
             Self::Path => "hybrid-input-path",
             Self::Pin => "hybrid-input-pin",
+            Self::ObserverPin(_) => "hybrid-observer-pin",
+            Self::ObserverAuthority(_) => "hybrid-observer-authority",
+            Self::ObserverSignature => "hybrid-observer-signature",
+            Self::ObserverIo(_) => "hybrid-observer-io",
             Self::Storage(e) => e.code(),
             Self::Read(e) => e.cause.code(),
             Self::Artifact(e) => e.code(),
@@ -132,6 +155,9 @@ impl fmt::Debug for InputCause {
 impl StdError for InputCause {
     fn source(&self) -> Option<&(dyn StdError + 'static)> {
         match self {
+            Self::ObserverPin(e) => Some(e),
+            Self::ObserverAuthority(e) => Some(e),
+            Self::ObserverIo(e) => Some(e),
             Self::Storage(e) => Some(e),
             Self::Read(e) => Some(e),
             Self::Artifact(e) => Some(e),
@@ -211,7 +237,7 @@ impl fmt::Debug for ServiceReport {
     }
 }
 
-/// Closed JSON report for `hybrid-personal-{recover,resume}`. Never prints
+/// Closed JSON report for `hybrid-personal-{enroll,observe,recover,resume}`. Never prints
 /// private paths, keys, seeds, pins or head digests (only public sequence).
 #[derive(Clone, Serialize)]
 pub struct PersonalReport {
@@ -234,11 +260,32 @@ impl fmt::Debug for PersonalReport {
     }
 }
 
+/// One-shot public challenge line emitted on stdout during
+/// `hybrid-personal-observe` before reading the witness signature on stdin.
+/// Carries only the fresh OS nonce (no keys, commitment digest or head digest).
+#[derive(Clone, Serialize)]
+pub struct ObserverChallengeReport {
+    schema_version: i64,
+    protocol: &'static str,
+    operation: &'static str,
+    challenge_hex: String,
+    human_presence_verified: bool,
+    service_started: bool,
+    confinement_verified: bool,
+}
+
+impl fmt::Debug for ObserverChallengeReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("HybridObserverChallengeReport { <one-shot> }")
+    }
+}
+
 /// Closed report union retained on late output failures.
 #[derive(Clone)]
 pub enum Report {
     Service(ServiceReport),
     Personal(PersonalReport),
+    Challenge(ObserverChallengeReport),
 }
 
 impl fmt::Debug for Report {
@@ -253,6 +300,18 @@ pub enum Error {
     Install(core_install::Failure),
     Startup(startup::Error),
     Open(OpenError),
+    Enroll {
+        cause: Box<EnrollError>,
+        close: Option<CloseError>,
+    },
+    Observe {
+        cause: Box<RecoverError>,
+        close: Option<CloseError>,
+    },
+    ObserveInput {
+        cause: Box<InputFailure>,
+        close: Option<CloseError>,
+    },
     Recover {
         cause: Box<RecoverError>,
         close: Option<CloseError>,
@@ -278,6 +337,9 @@ impl Error {
             Self::Install(e) => e.cause.code(),
             Self::Startup(e) => e.code(),
             Self::Open(_) => "hybrid-coordinator-open",
+            Self::Enroll { .. } => "hybrid-personal-enroll",
+            Self::Observe { .. } => "hybrid-personal-observe",
+            Self::ObserveInput { cause, .. } => cause.cause.code(),
             Self::Recover { .. } => "hybrid-personal-recover",
             Self::Resume { .. } => "hybrid-personal-resume",
             Self::Close(_) => "hybrid-coordinator-close",
@@ -302,6 +364,27 @@ impl Error {
             Self::Install(_) => "hybrid v4 service installation phases retained",
             Self::Startup(_) => "v4 hybrid startup declaration/seed binding refused",
             Self::Open(_) => "hybrid coordinator open refused with explicit cleanup",
+            Self::Enroll { close, .. } => {
+                if close.is_some() {
+                    "hybrid enrollment and coordinator close both reported errors"
+                } else {
+                    "hybrid enrollment refused; coordinator closed"
+                }
+            }
+            Self::Observe { close, .. } => {
+                if close.is_some() {
+                    "hybrid observation and coordinator close both reported errors"
+                } else {
+                    "hybrid observation refused; coordinator closed"
+                }
+            }
+            Self::ObserveInput { close, .. } => {
+                if close.is_some() {
+                    "hybrid observer signature input and coordinator close both reported errors"
+                } else {
+                    "hybrid observer signature input refused; coordinator closed"
+                }
+            }
             Self::Recover { close, .. } => {
                 if close.is_some() {
                     "hybrid recovery and coordinator close both reported errors"
@@ -341,6 +424,9 @@ impl StdError for Error {
             Self::Install(e) => Some(e),
             Self::Startup(e) => Some(e),
             Self::Open(e) => Some(e),
+            Self::Enroll { cause, .. } => Some(cause.as_ref()),
+            Self::Observe { cause, .. } => Some(cause.as_ref()),
+            Self::ObserveInput { cause, .. } => Some(cause.as_ref()),
             Self::Recover { cause, .. } => Some(cause.as_ref()),
             Self::Resume { cause, .. } => Some(cause.as_ref()),
             Self::Close(e) => Some(e),
@@ -358,6 +444,24 @@ pub(crate) fn error_links<'a>(
     if let Some(err) = e.downcast_ref::<Error>() {
         labels.push(err.code().into());
         match err {
+            Error::Enroll { cause, close } => {
+                children.push(cause.as_ref());
+                if let Some(c) = close {
+                    children.push(c);
+                }
+            }
+            Error::Observe { cause, close } => {
+                children.push(cause.as_ref());
+                if let Some(c) = close {
+                    children.push(c);
+                }
+            }
+            Error::ObserveInput { cause, close } => {
+                children.push(cause.as_ref());
+                if let Some(c) = close {
+                    children.push(c);
+                }
+            }
             Error::Recover { cause, close } => {
                 children.push(cause.as_ref());
                 if let Some(c) = close {
@@ -570,6 +674,125 @@ fn load_bootstrap(path: &Path) -> Result<personal::Bootstrap, InputFailure> {
         .map_err(|cause| InputFailure { progress, cause })
 }
 
+/// Load a `0600` private file (`0700` owned parent) through `Documents` without
+/// following symlinks, returning zeroized bytes. Used for private account bodies
+/// and detached hybrid approvals so caller buffers are cleared on drop.
+fn load_private_bytes(path: &Path) -> Result<Zeroizing<Vec<u8>>, InputFailure> {
+    let fail = |cause| InputFailure {
+        progress: InputProgress::default(),
+        cause,
+    };
+    if !path.is_absolute() {
+        return Err(fail(InputCause::Path));
+    }
+    let parent = path.parent().ok_or_else(|| fail(InputCause::Path))?;
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| fail(InputCause::Path))?;
+    let docs = Documents::open(parent, rustix::process::geteuid().as_raw())
+        .map_err(|e| fail(InputCause::Storage(e)))?;
+    let mut progress = InputProgress::default();
+    let ctx = store::Context::new();
+    let result = (|| {
+        let r = docs.reserve(&ctx).map_err(InputCause::Storage)?;
+        let inner = (|| {
+            let raw = match r.read_trusted_private_durable(name) {
+                Ok(raw) => {
+                    progress.validation = ReadValidation::BytesRead;
+                    progress.durability = ReadDurability::DirectoryAcknowledged;
+                    raw
+                }
+                Err(e) => {
+                    progress.validation = e.validation;
+                    progress.durability = e.durability;
+                    return Err(InputCause::Read(e));
+                }
+            };
+            let bytes = Zeroizing::new(raw.as_bytes().to_vec());
+            progress.decoded = true;
+            drop(raw);
+            Ok(bytes)
+        })();
+        input_combined(inner, r.finish().map_err(InputCause::Storage))
+    })();
+    input_combined(result, docs.close().map_err(InputCause::Storage))
+        .map_err(|cause| InputFailure { progress, cause })
+}
+
+/// Parse an independently pinned hybrid observer authority (Ed25519 + ML-DSA-65).
+/// Refuses classical 32-byte pins or malformed encodings before disk IO while
+/// retaining the exact typed parse/authority cause.
+fn parse_observer_authority(raw: &str) -> Result<current::Authority, InputFailure> {
+    let pin = AuthorityPin::parse(raw).map_err(|cause| InputFailure {
+        progress: InputProgress::default(),
+        cause: InputCause::ObserverPin(cause),
+    })?;
+    current::Authority::new(&pin).map_err(|cause| InputFailure {
+        progress: InputProgress::default(),
+        cause: InputCause::ObserverAuthority(cause),
+    })
+}
+
+/// Format fixed bytes as lowercase ASCII hexadecimal without secrets.
+fn hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[usize::from(b >> 4)] as char);
+        out.push(HEX[usize::from(b & 15)] as char);
+    }
+    out
+}
+
+/// Read one bounded lowercase-hex witness signature line from `reader`.
+/// Stops at `\n` or EOF, refuses lines exceeding `MAX_WITNESS_HEX_BYTES`,
+/// empty input, odd lengths or non-lowercase-hex characters.
+fn read_observer_signature_hex(reader: &mut dyn Read) -> Result<Vec<u8>, InputFailure> {
+    let fail = |cause| InputFailure {
+        progress: InputProgress::default(),
+        cause,
+    };
+    let mut line = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        match reader.read(&mut byte) {
+            Ok(0) => break,
+            Ok(_) => {
+                if byte[0] == b'\n' {
+                    break;
+                }
+                if line.len() >= MAX_WITNESS_HEX_BYTES {
+                    return Err(fail(InputCause::ObserverSignature));
+                }
+                line.push(byte[0]);
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(fail(InputCause::ObserverIo(e))),
+        }
+    }
+    if line.last() == Some(&b'\r') {
+        line.pop();
+    }
+    if line.is_empty() || line.len() % 2 != 0 {
+        return Err(fail(InputCause::ObserverSignature));
+    }
+    let nibble = |c: u8| -> Option<u8> {
+        match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            _ => None,
+        }
+    };
+    let mut out = Vec::with_capacity(line.len() / 2);
+    for pair in line.chunks_exact(2) {
+        let hi = nibble(pair[0]).ok_or_else(|| fail(InputCause::ObserverSignature))?;
+        let lo = nibble(pair[1]).ok_or_else(|| fail(InputCause::ObserverSignature))?;
+        out.push((hi << 4) | lo);
+    }
+    Ok(out)
+}
+
 /// Validate closed CLI argument shape before any disk IO.
 fn validated_action(a: &Arguments) -> Result<Action, CliError> {
     if a.input.is_empty()
@@ -586,6 +809,8 @@ fn validated_action(a: &Arguments) -> Result<Action, CliError> {
         Some("hybrid-service-install") if a.pos.len() == 3 => Ok(Action::ServiceInstall),
         Some("hybrid-service-resume") if a.pos.len() == 3 => Ok(Action::ServiceResume),
         Some("hybrid-service-reconcile") if a.pos.len() == 3 => Ok(Action::ServiceReconcile),
+        Some("hybrid-personal-enroll") if a.pos.len() == 9 => Ok(Action::PersonalEnroll),
+        Some("hybrid-personal-observe") if a.pos.len() == 8 => Ok(Action::PersonalObserve),
         Some("hybrid-personal-recover") if a.pos.len() == 7 => Ok(Action::PersonalRecover),
         Some("hybrid-personal-resume") if a.pos.len() == 7 => Ok(Action::PersonalResume),
         _ => Err(CliError::Usage),
@@ -596,6 +821,7 @@ fn emit_report(report: Report, failure: Option<Error>, out: &mut dyn Write) -> R
     let encoded = match &report {
         Report::Service(r) => json_bytes(r),
         Report::Personal(r) => json_bytes(r),
+        Report::Challenge(r) => json_bytes(r),
     };
     let bytes = match encoded {
         Ok(b) => b,
@@ -689,12 +915,30 @@ fn run_service(
     }
 }
 
-fn run_personal(a: &Arguments, action: Action, out: &mut dyn Write) -> Result<u8, Error> {
+fn run_personal(
+    a: &Arguments,
+    action: Action,
+    reader: &mut dyn Read,
+    out: &mut dyn Write,
+) -> Result<u8, Error> {
     let pin = &a.pos[2];
     let ed_seed = Path::new(&a.pos[3]);
     let ml_seed = Path::new(&a.pos[4]);
     let bootstrap_path = Path::new(&a.pos[5]);
     let lot = &a.pos[6];
+
+    let observer_auth = if matches!(action, Action::PersonalObserve) {
+        Some(parse_observer_authority(&a.pos[7]).map_err(Error::Input)?)
+    } else {
+        None
+    };
+    let enroll_inputs = if matches!(action, Action::PersonalEnroll) {
+        let account_body = load_private_bytes(Path::new(&a.pos[7])).map_err(Error::Input)?;
+        let approval = load_private_bytes(Path::new(&a.pos[8])).map_err(Error::Input)?;
+        Some((account_body, approval))
+    } else {
+        None
+    };
 
     let bootstrap = load_bootstrap(bootstrap_path).map_err(Error::Input)?;
     let startup = load_hybrid_startup(&a.input, pin, ed_seed, ml_seed).map_err(Error::Startup)?;
@@ -704,6 +948,241 @@ fn run_personal(a: &Arguments, action: Action, out: &mut dyn Write) -> Result<u8
         HybridEnrollmentCoordinator::open(&state_ctx, startup, None).map_err(Error::Open)?;
 
     match action {
+        Action::PersonalEnroll => {
+            let (account_body, approval) = enroll_inputs.expect("enroll inputs validated");
+            let outcome = coord.enroll_once(
+                &files_ctx,
+                &state_ctx,
+                &bootstrap,
+                lot,
+                &account_body,
+                &approval,
+            );
+            drop(account_body);
+            drop(approval);
+            let close_res = coord.close();
+            let close_label = if close_res.is_ok() { "ok" } else { "failed" };
+            let (report, err) = match (outcome, close_res) {
+                (Ok(receipt), Ok(())) => {
+                    let (j_label, seq) = coord_journal(&receipt.progress.journal);
+                    (
+                        PersonalReport {
+                            schema_version: 4,
+                            protocol: "swarm-hybrid-personal-lifecycle-cli-v4",
+                            operation: action.name(),
+                            operation_result: "completed",
+                            intent_publication: publication(receipt.progress.intent),
+                            journal: j_label,
+                            sequence: seq,
+                            close: close_label,
+                            human_presence_verified: false,
+                            service_started: false,
+                            confinement_verified: false,
+                        },
+                        None,
+                    )
+                }
+                (Ok(receipt), Err(close_err)) => {
+                    let (j_label, seq) = coord_journal(&receipt.progress.journal);
+                    (
+                        PersonalReport {
+                            schema_version: 4,
+                            protocol: "swarm-hybrid-personal-lifecycle-cli-v4",
+                            operation: action.name(),
+                            operation_result: "completed",
+                            intent_publication: publication(receipt.progress.intent),
+                            journal: j_label,
+                            sequence: seq,
+                            close: close_label,
+                            human_presence_verified: false,
+                            service_started: false,
+                            confinement_verified: false,
+                        },
+                        Some(Error::Close(close_err)),
+                    )
+                }
+                (Err(enr_err), close_r) => {
+                    let p: &CoordProgress = &enr_err.progress;
+                    let (j_label, seq) = coord_journal(&p.journal);
+                    (
+                        PersonalReport {
+                            schema_version: 4,
+                            protocol: "swarm-hybrid-personal-lifecycle-cli-v4",
+                            operation: action.name(),
+                            operation_result: "failed",
+                            intent_publication: publication(p.intent),
+                            journal: j_label,
+                            sequence: seq,
+                            close: close_label,
+                            human_presence_verified: false,
+                            service_started: false,
+                            confinement_verified: false,
+                        },
+                        Some(Error::Enroll {
+                            cause: Box::new(enr_err),
+                            close: close_r.err(),
+                        }),
+                    )
+                }
+            };
+            emit_report(Report::Personal(report), err, out)
+        }
+        Action::PersonalObserve => {
+            let observer = observer_auth.expect("observer authority validated");
+            let issued = coord.issue_observation(&files_ctx, &state_ctx, &bootstrap, lot, &observer);
+            let (mut challenge, nonce) = match issued {
+                Ok(pair) => pair,
+                Err(obs_err) => {
+                    let close_res = coord.close();
+                    let close_label = if close_res.is_ok() { "ok" } else { "failed" };
+                    let report = PersonalReport {
+                        schema_version: 4,
+                        protocol: "swarm-hybrid-personal-lifecycle-cli-v4",
+                        operation: action.name(),
+                        operation_result: "failed",
+                        intent_publication: "not_reported",
+                        journal: "not_reported",
+                        sequence: None,
+                        close: close_label,
+                        human_presence_verified: false,
+                        service_started: false,
+                        confinement_verified: false,
+                    };
+                    return emit_report(
+                        Report::Personal(report),
+                        Some(Error::Observe {
+                            cause: Box::new(obs_err),
+                            close: close_res.err(),
+                        }),
+                        out,
+                    );
+                }
+            };
+            let challenge_report = ObserverChallengeReport {
+                schema_version: 4,
+                protocol: "swarm-hybrid-personal-observer-challenge-v4",
+                operation: action.name(),
+                challenge_hex: hex_lower(&nonce),
+                human_presence_verified: false,
+                service_started: false,
+                confinement_verified: false,
+            };
+            if let Err(out_err) = emit_report(Report::Challenge(challenge_report), None, out) {
+                drop(challenge);
+                let close_res = coord.close();
+                return match (out_err, close_res) {
+                    (
+                        Error::Output {
+                            cause,
+                            phase,
+                            report,
+                            ..
+                        },
+                        Err(close_err),
+                    ) => Err(Error::Output {
+                        cause,
+                        phase,
+                        failure: Some(Box::new(Error::Close(close_err))),
+                        report,
+                    }),
+                    (err, _) => Err(err),
+                };
+            }
+            let witness_sig = match read_observer_signature_hex(reader) {
+                Ok(sig) => sig,
+                Err(in_err) => {
+                    drop(challenge);
+                    let close_res = coord.close();
+                    let close_label = if close_res.is_ok() { "ok" } else { "failed" };
+                    let report = PersonalReport {
+                        schema_version: 4,
+                        protocol: "swarm-hybrid-personal-lifecycle-cli-v4",
+                        operation: action.name(),
+                        operation_result: "failed",
+                        intent_publication: "durable",
+                        journal: "not_reported",
+                        sequence: None,
+                        close: close_label,
+                        human_presence_verified: false,
+                        service_started: false,
+                        confinement_verified: false,
+                    };
+                    return emit_report(
+                        Report::Personal(report),
+                        Some(Error::ObserveInput {
+                            cause: Box::new(in_err),
+                            close: close_res.err(),
+                        }),
+                        out,
+                    );
+                }
+            };
+            let verified = coord.verify_observation(
+                &files_ctx,
+                &state_ctx,
+                &bootstrap,
+                lot,
+                &mut challenge,
+                &witness_sig,
+            );
+            drop(challenge);
+            let close_res = coord.close();
+            let close_label = if close_res.is_ok() { "ok" } else { "failed" };
+            let (report, err) = match (verified, close_res) {
+                (Ok(head), Ok(())) => (
+                    PersonalReport {
+                        schema_version: 4,
+                        protocol: "swarm-hybrid-personal-lifecycle-cli-v4",
+                        operation: action.name(),
+                        operation_result: "completed",
+                        intent_publication: "durable",
+                        journal: "observed",
+                        sequence: Some(head.sequence()),
+                        close: close_label,
+                        human_presence_verified: false,
+                        service_started: false,
+                        confinement_verified: false,
+                    },
+                    None,
+                ),
+                (Ok(head), Err(close_err)) => (
+                    PersonalReport {
+                        schema_version: 4,
+                        protocol: "swarm-hybrid-personal-lifecycle-cli-v4",
+                        operation: action.name(),
+                        operation_result: "completed",
+                        intent_publication: "durable",
+                        journal: "observed",
+                        sequence: Some(head.sequence()),
+                        close: close_label,
+                        human_presence_verified: false,
+                        service_started: false,
+                        confinement_verified: false,
+                    },
+                    Some(Error::Close(close_err)),
+                ),
+                (Err(obs_err), close_r) => (
+                    PersonalReport {
+                        schema_version: 4,
+                        protocol: "swarm-hybrid-personal-lifecycle-cli-v4",
+                        operation: action.name(),
+                        operation_result: "failed",
+                        intent_publication: "durable",
+                        journal: "not_reported",
+                        sequence: None,
+                        close: close_label,
+                        human_presence_verified: false,
+                        service_started: false,
+                        confinement_verified: false,
+                    },
+                    Some(Error::Observe {
+                        cause: Box::new(obs_err),
+                        close: close_r.err(),
+                    }),
+                ),
+            };
+            emit_report(Report::Personal(report), err, out)
+        }
         Action::PersonalRecover => {
             let outcome = coord.recover_committed(&files_ctx, &state_ctx, &bootstrap, lot);
             let close_res = coord.close();
@@ -836,17 +1315,29 @@ fn run_personal(a: &Arguments, action: Action, out: &mut dyn Write) -> Result<u8
     }
 }
 
-/// Dispatch one explicit v4 hybrid CLI command without classical v3 fallback.
-pub(crate) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
+/// Dispatch one explicit v4 hybrid CLI command with an injected stdin stream
+/// (used by tests for deterministic one-shot observer handshakes).
+pub(crate) fn execute_with_reader(
+    a: &Arguments,
+    reader: &mut dyn Read,
+    out: &mut dyn Write,
+) -> Result<u8, CliError> {
     let action = validated_action(a)?;
     let res = match action.install_mode() {
         Some(mode) => run_service(a, action, mode, out),
-        None => run_personal(a, action, out),
+        None => run_personal(a, action, reader, out),
     };
     res.map_err(|cause| CliError::HybridLifecycle {
         cause: Box::new(cause),
         english: a.language == "en",
     })
+}
+
+/// Dispatch one explicit v4 hybrid CLI command without classical v3 fallback.
+pub(crate) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
+    let stdin = io::stdin();
+    let mut lock = stdin.lock();
+    execute_with_reader(a, &mut lock, out)
 }
 
 #[cfg(test)]
@@ -1303,5 +1794,477 @@ mod tests {
         std::fs::set_permissions(&bad_boot_file, std::fs::Permissions::from_mode(0o600)).unwrap();
         let boot_err = load_bootstrap(&bad_boot_file).unwrap_err();
         assert_eq!(boot_err.progress.validation, ReadValidation::BytesRead);
+    }
+
+    #[test]
+    fn hybrid_v4_cli_enrolls_and_verifies_one_shot_observer_receipt() {
+        use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+        use swarm_enrollment_authority::authenticated_startup::hybrid::commitment::{
+            observation, RECEIPT_DOMAIN,
+        };
+
+        let uid = rustix::process::geteuid().as_raw();
+        let area = private_tempdir();
+        let handoff_dir = area.path().join("handoff");
+        std::fs::create_dir(&handoff_dir).unwrap();
+        std::fs::set_permissions(&handoff_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        let service_root = area.path().join("cli-personal-v4");
+        let parent_key = EdSigningKey::from_bytes(&[0x51u8; 32]);
+        let parent_pub_bytes = parent_key.verifying_key().to_bytes();
+        let parent_pub = URL_SAFE_NO_PAD.encode(parent_pub_bytes);
+        let parent_project = project32(&"2".repeat(64));
+
+        let issuer_key = HybridSigningKey::from_seeds(&[0x61u8; 32], &[0x62u8; 32]);
+        let issuer_pub = URL_SAFE_NO_PAD.encode(issuer_key.verifying_key().to_bytes());
+
+        let observer_key = HybridSigningKey::from_seeds(&[0x91u8; 32], &[0x92u8; 32]);
+        let observer_pub = URL_SAFE_NO_PAD.encode(observer_key.verifying_key().to_bytes());
+
+        let lot = "lot-cli-enroll-observe";
+        let tmp_req = build_request(
+            &service_root,
+            uid,
+            &parent_pub,
+            &issuer_pub,
+            Head {
+                sequence: 1,
+                digest: "f".repeat(64),
+            },
+        );
+        let prep_tmp = prepare_hybrid(&tmp_req).unwrap();
+        let raw_pkg = prep_tmp.encode_private().unwrap();
+        let personal_auth = current::Authority::new(
+            &AuthorityPin::parse(&prep_tmp.declaration().unwrap().personal.authority_public_key)
+                .unwrap(),
+        )
+        .unwrap();
+        let personal_project = project32(&tmp_req.base.personal_project_context_digest);
+        let h0 = prep_tmp
+            .declaration()
+            .unwrap()
+            .personal
+            .bootstrap_head
+            .to_current_head()
+            .unwrap();
+        let actual_bootstrap = personal::decode_bootstrap(
+            current::verify_change(
+                prep_tmp.personal_initial(),
+                &personal_auth,
+                personal_project,
+                &current::Head::genesis(),
+            )
+            .unwrap()
+            .body(),
+        )
+        .unwrap();
+        let salt_str = URL_SAFE_NO_PAD.encode([0x31u8; 32]);
+        let derived_str = URL_SAFE_NO_PAD.encode([0x32u8; 32]);
+        let account_body = credentials::encode(&credentials::Record {
+            schema_version: 1,
+            algorithm: "argon2id-v19".into(),
+            installation_digest: actual_bootstrap.installation_digest.clone(),
+            principal: actual_bootstrap.principal.clone(),
+            generation: actual_bootstrap.generation,
+            parameters: actual_bootstrap.parameters.clone(),
+            salt: salt_str.clone(),
+            derived: derived_str.clone(),
+        })
+        .unwrap();
+
+        let batch = Batch {
+            project: personal_project,
+            authority: &personal_auth,
+            grant: &tmp_req.enrollment_grant_id,
+            generation: tmp_req.enrollment_grant_generation,
+            lot,
+            base: &h0,
+            bootstrap: &actual_bootstrap,
+        };
+        let commitment_digest = batch.commit(&account_body).unwrap();
+        let approval_bytes = issuer_key
+            .sign(DOMAIN, &commitment_digest)
+            .unwrap()
+            .to_bytes()
+            .to_vec();
+        let parent_grant_frame = swarm_enrollment_state::sign_change(
+            &parent_key,
+            parent_project,
+            &Head::default(),
+            "enroll",
+            &tmp_req.enrollment_grant_id,
+            &commitment_digest,
+        )
+        .unwrap();
+        let parent_live = Head {
+            sequence: 1,
+            digest: sha256_hex(&parent_grant_frame),
+        };
+
+        let final_req = build_request(&service_root, uid, &parent_pub, &issuer_pub, parent_live.clone());
+        let final_req_bytes = hybrid_v4::encode_hybrid_request(&final_req).unwrap();
+        let hdr_len = b"swarm-initial-provisioning-v4\n".len() + 4 * 32;
+        let mut final_pkg = Vec::new();
+        final_pkg.extend_from_slice(&raw_pkg[..hdr_len]);
+        final_pkg.extend_from_slice(&final_req_bytes);
+        let prep = hybrid_v4::PreparedHybrid::decode_private(&final_pkg).unwrap();
+        let artifact = HybridServiceArtifact::from_prepared(&prep).unwrap();
+        let artifact_bytes = artifact.encode_private().unwrap();
+        let artifact_pin = artifact.pin().unwrap();
+
+        let artifact_path = handoff_dir.join("service-v4.artifact");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&artifact_path)
+            .unwrap()
+            .write_all(&artifact_bytes)
+            .unwrap();
+
+        // 1. Install v4 service root cleanly via CLI.
+        let mut out_inst = Vec::new();
+        let mut err_inst = Vec::new();
+        let inst_args = [
+            "identity",
+            "hybrid-service-install",
+            &artifact_pin,
+            "--input",
+            artifact_path.to_str().unwrap(),
+            "--json",
+        ]
+        .map(str::to_owned);
+        assert_eq!(run(&inst_args, "en", &mut out_inst, &mut err_inst), 0);
+        let inst_json: serde_json::Value = serde_json::from_slice(&out_inst).unwrap();
+        let startup_obj = &inst_json["startup"];
+        let bootstrap_v4_path = startup_obj["bootstrap_v4_path"].as_str().unwrap().to_owned();
+        let bootstrap_v4_pin = startup_obj["bootstrap_v4_pin"].as_str().unwrap().to_owned();
+        let ed_seed_path = startup_obj["personal_ed_seed_path"].as_str().unwrap().to_owned();
+        let ml_seed_path = startup_obj["personal_ml_seed_path"].as_str().unwrap().to_owned();
+        let parent_path = PathBuf::from(
+            startup_obj["enrollment_parent_journal_path"]
+                .as_str()
+                .unwrap(),
+        );
+
+        let state_ctx = swarm_enrollment_state::Context::new();
+        let pf = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&parent_path)
+            .unwrap();
+        drop(pf);
+        let parent_writer =
+            Journal::open(&state_ctx, &parent_path, &parent_pub_bytes, parent_project).unwrap();
+        assert_eq!(
+            parent_writer
+                .apply(&state_ctx, &Head::default(), &parent_grant_frame)
+                .unwrap(),
+            parent_live
+        );
+        parent_writer.close().unwrap();
+
+        let bootstrap_bytes = personal::encode_bootstrap(&actual_bootstrap).unwrap();
+        let bootstrap_file = handoff_dir.join("bootstrap.json");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&bootstrap_file)
+            .unwrap()
+            .write_all(&bootstrap_bytes)
+            .unwrap();
+
+        let account_file = handoff_dir.join("account-body.json");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&account_file)
+            .unwrap()
+            .write_all(&account_body)
+            .unwrap();
+
+        let approval_file = handoff_dir.join("approval.sig");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&approval_file)
+            .unwrap()
+            .write_all(&approval_bytes)
+            .unwrap();
+
+        let mut bad_approval = approval_bytes.clone();
+        bad_approval[0] ^= 0xff;
+        let bad_approval_file = handoff_dir.join("bad-approval.sig");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&bad_approval_file)
+            .unwrap()
+            .write_all(&bad_approval)
+            .unwrap();
+
+        let pending_file = service_root.join("personal-witness/personal-pending-v2.bin");
+
+        // 2. Tampered approval refuses before creating personal-pending-v2.bin or mutating H0.
+        let bad_enroll_args = [
+            "identity",
+            "hybrid-personal-enroll",
+            &bootstrap_v4_pin,
+            &ed_seed_path,
+            &ml_seed_path,
+            bootstrap_file.to_str().unwrap(),
+            lot,
+            account_file.to_str().unwrap(),
+            bad_approval_file.to_str().unwrap(),
+            "--input",
+            &bootstrap_v4_path,
+            "--json",
+        ]
+        .map(str::to_owned);
+        let mut out_bad = Vec::new();
+        let mut err_bad = Vec::new();
+        assert_ne!(run(&bad_enroll_args, "en", &mut out_bad, &mut err_bad), 0);
+        let v_bad: serde_json::Value = serde_json::from_slice(&out_bad).unwrap();
+        assert_eq!(v_bad["operation"], "hybrid-personal-enroll");
+        assert_eq!(v_bad["operation_result"], "failed");
+        assert_eq!(v_bad["intent_publication"], "not_attempted");
+        assert_eq!(v_bad["journal"], "not_attempted");
+        assert!(!pending_file.exists());
+
+        // 3. Real hybrid-personal-enroll succeeds (H0 -> H2) without leaking salt or derived.
+        let enroll_args = [
+            "identity",
+            "hybrid-personal-enroll",
+            &bootstrap_v4_pin,
+            &ed_seed_path,
+            &ml_seed_path,
+            bootstrap_file.to_str().unwrap(),
+            lot,
+            account_file.to_str().unwrap(),
+            approval_file.to_str().unwrap(),
+            "--input",
+            &bootstrap_v4_path,
+            "--json",
+        ]
+        .map(str::to_owned);
+        let mut out_enr = Vec::new();
+        let mut err_enr = Vec::new();
+        assert_eq!(run(&enroll_args, "en", &mut out_enr, &mut err_enr), 0);
+        let out_enr_str = String::from_utf8(out_enr.clone()).unwrap();
+        assert!(!out_enr_str.contains(&salt_str));
+        assert!(!out_enr_str.contains(&derived_str));
+        let v_enr: serde_json::Value = serde_json::from_slice(&out_enr).unwrap();
+        assert_eq!(v_enr["operation"], "hybrid-personal-enroll");
+        assert_eq!(v_enr["operation_result"], "completed");
+        assert_eq!(v_enr["intent_publication"], "durable");
+        assert_eq!(v_enr["journal"], "acknowledged");
+        assert_eq!(v_enr["sequence"], h0.sequence() + 2);
+        assert_eq!(v_enr["close"], "ok");
+        assert_eq!(v_enr["human_presence_verified"], false);
+        assert!(pending_file.exists());
+
+        // 4. Second hybrid-personal-enroll refuses Exists without overwriting pending or WAL.
+        let mut out_dup = Vec::new();
+        let mut err_dup = Vec::new();
+        assert_ne!(run(&enroll_args, "en", &mut out_dup, &mut err_dup), 0);
+        let v_dup: serde_json::Value = serde_json::from_slice(&out_dup).unwrap();
+        assert_eq!(v_dup["operation_result"], "failed");
+        assert_eq!(v_dup["journal"], "not_attempted");
+
+        // 5a. Classical 32-byte observer pin refuses before disk IO with typed ObserverPin cause.
+        let parsed_classical_obs = crate::parse(
+            &[
+                "identity",
+                "hybrid-personal-observe",
+                &bootstrap_v4_pin,
+                &ed_seed_path,
+                &ml_seed_path,
+                bootstrap_file.to_str().unwrap(),
+                lot,
+                &parent_pub,
+                "--input",
+                &bootstrap_v4_path,
+                "--json",
+            ]
+            .map(str::to_owned),
+            "en",
+        )
+        .unwrap();
+        let mut empty_in: &[u8] = b"";
+        let mut out_classical = Vec::new();
+        let err_cls = execute_with_reader(&parsed_classical_obs, &mut empty_in, &mut out_classical)
+            .unwrap_err();
+        let (labels_cls, _) = error_links(err_cls.source().unwrap());
+        assert!(labels_cls.iter().any(|l| l == "hybrid-observer-pin"));
+        assert!(out_classical.is_empty());
+
+        // 5b. hybrid-personal-observe refuses observer sharing issuer/authority key before emitting challenge.
+        let parsed_shared = crate::parse(
+            &[
+                "identity",
+                "hybrid-personal-observe",
+                &bootstrap_v4_pin,
+                &ed_seed_path,
+                &ml_seed_path,
+                bootstrap_file.to_str().unwrap(),
+                lot,
+                &issuer_pub,
+                "--input",
+                &bootstrap_v4_path,
+                "--json",
+            ]
+            .map(str::to_owned),
+            "en",
+        )
+        .unwrap();
+        let mut out_shared = Vec::new();
+        assert!(execute_with_reader(&parsed_shared, &mut empty_in, &mut out_shared).is_err());
+        let v_shared: serde_json::Value = serde_json::from_slice(&out_shared).unwrap();
+        assert_eq!(v_shared["operation"], "hybrid-personal-observe");
+        assert_eq!(v_shared["operation_result"], "failed");
+
+        // 6. Real hybrid-personal-observe: forged witness refuses, then independent observer succeeds.
+        let startup_ro = load_hybrid_startup(
+            &bootstrap_v4_path,
+            &bootstrap_v4_pin,
+            Path::new(&ed_seed_path),
+            Path::new(&ml_seed_path),
+        )
+        .unwrap();
+        let coord_ro = HybridEnrollmentCoordinator::open(&state_ctx, startup_ro, None).unwrap();
+        let files_ctx = store::Context::new();
+        let h2 = coord_ro
+            .recover_committed(&files_ctx, &state_ctx, &actual_bootstrap, lot)
+            .unwrap();
+        coord_ro.close().unwrap();
+
+        let parsed_obs = crate::parse(
+            &[
+                "identity",
+                "hybrid-personal-observe",
+                &bootstrap_v4_pin,
+                &ed_seed_path,
+                &ml_seed_path,
+                bootstrap_file.to_str().unwrap(),
+                lot,
+                &observer_pub,
+                "--input",
+                &bootstrap_v4_path,
+                "--json",
+            ]
+            .map(str::to_owned),
+            "en",
+        )
+        .unwrap();
+
+        // 6a. Malformed non-hex stdin refuses cleanly with ObserveInput.
+        let mut bad_hex: &[u8] = b"NOT-HEX!\n";
+        let mut out_bad_hex = Vec::new();
+        let err_hex = execute_with_reader(&parsed_obs, &mut bad_hex, &mut out_bad_hex).unwrap_err();
+        let (labels_hex, _) = error_links(err_hex.source().unwrap());
+        assert!(labels_hex.iter().any(|l| l == "hybrid-observer-signature"));
+
+        // 6b. Deterministic live one-shot challenge -> observer signs -> stdin -> verify_observation!
+        struct LiveObserverPipe {
+            queue: Rc<RefCell<VecDeque<u8>>>,
+            observer: HybridSigningKey,
+            commitment: [u8; 64],
+            head: current::Head,
+            tamper: bool,
+            captured: Vec<u8>,
+            challenge_end: usize,
+            replied: bool,
+        }
+        impl Write for LiveObserverPipe {
+            fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+                self.captured.extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                if !self.replied && !self.captured.is_empty() {
+                    let line: serde_json::Value = serde_json::from_slice(&self.captured).unwrap();
+                    let hex = line["challenge_hex"].as_str().unwrap();
+                    assert_eq!(hex.len(), 64);
+                    let mut nonce = [0u8; 32];
+                    for i in 0..32 {
+                        nonce[i] = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap();
+                    }
+                    let msg = observation(&nonce, &self.commitment, &self.head);
+                    let mut sig = self
+                        .observer
+                        .sign(RECEIPT_DOMAIN, &msg)
+                        .unwrap()
+                        .to_bytes()
+                        .to_vec();
+                    if self.tamper {
+                        sig[0] ^= 0x55;
+                    }
+                    let mut reply = hex_lower(&sig).into_bytes();
+                    reply.push(b'\n');
+                    self.queue.borrow_mut().extend(reply);
+                    self.challenge_end = self.captured.len();
+                    self.replied = true;
+                }
+                Ok(())
+            }
+        }
+        struct QueueReader(Rc<RefCell<VecDeque<u8>>>);
+        impl Read for QueueReader {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                let mut q = self.0.borrow_mut();
+                let n = buf.len().min(q.len());
+                for slot in &mut buf[..n] {
+                    *slot = q.pop_front().unwrap();
+                }
+                Ok(n)
+            }
+        }
+
+        // Forged signature refuses.
+        let q_forged = Rc::new(RefCell::new(VecDeque::new()));
+        let mut r_forged = QueueReader(q_forged.clone());
+        let mut w_forged = LiveObserverPipe {
+            queue: q_forged,
+            observer: HybridSigningKey::from_seeds(&[0x91u8; 32], &[0x92u8; 32]),
+            commitment: commitment_digest,
+            head: h2.clone(),
+            tamper: true,
+            captured: Vec::new(),
+            challenge_end: 0,
+            replied: false,
+        };
+        assert!(execute_with_reader(&parsed_obs, &mut r_forged, &mut w_forged).is_err());
+
+        // Valid independent hybrid observer receipt succeeds.
+        let q_ok = Rc::new(RefCell::new(VecDeque::new()));
+        let mut r_ok = QueueReader(q_ok.clone());
+        let mut w_ok = LiveObserverPipe {
+            queue: q_ok,
+            observer: observer_key,
+            commitment: commitment_digest,
+            head: h2.clone(),
+            tamper: false,
+            captured: Vec::new(),
+            challenge_end: 0,
+            replied: false,
+        };
+        assert_eq!(execute_with_reader(&parsed_obs, &mut r_ok, &mut w_ok).unwrap(), 0);
+        let ch: serde_json::Value =
+            serde_json::from_slice(&w_ok.captured[..w_ok.challenge_end]).unwrap();
+        let rep: serde_json::Value =
+            serde_json::from_slice(&w_ok.captured[w_ok.challenge_end..]).unwrap();
+        assert_eq!(ch["protocol"], "swarm-hybrid-personal-observer-challenge-v4");
+        assert_eq!(rep["operation"], "hybrid-personal-observe");
+        assert_eq!(rep["operation_result"], "completed");
+        assert_eq!(rep["intent_publication"], "durable");
+        assert_eq!(rep["journal"], "observed");
+        assert_eq!(rep["sequence"], h2.sequence());
+        assert_eq!(rep["close"], "ok");
+        assert_eq!(rep["human_presence_verified"], false);
     }
 }

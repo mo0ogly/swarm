@@ -19,6 +19,18 @@ const HEADER: usize = MAGIC.len() + LENGTH_WIDTH + 1 + HASH_WIDTH + 1;
 const HASH_WIDTH_V2: usize = 128;
 const HEADER_V2: usize = MAGIC_V2.len() + LENGTH_WIDTH + 1 + HASH_WIDTH_V2 + 1;
 
+/// Framing format of a native receipt file on disk.
+///
+/// Format selection is explicit: `read_with_format` dispatches strictly by
+/// header magic (`SR1\n` or `SR2\n`) with zero fallback across formats.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FrameFormat {
+    /// Historical SHA-256 framing (`SR1\n`).
+    Sr1,
+    /// Domain-separated SHA3-512 framing (`SR2\n`).
+    Sr2,
+}
+
 /// Static safe diagnostics retain original IO/allocation/parse causes where
 /// applicable. Neither file bytes nor private paths are rendered by this layer.
 fn invalid(code: &'static str) -> io::Error {
@@ -46,30 +58,74 @@ pub(crate) fn encode(body: &[u8]) -> io::Result<Vec<u8>> {
     Ok(raw)
 }
 
-/// Read one anchored regular receipt handle from offset0. Validate the fixed
-/// header and matching current file extent BEFORE allocating the body, then
-/// require exact bytes, EOF, hash and stable inode/size/mtime. Unexpected growth,
-/// truncation, invalid header/overflow/hash or IO returns refusal, never empty
-/// success. Buffer extent comes from the observed serialized receipt rather than
-/// a product policy ceiling. Caller owns descriptor closure and domain decoding.
+/// Frame complete serialized SR2 receipt bytes for atomic create-only
+/// publication using domain-separated SHA3-512 (`SWARM-NATIVE-RECEIPT-SR2\0` +
+/// 20-digit ASCII length + LF + body). Checked length conversion and checked
+/// allocation fail before publication; framing integrity grants no authority.
+pub(crate) fn encode_sr2(body: &[u8]) -> io::Result<Vec<u8>> {
+    let length =
+        u64::try_from(body.len()).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?;
+    let digits = format!("{length:020}");
+    if digits.len() != LENGTH_WIDTH {
+        return Err(invalid("native-receipt-header-representation"));
+    }
+    let hex = digest_v2_hex(digits.as_bytes(), body);
+    let size = HEADER_V2
+        .checked_add(body.len())
+        .ok_or_else(|| invalid("native-receipt-size-representation"))?;
+    let mut raw = Vec::new();
+    raw.try_reserve_exact(size).map_err(io::Error::other)?;
+    raw.extend_from_slice(MAGIC_V2);
+    raw.extend_from_slice(digits.as_bytes());
+    raw.push(b'\n');
+    raw.extend_from_slice(&hex);
+    raw.push(b'\n');
+    if raw.len() != HEADER_V2 {
+        return Err(invalid("native-receipt-header-representation"));
+    }
+    raw.extend_from_slice(body);
+    Ok(raw)
+}
+
+/// Frame serialized receipt bytes using an explicit [`FrameFormat`].
+///
+/// Dispatches directly to [`encode`] (`Sr1`) or [`encode_sr2`] (`Sr2`) with no
+/// implicit downgrade or fallback. Returns checked conversion/allocation errors.
+#[allow(dead_code)]
+pub(crate) fn encode_with_format(format: FrameFormat, body: &[u8]) -> io::Result<Vec<u8>> {
+    match format {
+        FrameFormat::Sr1 => encode(body),
+        FrameFormat::Sr2 => encode_sr2(body),
+    }
+}
+
+/// Read one anchored regular receipt handle from offset0 and return its exact
+/// framing format alongside the verified body bytes.
+///
+/// Validate the fixed header and matching current file extent BEFORE allocating
+/// the body, then require exact bytes, EOF, hash and stable inode/size/mtime.
+/// Unexpected growth, truncation, invalid header/overflow/hash or IO returns
+/// refusal, never empty success. Buffer extent comes from the observed
+/// serialized receipt rather than a product policy ceiling. Caller owns
+/// descriptor closure and domain decoding.
 /// This protects against accidental independent corruption and observed races,
-/// not a malicious same-UID writer forging both header and body, root substitution
-/// before opening, backup rollback, or a deliberately unlimited original payload.
-/// SR1 retains its existing digest; SR2 accepts only the versioned domain,
-/// exact length digits and LF followed by the body under SHA3-512. The magic
-/// selects a single parser and never falls back to another format on refusal.
-/// Success returns the original body for the existing typed domain reader.
-/// New writers still emit SR1 until a separate activation is qualified.
-pub(crate) fn read(file: &mut File) -> io::Result<Vec<u8>> {
+/// not a malicious same-UID writer forging both header and body, root
+/// substitution before opening, backup rollback, or a deliberately unlimited
+/// original payload.
+/// SR1 retains its existing SHA-256 digest; SR2 accepts only the versioned
+/// domain, exact length digits and LF followed by the body under SHA3-512. The
+/// magic selects a single parser and never falls back to another format on
+/// refusal.
+pub(crate) fn read_with_format(file: &mut File) -> io::Result<(FrameFormat, Vec<u8>)> {
     let before = file.metadata()?;
     if !before.is_file() {
         return Err(invalid("native-receipt-not-regular"));
     }
     let mut header = [0u8; HEADER_V2];
     file.read_exact(&mut header[..MAGIC.len()])?;
-    let (header_width, is_v2) = match &header[..MAGIC.len()] {
-        b"SR1\n" => (HEADER, false),
-        b"SR2\n" => (HEADER_V2, true),
+    let (header_width, format) = match &header[..MAGIC.len()] {
+        b"SR1\n" => (HEADER, FrameFormat::Sr1),
+        b"SR2\n" => (HEADER_V2, FrameFormat::Sr2),
         _ => return Err(invalid("native-receipt-header-invalid")),
     };
     file.read_exact(&mut header[MAGIC.len()..header_width])?;
@@ -112,22 +168,26 @@ pub(crate) fn read(file: &mut File) -> io::Result<Vec<u8>> {
     if identity(&before) != identity(&after) {
         return Err(invalid("native-receipt-changed-during-read"));
     }
-    let matches = if is_v2 {
-        matches_v2(digits, &body, hash)
-    } else {
-        format!("{:x}", Sha256::digest(&body)).as_bytes() == hash
+    let matches = match format {
+        FrameFormat::Sr2 => matches_v2(digits, &body, hash),
+        FrameFormat::Sr1 => format!("{:x}", Sha256::digest(&body)).as_bytes() == hash,
     };
     if !matches {
         return Err(invalid("native-receipt-body-hash-mismatch"));
     }
-    Ok(body)
+    Ok((format, body))
 }
 
-/// Check the exact SR2 preimage: fixed domain, validated 20-digit length,
-/// LF, and body. Caller has validated the header and lowercase hex spelling.
-/// Comparison uses the fixed digest size; no allocation depends on the hash
-/// text. Returns a content-integrity comparison only, with no IO or authority.
-fn matches_v2(digits: &[u8], body: &[u8], hash: &[u8]) -> bool {
+/// Read one anchored regular receipt handle from offset0 and return only the
+/// verified body bytes. See [`read_with_format`] for the full framing contract.
+pub(crate) fn read(file: &mut File) -> io::Result<Vec<u8>> {
+    read_with_format(file).map(|(_, body)| body)
+}
+
+/// Compute the 128-byte lowercase ASCII hex SHA3-512 digest for the exact SR2
+/// preimage: fixed domain, validated 20-digit ASCII length, LF, and body.
+/// Performs no heap allocation, no IO, and confers no business authority.
+fn digest_v2_hex(digits: &[u8], body: &[u8]) -> [u8; HASH_WIDTH_V2] {
     let mut digest = <Sha3_512 as sha3::Digest>::new();
     sha3::Digest::update(&mut digest, DOMAIN_V2);
     sha3::Digest::update(&mut digest, digits);
@@ -136,10 +196,21 @@ fn matches_v2(digits: &[u8], body: &[u8], hash: &[u8]) -> bool {
     let output = sha3::Digest::finalize(digest);
     let bytes: &[u8] = output.as_ref();
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    hash.len() == bytes.len() * 2
-        && hash.chunks_exact(2).zip(bytes).all(|(pair, &byte)| {
-            pair[0] == HEX[usize::from(byte >> 4)] && pair[1] == HEX[usize::from(byte & 15)]
-        })
+    let mut hex = [0u8; HASH_WIDTH_V2];
+    for (i, &byte) in bytes.iter().enumerate() {
+        hex[i * 2] = HEX[usize::from(byte >> 4)];
+        hex[i * 2 + 1] = HEX[usize::from(byte & 15)];
+    }
+    hex
+}
+
+/// Check the exact SR2 preimage: fixed domain, validated 20-digit length,
+/// LF, and body. Caller has validated the header and lowercase hex spelling.
+/// Comparison uses the fixed digest size; no allocation depends on the hash
+/// text. Returns a content-integrity comparison only, with no IO or authority.
+fn matches_v2(digits: &[u8], body: &[u8], hash: &[u8]) -> bool {
+    let expected = digest_v2_hex(digits, body);
+    hash == expected.as_slice()
 }
 
 #[cfg(test)]
@@ -263,5 +334,44 @@ mod tests {
             assert_eq!(read_fixture(&original).unwrap(), BODY);
             assert_eq!(read_fixture(&encode(BODY).unwrap()).unwrap(), BODY);
         }
+    }
+
+    #[test]
+    fn native_receipt_encode_sr2_matches_independent_vectors_and_roundtrips() {
+        let empty = encode_sr2(b"").unwrap();
+        assert_eq!(empty, vector(b"", EMPTY_V2));
+        let binary = encode_sr2(BODY).unwrap();
+        assert_eq!(binary, vector(BODY, BINARY_V2));
+        assert_eq!(encode_with_format(FrameFormat::Sr2, BODY).unwrap(), binary);
+        assert_eq!(
+            encode_with_format(FrameFormat::Sr1, BODY).unwrap(),
+            encode(BODY).unwrap()
+        );
+
+        let (path_v2, mut file_v2) = fixture(&binary);
+        let (fmt_v2, read_v2) = read_with_format(&mut file_v2).unwrap();
+        drop(file_v2);
+        std::fs::remove_file(path_v2).unwrap();
+        assert_eq!(fmt_v2, FrameFormat::Sr2);
+        assert_eq!(read_v2, BODY);
+
+        let (path_v1, mut file_v1) = fixture(&encode(BODY).unwrap());
+        let (fmt_v1, read_v1) = read_with_format(&mut file_v1).unwrap();
+        drop(file_v1);
+        std::fs::remove_file(path_v1).unwrap();
+        assert_eq!(fmt_v1, FrameFormat::Sr1);
+        assert_eq!(read_v1, BODY);
+    }
+
+    #[test]
+    fn native_receipt_sr2_second_separator_and_read_with_format_refusal() {
+        let mut raw = encode_sr2(BODY).unwrap();
+        raw[HEADER_V2 - 1] = b'x';
+        let (path, mut file) = fixture(&raw);
+        let error = read_with_format(&mut file).expect_err("corrupted second LF refused");
+        drop(file);
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(!error.to_string().contains("fixture"));
     }
 }
