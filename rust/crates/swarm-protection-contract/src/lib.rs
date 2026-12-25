@@ -17,8 +17,10 @@ mod inspection;
 pub mod output_disclosure;
 mod payment_registry;
 mod receipt;
+pub mod restoration_protocol;
 mod semantic_digest;
 mod strict_json;
+pub mod trace_conservation;
 mod types;
 
 pub use approval::{check_approval_documents, ApprovalReport};
