@@ -1,0 +1,219 @@
+//! Late decision refusal, cryptographic local identity binding, deputy evidence
+//! handover, and observable relay metrics (`SWARM-APEX-HAMADA-R1`, lots A1–A4).
+//!
+//! # Scope and explicit limits
+//! - **A1 (Local identity & mandate)**: uses pinned local `ed25519+ml-dsa-65`
+//!   hybrid signatures (`swarm-hybrid-signature`) and `swarm-identity-contract`
+//!   local principals. SPIFFE workload identity is explicitly deferred. A valid
+//!   content digest (`SHA3-512`) never proves authorship; a valid signature never
+//!   grants closure or read authority without an active scope mandate.
+//! - **A2 (Durable refusal, replay & conflict)**: persists refused proposals
+//!   outside any rolled-back closure transaction, distinguishing valid acceptance,
+//!   accepted replay, refused replay, and payload conflict under a recorded ID.
+//!   Business closure is routed through an explicit [`BusinessRecipient`] trait.
+//! - **A3 (Deputy handover)**: separates refusal persistence, internal engine
+//!   acknowledgement, authorized deputy read, interruption (`Unknown`), and
+//!   cryptographically verified deputy receipt.
+//! - **A4 (Metrics)**: computes stale-proposal ratio (`None` when 0 evaluated)
+//!   and relay-to-first-verified-receipt delay (listing unreceipted handovers
+//!   separately without assigning zero delay, and isolating clock anomalies at
+//!   nanosecond precision).
+//! - **No operator policy hidden**: callers supply all timestamps, keys,
+//!   mandates, and metric window bounds explicitly; no implicit clock, timeout,
+//!   retry, or retention policy exists in this module.
+
+#![forbid(unsafe_code)]
+
+use std::{error::Error, fmt};
+
+pub mod identity;
+pub mod metrics;
+pub mod store;
+
+pub use identity::{
+    is_valid_sha3_512_hex, sha3_512_hex, DecisionProposalEnvelope, DeputyReceiptEnvelope,
+    EvidenceReadEnvelope, LocalIdentityRegistry, LocalPrincipalIdentity, ProposalAction,
+    ProposalAuthFailure, SignedDecisionProposal, SignedDeputyReceipt, SignedReadRequest,
+    VerifiedAuthorship, LOCAL_PRINCIPAL_ISSUER, PROPOSAL_ENVELOPE_SCHEMA_VERSION,
+    PROPOSAL_SIGNATURE_DOMAIN, READ_REQUEST_SIGNATURE_DOMAIN, RECEIPT_SIGNATURE_DOMAIN,
+    SHA3_512_HEX_LEN,
+};
+pub use metrics::{
+    ClockAnomalyHandover, HamadaWindowMetrics, RelayReceiptMetrics, StaleProposalMetrics,
+    UnreceiptedHandover, VerifiedHandoverDelay,
+};
+pub use store::{
+    BusinessRecipient, DeputyInboxWitness, EvidencePieceDelivery, EvidencePieceRecord,
+    EvidenceReadAuditEntry, HandoverDeliveryState, HandoverReconcileResult,
+    LateDecisionRelayStore, ProposalOutcome, RecordedVerdict, RefusalReason, ScopeMandate,
+    ScopeState, VerifiedEvidenceRead, LATE_DECISION_STORE_SCHEMA_VERSION,
+};
+
+/// Typed error preserving underlying causes, uncertain post-effect commit
+/// failures, and secondary cleanup failures for all `SWARM-APEX-HAMADA-R1`
+/// operations.
+///
+/// Safe display never renders secret keys, raw signatures, or evidence bytes.
+pub enum LateDecisionError {
+    /// Caller supplied structurally invalid input or conflicting registration.
+    InvalidInput(&'static str),
+    /// Invalid RFC 3339 timestamp preserving the parser error.
+    Timestamp(&'static str, swarm_wire_json::go_rfc3339::GoTimestampError),
+    /// Deterministic JSON encoding failure preserving `serde_json::Error`.
+    Encode(&'static str, serde_json::Error),
+    /// Hybrid signature creation or verification error preserving cause.
+    Signature(&'static str, swarm_hybrid_signature::Error),
+    /// Target scope or evidence piece does not exist.
+    NotFound(&'static str),
+    /// Disallowed state transition (e.g. relaying a closed scope).
+    InvalidTransition(&'static str),
+    /// Unauthorized read or handover deputy claim.
+    UnauthorizedReader(&'static str),
+    /// Invalid or conflicting deputy handover receipt.
+    InvalidReceipt(&'static str),
+    /// Stored SQLite state failed an integrity invariant or foreign-DB check.
+    CorruptedState(&'static str),
+    /// Existing SQLite store has an unexpected `PRAGMA user_version`.
+    SchemaVersion {
+        /// Observed `PRAGMA user_version` in the database.
+        observed: i64,
+        /// Expected schema version.
+        expected: i64,
+    },
+    /// Existing engine planning fence (`planning_decision::fence`) refused the
+    /// declared lease, holder, generation, revision, or deadline.
+    PlanningFenceRefused(Box<crate::AgentLaunchError>),
+    /// Independent business recipient rejected or failed to apply closure
+    /// before local SQLite commit; local transaction was rolled back.
+    RecipientFailed(String),
+    /// Local SQLite commit failed AFTER the independent business recipient
+    /// already accepted the closure. The external business effect is known to
+    /// have occurred while local persistence is uncertain; callers must
+    /// reconcile rather than blindly retrying closure.
+    CommitAfterRecipientEffect {
+        /// Proposal identifier whose closure was accepted by the recipient.
+        proposal_id: String,
+        /// SQLite commit error.
+        cause: rusqlite::Error,
+    },
+    /// Independent deputy inbox witness failed or interrupted handover.
+    HandoverWitnessFailed(String),
+    /// Underlying SQLite error.
+    Sql(rusqlite::Error),
+    /// Primary error accompanied by a secondary cleanup/persistence error
+    /// (statement finalize, rollback, or `Unknown` marker persistence failure).
+    Cleanup {
+        /// Original error that triggered cleanup.
+        primary: Box<Self>,
+        /// Secondary cleanup error.
+        cleanup: Box<Self>,
+    },
+}
+
+impl LateDecisionError {
+    /// Stable, secret-free diagnostic code for logs and callers.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidInput(code)
+            | Self::Timestamp(code, _)
+            | Self::Encode(code, _)
+            | Self::Signature(code, _)
+            | Self::NotFound(code)
+            | Self::InvalidTransition(code)
+            | Self::UnauthorizedReader(code)
+            | Self::InvalidReceipt(code)
+            | Self::CorruptedState(code) => code,
+            Self::SchemaVersion { .. } => "late-decision-schema-version-mismatch",
+            Self::PlanningFenceRefused(err) => err.code(),
+            Self::RecipientFailed(_) => "late-decision-recipient-failed",
+            Self::CommitAfterRecipientEffect { .. } => {
+                "late-decision-commit-uncertain-after-recipient-effect"
+            }
+            Self::HandoverWitnessFailed(_) => "late-decision-handover-witness-failed",
+            Self::Sql(_) => "late-decision-storage-error",
+            Self::Cleanup { .. } => "late-decision-storage-cleanup-error",
+        }
+    }
+
+    /// Return the secondary cleanup error when present.
+    pub fn cleanup_error(&self) -> Option<&Self> {
+        match self {
+            Self::Cleanup { cleanup, .. } => Some(cleanup.as_ref()),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for LateDecisionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SchemaVersion { observed, expected } => write!(
+                f,
+                "{}: observed={}, expected={}",
+                self.code(),
+                observed,
+                expected
+            ),
+            Self::CommitAfterRecipientEffect { proposal_id, .. } => {
+                write!(f, "{}: proposal_id={proposal_id}", self.code())
+            }
+            Self::RecipientFailed(msg) | Self::HandoverWitnessFailed(msg) => {
+                write!(f, "{}: {}", self.code(), msg)
+            }
+            _ => f.write_str(self.code()),
+        }
+    }
+}
+
+impl fmt::Debug for LateDecisionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+impl Error for LateDecisionError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Timestamp(_, e) => Some(e),
+            Self::Encode(_, e) => Some(e),
+            Self::Signature(_, e) => Some(e),
+            Self::Sql(e) => Some(e),
+            Self::CommitAfterRecipientEffect { cause, .. } => Some(cause),
+            Self::PlanningFenceRefused(e) => Some(e.as_ref()),
+            Self::Cleanup { primary, .. } => Some(primary.as_ref()),
+            _ => None,
+        }
+    }
+}
+
+impl From<rusqlite::Error> for LateDecisionError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Sql(error)
+    }
+}
+
+/// Observe the existing engine planning lease fence (`planning_decision::fence`)
+/// for a `Work` and `PlanningRequest` at `at` without mutating `work`.
+///
+/// Purpose: bridges classical `Work` planning scopes with
+/// [`LateDecisionRelayStore`] so callers can verify that the real engine fence
+/// rejects a superseded holder (`stale_lease`) or outdated revision
+/// (`revision_conflict`) while recording the durable refusal and deputy handover
+/// in the dedicated store outside any rolled-back closure transaction.
+///
+/// Preconditions: `work` must contain a valid planning state and `at` must be
+/// valid RFC 3339.
+/// Errors: returns [`LateDecisionError::PlanningFenceRefused`] preserving the
+/// exact underlying [`crate::AgentLaunchError`] as `Error::source()`.
+/// Limits: `planning_decision::fence` checks declared holder/generation/revision/
+/// deadline only and authenticates no cryptographic identity; local hybrid
+/// signature and current mandate authority are enforced separately by
+/// [`LateDecisionRelayStore::submit_proposal`].
+pub fn observe_work_planning_fence(
+    work: &crate::Work,
+    request: &crate::PlanningRequest,
+    at: &str,
+) -> Result<(), LateDecisionError> {
+    crate::planning_decision::fence(work, request, at)
+        .map_err(|err| LateDecisionError::PlanningFenceRefused(Box::new(err)))
+}

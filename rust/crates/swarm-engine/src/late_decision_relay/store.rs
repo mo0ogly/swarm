@@ -1,0 +1,2339 @@
+//! Durable SQLite store for late decisions, persistent refusals, conflict
+//! detection, access-controlled deputy evidence handovers, and A4 window
+//! metrics (`SWARM-APEX-HAMADA-R1`, lots A2–A4).
+//!
+//! # Isolation boundary
+//! This store uses its own SQLite database file, completely separate from any
+//! rolled-back `Work` closure transaction (`recorded_command.rs`, schema 37) and
+//! `EngineSettings` (v57). Refusals and conflict events therefore survive failed
+//! closure attempts without mutating the closed/open scope state or invoking
+//! the external business recipient.
+
+use rusqlite::{params, Connection, OptionalExtension, Statement, TransactionBehavior};
+use std::{collections::BTreeSet, path::Path};
+use time::OffsetDateTime;
+
+use super::{
+    identity::{
+        sha3_512_hex, LocalIdentityRegistry, ProposalAction, ProposalAuthFailure,
+        SignedDecisionProposal, SignedDeputyReceipt, SignedReadRequest,
+    },
+    metrics::{
+        ClockAnomalyHandover, HamadaWindowMetrics, RelayReceiptMetrics, StaleProposalMetrics,
+        UnreceiptedHandover, VerifiedHandoverDelay,
+    },
+    LateDecisionError,
+};
+
+/// Technical SQLite `PRAGMA user_version` for the dedicated late-decision store.
+/// Protocol schema epoch only; unrelated to `RECORDED_COMMAND_SCHEMA_VERSION`.
+pub const LATE_DECISION_STORE_SCHEMA_VERSION: i64 = 1;
+
+const SCHEMA_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS scope_mandates (
+    work_id TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    holder_principal_id TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    scope_revision INTEGER NOT NULL,
+    can_close INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    transferred_at TEXT,
+    closed_by_proposal_id TEXT,
+    closed_at TEXT,
+    PRIMARY KEY (work_id, scope_id)
+);
+
+CREATE TABLE IF NOT EXISTS scope_holder_history (
+    work_id TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    holder_principal_id TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    relayed_at TEXT NOT NULL,
+    PRIMARY KEY (work_id, scope_id, generation)
+);
+
+CREATE TABLE IF NOT EXISTS scope_evidence_readers (
+    work_id TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    principal_id TEXT NOT NULL,
+    PRIMARY KEY (work_id, scope_id, generation, principal_id)
+);
+
+CREATE TABLE IF NOT EXISTS received_proposals (
+    proposal_id TEXT PRIMARY KEY,
+    work_id TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    received_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS evaluated_proposals (
+    proposal_id TEXT PRIMARY KEY,
+    canonical_request_digest TEXT NOT NULL,
+    work_id TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    author_principal_id TEXT NOT NULL,
+    generation INTEGER NOT NULL,
+    scope_revision INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    evidence_digest TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    evaluated_at TEXT NOT NULL,
+    verdict TEXT NOT NULL,
+    refusal_reason TEXT,
+    observed_current_generation INTEGER NOT NULL,
+    observed_current_holder TEXT NOT NULL,
+    evidence_piece_id TEXT
+);
+
+CREATE TABLE IF NOT EXISTS proposal_events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    proposal_id TEXT NOT NULL,
+    event_kind TEXT NOT NULL,
+    refusal_reason TEXT,
+    recorded_at TEXT NOT NULL,
+    canonical_request_digest TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS evidence_pieces (
+    piece_id TEXT PRIMARY KEY,
+    proposal_id TEXT NOT NULL UNIQUE,
+    work_id TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    source_author_id TEXT NOT NULL,
+    observed_generation INTEGER NOT NULL,
+    relay_generation INTEGER NOT NULL,
+    transferred_at TEXT NOT NULL,
+    refusal_reason TEXT NOT NULL,
+    refused_at TEXT NOT NULL,
+    evidence_digest TEXT NOT NULL,
+    evidence_bytes BLOB NOT NULL,
+    internal_ack_at TEXT,
+    delivery_state TEXT NOT NULL,
+    last_transition_at TEXT NOT NULL,
+    receipt_id TEXT,
+    receipt_deputy_id TEXT,
+    receipt_verified_at TEXT,
+    receipt_signature BLOB
+);
+
+CREATE TABLE IF NOT EXISTS evidence_read_audit (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    piece_id TEXT NOT NULL,
+    reader_principal_id TEXT NOT NULL,
+    authorized INTEGER NOT NULL,
+    refusal_reason TEXT,
+    observed_at TEXT NOT NULL
+);
+"#;
+
+/// Lifecycle state of a tracked scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScopeState {
+    /// Scope is open and may be relayed or closed by its current authorized holder.
+    Open,
+    /// Scope has been closed by a verified proposal; no further closure is permitted.
+    Closed,
+}
+
+impl ScopeState {
+    /// Stable wire/storage string representation.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Closed => "closed",
+        }
+    }
+
+    fn parse(raw: &str) -> Result<Self, LateDecisionError> {
+        match raw {
+            "open" => Ok(Self::Open),
+            "closed" => Ok(Self::Closed),
+            _ => Err(LateDecisionError::CorruptedState("scope-state-unknown")),
+        }
+    }
+}
+
+/// Durable mandate state for a `(work_id, scope_id)` pair.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScopeMandate {
+    /// Work identifier.
+    pub work_id: String,
+    /// Scope identifier.
+    pub scope_id: String,
+    /// Current authorized holder principal ID.
+    pub holder_principal_id: String,
+    /// Strictly increasing mandate generation fence.
+    pub generation: i64,
+    /// Strictly increasing scope revision fence.
+    pub scope_revision: i64,
+    /// Explicit close permission for the current holder on this scope.
+    pub can_close: bool,
+    /// Whether the scope is open or closed.
+    pub state: ScopeState,
+    /// Effective relay timestamp once transferred to a deputy (`None` before relay).
+    pub transferred_at: Option<String>,
+    /// Proposal ID that closed this scope, if closed.
+    pub closed_by_proposal_id: Option<String>,
+    /// Timestamp of closure, if closed.
+    pub closed_at: Option<String>,
+}
+
+/// Typed refusal reasons preserving the distinction between stale proposals
+/// (counted in A4 `distinct_stale`) and authentication/authorization/integrity
+/// refusals (counted in `distinct_non_stale_refusals`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RefusalReason {
+    /// Proposal carries an outdated mandate generation.
+    StaleGeneration,
+    /// Proposal author is a superseded former holder of this relayed scope.
+    HolderSuperseded,
+    /// Proposal carries an outdated scope revision.
+    StaleRevision,
+    /// Proposal expired (`evaluated_at >= expires_at`).
+    ProposalExpired,
+    /// Scope was already closed prior to this proposal's evaluation.
+    ScopeAlreadyClosed,
+    /// Attached evidence bytes do not match `envelope.evidence_digest`.
+    EvidenceDigestMismatch,
+    /// Author principal is not pinned in the local identity registry.
+    UnknownPrincipal,
+    /// Hybrid `ed25519+ml-dsa-65` signature verification failed.
+    SignatureInvalid,
+    /// Known local principal is not authorized to close this scope (or supplied
+    /// a non-existent future generation).
+    UnauthorizedHolder,
+    /// Target `(work_id, scope_id)` does not exist in the store.
+    ScopeNotFound,
+}
+
+impl RefusalReason {
+    /// Stable snake_case identifier stored in SQLite and emitted in metrics.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::StaleGeneration => "stale_generation",
+            Self::HolderSuperseded => "holder_superseded",
+            Self::StaleRevision => "stale_revision",
+            Self::ProposalExpired => "proposal_expired",
+            Self::ScopeAlreadyClosed => "scope_already_closed",
+            Self::EvidenceDigestMismatch => "evidence_digest_mismatch",
+            Self::UnknownPrincipal => "unknown_principal",
+            Self::SignatureInvalid => "signature_invalid",
+            Self::UnauthorizedHolder => "unauthorized_holder",
+            Self::ScopeNotFound => "scope_not_found",
+        }
+    }
+
+    /// Whether this refusal belongs to the stale-proposal family for A4 metrics.
+    pub fn is_stale_family(self) -> bool {
+        matches!(
+            self,
+            Self::StaleGeneration
+                | Self::HolderSuperseded
+                | Self::StaleRevision
+                | Self::ProposalExpired
+                | Self::ScopeAlreadyClosed
+        )
+    }
+
+    fn parse(raw: &str) -> Result<Self, LateDecisionError> {
+        match raw {
+            "stale_generation" => Ok(Self::StaleGeneration),
+            "holder_superseded" => Ok(Self::HolderSuperseded),
+            "stale_revision" => Ok(Self::StaleRevision),
+            "proposal_expired" => Ok(Self::ProposalExpired),
+            "scope_already_closed" => Ok(Self::ScopeAlreadyClosed),
+            "evidence_digest_mismatch" => Ok(Self::EvidenceDigestMismatch),
+            "unknown_principal" => Ok(Self::UnknownPrincipal),
+            "signature_invalid" => Ok(Self::SignatureInvalid),
+            "unauthorized_holder" => Ok(Self::UnauthorizedHolder),
+            "scope_not_found" => Ok(Self::ScopeNotFound),
+            _ => Err(LateDecisionError::CorruptedState("refusal-reason-unknown")),
+        }
+    }
+}
+
+/// Previously recorded verdict of a `proposal_id`, returned on conflict.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordedVerdict {
+    /// Proposal was previously accepted.
+    Accepted,
+    /// Proposal was previously refused with the stored reason.
+    Refused(RefusalReason),
+}
+
+/// Outcome returned by [`LateDecisionRelayStore::submit_proposal`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProposalOutcome {
+    /// First-time evaluation succeeded; closure (if requested) was applied once.
+    Accepted {
+        /// Accepted proposal identifier.
+        proposal_id: String,
+        /// Resulting scope state (`Closed` for `CloseScope`, `Open` for `Observe`).
+        scope_state: ScopeState,
+        /// Active mandate generation at evaluation.
+        generation: i64,
+    },
+    /// Identical replay of a previously accepted proposal; zero new business effect.
+    ReplayAccepted {
+        /// Replayed proposal identifier.
+        proposal_id: String,
+        /// Current persisted scope state.
+        scope_state: ScopeState,
+        /// Generation recorded on initial acceptance.
+        generation: i64,
+    },
+    /// First-time evaluation refused; refusal durably recorded, zero closure applied.
+    Refused {
+        /// Refused proposal identifier.
+        proposal_id: String,
+        /// Typed refusal cause.
+        reason: RefusalReason,
+        /// Generation declared by the proposal.
+        observed_generation: i64,
+        /// Current scope generation at refusal (0 if scope did not exist).
+        current_generation: i64,
+        /// Logical evidence piece ID preserved for the authorized deputy, if any.
+        evidence_piece_id: Option<String>,
+    },
+    /// Identical replay of a previously refused proposal; zero closure and zero
+    /// duplicate evidence piece created.
+    ReplayRefused {
+        /// Replayed refused proposal identifier.
+        proposal_id: String,
+        /// Original refusal cause preserved from first evaluation.
+        reason: RefusalReason,
+        /// Generation declared by the proposal.
+        observed_generation: i64,
+        /// Current scope generation observed at first refusal.
+        current_generation: i64,
+        /// Existing single logical evidence piece ID, if one was preserved.
+        evidence_piece_id: Option<String>,
+    },
+    /// Same `proposal_id` submitted with modified canonical bytes (payload,
+    /// signature, or attached evidence). Existing verdict is preserved untouched
+    /// and zero business mutation occurs.
+    Conflict {
+        /// Conflicting proposal identifier.
+        proposal_id: String,
+        /// Original immutable verdict that remains in force.
+        existing_verdict: RecordedVerdict,
+    },
+}
+
+/// Durable handover delivery state for a preserved evidence piece (`HAMADA-A3`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HandoverDeliveryState {
+    /// Durably preserved in the refusal trace; not yet dispatched to the deputy.
+    Preserved,
+    /// Dispatched to the deputy; awaiting signed receipt confirmation.
+    InFlight,
+    /// Interruption occurred during delivery; reception outcome is unknown until
+    /// reconciled with the deputy's independent witness.
+    Unknown,
+    /// Cryptographically verified deputy receipt recorded; handover complete.
+    ReceiptVerified,
+}
+
+impl HandoverDeliveryState {
+    /// Stable storage/metric string.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Preserved => "preserved",
+            Self::InFlight => "in_flight",
+            Self::Unknown => "unknown",
+            Self::ReceiptVerified => "receipt_verified",
+        }
+    }
+
+    fn parse(raw: &str) -> Result<Self, LateDecisionError> {
+        match raw {
+            "preserved" => Ok(Self::Preserved),
+            "in_flight" => Ok(Self::InFlight),
+            "unknown" => Ok(Self::Unknown),
+            "receipt_verified" => Ok(Self::ReceiptVerified),
+            _ => Err(LateDecisionError::CorruptedState("delivery-state-unknown")),
+        }
+    }
+}
+
+/// Persisted metadata for a preserved post-relay evidence piece (`HAMADA-A3`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EvidencePieceRecord {
+    /// Deterministic logical piece identifier bound to `(proposal_id, evidence_digest)`.
+    pub piece_id: String,
+    /// Originating refused proposal identifier.
+    pub proposal_id: String,
+    /// Work identifier.
+    pub work_id: String,
+    /// Scope identifier.
+    pub scope_id: String,
+    /// Authenticated author principal ID of the refused proposal.
+    pub source_author_id: String,
+    /// Outdated generation declared by the refused proposal.
+    pub observed_generation: i64,
+    /// Active post-relay generation of the deputy at refusal time.
+    pub relay_generation: i64,
+    /// Effective relay timestamp of the scope.
+    pub transferred_at: String,
+    /// Refusal reason that triggered preservation.
+    pub refusal_reason: RefusalReason,
+    /// Timestamp at which the proposal was refused and the piece preserved.
+    pub refused_at: String,
+    /// SHA3-512 hex digest of the preserved bytes.
+    pub evidence_digest: String,
+    /// Optional internal engine acknowledgement timestamp (never a deputy receipt).
+    pub internal_ack_at: Option<String>,
+    /// Current durable delivery state.
+    pub delivery_state: HandoverDeliveryState,
+    /// Timestamp of the latest persisted delivery state transition.
+    pub last_transition_at: String,
+    /// Verified deputy receipt ID once `ReceiptVerified`.
+    pub receipt_id: Option<String>,
+    /// Verified deputy principal ID once `ReceiptVerified`.
+    pub receipt_deputy_id: Option<String>,
+    /// Timestamp of verified deputy reception once `ReceiptVerified`.
+    pub receipt_verified_at: Option<String>,
+}
+
+/// Payload handed to a [`DeputyInboxWitness`] during evidence handover delivery.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EvidencePieceDelivery {
+    /// Logical piece identifier.
+    pub piece_id: String,
+    /// Originating refused proposal identifier.
+    pub proposal_id: String,
+    /// Work identifier.
+    pub work_id: String,
+    /// Scope identifier.
+    pub scope_id: String,
+    /// Active post-relay generation.
+    pub relay_generation: i64,
+    /// SHA3-512 hex digest of `evidence_bytes`.
+    pub evidence_digest: String,
+    /// Complete immutable evidence bytes.
+    pub evidence_bytes: Vec<u8>,
+}
+
+/// Result of an authorized evidence piece read (`HAMADA-A3`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedEvidenceRead {
+    /// Preserved piece metadata.
+    pub record: EvidencePieceRecord,
+    /// Exact evidence bytes re-verified against `record.evidence_digest` on read.
+    pub evidence_bytes: Vec<u8>,
+}
+
+/// Result of [`LateDecisionRelayStore::reconcile_or_resume_handover`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HandoverReconcileResult {
+    /// Piece was already `ReceiptVerified`; zero duplicate delivery performed.
+    AlreadyVerified(EvidencePieceRecord),
+    /// Piece was delivered and verified on the initial attempt.
+    DeliveredAndVerified(EvidencePieceRecord),
+    /// Piece was `Unknown` after interruption; reconciled against an existing
+    /// verified receipt at the deputy with zero duplicate delivery.
+    ReconciledExistingReceipt(EvidencePieceRecord),
+    /// Piece was `Unknown` after interruption; absent at the deputy, so resumed
+    /// once and verified upon signed deputy receipt with zero loss.
+    ResumedAndVerified(EvidencePieceRecord),
+}
+
+/// Audit entry recorded for every read attempt targeting an existing evidence
+/// piece (`HAMADA-A3`), including both authenticated refusals and
+/// unauthenticated/bad-signature attempts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EvidenceReadAuditEntry {
+    /// Logical piece identifier.
+    pub piece_id: String,
+    /// Declared or verified caller principal ID.
+    pub reader_principal_id: String,
+    /// `true` when bytes were disclosed after authorization; `false` when refused.
+    pub authorized: bool,
+    /// Stable refusal reason when `authorized == false`.
+    pub refusal_reason: Option<String>,
+    /// Request timestamp.
+    pub observed_at: String,
+}
+
+/// Independent business recipient boundary called ONLY on freshly accepted
+/// `CloseScope` proposals (`HAMADA-A2`).
+///
+/// Implementing this trait outside the SQLite store enables separate verification
+/// of internal engine state and real business effect counts.
+pub trait BusinessRecipient {
+    /// Apply a single authorized scope closure on the business recipient.
+    ///
+    /// Returning `Err` aborts the acceptance transaction so the store never
+    /// records a closure that the recipient rejected.
+    fn apply_scope_closure(
+        &mut self,
+        work_id: &str,
+        scope_id: &str,
+        proposal_id: &str,
+        generation: i64,
+    ) -> Result<(), String>;
+}
+
+/// Independent deputy inbox boundary for handover delivery and reconciliation
+/// after interruption (`HAMADA-A3`).
+pub trait DeputyInboxWitness {
+    /// Query whether the deputy already possesses a signed receipt for `piece_id`.
+    ///
+    /// Used when recovering from [`HandoverDeliveryState::Unknown`] or
+    /// [`HandoverDeliveryState::InFlight`] to avoid duplicate delivery if the
+    /// deputy already received the piece before interruption.
+    fn find_verified_receipt(
+        &self,
+        piece_id: &str,
+    ) -> Result<Option<SignedDeputyReceipt>, String>;
+
+    /// Deliver `piece` to the deputy and return the deputy's signed receipt.
+    ///
+    /// Returning `Err` signals an interrupted or failed delivery; the store
+    /// persists [`HandoverDeliveryState::Unknown`] so no handover is silently lost.
+    fn deliver_evidence_piece(
+        &mut self,
+        piece: &EvidencePieceDelivery,
+    ) -> Result<SignedDeputyReceipt, String>;
+}
+
+fn statement<T>(
+    conn: &Connection,
+    sql: &str,
+    run: impl FnOnce(&mut Statement<'_>) -> Result<T, LateDecisionError>,
+) -> Result<T, LateDecisionError> {
+    let mut stmt = conn.prepare(sql)?;
+    let result = run(&mut stmt);
+    match (result, stmt.finalize()) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(err), Ok(())) => Err(err),
+        (Ok(_), Err(err)) => Err(LateDecisionError::Sql(err)),
+        (Err(primary), Err(cleanup)) => Err(LateDecisionError::Cleanup {
+            primary: Box::new(primary),
+            cleanup: Box::new(LateDecisionError::Sql(cleanup)),
+        }),
+    }
+}
+
+fn parse_rfc3339(raw: &str, code: &'static str) -> Result<OffsetDateTime, LateDecisionError> {
+    swarm_wire_json::go_rfc3339::parse(raw).map_err(|e| LateDecisionError::Timestamp(code, e))
+}
+
+fn finish_tx<T>(
+    tx: rusqlite::Transaction<'_>,
+    result: Result<T, LateDecisionError>,
+) -> Result<T, LateDecisionError> {
+    match result {
+        Ok(value) => {
+            tx.commit()?;
+            Ok(value)
+        }
+        Err(primary) => match tx.rollback() {
+            Ok(()) => Err(primary),
+            Err(cleanup) => Err(LateDecisionError::Cleanup {
+                primary: Box::new(primary),
+                cleanup: Box::new(LateDecisionError::Sql(cleanup)),
+            }),
+        },
+    }
+}
+
+fn deterministic_piece_id(proposal_id: &str, evidence_digest: &str) -> String {
+    let mut input = Vec::with_capacity(proposal_id.len() + evidence_digest.len() + 32);
+    input.extend_from_slice(b"swarm-hamada-piece-v1\0");
+    input.extend_from_slice(proposal_id.as_bytes());
+    input.push(0);
+    input.extend_from_slice(evidence_digest.as_bytes());
+    let digest = sha3_512_hex(&input);
+    format!("piece-{}", &digest[..24])
+}
+
+/// Dedicated durable SQLite store implementing `SWARM-APEX-HAMADA-R1` lots A2–A4.
+pub struct LateDecisionRelayStore {
+    conn: Connection,
+}
+
+impl LateDecisionRelayStore {
+    /// Open or initialize the dedicated SQLite store at `path`.
+    ///
+    /// Preconditions: parent directory must exist and be writable; never point
+    /// this at a live Swarm mission database.
+    /// Side effects: checks `PRAGMA main.user_version` (and that `sqlite_master`
+    /// is empty when `user_version == 0`) **before** executing any write pragma
+    /// such as `PRAGMA journal_mode = WAL`, so an existing foreign or
+    /// wrong-version database is refused without mutating its header or creating
+    /// WAL sidecar files.
+    /// Errors: returns [`LateDecisionError::SchemaVersion`] on unexpected
+    /// `user_version`, or [`LateDecisionError::CorruptedState`] if a non-empty
+    /// database has `user_version == 0`.
+    pub fn open(path: &Path) -> Result<Self, LateDecisionError> {
+        let mut conn = Connection::open(path)?;
+        // Read-only pre-check BEFORE setting WAL so wrong-version or foreign DBs
+        // are never mutated (including DB header bytes 18-19 and -wal/-shm files).
+        let observed: i64 = statement(&conn, "PRAGMA main.user_version", |stmt| {
+            Ok(stmt.query_row([], |row| row.get(0))?)
+        })?;
+        if observed == 0 {
+            let table_count: i64 = statement(
+                &conn,
+                "SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'",
+                |stmt| Ok(stmt.query_row([], |row| row.get(0))?),
+            )?;
+            if table_count > 0 {
+                return Err(LateDecisionError::CorruptedState(
+                    "late-decision-foreign-database",
+                ));
+            }
+        } else if observed != LATE_DECISION_STORE_SCHEMA_VERSION {
+            return Err(LateDecisionError::SchemaVersion {
+                observed,
+                expected: LATE_DECISION_STORE_SCHEMA_VERSION,
+            });
+        }
+
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;",
+        )?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let init_result = (|| -> Result<(), LateDecisionError> {
+            let recheck: i64 = statement(&tx, "PRAGMA main.user_version", |stmt| {
+                Ok(stmt.query_row([], |row| row.get(0))?)
+            })?;
+            if recheck == 0 {
+                let table_count: i64 = statement(
+                    &tx,
+                    "SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'",
+                    |stmt| Ok(stmt.query_row([], |row| row.get(0))?),
+                )?;
+                if table_count > 0 {
+                    return Err(LateDecisionError::CorruptedState(
+                        "late-decision-foreign-database",
+                    ));
+                }
+                tx.execute_batch(SCHEMA_SQL)?;
+                tx.execute_batch(&format!(
+                    "PRAGMA main.user_version = {LATE_DECISION_STORE_SCHEMA_VERSION};"
+                ))?;
+            } else if recheck != LATE_DECISION_STORE_SCHEMA_VERSION {
+                return Err(LateDecisionError::SchemaVersion {
+                    observed: recheck,
+                    expected: LATE_DECISION_STORE_SCHEMA_VERSION,
+                });
+            }
+            Ok(())
+        })();
+        finish_tx(tx, init_result)?;
+        Ok(Self { conn })
+    }
+
+    /// Register a new open scope mandate at `generation` and `scope_revision`.
+    ///
+    /// Preconditions: all identifiers must satisfy `swarm_identity_contract::name`,
+    /// `generation > 0`, `scope_revision > 0`, and `(work_id, scope_id)` must not
+    /// already exist.
+    /// Side effects: inserts the initial `scope_mandates` row and grants the
+    /// initial holder read permission for its generation.
+    pub fn register_scope(
+        &mut self,
+        work_id: &str,
+        scope_id: &str,
+        holder_principal_id: &str,
+        generation: i64,
+        scope_revision: i64,
+        can_close: bool,
+    ) -> Result<ScopeMandate, LateDecisionError> {
+        if !swarm_identity_contract::name(work_id.as_bytes())
+            || !swarm_identity_contract::name(scope_id.as_bytes())
+            || !swarm_identity_contract::name(holder_principal_id.as_bytes())
+            || generation <= 0
+            || scope_revision <= 0
+        {
+            return Err(LateDecisionError::InvalidInput("scope-registration-invalid"));
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let result = (|| -> Result<ScopeMandate, LateDecisionError> {
+            let existing = load_mandate_on(&tx, work_id, scope_id)?;
+            if existing.is_some() {
+                return Err(LateDecisionError::InvalidInput("scope-already-registered"));
+            }
+            statement(
+                &tx,
+                "INSERT INTO scope_mandates (
+                    work_id, scope_id, holder_principal_id, generation, scope_revision,
+                    can_close, state, transferred_at, closed_by_proposal_id, closed_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'open', NULL, NULL, NULL)",
+                |stmt| {
+                    stmt.execute(params![
+                        work_id,
+                        scope_id,
+                        holder_principal_id,
+                        generation,
+                        scope_revision,
+                        i64::from(can_close),
+                    ])?;
+                    Ok(())
+                },
+            )?;
+            statement(
+                &tx,
+                "INSERT INTO scope_evidence_readers (work_id, scope_id, generation, principal_id)
+                 VALUES (?1, ?2, ?3, ?4)",
+                |stmt| {
+                    stmt.execute(params![work_id, scope_id, generation, holder_principal_id])?;
+                    Ok(())
+                },
+            )?;
+            load_mandate_on(&tx, work_id, scope_id)?
+                .ok_or(LateDecisionError::CorruptedState("registered-scope-missing"))
+        })();
+        finish_tx(tx, result)
+    }
+
+    /// Relay an open scope mandate from its current holder to `deputy_principal_id`.
+    ///
+    /// Preconditions: scope must exist and be [`ScopeState::Open`];
+    /// `deputy_principal_id` must differ from the current holder; `transferred_at`
+    /// must be valid RFC 3339; any `extra_authorized_readers` must be valid names.
+    /// Side effects: records the superseded holder in `scope_holder_history`,
+    /// advances `generation` and `scope_revision` by 1, sets `transferred_at`,
+    /// revokes the former holder's close and handover-read authority, grants
+    /// `deputy_principal_id` deputy receipt/close authority, and grants
+    /// `extra_authorized_readers` **read-only** access to handover evidence
+    /// (never deputy receipt signing authority).
+    pub fn relay_scope_mandate(
+        &mut self,
+        work_id: &str,
+        scope_id: &str,
+        deputy_principal_id: &str,
+        deputy_can_close: bool,
+        transferred_at: &str,
+        extra_authorized_readers: &[&str],
+    ) -> Result<ScopeMandate, LateDecisionError> {
+        if !swarm_identity_contract::name(work_id.as_bytes())
+            || !swarm_identity_contract::name(scope_id.as_bytes())
+            || !swarm_identity_contract::name(deputy_principal_id.as_bytes())
+        {
+            return Err(LateDecisionError::InvalidInput("relay-identity-invalid"));
+        }
+        parse_rfc3339(transferred_at, "relay-transferred-at-invalid")?;
+        let mut readers = BTreeSet::new();
+        readers.insert(deputy_principal_id.to_string());
+        for reader in extra_authorized_readers {
+            if !swarm_identity_contract::name(reader.as_bytes()) {
+                return Err(LateDecisionError::InvalidInput("relay-reader-invalid"));
+            }
+            readers.insert((*reader).to_string());
+        }
+
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let result = (|| -> Result<ScopeMandate, LateDecisionError> {
+            let current = load_mandate_on(&tx, work_id, scope_id)?
+                .ok_or(LateDecisionError::NotFound("relay-scope-not-found"))?;
+            if current.state != ScopeState::Open {
+                return Err(LateDecisionError::InvalidTransition(
+                    "relay-scope-already-closed",
+                ));
+            }
+            if current.holder_principal_id == deputy_principal_id {
+                return Err(LateDecisionError::InvalidInput(
+                    "relay-deputy-same-as-holder",
+                ));
+            }
+            let next_generation = current
+                .generation
+                .checked_add(1)
+                .ok_or(LateDecisionError::InvalidInput("relay-generation-overflow"))?;
+            let next_revision = current
+                .scope_revision
+                .checked_add(1)
+                .ok_or(LateDecisionError::InvalidInput("relay-revision-overflow"))?;
+
+            statement(
+                &tx,
+                "INSERT INTO scope_holder_history (
+                    work_id, scope_id, holder_principal_id, generation, relayed_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5)",
+                |stmt| {
+                    stmt.execute(params![
+                        work_id,
+                        scope_id,
+                        current.holder_principal_id,
+                        current.generation,
+                        transferred_at,
+                    ])?;
+                    Ok(())
+                },
+            )?;
+            statement(
+                &tx,
+                "UPDATE scope_mandates
+                 SET holder_principal_id = ?3,
+                     generation = ?4,
+                     scope_revision = ?5,
+                     can_close = ?6,
+                     transferred_at = ?7
+                 WHERE work_id = ?1 AND scope_id = ?2",
+                |stmt| {
+                    stmt.execute(params![
+                        work_id,
+                        scope_id,
+                        deputy_principal_id,
+                        next_generation,
+                        next_revision,
+                        i64::from(deputy_can_close),
+                        transferred_at,
+                    ])?;
+                    Ok(())
+                },
+            )?;
+            for reader in &readers {
+                statement(
+                    &tx,
+                    "INSERT INTO scope_evidence_readers (work_id, scope_id, generation, principal_id)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    |stmt| {
+                        stmt.execute(params![work_id, scope_id, next_generation, reader])?;
+                        Ok(())
+                    },
+                )?;
+            }
+            load_mandate_on(&tx, work_id, scope_id)?
+                .ok_or(LateDecisionError::CorruptedState("relayed-scope-missing"))
+        })();
+        finish_tx(tx, result)
+    }
+
+    /// Record arrival of a proposal before evaluation (`received_without_verdict`
+    /// tracking for A4).
+    ///
+    /// Idempotent for the exact same `(proposal_id, work_id, scope_id)`.
+    pub fn record_proposal_received(
+        &mut self,
+        proposal_id: &str,
+        work_id: &str,
+        scope_id: &str,
+        received_at: &str,
+    ) -> Result<(), LateDecisionError> {
+        if !swarm_identity_contract::name(proposal_id.as_bytes())
+            || !swarm_identity_contract::name(work_id.as_bytes())
+            || !swarm_identity_contract::name(scope_id.as_bytes())
+        {
+            return Err(LateDecisionError::InvalidInput("received-proposal-invalid"));
+        }
+        parse_rfc3339(received_at, "received-at-invalid")?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let result = (|| -> Result<(), LateDecisionError> {
+            let existing: Option<(String, String)> = statement(
+                &tx,
+                "SELECT work_id, scope_id FROM received_proposals WHERE proposal_id = ?1",
+                |stmt| {
+                    Ok(stmt
+                        .query_row([proposal_id], |row| Ok((row.get(0)?, row.get(1)?)))
+                        .optional()?)
+                },
+            )?;
+            if let Some((old_work, old_scope)) = existing {
+                if old_work != work_id || old_scope != scope_id {
+                    return Err(LateDecisionError::InvalidInput(
+                        "received-proposal-scope-conflict",
+                    ));
+                }
+                return Ok(());
+            }
+            statement(
+                &tx,
+                "INSERT INTO received_proposals (proposal_id, work_id, scope_id, received_at)
+                 VALUES (?1, ?2, ?3, ?4)",
+                |stmt| {
+                    stmt.execute(params![proposal_id, work_id, scope_id, received_at])?;
+                    Ok(())
+                },
+            )?;
+            Ok(())
+        })();
+        finish_tx(tx, result)
+    }
+
+    /// Evaluate and durably record a signed decision proposal (`HAMADA-A1`, `A2`, `A3`).
+    ///
+    /// # Guarantees
+    /// - Replaying an identical previously accepted proposal returns
+    ///   [`ProposalOutcome::ReplayAccepted`] without invoking `recipient`.
+    /// - Replaying an identical previously refused proposal returns
+    ///   [`ProposalOutcome::ReplayRefused`] with the same single `evidence_piece_id`
+    ///   and without invoking `recipient` or creating a duplicate piece.
+    /// - Submitting modified bytes under an already recorded `proposal_id`
+    ///   (accepted or refused) returns [`ProposalOutcome::Conflict`], logs the
+    ///   conflict event, and leaves existing state and `recipient` untouched.
+    /// - Unauthorized principals who are neither the current holder nor a
+    ///   superseded former holder are always refused with
+    ///   [`RefusalReason::UnauthorizedHolder`] (non-stale family) before
+    ///   staleness checks so outsiders cannot inflate A4 `distinct_stale`.
+    /// - Authenticated stale post-relay proposals from a superseded former holder
+    ///   carrying non-empty `evidence_bytes` preserve exactly one logical
+    ///   evidence piece for the current authorized deputy in
+    ///   [`HandoverDeliveryState::Preserved`].
+    /// - All local SQL writes (`scope_mandates`, `evaluated_proposals`,
+    ///   `proposal_events`) execute inside the transaction **before** calling
+    ///   `recipient.apply_scope_closure`; if the recipient fails, the transaction
+    ///   rolls back cleanly; if the recipient succeeds and `tx.commit()` fails,
+    ///   [`LateDecisionError::CommitAfterRecipientEffect`] is returned so the
+    ///   applied external effect is never hidden as a plain storage failure.
+    pub fn submit_proposal(
+        &mut self,
+        proposal: &SignedDecisionProposal,
+        evidence_bytes: &[u8],
+        evaluated_at: &str,
+        registry: &LocalIdentityRegistry,
+        recipient: &mut dyn BusinessRecipient,
+    ) -> Result<ProposalOutcome, LateDecisionError> {
+        proposal.envelope.validate_structure()?;
+        let evaluated_instant = parse_rfc3339(evaluated_at, "evaluated-at-invalid")?;
+        let expires_instant =
+            parse_rfc3339(&proposal.envelope.expires_at, "proposal-expires-at-invalid")?;
+        let canonical_digest = proposal.canonical_request_digest(evidence_bytes)?;
+        let env = &proposal.envelope;
+
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut recipient_applied = false;
+        let outcome_result = (|| -> Result<ProposalOutcome, LateDecisionError> {
+            // Step 1: Durable replay & conflict detection for BOTH accepted and refused proposals.
+            if let Some(existing) = load_evaluated_proposal_on(&tx, &env.proposal_id)? {
+                if existing.canonical_request_digest != canonical_digest {
+                    insert_proposal_event_on(
+                        &tx,
+                        &env.proposal_id,
+                        "conflict",
+                        None,
+                        evaluated_at,
+                        &canonical_digest,
+                    )?;
+                    return Ok(ProposalOutcome::Conflict {
+                        proposal_id: env.proposal_id.clone(),
+                        existing_verdict: existing.verdict,
+                    });
+                }
+                return match existing.verdict {
+                    RecordedVerdict::Accepted => {
+                        let current_state = load_mandate_on(&tx, &existing.work_id, &existing.scope_id)?
+                            .ok_or(LateDecisionError::CorruptedState(
+                                "accepted-proposal-scope-missing",
+                            ))?
+                            .state;
+                        insert_proposal_event_on(
+                            &tx,
+                            &env.proposal_id,
+                            "replay_accepted",
+                            None,
+                            evaluated_at,
+                            &canonical_digest,
+                        )?;
+                        Ok(ProposalOutcome::ReplayAccepted {
+                            proposal_id: env.proposal_id.clone(),
+                            scope_state: current_state,
+                            generation: existing.generation,
+                        })
+                    }
+                    RecordedVerdict::Refused(reason) => {
+                        insert_proposal_event_on(
+                            &tx,
+                            &env.proposal_id,
+                            "replay_refused",
+                            Some(reason.as_str()),
+                            evaluated_at,
+                            &canonical_digest,
+                        )?;
+                        Ok(ProposalOutcome::ReplayRefused {
+                            proposal_id: env.proposal_id.clone(),
+                            reason,
+                            observed_generation: existing.generation,
+                            current_generation: existing.observed_current_generation,
+                            evidence_piece_id: existing.evidence_piece_id,
+                        })
+                    }
+                };
+            }
+
+            // Step 2 (A1): Verify evidence content digest and pinned local hybrid signature.
+            // Content integrity and authorship NEVER establish closure authority.
+            let mandate_opt = load_mandate_on(&tx, &env.work_id, &env.scope_id)?;
+            let current_generation = mandate_opt.as_ref().map_or(0, |m| m.generation);
+            let current_holder = mandate_opt
+                .as_ref()
+                .map_or_else(String::new, |m| m.holder_principal_id.clone());
+
+            let auth = match proposal.verify_content_and_signature(evidence_bytes, registry) {
+                Ok(auth) => auth,
+                Err(failure) => {
+                    let reason = match failure {
+                        ProposalAuthFailure::EvidenceDigestMismatch => {
+                            RefusalReason::EvidenceDigestMismatch
+                        }
+                        ProposalAuthFailure::UnknownPrincipal => RefusalReason::UnknownPrincipal,
+                        ProposalAuthFailure::SignatureInvalid => RefusalReason::SignatureInvalid,
+                    };
+                    return persist_refusal_on(
+                        &tx,
+                        env,
+                        &canonical_digest,
+                        evaluated_at,
+                        reason,
+                        current_generation,
+                        &current_holder,
+                        None,
+                    );
+                }
+            };
+
+            let Some(mandate) = mandate_opt else {
+                return persist_refusal_on(
+                    &tx,
+                    env,
+                    &canonical_digest,
+                    evaluated_at,
+                    RefusalReason::ScopeNotFound,
+                    0,
+                    "",
+                    None,
+                );
+            };
+
+            // Step 3 (A1 + A2): Establish principal relationship FIRST so unrelated
+            // outsiders are ALWAYS classified as UnauthorizedHolder (non-stale family)
+            // and never inflate A4 distinct_stale.
+            let is_current_holder = auth.principal_id == mandate.holder_principal_id;
+            let was_former_holder =
+                is_former_holder_on(&tx, &env.work_id, &env.scope_id, &auth.principal_id)?;
+
+            let refusal_reason = if !is_current_holder && !was_former_holder {
+                Some(RefusalReason::UnauthorizedHolder)
+            } else if evaluated_instant >= expires_instant {
+                Some(RefusalReason::ProposalExpired)
+            } else if mandate.state == ScopeState::Closed {
+                Some(RefusalReason::ScopeAlreadyClosed)
+            } else if env.generation > mandate.generation {
+                Some(RefusalReason::UnauthorizedHolder)
+            } else if env.generation < mandate.generation {
+                Some(RefusalReason::StaleGeneration)
+            } else if !is_current_holder {
+                // `was_former_holder` submitting under current generation after relay.
+                if mandate.transferred_at.is_some() {
+                    Some(RefusalReason::HolderSuperseded)
+                } else {
+                    Some(RefusalReason::UnauthorizedHolder)
+                }
+            } else if env.scope_revision != mandate.scope_revision {
+                Some(RefusalReason::StaleRevision)
+            } else if env.action == ProposalAction::CloseScope && !mandate.can_close {
+                Some(RefusalReason::UnauthorizedHolder)
+            } else {
+                None
+            };
+
+            if let Some(reason) = refusal_reason {
+                // Step 4 (A3): Preserve ONE logical evidence piece ONLY when an
+                // authenticated superseded former holder's stale proposal arrives
+                // after relay with non-empty evidence bytes.
+                let preserve_for_deputy = !evidence_bytes.is_empty()
+                    && mandate.transferred_at.is_some()
+                    && reason.is_stale_family()
+                    && was_former_holder
+                    && !is_current_holder;
+
+                let piece_id = if preserve_for_deputy {
+                    let transferred_at = mandate
+                        .transferred_at
+                        .as_deref()
+                        .ok_or(LateDecisionError::CorruptedState("relay-timestamp-missing"))?;
+                    let pid = deterministic_piece_id(&env.proposal_id, &auth.evidence_digest);
+                    statement(
+                        &tx,
+                        "INSERT INTO evidence_pieces (
+                            piece_id, proposal_id, work_id, scope_id, source_author_id,
+                            observed_generation, relay_generation, transferred_at,
+                            refusal_reason, refused_at, evidence_digest, evidence_bytes,
+                            internal_ack_at, delivery_state, last_transition_at,
+                            receipt_id, receipt_deputy_id, receipt_verified_at, receipt_signature
+                         ) VALUES (
+                            ?1, ?2, ?3, ?4, ?5,
+                            ?6, ?7, ?8,
+                            ?9, ?10, ?11, ?12,
+                            NULL, 'preserved', ?10,
+                            NULL, NULL, NULL, NULL
+                         )",
+                        |stmt| {
+                            stmt.execute(params![
+                                &pid,
+                                &env.proposal_id,
+                                &env.work_id,
+                                &env.scope_id,
+                                &auth.principal_id,
+                                env.generation,
+                                mandate.generation,
+                                transferred_at,
+                                reason.as_str(),
+                                evaluated_at,
+                                &auth.evidence_digest,
+                                evidence_bytes,
+                            ])?;
+                            Ok(())
+                        },
+                    )?;
+                    Some(pid)
+                } else {
+                    None
+                };
+
+                return persist_refusal_on(
+                    &tx,
+                    env,
+                    &canonical_digest,
+                    evaluated_at,
+                    reason,
+                    mandate.generation,
+                    &mandate.holder_principal_id,
+                    piece_id,
+                );
+            }
+
+            // Step 5 (A2): Perform all local SQL writes BEFORE invoking the external
+            // business recipient so SQL constraint/storage errors never leak a closure.
+            let next_state = match env.action {
+                ProposalAction::CloseScope => {
+                    statement(
+                        &tx,
+                        "UPDATE scope_mandates
+                         SET state = 'closed',
+                             closed_by_proposal_id = ?3,
+                             closed_at = ?4
+                         WHERE work_id = ?1 AND scope_id = ?2",
+                        |stmt| {
+                            stmt.execute(params![
+                                &env.work_id,
+                                &env.scope_id,
+                                &env.proposal_id,
+                                evaluated_at,
+                            ])?;
+                            Ok(())
+                        },
+                    )?;
+                    ScopeState::Closed
+                }
+                ProposalAction::Observe => ScopeState::Open,
+            };
+
+            statement(
+                &tx,
+                "INSERT INTO evaluated_proposals (
+                    proposal_id, canonical_request_digest, work_id, scope_id,
+                    author_principal_id, generation, scope_revision, action,
+                    evidence_digest, expires_at, evaluated_at, verdict,
+                    refusal_reason, observed_current_generation, observed_current_holder,
+                    evidence_piece_id
+                 ) VALUES (
+                    ?1, ?2, ?3, ?4,
+                    ?5, ?6, ?7, ?8,
+                    ?9, ?10, ?11, 'accepted',
+                    NULL, ?12, ?13,
+                    NULL
+                 )",
+                |stmt| {
+                    stmt.execute(params![
+                        &env.proposal_id,
+                        &canonical_digest,
+                        &env.work_id,
+                        &env.scope_id,
+                        &auth.principal_id,
+                        env.generation,
+                        env.scope_revision,
+                        env.action.as_str(),
+                        &auth.evidence_digest,
+                        &env.expires_at,
+                        evaluated_at,
+                        mandate.generation,
+                        &mandate.holder_principal_id,
+                    ])?;
+                    Ok(())
+                },
+            )?;
+            insert_proposal_event_on(
+                &tx,
+                &env.proposal_id,
+                "accepted",
+                None,
+                evaluated_at,
+                &canonical_digest,
+            )?;
+
+            if env.action == ProposalAction::CloseScope {
+                recipient
+                    .apply_scope_closure(
+                        &env.work_id,
+                        &env.scope_id,
+                        &env.proposal_id,
+                        mandate.generation,
+                    )
+                    .map_err(LateDecisionError::RecipientFailed)?;
+                recipient_applied = true;
+            }
+
+            Ok(ProposalOutcome::Accepted {
+                proposal_id: env.proposal_id.clone(),
+                scope_state: next_state,
+                generation: mandate.generation,
+            })
+        })();
+
+        match outcome_result {
+            Ok(outcome) => match tx.commit() {
+                Ok(()) => Ok(outcome),
+                Err(cause) if recipient_applied => Err(LateDecisionError::CommitAfterRecipientEffect {
+                    proposal_id: env.proposal_id.clone(),
+                    cause,
+                }),
+                Err(cause) => Err(LateDecisionError::Sql(cause)),
+            },
+            Err(primary) => match tx.rollback() {
+                Ok(()) => Err(primary),
+                Err(cleanup) => Err(LateDecisionError::Cleanup {
+                    primary: Box::new(primary),
+                    cleanup: Box::new(LateDecisionError::Sql(cleanup)),
+                }),
+            },
+        }
+    }
+
+    /// Record an internal engine acknowledgement on a preserved piece (`HAMADA-A3`).
+    ///
+    /// Explicitly keeps `delivery_state` unchanged (never promotes to
+    /// [`HandoverDeliveryState::ReceiptVerified`] and never counts as deputy read
+    /// or verified receipt).
+    pub fn record_internal_ack(
+        &mut self,
+        piece_id: &str,
+        acked_at: &str,
+    ) -> Result<EvidencePieceRecord, LateDecisionError> {
+        if !swarm_identity_contract::name(piece_id.as_bytes()) {
+            return Err(LateDecisionError::InvalidInput("piece-id-invalid"));
+        }
+        parse_rfc3339(acked_at, "internal-ack-timestamp-invalid")?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let result = (|| -> Result<EvidencePieceRecord, LateDecisionError> {
+            let existing = load_piece_on(&tx, piece_id)?
+                .ok_or(LateDecisionError::NotFound("evidence-piece-not-found"))?;
+            if existing.0.internal_ack_at.is_none() {
+                statement(
+                    &tx,
+                    "UPDATE evidence_pieces SET internal_ack_at = ?2 WHERE piece_id = ?1",
+                    |stmt| {
+                        stmt.execute(params![piece_id, acked_at])?;
+                        Ok(())
+                    },
+                )?;
+            }
+            load_piece_on(&tx, piece_id)?
+                .map(|(r, _)| r)
+                .ok_or(LateDecisionError::CorruptedState("evidence-piece-missing"))
+        })();
+        finish_tx(tx, result)
+    }
+
+    /// Authorize and perform a verified read of a preserved evidence piece (`HAMADA-A3`).
+    ///
+    /// # Access control
+    /// 1. Validates `request` structure and verifies its hybrid `ed25519+ml-dsa-65`
+    ///    signature against `registry`. Unauthenticated or bad-signature attempts
+    ///    targeting an existing piece are durably audited as unauthorized before
+    ///    returning the error.
+    /// 2. Checks that the verified reader is currently authorized on the piece's
+    ///    scope at its **current** generation (current deputy or explicit read-only
+    ///    reader). Superseded former holders and unauthorized third parties are
+    ///    refused without disclosing any evidence bytes, and the refusal is
+    ///    recorded in `evidence_read_audit`.
+    /// 3. Recomputes `SHA3-512` over the stored bytes and refuses on corruption.
+    ///
+    /// Side effects: appends a durable row to `evidence_read_audit` for every
+    /// read attempt targeting an existing piece. Reading does NOT change
+    /// `delivery_state` or substitute for a signed deputy receipt.
+    pub fn read_evidence_piece(
+        &mut self,
+        request: &SignedReadRequest,
+        registry: &LocalIdentityRegistry,
+    ) -> Result<VerifiedEvidenceRead, LateDecisionError> {
+        request.envelope.validate_structure()?;
+        let env = &request.envelope;
+        let auth_result = request.verify_identity(registry);
+
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let result = (|| -> Result<Result<VerifiedEvidenceRead, LateDecisionError>, LateDecisionError> {
+            let Some((record, bytes)) = load_piece_on(&tx, &env.piece_id)? else {
+                return Ok(match auth_result {
+                    Ok(_) => Err(LateDecisionError::NotFound("evidence-piece-not-found")),
+                    Err(err) => Err(err),
+                });
+            };
+            let verified_reader = match auth_result {
+                Ok(reader) => reader,
+                Err(err) => {
+                    insert_read_audit_on(
+                        &tx,
+                        &env.piece_id,
+                        &env.reader_principal_id,
+                        false,
+                        Some(err.code()),
+                        &env.requested_at,
+                    )?;
+                    return Ok(Err(err));
+                }
+            };
+            if record.work_id != env.work_id || record.scope_id != env.scope_id {
+                insert_read_audit_on(
+                    &tx,
+                    &env.piece_id,
+                    &verified_reader,
+                    false,
+                    Some("read-scope-mismatch"),
+                    &env.requested_at,
+                )?;
+                return Ok(Err(LateDecisionError::UnauthorizedReader(
+                    "read-scope-mismatch",
+                )));
+            }
+            let Some(mandate) = load_mandate_on(&tx, &record.work_id, &record.scope_id)? else {
+                return Ok(Err(LateDecisionError::CorruptedState("piece-scope-missing")));
+            };
+            let allowed = is_authorized_reader_on(
+                &tx,
+                &record.work_id,
+                &record.scope_id,
+                mandate.generation,
+                &verified_reader,
+            )?;
+            if !allowed {
+                insert_read_audit_on(
+                    &tx,
+                    &env.piece_id,
+                    &verified_reader,
+                    false,
+                    Some("reader-not-authorized-for-current-generation"),
+                    &env.requested_at,
+                )?;
+                return Ok(Err(LateDecisionError::UnauthorizedReader(
+                    "reader-not-authorized-for-current-generation",
+                )));
+            }
+            if sha3_512_hex(&bytes) != record.evidence_digest {
+                return Ok(Err(LateDecisionError::CorruptedState(
+                    "stored-evidence-digest-mismatch",
+                )));
+            }
+            insert_read_audit_on(
+                &tx,
+                &env.piece_id,
+                &verified_reader,
+                true,
+                None,
+                &env.requested_at,
+            )?;
+            Ok(Ok(VerifiedEvidenceRead {
+                record,
+                evidence_bytes: bytes,
+            }))
+        })();
+        // Commit audit row even on authorization/signature refusal; rollback only on SQL errors.
+        match finish_tx(tx, result) {
+            Ok(inner) => inner,
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Transition a preserved piece from `Preserved` to `InFlight` for delivery
+    /// to the current active deputy (`mandate.holder_principal_id` only; read-only
+    /// readers are refused) (`HAMADA-A3`).
+    ///
+    /// Persists `at` in `last_transition_at`.
+    pub fn begin_handover_delivery(
+        &mut self,
+        piece_id: &str,
+        deputy_principal_id: &str,
+        at: &str,
+    ) -> Result<EvidencePieceRecord, LateDecisionError> {
+        if !swarm_identity_contract::name(piece_id.as_bytes())
+            || !swarm_identity_contract::name(deputy_principal_id.as_bytes())
+        {
+            return Err(LateDecisionError::InvalidInput("handover-begin-invalid"));
+        }
+        parse_rfc3339(at, "handover-begin-timestamp-invalid")?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let result = (|| -> Result<EvidencePieceRecord, LateDecisionError> {
+            let (record, _) = load_piece_on(&tx, piece_id)?
+                .ok_or(LateDecisionError::NotFound("evidence-piece-not-found"))?;
+            verify_current_deputy_on(&tx, &record, deputy_principal_id)?;
+            if record.delivery_state != HandoverDeliveryState::Preserved {
+                return Err(LateDecisionError::InvalidTransition(
+                    "handover-must-be-preserved-to-begin",
+                ));
+            }
+            statement(
+                &tx,
+                "UPDATE evidence_pieces
+                 SET delivery_state = 'in_flight', last_transition_at = ?2
+                 WHERE piece_id = ?1",
+                |stmt| {
+                    stmt.execute(params![piece_id, at])?;
+                    Ok(())
+                },
+            )?;
+            load_piece_on(&tx, piece_id)?
+                .map(|(r, _)| r)
+                .ok_or(LateDecisionError::CorruptedState("evidence-piece-missing"))
+        })();
+        finish_tx(tx, result)
+    }
+
+    /// Record an interrupted handover delivery, persisting [`HandoverDeliveryState::Unknown`]
+    /// and `last_transition_at = at` durably until reconciled (`HAMADA-A3`).
+    pub fn mark_handover_interrupted(
+        &mut self,
+        piece_id: &str,
+        at: &str,
+    ) -> Result<EvidencePieceRecord, LateDecisionError> {
+        if !swarm_identity_contract::name(piece_id.as_bytes()) {
+            return Err(LateDecisionError::InvalidInput("piece-id-invalid"));
+        }
+        parse_rfc3339(at, "handover-interrupted-timestamp-invalid")?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let result = (|| -> Result<EvidencePieceRecord, LateDecisionError> {
+            let (record, _) = load_piece_on(&tx, piece_id)?
+                .ok_or(LateDecisionError::NotFound("evidence-piece-not-found"))?;
+            if !matches!(
+                record.delivery_state,
+                HandoverDeliveryState::InFlight | HandoverDeliveryState::Unknown
+            ) {
+                return Err(LateDecisionError::InvalidTransition(
+                    "handover-must-be-in-flight-to-mark-unknown",
+                ));
+            }
+            statement(
+                &tx,
+                "UPDATE evidence_pieces
+                 SET delivery_state = 'unknown', last_transition_at = ?2
+                 WHERE piece_id = ?1",
+                |stmt| {
+                    stmt.execute(params![piece_id, at])?;
+                    Ok(())
+                },
+            )?;
+            load_piece_on(&tx, piece_id)?
+                .map(|(r, _)| r)
+                .ok_or(LateDecisionError::CorruptedState("evidence-piece-missing"))
+        })();
+        finish_tx(tx, result)
+    }
+
+    /// Verify and record a signed deputy handover receipt (`HAMADA-A3`).
+    ///
+    /// Preconditions: receipt signature must verify under `registry`; receipt
+    /// must bind exact `(piece_id, work_id, scope_id, relay_generation, evidence_digest)`;
+    /// `deputy_principal_id` must be the current active scope holder
+    /// (`mandate.holder_principal_id`, never a read-only reader); piece must be
+    /// `InFlight`, `Unknown`, or already `ReceiptVerified` with identical receipt.
+    pub fn confirm_deputy_receipt(
+        &mut self,
+        receipt: &SignedDeputyReceipt,
+        registry: &LocalIdentityRegistry,
+    ) -> Result<EvidencePieceRecord, LateDecisionError> {
+        let verified_deputy = receipt.verify_identity(registry)?;
+        let env = &receipt.envelope;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let result = (|| -> Result<EvidencePieceRecord, LateDecisionError> {
+            let (record, _) = load_piece_on(&tx, &env.piece_id)?
+                .ok_or(LateDecisionError::NotFound("evidence-piece-not-found"))?;
+            verify_receipt_binding_on(&tx, &record, receipt, &verified_deputy)?;
+            if record.delivery_state == HandoverDeliveryState::ReceiptVerified {
+                if record.receipt_id.as_deref() == Some(env.receipt_id.as_str())
+                    && record.receipt_deputy_id.as_deref() == Some(verified_deputy.as_str())
+                    && record.receipt_verified_at.as_deref() == Some(env.received_at.as_str())
+                {
+                    return Ok(record);
+                }
+                return Err(LateDecisionError::InvalidReceipt(
+                    "receipt-conflict-with-existing-verified",
+                ));
+            }
+            if !matches!(
+                record.delivery_state,
+                HandoverDeliveryState::InFlight | HandoverDeliveryState::Unknown
+            ) {
+                return Err(LateDecisionError::InvalidTransition(
+                    "handover-must-be-dispatched-before-receipt",
+                ));
+            }
+            persist_verified_receipt_on(&tx, receipt)?;
+            load_piece_on(&tx, &env.piece_id)?
+                .map(|(r, _)| r)
+                .ok_or(LateDecisionError::CorruptedState("evidence-piece-missing"))
+        })();
+        finish_tx(tx, result)
+    }
+
+    /// Deliver, reconcile, or resume handover of a preserved piece via an
+    /// independent [`DeputyInboxWitness`] (`HAMADA-A3`).
+    ///
+    /// # Authorization & Recovery semantics
+    /// - Caller's `deputy_principal_id` is ALWAYS verified against the current
+    ///   active deputy (`mandate.holder_principal_id`), including before
+    ///   returning `AlreadyVerified`.
+    /// - `ReceiptVerified`: idempotent no-op (`AlreadyVerified`), 0 duplicate deliveries.
+    /// - `Preserved`: marks `InFlight` durably (`last_transition_at = at`), then
+    ///   dispatches once. If dispatch fails OR the returned receipt fails
+    ///   signature/deputy/binding verification, transitions durably to `Unknown`
+    ///   before returning the error (preserving both primary and cleanup errors
+    ///   via [`LateDecisionError::Cleanup`] if persistence fails).
+    /// - `InFlight` or `Unknown`: queries `witness.find_verified_receipt(piece_id)`
+    ///   FIRST. If the deputy already received the piece before interruption,
+    ///   verifies that the receipt matches `deputy_principal_id` and commits
+    ///   (`ReconciledExistingReceipt`, 0 duplicate deliveries); if probing or
+    ///   verification fails, persists `Unknown` and returns the error. Otherwise
+    ///   resumes delivery once, verifies the signed receipt, and commits
+    ///   (`ResumedAndVerified`, 0 loss).
+    pub fn reconcile_or_resume_handover(
+        &mut self,
+        piece_id: &str,
+        deputy_principal_id: &str,
+        witness: &mut dyn DeputyInboxWitness,
+        registry: &LocalIdentityRegistry,
+        at: &str,
+    ) -> Result<HandoverReconcileResult, LateDecisionError> {
+        if !swarm_identity_contract::name(piece_id.as_bytes())
+            || !swarm_identity_contract::name(deputy_principal_id.as_bytes())
+        {
+            return Err(LateDecisionError::InvalidInput("handover-reconcile-invalid"));
+        }
+        parse_rfc3339(at, "handover-reconcile-timestamp-invalid")?;
+
+        // Phase 1: Always verify current deputy authorization BEFORE inspecting/returning state.
+        let (record, bytes) = {
+            let tx = self
+                .conn
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let res = (|| -> Result<(EvidencePieceRecord, Vec<u8>), LateDecisionError> {
+                let (record, bytes) = load_piece_on(&tx, piece_id)?
+                    .ok_or(LateDecisionError::NotFound("evidence-piece-not-found"))?;
+                verify_current_deputy_on(&tx, &record, deputy_principal_id)?;
+                if record.delivery_state == HandoverDeliveryState::ReceiptVerified {
+                    return Ok((record, bytes));
+                }
+                if sha3_512_hex(&bytes) != record.evidence_digest {
+                    return Err(LateDecisionError::CorruptedState(
+                        "stored-evidence-digest-mismatch",
+                    ));
+                }
+                if record.delivery_state == HandoverDeliveryState::Preserved {
+                    statement(
+                        &tx,
+                        "UPDATE evidence_pieces
+                         SET delivery_state = 'in_flight', last_transition_at = ?2
+                         WHERE piece_id = ?1",
+                        |stmt| {
+                            stmt.execute(params![piece_id, at])?;
+                            Ok(())
+                        },
+                    )?;
+                }
+                Ok((record, bytes))
+            })();
+            finish_tx(tx, res)?
+        };
+
+        if record.delivery_state == HandoverDeliveryState::ReceiptVerified {
+            return Ok(HandoverReconcileResult::AlreadyVerified(record));
+        }
+
+        let was_recovery = matches!(
+            record.delivery_state,
+            HandoverDeliveryState::InFlight | HandoverDeliveryState::Unknown
+        );
+
+        let mark_unknown_preserving =
+            |store: &mut Self, primary: LateDecisionError| -> LateDecisionError {
+                match store.mark_handover_interrupted(piece_id, at) {
+                    Ok(_) => primary,
+                    Err(cleanup) => LateDecisionError::Cleanup {
+                        primary: Box::new(primary),
+                        cleanup: Box::new(cleanup),
+                    },
+                }
+            };
+
+        // Phase 2: On recovery from InFlight/Unknown, probe deputy inbox FIRST to prevent duplicates.
+        if was_recovery {
+            let existing = match witness.find_verified_receipt(piece_id) {
+                Ok(opt) => opt,
+                Err(cause) => {
+                    return Err(mark_unknown_preserving(
+                        self,
+                        LateDecisionError::HandoverWitnessFailed(cause),
+                    ));
+                }
+            };
+            if let Some(receipt) = existing {
+                if receipt.envelope.deputy_principal_id != deputy_principal_id {
+                    return Err(mark_unknown_preserving(
+                        self,
+                        LateDecisionError::InvalidReceipt("receipt-deputy-mismatch"),
+                    ));
+                }
+                return match self.confirm_deputy_receipt(&receipt, registry) {
+                    Ok(verified) => Ok(HandoverReconcileResult::ReconciledExistingReceipt(verified)),
+                    Err(err) => Err(mark_unknown_preserving(self, err)),
+                };
+            }
+        }
+
+        // Phase 3: Dispatch once to the deputy witness; on ANY failure (witness error OR
+        // invalid/mismatched receipt after dispatch) persist `Unknown` and preserve both causes.
+        let payload = EvidencePieceDelivery {
+            piece_id: record.piece_id.clone(),
+            proposal_id: record.proposal_id.clone(),
+            work_id: record.work_id.clone(),
+            scope_id: record.scope_id.clone(),
+            relay_generation: record.relay_generation,
+            evidence_digest: record.evidence_digest.clone(),
+            evidence_bytes: bytes,
+        };
+        match witness.deliver_evidence_piece(&payload) {
+            Ok(receipt) => {
+                if receipt.envelope.deputy_principal_id != deputy_principal_id {
+                    return Err(mark_unknown_preserving(
+                        self,
+                        LateDecisionError::InvalidReceipt("receipt-deputy-mismatch"),
+                    ));
+                }
+                match self.confirm_deputy_receipt(&receipt, registry) {
+                    Ok(verified) => {
+                        if was_recovery {
+                            Ok(HandoverReconcileResult::ResumedAndVerified(verified))
+                        } else {
+                            Ok(HandoverReconcileResult::DeliveredAndVerified(verified))
+                        }
+                    }
+                    Err(err) => Err(mark_unknown_preserving(self, err)),
+                }
+            }
+            Err(cause) => Err(mark_unknown_preserving(
+                self,
+                LateDecisionError::HandoverWitnessFailed(cause),
+            )),
+        }
+    }
+
+    /// Read the current persisted mandate for `(work_id, scope_id)`.
+    pub fn scope_mandate(
+        &self,
+        work_id: &str,
+        scope_id: &str,
+    ) -> Result<Option<ScopeMandate>, LateDecisionError> {
+        load_mandate_on(&self.conn, work_id, scope_id)
+    }
+
+    /// Read metadata for a preserved evidence piece by `piece_id`.
+    pub fn evidence_piece(
+        &self,
+        piece_id: &str,
+    ) -> Result<Option<EvidencePieceRecord>, LateDecisionError> {
+        Ok(load_piece_on(&self.conn, piece_id)?.map(|(r, _)| r))
+    }
+
+    /// List all preserved evidence pieces for a `(work_id, scope_id)` ordered by
+    /// `refused_at`, then `piece_id`.
+    pub fn list_evidence_pieces_for_scope(
+        &self,
+        work_id: &str,
+        scope_id: &str,
+    ) -> Result<Vec<EvidencePieceRecord>, LateDecisionError> {
+        statement(
+            &self.conn,
+            "SELECT piece_id, proposal_id, work_id, scope_id, source_author_id,
+                    observed_generation, relay_generation, transferred_at,
+                    refusal_reason, refused_at, evidence_digest, internal_ack_at,
+                    delivery_state, last_transition_at, receipt_id, receipt_deputy_id,
+                    receipt_verified_at
+             FROM evidence_pieces
+             WHERE work_id = ?1 AND scope_id = ?2
+             ORDER BY refused_at ASC, piece_id ASC",
+            |stmt| {
+                let mut rows = stmt.query(params![work_id, scope_id])?;
+                let mut out = Vec::new();
+                while let Some(row) = rows.next()? {
+                    out.push(piece_record_from_row(row)?);
+                }
+                Ok(out)
+            },
+        )
+    }
+
+    /// Read the durable read-access audit trail for `piece_id`.
+    pub fn evidence_read_audit(
+        &self,
+        piece_id: &str,
+    ) -> Result<Vec<EvidenceReadAuditEntry>, LateDecisionError> {
+        statement(
+            &self.conn,
+            "SELECT piece_id, reader_principal_id, authorized, refusal_reason, observed_at
+             FROM evidence_read_audit
+             WHERE piece_id = ?1
+             ORDER BY seq ASC",
+            |stmt| {
+                let mut rows = stmt.query([piece_id])?;
+                let mut out = Vec::new();
+                while let Some(row) = rows.next()? {
+                    let authorized: i64 = row.get(2)?;
+                    out.push(EvidenceReadAuditEntry {
+                        piece_id: row.get(0)?,
+                        reader_principal_id: row.get(1)?,
+                        authorized: authorized != 0,
+                        refusal_reason: row.get(3)?,
+                        observed_at: row.get(4)?,
+                    });
+                }
+                Ok(out)
+            },
+        )
+    }
+
+    /// Compute the two A4 observable metrics over the explicit half-open common
+    /// time window `[window_start, window_end)` (`HAMADA-A4`) inside a single
+    /// consistent SQLite read snapshot transaction.
+    ///
+    /// Preconditions: `window_start` and `window_end` must be valid RFC 3339
+    /// timestamps with `window_start < window_end`.
+    /// Errors: refuses malformed or inverted windows, or corrupted persisted
+    /// state (e.g. a non-verified handover carrying a `receipt_verified_at`
+    /// timestamp), rather than returning silent empty/zeroed metrics.
+    pub fn compute_window_metrics(
+        &self,
+        window_start: &str,
+        window_end: &str,
+    ) -> Result<HamadaWindowMetrics, LateDecisionError> {
+        let start = parse_rfc3339(window_start, "metrics-window-start-invalid")?;
+        let end = parse_rfc3339(window_end, "metrics-window-end-invalid")?;
+        if start >= end {
+            return Err(LateDecisionError::InvalidInput("metrics-window-inverted"));
+        }
+
+        // Single deferred read transaction provides cross-table snapshot isolation.
+        let tx = self.conn.unchecked_transaction()?;
+        let result = (|| -> Result<HamadaWindowMetrics, LateDecisionError> {
+            // 1. Distinct evaluated proposals in [start, end).
+            let mut distinct_evaluated: u64 = 0;
+            let mut distinct_stale: u64 = 0;
+            let mut distinct_accepted: u64 = 0;
+            let mut distinct_non_stale_refusals: u64 = 0;
+            let mut all_evaluated_ids = BTreeSet::new();
+
+            statement(
+                &tx,
+                "SELECT proposal_id, evaluated_at, verdict, refusal_reason FROM evaluated_proposals",
+                |stmt| {
+                    let mut rows = stmt.query([])?;
+                    while let Some(row) = rows.next()? {
+                        let proposal_id: String = row.get(0)?;
+                        let evaluated_at: String = row.get(1)?;
+                        let verdict: String = row.get(2)?;
+                        let refusal_reason: Option<String> = row.get(3)?;
+                        all_evaluated_ids.insert(proposal_id);
+
+                        let at = parse_rfc3339(&evaluated_at, "stored-evaluated-at-invalid")?;
+                        if at < start || at >= end {
+                            continue;
+                        }
+                        distinct_evaluated += 1;
+                        match verdict.as_str() {
+                            "accepted" => distinct_accepted += 1,
+                            "refused" => {
+                                let reason_str = refusal_reason.as_deref().ok_or(
+                                    LateDecisionError::CorruptedState("refusal-reason-missing"),
+                                )?;
+                                let reason = RefusalReason::parse(reason_str)?;
+                                if reason.is_stale_family() {
+                                    distinct_stale += 1;
+                                } else {
+                                    distinct_non_stale_refusals += 1;
+                                }
+                            }
+                            _ => {
+                                return Err(LateDecisionError::CorruptedState("verdict-unknown"));
+                            }
+                        }
+                    }
+                    Ok(())
+                },
+            )?;
+
+            // 2. Proposals received in [start, end) without any recorded verdict in the store.
+            let mut received_without_verdict: u64 = 0;
+            statement(
+                &tx,
+                "SELECT proposal_id, received_at FROM received_proposals",
+                |stmt| {
+                    let mut rows = stmt.query([])?;
+                    while let Some(row) = rows.next()? {
+                        let proposal_id: String = row.get(0)?;
+                        let received_at: String = row.get(1)?;
+                        let at = parse_rfc3339(&received_at, "stored-received-at-invalid")?;
+                        if at >= start && at < end && !all_evaluated_ids.contains(&proposal_id) {
+                            received_without_verdict += 1;
+                        }
+                    }
+                    Ok(())
+                },
+            )?;
+
+            // 3. Replays and conflicts in [start, end).
+            let mut replay_accepted_count: u64 = 0;
+            let mut replay_refused_count: u64 = 0;
+            let mut conflicts: u64 = 0;
+            statement(
+                &tx,
+                "SELECT event_kind, recorded_at FROM proposal_events",
+                |stmt| {
+                    let mut rows = stmt.query([])?;
+                    while let Some(row) = rows.next()? {
+                        let event_kind: String = row.get(0)?;
+                        let recorded_at: String = row.get(1)?;
+                        let at = parse_rfc3339(&recorded_at, "stored-event-at-invalid")?;
+                        if at < start || at >= end {
+                            continue;
+                        }
+                        match event_kind.as_str() {
+                            "replay_accepted" => replay_accepted_count += 1,
+                            "replay_refused" => replay_refused_count += 1,
+                            "conflict" => conflicts += 1,
+                            "accepted" | "refused" => {}
+                            _ => {
+                                return Err(LateDecisionError::CorruptedState("event-kind-unknown"));
+                            }
+                        }
+                    }
+                    Ok(())
+                },
+            )?;
+
+            let stale_ratio = if distinct_evaluated == 0 {
+                None
+            } else {
+                Some(distinct_stale as f64 / distinct_evaluated as f64)
+            };
+
+            // 4. Relay-to-first-verified-receipt delays cohorted by transferred_at in [start, end).
+            let mut verified_handovers = Vec::new();
+            let mut unreceipted_handovers = Vec::new();
+            let mut clock_anomalies = Vec::new();
+
+            statement(
+                &tx,
+                "SELECT piece_id, proposal_id, transferred_at, internal_ack_at,
+                        delivery_state, receipt_verified_at
+                 FROM evidence_pieces
+                 ORDER BY transferred_at ASC, piece_id ASC",
+                |stmt| {
+                    let mut rows = stmt.query([])?;
+                    while let Some(row) = rows.next()? {
+                        let piece_id: String = row.get(0)?;
+                        let proposal_id: String = row.get(1)?;
+                        let transferred_at: String = row.get(2)?;
+                        let internal_ack_at: Option<String> = row.get(3)?;
+                        let delivery_state_raw: String = row.get(4)?;
+                        let receipt_verified_at: Option<String> = row.get(5)?;
+
+                        let transfer_instant =
+                            parse_rfc3339(&transferred_at, "stored-transferred-at-invalid")?;
+                        if transfer_instant < start || transfer_instant >= end {
+                            continue;
+                        }
+                        let state = HandoverDeliveryState::parse(&delivery_state_raw)?;
+                        match (state, receipt_verified_at) {
+                            (HandoverDeliveryState::ReceiptVerified, Some(receipt_at)) => {
+                                let receipt_instant =
+                                    parse_rfc3339(&receipt_at, "stored-receipt-at-invalid")?;
+                                let duration = receipt_instant - transfer_instant;
+                                let delta_ms = i64::try_from(duration.whole_milliseconds())
+                                    .map_err(|_| {
+                                        LateDecisionError::CorruptedState("delay-ms-overflow")
+                                    })?;
+                                // Strict nanosecond comparison: sub-millisecond negative skew
+                                // MUST land in clock_anomalies, never verified_handovers as 0 ms!
+                                if receipt_instant < transfer_instant {
+                                    clock_anomalies.push(ClockAnomalyHandover {
+                                        piece_id,
+                                        proposal_id,
+                                        transferred_at,
+                                        receipt_verified_at: receipt_at,
+                                        raw_delta_ms: delta_ms.min(-1),
+                                        raw_delta_ns: duration.whole_nanoseconds(),
+                                    });
+                                } else {
+                                    verified_handovers.push(VerifiedHandoverDelay {
+                                        piece_id,
+                                        proposal_id,
+                                        transferred_at,
+                                        receipt_verified_at: receipt_at,
+                                        delay_ms: delta_ms,
+                                    });
+                                }
+                            }
+                            (HandoverDeliveryState::ReceiptVerified, None) => {
+                                return Err(LateDecisionError::CorruptedState(
+                                    "verified-handover-missing-timestamp",
+                                ));
+                            }
+                            (_, Some(_)) => {
+                                return Err(LateDecisionError::CorruptedState(
+                                    "unreceipted-handover-has-timestamp",
+                                ));
+                            }
+                            (_, None) => {
+                                unreceipted_handovers.push(UnreceiptedHandover {
+                                    piece_id,
+                                    proposal_id,
+                                    transferred_at,
+                                    delivery_state: state.as_str().into(),
+                                    has_internal_ack: internal_ack_at.is_some(),
+                                });
+                            }
+                        }
+                    }
+                    Ok(())
+                },
+            )?;
+
+            let (min_delay_ms, max_delay_ms, mean_delay_ms) = if verified_handovers.is_empty() {
+                (None, None, None)
+            } else {
+                let mut min_v = i64::MAX;
+                let mut max_v = i64::MIN;
+                let mut sum: i128 = 0;
+                for item in &verified_handovers {
+                    min_v = min_v.min(item.delay_ms);
+                    max_v = max_v.max(item.delay_ms);
+                    sum += i128::from(item.delay_ms);
+                }
+                let mean = sum as f64 / verified_handovers.len() as f64;
+                (Some(min_v), Some(max_v), Some(mean))
+            };
+
+            Ok(HamadaWindowMetrics {
+                stale_proposals: StaleProposalMetrics {
+                    window_start: window_start.into(),
+                    window_end: window_end.into(),
+                    distinct_evaluated,
+                    distinct_stale,
+                    stale_ratio,
+                    distinct_accepted,
+                    distinct_non_stale_refusals,
+                    received_without_verdict,
+                    duplicate_replays: replay_accepted_count + replay_refused_count,
+                    replay_accepted_count,
+                    replay_refused_count,
+                    conflicts,
+                },
+                relay_receipts: RelayReceiptMetrics {
+                    window_start: window_start.into(),
+                    window_end: window_end.into(),
+                    verified_handovers,
+                    unreceipted_handovers,
+                    clock_anomalies,
+                    min_delay_ms,
+                    max_delay_ms,
+                    mean_delay_ms,
+                },
+            })
+        })();
+        // End read-only snapshot transaction explicitly, preserving any cleanup failure.
+        match (result, tx.rollback()) {
+            (Ok(metrics), Ok(())) => Ok(metrics),
+            (Err(primary), Ok(())) => Err(primary),
+            (Ok(_), Err(cleanup)) => Err(LateDecisionError::Sql(cleanup)),
+            (Err(primary), Err(cleanup)) => Err(LateDecisionError::Cleanup {
+                primary: Box::new(primary),
+                cleanup: Box::new(LateDecisionError::Sql(cleanup)),
+            }),
+        }
+    }
+}
+
+struct EvaluatedProposalRow {
+    canonical_request_digest: String,
+    work_id: String,
+    scope_id: String,
+    generation: i64,
+    verdict: RecordedVerdict,
+    observed_current_generation: i64,
+    evidence_piece_id: Option<String>,
+}
+
+fn load_evaluated_proposal_on(
+    conn: &Connection,
+    proposal_id: &str,
+) -> Result<Option<EvaluatedProposalRow>, LateDecisionError> {
+    statement(
+        conn,
+        "SELECT canonical_request_digest, work_id, scope_id, generation,
+                verdict, refusal_reason, observed_current_generation, evidence_piece_id
+         FROM evaluated_proposals WHERE proposal_id = ?1",
+        |stmt| {
+            let mut rows = stmt.query([proposal_id])?;
+            let Some(row) = rows.next()? else {
+                return Ok(None);
+            };
+            let verdict_raw: String = row.get(4)?;
+            let refusal_raw: Option<String> = row.get(5)?;
+            let verdict = match verdict_raw.as_str() {
+                "accepted" => RecordedVerdict::Accepted,
+                "refused" => {
+                    let reason = refusal_raw
+                        .as_deref()
+                        .ok_or(LateDecisionError::CorruptedState("refusal-reason-missing"))?;
+                    RecordedVerdict::Refused(RefusalReason::parse(reason)?)
+                }
+                _ => return Err(LateDecisionError::CorruptedState("verdict-unknown")),
+            };
+            Ok(Some(EvaluatedProposalRow {
+                canonical_request_digest: row.get(0)?,
+                work_id: row.get(1)?,
+                scope_id: row.get(2)?,
+                generation: row.get(3)?,
+                verdict,
+                observed_current_generation: row.get(6)?,
+                evidence_piece_id: row.get(7)?,
+            }))
+        },
+    )
+}
+
+fn load_mandate_on(
+    conn: &Connection,
+    work_id: &str,
+    scope_id: &str,
+) -> Result<Option<ScopeMandate>, LateDecisionError> {
+    statement(
+        conn,
+        "SELECT work_id, scope_id, holder_principal_id, generation, scope_revision,
+                can_close, state, transferred_at, closed_by_proposal_id, closed_at
+         FROM scope_mandates
+         WHERE work_id = ?1 AND scope_id = ?2",
+        |stmt| {
+            let mut rows = stmt.query(params![work_id, scope_id])?;
+            let Some(row) = rows.next()? else {
+                return Ok(None);
+            };
+            let can_close: i64 = row.get(5)?;
+            let state_raw: String = row.get(6)?;
+            Ok(Some(ScopeMandate {
+                work_id: row.get(0)?,
+                scope_id: row.get(1)?,
+                holder_principal_id: row.get(2)?,
+                generation: row.get(3)?,
+                scope_revision: row.get(4)?,
+                can_close: can_close != 0,
+                state: ScopeState::parse(&state_raw)?,
+                transferred_at: row.get(7)?,
+                closed_by_proposal_id: row.get(8)?,
+                closed_at: row.get(9)?,
+            }))
+        },
+    )
+}
+
+fn is_former_holder_on(
+    conn: &Connection,
+    work_id: &str,
+    scope_id: &str,
+    principal_id: &str,
+) -> Result<bool, LateDecisionError> {
+    statement(
+        conn,
+        "SELECT 1 FROM scope_holder_history
+         WHERE work_id = ?1 AND scope_id = ?2 AND holder_principal_id = ?3
+         LIMIT 1",
+        |stmt| {
+            let found: Option<i64> = stmt
+                .query_row(params![work_id, scope_id, principal_id], |row| row.get(0))
+                .optional()?;
+            Ok(found.is_some())
+        },
+    )
+}
+
+fn is_authorized_reader_on(
+    conn: &Connection,
+    work_id: &str,
+    scope_id: &str,
+    generation: i64,
+    principal_id: &str,
+) -> Result<bool, LateDecisionError> {
+    statement(
+        conn,
+        "SELECT 1 FROM scope_evidence_readers
+         WHERE work_id = ?1 AND scope_id = ?2 AND generation = ?3 AND principal_id = ?4
+         LIMIT 1",
+        |stmt| {
+            let found: Option<i64> = stmt
+                .query_row(
+                    params![work_id, scope_id, generation, principal_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            Ok(found.is_some())
+        },
+    )
+}
+
+/// Strictly verify that `deputy_principal_id` is the current active scope holder
+/// (`mandate.holder_principal_id`). Read-only `extra_authorized_readers` are
+/// explicitly excluded from deputy handover dispatch and receipt confirmation.
+fn verify_current_deputy_on(
+    conn: &Connection,
+    record: &EvidencePieceRecord,
+    deputy_principal_id: &str,
+) -> Result<(), LateDecisionError> {
+    let mandate = load_mandate_on(conn, &record.work_id, &record.scope_id)?
+        .ok_or(LateDecisionError::CorruptedState("piece-scope-missing"))?;
+    if mandate.holder_principal_id != deputy_principal_id {
+        return Err(LateDecisionError::UnauthorizedReader(
+            "deputy-not-current-scope-holder",
+        ));
+    }
+    Ok(())
+}
+
+fn verify_receipt_binding_on(
+    conn: &Connection,
+    record: &EvidencePieceRecord,
+    receipt: &SignedDeputyReceipt,
+    verified_deputy: &str,
+) -> Result<(), LateDecisionError> {
+    let env = &receipt.envelope;
+    if env.piece_id != record.piece_id
+        || env.work_id != record.work_id
+        || env.scope_id != record.scope_id
+        || env.relay_generation != record.relay_generation
+        || env.evidence_digest != record.evidence_digest
+    {
+        return Err(LateDecisionError::InvalidReceipt("receipt-binding-mismatch"));
+    }
+    verify_current_deputy_on(conn, record, verified_deputy)
+}
+
+fn persist_verified_receipt_on(
+    conn: &Connection,
+    receipt: &SignedDeputyReceipt,
+) -> Result<(), LateDecisionError> {
+    let env = &receipt.envelope;
+    statement(
+        conn,
+        "UPDATE evidence_pieces
+         SET delivery_state = 'receipt_verified',
+             last_transition_at = ?4,
+             receipt_id = ?2,
+             receipt_deputy_id = ?3,
+             receipt_verified_at = ?4,
+             receipt_signature = ?5
+         WHERE piece_id = ?1",
+        |stmt| {
+            stmt.execute(params![
+                &env.piece_id,
+                &env.receipt_id,
+                &env.deputy_principal_id,
+                &env.received_at,
+                &receipt.signature_bytes,
+            ])?;
+            Ok(())
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn persist_refusal_on(
+    conn: &Connection,
+    env: &super::identity::DecisionProposalEnvelope,
+    canonical_digest: &str,
+    evaluated_at: &str,
+    reason: RefusalReason,
+    current_generation: i64,
+    current_holder: &str,
+    evidence_piece_id: Option<String>,
+) -> Result<ProposalOutcome, LateDecisionError> {
+    statement(
+        conn,
+        "INSERT INTO evaluated_proposals (
+            proposal_id, canonical_request_digest, work_id, scope_id,
+            author_principal_id, generation, scope_revision, action,
+            evidence_digest, expires_at, evaluated_at, verdict,
+            refusal_reason, observed_current_generation, observed_current_holder,
+            evidence_piece_id
+         ) VALUES (
+            ?1, ?2, ?3, ?4,
+            ?5, ?6, ?7, ?8,
+            ?9, ?10, ?11, 'refused',
+            ?12, ?13, ?14,
+            ?15
+         )",
+        |stmt| {
+            stmt.execute(params![
+                &env.proposal_id,
+                canonical_digest,
+                &env.work_id,
+                &env.scope_id,
+                &env.author_principal_id,
+                env.generation,
+                env.scope_revision,
+                env.action.as_str(),
+                &env.evidence_digest,
+                &env.expires_at,
+                evaluated_at,
+                reason.as_str(),
+                current_generation,
+                current_holder,
+                evidence_piece_id.as_deref(),
+            ])?;
+            Ok(())
+        },
+    )?;
+    insert_proposal_event_on(
+        conn,
+        &env.proposal_id,
+        "refused",
+        Some(reason.as_str()),
+        evaluated_at,
+        canonical_digest,
+    )?;
+    Ok(ProposalOutcome::Refused {
+        proposal_id: env.proposal_id.clone(),
+        reason,
+        observed_generation: env.generation,
+        current_generation,
+        evidence_piece_id,
+    })
+}
+
+fn insert_proposal_event_on(
+    conn: &Connection,
+    proposal_id: &str,
+    event_kind: &str,
+    refusal_reason: Option<&str>,
+    recorded_at: &str,
+    canonical_request_digest: &str,
+) -> Result<(), LateDecisionError> {
+    statement(
+        conn,
+        "INSERT INTO proposal_events (
+            proposal_id, event_kind, refusal_reason, recorded_at, canonical_request_digest
+         ) VALUES (?1, ?2, ?3, ?4, ?5)",
+        |stmt| {
+            stmt.execute(params![
+                proposal_id,
+                event_kind,
+                refusal_reason,
+                recorded_at,
+                canonical_request_digest,
+            ])?;
+            Ok(())
+        },
+    )
+}
+
+fn insert_read_audit_on(
+    conn: &Connection,
+    piece_id: &str,
+    reader_principal_id: &str,
+    authorized: bool,
+    refusal_reason: Option<&str>,
+    observed_at: &str,
+) -> Result<(), LateDecisionError> {
+    statement(
+        conn,
+        "INSERT INTO evidence_read_audit (
+            piece_id, reader_principal_id, authorized, refusal_reason, observed_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5)",
+        |stmt| {
+            stmt.execute(params![
+                piece_id,
+                reader_principal_id,
+                i64::from(authorized),
+                refusal_reason,
+                observed_at,
+            ])?;
+            Ok(())
+        },
+    )
+}
+
+fn load_piece_on(
+    conn: &Connection,
+    piece_id: &str,
+) -> Result<Option<(EvidencePieceRecord, Vec<u8>)>, LateDecisionError> {
+    statement(
+        conn,
+        "SELECT piece_id, proposal_id, work_id, scope_id, source_author_id,
+                observed_generation, relay_generation, transferred_at,
+                refusal_reason, refused_at, evidence_digest, internal_ack_at,
+                delivery_state, last_transition_at, receipt_id, receipt_deputy_id,
+                receipt_verified_at, evidence_bytes
+         FROM evidence_pieces WHERE piece_id = ?1",
+        |stmt| {
+            let mut rows = stmt.query([piece_id])?;
+            let Some(row) = rows.next()? else {
+                return Ok(None);
+            };
+            let record = piece_record_from_row(row)?;
+            let bytes: Vec<u8> = row.get(17)?;
+            Ok(Some((record, bytes)))
+        },
+    )
+}
+
+fn piece_record_from_row(row: &rusqlite::Row<'_>) -> Result<EvidencePieceRecord, LateDecisionError> {
+    let reason_raw: String = row.get(8)?;
+    let state_raw: String = row.get(12)?;
+    Ok(EvidencePieceRecord {
+        piece_id: row.get(0)?,
+        proposal_id: row.get(1)?,
+        work_id: row.get(2)?,
+        scope_id: row.get(3)?,
+        source_author_id: row.get(4)?,
+        observed_generation: row.get(5)?,
+        relay_generation: row.get(6)?,
+        transferred_at: row.get(7)?,
+        refusal_reason: RefusalReason::parse(&reason_raw)?,
+        refused_at: row.get(9)?,
+        evidence_digest: row.get(10)?,
+        internal_ack_at: row.get(11)?,
+        delivery_state: HandoverDeliveryState::parse(&state_raw)?,
+        last_transition_at: row.get(13)?,
+        receipt_id: row.get(14)?,
+        receipt_deputy_id: row.get(15)?,
+        receipt_verified_at: row.get(16)?,
+    })
+}
