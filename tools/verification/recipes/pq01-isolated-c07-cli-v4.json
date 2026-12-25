@@ -48,6 +48,35 @@
         "1 passed; 0 failed; 0 ignored"
       ],
       "required_stderr": []
+    },
+    {
+      "id": "hybrid-v4-cli-enroll-and-observe",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-cli",
+        "--lib",
+        "identity_hybrid::tests::hybrid_v4_cli_enrolls_and_verifies_one_shot_observer_receipt",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "running 1 test",
+        "test identity_hybrid::tests::hybrid_v4_cli_enrolls_and_verifies_one_shot_observer_receipt ... ok",
+        "1 passed; 0 failed; 0 ignored"
+      ],
+      "required_stderr": []
     }
   ]
 }
