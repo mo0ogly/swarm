@@ -549,7 +549,24 @@ impl RootStore {
                 Source::Local(token),
                 OffsetDateTime::now_utc(),
             )
-            .map_err(|e| TrustEffectAdmissionError::Refused(failure(e)))
+            .map_err(|e| {
+                if matches!(e, E::Unsupported("trust-bridge-connector-unsupported")) {
+                    let is_access = st
+                        .actions
+                        .get(action_id)
+                        .and_then(|a| a.get("connector"))
+                        .and_then(|c| c.get("id"))
+                        .and_then(serde_json::Value::as_str)
+                        == Some("local-access-simulation");
+                    let code = if is_access {
+                        "trust-bridge-operation-grant-access"
+                    } else {
+                        "trust-bridge-connector-unsupported"
+                    };
+                    return TrustEffectAdmissionError::Refused(R::Refused(code));
+                }
+                TrustEffectAdmissionError::Refused(failure(e))
+            })
         })();
         match preflight_result {
             Ok(Ok(preflight)) => {
@@ -566,7 +583,7 @@ impl RootStore {
                 Ok(()) => Ok(Err(refusal)),
                 Err(cleanup) => Err(TrustEffectAdmissionError::RefusedWithCleanup {
                     primary: Box::new(TrustEffectAdmissionError::Refused(R::Refused(
-                        "trust-bridge-preflight-refused",
+                        refusal.code(),
                     ))),
                     cleanup: R::Storage(cleanup),
                 }),
@@ -993,5 +1010,21 @@ mod tests {
         assert!(!TrustEffectAdmissionError::<()>::is_authorization_refusal(
             &R::Refused("root-instance-changed")
         ));
+        // P2-6 guard: TrustBridgePreflightRefusal preserves its specific code inside RefusedWithCleanup.
+        let refusal_cleanup: TrustEffectAdmissionError<()> =
+            TrustEffectAdmissionError::RefusedWithCleanup {
+                primary: Box::new(TrustEffectAdmissionError::Refused(R::Refused(
+                    trust::TrustBridgePreflightRefusal::RoleSeparationConflict.code(),
+                ))),
+                cleanup: R::Refused("root-close-failed"),
+            };
+        assert_eq!(
+            refusal_cleanup.safe_code_chain(),
+            "trust-bridge-role-separation-conflict+root-close-failed"
+        );
+        assert_eq!(
+            trust::TrustBridgePreflightRefusal::EventAlreadyUsed.code(),
+            "trust-bridge-event-already-used"
+        );
     }
 }

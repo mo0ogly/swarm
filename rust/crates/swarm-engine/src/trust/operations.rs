@@ -1410,6 +1410,25 @@ pub enum TrustBridgePreflightRefusal {
     ReconcileNotReady,
 }
 
+impl TrustBridgePreflightRefusal {
+    /// Stable safe diagnostic code for each pre-socket business refusal.
+    /// Contains no credentials, raw action payload, or localized UI text.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::EffectAuthorizationDenied => "trust-authorization-refused",
+            Self::EventAlreadyUsed => "trust-bridge-event-already-used",
+            Self::ActionNotFound => "trust-bridge-action-not-found",
+            Self::ActionStateInvalid { .. } => "trust-bridge-action-state-invalid",
+            Self::MandateUnavailable { .. } => "trust-bridge-mandate-unavailable",
+            Self::RoleSeparationConflict => "trust-bridge-role-separation-conflict",
+            Self::DataPolicyDenied => "trust-bridge-data-policy-denied",
+            Self::IdempotencyConflict => "trust-bridge-idempotency-conflict",
+            Self::ConnectorReceiptMissing => "trust-bridge-connector-receipt-missing",
+            Self::ReconcileNotReady => "trust-bridge-reconcile-not-ready",
+        }
+    }
+}
+
 /// Read-only authoritative engine preflight for `TrustLoopbackEffectBridge`.
 ///
 /// Mirrors the exact admission checks of `execute()` + `effect_transition()`

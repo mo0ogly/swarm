@@ -162,81 +162,17 @@ impl NativeHttpService {
         close(result, store.close())
     }
 
-    /// Run a bounded external effect callback under the engine's held shared
-    /// Trust reservation on this physically bound Root.
-    ///
-    /// Preconditions: opens the Root read-only, verifies `check_binding`, and
-    /// delegates last-use authority verification (authentication before
-    /// revision, operation, resource, delegation chain, separation, proofs,
-    /// `effect` role and Biba I2+ Invoke) to
-    /// [`RootStore::with_trust_effect_admission`]. `sink` MUST NOT re-enter
-    /// Trust with an exclusive writer (`reserve_trust(true)`) on the same Root
-    /// (self-deadlock on the held shared `flock`). Any refusal before invoking
-    /// `sink` guarantees zero external IO; secondary close errors retain both
-    /// the typed primary refusal and the cleanup cause inside
-    /// [`swarm_engine::TrustEffectAdmissionError::RefusedWithCleanup`], while
-    /// close failures after `sink` ran preserve the exact callback outcome
-    /// inside [`swarm_engine::TrustEffectAdmissionError::CloseFailedAfterUse`].
-    pub(crate) fn with_trust_effect_admission<T, F>(
-        &self,
-        token: &str,
-        action_id: &str,
-        expected_revision: Option<i64>,
-        sink: F,
-    ) -> Result<T, swarm_engine::TrustEffectAdmissionError<T>>
-    where
-        F: FnOnce(&swarm_engine::TrustEffectAdmission) -> T,
-    {
-        use swarm_engine::{RootStoreError, TrustEffectAdmissionError as A};
-        let store = RootStore::open(&self.root, false).map_err(A::Refused)?;
-        if let Err(err) = self.check_binding(&store) {
-            let primary = RootStoreError::Refused(err.code());
-            return Err(match store.close() {
-                Ok(()) => A::Refused(primary),
-                Err(cleanup) => A::RefusedWithCleanup {
-                    primary: Box::new(A::Refused(primary)),
-                    cleanup,
-                },
-            });
-        }
-        let result = store.with_trust_effect_admission(token, action_id, expected_revision, sink);
-        let closed = store.close();
-        match (result, closed) {
-            (Ok(outcome), Ok(())) => Ok(outcome),
-            (Ok(outcome), Err(cause)) => Err(A::CloseFailedAfterUse { outcome, cause }),
-            (Err(A::CloseFailedAfterUse { outcome, cause }), Ok(())) => {
-                Err(A::CloseFailedAfterUse { outcome, cause })
-            }
-            (Err(A::CloseFailedAfterUse { outcome, cause }), Err(cleanup)) => {
-                Err(A::CloseFailedAfterUse {
-                    outcome,
-                    cause: RootStoreError::Cleanup {
-                        primary: Some(Box::new(cause)),
-                        cleanup: Box::new(cleanup),
-                    },
-                })
-            }
-            (Err(other), Ok(())) => Err(other),
-            (Err(A::RefusedWithCleanup { primary, cleanup: first }), Err(second)) => {
-                Err(A::RefusedWithCleanup {
-                    primary,
-                    cleanup: RootStoreError::Cleanup {
-                        primary: Some(Box::new(first)),
-                        cleanup: Box::new(second),
-                    },
-                })
-            }
-            (Err(other), Err(cleanup)) => Err(A::RefusedWithCleanup {
-                primary: Box::new(other),
-                cleanup,
-            }),
-        }
-    }
-
     /// Run a bounded loopback-bridge `commit` sink under the engine's held
     /// shared Trust reservation (`reserve_trust(false)`) on this bound Root,
     /// combining `preflight_effect_bridge` with `expected_revision` and
     /// close-error / outcome preservation.
+    ///
+    /// Preconditions: `sink` MUST NOT re-enter Trust with an exclusive writer
+    /// (`reserve_trust(true)`) on the same Root (self-deadlock on held shared
+    /// `flock`). `CloseFailedAfterUse` is returned ONLY when `sink` actually
+    /// ran (`Ok(Ok(_))`); a close error after a pre-sink business refusal
+    /// (`Ok(Err(refusal))`) returns `RefusedWithCleanup` preserving the exact
+    /// `refusal.code()` and cleanup cause.
     pub(crate) fn with_trust_effect_bridge_commit<T, F>(
         &self,
         token: &str,
@@ -275,7 +211,16 @@ impl NativeHttpService {
         let closed = store.close();
         match (result, closed) {
             (Ok(outcome), Ok(())) => Ok(outcome),
-            (Ok(outcome), Err(cause)) => Err(A::CloseFailedAfterUse { outcome, cause }),
+            // Pre-sink business refusal: sink never ran, so close failure stays
+            // RefusedWithCleanup preserving exact refusal.code() + cleanup cause.
+            (Ok(Err(refusal)), Err(cleanup)) => Err(A::RefusedWithCleanup {
+                primary: Box::new(A::Refused(RootStoreError::Refused(refusal.code()))),
+                cleanup,
+            }),
+            (Ok(Ok(value)), Err(cause)) => Err(A::CloseFailedAfterUse {
+                outcome: Ok(value),
+                cause,
+            }),
             (Err(A::CloseFailedAfterUse { outcome, cause }), Ok(())) => {
                 Err(A::CloseFailedAfterUse { outcome, cause })
             }

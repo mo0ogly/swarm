@@ -671,7 +671,7 @@ impl TrustLoopbackEffectBridge {
     ) -> Result<BridgeOutcome, BridgeError> {
         use swarm_engine::{
             RootStoreError, TrustBridgePreflightRefusal as Refusal,
-            TrustEffectAdmissionError as AdmErr, TrustError,
+            TrustEffectAdmissionError as AdmErr,
         };
         let admitted_remote = service.with_trust_effect_bridge_commit(
             effect_token,
@@ -735,13 +735,14 @@ impl TrustLoopbackEffectBridge {
                 return Err(BridgeError::MandateUnavailable { reason });
             }
             Err(AdmErr::Refused(err)) => {
-                if matches!(
-                    &err,
-                    RootStoreError::Trust(inner)
-                        if matches!(inner.as_ref(), TrustError::Unsupported("trust-bridge-connector-unsupported"))
-                ) {
+                if matches!(err, RootStoreError::Refused("trust-bridge-operation-grant-access")) {
                     return Err(BridgeError::OperationUnsupported {
                         operation: "grant-access".to_owned(),
+                    });
+                }
+                if matches!(err, RootStoreError::Refused("trust-bridge-connector-unsupported")) {
+                    return Err(BridgeError::OperationUnsupported {
+                        operation: "unsupported-connector".to_owned(),
                     });
                 }
                 if AdmErr::<()>::is_authorization_refusal(&err) {
@@ -784,12 +785,13 @@ impl TrustLoopbackEffectBridge {
                 });
             }
             Err(AdmErr::CloseFailedAfterUse {
-                outcome: Err(_refusal),
+                outcome: Err(refusal),
                 cause,
             }) => {
                 return Err(BridgeError::AdmissionRefused {
                     code: format!(
-                        "trust-bridge-preflight-refused+{}",
+                        "{}+{}",
+                        refusal.code(),
                         AdmErr::<()>::root_code_chain(&cause)
                     ),
                 });
