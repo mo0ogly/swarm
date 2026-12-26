@@ -1,21 +1,74 @@
-//! Offline PAEA contract utility. No Root, configuration, network or effect IO.
+//! Offline PAEA & PQ03–PQ06 contract utility. No Root, configuration, network
+//! or effect IO.
 use crate::{write_output, Arguments, CliError};
+use serde::Deserialize;
 use std::{
     io::{self, Write},
     path::Path,
 };
 use swarm_protection_contract::{
-    canonicalize, check_approval_documents, check_receipt_documents, check_receipt_transition, compare_documents, inspect_document,
-    decode_document, decode_receipt, resolve_payment_documents, State, SCHEMA_VERSION,
+    canonicalize, check_approval_documents, check_receipt_documents, check_receipt_transition,
+    compare_documents, decode_document, decode_receipt, decode_strict_json,
+    effect_ordering::{
+        evaluate_commitment_order, reconcile_independent_effect, AgreementBinding,
+        CommitmentOrderObservation, IndependentLedgerEntry,
+    },
+    inspect_document,
+    output_disclosure::{
+        evaluate_output_disclosure, DestinationBinding, OutputEnvelope, ReaderClearance,
+    },
+    resolve_payment_documents,
+    restoration_protocol::{evaluate_restoration_case, RestorationCaseInput},
+    trace_conservation::{
+        reconcile_trace_receipt, verify_role_separation, verify_trace_chain, ReceiptArrival,
+        RoleAssignment, TraceEntry,
+    },
+    Error as ContractError, State, SCHEMA_VERSION,
 };
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pq03DisclosureInput {
+    envelope: OutputEnvelope,
+    clearance: ReaderClearance,
+    destination: DestinationBinding,
+    current_policy_revision: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pq04ReconcileInput {
+    expected: AgreementBinding,
+    before_seq: u64,
+    after_seq: u64,
+    entries: Vec<IndependentLedgerEntry>,
+    observation_complete: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pq06TraceChainInput {
+    entries: Vec<TraceEntry>,
+    expected_tail_seq: u64,
+    expected_tail_digest: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pq06ReceiptInput {
+    expected_intent_id: String,
+    arrival: ReceiptArrival,
+}
 
 /// Read bounded documents through the existing CLI input mechanism and emit
 /// canonical bytes/digests, exact action inspection, supplied approval binding,
-/// a comparison, payment resolution, proposed receipt transition or exact-input report. All
-/// supplied context/receipt/state/sink data remain untrusted, explicitly marked
-/// in output. Reject incompatible runtime/root/server/output options; no Root is opened,
-/// no credential is read and no policy is saved. Input/parse/encode/output/flush
-/// errors propagate with their causes and cannot imply a protected effect.
+/// a comparison, payment resolution, proposed receipt transition, exact-input
+/// report, or PQ03–PQ06 offline contract evaluations. All supplied
+/// context/receipt/state/sink data remain untrusted, explicitly marked in
+/// output. Reject incompatible runtime/root/server/output options; no Root is
+/// opened, no credential is read and no policy is saved. Input/parse/encode/
+/// output/flush and structural contract errors propagate with their safe typed
+/// causes and cannot imply a protected effect.
 pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
     if a.root != "."
         || a.server
@@ -52,23 +105,36 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
             "schema_version": SCHEMA_VERSION, "scope": "offline-data-only", "comparison": comparison
         });
         let bytes = serde_json::to_vec(&value)
-            .map_err(|e| CliError::Protection(swarm_protection_contract::Error::Json(e)))?;
+            .map_err(|e| CliError::Protection(ContractError::Json(e)))?;
         write_output(out, &bytes)?;
         return Ok(0);
     }
-    if a.pos.len() != 2 || !matches!(a.pos[1].as_str(), "canonicalize" | "inspect") || a.input.is_empty() {
+    if a.pos.len() == 2
+        && matches!(
+            a.pos[1].as_str(),
+            "pq03-disclosure"
+                | "pq04-order"
+                | "pq04-reconcile"
+                | "pq05-restoration"
+                | "pq06-trace-chain"
+                | "pq06-receipt"
+                | "pq06-roles"
+        )
+        && !a.input.is_empty()
+    {
+        return execute_pq_contract(a, out);
+    }
+    if a.pos.len() != 2
+        || !matches!(a.pos[1].as_str(), "canonicalize" | "inspect")
+        || a.input.is_empty()
+    {
         return Err(CliError::Usage);
     }
-    let raw = (if a.input == "-" {
-        swarm_engine::read_command_document(&mut io::stdin().lock())
-    } else {
-        swarm_engine::read_command_file(Path::new(&a.input))
-    })
-    .map_err(CliError::CommandInput)?;
+    let raw = read_input(&a.input)?;
     if a.pos[1] == "inspect" {
         let report = inspect_document(&raw).map_err(CliError::Protection)?;
         let bytes = serde_json::to_vec(&report)
-            .map_err(|e| CliError::Protection(swarm_protection_contract::Error::Json(e)))?;
+            .map_err(|e| CliError::Protection(ContractError::Json(e)))?;
         write_output(out, &bytes)?;
         return Ok(0);
     }
@@ -82,8 +148,146 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
         "action_digest":action.digest(), "intent_id":action.intent_id(),
         "authority":"not-established", "scope":"offline-data-only"
     });
-    let bytes = serde_json::to_vec(&value)
-        .map_err(|e| CliError::Protection(swarm_protection_contract::Error::Json(e)))?;
+    let bytes =
+        serde_json::to_vec(&value).map_err(|e| CliError::Protection(ContractError::Json(e)))?;
+    write_output(out, &bytes)?;
+    Ok(0)
+}
+
+fn read_input(input: &str) -> Result<Vec<u8>, CliError> {
+    (if input == "-" {
+        swarm_engine::read_command_document(&mut io::stdin().lock())
+    } else {
+        swarm_engine::read_command_file(Path::new(input))
+    })
+    .map_err(CliError::CommandInput)
+}
+
+/// Evaluate one of the seven explicit offline PQ03–PQ06 contract commands.
+///
+/// Strict JSON decoding (`decode_strict_json`) rejects duplicate keys, floats,
+/// unknown fields and trailing input before evaluation; structural contract
+/// errors return `Err(CliError::Protection(Error::Invalid(code)))` with zero
+/// stdout. Valid policy/protocol verdicts — including refusals and `Unknown`
+/// outcomes — are serialized as structured JSON with `scope: "offline-data-only"`
+/// and `operational_authority_established: false` (exit 0, matching
+/// `check-approval`). No Root, clock, credential or effect service is touched.
+fn execute_pq_contract(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
+    let raw = read_input(&a.input)?;
+    let value = match a.pos[1].as_str() {
+        "pq03-disclosure" => {
+            let req: Pq03DisclosureInput =
+                decode_strict_json(&raw).map_err(CliError::Protection)?;
+            match evaluate_output_disclosure(
+                &req.envelope,
+                &req.clearance,
+                &req.destination,
+                req.current_policy_revision,
+            ) {
+                Ok(verdict) => serde_json::json!({
+                    "schema_version": SCHEMA_VERSION,
+                    "scope": "offline-data-only",
+                    "contract": "pq03-output-disclosure",
+                    "allowed": true,
+                    "verdict": verdict,
+                    "operational_authority_established": false
+                }),
+                Err(refusal) => serde_json::json!({
+                    "schema_version": SCHEMA_VERSION,
+                    "scope": "offline-data-only",
+                    "contract": "pq03-output-disclosure",
+                    "allowed": false,
+                    "refusal_code": refusal.code(),
+                    "operational_authority_established": false
+                }),
+            }
+        }
+        "pq04-order" => {
+            let obs: CommitmentOrderObservation =
+                decode_strict_json(&raw).map_err(CliError::Protection)?;
+            let verdict = evaluate_commitment_order(&obs)
+                .map_err(|e| CliError::Protection(ContractError::Invalid(e.code())))?;
+            serde_json::json!({
+                "schema_version": SCHEMA_VERSION,
+                "scope": "offline-data-only",
+                "contract": "pq04-commitment-order",
+                "verdict": verdict,
+                "operational_authority_established": false
+            })
+        }
+        "pq04-reconcile" => {
+            let req: Pq04ReconcileInput =
+                decode_strict_json(&raw).map_err(CliError::Protection)?;
+            let verdict = reconcile_independent_effect(
+                &req.expected,
+                req.before_seq,
+                req.after_seq,
+                &req.entries,
+                req.observation_complete,
+            )
+            .map_err(|e| CliError::Protection(ContractError::Invalid(e.code())))?;
+            serde_json::json!({
+                "schema_version": SCHEMA_VERSION,
+                "scope": "offline-data-only",
+                "contract": "pq04-e1-reconcile",
+                "verdict": verdict,
+                "operational_authority_established": false
+            })
+        }
+        "pq05-restoration" => {
+            let req: RestorationCaseInput =
+                decode_strict_json(&raw).map_err(CliError::Protection)?;
+            let outcome = evaluate_restoration_case(&req)
+                .map_err(|e| CliError::Protection(ContractError::Invalid(e.code())))?;
+            serde_json::json!({
+                "schema_version": SCHEMA_VERSION,
+                "scope": "offline-data-only",
+                "contract": "pq05-restoration-rec-14",
+                "outcome": outcome
+            })
+        }
+        "pq06-trace-chain" => {
+            let req: Pq06TraceChainInput =
+                decode_strict_json(&raw).map_err(CliError::Protection)?;
+            let report = verify_trace_chain(
+                &req.entries,
+                req.expected_tail_seq,
+                req.expected_tail_digest.as_deref(),
+            )
+            .map_err(|e| CliError::Protection(ContractError::Invalid(e.code())))?;
+            serde_json::json!({
+                "schema_version": SCHEMA_VERSION,
+                "scope": "offline-data-only",
+                "contract": "pq06-trace-chain",
+                "report": report
+            })
+        }
+        "pq06-receipt" => {
+            let req: Pq06ReceiptInput = decode_strict_json(&raw).map_err(CliError::Protection)?;
+            let report = reconcile_trace_receipt(&req.expected_intent_id, &req.arrival)
+                .map_err(|e| CliError::Protection(ContractError::Invalid(e.code())))?;
+            serde_json::json!({
+                "schema_version": SCHEMA_VERSION,
+                "scope": "offline-data-only",
+                "contract": "pq06-receipt-reconcile",
+                "report": report
+            })
+        }
+        "pq06-roles" => {
+            let req: RoleAssignment = decode_strict_json(&raw).map_err(CliError::Protection)?;
+            let report = verify_role_separation(&req)
+                .map_err(|e| CliError::Protection(ContractError::Invalid(e.code())))?;
+            serde_json::json!({
+                "schema_version": SCHEMA_VERSION,
+                "scope": "offline-data-only",
+                "contract": "pq06-role-separation",
+                "report": report
+            })
+        }
+        _ => return Err(CliError::Usage),
+    };
+    let bytes =
+        serde_json::to_vec(&value).map_err(|e| CliError::Protection(ContractError::Json(e)))?;
     write_output(out, &bytes)?;
     Ok(0)
 }
@@ -102,8 +306,8 @@ fn check_approval(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
     let approval = swarm_engine::read_command_file(Path::new(&a.pos[3]))
         .map_err(CliError::CommandInput)?;
     let report = check_approval_documents(&document, &approval).map_err(CliError::Protection)?;
-    let bytes = serde_json::to_vec(&report)
-        .map_err(|e| CliError::Protection(swarm_protection_contract::Error::Json(e)))?;
+    let bytes =
+        serde_json::to_vec(&report).map_err(|e| CliError::Protection(ContractError::Json(e)))?;
     write_output(out, &bytes)?;
     Ok(0)
 }
@@ -122,8 +326,8 @@ fn resolve_payment(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
     let request =
         swarm_engine::read_command_file(Path::new(&a.pos[3])).map_err(CliError::CommandInput)?;
     let report = resolve_payment_documents(&registry, &request).map_err(CliError::Protection)?;
-    let bytes = serde_json::to_vec(&report)
-        .map_err(|e| CliError::Protection(swarm_protection_contract::Error::Json(e)))?;
+    let bytes =
+        serde_json::to_vec(&report).map_err(|e| CliError::Protection(ContractError::Json(e)))?;
     write_output(out, &bytes)?;
     Ok(0)
 }
@@ -146,7 +350,7 @@ fn check_receipt(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
         return Err(CliError::Usage);
     }
     let previous: State = serde_json::from_value(serde_json::Value::String(a.pos[5].clone()))
-        .map_err(|e| CliError::Protection(swarm_protection_contract::Error::Json(e)))?;
+        .map_err(|e| CliError::Protection(ContractError::Json(e)))?;
     let raw_action =
         swarm_engine::read_command_file(Path::new(&a.pos[2])).map_err(CliError::CommandInput)?;
     let raw_receipt =
@@ -155,7 +359,7 @@ fn check_receipt(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
         let report = check_receipt_documents(&raw_action, &raw_receipt, &a.pos[4], previous)
             .map_err(CliError::Protection)?;
         let bytes = serde_json::to_vec(&report)
-            .map_err(|e| CliError::Protection(swarm_protection_contract::Error::Json(e)))?;
+            .map_err(|e| CliError::Protection(ContractError::Json(e)))?;
         write_output(out, &bytes)?;
         return Ok(0);
     }
@@ -172,8 +376,8 @@ fn check_receipt(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
         "authority": "not-established", "receipt_authenticity": "not-established",
         "effect": "not-established"
     });
-    let bytes = serde_json::to_vec(&value)
-        .map_err(|e| CliError::Protection(swarm_protection_contract::Error::Json(e)))?;
+    let bytes =
+        serde_json::to_vec(&value).map_err(|e| CliError::Protection(ContractError::Json(e)))?;
     write_output(out, &bytes)?;
     Ok(0)
 }

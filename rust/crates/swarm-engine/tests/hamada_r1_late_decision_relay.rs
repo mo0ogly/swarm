@@ -33,9 +33,11 @@ use swarm_engine::{
     DeputyInboxWitness, DeputyReceiptEnvelope, EvidencePieceDelivery, EvidenceReadEnvelope,
     HandoverDeliveryState, HandoverReconcileResult, LateDecisionRelayStore,
     LocalIdentityRegistry, LocalPrincipalIdentity, PlanningRequest, PlanningScope, PlanningState,
-    ProposalAction, ProposalOutcome, RecordedVerdict, RefusalReason, ScopeState,
-    SignedDecisionProposal, SignedDeputyReceipt, SignedReadRequest, Work,
-    PROPOSAL_ENVELOPE_SCHEMA_VERSION,
+    ProposalAction, ProposalOutcome, RecordedVerdict, RefusalReason, RevocationConflictKind,
+    RevocationOrderEnvelope, RevocationOutcome, ScopeState, SignedDecisionProposal,
+    SignedDeputyReceipt, SignedReadRequest, SignedRevocationOrder, Work,
+    LATE_DECISION_STORE_SCHEMA_VERSION, PROPOSAL_ENVELOPE_SCHEMA_VERSION,
+    REVOCATION_ORDER_SCHEMA_VERSION,
 };
 use swarm_hybrid_signature::SigningKey;
 
@@ -1592,4 +1594,637 @@ fn hamada_review_regressions_deputy_isolation_outsider_nonstale_subms_skew_and_s
     assert_eq!(metrics.relay_receipts.clock_anomalies.len(), 1);
     assert_eq!(metrics.relay_receipts.clock_anomalies[0].raw_delta_ms, -1);
     assert_eq!(metrics.relay_receipts.clock_anomalies[0].raw_delta_ns, -500_000);
+}
+
+#[test]
+fn hamada_r4_revocation_order_duplicate_policy_conflict_authority_and_late_proposal() {
+    let tmp = tempfile::tempdir().expect("isolated temp dir");
+
+    // 0a. Foreign DB with user_version = 1 (without v1 late-decision tables) must refuse
+    //     WITHOUT mutating to WAL.
+    let foreign_v1 = tmp.path().join("foreign-v1.sqlite3");
+    {
+        let conn = rusqlite::Connection::open(&foreign_v1).unwrap();
+        conn.execute_batch("PRAGMA journal_mode = DELETE; PRAGMA user_version = 1; CREATE TABLE alien(x INT);")
+            .unwrap();
+    }
+    let err = LateDecisionRelayStore::open(&foreign_v1).err().unwrap();
+    assert_eq!(err.code(), "late-decision-foreign-database");
+    assert!(!tmp.path().join("foreign-v1.sqlite3-wal").exists());
+    {
+        let conn = rusqlite::Connection::open(&foreign_v1).unwrap();
+        let mode: String = conn
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode.to_ascii_lowercase(), "delete");
+    }
+
+    // 0a-2. Foreign DB with user_version = 2 must ALSO refuse WITHOUT mutating to WAL.
+    let foreign_v2 = tmp.path().join("foreign-v2.sqlite3");
+    {
+        let conn = rusqlite::Connection::open(&foreign_v2).unwrap();
+        conn.execute_batch("PRAGMA journal_mode = DELETE; PRAGMA user_version = 2; CREATE TABLE alien(x INT);")
+            .unwrap();
+    }
+    let err = LateDecisionRelayStore::open(&foreign_v2).err().unwrap();
+    assert_eq!(err.code(), "late-decision-foreign-database");
+    assert!(!tmp.path().join("foreign-v2.sqlite3-wal").exists());
+    {
+        let conn = rusqlite::Connection::open(&foreign_v2).unwrap();
+        let mode: String = conn
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode.to_ascii_lowercase(), "delete");
+    }
+
+    // 0a-3. Epoch-1 DB with an extra colliding table must refuse WITHOUT mutating to WAL.
+    let colliding_v1 = tmp.path().join("colliding-v1.sqlite3");
+    {
+        let conn = rusqlite::Connection::open(&colliding_v1).unwrap();
+        conn.execute_batch(
+            "PRAGMA journal_mode = DELETE;
+            CREATE TABLE scope_mandates(x INT); CREATE TABLE scope_holder_history(x INT);
+            CREATE TABLE scope_evidence_readers(x INT); CREATE TABLE received_proposals(x INT);
+            CREATE TABLE evaluated_proposals(x INT); CREATE TABLE proposal_events(x INT);
+            CREATE TABLE evidence_pieces(x INT); CREATE TABLE evidence_read_audit(x INT);
+            CREATE TABLE revocation_orders(x INT);
+            PRAGMA main.user_version = 1;",
+        )
+        .unwrap();
+    }
+    let err = LateDecisionRelayStore::open(&colliding_v1).err().unwrap();
+    assert_eq!(err.code(), "late-decision-foreign-database");
+    assert!(!tmp.path().join("colliding-v1.sqlite3-wal").exists());
+    {
+        let conn = rusqlite::Connection::open(&colliding_v1).unwrap();
+        let mode: String = conn
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode.to_ascii_lowercase(), "delete");
+    }
+
+    // 0b. Authentic epoch-1 store upgrades additively to epoch 2, preserving existing rows.
+    let v1_upgrade_path = tmp.path().join("authentic-v1.sqlite3");
+    {
+        let conn = rusqlite::Connection::open(&v1_upgrade_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE scope_mandates (
+                work_id TEXT NOT NULL, scope_id TEXT NOT NULL, holder_principal_id TEXT NOT NULL,
+                generation INTEGER NOT NULL, scope_revision INTEGER NOT NULL, can_close INTEGER NOT NULL,
+                state TEXT NOT NULL, transferred_at TEXT, closed_by_proposal_id TEXT, closed_at TEXT,
+                PRIMARY KEY (work_id, scope_id)
+            );
+            CREATE TABLE scope_holder_history (
+                work_id TEXT NOT NULL, scope_id TEXT NOT NULL, holder_principal_id TEXT NOT NULL,
+                generation INTEGER NOT NULL, relayed_at TEXT NOT NULL,
+                PRIMARY KEY (work_id, scope_id, generation)
+            );
+            CREATE TABLE scope_evidence_readers (
+                work_id TEXT NOT NULL, scope_id TEXT NOT NULL, generation INTEGER NOT NULL,
+                principal_id TEXT NOT NULL, PRIMARY KEY (work_id, scope_id, generation, principal_id)
+            );
+            CREATE TABLE received_proposals (
+                proposal_id TEXT PRIMARY KEY, work_id TEXT NOT NULL, scope_id TEXT NOT NULL, received_at TEXT NOT NULL
+            );
+            CREATE TABLE evaluated_proposals (
+                proposal_id TEXT PRIMARY KEY, canonical_request_digest TEXT NOT NULL, work_id TEXT NOT NULL,
+                scope_id TEXT NOT NULL, author_principal_id TEXT NOT NULL, generation INTEGER NOT NULL,
+                scope_revision INTEGER NOT NULL, action TEXT NOT NULL, evidence_digest TEXT NOT NULL,
+                expires_at TEXT NOT NULL, evaluated_at TEXT NOT NULL, verdict TEXT NOT NULL,
+                refusal_reason TEXT, observed_current_generation INTEGER NOT NULL,
+                observed_current_holder TEXT NOT NULL, evidence_piece_id TEXT
+            );
+            CREATE TABLE proposal_events (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT, proposal_id TEXT NOT NULL, event_kind TEXT NOT NULL,
+                refusal_reason TEXT, recorded_at TEXT NOT NULL, canonical_request_digest TEXT NOT NULL
+            );
+            CREATE TABLE evidence_pieces (
+                piece_id TEXT PRIMARY KEY, proposal_id TEXT NOT NULL UNIQUE, work_id TEXT NOT NULL,
+                scope_id TEXT NOT NULL, source_author_id TEXT NOT NULL, observed_generation INTEGER NOT NULL,
+                relay_generation INTEGER NOT NULL, transferred_at TEXT NOT NULL, refusal_reason TEXT NOT NULL,
+                refused_at TEXT NOT NULL, evidence_digest TEXT NOT NULL, evidence_bytes BLOB NOT NULL,
+                internal_ack_at TEXT, delivery_state TEXT NOT NULL, last_transition_at TEXT NOT NULL,
+                receipt_id TEXT, receipt_deputy_id TEXT, receipt_verified_at TEXT, receipt_signature BLOB
+            );
+            CREATE TABLE evidence_read_audit (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT, piece_id TEXT NOT NULL, reader_principal_id TEXT NOT NULL,
+                authorized INTEGER NOT NULL, refusal_reason TEXT, observed_at TEXT NOT NULL
+            );
+            INSERT INTO scope_mandates VALUES (
+                'work-legacy', 'scope-legacy', 'holder-old', 1, 1, 1, 'open', NULL, NULL, NULL
+            );
+            PRAGMA main.user_version = 1;",
+        )
+        .unwrap();
+    }
+    {
+        let upgraded = LateDecisionRelayStore::open(&v1_upgrade_path).unwrap();
+        let preserved = upgraded
+            .scope_mandate("work-legacy", "scope-legacy")
+            .unwrap()
+            .expect("legacy mandate preserved after v1->v2 upgrade");
+        assert_eq!(preserved.holder_principal_id, "holder-old");
+        assert_eq!(preserved.generation, 1);
+    }
+    {
+        let conn = rusqlite::Connection::open(&v1_upgrade_path).unwrap();
+        let version: i64 = conn
+            .query_row("PRAGMA main.user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, LATE_DECISION_STORE_SCHEMA_VERSION);
+    }
+
+    // 1. Setup local hybrid identities: old holder, deputy, outsider, and dedicated revocation authority.
+    let (mut registry, old_key, deputy_key, outsider_key) = setup_registry();
+    let authority_key = key(55);
+    let second_deputy_key = key(66);
+    registry
+        .register(
+            LocalPrincipalIdentity::new("revocation-auth-1", authority_key.verifying_key())
+                .unwrap(),
+        )
+        .unwrap();
+    registry
+        .register(
+            LocalPrincipalIdentity::new("deputy-alt", second_deputy_key.verifying_key()).unwrap(),
+        )
+        .unwrap();
+
+    let path = db_path(&tmp);
+    let mut store = LateDecisionRelayStore::open(&path).unwrap();
+    let mut recipient = IndependentRecipientLedger::default();
+
+    store
+        .register_scope("work-r4", "scope-r4", "holder-old", 1, 1, true)
+        .unwrap();
+    store
+        .grant_revocation_authority(
+            "work-r4",
+            "scope-r4",
+            "revocation-auth-1",
+            "2026-12-26T10:00:00Z",
+        )
+        .unwrap();
+    assert_eq!(
+        store
+            .list_revocation_authorities("work-r4", "scope-r4")
+            .unwrap(),
+        vec!["revocation-auth-1".to_string()]
+    );
+
+    // 2. Unauthorized revocation attempt (valid signature from outsider / old holder),
+    //    unpinned principal, and tampered signature must fail with ZERO generation
+    //    transition and MUST NOT reserve order_id.
+    let unpinned_key = key(77);
+    let unpinned_env = RevocationOrderEnvelope {
+        schema_version: REVOCATION_ORDER_SCHEMA_VERSION,
+        order_id: "rev-order-r4-001".into(),
+        work_id: "work-r4".into(),
+        scope_id: "scope-r4".into(),
+        authority_principal_id: "ghost-authority".into(),
+        policy_version: "policy-v1".into(),
+        expected_current_generation: 1,
+        deputy_principal_id: "deputy-new".into(),
+        deputy_can_close: true,
+        extra_authorized_readers: vec![],
+        issued_at: "2026-12-26T10:00:50Z".into(),
+    };
+    let unpinned_signed = SignedRevocationOrder::sign(unpinned_env, &unpinned_key).unwrap();
+    let err = store
+        .apply_revocation_order(&unpinned_signed, "2026-12-26T10:00:51Z", &registry)
+        .err()
+        .unwrap();
+    assert_eq!(err.code(), "revocation-authority-unknown");
+
+    let mut tampered_sig = SignedRevocationOrder::sign(
+        RevocationOrderEnvelope {
+            schema_version: REVOCATION_ORDER_SCHEMA_VERSION,
+            order_id: "rev-order-r4-001".into(),
+            work_id: "work-r4".into(),
+            scope_id: "scope-r4".into(),
+            authority_principal_id: "revocation-auth-1".into(),
+            policy_version: "policy-v1".into(),
+            expected_current_generation: 1,
+            deputy_principal_id: "deputy-new".into(),
+            deputy_can_close: true,
+            extra_authorized_readers: vec![],
+            issued_at: "2026-12-26T10:00:55Z".into(),
+        },
+        &authority_key,
+    )
+    .unwrap();
+    tampered_sig.signature_bytes[0] ^= 0xff;
+    let err = store
+        .apply_revocation_order(&tampered_sig, "2026-12-26T10:00:56Z", &registry)
+        .err()
+        .unwrap();
+    assert_eq!(err.code(), "revocation-signature-invalid");
+
+    // Duplicate extra_authorized_readers must be rejected structurally.
+    let dup_reader_env = RevocationOrderEnvelope {
+        schema_version: REVOCATION_ORDER_SCHEMA_VERSION,
+        order_id: "rev-order-r4-001".into(),
+        work_id: "work-r4".into(),
+        scope_id: "scope-r4".into(),
+        authority_principal_id: "revocation-auth-1".into(),
+        policy_version: "policy-v1".into(),
+        expected_current_generation: 1,
+        deputy_principal_id: "deputy-new".into(),
+        deputy_can_close: true,
+        extra_authorized_readers: vec!["observer-a".into(), "observer-a".into()],
+        issued_at: "2026-12-26T10:00:57Z".into(),
+    };
+    assert_eq!(
+        dup_reader_env.validate_structure().err().unwrap().code(),
+        "revocation-reader-duplicate"
+    );
+
+    let unauth_env = RevocationOrderEnvelope {
+        schema_version: REVOCATION_ORDER_SCHEMA_VERSION,
+        order_id: "rev-order-r4-001".into(),
+        work_id: "work-r4".into(),
+        scope_id: "scope-r4".into(),
+        authority_principal_id: "outsider-bob".into(),
+        policy_version: "policy-v1".into(),
+        expected_current_generation: 1,
+        deputy_principal_id: "deputy-new".into(),
+        deputy_can_close: true,
+        extra_authorized_readers: vec![],
+        issued_at: "2026-12-26T10:01:00Z".into(),
+    };
+    let unauth_signed = SignedRevocationOrder::sign(unauth_env, &outsider_key).unwrap();
+    let err = store
+        .apply_revocation_order(&unauth_signed, "2026-12-26T10:01:05Z", &registry)
+        .err()
+        .unwrap();
+    assert_eq!(err.code(), "revocation-authority-not-granted");
+    assert_eq!(
+        store
+            .scope_mandate("work-r4", "scope-r4")
+            .unwrap()
+            .unwrap()
+            .generation,
+        1
+    );
+    assert!(store.revocation_order("rev-order-r4-001").unwrap().is_none());
+
+    // 3. Control: authorized authority applies revocation order #1 (first delivery).
+    let order_env = RevocationOrderEnvelope {
+        schema_version: REVOCATION_ORDER_SCHEMA_VERSION,
+        order_id: "rev-order-r4-001".into(),
+        work_id: "work-r4".into(),
+        scope_id: "scope-r4".into(),
+        authority_principal_id: "revocation-auth-1".into(),
+        policy_version: "policy-v1".into(),
+        expected_current_generation: 1,
+        deputy_principal_id: "deputy-new".into(),
+        deputy_can_close: true,
+        extra_authorized_readers: vec![],
+        issued_at: "2026-12-26T10:02:00Z".into(),
+    };
+    let signed_order = SignedRevocationOrder::sign(order_env.clone(), &authority_key).unwrap();
+    let first_outcome = store
+        .apply_revocation_order(&signed_order, "2026-12-26T10:02:05Z", &registry)
+        .unwrap();
+    let first_ack = match first_outcome {
+        RevocationOutcome::Applied { mandate, ack } => {
+            assert_eq!(mandate.holder_principal_id, "deputy-new");
+            assert_eq!(mandate.generation, 2);
+            assert_eq!(mandate.scope_revision, 2);
+            assert_eq!(ack.delivery_seq, 1);
+            assert!(!ack.is_duplicate);
+            assert_eq!(ack.policy_version, "policy-v1");
+            assert_eq!(ack.resulting_generation, 2);
+            ack
+        }
+        other => panic!("expected Applied, got {other:?}"),
+    };
+
+    // 4. Second identical delivery of the exact same revocation order (P1-08-Hamada-R4):
+    //    - ZERO additional generation transition (generation remains 2, scope_revision remains 2),
+    //    - second acknowledgement carries the EXACT SAME decision_id and resulting_generation,
+    //      with distinct ack_id, delivery_seq = 2, and is_duplicate = true.
+    let second_outcome = store
+        .apply_revocation_order(&signed_order, "2026-12-26T10:02:09Z", &registry)
+        .unwrap();
+    let second_ack = match second_outcome {
+        RevocationOutcome::Duplicate { mandate, ack } => {
+            assert_eq!(mandate.holder_principal_id, "deputy-new");
+            assert_eq!(mandate.generation, 2);
+            assert_eq!(mandate.scope_revision, 2);
+            assert_eq!(ack.order_id, first_ack.order_id);
+            assert_eq!(ack.decision_id, first_ack.decision_id);
+            assert_ne!(ack.ack_id, first_ack.ack_id);
+            assert_eq!(ack.delivery_seq, 2);
+            assert!(ack.is_duplicate);
+            assert_eq!(ack.policy_version, "policy-v1");
+            assert_eq!(ack.resulting_generation, 2);
+            ack
+        }
+        other => panic!("expected Duplicate, got {other:?}"),
+    };
+
+    // 4b. Re-signed identical envelope (fresh valid hybrid signature over identical
+    //     canonical envelope) must also produce Duplicate with same decision_id and
+    //     ZERO generation transition.
+    let resigned_order = SignedRevocationOrder::sign(order_env.clone(), &authority_key).unwrap();
+    let third_ack = match store
+        .apply_revocation_order(&resigned_order, "2026-12-26T10:02:11Z", &registry)
+        .unwrap()
+    {
+        RevocationOutcome::Duplicate { mandate, ack } => {
+            assert_eq!(mandate.generation, 2);
+            assert_eq!(ack.decision_id, first_ack.decision_id);
+            assert_eq!(ack.delivery_seq, 3);
+            assert!(ack.is_duplicate);
+            ack
+        }
+        other => panic!("expected Duplicate on re-signed identical envelope, got {other:?}"),
+    };
+    //    - refused as stale (StaleGeneration), persisted separately with a single logical piece,
+    //    - ZERO business closure on independent recipient ledger,
+    //    - deputy can read the preserved evidence piece and issue a signed receipt.
+    let late_evidence = b"late-soc-evidence-after-duplicate-revocation";
+    let late_proposal = make_proposal(
+        "prop-r4-late-close",
+        "work-r4",
+        "scope-r4",
+        "holder-old",
+        1,
+        1,
+        late_evidence,
+        "2026-12-26T12:00:00Z",
+        &old_key,
+    );
+    let late_outcome = store
+        .submit_proposal(
+            &late_proposal,
+            late_evidence,
+            "2026-12-26T10:02:20Z",
+            &registry,
+            &mut recipient,
+        )
+        .unwrap();
+    let piece_id = match late_outcome {
+        ProposalOutcome::Refused {
+            reason,
+            observed_generation,
+            current_generation,
+            evidence_piece_id,
+            ..
+        } => {
+            assert_eq!(reason, RefusalReason::StaleGeneration);
+            assert_eq!(observed_generation, 1);
+            assert_eq!(current_generation, 2);
+            evidence_piece_id.expect("evidence piece preserved for deputy")
+        }
+        other => panic!("expected Refused, got {other:?}"),
+    };
+    assert_eq!(recipient.closure_count("work-r4", "scope-r4"), 0);
+    assert_eq!(
+        store
+            .scope_mandate("work-r4", "scope-r4")
+            .unwrap()
+            .unwrap()
+            .state,
+        ScopeState::Open
+    );
+
+    // Deputy reads the preserved piece; old holder is refused.
+    let deputy_read = SignedReadRequest::sign(
+        EvidenceReadEnvelope {
+            piece_id: piece_id.clone(),
+            work_id: "work-r4".into(),
+            scope_id: "scope-r4".into(),
+            reader_principal_id: "deputy-new".into(),
+            requested_at: "2026-12-26T10:02:25Z".into(),
+        },
+        &deputy_key,
+    )
+    .unwrap();
+    let read_result = store
+        .read_evidence_piece(&deputy_read, &registry)
+        .unwrap();
+    assert_eq!(read_result.evidence_bytes, late_evidence);
+
+    let old_holder_read = SignedReadRequest::sign(
+        EvidenceReadEnvelope {
+            piece_id: piece_id.clone(),
+            work_id: "work-r4".into(),
+            scope_id: "scope-r4".into(),
+            reader_principal_id: "holder-old".into(),
+            requested_at: "2026-12-26T10:02:26Z".into(),
+        },
+        &old_key,
+    )
+    .unwrap();
+    let old_read_err = store
+        .read_evidence_piece(&old_holder_read, &registry)
+        .err()
+        .unwrap();
+    assert_eq!(old_read_err.code(), "reader-not-authorized-for-current-generation");
+
+    // 6. Counterexample (P1-08-Hamada-R4): same order_id with DIFFERENT policy_version
+    //    must raise explicit PolicyVersionConflict with ZERO generation transition and
+    //    ZERO mutation to the original revocation order or acknowledgements.
+    let mut conflicting_policy_env = order_env.clone();
+    conflicting_policy_env.policy_version = "policy-v2".into();
+    let conflicting_policy_order =
+        SignedRevocationOrder::sign(conflicting_policy_env, &authority_key).unwrap();
+    let policy_conflict = store
+        .apply_revocation_order(
+            &conflicting_policy_order,
+            "2026-12-26T10:02:30Z",
+            &registry,
+        )
+        .unwrap();
+    assert_eq!(
+        policy_conflict,
+        RevocationOutcome::PolicyVersionConflict {
+            order_id: "rev-order-r4-001".into(),
+            decision_id: first_ack.decision_id.clone(),
+            recorded_policy_version: "policy-v1".into(),
+            incoming_policy_version: "policy-v2".into(),
+            recorded_generation: 2,
+            current_generation: 2,
+        }
+    );
+
+    // 7. Counterexample: same order_id + same policy_version with DIFFERENT deputy
+    //    must raise explicit PayloadConflict with ZERO mutation.
+    let mut conflicting_payload_env = order_env.clone();
+    conflicting_payload_env.deputy_principal_id = "deputy-alt".into();
+    let conflicting_payload_order =
+        SignedRevocationOrder::sign(conflicting_payload_env, &authority_key).unwrap();
+    let payload_conflict = store
+        .apply_revocation_order(
+            &conflicting_payload_order,
+            "2026-12-26T10:02:35Z",
+            &registry,
+        )
+        .unwrap();
+    assert_eq!(
+        payload_conflict,
+        RevocationOutcome::PayloadConflict {
+            order_id: "rev-order-r4-001".into(),
+            decision_id: first_ack.decision_id.clone(),
+            policy_version: "policy-v1".into(),
+            recorded_generation: 2,
+            current_generation: 2,
+        }
+    );
+
+    // 8. Unauthorized outsider reusing existing order_id with different policy_version
+    //    must be refused without polluting revocation_conflicts.
+    let mut outsider_conflict_env = order_env.clone();
+    outsider_conflict_env.authority_principal_id = "outsider-bob".into();
+    outsider_conflict_env.policy_version = "policy-v9".into();
+    let outsider_conflict_order =
+        SignedRevocationOrder::sign(outsider_conflict_env, &outsider_key).unwrap();
+    let err = store
+        .apply_revocation_order(
+            &outsider_conflict_order,
+            "2026-12-26T10:02:38Z",
+            &registry,
+        )
+        .err()
+        .unwrap();
+    assert_eq!(err.code(), "revocation-authority-not-granted");
+
+    // 9. Revoking the authority's grant blocks BOTH new revocation orders AND
+    //    conflicting re-submissions of prior order_id (Finding 2: zero conflict-audit pollution).
+    assert!(store
+        .revoke_revocation_authority("work-r4", "scope-r4", "revocation-auth-1")
+        .unwrap());
+    let mut post_revoke_conflict_env = order_env.clone();
+    post_revoke_conflict_env.policy_version = "policy-v3".into();
+    let post_revoke_conflict =
+        SignedRevocationOrder::sign(post_revoke_conflict_env, &authority_key).unwrap();
+    let err = store
+        .apply_revocation_order(&post_revoke_conflict, "2026-12-26T10:02:39Z", &registry)
+        .err()
+        .unwrap();
+    assert_eq!(err.code(), "revocation-authority-not-granted");
+
+    let second_order_env = RevocationOrderEnvelope {
+        schema_version: REVOCATION_ORDER_SCHEMA_VERSION,
+        order_id: "rev-order-r4-002".into(),
+        work_id: "work-r4".into(),
+        scope_id: "scope-r4".into(),
+        authority_principal_id: "revocation-auth-1".into(),
+        policy_version: "policy-v2".into(),
+        expected_current_generation: 2,
+        deputy_principal_id: "deputy-alt".into(),
+        deputy_can_close: true,
+        extra_authorized_readers: vec![],
+        issued_at: "2026-12-26T10:02:40Z".into(),
+    };
+    let second_signed = SignedRevocationOrder::sign(second_order_env.clone(), &authority_key).unwrap();
+    let err = store
+        .apply_revocation_order(&second_signed, "2026-12-26T10:02:41Z", &registry)
+        .err()
+        .unwrap();
+    assert_eq!(err.code(), "revocation-authority-not-granted");
+
+    // 9b. Re-grant authority, check transition guards (expected generation mismatch,
+    //     same-holder deputy), then apply order_2 (gen 2 -> 3) and re-deliver order_1:
+    //     order_1 duplicate must report ack.resulting_generation == 2 while live
+    //     mandate stays at generation 3 (zero regression!).
+    store
+        .grant_revocation_authority("work-r4", "scope-r4", "revocation-auth-1", "2026-12-26T10:02:42Z")
+        .unwrap();
+    let mut bad_gen_env = second_order_env.clone();
+    bad_gen_env.order_id = "rev-order-r4-badgen".into();
+    bad_gen_env.expected_current_generation = 1;
+    let bad_gen_signed = SignedRevocationOrder::sign(bad_gen_env, &authority_key).unwrap();
+    assert_eq!(
+        store
+            .apply_revocation_order(&bad_gen_signed, "2026-12-26T10:02:43Z", &registry)
+            .err()
+            .unwrap()
+            .code(),
+        "revocation-expected-generation-mismatch"
+    );
+    let mut same_holder_env = second_order_env.clone();
+    same_holder_env.order_id = "rev-order-r4-same".into();
+    same_holder_env.deputy_principal_id = "deputy-new".into();
+    let same_holder_signed = SignedRevocationOrder::sign(same_holder_env, &authority_key).unwrap();
+    assert_eq!(
+        store
+            .apply_revocation_order(&same_holder_signed, "2026-12-26T10:02:44Z", &registry)
+            .err()
+            .unwrap()
+            .code(),
+        "relay-deputy-same-as-holder"
+    );
+    match store
+        .apply_revocation_order(&second_signed, "2026-12-26T10:02:45Z", &registry)
+        .unwrap()
+    {
+        RevocationOutcome::Applied { mandate, ack } => {
+            assert_eq!(mandate.holder_principal_id, "deputy-alt");
+            assert_eq!(mandate.generation, 3);
+            assert_eq!(ack.resulting_generation, 3);
+        }
+        other => panic!("expected Applied for second order, got {other:?}"),
+    }
+    let fourth_ack = match store
+        .apply_revocation_order(&signed_order, "2026-12-26T10:02:46Z", &registry)
+        .unwrap()
+    {
+        RevocationOutcome::Duplicate { mandate, ack } => {
+            assert_eq!(mandate.holder_principal_id, "deputy-alt");
+            assert_eq!(mandate.generation, 3);
+            assert_eq!(ack.decision_id, first_ack.decision_id);
+            assert_eq!(ack.resulting_generation, 2);
+            assert_eq!(ack.delivery_seq, 4);
+            assert!(ack.is_duplicate);
+            ack
+        }
+        other => panic!("expected Duplicate after subsequent relay, got {other:?}"),
+    };
+
+    // 10. Close & reopen SQLite store and verify independent authority ledger vs recipient ledger.
+    drop(store);
+    let reopened = LateDecisionRelayStore::open(&path).unwrap();
+    let mandate = reopened.scope_mandate("work-r4", "scope-r4").unwrap().unwrap();
+    assert_eq!(mandate.holder_principal_id, "deputy-alt");
+    assert_eq!(mandate.generation, 3);
+    assert_eq!(mandate.scope_revision, 3);
+    assert_eq!(mandate.state, ScopeState::Open);
+
+    let recorded_order = reopened
+        .revocation_order("rev-order-r4-001")
+        .unwrap()
+        .expect("applied revocation order persisted");
+    assert_eq!(recorded_order.decision_id, first_ack.decision_id);
+    assert_eq!(recorded_order.policy_version, "policy-v1");
+    assert_eq!(recorded_order.previous_generation, 1);
+    assert_eq!(recorded_order.resulting_generation, 2);
+
+    let acks = reopened
+        .revocation_acknowledgements("rev-order-r4-001")
+        .unwrap();
+    assert_eq!(acks.len(), 4);
+    assert_eq!(acks[0], first_ack);
+    assert_eq!(acks[1], second_ack);
+    assert_eq!(acks[2], third_ack);
+    assert_eq!(acks[3], fourth_ack);
+    assert!(acks.iter().all(|a| a.decision_id == first_ack.decision_id));
+    assert!(!acks[0].is_duplicate);
+    assert!(acks[1..].iter().all(|a| a.is_duplicate));
+
+    let conflicts = reopened.revocation_conflicts("rev-order-r4-001").unwrap();
+    assert_eq!(conflicts.len(), 2);
+    assert_eq!(
+        conflicts[0].conflict_kind,
+        RevocationConflictKind::PolicyVersionConflict
+    );
+    assert_eq!(conflicts[0].recorded_policy_version, "policy-v1");
+    assert_eq!(conflicts[0].incoming_policy_version, "policy-v2");
+    assert_eq!(
+        conflicts[1].conflict_kind,
+        RevocationConflictKind::PayloadConflict
+    );
+    assert_eq!(recipient.closure_count("work-r4", "scope-r4"), 0);
 }

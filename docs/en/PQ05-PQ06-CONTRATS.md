@@ -21,3 +21,9 @@ Isolated recipe (14 named tests `rec_01..rec_14`): [pq05-restoration-rec-14.json
 - **Role separation (`verify_role_separation`, `PRE-07`)**: distinguishes operator, `O-P` collector, independent witness, and `O-R` restoration owner, requires read-only custody outside restoration, and rejects indirect overlap (`RefusedIndirectOverlap`).
 
 Isolated recipe (3 named tests): [pq06-trace-conservation.json](../../tools/verification/recipes/pq06-trace-conservation.json).
+
+## Engine (`swarm-engine::pq_contracts`) and CLI (`swarm-rust protection`) Wiring
+
+- **Engine (`swarm_engine::pq_contracts`)**: `verify_paea_journal_trace_conservation` (Linux) enforces `report.schema_version == 1`, fails closed on `Uninitialized` (when the chain would otherwise validate), `Corrupt`, unverified or duplicate findings (`TraceError::InvalidEntry`), and downgrades to `GapOrTruncationDetected` whenever a verified durable journal effect lacks a matching `ProofLevel::ReceiverEffect` trace record.
+- **Offline CLI (`swarm-rust protection`)**: `pq05-restoration`, `pq06-trace-chain`, `pq06-receipt`, and `pq06-roles` (`--input FILE|- --json`) enforce `decode_strict_json` and emit structured JSON reports (`scope: "offline-data-only"`, `operational_authority_established: false`) or safe non-zero error codes on structurally invalid inputs.
+- Engine + CLI binary integration recipe: [pq03-pq06-runtime-cli-wiring.json](../../tools/verification/recipes/pq03-pq06-runtime-cli-wiring.json).

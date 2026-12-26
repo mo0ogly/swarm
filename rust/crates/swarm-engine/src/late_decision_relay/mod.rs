@@ -1,16 +1,23 @@
-//! Late decision refusal, cryptographic local identity binding, deputy evidence
-//! handover, and observable relay metrics (`SWARM-APEX-HAMADA-R1`, lots A1–A4).
+//! Late decision refusal, cryptographic local identity binding, signed mandate
+//! revocation orders, deputy evidence handover, and observable relay metrics
+//! (`SWARM-APEX-HAMADA-R1` lots A1–A4 and `P1-08-Hamada-R4`).
 //!
 //! # Scope and explicit limits
 //! - **A1 (Local identity & mandate)**: uses pinned local `ed25519+ml-dsa-65`
 //!   hybrid signatures (`swarm-hybrid-signature`) and `swarm-identity-contract`
 //!   local principals. SPIFFE workload identity is explicitly deferred. A valid
 //!   content digest (`SHA3-512`) never proves authorship; a valid signature never
-//!   grants closure or read authority without an active scope mandate.
+//!   grants closure, revocation, or read authority without an active grant.
 //! - **A2 (Durable refusal, replay & conflict)**: persists refused proposals
 //!   outside any rolled-back closure transaction, distinguishing valid acceptance,
 //!   accepted replay, refused replay, and payload conflict under a recorded ID.
 //!   Business closure is routed through an explicit [`BusinessRecipient`] trait.
+//! - **R4 (`P1-08-Hamada-R4` signed revocation orders)**: separates revocation
+//!   authority grants from mandate holders, enforces a single generation
+//!   transition across identical duplicate deliveries (recording distinct
+//!   acknowledgements sharing the same `decision_id`), and persists explicit
+//!   non-mutating conflicts on `order_id` reuse with a different `policy_version`
+//!   or modified envelope.
 //! - **A3 (Deputy handover)**: separates refusal persistence, internal engine
 //!   acknowledgement, authorized deputy read, interruption (`Unknown`), and
 //!   cryptographically verified deputy receipt.
@@ -33,9 +40,10 @@ pub mod store;
 pub use identity::{
     is_valid_sha3_512_hex, sha3_512_hex, DecisionProposalEnvelope, DeputyReceiptEnvelope,
     EvidenceReadEnvelope, LocalIdentityRegistry, LocalPrincipalIdentity, ProposalAction,
-    ProposalAuthFailure, SignedDecisionProposal, SignedDeputyReceipt, SignedReadRequest,
-    VerifiedAuthorship, LOCAL_PRINCIPAL_ISSUER, PROPOSAL_ENVELOPE_SCHEMA_VERSION,
-    PROPOSAL_SIGNATURE_DOMAIN, READ_REQUEST_SIGNATURE_DOMAIN, RECEIPT_SIGNATURE_DOMAIN,
+    ProposalAuthFailure, RevocationOrderEnvelope, SignedDecisionProposal, SignedDeputyReceipt,
+    SignedReadRequest, SignedRevocationOrder, VerifiedAuthorship, LOCAL_PRINCIPAL_ISSUER,
+    PROPOSAL_ENVELOPE_SCHEMA_VERSION, PROPOSAL_SIGNATURE_DOMAIN, READ_REQUEST_SIGNATURE_DOMAIN,
+    RECEIPT_SIGNATURE_DOMAIN, REVOCATION_ORDER_SCHEMA_VERSION, REVOCATION_ORDER_SIGNATURE_DOMAIN,
     SHA3_512_HEX_LEN,
 };
 pub use metrics::{
@@ -45,8 +53,10 @@ pub use metrics::{
 pub use store::{
     BusinessRecipient, DeputyInboxWitness, EvidencePieceDelivery, EvidencePieceRecord,
     EvidenceReadAuditEntry, HandoverDeliveryState, HandoverReconcileResult,
-    LateDecisionRelayStore, ProposalOutcome, RecordedVerdict, RefusalReason, ScopeMandate,
-    ScopeState, VerifiedEvidenceRead, LATE_DECISION_STORE_SCHEMA_VERSION,
+    LateDecisionRelayStore, ProposalOutcome, RecordedVerdict, RefusalReason,
+    RevocationAcknowledgement, RevocationConflictKind, RevocationConflictRecord,
+    RevocationOrderRecord, RevocationOutcome, ScopeMandate, ScopeState, VerifiedEvidenceRead,
+    LATE_DECISION_STORE_SCHEMA_VERSION,
 };
 
 /// Typed error preserving underlying causes, uncertain post-effect commit
@@ -69,6 +79,8 @@ pub enum LateDecisionError {
     InvalidTransition(&'static str),
     /// Unauthorized read or handover deputy claim.
     UnauthorizedReader(&'static str),
+    /// Unauthorized or unpinned revocation authority (`P1-08-Hamada-R4`).
+    UnauthorizedRevocation(&'static str),
     /// Invalid or conflicting deputy handover receipt.
     InvalidReceipt(&'static str),
     /// Stored SQLite state failed an integrity invariant or foreign-DB check.
@@ -121,6 +133,7 @@ impl LateDecisionError {
             | Self::NotFound(code)
             | Self::InvalidTransition(code)
             | Self::UnauthorizedReader(code)
+            | Self::UnauthorizedRevocation(code)
             | Self::InvalidReceipt(code)
             | Self::CorruptedState(code) => code,
             Self::SchemaVersion { .. } => "late-decision-schema-version-mismatch",

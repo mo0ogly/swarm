@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "id": "pq03-pq06-runtime-cli-wiring",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    "rust/crates/*/Cargo.toml",
+    "rust/crates/*/src/**/*",
+    "rust/crates/swarm-engine/config/**/*",
+    "rust/crates/swarm-cli/tests/protection_pq.rs",
+    "rust/crates/swarm-cli/tests/protection.rs",
+    "config/**/*",
+    "locales/en.json",
+    "version_history.json",
+    "tests/fixtures/paea_provisioning_request.json",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "tools/verification/recipe.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tests/fixture_area.py",
+    "docs/PQ03-PQ04-CONTRATS.md",
+    "docs/en/PQ03-PQ04-CONTRATS.md",
+    "docs/PQ05-PQ06-CONTRATS.md",
+    "docs/en/PQ05-PQ06-CONTRATS.md",
+    "tools/verification/recipes/pq03-pq06-runtime-cli-wiring.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "swarm-engine-pq03-pq06-bridge-unit",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "pq_contracts::tests::",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "pq03_engine_turn_guard_blocks_uncleared_private_prompt_and_allows_cleared_turn",
+        "pq04_engine_paea_bridge_catches_corrupt_uninitialized_split_brain_and_matches_exact",
+        "pq06_engine_trace_bridge_detects_omitted_durable_effect_and_verifies_covered_chain",
+        "3 passed; 0 failed; 0 ignored"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "swarm-cli-pq03-pq06-binary-integration",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-cli",
+        "--test",
+        "protection_pq",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "pq03_cli_disclosure_allows_valid_refuses_violations_and_rejects_duplicate_json_and_root",
+        "pq04_cli_order_and_reconcile_cover_verdicts_and_structural_errors",
+        "pq05_cli_restoration_evaluates_rec_variants_and_rejects_monotonic_violation",
+        "pq06_cli_trace_chain_receipt_and_roles_cover_valid_refusals_and_help",
+        "4 passed; 0 failed; 0 ignored"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

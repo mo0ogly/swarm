@@ -395,6 +395,8 @@ pub use root_store::{
 };
 #[cfg(target_os = "linux")]
 pub use root_store::TrustEnrollmentCallError;
+#[cfg(unix)]
+pub use root_store::{TrustEffectAdmission, TrustEffectAdmissionError};
 #[cfg(target_os = "linux")]
 pub use root_store::CurrentManagedGitPublication;
 #[cfg(target_os = "linux")]
@@ -454,6 +456,7 @@ mod operator_correction_request;
 pub use operator_correction_request::{decode_task_correction_request, TaskCorrectionRequest};
 mod instruction_learning;
 pub mod agent_identity_kernel;
+pub mod pq_contracts;
 mod memory_catalog;
 mod memory_files;
 mod memory_summary_selection;
@@ -978,9 +981,12 @@ pub use late_decision_relay::{
     HamadaWindowMetrics, HandoverDeliveryState, HandoverReconcileResult, LateDecisionError,
     LateDecisionRelayStore, LocalIdentityRegistry, LocalPrincipalIdentity, ProposalAction,
     ProposalAuthFailure, ProposalOutcome, RecordedVerdict, RefusalReason, RelayReceiptMetrics,
-    ScopeMandate, ScopeState, SignedDecisionProposal, SignedDeputyReceipt, SignedReadRequest,
+    RevocationAcknowledgement, RevocationConflictKind, RevocationConflictRecord,
+    RevocationOrderEnvelope, RevocationOrderRecord, RevocationOutcome, ScopeMandate, ScopeState,
+    SignedDecisionProposal, SignedDeputyReceipt, SignedReadRequest, SignedRevocationOrder,
     StaleProposalMetrics, UnreceiptedHandover, VerifiedAuthorship, VerifiedEvidenceRead,
     VerifiedHandoverDelay, LATE_DECISION_STORE_SCHEMA_VERSION, LOCAL_PRINCIPAL_ISSUER,
     PROPOSAL_ENVELOPE_SCHEMA_VERSION, PROPOSAL_SIGNATURE_DOMAIN, READ_REQUEST_SIGNATURE_DOMAIN,
-    RECEIPT_SIGNATURE_DOMAIN, SHA3_512_HEX_LEN,
+    RECEIPT_SIGNATURE_DOMAIN, REVOCATION_ORDER_SCHEMA_VERSION, REVOCATION_ORDER_SIGNATURE_DOMAIN,
+    SHA3_512_HEX_LEN,
 };

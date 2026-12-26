@@ -85,6 +85,7 @@ mod managed_worker_custody;
 #[cfg(target_os = "linux")]
 pub use managed_worker_custody::{ManagedWorkerCustodyObservation, SubmittedWorkerCustodyObservation, SubmittedWorkerRetirementPlan};
 mod trust_store;
+pub use trust_store::{TrustEffectAdmission, TrustEffectAdmissionError};
 #[cfg(target_os = "linux")]
 mod p02_invoice;
 #[cfg(target_os = "linux")]

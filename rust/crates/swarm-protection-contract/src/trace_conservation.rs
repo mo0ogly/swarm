@@ -341,7 +341,11 @@ pub fn verify_trace_chain(
 
 /// Receipt arrival observation for PQ06 missing/late receipt reconciliation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(
+    tag = "kind",
+    rename_all = "snake_case",
+    from = "ReceiptArrivalWire"
+)]
 pub enum ReceiptArrival {
     /// No receipt observed; effect remains unknown and blind replay is forbidden.
     Missing,
@@ -358,6 +362,51 @@ pub enum ReceiptArrival {
         receiver_confirmed: bool,
         prior_refusal_recorded: bool,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum ReceiptArrivalWire {
+    Missing {},
+    Timely {
+        intent_id: String,
+        receipt_digest: String,
+        receiver_confirmed: bool,
+    },
+    LateAfterRefusal {
+        intent_id: String,
+        receipt_digest: String,
+        receiver_confirmed: bool,
+        prior_refusal_recorded: bool,
+    },
+}
+
+impl From<ReceiptArrivalWire> for ReceiptArrival {
+    fn from(wire: ReceiptArrivalWire) -> Self {
+        match wire {
+            ReceiptArrivalWire::Missing {} => Self::Missing,
+            ReceiptArrivalWire::Timely {
+                intent_id,
+                receipt_digest,
+                receiver_confirmed,
+            } => Self::Timely {
+                intent_id,
+                receipt_digest,
+                receiver_confirmed,
+            },
+            ReceiptArrivalWire::LateAfterRefusal {
+                intent_id,
+                receipt_digest,
+                receiver_confirmed,
+                prior_refusal_recorded,
+            } => Self::LateAfterRefusal {
+                intent_id,
+                receipt_digest,
+                receiver_confirmed,
+                prior_refusal_recorded,
+            },
+        }
+    }
 }
 
 /// Outcome of reconciling a missing, timely, or late receipt.
@@ -708,6 +757,16 @@ mod tests {
         let missing = reconcile_trace_receipt("intent-pq06-1", &ReceiptArrival::Missing).unwrap();
         assert_eq!(missing.verdict, ReceiptReconcileVerdict::UnknownMissingReceipt);
         assert!(!missing.replay_permitted);
+
+        // Wire decoding accepts clean missing arrival and rejects unknown fields on unit/struct variants.
+        assert_eq!(
+            serde_json::from_str::<ReceiptArrival>(r#"{"kind":"missing"}"#).unwrap(),
+            ReceiptArrival::Missing
+        );
+        assert!(
+            serde_json::from_str::<ReceiptArrival>(r#"{"kind":"missing","unexpected":true}"#)
+                .is_err()
+        );
 
         // Timely confirmed receipt -> ReconciledTimelyEffect.
         let timely = reconcile_trace_receipt(

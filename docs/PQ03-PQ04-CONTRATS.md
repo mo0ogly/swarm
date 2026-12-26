@@ -27,3 +27,11 @@ Recette isolée : [pq03-preparation-outputs.json](../tools/verification/recipes/
 - `reconcile_independent_effect` valide l’intégrité de chaque entrée du grand livre (`seq > 0`, unicité de `seq`, identifiants/condensats valides, `authority_version > 0`), confronte **tous** les champs liés de l’accord sur `(before_seq, after_seq]` et distingue `AbsentVerified`, `CommittedExact`, `RefusedParameterSubstitution`, `RefusedOutOfWindow`, `RefusedDuplicateCommitment` et `UnknownIncompleteObservation` (jamais de succès vide sur observation incomplète ou registre corrompu).
 
 Recette isolée : [pq04-e1-ordering.json](../tools/verification/recipes/pq04-e1-ordering.json).
+
+## Raccordement moteur (`swarm-engine::pq_contracts`) et CLI (`swarm-rust protection`)
+
+- **Moteur (`swarm_engine::pq_contracts`)** :
+  - `evaluate_preparation_turn_disclosure` (via `TurnDisclosureInput`) inspecte directement un `PreparationTurn` moteur, conserve `envelope_policy_revision` pour détecter toute péremption (`PolicyRevisionStale`), et force `contains_private_prompt = true` dès que `turn.prompt` n’est pas vide (`PrivatePromptForbidden`).
+  - `reconcile_paea_journal_with_pq04` (Linux) exige `report.schema_version == 1`, refuse tout journal `Corrupt`, finding non vérifié ou doublon non cible (`InconsistentObservation`), remonte toute duplication ou substitution locale avant `UnknownIncompleteObservation`, refuse de convertir `Uninitialized` en `AbsentVerified`, et rejette toute divergence split-brain entre journal local et grand livre externe.
+- **CLI hors ligne (`swarm-rust protection`)** : `pq03-disclosure`, `pq04-order` et `pq04-reconcile` (`--input FICHIER|- --json`) appliquent `decode_strict_json` (rejet clés dupliquées/flottants/champs inconnus), renvoient un code d’erreur sûr non nul sur entrée structurellement invalide et un verdict JSON typé (`scope: "offline-data-only"`, `operational_authority_established: false`) sur entrée valide.
+- Recette d’intégration moteur + binaire CLI : [pq03-pq06-runtime-cli-wiring.json](../tools/verification/recipes/pq03-pq06-runtime-cli-wiring.json).

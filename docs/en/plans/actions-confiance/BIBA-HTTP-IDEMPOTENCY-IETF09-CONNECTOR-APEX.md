@@ -53,16 +53,26 @@ egress without Admin-managed policies, this slice delivers and verifies:
     retention; echoed header mismatch) and hardened `recipe.py check-portability`
     against hardcoded workstation/temp paths and `..` root escapes
     (`test_recipe_portability.py`, 5/5 tests).
+- **H05-Geoffrey-Swarm-R1 hardening (25 December 2026)**: `commit_approved` and
+  `commit_approved_at_revision` now execute `POST /effects` inside
+  `RootStore::with_trust_effect_bridge_commit` (held shared `reserve_trust(false)`
+  spanning PR #303's full preflight + auth-before-revision `expected_revision` +
+  bounded TCP exchange, with cleanup/outcome preservation via
+  `RefusedWithCleanup`/`CloseFailedAfterUse`). See
+  [H05-GEOFFREY-SWARM-R1.md](H05-GEOFFREY-SWARM-R1.md) for evidence and the
+  residual post-TCP window.
 - **Persisted `http_egress` operator policy & Biba Admin UI (26 December 2026)**:
   - Pure module [`http_egress.rs`](../../../../rust/crates/swarm-engine/src/trust/http_egress.rs)
     persisted in `.swarm/trust-actions.json` (`enabled`, `allowed_loopback_ports`,
     `io_timeout_ms`, `require_idempotency_key_echo`, technical bounds exposed in
     `policy_bounds.http_egress`: max 64 ports, max 300,000 ms, `loopback_only: true`;
     omission preserves historical `ConfigDigest` hashes).
-  - Enforced atomically before any TCP socket by `RootStore::trust_preflight_effect_bridge_for_port`
-    and consumed directly by `TrustLoopbackEffectBridge::for_policy_peer`
-    (fail-closed when omitted or disabled, zero hardcoded timeout, strict
-    echoed `Idempotency-Key` enforcement when enabled).
+  - Enforced atomically before any TCP socket under held shared reservation by
+    `RootStore::with_trust_effect_bridge_commit_for_port` and
+    `RootStore::trust_preflight_effect_bridge_for_port`, and consumed directly
+    by `TrustLoopbackEffectBridge::for_policy_peer` (fail-closed when omitted
+    or disabled, zero hardcoded timeout, strict echoed `Idempotency-Key`
+    enforcement when enabled).
   - Editable in Biba Administration (`web/trust-native.{html,js}`,
     `web/trust-workbench.js`, `locales/en.json` → `web/i18n-en.js`) and locked
     in `biba-http-idempotency.json` (6 steps).

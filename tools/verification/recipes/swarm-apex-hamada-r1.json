@@ -55,7 +55,8 @@
         "hamada_a3_handover_access_control_internal_ack_interruption_reconcile_and_resume",
         "hamada_a4_window_metrics_undefined_ratio_distinct_counts_unreceipted_and_clock_anomalies",
         "hamada_review_regressions_deputy_isolation_outsider_nonstale_subms_skew_and_safe_open",
-        "6 passed; 0 failed"
+        "hamada_r4_revocation_order_duplicate_policy_conflict_authority_and_late_proposal",
+        "7 passed; 0 failed"
       ],
       "required_stderr": []
     }
