@@ -1,6 +1,6 @@
 //! Local cryptographic identity and domain-separated signing for late-decision
-//! proposals, deputy evidence reads, and deputy handover receipts (`SWARM-APEX-HAMADA-R1`,
-//! lot A1).
+//! proposals, deputy evidence reads, deputy handover receipts, and mandate
+//! revocation orders (`SWARM-APEX-HAMADA-R1` lot A1 and `P1-08-Hamada-R4`).
 //!
 //! # Security boundary
 //! - A content digest (`SHA3-512`) identifies bytes only; it establishes neither
@@ -589,6 +589,8 @@ pub struct RevocationOrderEnvelope {
     /// Local principal ID of the authority issuing this revocation order.
     pub authority_principal_id: String,
     /// Explicit policy version under which this revocation order was evaluated.
+    /// Must satisfy `swarm_identity_contract::name` (ASCII `[A-Za-z0-9_-]`,
+    /// 1..=100 bytes, e.g. `"policy-v1"`).
     pub policy_version: String,
     /// Expected active mandate generation prior to applying this revocation order.
     pub expected_current_generation: i64,
@@ -608,7 +610,9 @@ impl RevocationOrderEnvelope {
     /// checking signatures, scope state, or revocation authority grants.
     ///
     /// Errors: returns [`LateDecisionError::InvalidInput`] on schema mismatch,
-    /// invalid identifiers, non-positive `expected_current_generation`, or
+    /// invalid identifiers (including `policy_version`, which must satisfy
+    /// `swarm_identity_contract::name`, ASCII `[A-Za-z0-9_-]`, 1..=100 bytes),
+    /// non-positive `expected_current_generation`, or
     /// duplicate reader entries, and [`LateDecisionError::Timestamp`] on
     /// invalid RFC 3339 `issued_at`.
     pub fn validate_structure(&self) -> Result<(), LateDecisionError> {

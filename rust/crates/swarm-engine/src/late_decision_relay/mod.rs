@@ -1,16 +1,23 @@
-//! Late decision refusal, cryptographic local identity binding, deputy evidence
-//! handover, and observable relay metrics (`SWARM-APEX-HAMADA-R1`, lots A1–A4).
+//! Late decision refusal, cryptographic local identity binding, signed mandate
+//! revocation orders, deputy evidence handover, and observable relay metrics
+//! (`SWARM-APEX-HAMADA-R1` lots A1–A4 and `P1-08-Hamada-R4`).
 //!
 //! # Scope and explicit limits
 //! - **A1 (Local identity & mandate)**: uses pinned local `ed25519+ml-dsa-65`
 //!   hybrid signatures (`swarm-hybrid-signature`) and `swarm-identity-contract`
 //!   local principals. SPIFFE workload identity is explicitly deferred. A valid
 //!   content digest (`SHA3-512`) never proves authorship; a valid signature never
-//!   grants closure or read authority without an active scope mandate.
+//!   grants closure, revocation, or read authority without an active grant.
 //! - **A2 (Durable refusal, replay & conflict)**: persists refused proposals
 //!   outside any rolled-back closure transaction, distinguishing valid acceptance,
 //!   accepted replay, refused replay, and payload conflict under a recorded ID.
 //!   Business closure is routed through an explicit [`BusinessRecipient`] trait.
+//! - **R4 (`P1-08-Hamada-R4` signed revocation orders)**: separates revocation
+//!   authority grants from mandate holders, enforces a single generation
+//!   transition across identical duplicate deliveries (recording distinct
+//!   acknowledgements sharing the same `decision_id`), and persists explicit
+//!   non-mutating conflicts on `order_id` reuse with a different `policy_version`
+//!   or modified envelope.
 //! - **A3 (Deputy handover)**: separates refusal persistence, internal engine
 //!   acknowledgement, authorized deputy read, interruption (`Unknown`), and
 //!   cryptographically verified deputy receipt.

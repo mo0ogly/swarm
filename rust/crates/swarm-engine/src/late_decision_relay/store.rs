@@ -1,6 +1,7 @@
-//! Durable SQLite store for late decisions, persistent refusals, conflict
-//! detection, access-controlled deputy evidence handovers, and A4 window
-//! metrics (`SWARM-APEX-HAMADA-R1`, lots A2–A4).
+//! Durable SQLite store for late decisions, persistent refusals, signed
+//! idempotent revocation orders, conflict detection, access-controlled deputy
+//! evidence handovers, and A4 window metrics (`SWARM-APEX-HAMADA-R1` lots A2–A4
+//! and `P1-08-Hamada-R4`).
 //!
 //! # Isolation boundary
 //! This store uses its own SQLite database file, completely separate from any
@@ -42,6 +43,21 @@ const V1_REQUIRED_TABLES: [&str; 8] = [
     "proposal_events",
     "evidence_pieces",
     "evidence_read_audit",
+];
+
+const V2_REQUIRED_TABLES: [&str; 12] = [
+    "scope_mandates",
+    "scope_holder_history",
+    "scope_evidence_readers",
+    "received_proposals",
+    "evaluated_proposals",
+    "proposal_events",
+    "evidence_pieces",
+    "evidence_read_audit",
+    "scope_revocation_authorities",
+    "revocation_orders",
+    "revocation_acknowledgements",
+    "revocation_conflicts",
 ];
 
 const SCHEMA_SQL: &str = r#"
@@ -790,7 +806,8 @@ fn deterministic_piece_id(proposal_id: &str, evidence_digest: &str) -> String {
     format!("piece-{}", &digest[..24])
 }
 
-/// Dedicated durable SQLite store implementing `SWARM-APEX-HAMADA-R1` lots A2–A4.
+/// Dedicated durable SQLite store implementing `SWARM-APEX-HAMADA-R1` lots A2–A4
+/// and `P1-08-Hamada-R4` signed revocation orders.
 pub struct LateDecisionRelayStore {
     conn: Connection,
 }
@@ -800,14 +817,18 @@ impl LateDecisionRelayStore {
     ///
     /// Preconditions: parent directory must exist and be writable; never point
     /// this at a live Swarm mission database.
-    /// Side effects: checks `PRAGMA main.user_version` (and that `sqlite_master`
-    /// is empty when `user_version == 0`) **before** executing any write pragma
-    /// such as `PRAGMA journal_mode = WAL`, so an existing foreign or
-    /// wrong-version database is refused without mutating its header or creating
-    /// WAL sidecar files.
+    /// Side effects: checks `PRAGMA main.user_version` and exact expected table
+    /// sets (`user_version == 0` must be empty; `user_version == 1` must match
+    /// the exact 8 epoch-1 tables; `user_version == 2` must match the exact 12
+    /// epoch-2 tables) **before** executing any write pragma such as
+    /// `PRAGMA journal_mode = WAL`, so any foreign, extra-table, or wrong-version
+    /// database is refused without mutating its header or creating WAL sidecar
+    /// files. Verified epoch-1 stores upgrade additively to epoch 2 inside an
+    /// `IMMEDIATE` transaction while preserving all epoch-1 rows.
     /// Errors: returns [`LateDecisionError::SchemaVersion`] on unexpected
-    /// `user_version`, or [`LateDecisionError::CorruptedState`] if a non-empty
-    /// database has `user_version == 0`.
+    /// `user_version`, or [`LateDecisionError::CorruptedState`]
+    /// (`"late-decision-foreign-database"`) when `sqlite_master` does not match
+    /// the exact expected schema for the observed `user_version`.
     pub fn open(path: &Path) -> Result<Self, LateDecisionError> {
         let mut conn = Connection::open(path)?;
         // Read-only pre-check BEFORE setting WAL so wrong-version or foreign DBs
@@ -827,8 +848,10 @@ impl LateDecisionRelayStore {
                 ));
             }
         } else if observed == 1 {
-            verify_v1_tables_on(&conn)?;
-        } else if observed != LATE_DECISION_STORE_SCHEMA_VERSION {
+            verify_exact_tables_on(&conn, &V1_REQUIRED_TABLES)?;
+        } else if observed == LATE_DECISION_STORE_SCHEMA_VERSION {
+            verify_exact_tables_on(&conn, &V2_REQUIRED_TABLES)?;
+        } else {
             return Err(LateDecisionError::SchemaVersion {
                 observed,
                 expected: LATE_DECISION_STORE_SCHEMA_VERSION,
@@ -860,12 +883,14 @@ impl LateDecisionRelayStore {
                     "PRAGMA main.user_version = {LATE_DECISION_STORE_SCHEMA_VERSION};"
                 ))?;
             } else if recheck == 1 {
-                verify_v1_tables_on(&tx)?;
+                verify_exact_tables_on(&tx, &V1_REQUIRED_TABLES)?;
                 tx.execute_batch(SCHEMA_V2_ADDITIVE_SQL)?;
                 tx.execute_batch(&format!(
                     "PRAGMA main.user_version = {LATE_DECISION_STORE_SCHEMA_VERSION};"
                 ))?;
-            } else if recheck != LATE_DECISION_STORE_SCHEMA_VERSION {
+            } else if recheck == LATE_DECISION_STORE_SCHEMA_VERSION {
+                verify_exact_tables_on(&tx, &V2_REQUIRED_TABLES)?;
+            } else {
                 return Err(LateDecisionError::SchemaVersion {
                     observed: recheck,
                     expected: LATE_DECISION_STORE_SCHEMA_VERSION,
@@ -2020,16 +2045,18 @@ impl LateDecisionRelayStore {
     ///   - Exact same canonical envelope → zero new generation transition; records
     ///     a second acknowledgement (`is_duplicate = true`) carrying the exact same
     ///     `decision_id` and `resulting_generation`, returning [`RevocationOutcome::Duplicate`].
-    ///   - Different `policy_version` (presented by the original issuer or a
-    ///     currently authorized revocation authority for the target scope) → zero
-    ///     mandate mutation; persists a durable conflict entry and returns
+    ///   - Different `policy_version` (presented by a principal currently holding
+    ///     an active `scope_revocation_authorities` grant for the target scope) →
+    ///     zero mandate mutation; persists a durable conflict entry and returns
     ///     [`RevocationOutcome::PolicyVersionConflict`].
-    ///   - Same `policy_version` with modified envelope fields → zero mandate
-    ///     mutation; persists a durable conflict entry and returns
+    ///   - Same `policy_version` with modified envelope fields (presented by a
+    ///     currently authorized revocation authority) → zero mandate mutation;
+    ///     persists a durable conflict entry and returns
     ///     [`RevocationOutcome::PayloadConflict`].
-    ///   - Unauthorized third principal colliding with an existing `order_id` →
-    ///     refused with [`LateDecisionError::UnauthorizedRevocation`] and zero
-    ///     mutation to `revocation_conflicts`.
+    ///   - Unauthorized or revoked principal colliding with an existing `order_id`
+    ///     via a mutated envelope → refused with
+    ///     [`LateDecisionError::UnauthorizedRevocation`] and zero mutation to
+    ///     `revocation_conflicts`.
     /// - If `order_id` is new: requires an active `scope_revocation_authorities`
     ///   grant for `(work_id, scope_id)`, open scope state, matching
     ///   `expected_current_generation`, and `deputy_principal_id != current_holder`.
@@ -2110,13 +2137,12 @@ impl LateDecisionRelayStore {
                     });
                 }
 
-                let is_authorized_for_conflict = verified_authority == existing.authority_principal_id
-                    || has_revocation_authority_on(
-                        &tx,
-                        &existing.work_id,
-                        &existing.scope_id,
-                        &verified_authority,
-                    )?;
+                let is_authorized_for_conflict = has_revocation_authority_on(
+                    &tx,
+                    &existing.work_id,
+                    &existing.scope_id,
+                    &verified_authority,
+                )?;
                 if !is_authorized_for_conflict {
                     return Err(LateDecisionError::UnauthorizedRevocation(
                         "revocation-authority-not-granted",
@@ -3089,7 +3115,10 @@ fn piece_record_from_row(row: &rusqlite::Row<'_>) -> Result<EvidencePieceRecord,
     })
 }
 
-fn verify_v1_tables_on(conn: &Connection) -> Result<(), LateDecisionError> {
+fn verify_exact_tables_on(
+    conn: &Connection,
+    expected: &[&str],
+) -> Result<(), LateDecisionError> {
     let mut present = BTreeSet::new();
     statement(
         conn,
@@ -3103,9 +3132,8 @@ fn verify_v1_tables_on(conn: &Connection) -> Result<(), LateDecisionError> {
             Ok(())
         },
     )?;
-    if !V1_REQUIRED_TABLES
-        .iter()
-        .all(|required| present.contains(*required))
+    if present.len() != expected.len()
+        || !expected.iter().all(|required| present.contains(*required))
     {
         return Err(LateDecisionError::CorruptedState(
             "late-decision-foreign-database",
@@ -3181,6 +3209,7 @@ fn make_revocation_decision_id(order_id: &str, canonical_envelope_digest: &str) 
 }
 
 fn make_revocation_ack_id(order_id: &str, delivery_seq: i64) -> String {
-    let digest = sha3_512_hex(order_id.as_bytes());
-    format!("revack-{}-{delivery_seq}", &digest[..16])
+    let material = format!("swarm-hamada-revack-v1\0{order_id}\0{delivery_seq}");
+    let digest = sha3_512_hex(material.as_bytes());
+    format!("revack-{}-{delivery_seq}", &digest[..24])
 }
