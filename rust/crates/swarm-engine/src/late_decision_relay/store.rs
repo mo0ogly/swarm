@@ -16,7 +16,7 @@ use time::OffsetDateTime;
 use super::{
     identity::{
         sha3_512_hex, LocalIdentityRegistry, ProposalAction, ProposalAuthFailure,
-        SignedDecisionProposal, SignedDeputyReceipt, SignedReadRequest,
+        SignedDecisionProposal, SignedDeputyReceipt, SignedReadRequest, SignedRevocationOrder,
     },
     metrics::{
         ClockAnomalyHandover, HamadaWindowMetrics, RelayReceiptMetrics, StaleProposalMetrics,
@@ -27,7 +27,22 @@ use super::{
 
 /// Technical SQLite `PRAGMA user_version` for the dedicated late-decision store.
 /// Protocol schema epoch only; unrelated to `RECORDED_COMMAND_SCHEMA_VERSION`.
-pub const LATE_DECISION_STORE_SCHEMA_VERSION: i64 = 1;
+///
+/// Epoch 2 adds durable revocation authority grants, idempotent revocation
+/// orders, separate delivery acknowledgements, and explicit conflict records
+/// (`P1-08-Hamada-R4`). Existing verified epoch-1 stores upgrade additively.
+pub const LATE_DECISION_STORE_SCHEMA_VERSION: i64 = 2;
+
+const V1_REQUIRED_TABLES: [&str; 8] = [
+    "scope_mandates",
+    "scope_holder_history",
+    "scope_evidence_readers",
+    "received_proposals",
+    "evaluated_proposals",
+    "proposal_events",
+    "evidence_pieces",
+    "evidence_read_audit",
+];
 
 const SCHEMA_SQL: &str = r#"
 CREATE TABLE IF NOT EXISTS scope_mandates (
@@ -127,6 +142,231 @@ CREATE TABLE IF NOT EXISTS evidence_read_audit (
     observed_at TEXT NOT NULL
 );
 "#;
+
+const SCHEMA_V2_ADDITIVE_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS scope_revocation_authorities (
+    work_id TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    principal_id TEXT NOT NULL,
+    granted_at TEXT NOT NULL,
+    PRIMARY KEY (work_id, scope_id, principal_id)
+);
+
+CREATE TABLE IF NOT EXISTS revocation_orders (
+    order_id TEXT PRIMARY KEY,
+    decision_id TEXT NOT NULL UNIQUE,
+    work_id TEXT NOT NULL,
+    scope_id TEXT NOT NULL,
+    authority_principal_id TEXT NOT NULL,
+    policy_version TEXT NOT NULL,
+    canonical_envelope_digest TEXT NOT NULL,
+    previous_holder_id TEXT NOT NULL,
+    previous_generation INTEGER NOT NULL,
+    deputy_principal_id TEXT NOT NULL,
+    deputy_can_close INTEGER NOT NULL,
+    resulting_generation INTEGER NOT NULL,
+    resulting_scope_revision INTEGER NOT NULL,
+    issued_at TEXT NOT NULL,
+    applied_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS revocation_acknowledgements (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    ack_id TEXT NOT NULL UNIQUE,
+    order_id TEXT NOT NULL,
+    decision_id TEXT NOT NULL,
+    delivery_seq INTEGER NOT NULL,
+    is_duplicate INTEGER NOT NULL,
+    policy_version TEXT NOT NULL,
+    resulting_generation INTEGER NOT NULL,
+    acknowledged_at TEXT NOT NULL,
+    UNIQUE(order_id, delivery_seq)
+);
+
+CREATE TABLE IF NOT EXISTS revocation_conflicts (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_id TEXT NOT NULL,
+    decision_id TEXT NOT NULL,
+    conflict_kind TEXT NOT NULL,
+    recorded_policy_version TEXT NOT NULL,
+    incoming_policy_version TEXT NOT NULL,
+    recorded_digest TEXT NOT NULL,
+    incoming_digest TEXT NOT NULL,
+    authority_principal_id TEXT NOT NULL,
+    observed_at TEXT NOT NULL
+);
+"#;
+
+/// Persisted acknowledgement returned for each identical delivery of an applied
+/// revocation order (`P1-08-Hamada-R4`).
+///
+/// The first delivery sets `delivery_seq = 1` and `is_duplicate = false`; any
+/// subsequent identical delivery records a new acknowledgement (`delivery_seq >= 2`,
+/// `is_duplicate = true`) carrying the exact same `decision_id` and
+/// `resulting_generation` without triggering a second generation transition.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RevocationAcknowledgement {
+    /// Stable unique identifier of this delivery acknowledgement.
+    pub ack_id: String,
+    /// Originating revocation order identifier.
+    pub order_id: String,
+    /// Stable identifier of the single applied revocation decision.
+    pub decision_id: String,
+    /// 1-based monotonic delivery sequence for `order_id`.
+    pub delivery_seq: i64,
+    /// `false` on initial application, `true` on every identical duplicate delivery.
+    pub is_duplicate: bool,
+    /// Policy version bound to the recorded decision.
+    pub policy_version: String,
+    /// Single generation reached by applying this revocation decision.
+    pub resulting_generation: i64,
+    /// RFC 3339 timestamp when this delivery was acknowledged.
+    pub acknowledged_at: String,
+}
+
+/// Persisted authority record of an applied revocation order (`P1-08-Hamada-R4`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RevocationOrderRecord {
+    /// Revocation order identifier.
+    pub order_id: String,
+    /// Stable decision identifier shared across all acknowledgements of `order_id`.
+    pub decision_id: String,
+    /// Target work identifier.
+    pub work_id: String,
+    /// Target scope identifier.
+    pub scope_id: String,
+    /// Authenticated authority principal ID that issued the revocation order.
+    pub authority_principal_id: String,
+    /// Explicit policy version bound to the order.
+    pub policy_version: String,
+    /// Domain-separated SHA3-512 digest of the canonical order envelope.
+    pub canonical_envelope_digest: String,
+    /// Superseded holder principal ID prior to revocation.
+    pub previous_holder_id: String,
+    /// Superseded mandate generation prior to revocation.
+    pub previous_generation: i64,
+    /// Designated deputy principal ID after revocation.
+    pub deputy_principal_id: String,
+    /// Whether the deputy was granted scope closure authority.
+    pub deputy_can_close: bool,
+    /// Single resulting mandate generation after revocation.
+    pub resulting_generation: i64,
+    /// Single resulting scope revision after revocation.
+    pub resulting_scope_revision: i64,
+    /// Issuance timestamp carried by the signed envelope.
+    pub issued_at: String,
+    /// Timestamp when the store applied the revocation transition.
+    pub applied_at: String,
+}
+
+/// Classification of a conflicting revocation order reusing an existing `order_id`
+/// (`P1-08-Hamada-R4`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RevocationConflictKind {
+    /// Same `order_id` presented with a different `policy_version`.
+    PolicyVersionConflict,
+    /// Same `order_id` and same `policy_version`, but modified envelope fields.
+    PayloadConflict,
+}
+
+impl RevocationConflictKind {
+    /// Stable snake_case identifier stored in SQLite.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::PolicyVersionConflict => "policy_version_conflict",
+            Self::PayloadConflict => "payload_conflict",
+        }
+    }
+
+    fn parse(raw: &str) -> Result<Self, LateDecisionError> {
+        match raw {
+            "policy_version_conflict" => Ok(Self::PolicyVersionConflict),
+            "payload_conflict" => Ok(Self::PayloadConflict),
+            _ => Err(LateDecisionError::CorruptedState(
+                "revocation-conflict-kind-unknown",
+            )),
+        }
+    }
+}
+
+/// Durable audit record of a rejected conflicting revocation order (`P1-08-Hamada-R4`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RevocationConflictRecord {
+    /// Conflicting revocation order identifier.
+    pub order_id: String,
+    /// Decision identifier of the original applied order preserved unchanged.
+    pub decision_id: String,
+    /// Specific conflict class (policy version mismatch vs other payload mutation).
+    pub conflict_kind: RevocationConflictKind,
+    /// Policy version stored on the original applied order.
+    pub recorded_policy_version: String,
+    /// Policy version carried by the rejected incoming order.
+    pub incoming_policy_version: String,
+    /// Canonical envelope digest of the original applied order.
+    pub recorded_digest: String,
+    /// Canonical envelope digest of the rejected incoming order.
+    pub incoming_digest: String,
+    /// Authenticated authority principal ID that presented the conflicting order.
+    pub authority_principal_id: String,
+    /// RFC 3339 timestamp when the conflict was observed.
+    pub observed_at: String,
+}
+
+/// Outcome returned by [`LateDecisionRelayStore::apply_revocation_order`]
+/// (`P1-08-Hamada-R4`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RevocationOutcome {
+    /// First delivery of a valid authorized revocation order: executed exactly
+    /// one generation transition and recorded acknowledgement #1 (`is_duplicate = false`).
+    Applied {
+        /// Updated scope mandate after the single generation transition.
+        mandate: ScopeMandate,
+        /// Initial delivery acknowledgement (`delivery_seq = 1`, `is_duplicate = false`).
+        ack: RevocationAcknowledgement,
+    },
+    /// Identical subsequent delivery of an already-applied revocation order:
+    /// executed zero new transitions and recorded a distinct acknowledgement
+    /// carrying the exact same `decision_id` with `is_duplicate = true`.
+    Duplicate {
+        /// Current persisted scope mandate (unmodified by this duplicate delivery).
+        mandate: ScopeMandate,
+        /// Duplicate delivery acknowledgement (`delivery_seq >= 2`, `is_duplicate = true`).
+        ack: RevocationAcknowledgement,
+    },
+    /// Explicit conflict: incoming order reused an applied `order_id` with a
+    /// different `policy_version`. Zero state mutation to scope mandate or
+    /// original order; durable conflict audit entry persisted.
+    PolicyVersionConflict {
+        /// Colliding revocation order identifier.
+        order_id: String,
+        /// Original applied decision identifier preserved unchanged.
+        decision_id: String,
+        /// Policy version recorded on the original applied order.
+        recorded_policy_version: String,
+        /// Conflicting policy version carried by the incoming order.
+        incoming_policy_version: String,
+        /// Generation produced by the original applied decision.
+        recorded_generation: i64,
+        /// Current live generation of the scope (unmodified).
+        current_generation: i64,
+    },
+    /// Explicit conflict: incoming order reused an applied `order_id` and the
+    /// same `policy_version`, but modified other signed envelope fields. Zero
+    /// state mutation to scope mandate or original order; durable conflict audit
+    /// entry persisted.
+    PayloadConflict {
+        /// Colliding revocation order identifier.
+        order_id: String,
+        /// Original applied decision identifier preserved unchanged.
+        decision_id: String,
+        /// Policy version shared by both orders.
+        policy_version: String,
+        /// Generation produced by the original applied decision.
+        recorded_generation: i64,
+        /// Current live generation of the scope (unmodified).
+        current_generation: i64,
+    },
+}
 
 /// Lifecycle state of a tracked scope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -586,6 +826,8 @@ impl LateDecisionRelayStore {
                     "late-decision-foreign-database",
                 ));
             }
+        } else if observed == 1 {
+            verify_v1_tables_on(&conn)?;
         } else if observed != LATE_DECISION_STORE_SCHEMA_VERSION {
             return Err(LateDecisionError::SchemaVersion {
                 observed,
@@ -613,6 +855,13 @@ impl LateDecisionRelayStore {
                     ));
                 }
                 tx.execute_batch(SCHEMA_SQL)?;
+                tx.execute_batch(SCHEMA_V2_ADDITIVE_SQL)?;
+                tx.execute_batch(&format!(
+                    "PRAGMA main.user_version = {LATE_DECISION_STORE_SCHEMA_VERSION};"
+                ))?;
+            } else if recheck == 1 {
+                verify_v1_tables_on(&tx)?;
+                tx.execute_batch(SCHEMA_V2_ADDITIVE_SQL)?;
                 tx.execute_batch(&format!(
                     "PRAGMA main.user_version = {LATE_DECISION_STORE_SCHEMA_VERSION};"
                 ))?;
@@ -1657,6 +1906,508 @@ impl LateDecisionRelayStore {
         load_mandate_on(&self.conn, work_id, scope_id)
     }
 
+    /// Grant explicit scope-level revocation authority to `principal_id`
+    /// (`P1-08-Hamada-R4`).
+    ///
+    /// Preconditions: `work_id`, `scope_id`, and `principal_id` must satisfy
+    /// `swarm_identity_contract::name`, `granted_at` must be valid RFC 3339,
+    /// and `(work_id, scope_id)` must already be registered.
+    /// Side effects: idempotently inserts into `scope_revocation_authorities`
+    /// (preserving the original `granted_at` if already present). Does not
+    /// grant scope closure or evidence read rights.
+    pub fn grant_revocation_authority(
+        &mut self,
+        work_id: &str,
+        scope_id: &str,
+        principal_id: &str,
+        granted_at: &str,
+    ) -> Result<(), LateDecisionError> {
+        if !swarm_identity_contract::name(work_id.as_bytes())
+            || !swarm_identity_contract::name(scope_id.as_bytes())
+            || !swarm_identity_contract::name(principal_id.as_bytes())
+        {
+            return Err(LateDecisionError::InvalidInput(
+                "revocation-grant-identity-invalid",
+            ));
+        }
+        parse_rfc3339(granted_at, "revocation-grant-at-invalid")?;
+
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let result = (|| -> Result<(), LateDecisionError> {
+            if load_mandate_on(&tx, work_id, scope_id)?.is_none() {
+                return Err(LateDecisionError::NotFound("revocation-scope-not-found"));
+            }
+            statement(
+                &tx,
+                "INSERT OR IGNORE INTO scope_revocation_authorities (
+                    work_id, scope_id, principal_id, granted_at
+                 ) VALUES (?1, ?2, ?3, ?4)",
+                |stmt| {
+                    stmt.execute(params![work_id, scope_id, principal_id, granted_at])?;
+                    Ok(())
+                },
+            )?;
+            Ok(())
+        })();
+        finish_tx(tx, result)
+    }
+
+    /// Revoke scope-level revocation authority from `principal_id`
+    /// (`P1-08-Hamada-R4`).
+    ///
+    /// Returns `true` if a grant existed and was removed, `false` if none existed.
+    /// Preserves all previously recorded revocation orders and acknowledgements.
+    pub fn revoke_revocation_authority(
+        &mut self,
+        work_id: &str,
+        scope_id: &str,
+        principal_id: &str,
+    ) -> Result<bool, LateDecisionError> {
+        if !swarm_identity_contract::name(work_id.as_bytes())
+            || !swarm_identity_contract::name(scope_id.as_bytes())
+            || !swarm_identity_contract::name(principal_id.as_bytes())
+        {
+            return Err(LateDecisionError::InvalidInput(
+                "revocation-revoke-identity-invalid",
+            ));
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let result = statement(
+            &tx,
+            "DELETE FROM scope_revocation_authorities
+             WHERE work_id = ?1 AND scope_id = ?2 AND principal_id = ?3",
+            |stmt| Ok(stmt.execute(params![work_id, scope_id, principal_id])? > 0),
+        );
+        finish_tx(tx, result)
+    }
+
+    /// List all principals currently holding revocation authority for
+    /// `(work_id, scope_id)`, ordered deterministically by principal ID.
+    pub fn list_revocation_authorities(
+        &self,
+        work_id: &str,
+        scope_id: &str,
+    ) -> Result<Vec<String>, LateDecisionError> {
+        statement(
+            &self.conn,
+            "SELECT principal_id FROM scope_revocation_authorities
+             WHERE work_id = ?1 AND scope_id = ?2
+             ORDER BY principal_id ASC",
+            |stmt| {
+                let mut rows = stmt.query(params![work_id, scope_id])?;
+                let mut out = Vec::new();
+                while let Some(row) = rows.next()? {
+                    out.push(row.get(0)?);
+                }
+                Ok(out)
+            },
+        )
+    }
+
+    /// Apply a signed mandate revocation and relay order (`P1-08-Hamada-R4`).
+    ///
+    /// Enforces cryptographic authority separation, single generation transition
+    /// across duplicate deliveries, and explicit conflict detection when the same
+    /// `order_id` is reused with a different `policy_version` or modified payload:
+    /// - Verifies the issuer's hybrid `ed25519+ml-dsa-65` signature against
+    ///   `registry` before touching durable state; unpinned or invalidly signed
+    ///   orders fail with zero state mutation and never reserve `order_id`.
+    /// - If `order_id` was already applied:
+    ///   - Exact same canonical envelope → zero new generation transition; records
+    ///     a second acknowledgement (`is_duplicate = true`) carrying the exact same
+    ///     `decision_id` and `resulting_generation`, returning [`RevocationOutcome::Duplicate`].
+    ///   - Different `policy_version` (presented by the original issuer or a
+    ///     currently authorized revocation authority for the target scope) → zero
+    ///     mandate mutation; persists a durable conflict entry and returns
+    ///     [`RevocationOutcome::PolicyVersionConflict`].
+    ///   - Same `policy_version` with modified envelope fields → zero mandate
+    ///     mutation; persists a durable conflict entry and returns
+    ///     [`RevocationOutcome::PayloadConflict`].
+    ///   - Unauthorized third principal colliding with an existing `order_id` →
+    ///     refused with [`LateDecisionError::UnauthorizedRevocation`] and zero
+    ///     mutation to `revocation_conflicts`.
+    /// - If `order_id` is new: requires an active `scope_revocation_authorities`
+    ///   grant for `(work_id, scope_id)`, open scope state, matching
+    ///   `expected_current_generation`, and `deputy_principal_id != current_holder`.
+    ///   Atomically increments `generation` and `scope_revision` once, records
+    ///   holder history and deputy reader grants, persists `revocation_orders`,
+    ///   and records acknowledgement #1 (`is_duplicate = false`).
+    ///
+    /// Limits: local pinned identity and local SQLite atomicity only; external
+    /// transport delivery and SPIFFE federation remain out of scope.
+    pub fn apply_revocation_order(
+        &mut self,
+        order: &SignedRevocationOrder,
+        received_at: &str,
+        registry: &LocalIdentityRegistry,
+    ) -> Result<RevocationOutcome, LateDecisionError> {
+        let verified_authority = order.verify_identity(registry)?;
+        parse_rfc3339(received_at, "revocation-received-at-invalid")?;
+        let env = &order.envelope;
+        let incoming_digest = env.canonical_envelope_digest()?;
+
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let result = (|| -> Result<RevocationOutcome, LateDecisionError> {
+            if let Some(existing) = load_revocation_order_on(&tx, &env.order_id)? {
+                let current = load_mandate_on(&tx, &existing.work_id, &existing.scope_id)?
+                    .ok_or(LateDecisionError::CorruptedState(
+                        "revocation-order-scope-missing",
+                    ))?;
+                if existing.canonical_envelope_digest == incoming_digest {
+                    let prev_seq: i64 = statement(
+                        &tx,
+                        "SELECT COALESCE(MAX(delivery_seq), 0)
+                         FROM revocation_acknowledgements
+                         WHERE order_id = ?1",
+                        |stmt| Ok(stmt.query_row([&existing.order_id], |row| row.get(0))?),
+                    )?;
+                    if prev_seq <= 0 {
+                        return Err(LateDecisionError::CorruptedState(
+                            "revocation-initial-ack-missing",
+                        ));
+                    }
+                    let next_seq = prev_seq.checked_add(1).ok_or(
+                        LateDecisionError::InvalidInput("revocation-ack-seq-overflow"),
+                    )?;
+                    let ack_id = make_revocation_ack_id(&existing.order_id, next_seq);
+                    statement(
+                        &tx,
+                        "INSERT INTO revocation_acknowledgements (
+                            ack_id, order_id, decision_id, delivery_seq, is_duplicate,
+                            policy_version, resulting_generation, acknowledged_at
+                         ) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?7)",
+                        |stmt| {
+                            stmt.execute(params![
+                                &ack_id,
+                                &existing.order_id,
+                                &existing.decision_id,
+                                next_seq,
+                                &existing.policy_version,
+                                existing.resulting_generation,
+                                received_at,
+                            ])?;
+                            Ok(())
+                        },
+                    )?;
+                    return Ok(RevocationOutcome::Duplicate {
+                        mandate: current,
+                        ack: RevocationAcknowledgement {
+                            ack_id,
+                            order_id: existing.order_id,
+                            decision_id: existing.decision_id,
+                            delivery_seq: next_seq,
+                            is_duplicate: true,
+                            policy_version: existing.policy_version,
+                            resulting_generation: existing.resulting_generation,
+                            acknowledged_at: received_at.to_string(),
+                        },
+                    });
+                }
+
+                let is_authorized_for_conflict = verified_authority == existing.authority_principal_id
+                    || has_revocation_authority_on(
+                        &tx,
+                        &existing.work_id,
+                        &existing.scope_id,
+                        &verified_authority,
+                    )?;
+                if !is_authorized_for_conflict {
+                    return Err(LateDecisionError::UnauthorizedRevocation(
+                        "revocation-authority-not-granted",
+                    ));
+                }
+
+                let conflict_kind = if existing.policy_version != env.policy_version {
+                    RevocationConflictKind::PolicyVersionConflict
+                } else {
+                    RevocationConflictKind::PayloadConflict
+                };
+                statement(
+                    &tx,
+                    "INSERT INTO revocation_conflicts (
+                        order_id, decision_id, conflict_kind, recorded_policy_version,
+                        incoming_policy_version, recorded_digest, incoming_digest,
+                        authority_principal_id, observed_at
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    |stmt| {
+                        stmt.execute(params![
+                            &existing.order_id,
+                            &existing.decision_id,
+                            conflict_kind.as_str(),
+                            &existing.policy_version,
+                            &env.policy_version,
+                            &existing.canonical_envelope_digest,
+                            &incoming_digest,
+                            &verified_authority,
+                            received_at,
+                        ])?;
+                        Ok(())
+                    },
+                )?;
+                return match conflict_kind {
+                    RevocationConflictKind::PolicyVersionConflict => {
+                        Ok(RevocationOutcome::PolicyVersionConflict {
+                            order_id: existing.order_id,
+                            decision_id: existing.decision_id,
+                            recorded_policy_version: existing.policy_version,
+                            incoming_policy_version: env.policy_version.clone(),
+                            recorded_generation: existing.resulting_generation,
+                            current_generation: current.generation,
+                        })
+                    }
+                    RevocationConflictKind::PayloadConflict => {
+                        Ok(RevocationOutcome::PayloadConflict {
+                            order_id: existing.order_id,
+                            decision_id: existing.decision_id,
+                            policy_version: existing.policy_version,
+                            recorded_generation: existing.resulting_generation,
+                            current_generation: current.generation,
+                        })
+                    }
+                };
+            }
+
+            let current = load_mandate_on(&tx, &env.work_id, &env.scope_id)?
+                .ok_or(LateDecisionError::NotFound("revocation-scope-not-found"))?;
+            if !has_revocation_authority_on(&tx, &env.work_id, &env.scope_id, &verified_authority)? {
+                return Err(LateDecisionError::UnauthorizedRevocation(
+                    "revocation-authority-not-granted",
+                ));
+            }
+            if current.state != ScopeState::Open {
+                return Err(LateDecisionError::InvalidTransition(
+                    "revocation-scope-already-closed",
+                ));
+            }
+            if current.generation != env.expected_current_generation {
+                return Err(LateDecisionError::InvalidTransition(
+                    "revocation-expected-generation-mismatch",
+                ));
+            }
+            if current.holder_principal_id == env.deputy_principal_id {
+                return Err(LateDecisionError::InvalidInput(
+                    "relay-deputy-same-as-holder",
+                ));
+            }
+
+            let next_generation = current
+                .generation
+                .checked_add(1)
+                .ok_or(LateDecisionError::InvalidInput("relay-generation-overflow"))?;
+            let next_revision = current
+                .scope_revision
+                .checked_add(1)
+                .ok_or(LateDecisionError::InvalidInput("relay-revision-overflow"))?;
+
+            let mut readers = BTreeSet::new();
+            readers.insert(env.deputy_principal_id.clone());
+            for reader in &env.extra_authorized_readers {
+                readers.insert(reader.clone());
+            }
+
+            statement(
+                &tx,
+                "INSERT INTO scope_holder_history (
+                    work_id, scope_id, holder_principal_id, generation, relayed_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5)",
+                |stmt| {
+                    stmt.execute(params![
+                        &env.work_id,
+                        &env.scope_id,
+                        &current.holder_principal_id,
+                        current.generation,
+                        received_at,
+                    ])?;
+                    Ok(())
+                },
+            )?;
+            statement(
+                &tx,
+                "UPDATE scope_mandates
+                 SET holder_principal_id = ?3,
+                     generation = ?4,
+                     scope_revision = ?5,
+                     can_close = ?6,
+                     transferred_at = ?7
+                 WHERE work_id = ?1 AND scope_id = ?2",
+                |stmt| {
+                    stmt.execute(params![
+                        &env.work_id,
+                        &env.scope_id,
+                        &env.deputy_principal_id,
+                        next_generation,
+                        next_revision,
+                        i64::from(env.deputy_can_close),
+                        received_at,
+                    ])?;
+                    Ok(())
+                },
+            )?;
+            for reader in &readers {
+                statement(
+                    &tx,
+                    "INSERT INTO scope_evidence_readers (work_id, scope_id, generation, principal_id)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    |stmt| {
+                        stmt.execute(params![&env.work_id, &env.scope_id, next_generation, reader])?;
+                        Ok(())
+                    },
+                )?;
+            }
+
+            let decision_id = make_revocation_decision_id(&env.order_id, &incoming_digest);
+            let ack_id = make_revocation_ack_id(&env.order_id, 1);
+            statement(
+                &tx,
+                "INSERT INTO revocation_orders (
+                    order_id, decision_id, work_id, scope_id, authority_principal_id,
+                    policy_version, canonical_envelope_digest, previous_holder_id,
+                    previous_generation, deputy_principal_id, deputy_can_close,
+                    resulting_generation, resulting_scope_revision, issued_at, applied_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                |stmt| {
+                    stmt.execute(params![
+                        &env.order_id,
+                        &decision_id,
+                        &env.work_id,
+                        &env.scope_id,
+                        &verified_authority,
+                        &env.policy_version,
+                        &incoming_digest,
+                        &current.holder_principal_id,
+                        current.generation,
+                        &env.deputy_principal_id,
+                        i64::from(env.deputy_can_close),
+                        next_generation,
+                        next_revision,
+                        &env.issued_at,
+                        received_at,
+                    ])?;
+                    Ok(())
+                },
+            )?;
+            statement(
+                &tx,
+                "INSERT INTO revocation_acknowledgements (
+                    ack_id, order_id, decision_id, delivery_seq, is_duplicate,
+                    policy_version, resulting_generation, acknowledged_at
+                 ) VALUES (?1, ?2, ?3, 1, 0, ?4, ?5, ?6)",
+                |stmt| {
+                    stmt.execute(params![
+                        &ack_id,
+                        &env.order_id,
+                        &decision_id,
+                        &env.policy_version,
+                        next_generation,
+                        received_at,
+                    ])?;
+                    Ok(())
+                },
+            )?;
+
+            let updated_mandate = load_mandate_on(&tx, &env.work_id, &env.scope_id)?
+                .ok_or(LateDecisionError::CorruptedState("relayed-scope-missing"))?;
+            Ok(RevocationOutcome::Applied {
+                mandate: updated_mandate,
+                ack: RevocationAcknowledgement {
+                    ack_id,
+                    order_id: env.order_id.clone(),
+                    decision_id,
+                    delivery_seq: 1,
+                    is_duplicate: false,
+                    policy_version: env.policy_version.clone(),
+                    resulting_generation: next_generation,
+                    acknowledged_at: received_at.to_string(),
+                },
+            })
+        })();
+        finish_tx(tx, result)
+    }
+
+    /// Read the durable authority record for an applied revocation order.
+    pub fn revocation_order(
+        &self,
+        order_id: &str,
+    ) -> Result<Option<RevocationOrderRecord>, LateDecisionError> {
+        load_revocation_order_on(&self.conn, order_id)
+    }
+
+    /// List all persisted delivery acknowledgements for `order_id` in monotonic
+    /// `delivery_seq` order (`P1-08-Hamada-R4`).
+    pub fn revocation_acknowledgements(
+        &self,
+        order_id: &str,
+    ) -> Result<Vec<RevocationAcknowledgement>, LateDecisionError> {
+        statement(
+            &self.conn,
+            "SELECT ack_id, order_id, decision_id, delivery_seq, is_duplicate,
+                    policy_version, resulting_generation, acknowledged_at
+             FROM revocation_acknowledgements
+             WHERE order_id = ?1
+             ORDER BY delivery_seq ASC, seq ASC",
+            |stmt| {
+                let mut rows = stmt.query([order_id])?;
+                let mut out = Vec::new();
+                while let Some(row) = rows.next()? {
+                    let is_dup: i64 = row.get(4)?;
+                    out.push(RevocationAcknowledgement {
+                        ack_id: row.get(0)?,
+                        order_id: row.get(1)?,
+                        decision_id: row.get(2)?,
+                        delivery_seq: row.get(3)?,
+                        is_duplicate: is_dup != 0,
+                        policy_version: row.get(5)?,
+                        resulting_generation: row.get(6)?,
+                        acknowledged_at: row.get(7)?,
+                    });
+                }
+                Ok(out)
+            },
+        )
+    }
+
+    /// List all persisted conflict audit entries observed for `order_id` in
+    /// chronological insertion order (`P1-08-Hamada-R4`).
+    pub fn revocation_conflicts(
+        &self,
+        order_id: &str,
+    ) -> Result<Vec<RevocationConflictRecord>, LateDecisionError> {
+        statement(
+            &self.conn,
+            "SELECT order_id, decision_id, conflict_kind, recorded_policy_version,
+                    incoming_policy_version, recorded_digest, incoming_digest,
+                    authority_principal_id, observed_at
+             FROM revocation_conflicts
+             WHERE order_id = ?1
+             ORDER BY seq ASC",
+            |stmt| {
+                let mut rows = stmt.query([order_id])?;
+                let mut out = Vec::new();
+                while let Some(row) = rows.next()? {
+                    let kind_raw: String = row.get(2)?;
+                    out.push(RevocationConflictRecord {
+                        order_id: row.get(0)?,
+                        decision_id: row.get(1)?,
+                        conflict_kind: RevocationConflictKind::parse(&kind_raw)?,
+                        recorded_policy_version: row.get(3)?,
+                        incoming_policy_version: row.get(4)?,
+                        recorded_digest: row.get(5)?,
+                        incoming_digest: row.get(6)?,
+                        authority_principal_id: row.get(7)?,
+                        observed_at: row.get(8)?,
+                    });
+                }
+                Ok(out)
+            },
+        )
+    }
+
     /// Read metadata for a preserved evidence piece by `piece_id`.
     pub fn evidence_piece(
         &self,
@@ -2336,4 +3087,100 @@ fn piece_record_from_row(row: &rusqlite::Row<'_>) -> Result<EvidencePieceRecord,
         receipt_deputy_id: row.get(15)?,
         receipt_verified_at: row.get(16)?,
     })
+}
+
+fn verify_v1_tables_on(conn: &Connection) -> Result<(), LateDecisionError> {
+    let mut present = BTreeSet::new();
+    statement(
+        conn,
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+        |stmt| {
+            let mut rows = stmt.query([])?;
+            while let Some(row) = rows.next()? {
+                let name: String = row.get(0)?;
+                present.insert(name);
+            }
+            Ok(())
+        },
+    )?;
+    if !V1_REQUIRED_TABLES
+        .iter()
+        .all(|required| present.contains(*required))
+    {
+        return Err(LateDecisionError::CorruptedState(
+            "late-decision-foreign-database",
+        ));
+    }
+    Ok(())
+}
+
+fn has_revocation_authority_on(
+    conn: &Connection,
+    work_id: &str,
+    scope_id: &str,
+    principal_id: &str,
+) -> Result<bool, LateDecisionError> {
+    statement(
+        conn,
+        "SELECT 1 FROM scope_revocation_authorities
+         WHERE work_id = ?1 AND scope_id = ?2 AND principal_id = ?3",
+        |stmt| {
+            Ok(stmt
+                .query_row(params![work_id, scope_id, principal_id], |row| {
+                    row.get::<_, i64>(0)
+                })
+                .optional()?
+                .is_some())
+        },
+    )
+}
+
+fn load_revocation_order_on(
+    conn: &Connection,
+    order_id: &str,
+) -> Result<Option<RevocationOrderRecord>, LateDecisionError> {
+    statement(
+        conn,
+        "SELECT order_id, decision_id, work_id, scope_id, authority_principal_id,
+                policy_version, canonical_envelope_digest, previous_holder_id,
+                previous_generation, deputy_principal_id, deputy_can_close,
+                resulting_generation, resulting_scope_revision, issued_at, applied_at
+         FROM revocation_orders
+         WHERE order_id = ?1",
+        |stmt| {
+            let mut rows = stmt.query([order_id])?;
+            let Some(row) = rows.next()? else {
+                return Ok(None);
+            };
+            let deputy_can_close: i64 = row.get(10)?;
+            Ok(Some(RevocationOrderRecord {
+                order_id: row.get(0)?,
+                decision_id: row.get(1)?,
+                work_id: row.get(2)?,
+                scope_id: row.get(3)?,
+                authority_principal_id: row.get(4)?,
+                policy_version: row.get(5)?,
+                canonical_envelope_digest: row.get(6)?,
+                previous_holder_id: row.get(7)?,
+                previous_generation: row.get(8)?,
+                deputy_principal_id: row.get(9)?,
+                deputy_can_close: deputy_can_close != 0,
+                resulting_generation: row.get(11)?,
+                resulting_scope_revision: row.get(12)?,
+                issued_at: row.get(13)?,
+                applied_at: row.get(14)?,
+            }))
+        },
+    )
+}
+
+fn make_revocation_decision_id(order_id: &str, canonical_envelope_digest: &str) -> String {
+    let material = format!("swarm-hamada-revdec-v1\0{order_id}\0{canonical_envelope_digest}");
+    let digest = sha3_512_hex(material.as_bytes());
+    format!("revdec-{}", &digest[..24])
+}
+
+fn make_revocation_ack_id(order_id: &str, delivery_seq: i64) -> String {
+    let digest = sha3_512_hex(order_id.as_bytes());
+    format!("revack-{}-{delivery_seq}", &digest[..16])
 }
