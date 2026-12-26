@@ -232,6 +232,9 @@ def result_checks(db, scope, plan_path, plan, rows):
     except (OSError, ValueError, TypeError, RuntimeError):
         return [{"check": "result_source_changed"}], info, ({}, {}, None)
     checks = source_checks(sources)
+    # Linked notes govern waiting. Only a matching handoff confirms a graph
+    # receipt, and graph_check propagates missing inputs along declared edges.
+    confirmed = set()
     info["independent_sources"] = len(sources)
     opened = [task for task, row in criteria.items() if row.get("proof") == desktop.KIND
               and not (row["state"] == "delivered" and delivered(db, scope, task, row["revision"], row["receipt"]))]
@@ -257,6 +260,7 @@ def result_checks(db, scope, plan_path, plan, rows):
                     info.setdefault("start_reported", []).append(ref)
         if state == "delivered":
             if delivered(db, scope, task, revision, row["receipt"]):
+                confirmed.add(task)
                 continue
             code = "result_receipt_mismatch"
         elif state in ("human", "external"):
@@ -268,9 +272,6 @@ def result_checks(db, scope, plan_path, plan, rows):
             code = "result_not_planned" if task not in plan and task not in rows else "result_unconfirmed"
         checks.append(dict(task=task, revision=revision, check=code))
     if any("unit" in row for row in criteria.values()):
-        refused = {item.get("task") for item in checks}
-        confirmed = {t for t, r in criteria.items() if r["state"] == "delivered"
-                     and t not in refused and None not in refused}
         issues, info["graph"] = graph_check.audit(criteria, confirmed)
         checks.extend(issues)
     return checks, info, (criteria, sources, assessment)

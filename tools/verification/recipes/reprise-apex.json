@@ -153,6 +153,7 @@
       "required_stderr": [
         "test_missing_and_hooks",
         "test_return_requires_receipt",
+        "test_source_drift_keeps_independent_graph_receipts",
         "test_no_wait_on_substituted_hold",
         "test_external_only_if_exact",
         "test_loss_or_revision_change",
@@ -163,7 +164,7 @@
         "test_idle_turns_without_submit",
         "test_wait_drift_and_new_ready",
         "test_idle_wait_process_and_policy",
-        "Ran 12 tests in ",
+        "Ran 13 tests in ",
         "\nOK\n"
       ]
     },

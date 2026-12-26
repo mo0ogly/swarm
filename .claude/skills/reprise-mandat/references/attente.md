@@ -55,4 +55,8 @@ Relire la fiche et vérifier la stabilité de la référence avant de [lier les 
 
 Une source changée ou inaccessible impose le code 3 de `pending --next --require-wait`. Lire `result_input_changed` ou `result_input_unavailable` et retrouver la fiche par `source_index` (position à partir de 1 dans les chemins triés par Python). Relire le contenu et les résultats originaux avant de décider. Si une nouvelle tentative est attribuée, la consigner avec le reçu attendu et le témoin du producteur quand il est disponible. Mettre à jour la projection et vérifier sa relecture avant de réviser la référence. Une source perdue ne peut être ignorée pour rétablir l’attente.
 
+Le contrôle des fiches associées porte sur l’attente du fil. Le compteur `plan_check.graph` vérifie séparément chaque remise du registre à sa révision. Une fiche modifiée ou indisponible laisse les reçus indépendants vérifiables. Un reçu absent ou différent bloque son unité et les consommateurs déclarés dans `requires`. Même avec tous les reçus vérifiés, l’attente reste refusée tant que la fiche exige un rapprochement.
+
+**EN** · A changed or unavailable linked note blocks waiting. The graph still checks each receipt against its delivery revision. A missing or mismatched receipt blocks that unit and its declared consumers.
+
 Une empreinte stable ne prouve ni le contenu ni son authenticité. Sans `sources`, le contrôle historique reste limité aux entrées déclarées. Une alerte ne réveille pas un client fermé. Le rappel ne divulgue aucun chemin et ne confère aucun droit.

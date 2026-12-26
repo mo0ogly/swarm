@@ -86,6 +86,49 @@ class CriteriaTests(unittest.TestCase):
         review_wait(self, self.row["task"], "actual")
         self.assertTrue(self.check()['wait_allowed'])
 
+    def test_source_drift_keeps_independent_graph_receipts(self):
+        """A missing or changed note blocks waiting, even when the graph is complete."""
+        from wait_watch import identity
+
+        source = self.root / "linked.md"
+        source.write_text("original")
+        unit = dict(role="worker", input="source", output="proof", scope="fixture",
+                    check="receipt", impact="contained", requires=[], verdict="pass",
+                    first_action="read", evidence="trace")
+        producer = dict(self.row, state="delivered", revision=2, receipt="actual", unit=unit)
+        edge = dict(task=producer["task"], revision=2, output="proof")
+        consumer = dict(producer, task="consumer", receipt="second",
+                        unit=dict(unit, requires=[edge]))
+        for row in (producer, consumer):
+            record(self.db, *self.scope, row["task"], 1, "ready", "mandate")
+            self.cli("handoff", "--task", row["task"], "--revision", "1",
+                     "--receipt", row["receipt"])
+
+        def bind(first, *args):
+            """Pin the same linked note alongside the two fixture deliveries."""
+            self.contract(dict(self.a, result="outside"), first, consumer)
+            lines = self.criteria.read_text().splitlines()
+            lines[1] = json.dumps(dict(json.loads(lines[1]), sources={str(source): identity(str(source))}))
+            self.criteria.write_text("\n".join(lines) + "\n")
+            return self.pin(*args)["criteria_sha256"]
+
+        pin = bind(dict(producer, receipt="wrong"))
+        self.assertEqual(self.check()["graph"]["accepted"], 0)
+        self.assertIn("graph_wait_input", str(self.check()["checks"]))
+        bind(producer, "--previous-sha256", pin)
+        self.assertEqual(self.check()["graph"]["accepted"], 2)
+
+        for change, reason in ((lambda: source.write_text("updated note"), "result_input_changed"),
+                               (source.unlink, "result_input_unavailable")):
+            change()
+            view = self.cli("pending", "--next", "--require-wait", code=3)
+            check = view["plan_check"]
+            self.assertEqual(check["graph"], dict(declared=2, accepted=2, review=0))
+            self.assertEqual(check["checks"], [dict(source_index=1, check=reason)])
+            self.assertFalse(check["wait_allowed"])
+            self.assertEqual(view["coordination"]["sources"], [1])
+            self.assertEqual(view["ready"], [])
+
     def test_no_wait_on_substituted_hold(self):
         """A matching external dependency cannot silently replace a required result."""
         self.contract(dict(self.a, state="required", result="independent proof"))
