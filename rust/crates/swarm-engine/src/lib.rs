@@ -970,3 +970,18 @@ mod anchored_artifact;
 
 #[cfg(target_os = "linux")]
 pub use root_store::MissionDiscoveryObservation;
+
+pub mod late_decision_relay;
+pub use late_decision_relay::{
+    is_valid_sha3_512_hex, observe_work_planning_fence, sha3_512_hex, BusinessRecipient,
+    ClockAnomalyHandover, DecisionProposalEnvelope, DeputyInboxWitness, DeputyReceiptEnvelope,
+    EvidencePieceDelivery, EvidencePieceRecord, EvidenceReadAuditEntry, EvidenceReadEnvelope,
+    HamadaWindowMetrics, HandoverDeliveryState, HandoverReconcileResult, LateDecisionError,
+    LateDecisionRelayStore, LocalIdentityRegistry, LocalPrincipalIdentity, ProposalAction,
+    ProposalAuthFailure, ProposalOutcome, RecordedVerdict, RefusalReason, RelayReceiptMetrics,
+    ScopeMandate, ScopeState, SignedDecisionProposal, SignedDeputyReceipt, SignedReadRequest,
+    StaleProposalMetrics, UnreceiptedHandover, VerifiedAuthorship, VerifiedEvidenceRead,
+    VerifiedHandoverDelay, LATE_DECISION_STORE_SCHEMA_VERSION, LOCAL_PRINCIPAL_ISSUER,
+    PROPOSAL_ENVELOPE_SCHEMA_VERSION, PROPOSAL_SIGNATURE_DOMAIN, READ_REQUEST_SIGNATURE_DOMAIN,
+    RECEIPT_SIGNATURE_DOMAIN, SHA3_512_HEX_LEN,
+};

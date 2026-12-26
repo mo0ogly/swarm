@@ -1,0 +1,65 @@
+# APEX — `SWARM-APEX-HAMADA-R1` : décision tardive, preuve et relais (lots A1–A4)
+
+25 décembre 2026 · [English](../../en/plans/actions-confiance/SWARM-APEX-HAMADA-R1.md) · [Méthode APEX](../../../.claude/skills/apex/SKILL.md)
+
+## 1. Contexte et arbitrage Swarm 00
+
+Suite à l'arbitrage documentaire rendu par Swarm 00 le 23 décembre 2026 à 23 h 09
+(fiche Obsidian `APEX Swarm — Décision tardive, preuve et relais — Hamada R1`),
+le scénario cible traite une proposition de clôture produite avant un relais de
+mandat qui arrive deux fois après le relais avec une pièce justificative nouvelle :
+
+- l'ancien titulaire a perdu le droit de clore ;
+- le refus de clôture doit être conservé durablement sans effet métier indu ;
+- la pièce nouvelle doit être conservée en un seul exemplaire logique, consultable
+  par le seul suppléant habilité, avec preuve de remise distincte de la clôture et
+  de l'acquittement interne ;
+- deux mesures observables sur fenêtre commune doivent distinguer taux indéfini,
+  rejeux, conflits, remises sans reçu et anomalies d'horloge.
+
+Le scénario expérimental Lite `P1-08-Hamada-R2` reste distinct et différé.
+
+## 2. Comparaison d'architecture (APEX)
+
+| Critère | Voie A : muter `Work` / `PlanningRequest` et SQLite v37 (`recorded_command.rs`) | Voie B (retenue) : module cohésif `late_decision_relay` + base SQLite dédiée + pont `observe_work_planning_fence` |
+| --- | --- | --- |
+| Exactitude et séparation | Une transaction de clôture annulée (`rollback`) efface le refus ; mélanger la trace de refus au même chemin contredit A3. | Trace de refus et remise au suppléant persistées dans un magasin SQLite dédié hors transaction de clôture annulée. |
+| Identité locale (A1) | `planning_decision::fence` compare un titulaire auto-déclaré ; modifier son filaire casserait la parité Go et les tests existants. | Identité locale épinglée (`swarm-identity-contract` + signatures hybrides `ed25519+ml-dsa-65` de `swarm-hybrid-signature` + SHA3-512), avec pont explicite `observe_work_planning_fence` sur `planning_decision::fence`. SPIFFE reste explicitement différé. |
+| Compatibilité | Risque de collision avec `EngineSettings` v57, `A52`, `RECORDED_COMMAND_SCHEMA_VERSION = 37` et les travaux concurrents. | Zéro modification de `EngineSettings` v57, du schéma SQLite 37 ou des lots actifs `A52`/`MAST`/`PQ`. |
+| Politiques opérateur | Risque d'introduire des délais/fenêtres implicites dans le moteur. | Aucun délai, tentative ou plafond caché : clés, mandats, horodatages et bornes de fenêtre sont fournis explicitement. |
+
+## 3. Matrice exigences / preuves (A1–A4)
+
+| Lot | Exigence | Contrat implémenté (`swarm-engine::late_decision_relay`) | Test nommé (`hamada_r1_late_decision_relay.rs`) |
+| --- | --- | --- | --- |
+| **A1** | Identité locale hybride et séparation intégrité / auteur / fraîcheur / droit de clôture (SPIFFE différé) | `LocalPrincipalIdentity`, `LocalIdentityRegistry`, `SignedDecisionProposal` (`ed25519+ml-dsa-65` + `SHA3-512`), contrôle strict `evaluated_at < expires_at` et contrôle de mandat courant (`holder`, `generation`, `scope_revision`, `can_close`). | `hamada_a1_local_identity_digest_signature_freshness_and_authority_separation` |
+| **A2** | Témoin valide, rejeu accepté, refus conservé durablement après relais, répétition identique (`ReplayRefused`), conflit sur ID enregistré (`Conflict`), effet destinataire séparé | `LateDecisionRelayStore::submit_proposal`, `BusinessRecipient` (invoqué uniquement sur clôture autorisée initiale), persistance SQLite vérifiée après fermeture/réouverture, pont réel `observe_work_planning_fence` sur `planning_decision::fence`. | `hamada_a2_valid_control_accepted_replay_durable_refusal_replay_and_conflicts`, `hamada_a2_real_work_planning_fence_bridge_refuses_stale_holder_without_mutating_work` |
+| **A3** | Trace de refus distincte, conservation unique, lecture restreinte au seul suppléant habilité, acquittement interne ≠ reçu, interruption `Unknown` puis réconciliation/reprise | `evidence_pieces`, `evidence_read_audit`, `record_internal_ack`, `read_evidence_piece` (requête signée hybride), `reconcile_or_resume_handover` + `DeputyInboxWitness`, `SignedDeputyReceipt` (`ed25519+ml-dsa-65`). | `hamada_a3_handover_access_control_internal_ack_interruption_reconcile_and_resume` |
+| **A4** | Deux mesures sur fenêtre commune `[window_start, window_end)` : taux périmé (`None` si 0 évaluée), compteurs séparés, délai transfert → premier reçu vérifié, remises sans reçu à part, anomalies d'horloge | `LateDecisionRelayStore::compute_window_metrics`, `StaleProposalMetrics`, `RelayReceiptMetrics`, `UnreceiptedHandover`, `ClockAnomalyHandover`. | `hamada_a4_window_metrics_undefined_ratio_distinct_counts_unreceipted_and_clock_anomalies`, `hamada_review_regressions_deputy_isolation_outsider_nonstale_subms_skew_and_safe_open` |
+
+## 4. Flux d'exécution et états de remise
+
+```mermaid
+flowchart LR
+    P["Proposition signée (ed25519+ml-dsa-65 + SHA3-512)"] --> R{"Déjà évaluée ?"}
+    R -- "Même ID + mêmes octets (acceptée)" --> RA["ReplayAccepted (0 clôture)"]
+    R -- "Même ID + mêmes octets (refusée)" --> RR["ReplayRefused (0 clôture, même piece_id)"]
+    R -- "Même ID + octets modifiés" --> CF["Conflict (verdict conservé, 0 mutation)"]
+    R -- "Nouvelle" --> A1["A1 : digest + signature locale + fraîcheur + mandat courant"]
+    A1 -- "Valide" --> AC["BusinessRecipient.apply_scope_closure() → Accepted"]
+    A1 -- "Refusée (périmée post-relais + pièce)" --> PR["Refused + 1 pièce logique (Preserved)"]
+    PR --> ACK["record_internal_ack (ne vaut pas reçu)"]
+    PR --> RD["read_evidence_piece (seul suppléant habilité)"]
+    PR --> HD["reconcile_or_resume_handover"]
+    HD -- "Interruption" --> UNK["Unknown (durable après réouverture)"]
+    UNK -- "Reçu trouvé chez suppléant" --> REC["ReceiptVerified (0 doublon)"]
+    UNK -- "Absent chez suppléant" --> RES["Reprise unique → ReceiptVerified (0 perte)"]
+```
+
+## 5. Recette permanente et limites explicites
+
+- **Recette portable** : [`tools/verification/recipes/swarm-apex-hamada-r1.json`](../../../tools/verification/recipes/swarm-apex-hamada-r1.json), exécutée sur `SWARM2` via `tools/verification/build_storage.py external-run`.
+- **Limites maintenues** :
+  - **SPIFFE différé** : identité locale épinglée uniquement ; aucune attestation SVID/SPIRE multi-hôtes.
+  - **Simulation locale isolée** : destinataire métier et boîte du suppléant sont des témoins déterministes locaux en mémoire/disque isolé ; aucun réseau externe, aucun arrêt brutal OS/coupure secteur, aucune campagne LLM ni modification du cas Lite `P1-08-Hamada-R2`.
+  - **Surface API/Web** : le contrat est livré au niveau `swarm-engine` ; une future exposition HTTP/CLI/Admin nécessitera son propre lot avec politiques persistées et contrôles Biba/BLP dédiés.
