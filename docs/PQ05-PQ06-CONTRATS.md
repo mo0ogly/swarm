@@ -21,3 +21,9 @@ Recette isolée (14 tests nommés `rec_01..rec_14`) : [pq05-restoration-rec-14.j
 - **Séparation des rôles (`verify_role_separation`, `PRE-07`)** : distingue opérateur, collecteur `O-P`, témoin indépendant et propriétaire de restauration `O-R`, vérifie l’absence de pouvoir d’altération et la conservation hors restauration, et rejette tout chevauchement indirect (`RefusedIndirectOverlap`).
 
 Recette isolée (3 tests nommés) : [pq06-trace-conservation.json](../tools/verification/recipes/pq06-trace-conservation.json).
+
+## Raccordement moteur (`swarm-engine::pq_contracts`) et CLI (`swarm-rust protection`)
+
+- **Moteur (`swarm_engine::pq_contracts`)** : `verify_paea_journal_trace_conservation` (Linux) exige `report.schema_version == 1`, refuse fail-closed tout journal `Uninitialized` (sur chaîne autrement valide), `Corrupt`, finding non vérifié ou doublon (`TraceError::InvalidEntry`), et rétrograde en `GapOrTruncationDetected` dès qu’un effet durable vérifié n’est pas couvert par une entrée `ProofLevel::ReceiverEffect` correspondante.
+- **CLI hors ligne (`swarm-rust protection`)** : `pq05-restoration`, `pq06-trace-chain`, `pq06-receipt` et `pq06-roles` (`--input FICHIER|- --json`) appliquent `decode_strict_json` et émettent un rapport JSON structuré (`scope: "offline-data-only"`, `operational_authority_established: false`) ou un code d’erreur sûr non nul sur entrée structurellement invalide.
+- Recette d’intégration moteur + binaire CLI : [pq03-pq06-runtime-cli-wiring.json](../tools/verification/recipes/pq03-pq06-runtime-cli-wiring.json).

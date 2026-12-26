@@ -86,6 +86,15 @@ impl StdError for Error {
     }
 }
 
+/// Decode one strict JSON value into `T`, rejecting duplicate keys at every
+/// nesting depth, floating-point numbers, trailing input and malformed UTF-8.
+/// Preserves the original `serde_json::Error` cause inside [`Error::Json`]
+/// without echoing untrusted JSON in `Display`/`Debug`. Performs no IO,
+/// policy lookup, clock read or authorization.
+pub fn decode_strict_json<T: serde::de::DeserializeOwned>(raw: &[u8]) -> Result<T, Error> {
+    strict_json::decode(raw)
+}
+
 /// Decode one strict proposal, rejecting duplicates at every nesting level,
 /// unknown fields, floats, invalid Unicode, trailing input and invalid values.
 /// Uses serde_json's existing nesting protection; adds no operator size policy.

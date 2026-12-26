@@ -453,6 +453,7 @@ mod operator_correction_request;
 pub use operator_correction_request::{decode_task_correction_request, TaskCorrectionRequest};
 mod instruction_learning;
 pub mod agent_identity_kernel;
+pub mod pq_contracts;
 mod memory_catalog;
 mod memory_files;
 mod memory_summary_selection;
