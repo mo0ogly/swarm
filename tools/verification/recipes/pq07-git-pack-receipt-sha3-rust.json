@@ -1,0 +1,219 @@
+{
+ "schema_version": 1,
+ "id": "pq07-git-pack-receipt-sha3-rust",
+ "inputs": [
+  "rust/Cargo.toml",
+  "rust/Cargo.lock",
+  ".cargo/config.toml",
+  "rust/crates/swarm-engine/Cargo.toml",
+  "rust/crates/swarm-engine/src/lib.rs",
+  "rust/crates/swarm-engine/src/paea_pack_digest.rs",
+  "rust/crates/swarm-engine/src/local_pack_files.rs",
+  "rust/crates/swarm-engine/src/root_store/paea_git_repository/transfer.rs",
+  "rust/crates/swarm-engine/src/root_store/paea_git_transfer_call.rs",
+  "rust/crates/swarm-engine/tests/paea_git_transfer_call.rs",
+  "rust/crates/swarm-cli/src/paea_transfer.rs",
+  "rust/crates/swarm-cli/tests/paea_transfer.rs",
+  "rust/crates/swarm-cli/tests/paea_promote.rs",
+  "rust/crates/swarm-web/src/service/paea_git_call.rs",
+  "rust/crates/swarm-web/tests/paea_git_call.rs",
+  "tests/pq07_pack_receipt_independent.py",
+  "tools/verification/recipes/pq07-git-pack-receipt-sha3-rust.json"
+ ],
+ "environment": {
+  "CARGO_PROFILE_DEV_DEBUG": "0",
+  "CARGO_PROFILE_TEST_DEBUG": "0",
+  "CARGO_INCREMENTAL": "0"
+ },
+ "steps": [
+  {
+   "id": "engine-pack-digest-unit",
+   "command": [
+    "cargo",
+    "test",
+    "--manifest-path",
+    "rust/Cargo.toml",
+    "--offline",
+    "--locked",
+    "-p",
+    "swarm-engine",
+    "--lib",
+    "paea_pack_digest::tests::",
+    "--",
+    "--nocapture"
+   ],
+   "expected_exit": 0,
+   "required_stdout": [
+    "pack_digest_v2_streaming_matches_independent_vectors_and_multiblock ... ok",
+    "pack_digest_stream_refuses_length_mismatch_and_propagates_io_error ... ok",
+    "transfer_receipt_reader_preserves_v1_historical_and_decodes_v2_cli_http ... ok",
+    "transfer_receipt_reader_refuses_ambiguous_malformed_and_unknown_formats ... ok",
+    "4 passed; 0 failed"
+   ],
+   "required_stderr": []
+  },
+  {
+   "id": "engine-pack-files-unit",
+   "command": [
+    "cargo",
+    "test",
+    "--manifest-path",
+    "rust/Cargo.toml",
+    "--offline",
+    "--locked",
+    "-p",
+    "swarm-engine",
+    "--lib",
+    "local_storage::pack_files::tests::",
+    "--",
+    "--nocapture"
+   ],
+   "expected_exit": 0,
+   "required_stdout": [
+    "pack_files_exclusive_creation_and_revision_refusal ... ok",
+    "pack_files_link_refusal_and_recovery ... ok",
+    "pack_files_real_git_streaming_and_retained_directory ... ok",
+    "pack_files_pack_substitution_refuses_and_recovers ... ok",
+    "pack_files_sha256_git_object_format_and_empty_and_tamper_detection ... ok",
+    "pack_files_identity_refuses_closed_handle_and_preserves_error_cause ... ok",
+    "6 passed; 0 failed"
+   ],
+   "required_stderr": []
+  },
+  {
+   "id": "cli-transfer-unit",
+   "command": [
+    "cargo",
+    "test",
+    "--manifest-path",
+    "rust/Cargo.toml",
+    "--offline",
+    "--locked",
+    "-p",
+    "swarm-cli",
+    "--lib",
+    "paea_transfer::tests::",
+    "--",
+    "--nocapture"
+   ],
+   "expected_exit": 0,
+   "required_stdout": [
+    "transfer_result_wire_roundtrips_and_output_failures_preserve_close_causes ... ok",
+    "1 passed; 0 failed"
+   ],
+   "required_stderr": []
+  },
+  {
+   "id": "engine-transfer-job-real-candidate",
+   "command": [
+    "cargo",
+    "test",
+    "--manifest-path",
+    "rust/Cargo.toml",
+    "--offline",
+    "--locked",
+    "-p",
+    "swarm-engine",
+    "--lib",
+    "root_store::paea_git_repository::transfer::tests::",
+    "--",
+    "--ignored",
+    "--nocapture",
+    "--test-threads=1"
+   ],
+   "expected_exit": 0,
+   "required_stdout": [
+    "owned_transfer_real_candidate_objects_and_no_ref ... ok",
+    "owned_transfer_refusal_new_job_recovery ... ok",
+    "owned_transfer_unreaped_close_returns_owner_then_recovers ... ok",
+    "pending_builder_acquires_native_source_and_service_staging ... ok",
+    "pending_initial_refusal_keeps_custody_and_new_job_recovers ... ok",
+    "pending_unreaped_initial_failure_retains_all_owners ... ok",
+    "pending_builder_collision_and_wrong_service_refuse_without_adoption ... ok",
+    "pending_root_factory_defers_malformed_bare_to_owned_job ... ok",
+    "pending_factory_and_run_refuse_read_only_service ... ok",
+    "9 passed; 0 failed"
+   ],
+   "required_stderr": []
+  },
+  {
+   "id": "engine-transfer-call-integration",
+   "command": [
+    "cargo",
+    "test",
+    "--manifest-path",
+    "rust/Cargo.toml",
+    "--offline",
+    "--locked",
+    "-p",
+    "swarm-engine",
+    "--test",
+    "paea_git_transfer_call",
+    "--",
+    "--ignored",
+    "--nocapture",
+    "--test-threads=1"
+   ],
+   "expected_exit": 0,
+   "required_stdout": [
+    "transfer_call_current_authority_prepares_once_and_reports_receipt ... ok",
+    "transfer_call_refuses_other_service_root_without_preparation ... ok",
+    "transfer_call_refuses_effect_subject_below_i2_then_i2_imports_once ... ok",
+    "3 passed; 0 failed"
+   ],
+   "required_stderr": []
+  },
+  {
+   "id": "cli-transfer-call-e2e",
+   "command": [
+    "cargo",
+    "test",
+    "--manifest-path",
+    "rust/Cargo.toml",
+    "--offline",
+    "--locked",
+    "-p",
+    "swarm-cli",
+    "--test",
+    "paea_transfer",
+    "--",
+    "--ignored",
+    "--nocapture",
+    "--test-threads=1"
+   ],
+   "expected_exit": 0,
+   "required_stdout": [
+    "transfer_call_cli_consumes_exact_preparation_once ... ok",
+    "transfer_call_cli_refuses_bad_frame_without_consumption ... ok",
+    "2 passed; 0 failed"
+   ],
+   "required_stderr": []
+  },
+  {
+   "id": "http-git-call-transfer-e2e",
+   "command": [
+    "cargo",
+    "test",
+    "--manifest-path",
+    "rust/Cargo.toml",
+    "--offline",
+    "--locked",
+    "-p",
+    "swarm-web",
+    "--test",
+    "paea_git_call",
+    "git_call_http_consumes_exact_transfer_once",
+    "--",
+    "--ignored",
+    "--exact",
+    "--nocapture"
+   ],
+   "expected_exit": 0,
+   "required_stdout": [
+    "git_call_http_consumes_exact_transfer_once ... ok",
+    "1 passed; 0 failed"
+   ],
+   "required_stderr": []
+  }
+ ]
+}

@@ -390,8 +390,21 @@ rechecked, physical service/project bindings reverified through
 (current trust revision, non-disabled identity, matching
 `enrollment_principal`, Biba integrity dominated by I2 Invoke). Then the native
 job runs once: real current-publication observation, pack export/import and
-postchecks. The frozen receipt `PaeaGitTransferReceipt{candidate, pack_bytes,
-pack_sha256}` records preparation; it is neither a ref effect nor a commit right.
+postchecks. The frozen receipt `PaeaGitTransferReceipt{schema_version: 2,
+candidate, pack_bytes, pack_digest}` records preparation; `pack_digest` carries
+the explicit `PackContentDigest` type (`version: 2`, `algorithm: "sha3-512"`,
+`domain: "SWARM-PAEA-GIT-PACK-V2"`, 128 lowercase hex characters) streamed by
+`GitPackFiles::pack_identity` (distinct `"digest"` phase, preimage
+`SWARM-PAEA-GIT-PACK-V2\0` + 20-digit ASCII `u64` length + `\n` + complete raw
+pack bytes, with length and `(dev, ino)` stability checks before and after
+reading). The Git object identifier `candidate` (40-hex SHA-1 or 64-hex SHA-256
+per `PaeaGitObjectFormat`) stays strictly separate from the pack content digest.
+The public strict decoder `decode_paea_git_transfer_receipt` reads both
+historical `v1` receipts (`schema_version: 1`, `pack_sha256` hex64 tagged
+`LegacySha256`) and current `v2` receipts (`schema_version: 2`, `pack_digest`)
+with zero fallback, rejecting unknown versions, duplicate keys, unknown fields,
+and mixed `v1`/`v2` payloads. The receipt is neither a ref effect nor a commit
+right.
 
 `PaeaGitTransferCallError` preserves Personal(`AfterUse`)/Authority/Action/
 MissingAction, `known_receipt()` and independent branches; `find()` goes through
@@ -431,12 +444,14 @@ public argument) and starts the enrolled authority on DECLARATION. The frame
 is refused (`paea-transfer-call-frame`) before any declaration open or
 preparation consumption when the header, minimum length, separator or hex64
 pin is invalid; the password stays inside the zeroizing allocation and never
-appears on stdout/stderr. The result is one `paea-transfer-result` line
-(candidate, pack_bytes, pack_sha256). The prepared operation stays Reconcile:
-no ref effect. Every error closes service, project, prepared call and
-authority while retaining each close cause (paired RootCleanup); no auto-grant,
-account or remote adoption occurs — provisioning is an out-of-band operator
-act.
+appears on stdout/stderr. The result is one `paea-transfer-result` line (`schema_version: 2`, `candidate`,
+`pack_bytes`, `pack_digest` SHA3-512 v2). The prepared operation stays
+Reconcile: no ref effect. Historical `schema_version: 1` (`pack_sha256`) and
+current `schema_version: 2` (`pack_digest`) receipts remain strictly readable
+through `decode_paea_git_transfer_receipt`. Every error closes service, project,
+prepared call and authority while retaining each close cause (paired
+RootCleanup); no auto-grant, account or remote adoption occurs — provisioning
+is an out-of-band operator act.
 
 Verification: `tools/verification/recipes/paea-transfer-call-cli-rust.json`
 runs the two real CLI tests (exact one-shot consumption; invalid-frame refusal
@@ -612,9 +627,10 @@ empty) and body = the exact canonical action bytes
 `paea-git-call-source-unavailable` without opening any root. The route opens
 BOTH roots writable, rechecks both witnesses, consumes the one-shot call
 (`call_paea_git_transfer`/`call_paea_git_promote`), then closes them (paired
-closes, no cause lost). The JSON v1 reply `paea-git-call-result` carries
-`call`, `outcome:"prepared"` + the transfer receipt (candidate, pack_bytes,
-pack_sha256) or `outcome:"recorded"` / `"reconciled"` with the promotion fields above. Errors are typed through the new `RootStoreError::PaeaGitTransferCall|
+closes, no cause lost). The JSON reply `paea-git-call-result` carries `schema_version: 2`,
+`call: "transfer"`, `outcome: "prepared"` + the transfer receipt (`candidate`,
+`pack_bytes`, `pack_digest` SHA3-512 v2), or `schema_version: 1` with
+`outcome: "recorded"` / `"reconciled"` for the promotion fields above. Errors are typed through the new `RootStoreError::PaeaGitTransferCall|
 PaeaGitPromoteCall` variants (code(), source(), branches of the existing
 native diagnostic). A second exact call refuses: the prepared call is
 one-shot. The `paea_git_call` field is closed with the service (`close()`

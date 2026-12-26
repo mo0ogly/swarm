@@ -5856,3 +5856,28 @@ not an execution/retention policy. Original CI geometry failure is retained, and
 a fresh normal served candidate must exercise both this recipe and operator
 corrections before another CI push. / La hauteur du rapport et la visibilité du
 contrôle restent exigées, sans abaisser les assertions pour obtenir un succès.
+
+PQ 07 r1 — PAEA Git pack content digest (SHA3-512 v2) / Empreinte des paquets Git PAEA (SHA3-512 v2) :
+the recipe `tools/verification/recipes/pq07-git-pack-receipt-sha3-rust.json` and
+independent verifier `tests/pq07_pack_receipt_independent.py` qualify the versioned
+streaming SHA3-512 pack content digest (`SWARM-PAEA-GIT-PACK-V2\0` + 20-digit ASCII
+length + `\n` + raw pack bytes) across `swarm-engine`, `swarm-cli` (`paea-transfer-result`,
+`schema_version: 2`), and `swarm-web` (`paea-git-call-result`, `call: "transfer"`,
+`outcome: "prepared"`, `schema_version: 2`). Historical `schema_version: 1` (`pack_sha256`)
+receipts remain readable as `LegacySha256` via `decode_paea_git_transfer_receipt` with zero
+fallback, Git `sha1`/`sha256` OID formats remain untouched, and preparation mutates zero
+Git references. All builds, fixtures, and outputs must run on admitted external storage
+(no local `.cache` target directory); qualification on isolated fixtures does not claim
+live service installation or external acceptance.
+
+La recette `tools/verification/recipes/pq07-git-pack-receipt-sha3-rust.json` et le
+vérifieur indépendant `tests/pq07_pack_receipt_independent.py` qualifient l'empreinte
+de contenu SHA3-512 v2 en flux (`SWARM-PAEA-GIT-PACK-V2\0` + longueur ASCII 20 chiffres
++ `\n` + octets bruts du pack) dans `swarm-engine`, `swarm-cli` (`paea-transfer-result`,
+`schema_version: 2`) et `swarm-web` (`paea-git-call-result`, `call: "transfer"`,
+`outcome: "prepared"`, `schema_version: 2`). Les reçus historiques `schema_version: 1`
+(`pack_sha256`) restent lisibles en `LegacySha256` sans repli, les formats d'OID Git
+`sha1`/`sha256` demeurent inchangés et la préparation ne modifie aucune référence Git.
+Les compilations, fixtures et sorties s'exécutent exclusivement sur le stockage externe
+admis (aucun `.cache` local) ; la qualification sur fixture isolée ne vaut ni installation
+ni acceptation en exploitation.

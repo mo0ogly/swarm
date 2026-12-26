@@ -130,21 +130,24 @@ impl Error for PaeaGitTransferCallError {
     }
 }
 /// Frozen public summary of one completed crate-owned preparation. Byte counts
-/// and digests describe the actual held private files and verified candidate at
-/// preparation time; they prove no current grant, source freshness, ref effect
-/// or later usability. No raw path, FD, capability or process identity exists.
+/// and versioned SHA3-512 content digests describe the actual held private pack
+/// file and verified Git candidate OID at preparation time; they prove no current
+/// grant, source freshness, ref effect or later usability. No raw path, FD,
+/// capability or process identity exists.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct PaeaGitTransferReceipt {
+    pub schema_version: u8,
     pub candidate: String,
     pub pack_bytes: u64,
-    pub pack_sha256: String,
+    pub pack_digest: crate::PackContentDigest,
 }
 /// Frozen receipt conversion from the crate-owned observed type.
 fn receipt(observed: &super::paea_git_repository::transfer::TransferReceipt) -> PaeaGitTransferReceipt {
     PaeaGitTransferReceipt {
+        schema_version: crate::PAEA_GIT_TRANSFER_RECEIPT_SCHEMA_V2,
         candidate: observed.candidate.clone(),
         pack_bytes: observed.pack_bytes,
-        pack_sha256: observed.pack_sha256.clone(),
+        pack_digest: observed.pack_digest.clone(),
     }
 }
 /// Exact input frame for one guarded run. Prepared by the trusted caller from

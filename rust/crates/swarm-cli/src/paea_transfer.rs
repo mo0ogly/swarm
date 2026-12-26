@@ -203,11 +203,11 @@ fn run(a: &Arguments, out: &mut dyn Write, input: &mut dyn Read, raw: &[u8]) -> 
     let written = line(
         out,
         &serde_json::json!({
-            "schema_version":1,
+            "schema_version":result.schema_version,
             "event":"paea-transfer-result",
             "candidate":result.candidate,
             "pack_bytes":result.pack_bytes,
-            "pack_sha256":result.pack_sha256
+            "pack_digest":result.pack_digest
         }),
     )
     .map_err(root);
@@ -244,4 +244,86 @@ fn failed(
         };
     }
     tail
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct FailingWriter {
+        fail_on_write: bool,
+        fail_on_flush: bool,
+    }
+
+    impl Write for FailingWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self.fail_on_write {
+                Err(io::Error::new(io::ErrorKind::BrokenPipe, "synthetic-write-fail"))
+            } else {
+                Ok(buf.len())
+            }
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            if self.fail_on_flush {
+                Err(io::Error::new(io::ErrorKind::BrokenPipe, "synthetic-flush-fail"))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    /// Serialized v2 `paea-transfer-result` round-trips through the strict engine
+    /// decoder; write/flush failures surface `paea-transfer-call-output` and keep
+    /// independent close causes via `failed`.
+    #[test]
+    fn transfer_result_wire_roundtrips_and_output_failures_preserve_close_causes() {
+        let digest = swarm_engine::PackContentDigest::digest_bytes(b"PACK-cli-unit");
+        let candidate = "a".repeat(40);
+        let payload = serde_json::json!({
+            "schema_version": swarm_engine::PAEA_GIT_TRANSFER_RECEIPT_SCHEMA_V2,
+            "event": "paea-transfer-result",
+            "candidate": candidate,
+            "pack_bytes": 13u64,
+            "pack_digest": digest,
+        });
+        let mut buf = Vec::new();
+        line(&mut buf, &payload).unwrap();
+        assert!(buf.ends_with(b"\n"));
+        let decoded = swarm_engine::decode_paea_git_transfer_receipt(buf.trim_ascii()).unwrap();
+        assert_eq!(decoded.schema_version, 2);
+        assert_eq!(decoded.surface, swarm_engine::PaeaGitTransferReceiptSurface::Cli);
+        assert_eq!(decoded.candidate, candidate);
+        assert_eq!(decoded.pack_bytes, 13);
+        assert_eq!(decoded.pack_digest, digest);
+
+        let mut fail_write = FailingWriter {
+            fail_on_write: true,
+            fail_on_flush: false,
+        };
+        let err_write = line(&mut fail_write, &payload).unwrap_err();
+        assert!(matches!(
+            err_write,
+            swarm_engine::RootStoreError::Refused("paea-transfer-call-output")
+        ));
+
+        let mut fail_flush = FailingWriter {
+            fail_on_write: false,
+            fail_on_flush: true,
+        };
+        let err_flush = line(&mut fail_flush, &payload).unwrap_err();
+        assert!(matches!(
+            err_flush,
+            swarm_engine::RootStoreError::Refused("paea-transfer-call-output")
+        ));
+
+        let combined = failed(
+            Err(swarm_engine::RootStoreError::Refused("service-close-fault")),
+            Err(swarm_engine::RootStoreError::Refused("project-close-fault")),
+            CliError::Root(Box::new(err_flush)),
+            vec![swarm_engine::RootStoreError::Refused(
+                "paea-transfer-call-authority-close",
+            )],
+        );
+        assert!(matches!(combined, CliError::RootCleanup { .. }));
+    }
 }

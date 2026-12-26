@@ -518,13 +518,13 @@ impl PaeaGitCallAuthority {
                                 )
                             })?;
                         Ok(serde_json::json!({
-                            "schema_version":1,
+                            "schema_version":receipt.schema_version,
                             "event":"paea-git-call-result",
                             "call":"transfer",
                             "outcome":"prepared",
                             "candidate":receipt.candidate,
                             "pack_bytes":receipt.pack_bytes,
-                            "pack_sha256":receipt.pack_sha256,
+                            "pack_digest":receipt.pack_digest,
                         }))
                     }
                     Prepared::Promote(prepared) => {
