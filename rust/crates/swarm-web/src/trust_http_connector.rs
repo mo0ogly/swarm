@@ -174,12 +174,25 @@ pub fn classify_remote_response(
 pub struct LoopbackEffectClient {
     address: SocketAddr,
     io_timeout: Duration,
+    require_idempotency_key_echo: bool,
 }
 
 impl LoopbackEffectClient {
     /// Construct a client bound strictly to a loopback `SocketAddr` with an
     /// explicit caller-supplied IO timeout (zero timeout and non-loopback refuse).
+    /// Echoed `Idempotency-Key` response headers are validated when present and
+    /// optional when absent; use [`Self::with_echo_requirement`] to enforce echo.
     pub fn new(address: SocketAddr, io_timeout: Duration) -> Result<Self, ConnectorContractError> {
+        Self::with_echo_requirement(address, io_timeout, false)
+    }
+
+    /// Construct a loopback-only HTTP/1 client with explicit IO timeout and
+    /// explicit echoed `Idempotency-Key` response header enforcement.
+    pub fn with_echo_requirement(
+        address: SocketAddr,
+        io_timeout: Duration,
+        require_idempotency_key_echo: bool,
+    ) -> Result<Self, ConnectorContractError> {
         if !address.ip().is_loopback() {
             return Err(ConnectorContractError::NonLoopbackAddress);
         }
@@ -189,6 +202,7 @@ impl LoopbackEffectClient {
         Ok(Self {
             address,
             io_timeout,
+            require_idempotency_key_echo,
         })
     }
 
@@ -220,9 +234,11 @@ impl LoopbackEffectClient {
         wire.extend_from_slice(payload);
         Ok(match self.exchange(&wire) {
             Ok((status, echoed_keys, body)) => {
-                if let Err(reason) =
-                    check_echoed_idempotency_headers(idempotency_key, &echoed_keys)
-                {
+                if let Err(reason) = check_echoed_idempotency_headers(
+                    idempotency_key,
+                    &echoed_keys,
+                    self.require_idempotency_key_echo,
+                ) {
                     RemoteEffectOutcome::OutcomeUnknown { reason }
                 } else {
                     classify_remote_response(idempotency_key, action_digest, status, &body)
@@ -257,9 +273,11 @@ impl LoopbackEffectClient {
         // Unexpected 400/422/201/404/5xx on GET NEVER prove non-execution.
         Ok(match self.exchange(&wire) {
             Ok((status, echoed_keys, body)) => {
-                if let Err(reason) =
-                    check_echoed_idempotency_headers(idempotency_key, &echoed_keys)
-                {
+                if let Err(reason) = check_echoed_idempotency_headers(
+                    idempotency_key,
+                    &echoed_keys,
+                    self.require_idempotency_key_echo,
+                ) {
                     RemoteEffectOutcome::OutcomeUnknown { reason }
                 } else {
                     match status {
@@ -300,14 +318,17 @@ impl LoopbackEffectClient {
     }
 }
 
-/// Validate optional `Idempotency-Key` response headers echoed by a peer.
-/// Omission is allowed for backwards compatibility; duplicate, malformed, or
-/// mismatching echoed keys refuse as `OutcomeUnknown` rather than trusting body.
+/// Validate `Idempotency-Key` response headers echoed by a peer.
+/// When `require_echo` is `false`, omission is allowed for legacy peers; when
+/// `require_echo` is `true`, omission fails as `remote-idempotency-header-missing`.
+/// Duplicate, malformed, or mismatching echoed keys always refuse as `OutcomeUnknown`.
 fn check_echoed_idempotency_headers(
     expected_key: &str,
     echoed_keys: &[String],
+    require_echo: bool,
 ) -> Result<(), &'static str> {
     match echoed_keys {
+        [] if require_echo => Err("remote-idempotency-header-missing"),
         [] => Ok(()),
         [single] => match parse_idempotency_key_header(single) {
             Ok(parsed) if parsed == expected_key => Ok(()),
@@ -414,6 +435,10 @@ pub enum BridgeError {
     ConnectorReceiptMissing,
     /// `unknown_reconcile_seconds` cooldown has not elapsed yet; zero remote TCP IO occurred.
     ReconcileNotReady,
+    /// Persisted `http_egress` policy is disabled (or absent in policy-required mode); zero remote TCP IO occurred.
+    EgressDisabled,
+    /// Target loopback port is not admitted by `http_egress.allowed_loopback_ports`; zero remote TCP IO occurred.
+    EgressPortDenied,
     /// Technical/storage/binding/integrity refusal during read-only Trust preflight; zero remote TCP IO occurred.
     TrustPreflightError { code: String },
     /// Stored Trust action projection missed a required binding (`idempotency_key`, `content_digest`, etc.).
@@ -453,6 +478,8 @@ impl BridgeError {
             Self::IdempotencyConflict => "trust-bridge-idempotency-conflict",
             Self::ConnectorReceiptMissing => "trust-bridge-connector-receipt-missing",
             Self::ReconcileNotReady => "trust-bridge-reconcile-not-ready",
+            Self::EgressDisabled => "trust-bridge-egress-disabled",
+            Self::EgressPortDenied => "trust-bridge-egress-port-denied",
             Self::TrustPreflightError { .. } => "trust-bridge-preflight-error",
             Self::TrustActionMalformed(_) => "trust-bridge-action-malformed",
             Self::TrustHttp { .. } => "trust-bridge-trust-http-refused",
@@ -543,16 +570,65 @@ pub enum BridgeOutcome {
 ///   never auto-retries uncertain outcomes, and never claims remote rollback.
 #[cfg(target_os = "linux")]
 pub struct TrustLoopbackEffectBridge {
-    client: LoopbackEffectClient,
+    peer_address: SocketAddr,
+    caller_timeout: Option<Duration>,
+    require_configured_egress: bool,
 }
 
 #[cfg(target_os = "linux")]
 impl TrustLoopbackEffectBridge {
-    /// Construct a loopback-only Trust effect bridge with explicit IO timeout.
+    /// Construct a loopback-only Trust effect bridge with an explicit caller IO
+    /// timeout. If the target Root has persisted an `http_egress` policy, its
+    /// `enabled` gate, `allowed_loopback_ports`, `io_timeout_ms` upper bound,
+    /// and `require_idempotency_key_echo` rule are still enforced pre-socket.
     pub fn new(peer_address: SocketAddr, io_timeout: Duration) -> Result<Self, BridgeError> {
+        let _ = LoopbackEffectClient::new(peer_address, io_timeout)?;
         Ok(Self {
-            client: LoopbackEffectClient::new(peer_address, io_timeout)?,
+            peer_address,
+            caller_timeout: Some(io_timeout),
+            require_configured_egress: false,
         })
+    }
+
+    /// Construct a strictly policy-governed loopback Trust effect bridge with
+    /// zero hardcoded timeout: fails closed (`BridgeError::EgressDisabled`)
+    /// whenever the Root has no persisted enabled `http_egress` policy, enforces
+    /// `allowed_loopback_ports`, and consumes the persisted `io_timeout_ms` and
+    /// `require_idempotency_key_echo` directly from `.swarm/trust-actions.json`.
+    pub fn for_policy_peer(peer_address: SocketAddr) -> Result<Self, BridgeError> {
+        if !peer_address.ip().is_loopback() {
+            return Err(BridgeError::Contract(
+                ConnectorContractError::NonLoopbackAddress,
+            ));
+        }
+        Ok(Self {
+            peer_address,
+            caller_timeout: None,
+            require_configured_egress: true,
+        })
+    }
+
+    fn effective_client(
+        &self,
+        policy: Option<&swarm_engine::HttpEgressPolicy>,
+    ) -> Result<LoopbackEffectClient, BridgeError> {
+        let (io_timeout, require_echo) = match (self.caller_timeout, policy) {
+            (Some(caller), Some(egress)) => (
+                caller.min(Duration::from_millis(egress.io_timeout_ms)),
+                egress.require_idempotency_key_echo,
+            ),
+            (None, Some(egress)) => (
+                Duration::from_millis(egress.io_timeout_ms),
+                egress.require_idempotency_key_echo,
+            ),
+            (Some(caller), None) => (caller, false),
+            (None, None) => return Err(BridgeError::EgressDisabled),
+        };
+        Ok(LoopbackEffectClient::with_echo_requirement(
+            self.peer_address,
+            io_timeout,
+            require_echo,
+        )?)
     }
 
     /// Execute one already-approved Trust action against the loopback peer and
@@ -586,13 +662,14 @@ impl TrustLoopbackEffectBridge {
     ) -> Result<BridgeOutcome, BridgeError> {
         Self::validate_inputs(session_token, effect_token, event_id, action_id)?;
         Self::verify_native_session(service, authority, session_token)?;
-        let preflight = Self::run_engine_preflight(
+        let preflight = self.run_engine_preflight(
             service,
             "commit",
             action_id,
             event_id,
             effect_token,
         )?;
+        let client = self.effective_client(preflight.http_egress.as_ref())?;
         let key = preflight.idempotency_key.as_str();
         let content_digest = preflight.content_digest.as_str();
         let resource = preflight.resource.as_str();
@@ -610,7 +687,7 @@ impl TrustLoopbackEffectBridge {
         }))
         .map_err(|_| BridgeError::TrustActionMalformed("payload-encoding"))?;
 
-        let remote_outcome = self.client.commit(key, content_digest, &payload)?;
+        let remote_outcome = client.commit(key, content_digest, &payload)?;
         match &remote_outcome {
             RemoteEffectOutcome::Committed {
                 receipt_id,
@@ -730,16 +807,17 @@ impl TrustLoopbackEffectBridge {
     ) -> Result<BridgeOutcome, BridgeError> {
         Self::validate_inputs(session_token, effect_token, event_id, action_id)?;
         Self::verify_native_session(service, authority, session_token)?;
-        let preflight = Self::run_engine_preflight(
+        let preflight = self.run_engine_preflight(
             service,
             "reconcile",
             action_id,
             event_id,
             effect_token,
         )?;
+        let client = self.effective_client(preflight.http_egress.as_ref())?;
         let key = preflight.idempotency_key.as_str();
         let content_digest = preflight.content_digest.as_str();
-        let remote_outcome = self.client.reconcile(key, content_digest)?;
+        let remote_outcome = client.reconcile(key, content_digest)?;
         match &remote_outcome {
             RemoteEffectOutcome::Committed {
                 receipt_id,
@@ -808,6 +886,7 @@ impl TrustLoopbackEffectBridge {
     }
 
     fn run_engine_preflight(
+        &self,
         service: &crate::NativeHttpService,
         op: &'static str,
         action_id: &str,
@@ -815,7 +894,14 @@ impl TrustLoopbackEffectBridge {
         effect_token: &str,
     ) -> Result<swarm_engine::TrustBridgePreflight, BridgeError> {
         use swarm_engine::TrustBridgePreflightRefusal as Refusal;
-        match service.preflight_trust_effect_bridge(op, action_id, event_id, effect_token) {
+        match service.preflight_trust_effect_bridge(
+            op,
+            action_id,
+            event_id,
+            effect_token,
+            Some(self.peer_address.port()),
+            self.require_configured_egress,
+        ) {
             Ok(Ok(preflight)) => Ok(preflight),
             Ok(Err(Refusal::EffectAuthorizationDenied)) => Err(BridgeError::EffectUnauthorized {
                 code: "trust-authorization-refused".to_owned(),
@@ -833,6 +919,8 @@ impl TrustLoopbackEffectBridge {
             Ok(Err(Refusal::IdempotencyConflict)) => Err(BridgeError::IdempotencyConflict),
             Ok(Err(Refusal::ConnectorReceiptMissing)) => Err(BridgeError::ConnectorReceiptMissing),
             Ok(Err(Refusal::ReconcileNotReady)) => Err(BridgeError::ReconcileNotReady),
+            Ok(Err(Refusal::EgressDisabled)) => Err(BridgeError::EgressDisabled),
+            Ok(Err(Refusal::EgressPortDenied)) => Err(BridgeError::EgressPortDenied),
             Err(err) => Err(BridgeError::TrustPreflightError {
                 code: err.code().to_owned(),
             }),
@@ -1085,22 +1173,28 @@ mod tests {
         let (status, keys, body) = parse_http1_response(echoed_ok).unwrap();
         assert_eq!(status, 201);
         assert_eq!(body, b"{}");
-        assert!(check_echoed_idempotency_headers("k1", &keys).is_ok());
+        assert!(check_echoed_idempotency_headers("k1", &keys, false).is_ok());
+        assert!(check_echoed_idempotency_headers("k1", &keys, true).is_ok());
+        assert!(check_echoed_idempotency_headers("k1", &[], false).is_ok());
+        assert_eq!(
+            check_echoed_idempotency_headers("k1", &[], true).unwrap_err(),
+            "remote-idempotency-header-missing"
+        );
 
         // Mismatching or malformed echoed Idempotency-Key refuses as OutcomeUnknown reason.
         assert_eq!(
-            check_echoed_idempotency_headers("k2", &keys).unwrap_err(),
+            check_echoed_idempotency_headers("k2", &keys, false).unwrap_err(),
             "remote-idempotency-header-mismatch"
         );
         assert_eq!(
-            check_echoed_idempotency_headers("k1", &["bare-token".to_owned()]).unwrap_err(),
+            check_echoed_idempotency_headers("k1", &["bare-token".to_owned()], true).unwrap_err(),
             "remote-idempotency-header-mismatch"
         );
         // Duplicate echoed Idempotency-Key headers refuse.
         let dup = b"HTTP/1.1 200 OK\r\nIdempotency-Key: \"k1\"\r\nIdempotency-Key: \"k1\"\r\nContent-Length: 2\r\n\r\n{}";
         let (_, dup_keys, _) = parse_http1_response(dup).unwrap();
         assert_eq!(
-            check_echoed_idempotency_headers("k1", &dup_keys).unwrap_err(),
+            check_echoed_idempotency_headers("k1", &dup_keys, false).unwrap_err(),
             "remote-idempotency-header-duplicate"
         );
     }

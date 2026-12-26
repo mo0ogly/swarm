@@ -1372,6 +1372,9 @@ pub struct TrustBridgePreflight {
     pub amount_minor: i64,
     pub currency: String,
     pub beneficiary: String,
+    /// Effective persisted loopback egress policy observed under the same
+    /// read-only Trust reservation (`None` when not yet configured on legacy roots).
+    pub http_egress: Option<super::http_egress::HttpEgressPolicy>,
 }
 
 /// Typed pre-socket business/policy refusal produced by [`preflight_effect_bridge`].
@@ -1400,6 +1403,10 @@ pub enum TrustBridgePreflightRefusal {
     ConnectorReceiptMissing,
     /// `unknown_reconcile_seconds` cooldown has not yet elapsed since `updated_at`.
     ReconcileNotReady,
+    /// Persisted `http_egress` policy is disabled (or absent in policy-required mode).
+    EgressDisabled,
+    /// Target loopback port is not explicitly admitted by `http_egress.allowed_loopback_ports`.
+    EgressPortDenied,
 }
 
 /// Read-only authoritative engine preflight for `TrustLoopbackEffectBridge`.
@@ -1422,6 +1429,8 @@ pub(crate) fn preflight_effect_bridge<'a>(
     event_id: &str,
     token: impl Into<Source<'a>>,
     now: OffsetDateTime,
+    peer_port: Option<u16>,
+    require_configured_egress: bool,
 ) -> Result<Result<TrustBridgePreflight, TrustBridgePreflightRefusal>, E> {
     if !matches!(op, "commit" | "reconcile") {
         return Err(E::Unsupported("opération Actions de confiance non portée"));
@@ -1472,6 +1481,22 @@ pub(crate) fn preflight_effect_bridge<'a>(
         .unwrap_or("local-ledger-simulation");
     if connector_id != "local-ledger-simulation" {
         return Err(E::Unsupported("trust-bridge-connector-unsupported"));
+    }
+    match &st.http_egress {
+        Some(egress) => {
+            if !egress.enabled {
+                return Ok(Err(TrustBridgePreflightRefusal::EgressDisabled));
+            }
+            if let Some(port) = peer_port {
+                if !egress.admits_loopback_port(port) {
+                    return Ok(Err(TrustBridgePreflightRefusal::EgressPortDenied));
+                }
+            }
+        }
+        None if require_configured_egress => {
+            return Ok(Err(TrustBridgePreflightRefusal::EgressDisabled));
+        }
+        None => {}
     }
     let key = a
         .get("idempotency_key")
@@ -1563,6 +1588,7 @@ pub(crate) fn preflight_effect_bridge<'a>(
         amount_minor,
         currency: currency.to_owned(),
         beneficiary: beneficiary.to_owned(),
+        http_egress: st.http_egress.clone(),
     }))
 }
 

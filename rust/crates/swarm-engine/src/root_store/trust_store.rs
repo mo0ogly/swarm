@@ -82,6 +82,28 @@ impl RootStore {
         Result<trust::TrustBridgePreflight, trust::TrustBridgePreflightRefusal>,
         R,
     > {
+        self.trust_preflight_effect_bridge_for_port(op, action_id, event_id, token, None, false)
+    }
+    /// Atomic read-only preflight for `TrustLoopbackEffectBridge` including
+    /// persisted `http_egress` gate and loopback port allowlist verification
+    /// under one shared Trust reservation bound to the opened Root instance.
+    ///
+    /// When `require_configured_egress` is `true`, an omitted `http_egress`
+    /// block refuses fail-closed with `TrustBridgePreflightRefusal::EgressDisabled`.
+    /// When `http_egress` is present, both `enabled == true` and `peer_port`
+    /// membership in `allowed_loopback_ports` are enforced before any TCP IO.
+    pub fn trust_preflight_effect_bridge_for_port(
+        &self,
+        op: &str,
+        action_id: &str,
+        event_id: &str,
+        token: &str,
+        peer_port: Option<u16>,
+        require_configured_egress: bool,
+    ) -> Result<
+        Result<trust::TrustBridgePreflight, trust::TrustBridgePreflightRefusal>,
+        R,
+    > {
         let initial = self.instance()?;
         let reservation = self.directory.reserve_trust(false).map_err(R::Storage)?;
         let result = (|| {
@@ -101,6 +123,8 @@ impl RootStore {
                 event_id,
                 Source::Local(token),
                 OffsetDateTime::now_utc(),
+                peer_port,
+                require_configured_egress,
             )
             .map_err(failure)
         })();
