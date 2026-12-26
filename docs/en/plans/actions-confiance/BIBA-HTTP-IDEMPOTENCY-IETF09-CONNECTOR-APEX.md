@@ -53,6 +53,14 @@ egress without Admin-managed policies, this slice delivers and verifies:
     retention; echoed header mismatch) and hardened `recipe.py check-portability`
     against hardcoded workstation/temp paths and `..` root escapes
     (`test_recipe_portability.py`, 5/5 tests).
+- **H05-Geoffrey-Swarm-R1 hardening (25 December 2026)**: `commit_approved` and
+  `commit_approved_at_revision` now execute `POST /effects` inside
+  `RootStore::with_trust_effect_bridge_commit` (held shared `reserve_trust(false)`
+  spanning PR #303's full preflight + auth-before-revision `expected_revision` +
+  bounded TCP exchange, with cleanup/outcome preservation via
+  `RefusedWithCleanup`/`CloseFailedAfterUse`). See
+  [H05-GEOFFREY-SWARM-R1.md](H05-GEOFFREY-SWARM-R1.md) for evidence and the
+  residual post-TCP window.
 
 Production internet egress and Admin-persisted TTL/allowlist/TLS egress policies
 remain explicitly unactivated pending a dedicated operator mandate.

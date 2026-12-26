@@ -53,13 +53,21 @@ pub(super) fn stamp(now: OffsetDateTime) -> Result<String, E> {
 }
 /// Recorded core strings are validated by their producer; missing values refuse
 /// in each transition rather than becoming authority or a fabricated identifier.
-fn text<'a>(v: &'a Value, key: &str) -> &'a str {
+/// Read an optional string field from a validated Trust JSON record.
+/// Returns `""` when absent or non-string; callers enforcing invariants must
+/// pair this with digest/schema/membership checks rather than treating `""` as valid.
+pub(crate) fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
 }
-fn number(v: &Value, key: &str) -> i64 {
+/// Read an optional integer field from a validated Trust JSON record.
+/// Returns `0` when absent or non-integer; callers requiring a positive or
+/// contractual value must validate it explicitly (`bound_action` / schema checks).
+pub(crate) fn number(v: &Value, key: &str) -> i64 {
     v.get(key).and_then(Value::as_i64).unwrap_or(0)
 }
-fn role(a: &TrustIdentity, want: &str) -> bool {
+/// Return `true` iff the authenticated identity currently carries exact role `want`.
+/// Caller must obtain `a` from `authenticated(...)` on validated current state.
+pub(crate) fn role(a: &TrustIdentity, want: &str) -> bool {
     a.roles.iter().any(|r| r == want)
 }
 /// Fixed labels are protocol invariants; serialized agent claims never select one.
@@ -73,7 +81,7 @@ fn level(value: i64) -> Result<Integrity, E> {
     }
 }
 /// Gate a normal access through the shared strict monitor and current role level.
-fn access(a: &TrustIdentity, object: i64, kind: BibaAccess) -> Result<(), E> {
+pub(crate) fn access(a: &TrustIdentity, object: i64, kind: BibaAccess) -> Result<(), E> {
     check_biba(level(a.integrity)?, level(object)?, kind).map_err(|_| E::Authorization)
 }
 /// Recheck the stored mandate at current clock/revision, then its delegation
@@ -589,7 +597,7 @@ pub(crate) struct Transition {
 /// operators may prepare/approve a bound action, but cannot execute its effect
 /// with a bearer. A native actor requires the exact current mandate and scope;
 /// task authority never adds identity roles or bypasses the later Biba check.
-fn native_admission(st: &State, op: &str, cmd: &Command, actor: &Actor,
+pub(crate) fn native_admission(st: &State, op: &str, cmd: &Command, actor: &Actor,
     now: OffsetDateTime) -> Result<(), E> {
     let mandate_id = if matches!(op, "commit" | "reconcile") {
         st.actions.get(target(cmd)).map(|a| text(a, "mandate_id"))
@@ -1012,7 +1020,7 @@ pub(crate) fn execute<'a>(
 }
 /// Revalidate protected action content against its mandate at the effect boundary.
 /// No public command can pass an alternative action or native destination here.
-pub(super) fn bound_action(st: &State, a: &Value) -> Result<(), E> {
+pub(crate) fn bound_action(st: &State, a: &Value) -> Result<(), E> {
     let stored = st.actions.get(text(a, "id")).ok_or(E::Authorization)?;
     if digest(stored)? != digest(a)? {
         return Err(E::Authorization);
@@ -1400,6 +1408,25 @@ pub enum TrustBridgePreflightRefusal {
     ConnectorReceiptMissing,
     /// `unknown_reconcile_seconds` cooldown has not yet elapsed since `updated_at`.
     ReconcileNotReady,
+}
+
+impl TrustBridgePreflightRefusal {
+    /// Stable safe diagnostic code for each pre-socket business refusal.
+    /// Contains no credentials, raw action payload, or localized UI text.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::EffectAuthorizationDenied => "trust-authorization-refused",
+            Self::EventAlreadyUsed => "trust-bridge-event-already-used",
+            Self::ActionNotFound => "trust-bridge-action-not-found",
+            Self::ActionStateInvalid { .. } => "trust-bridge-action-state-invalid",
+            Self::MandateUnavailable { .. } => "trust-bridge-mandate-unavailable",
+            Self::RoleSeparationConflict => "trust-bridge-role-separation-conflict",
+            Self::DataPolicyDenied => "trust-bridge-data-policy-denied",
+            Self::IdempotencyConflict => "trust-bridge-idempotency-conflict",
+            Self::ConnectorReceiptMissing => "trust-bridge-connector-receipt-missing",
+            Self::ReconcileNotReady => "trust-bridge-reconcile-not-ready",
+        }
+    }
 }
 
 /// Read-only authoritative engine preflight for `TrustLoopbackEffectBridge`.

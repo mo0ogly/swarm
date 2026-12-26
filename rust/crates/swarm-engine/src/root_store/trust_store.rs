@@ -21,6 +21,207 @@ fn retained(e: R, publication: Option<&'static str>) -> R {
         None => e,
     }
 }
+/// Immutable last-use admission witness derived strictly from validated
+/// persisted Trust state under a held shared `trust-actions.lock` reservation.
+///
+/// Purpose: supply the exact authorized operation, resource, policy revision
+/// and action bindings to an effect sink without relying on unlocked pre-reads
+/// or free-text justifications. It carries no `reason` field, no credential,
+/// no serde constructor and no public initializer, so callers cannot forge or
+/// override authority.
+///
+/// Authority freshness (not the Rust lifetime of this `Clone` value) is
+/// confined to the synchronous callback of
+/// [`RootStore::with_trust_effect_admission`]: callers must not persist or reuse
+/// a cloned witness after `sink` returns and the shared lock is released.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrustEffectAdmission {
+    action_id: String,
+    mandate_id: String,
+    operation: &'static str,
+    resource: String,
+    policy_revision: i64,
+    mandate_version: i64,
+    content_digest: String,
+    idempotency_key: String,
+    connector_id: &'static str,
+    amount_minor: i64,
+    currency: String,
+    beneficiary: String,
+}
+
+impl TrustEffectAdmission {
+    /// Stored Trust action identifier verified as `approved`.
+    pub fn action_id(&self) -> &str {
+        &self.action_id
+    }
+    /// Mandate identifier verified active (including full delegation chain).
+    pub fn mandate_id(&self) -> &str {
+        &self.mandate_id
+    }
+    /// Protocol operation derived from the bound connector (`settle` or `grant-access`).
+    pub fn operation(&self) -> &'static str {
+        self.operation
+    }
+    /// Exact resource verified against both action and mandate.
+    pub fn resource(&self) -> &str {
+        &self.resource
+    }
+    /// Persisted Trust configuration revision observed under the held reservation.
+    pub fn policy_revision(&self) -> i64 {
+        self.policy_revision
+    }
+    /// Persisted mandate version observed under the held reservation.
+    pub fn mandate_version(&self) -> i64 {
+        self.mandate_version
+    }
+    /// Canonical action content digest verified by `bound_action`.
+    pub fn content_digest(&self) -> &str {
+        &self.content_digest
+    }
+    /// Stored business idempotency key verified absent from `connector_receipts`.
+    pub fn idempotency_key(&self) -> &str {
+        &self.idempotency_key
+    }
+    /// Fixed bound connector identifier (`local-ledger-simulation` or `local-access-simulation`).
+    pub fn connector_id(&self) -> &'static str {
+        self.connector_id
+    }
+    /// Authorized minor monetary amount (0 for access connector).
+    pub fn amount_minor(&self) -> i64 {
+        self.amount_minor
+    }
+    /// Authorized ISO currency code (empty for access connector).
+    pub fn currency(&self) -> &str {
+        &self.currency
+    }
+    /// Authorized beneficiary identifier (empty for access connector).
+    pub fn beneficiary(&self) -> &str {
+        &self.beneficiary
+    }
+}
+
+/// Recursively collect leaf safe diagnostic codes from `RootStoreError` without
+/// collapsing `RootStoreError::Cleanup` to `"root-cleanup"` or exposing private text.
+fn push_root_codes(err: &R, out: &mut Vec<&'static str>) {
+    match err {
+        R::Cleanup { primary, cleanup } => {
+            if let Some(primary) = primary {
+                push_root_codes(primary, out);
+            }
+            push_root_codes(cleanup, out);
+        }
+        R::Refused(code) => out.push(code),
+        other => out.push(other.code()),
+    }
+}
+
+/// Typed outcome of [`RootStore::with_trust_effect_admission`].
+///
+/// Every variant except [`Self::CloseFailedAfterUse`] guarantees the effect
+/// sink callback was NEVER invoked (zero external IO). [`Self::RefusedWithCleanup`]
+/// preserves both the exact typed pre-sink refusal and secondary reservation/Root
+/// close errors instead of collapsing them to `"root-cleanup"`. When the
+/// callback did execute and lock/Root release subsequently failed,
+/// [`Self::CloseFailedAfterUse`] retains the exact callback `outcome` alongside
+/// the storage cleanup cause so callers never confuse a possibly-executed effect
+/// with a pre-IO refusal.
+pub enum TrustEffectAdmissionError<T> {
+    /// Storage, authentication, Biba, chain, separation, binding or policy refusal before sink invocation.
+    Refused(R),
+    /// Requested action ID does not exist in persisted Trust state (sink not called).
+    ActionNotFound,
+    /// Stored action is not currently `approved` (sink not called).
+    ActionStateInvalid { actual: String },
+    /// Observed persisted Trust revision differs from the caller's contract-read revision (sink not called).
+    RevisionMismatch { expected: i64, actual: i64 },
+    /// Bound mandate (or an ancestor in its delegation chain) is unavailable at last use (sink not called).
+    MandateUnavailable { reason: String },
+    /// A pre-sink refusal blocked `sink` (zero external IO), then closing the
+    /// reservation or Root also failed. Both typed `primary` and `cleanup` survive.
+    RefusedWithCleanup {
+        primary: Box<TrustEffectAdmissionError<T>>,
+        cleanup: R,
+    },
+    /// Sink callback ran and produced `outcome`, then releasing the reservation or Root failed.
+    CloseFailedAfterUse { outcome: T, cause: R },
+}
+
+impl<T> TrustEffectAdmissionError<T> {
+    /// Stable safe diagnostic code family containing no credential or private payload.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Refused(err) => err.code(),
+            Self::ActionNotFound => "trust-effect-action-not-found",
+            Self::ActionStateInvalid { .. } => "trust-effect-action-state-invalid",
+            Self::RevisionMismatch { .. } => "trust-effect-revision-mismatch",
+            Self::MandateUnavailable { .. } => "trust-effect-mandate-unavailable",
+            Self::RefusedWithCleanup { .. } => "trust-effect-refused-with-cleanup",
+            Self::CloseFailedAfterUse { .. } => "trust-effect-close-after-use",
+        }
+    }
+
+    /// Return `true` only when `err` is an explicit `TrustError::Authorization`
+    /// refusal (not storage, conflict, integrity, data-policy, or cleanup).
+    pub fn is_authorization_refusal(err: &R) -> bool {
+        matches!(err, R::Trust(inner) if matches!(inner.as_ref(), E::Authorization))
+    }
+
+    /// Join every leaf safe diagnostic code inside `err` (recursing through
+    /// `RootStoreError::Cleanup`) with `"+"`; never collapses to `"root-cleanup"`.
+    pub fn root_code_chain(err: &R) -> String {
+        let mut codes = Vec::new();
+        push_root_codes(err, &mut codes);
+        codes.join("+")
+    }
+
+    /// Join primary and cleanup leaf safe diagnostic codes with `"+"`.
+    /// Never formats `outcome`, credentials, tokens, or nested private SQL/OS messages.
+    pub fn safe_code_chain(&self) -> String {
+        match self {
+            Self::Refused(err) => Self::root_code_chain(err),
+            Self::ActionNotFound
+            | Self::ActionStateInvalid { .. }
+            | Self::RevisionMismatch { .. }
+            | Self::MandateUnavailable { .. } => self.code().to_owned(),
+            Self::RefusedWithCleanup { primary, cleanup } => {
+                format!(
+                    "{}+{}",
+                    primary.safe_code_chain(),
+                    Self::root_code_chain(cleanup)
+                )
+            }
+            Self::CloseFailedAfterUse { cause, .. } => {
+                format!("{}+{}", self.code(), Self::root_code_chain(cause))
+            }
+        }
+    }
+}
+
+impl<T> std::fmt::Display for TrustEffectAdmissionError<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.safe_code_chain())
+    }
+}
+
+impl<T> std::fmt::Debug for TrustEffectAdmissionError<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.safe_code_chain())
+    }
+}
+
+/// Verify that `token` authenticates a current, non-disabled local Trust
+/// identity holding role `effect` with Biba invoke clearance at `I2`.
+/// Shared by `trust_check_effect_authority` and `with_trust_effect_admission`.
+fn verify_effect_actor(st: &State, token: &str) -> Result<trust::authentication::Actor, R> {
+    let actor = trust::operations::authenticated(st, Source::Local(token)).map_err(failure)?;
+    if !trust::operations::role(&actor, "effect") {
+        return Err(failure(E::Authorization));
+    }
+    trust::operations::access(&actor, 2, crate::biba::BibaAccess::Invoke).map_err(failure)?;
+    Ok(actor)
+}
+
 impl RootStore {
     /// Read-only preflight checking that `token` authenticates a current,
     /// non-disabled Trust identity holding the `effect` role with Biba invoke
@@ -41,27 +242,362 @@ impl RootStore {
             };
             st.validate().map_err(failure)?;
             st.require_supported().map_err(failure)?;
-            let actor = trust::operations::authenticated(&st, Source::Local(token))
-                .map_err(failure)?;
-            if !actor.roles.iter().any(|r| r == "effect") {
-                return Err(failure(E::Authorization));
-            }
-            let level = match actor.integrity {
-                0 => crate::biba::Integrity::I0,
-                1 => crate::biba::Integrity::I1,
-                2 => crate::biba::Integrity::I2,
-                3 => crate::biba::Integrity::I3,
-                _ => return Err(failure(E::Integrity("trust-identity-level"))),
-            };
-            crate::biba::check_biba(
-                level,
-                crate::biba::Integrity::I2,
-                crate::biba::BibaAccess::Invoke,
-            )
-            .map_err(|_| failure(E::Authorization))
+            verify_effect_actor(&st, token).map(|_| ())
         })();
         finished(result, reservation.close().map_err(R::Storage))
     }
+
+    /// Execute one bounded external effect sink under a held shared Trust
+    /// reservation (`reserve_trust(false)`) after revalidating the full last-use
+    /// authority contract on the opened Root.
+    ///
+    /// Inputs: `token` (local bearer with `effect` role and Biba I2+ Invoke),
+    /// `action_id` (validated identifier), optional `expected_revision` (the
+    /// Trust configuration revision observed when the caller read the contract,
+    /// refusing drift before the sink runs), and synchronous `sink`.
+    ///
+    /// Check order under the held shared flock (excluding concurrent
+    /// `mandate-revoke` and `config-apply` exclusive writers until `sink`
+    /// returns, while allowing concurrent shared checks for independent tasks):
+    /// physical Root instance, `trust-actions.json` decode/validate/supported,
+    /// **`verify_effect_actor(token)` BEFORE `expected_revision`** (so
+    /// unauthenticated callers never probe `st.revision`), `expected_revision`,
+    /// `action.state == "approved"`, `proof::verify_chain`, `native_admission`,
+    /// `separation::conflict`, `bound_action` (re-deriving action/mandate digests
+    /// and matching operation, resource, currency, beneficiary, amount and
+    /// connector), `data_policy::action_admission`, absence of conflicting
+    /// `connector_receipts`, matching approval evidence and separation of
+    /// duties, and `active` mandate freshness including full delegation
+    /// ancestry. Only then is [`TrustEffectAdmission`] constructed strictly
+    /// from validated stored bytes (never caller-supplied justifications) and
+    /// passed to `sink(&admission)`.
+    ///
+    /// Errors: any pre-sink failure returns without invoking `sink`. Secondary
+    /// lock-release failures after a pre-sink refusal return
+    /// [`TrustEffectAdmissionError::RefusedWithCleanup`], retaining both the
+    /// typed primary refusal and the cleanup cause. If releasing the shared
+    /// lock fails after `sink` ran,
+    /// [`TrustEffectAdmissionError::CloseFailedAfterUse`] preserves `outcome`
+    /// alongside the storage cause.
+    ///
+    /// Re-entrancy and limits: `sink` MUST NOT call an exclusive Trust writer
+    /// (`reserve_trust(true)`) on the same Root, or the shared `flock` would
+    /// deadlock. Holds a shared lock, not a cross-store distributed
+    /// transaction: callers performing a subsequent durable `commit` (exclusive
+    /// lock) must handle a revocation arriving between lock release and `commit`
+    /// as a post-remote sync error, never as an inferred rollback. Same-UID
+    /// malicious writers remain outside OS confinement.
+    pub fn with_trust_effect_admission<T, F>(
+        &self,
+        token: &str,
+        action_id: &str,
+        expected_revision: Option<i64>,
+        sink: F,
+    ) -> Result<T, TrustEffectAdmissionError<T>>
+    where
+        F: FnOnce(&TrustEffectAdmission) -> T,
+    {
+        if !swarm_identity_contract::name(action_id.as_bytes()) {
+            return Err(TrustEffectAdmissionError::Refused(failure(E::Invalid(
+                "action_id invalide",
+            ))));
+        }
+        let initial = self.instance().map_err(TrustEffectAdmissionError::Refused)?;
+        let reservation = self
+            .directory
+            .reserve_trust(false)
+            .map_err(|e| TrustEffectAdmissionError::Refused(R::Storage(e)))?;
+        let admission_result: Result<TrustEffectAdmission, TrustEffectAdmissionError<T>> = (|| {
+            if self.instance().map_err(TrustEffectAdmissionError::Refused)? != initial {
+                return Err(TrustEffectAdmissionError::Refused(R::Refused(
+                    "root-instance-changed",
+                )));
+            }
+            let st = match self.directory.read_bounded(STATE, MAX_STATE) {
+                Ok(bytes) => State::decode(&bytes)
+                    .map_err(|e| TrustEffectAdmissionError::Refused(failure(e)))?,
+                Err(e) if absent(&e) => State::initial(),
+                Err(e) => return Err(TrustEffectAdmissionError::Refused(R::Storage(e))),
+            };
+            st.validate()
+                .map_err(|e| TrustEffectAdmissionError::Refused(failure(e)))?;
+            st.require_supported()
+                .map_err(|e| TrustEffectAdmissionError::Refused(failure(e)))?;
+            // Authenticate BEFORE checking expected_revision so unauthenticated
+            // callers can never probe the persisted revision number.
+            let actor = verify_effect_actor(&st, token)
+                .map_err(TrustEffectAdmissionError::Refused)?;
+            if let Some(expected) = expected_revision {
+                if st.revision != expected {
+                    return Err(TrustEffectAdmissionError::RevisionMismatch {
+                        expected,
+                        actual: st.revision,
+                    });
+                }
+            }
+            let action = st
+                .actions
+                .get(action_id)
+                .ok_or(TrustEffectAdmissionError::ActionNotFound)?;
+            let actual_state = trust::operations::text(action, "state");
+            if actual_state != "approved" {
+                return Err(TrustEffectAdmissionError::ActionStateInvalid {
+                    actual: actual_state.to_owned(),
+                });
+            }
+            let exported = trust::proof::export(&st)
+                .map_err(|e| TrustEffectAdmissionError::Refused(failure(e)))?;
+            trust::proof::verify_chain(&exported)
+                .map_err(|e| TrustEffectAdmissionError::Refused(failure(e)))?;
+            let now = OffsetDateTime::now_utc();
+            let mut cmd: trust::command::Command = swarm_wire_json::decode(b"{}")
+                .map_err(|e| TrustEffectAdmissionError::Refused(failure(e.into())))?;
+            cmd.action_id = action_id.to_owned();
+            trust::operations::native_admission(&st, "commit", &cmd, &actor, now)
+                .map_err(|e| TrustEffectAdmissionError::Refused(failure(e)))?;
+            if trust::separation::conflict(&st, "commit", &cmd, &actor)
+                .map_err(|e| TrustEffectAdmissionError::Refused(failure(e)))?
+            {
+                return Err(TrustEffectAdmissionError::Refused(failure(E::Authorization)));
+            }
+            trust::operations::bound_action(&st, action)
+                .map_err(|e| TrustEffectAdmissionError::Refused(failure(e)))?;
+            trust::data_policy::action_admission(&st, "commit", action_id)
+                .map_err(|e| TrustEffectAdmissionError::Refused(failure(e)))?;
+            let key = trust::operations::text(action, "idempotency_key");
+            if !swarm_identity_contract::name(key.as_bytes()) {
+                return Err(TrustEffectAdmissionError::Refused(failure(E::Integrity(
+                    "trust-idempotency-key-invalid",
+                ))));
+            }
+            if st.connector_receipts.contains_key(key) {
+                return Err(TrustEffectAdmissionError::Refused(failure(E::Conflict(
+                    "idempotency_conflict",
+                ))));
+            }
+            let content_digest = trust::operations::text(action, "content_digest");
+            if !swarm_identity_contract::digest(content_digest.as_bytes()) {
+                return Err(TrustEffectAdmissionError::Refused(failure(E::Integrity(
+                    "trust-content-digest-invalid",
+                ))));
+            }
+            let approver = trust::operations::text(action, "approver");
+            let requester = trust::operations::text(action, "requester");
+            let has_approval = st.evidence.iter().any(|e| {
+                e.kind == "approve"
+                    && e.object_id == action_id
+                    && e.content_digest == content_digest
+                    && e.actor == approver
+                    && e.result == "approved"
+            });
+            if !has_approval
+                || approver.is_empty()
+                || (st.policy.require_separation && approver == requester)
+            {
+                return Err(TrustEffectAdmissionError::Refused(failure(E::Authorization)));
+            }
+            let mandate_id = trust::operations::text(action, "mandate_id");
+            let inactive_reason = trust::operations::active(&st, mandate_id, now)
+                .map_err(|e| TrustEffectAdmissionError::Refused(failure(e)))?;
+            if !inactive_reason.is_empty() {
+                return Err(TrustEffectAdmissionError::MandateUnavailable {
+                    reason: inactive_reason,
+                });
+            }
+            let mandate = st.mandates.get(mandate_id).ok_or_else(|| {
+                TrustEffectAdmissionError::Refused(failure(E::Integrity("trust-mandate-missing")))
+            })?;
+            let connector_id = match action
+                .get("connector")
+                .filter(|v| !v.is_null())
+                .map(|c| trust::operations::text(c, "id"))
+            {
+                None | Some("local-ledger-simulation") => "local-ledger-simulation",
+                Some("local-access-simulation") => "local-access-simulation",
+                Some(_) => {
+                    return Err(TrustEffectAdmissionError::Refused(failure(E::Invalid(
+                        "connecteur simulé inconnu ou paramètres invalides",
+                    ))));
+                }
+            };
+            let operation = if connector_id == "local-access-simulation" {
+                "grant-access"
+            } else {
+                "settle"
+            };
+            Ok(TrustEffectAdmission {
+                action_id: action_id.to_owned(),
+                mandate_id: mandate_id.to_owned(),
+                operation,
+                resource: trust::operations::text(action, "resource").to_owned(),
+                policy_revision: st.revision,
+                mandate_version: trust::operations::number(mandate, "version"),
+                content_digest: content_digest.to_owned(),
+                idempotency_key: key.to_owned(),
+                connector_id,
+                amount_minor: trust::operations::number(action, "amount_minor"),
+                currency: trust::operations::text(action, "currency").to_owned(),
+                beneficiary: trust::operations::text(action, "beneficiary").to_owned(),
+            })
+        })();
+        let admission = match admission_result {
+            Ok(value) => value,
+            Err(primary) => match reservation.close() {
+                Ok(()) => return Err(primary),
+                Err(cleanup) => {
+                    return Err(TrustEffectAdmissionError::RefusedWithCleanup {
+                        primary: Box::new(primary),
+                        cleanup: R::Storage(cleanup),
+                    });
+                }
+            },
+        };
+        let outcome = sink(&admission);
+        match reservation.close() {
+            Ok(()) => Ok(outcome),
+            Err(cause) => Err(TrustEffectAdmissionError::CloseFailedAfterUse {
+                outcome,
+                cause: R::Storage(cause),
+            }),
+        }
+    }
+
+    /// Execute one bounded loopback-bridge `commit` sink under a held shared
+    /// Trust reservation (`reserve_trust(false)`), combining PR #303's full
+    /// `preflight_effect_bridge` predicates (`event_id` unused, `role_separation`,
+    /// `data_policy`, `bound_action`, `native_admission`, `active`, approvals,
+    /// `local-ledger-simulation` connector, receipt absence) with H05-Geoffrey-Swarm-R1's
+    /// auth-before-revision `expected_revision` check and held-lock sink barrier.
+    ///
+    /// Re-entrancy and limits: `sink` MUST NOT re-enter Trust with an exclusive
+    /// writer (`reserve_trust(true)`) on the same Root (self-deadlock on held
+    /// shared `flock`). Secondary close errors after a refusal return
+    /// [`TrustEffectAdmissionError::RefusedWithCleanup`]; close errors after
+    /// `sink` ran return [`TrustEffectAdmissionError::CloseFailedAfterUse`]
+    /// retaining `outcome`.
+    pub fn with_trust_effect_bridge_commit<T, F>(
+        &self,
+        token: &str,
+        action_id: &str,
+        event_id: &str,
+        expected_revision: Option<i64>,
+        sink: F,
+    ) -> Result<
+        Result<T, trust::TrustBridgePreflightRefusal>,
+        TrustEffectAdmissionError<Result<T, trust::TrustBridgePreflightRefusal>>,
+    >
+    where
+        F: FnOnce(&trust::TrustBridgePreflight) -> T,
+    {
+        type BridgeErr<T> =
+            TrustEffectAdmissionError<Result<T, trust::TrustBridgePreflightRefusal>>;
+        if !swarm_identity_contract::name(action_id.as_bytes()) {
+            return Err(TrustEffectAdmissionError::Refused(failure(E::Invalid(
+                "action_id invalide",
+            ))));
+        }
+        if !swarm_identity_contract::name(event_id.as_bytes()) {
+            return Err(TrustEffectAdmissionError::Refused(failure(E::Invalid(
+                "event_id invalide",
+            ))));
+        }
+        let initial = self.instance().map_err(TrustEffectAdmissionError::Refused)?;
+        let reservation = self
+            .directory
+            .reserve_trust(false)
+            .map_err(|e| TrustEffectAdmissionError::Refused(R::Storage(e)))?;
+        let preflight_result: Result<
+            Result<trust::TrustBridgePreflight, trust::TrustBridgePreflightRefusal>,
+            BridgeErr<T>,
+        > = (|| {
+            if self.instance().map_err(TrustEffectAdmissionError::Refused)? != initial {
+                return Err(TrustEffectAdmissionError::Refused(R::Refused(
+                    "root-instance-changed",
+                )));
+            }
+            let st = match self.directory.read_bounded(STATE, MAX_STATE) {
+                Ok(bytes) => State::decode(&bytes)
+                    .map_err(|e| TrustEffectAdmissionError::Refused(failure(e)))?,
+                Err(e) if absent(&e) => State::initial(),
+                Err(e) => return Err(TrustEffectAdmissionError::Refused(R::Storage(e))),
+            };
+            st.validate()
+                .map_err(|e| TrustEffectAdmissionError::Refused(failure(e)))?;
+            st.require_supported()
+                .map_err(|e| TrustEffectAdmissionError::Refused(failure(e)))?;
+            // Authenticate BEFORE checking expected_revision so unauthenticated
+            // callers cannot probe st.revision (H05 P2-3).
+            if let Err(err) = verify_effect_actor(&st, token) {
+                if TrustEffectAdmissionError::<()>::is_authorization_refusal(&err) {
+                    return Ok(Err(trust::TrustBridgePreflightRefusal::EffectAuthorizationDenied));
+                }
+                return Err(TrustEffectAdmissionError::Refused(err));
+            }
+            if let Some(expected) = expected_revision {
+                if st.revision != expected {
+                    return Err(TrustEffectAdmissionError::RevisionMismatch {
+                        expected,
+                        actual: st.revision,
+                    });
+                }
+            }
+            trust::operations::preflight_effect_bridge(
+                &st,
+                "commit",
+                action_id,
+                event_id,
+                Source::Local(token),
+                OffsetDateTime::now_utc(),
+            )
+            .map_err(|e| {
+                if matches!(e, E::Unsupported("trust-bridge-connector-unsupported")) {
+                    let is_access = st
+                        .actions
+                        .get(action_id)
+                        .and_then(|a| a.get("connector"))
+                        .and_then(|c| c.get("id"))
+                        .and_then(serde_json::Value::as_str)
+                        == Some("local-access-simulation");
+                    let code = if is_access {
+                        "trust-bridge-operation-grant-access"
+                    } else {
+                        "trust-bridge-connector-unsupported"
+                    };
+                    return TrustEffectAdmissionError::Refused(R::Refused(code));
+                }
+                TrustEffectAdmissionError::Refused(failure(e))
+            })
+        })();
+        match preflight_result {
+            Ok(Ok(preflight)) => {
+                let outcome = Ok(sink(&preflight));
+                match reservation.close() {
+                    Ok(()) => Ok(outcome),
+                    Err(cause) => Err(TrustEffectAdmissionError::CloseFailedAfterUse {
+                        outcome,
+                        cause: R::Storage(cause),
+                    }),
+                }
+            }
+            Ok(Err(refusal)) => match reservation.close() {
+                Ok(()) => Ok(Err(refusal)),
+                Err(cleanup) => Err(TrustEffectAdmissionError::RefusedWithCleanup {
+                    primary: Box::new(TrustEffectAdmissionError::Refused(R::Refused(
+                        refusal.code(),
+                    ))),
+                    cleanup: R::Storage(cleanup),
+                }),
+            },
+            Err(primary) => match reservation.close() {
+                Ok(()) => Err(primary),
+                Err(cleanup) => Err(TrustEffectAdmissionError::RefusedWithCleanup {
+                    primary: Box::new(primary),
+                    cleanup: R::Storage(cleanup),
+                }),
+            },
+        }
+    }
+
     /// Atomic read-only preflight for `TrustLoopbackEffectBridge` under one
     /// shared Trust reservation bound to the opened Root instance.
     ///
@@ -422,5 +958,73 @@ impl RootStore {
         let raw =
             std::str::from_utf8(&bytes).map_err(|_| failure(E::Integrity("trust-key-encoding")))?;
         trust::proof::decode_key(raw).map_err(failure)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// P2-1/P3-3 guard: `RefusedWithCleanup` and `root_code_chain` preserve both
+    /// the typed primary refusal and nested `Cleanup` leaf codes without
+    /// collapsing to `"root-cleanup"` or formatting callback payloads.
+    #[test]
+    fn admission_error_preserves_primary_and_cleanup_codes_without_leaking_outcome() {
+        let nested_cleanup = R::Cleanup {
+            primary: Some(Box::new(R::Refused("lock-release-failed"))),
+            cleanup: Box::new(R::Refused("root-close-failed")),
+        };
+        let err: TrustEffectAdmissionError<&str> = TrustEffectAdmissionError::RefusedWithCleanup {
+            primary: Box::new(TrustEffectAdmissionError::MandateUnavailable {
+                reason: "mandat révoqué".to_owned(),
+            }),
+            cleanup: nested_cleanup,
+        };
+        assert_eq!(
+            err.safe_code_chain(),
+            "trust-effect-mandate-unavailable+lock-release-failed+root-close-failed"
+        );
+        assert_eq!(
+            format!("{err:?}"),
+            "trust-effect-mandate-unavailable+lock-release-failed+root-close-failed"
+        );
+        let after_use = TrustEffectAdmissionError::CloseFailedAfterUse {
+            outcome: "secret-payload-must-not-appear",
+            cause: R::Cleanup {
+                primary: Some(Box::new(R::Refused("flock-unlock"))),
+                cleanup: Box::new(R::Refused("db-close")),
+            },
+        };
+        let rendered = format!("{after_use} | {after_use:?}");
+        assert!(!rendered.contains("secret-payload-must-not-appear"));
+        assert_eq!(
+            after_use.safe_code_chain(),
+            "trust-effect-close-after-use+flock-unlock+db-close"
+        );
+        assert!(TrustEffectAdmissionError::<()>::is_authorization_refusal(
+            &failure(E::Authorization)
+        ));
+        assert!(!TrustEffectAdmissionError::<()>::is_authorization_refusal(
+            &failure(E::Conflict("idempotency_conflict"))
+        ));
+        assert!(!TrustEffectAdmissionError::<()>::is_authorization_refusal(
+            &R::Refused("root-instance-changed")
+        ));
+        // P2-6 guard: TrustBridgePreflightRefusal preserves its specific code inside RefusedWithCleanup.
+        let refusal_cleanup: TrustEffectAdmissionError<()> =
+            TrustEffectAdmissionError::RefusedWithCleanup {
+                primary: Box::new(TrustEffectAdmissionError::Refused(R::Refused(
+                    trust::TrustBridgePreflightRefusal::RoleSeparationConflict.code(),
+                ))),
+                cleanup: R::Refused("root-close-failed"),
+            };
+        assert_eq!(
+            refusal_cleanup.safe_code_chain(),
+            "trust-bridge-role-separation-conflict+root-close-failed"
+        );
+        assert_eq!(
+            trust::TrustBridgePreflightRefusal::EventAlreadyUsed.code(),
+            "trust-bridge-event-already-used"
+        );
     }
 }

@@ -399,12 +399,25 @@ pub enum BridgeError {
     ActionStateInvalid { expected: &'static str },
     /// Action's bound mandate is no longer currently active in Trust.
     MandateUnavailable { reason: String },
-    /// Pre-socket Trust authorization check refused `effect_token` (unknown, disabled,
-    /// missing `effect` role, native scope mismatch, or insufficient Biba level); zero remote TCP IO occurred.
+    /// Persisted Trust configuration revision changed between contract read and
+    /// last-use admission before writing; zero remote TCP IO occurred.
+    RevisionChanged { expected: i64, actual: i64 },
+    /// Action uses a connector/operation not supported by this ledger HTTP bridge
+    /// (for example `grant-access`); refused before opening any TCP socket.
+    OperationUnsupported { operation: String },
+    /// Pre-socket Trust authorization check explicitly refused `effect_token`
+    /// (`TrustError::Authorization`: unknown, disabled, missing `effect` role,
+    /// native scope mismatch, or insufficient Biba level); zero remote TCP IO occurred.
     EffectUnauthorized { code: String },
+    /// Non-authorization pre-socket admission refusal (storage, root instance,
+    /// proof integrity, secondary cleanup after a pre-sink refusal, or close
+    /// failure after a pre-IO callback error); zero remote TCP IO occurred.
+    /// `code` joins leaf safe diagnostic codes with `"+"` instead of collapsing
+    /// `Cleanup` to `"root-cleanup"`.
+    AdmissionRefused { code: String },
     /// Enabled `role_separation` policy forbids `effect` for this actor on this action; zero remote TCP IO occurred.
     RoleSeparationConflict,
-    /// `event_id` is already present in Trust `event_replies`; zero remote TCP IO occurred.
+    /// `event_id` is already present in Trust `event_digests`/`event_replies`; zero remote TCP IO occurred.
     EventAlreadyUsed,
     /// Trust data provenance policy refused `commit` before any remote TCP IO.
     DataPolicyDenied,
@@ -426,8 +439,10 @@ pub enum BridgeError {
     /// Trust engine returned HTTP 200 with a journaled business denial (`state == "denied"`).
     TrustDenied { reason: String },
     /// Trust persistence failed AFTER the loopback peer was already contacted and
-    /// produced `remote_outcome`; callers must treat the remote effect as possibly
-    /// or certainly executed and reconcile rather than assuming rollback.
+    /// produced `remote_outcome`, OR releasing the shared Trust reservation/Root
+    /// failed after `sink` returned `remote_outcome` (including conservative
+    /// retention of `422`/`400` without calling `commit`); callers must treat the
+    /// remote outcome as observed rather than assuming rollback.
     TrustSyncFailedAfterRemote {
         remote_outcome: RemoteEffectOutcome,
         trust_code: String,
@@ -446,7 +461,10 @@ impl BridgeError {
             Self::ActionNotFound => "trust-bridge-action-not-found",
             Self::ActionStateInvalid { .. } => "trust-bridge-action-state-invalid",
             Self::MandateUnavailable { .. } => "trust-bridge-mandate-unavailable",
+            Self::RevisionChanged { .. } => "trust-bridge-revision-changed",
+            Self::OperationUnsupported { .. } => "trust-bridge-operation-unsupported",
             Self::EffectUnauthorized { .. } => "trust-bridge-effect-unauthorized",
+            Self::AdmissionRefused { .. } => "trust-bridge-admission-refused",
             Self::RoleSeparationConflict => "trust-bridge-role-separation-conflict",
             Self::EventAlreadyUsed => "trust-bridge-event-already-used",
             Self::DataPolicyDenied => "trust-bridge-data-policy-denied",
@@ -558,21 +576,32 @@ impl TrustLoopbackEffectBridge {
     /// Execute one already-approved Trust action against the loopback peer and
     /// record the resulting state (`committed` or durable `unknown`) in Trust.
     ///
-    /// Pre-socket guards authenticate the native web session through
-    /// `GET /api/v1/trust-actions` and then run one atomic read-only engine
-    /// preflight (`preflight_trust_effect_bridge`) checking proof chain,
-    /// `effect_token` authentication + `effect` Biba `I2` invoke, native scope,
-    /// unused `event_id`, `role_separation`, `data_policy`, `action.state == "approved"`,
-    /// live mandate `active()` freshness, approval invariants, and absence of
-    /// prior connector receipt before opening any TCP socket. Authoritative
-    /// write admission is repeated by Trust under the exclusive lock on `commit`.
+    /// Last-use authority guard: authenticates the native web session through
+    /// `GET /api/v1/trust-actions` (`verify_native_session`), then executes
+    /// `POST /effects` strictly inside
+    /// [`crate::NativeHttpService::with_trust_effect_bridge_commit`], holding
+    /// Trust's shared reservation (`reserve_trust(false)`) across BOTH full
+    /// last-use revalidation (`effect_token` authentication + `effect` Biba
+    /// `I2` invoke before optional `expected_revision`, proof chain,
+    /// `native_admission`, unused `event_id`, `role_separation`, `data_policy`,
+    /// `bound_action`, `local-ledger-simulation` connector, `action.state ==
+    /// "approved"`, live mandate `active()` freshness including delegation
+    /// ancestry, approval invariants, absence of prior connector receipt) AND
+    /// the bounded TCP exchange. Wire payload is derived exclusively from the
+    /// validated engine preflight witness, never from free-text justifications.
+    ///
+    /// Residual limit: `reserve_trust(false)` is released before the separate
+    /// durable `commit` HTTP call (which takes `reserve_trust(true)`). A sync
+    /// failure landing strictly between lock release and `commit` surfaces as
+    /// `BridgeError::TrustSyncFailedAfterRemote`, preserving `RemoteEffectOutcome`
+    /// without inferring rollback.
     ///
     /// - `RemoteEffectOutcome::Committed` -> Trust `commit` (`lose_response: false`).
     /// - `RemoteEffectOutcome::OutcomeUnknown` / `InFlightConcurrent` -> Trust
     ///   `commit` (`lose_response: true`) so `unknown` survives close/reopen.
     /// - `RemoteEffectOutcome::FingerprintMismatch` (422) / `HeaderRejected` (400)
     ///   -> zero Trust mutation (`trust_mutated: false`).
-    /// - Any Trust failure after remote contact returns
+    /// - Any Trust or reservation-close failure after remote contact returns
     ///   `BridgeError::TrustSyncFailedAfterRemote` retaining the observed
     ///   `RemoteEffectOutcome` so callers never mistake it for a non-mutating refusal.
     pub fn commit_approved(
@@ -586,31 +615,189 @@ impl TrustLoopbackEffectBridge {
     ) -> Result<BridgeOutcome, BridgeError> {
         Self::validate_inputs(session_token, effect_token, event_id, action_id)?;
         Self::verify_native_session(service, authority, session_token)?;
-        let preflight = Self::run_engine_preflight(
+        self.commit_approved_with_verified_session(
             service,
-            "commit",
+            authority,
+            session_token,
+            effect_token,
+            event_id,
+            action_id,
+            None,
+        )
+    }
+
+    /// Execute the last-use-guarded loopback write and subsequent Trust `commit`
+    /// while pinning an already-read `contract_revision` (for example from a
+    /// prior `GET /api/v1/trust-actions` call).
+    ///
+    /// Security contract: authenticates `session_token` (plus Host/Cookie)
+    /// through `NativeHttpService::handle` (`verify_native_session`) before any
+    /// admission or TCP call, then enforces `expected_revision ==
+    /// contract_revision` (strictly after `effect_token` authentication) plus
+    /// all engine preflight predicates under a held shared `reserve_trust(false)`
+    /// lock across `POST /effects`.
+    pub fn commit_approved_at_revision(
+        &self,
+        service: &crate::NativeHttpService,
+        authority: &crate::LocalWebAuthority,
+        session_token: &str,
+        effect_token: &str,
+        event_id: &str,
+        action_id: &str,
+        contract_revision: i64,
+    ) -> Result<BridgeOutcome, BridgeError> {
+        Self::validate_inputs(session_token, effect_token, event_id, action_id)?;
+        Self::verify_native_session(service, authority, session_token)?;
+        self.commit_approved_with_verified_session(
+            service,
+            authority,
+            session_token,
+            effect_token,
+            event_id,
+            action_id,
+            Some(contract_revision),
+        )
+    }
+
+    fn commit_approved_with_verified_session(
+        &self,
+        service: &crate::NativeHttpService,
+        authority: &crate::LocalWebAuthority,
+        session_token: &str,
+        effect_token: &str,
+        event_id: &str,
+        action_id: &str,
+        expected_revision: Option<i64>,
+    ) -> Result<BridgeOutcome, BridgeError> {
+        use swarm_engine::{
+            RootStoreError, TrustBridgePreflightRefusal as Refusal,
+            TrustEffectAdmissionError as AdmErr,
+        };
+        let admitted_remote = service.with_trust_effect_bridge_commit(
+            effect_token,
             action_id,
             event_id,
-            effect_token,
-        )?;
-        let key = preflight.idempotency_key.as_str();
-        let content_digest = preflight.content_digest.as_str();
-        let resource = preflight.resource.as_str();
-        let amount_minor = preflight.amount_minor;
-        let currency = preflight.currency.as_str();
-        let beneficiary = preflight.beneficiary.as_str();
-
-        let payload = serde_json::to_vec(&serde_json::json!({
-            "action_id": action_id,
-            "action_digest": content_digest,
-            "resource": resource,
-            "amount_minor": amount_minor,
-            "currency": currency,
-            "beneficiary": beneficiary,
-        }))
-        .map_err(|_| BridgeError::TrustActionMalformed("payload-encoding"))?;
-
-        let remote_outcome = self.client.commit(key, content_digest, &payload)?;
+            expected_revision,
+            |preflight| -> Result<(String, RemoteEffectOutcome), BridgeError> {
+                let digest = preflight.content_digest.clone();
+                let payload = serde_json::to_vec(&serde_json::json!({
+                    "action_id": preflight.action_id,
+                    "action_digest": digest,
+                    "resource": preflight.resource,
+                    "amount_minor": preflight.amount_minor,
+                    "currency": preflight.currency,
+                    "beneficiary": preflight.beneficiary,
+                }))
+                .map_err(|_| BridgeError::TrustActionMalformed("payload-encoding"))?;
+                let outcome =
+                    self.client
+                        .commit(&preflight.idempotency_key, &digest, &payload)?;
+                Ok((digest, outcome))
+            },
+        );
+        let (content_digest_owned, remote_outcome) = match admitted_remote {
+            Ok(Ok(Ok(pair))) => pair,
+            Ok(Ok(Err(err))) => return Err(err),
+            Ok(Err(Refusal::EffectAuthorizationDenied)) => {
+                return Err(BridgeError::EffectUnauthorized {
+                    code: "trust-authorization-refused".to_owned(),
+                });
+            }
+            Ok(Err(Refusal::EventAlreadyUsed)) => return Err(BridgeError::EventAlreadyUsed),
+            Ok(Err(Refusal::ActionNotFound)) => return Err(BridgeError::ActionNotFound),
+            Ok(Err(Refusal::ActionStateInvalid { expected })) => {
+                return Err(BridgeError::ActionStateInvalid { expected });
+            }
+            Ok(Err(Refusal::MandateUnavailable { reason })) => {
+                return Err(BridgeError::MandateUnavailable { reason });
+            }
+            Ok(Err(Refusal::RoleSeparationConflict)) => {
+                return Err(BridgeError::RoleSeparationConflict);
+            }
+            Ok(Err(Refusal::DataPolicyDenied)) => return Err(BridgeError::DataPolicyDenied),
+            Ok(Err(Refusal::IdempotencyConflict)) => {
+                return Err(BridgeError::IdempotencyConflict);
+            }
+            Ok(Err(Refusal::ConnectorReceiptMissing)) => {
+                return Err(BridgeError::ConnectorReceiptMissing);
+            }
+            Ok(Err(Refusal::ReconcileNotReady)) => return Err(BridgeError::ReconcileNotReady),
+            Err(AdmErr::ActionNotFound) => return Err(BridgeError::ActionNotFound),
+            Err(AdmErr::ActionStateInvalid { .. }) => {
+                return Err(BridgeError::ActionStateInvalid {
+                    expected: "approved",
+                });
+            }
+            Err(AdmErr::RevisionMismatch { expected, actual }) => {
+                return Err(BridgeError::RevisionChanged { expected, actual });
+            }
+            Err(AdmErr::MandateUnavailable { reason }) => {
+                return Err(BridgeError::MandateUnavailable { reason });
+            }
+            Err(AdmErr::Refused(err)) => {
+                if matches!(err, RootStoreError::Refused("trust-bridge-operation-grant-access")) {
+                    return Err(BridgeError::OperationUnsupported {
+                        operation: "grant-access".to_owned(),
+                    });
+                }
+                if matches!(err, RootStoreError::Refused("trust-bridge-connector-unsupported")) {
+                    return Err(BridgeError::OperationUnsupported {
+                        operation: "unsupported-connector".to_owned(),
+                    });
+                }
+                if AdmErr::<()>::is_authorization_refusal(&err) {
+                    return Err(BridgeError::EffectUnauthorized {
+                        code: AdmErr::<()>::root_code_chain(&err),
+                    });
+                }
+                return Err(BridgeError::AdmissionRefused {
+                    code: AdmErr::<()>::root_code_chain(&err),
+                });
+            }
+            Err(AdmErr::RefusedWithCleanup { primary, cleanup }) => {
+                return Err(BridgeError::AdmissionRefused {
+                    code: format!(
+                        "{}+{}",
+                        primary.safe_code_chain(),
+                        AdmErr::<()>::root_code_chain(&cleanup)
+                    ),
+                });
+            }
+            Err(AdmErr::CloseFailedAfterUse {
+                outcome: Ok(Ok((_digest, remote_outcome))),
+                cause,
+            }) => {
+                return Err(BridgeError::TrustSyncFailedAfterRemote {
+                    remote_outcome,
+                    trust_code: AdmErr::<()>::root_code_chain(&cause),
+                });
+            }
+            Err(AdmErr::CloseFailedAfterUse {
+                outcome: Ok(Err(pre_io_err)),
+                cause,
+            }) => {
+                return Err(BridgeError::AdmissionRefused {
+                    code: format!(
+                        "{}+{}",
+                        pre_io_err.code(),
+                        AdmErr::<()>::root_code_chain(&cause)
+                    ),
+                });
+            }
+            Err(AdmErr::CloseFailedAfterUse {
+                outcome: Err(refusal),
+                cause,
+            }) => {
+                return Err(BridgeError::AdmissionRefused {
+                    code: format!(
+                        "{}+{}",
+                        refusal.code(),
+                        AdmErr::<()>::root_code_chain(&cause)
+                    ),
+                });
+            }
+        };
+        let content_digest = content_digest_owned.as_str();
         match &remote_outcome {
             RemoteEffectOutcome::Committed {
                 receipt_id,

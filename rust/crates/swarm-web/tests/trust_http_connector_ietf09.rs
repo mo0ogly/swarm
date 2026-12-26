@@ -1185,42 +1185,20 @@ fn trust_loopback_effect_bridge_preflight_guards_409_and_sync_failure() {
     };
     let (act2_id, act2_digest) = m2_act;
 
-    // Peer commits remotely AND revokes m-guard-2 in Trust mid-flight before replying 201 Created.
+    // Peer commits remotely and injects a deterministic post-remote Trust write
+    // refusal (`trust-actions.json.initializing` marker, which does not block the
+    // held shared `reserve_trust(false)` preflight/sink lock — avoiding circular
+    // wait with H05's held shared reservation while deterministically failing the
+    // subsequent exclusive `POST ?action=commit`).
     let sync_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let sync_addr = sync_listener.local_addr().unwrap();
-    let root_for_peer = dir.path().to_path_buf();
+    let init_marker = dir.path().join(".swarm/trust-actions.json.initializing");
+    let init_marker_peer = init_marker.clone();
     let digest_for_peer = act2_digest.clone();
     let peer_thread = std::thread::spawn(move || {
         let (mut stream, _) = sync_listener.accept().unwrap();
         let _ = read_http1_request(&mut stream);
-        // Simulate concurrent revocation occurring after preflight & remote commit.
-        let peer_web_listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let auth_for_peer = LocalWebAuthority::from_listener(&peer_web_listener, SESSION).unwrap();
-        let peer_svc = NativeHttpService::open(
-            &root_for_peer,
-            LocalWebAuthority::from_listener(&peer_web_listener, SESSION).unwrap(),
-        )
-        .unwrap();
-        let rev_req = Request::builder()
-            .method("POST")
-            .uri("/api/v1/trust-actions?action=mandate-revoke")
-            .header(header::HOST, auth_for_peer.host())
-            .header(header::COOKIE, format!("{}={SESSION}", auth_for_peer.cookie_name()))
-            .header(header::ORIGIN, format!("http://{}", auth_for_peer.host()))
-            .header("x-swarm-csrf", auth_for_peer.csrf_token())
-            .header("authorization", format!("Bearer {ADMIN}"))
-            .body(
-                serde_json::to_vec(&json!({
-                    "schema_version": 1,
-                    "event_id": "revoke-midflight",
-                    "mandate_id": "m-guard-2",
-                    "reason": "Revoked concurrently during remote effect"
-                }))
-                .unwrap(),
-            )
-            .unwrap();
-        assert_eq!(peer_svc.handle(rev_req).unwrap().response.status().as_u16(), 200);
-        peer_svc.close().unwrap();
+        std::fs::write(&init_marker_peer, b"pending").unwrap();
 
         let raw = serde_json::to_vec(&json!({
             "idempotency_key": "guard-sync-fail-key",
@@ -1250,6 +1228,7 @@ fn trust_loopback_effect_bridge_preflight_guards_409_and_sync_failure() {
         )
         .unwrap_err();
     peer_thread.join().unwrap();
+    let _ = std::fs::remove_file(&init_marker);
     assert_eq!(
         sync_err,
         BridgeError::TrustSyncFailedAfterRemote {
@@ -1258,7 +1237,7 @@ fn trust_loopback_effect_bridge_preflight_guards_409_and_sync_failure() {
                 action_digest: act2_digest,
                 replayed: false,
             },
-            trust_code: "trust-bridge-trust-denied".into(),
+            trust_code: "trust-bridge-trust-http-refused".into(),
         }
     );
 
