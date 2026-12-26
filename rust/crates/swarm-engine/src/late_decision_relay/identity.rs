@@ -1,6 +1,6 @@
 //! Local cryptographic identity and domain-separated signing for late-decision
-//! proposals, deputy evidence reads, and deputy handover receipts (`SWARM-APEX-HAMADA-R1`,
-//! lot A1).
+//! proposals, deputy evidence reads, deputy handover receipts, and mandate
+//! revocation orders (`SWARM-APEX-HAMADA-R1` lot A1 and `P1-08-Hamada-R4`).
 //!
 //! # Security boundary
 //! - A content digest (`SHA3-512`) identifies bytes only; it establishes neither
@@ -37,6 +37,13 @@ pub const READ_REQUEST_SIGNATURE_DOMAIN: &[u8] = b"swarm-hamada-read-v1\0";
 
 /// Fixed domain separator for signed deputy handover receipts.
 pub const RECEIPT_SIGNATURE_DOMAIN: &[u8] = b"swarm-hamada-receipt-v1\0";
+
+/// Protocol schema version for signed revocation order envelopes (`P1-08-Hamada-R4`).
+/// This is a wire-format invariant, not an operator policy.
+pub const REVOCATION_ORDER_SCHEMA_VERSION: u32 = 1;
+
+/// Fixed domain separator for signed revocation orders (`P1-08-Hamada-R4`).
+pub const REVOCATION_ORDER_SIGNATURE_DOMAIN: &[u8] = b"swarm-hamada-revocation-v1\0";
 
 /// Compute the lowercase hexadecimal SHA3-512 digest of complete `bytes`.
 ///
@@ -557,6 +564,180 @@ impl SignedDeputyReceipt {
             .verifying_key()
             .verify(RECEIPT_SIGNATURE_DOMAIN, &canonical, &sig)
             .map_err(|e| LateDecisionError::Signature("receipt-signature-invalid", e))?;
+        Ok(identity.principal.id.clone())
+    }
+}
+
+/// Canonical payload of an authority-issued mandate revocation and relay order
+/// (`P1-08-Hamada-R4`).
+///
+/// Binds `order_id`, target `(work_id, scope_id)`, issuing authority principal,
+/// explicit `policy_version`, `expected_current_generation`, designated deputy,
+/// reader set, and issuance timestamp. No hidden timeout or default policy
+/// version exists.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RevocationOrderEnvelope {
+    /// Wire schema version (must equal [`REVOCATION_ORDER_SCHEMA_VERSION`]).
+    pub schema_version: u32,
+    /// Stable revocation order identifier used for idempotent duplicate vs conflict detection.
+    pub order_id: String,
+    /// Target work identifier.
+    pub work_id: String,
+    /// Target scope identifier within `work_id`.
+    pub scope_id: String,
+    /// Local principal ID of the authority issuing this revocation order.
+    pub authority_principal_id: String,
+    /// Explicit policy version under which this revocation order was evaluated.
+    /// Must satisfy `swarm_identity_contract::name` (ASCII `[A-Za-z0-9_-]`,
+    /// 1..=100 bytes, e.g. `"policy-v1"`).
+    pub policy_version: String,
+    /// Expected active mandate generation prior to applying this revocation order.
+    pub expected_current_generation: i64,
+    /// Local principal ID of the deputy receiving the relayed mandate.
+    pub deputy_principal_id: String,
+    /// Whether the deputy holds scope-closure authority on the new generation.
+    pub deputy_can_close: bool,
+    /// Optional additional read-only principals authorized to inspect handover
+    /// evidence for the new generation (never granted closure or receipt signing).
+    pub extra_authorized_readers: Vec<String>,
+    /// Strict RFC 3339 issuance timestamp of the revocation order.
+    pub issued_at: String,
+}
+
+impl RevocationOrderEnvelope {
+    /// Validate structural invariants of the revocation order envelope without
+    /// checking signatures, scope state, or revocation authority grants.
+    ///
+    /// Errors: returns [`LateDecisionError::InvalidInput`] on schema mismatch,
+    /// invalid identifiers (including `policy_version`, which must satisfy
+    /// `swarm_identity_contract::name`, ASCII `[A-Za-z0-9_-]`, 1..=100 bytes),
+    /// non-positive `expected_current_generation`, or
+    /// duplicate reader entries, and [`LateDecisionError::Timestamp`] on
+    /// invalid RFC 3339 `issued_at`.
+    pub fn validate_structure(&self) -> Result<(), LateDecisionError> {
+        if self.schema_version != REVOCATION_ORDER_SCHEMA_VERSION {
+            return Err(LateDecisionError::InvalidInput(
+                "revocation-schema-version-invalid",
+            ));
+        }
+        if !swarm_identity_contract::name(self.order_id.as_bytes())
+            || !swarm_identity_contract::name(self.work_id.as_bytes())
+            || !swarm_identity_contract::name(self.scope_id.as_bytes())
+            || !swarm_identity_contract::name(self.authority_principal_id.as_bytes())
+            || !swarm_identity_contract::name(self.policy_version.as_bytes())
+            || !swarm_identity_contract::name(self.deputy_principal_id.as_bytes())
+        {
+            return Err(LateDecisionError::InvalidInput(
+                "revocation-identity-invalid",
+            ));
+        }
+        if self.expected_current_generation <= 0 {
+            return Err(LateDecisionError::InvalidInput(
+                "revocation-generation-invalid",
+            ));
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for reader in &self.extra_authorized_readers {
+            if !swarm_identity_contract::name(reader.as_bytes()) {
+                return Err(LateDecisionError::InvalidInput("revocation-reader-invalid"));
+            }
+            if !seen.insert(reader.as_str()) {
+                return Err(LateDecisionError::InvalidInput(
+                    "revocation-reader-duplicate",
+                ));
+            }
+        }
+        swarm_wire_json::go_rfc3339::parse(&self.issued_at)
+            .map_err(|e| LateDecisionError::Timestamp("revocation-issued-at-invalid", e))?;
+        Ok(())
+    }
+
+    /// Encode the revocation order envelope canonically into deterministic JSON bytes.
+    ///
+    /// Errors: returns [`LateDecisionError::Encode`] if serialization fails.
+    pub fn canonical_bytes(&self) -> Result<Vec<u8>, LateDecisionError> {
+        serde_json::to_vec(self)
+            .map_err(|e| LateDecisionError::Encode("revocation-envelope-encode", e))
+    }
+
+    /// Compute the domain-separated SHA3-512 digest of the canonical envelope.
+    ///
+    /// Used by the store to distinguish an identical duplicate delivery from a
+    /// policy-version or payload conflict under the same `order_id`. Never
+    /// proves authorship or authority on its own.
+    pub fn canonical_envelope_digest(&self) -> Result<String, LateDecisionError> {
+        let canonical = self.canonical_bytes()?;
+        let mut hasher = Sha3_512::new();
+        hasher.update(b"swarm-hamada-revocation-envelope-v1\0");
+        hasher.update((canonical.len() as u64).to_be_bytes());
+        hasher.update(&canonical);
+        let digest = hasher.finalize();
+        let mut out = String::with_capacity(SHA3_512_HEX_LEN);
+        for byte in digest {
+            use std::fmt::Write as _;
+            let _ = write!(&mut out, "{byte:02x}");
+        }
+        Ok(out)
+    }
+}
+
+/// Signed mandate revocation order pairing a [`RevocationOrderEnvelope`] with a
+/// pinned local hybrid `ed25519+ml-dsa-65` signature (`P1-08-Hamada-R4`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignedRevocationOrder {
+    /// Complete revocation order payload.
+    pub envelope: RevocationOrderEnvelope,
+    /// Raw hybrid signature bytes (`swarm_hybrid_signature::SIGNATURE_BYTES`).
+    pub signature_bytes: Vec<u8>,
+}
+
+impl SignedRevocationOrder {
+    /// Validate and sign `envelope` with `signing_key` under
+    /// [`REVOCATION_ORDER_SIGNATURE_DOMAIN`].
+    ///
+    /// Preconditions: `envelope` must pass [`RevocationOrderEnvelope::validate_structure`].
+    /// Errors: returns [`LateDecisionError::InvalidInput`], [`LateDecisionError::Timestamp`],
+    /// [`LateDecisionError::Encode`], or [`LateDecisionError::Signature`].
+    pub fn sign(
+        envelope: RevocationOrderEnvelope,
+        signing_key: &SigningKey,
+    ) -> Result<Self, LateDecisionError> {
+        envelope.validate_structure()?;
+        let canonical = envelope.canonical_bytes()?;
+        let signature = signing_key
+            .sign(REVOCATION_ORDER_SIGNATURE_DOMAIN, &canonical)
+            .map_err(|e| LateDecisionError::Signature("revocation-sign-failed", e))?;
+        Ok(Self {
+            envelope,
+            signature_bytes: signature.to_bytes(),
+        })
+    }
+
+    /// Verify the issuer's pinned hybrid signature against `registry`.
+    ///
+    /// Proves cryptographic authorship of the order only; scope-level revocation
+    /// authority is checked separately by [`super::LateDecisionRelayStore::apply_revocation_order`].
+    /// Errors: returns [`LateDecisionError::UnauthorizedRevocation`] if the issuer
+    /// is not pinned in `registry`, or [`LateDecisionError::Signature`] if the
+    /// signature is malformed or invalid.
+    pub fn verify_identity(
+        &self,
+        registry: &LocalIdentityRegistry,
+    ) -> Result<String, LateDecisionError> {
+        self.envelope.validate_structure()?;
+        let identity = registry
+            .get(&self.envelope.authority_principal_id)
+            .ok_or(LateDecisionError::UnauthorizedRevocation(
+                "revocation-authority-unknown",
+            ))?;
+        let canonical = self.envelope.canonical_bytes()?;
+        let sig = Signature::from_bytes(&self.signature_bytes)
+            .map_err(|e| LateDecisionError::Signature("revocation-signature-malformed", e))?;
+        identity
+            .verifying_key()
+            .verify(REVOCATION_ORDER_SIGNATURE_DOMAIN, &canonical, &sig)
+            .map_err(|e| LateDecisionError::Signature("revocation-signature-invalid", e))?;
         Ok(identity.principal.id.clone())
     }
 }
