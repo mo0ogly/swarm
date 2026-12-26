@@ -976,3 +976,709 @@ fn hamada_a2_legacy_terminal_refusal_without_feedback_still_refuses_missing() {
         .expect("legacy refusal without feedback must refuse");
     assert_eq!(err.code(), "planning-rejection-feedback-missing");
 }
+
+fn seed_departed_failed_run(
+    root: &Path,
+    work_id: &str,
+    scope_id: &str,
+    claim_id: &str,
+    holder: &str,
+    generation: i64,
+    scope_revision: i64,
+    prepared_revision: i64,
+    failure_code: &str,
+) {
+    let swarm_dir = root.join(".swarm");
+    let db_path = swarm_dir.join("state.db");
+    let dir_meta = fs::metadata(&swarm_dir).expect("stat .swarm");
+    let db_meta = fs::metadata(&db_path).expect("stat state.db");
+    let host = SupervisorIdentity::current()
+        .expect("current host")
+        .host()
+        .to_string();
+    let dead_pid = reaped_pid();
+    let mut dead_child_pid = reaped_pid();
+    if dead_child_pid == dead_pid {
+        dead_child_pid = reaped_pid();
+    }
+    let now_rfc3339 = OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .expect("format rfc3339");
+    let future_rfc3339 = (OffsetDateTime::now_utc() + Duration::hours(1))
+        .format(&time::format_description::well_known::Rfc3339)
+        .expect("format future rfc3339");
+
+    let conn = rusqlite::Connection::open(&db_path).expect("open fixture db");
+    let (context_sha, workflow_sha): (String, String) = conn
+        .query_row(
+            "SELECT context_sha256, workflow_prompt_sha256 FROM native_planning_claims WHERE claim_id = ?1",
+            [claim_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .expect("load real native_planning_claims row");
+
+    let settings_revision: i64 = 1;
+    let host_scope = sha256_hex(b"fixture-host-scope");
+    let prompt_sha = sha256_hex(b"fixture-prompt");
+    let provider_digest = sha256_hex(b"fixture-provider");
+    let decision_event = format!("planning-decision-{claim_id}");
+
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS native_planning_runs(claim_id TEXT PRIMARY KEY REFERENCES native_planning_claims(claim_id),work_id TEXT NOT NULL REFERENCES works(id),scope_id TEXT NOT NULL,holder TEXT NOT NULL,generation INTEGER NOT NULL CHECK(generation>0),scope_revision INTEGER NOT NULL CHECK(scope_revision>0),prepared_revision INTEGER NOT NULL CHECK(prepared_revision>0),settings_revision INTEGER NOT NULL CHECK(settings_revision>0),owner_pid INTEGER NOT NULL CHECK(owner_pid>0),owner_stamp TEXT NOT NULL,owner_host TEXT NOT NULL,child_pid INTEGER,parent_pid INTEGER,group_id INTEGER,child_stamp TEXT,phase TEXT NOT NULL CHECK(phase IN ('claimed','registered','permitted','applied','refused','unresolved')),permission INTEGER NOT NULL CHECK(permission IN (0,1)),host_scope TEXT NOT NULL,preflight_until TEXT NOT NULL,context_sha256 TEXT NOT NULL,workflow_prompt_sha256 TEXT NOT NULL,prompt_sha256 TEXT NOT NULL,provider_digest TEXT NOT NULL,directory_device TEXT NOT NULL,directory_inode TEXT NOT NULL,decision_event TEXT NOT NULL UNIQUE,prepared_at TEXT NOT NULL,receipt_sha256 TEXT,applied_revision INTEGER,refusal_code TEXT);
+         CREATE UNIQUE INDEX IF NOT EXISTS native_planning_live_scope ON native_planning_runs(work_id,scope_id) WHERE phase IN ('claimed','registered','permitted','unresolved');
+         CREATE TABLE IF NOT EXISTS native_planning_run_bindings(claim_id TEXT PRIMARY KEY REFERENCES native_planning_runs(claim_id),schema_version INTEGER NOT NULL CHECK(schema_version=1),directory_device TEXT NOT NULL,directory_inode TEXT NOT NULL,database_device TEXT NOT NULL,database_inode TEXT NOT NULL);
+         CREATE TABLE IF NOT EXISTS native_planning_usage(claim_id TEXT PRIMARY KEY REFERENCES native_planning_runs(claim_id),quality TEXT NOT NULL CHECK(quality IN ('not_reported','observed','invalid','incomplete')),input_tokens INTEGER,output_tokens INTEGER,cache_read_input_tokens INTEGER,cache_creation_input_tokens INTEGER,cached_input_tokens INTEGER,provider_reported_cost_usd REAL,source TEXT,at TEXT,reported_model TEXT,model_source TEXT,model_at TEXT);",
+    )
+    .expect("ensure native planning tables");
+
+    conn.execute(
+        "INSERT INTO native_planning_runs VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'100001',?10,?11,?9,?11,'100002','permitted',1,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,NULL,NULL,NULL)",
+        params![
+            claim_id,
+            work_id,
+            scope_id,
+            holder,
+            generation,
+            scope_revision,
+            prepared_revision,
+            settings_revision,
+            dead_pid,
+            host,
+            dead_child_pid,
+            host_scope,
+            future_rfc3339,
+            context_sha,
+            workflow_sha,
+            prompt_sha,
+            provider_digest,
+            dir_meta.dev().to_string(),
+            dir_meta.ino().to_string(),
+            decision_event,
+            now_rfc3339,
+        ],
+    )
+    .expect("insert failed native planning run");
+
+    conn.execute(
+        "INSERT INTO native_planning_run_bindings VALUES (?1,1,?2,?3,?4,?5)",
+        params![
+            claim_id,
+            dir_meta.dev().to_string(),
+            dir_meta.ino().to_string(),
+            db_meta.dev().to_string(),
+            db_meta.ino().to_string(),
+        ],
+    )
+    .expect("insert run binding");
+
+    let receipt = json!({
+        "schema_version": 1,
+        "run": {
+            "claim_id": claim_id,
+            "work_id": work_id,
+            "scope_id": scope_id,
+            "holder": holder,
+            "generation": generation,
+            "scope_revision": scope_revision,
+            "prepared_revision": prepared_revision,
+            "settings_revision": settings_revision,
+            "owner_pid": dead_pid,
+            "owner_stamp": "100001",
+            "owner_host": host,
+            "child_pid": dead_child_pid,
+            "parent_pid": dead_pid,
+            "group_id": dead_child_pid,
+            "child_stamp": "100002",
+            "phase": "permitted",
+            "permission": 1,
+            "host_scope": host_scope,
+            "preflight_until": future_rfc3339,
+            "context_sha256": context_sha,
+            "workflow_prompt_sha256": workflow_sha,
+            "prompt_sha256": prompt_sha,
+            "provider_digest": provider_digest,
+            "directory_device": dir_meta.dev().to_string(),
+            "directory_inode": dir_meta.ino().to_string(),
+            "decision_event": decision_event,
+            "prepared_at": now_rfc3339,
+            "receipt_sha256": null,
+            "applied_revision": null,
+            "refusal_code": null
+        },
+        "finished_at": now_rfc3339,
+        "exit_code": 1,
+        "signal": null,
+        "output_complete": false,
+        "proposal": null,
+        "usage": {
+            "claim_id": claim_id,
+            "quality": "not_reported",
+            "input_tokens": null,
+            "output_tokens": null,
+            "cache_read_input_tokens": null,
+            "cache_creation_input_tokens": null,
+            "cached_input_tokens": null,
+            "provider_reported_cost_usd": null,
+            "source": null,
+            "at": null,
+            "reported_model": null,
+            "model_source": null,
+            "model_at": null
+        },
+        "facts": {},
+        "failure": failure_code,
+        "grant_attempted": true,
+        "failure_causes": null,
+        "gate": null,
+        "stderr": [],
+        "stderr_truncated": false
+    });
+
+    let body = serde_json::to_vec(&receipt).expect("encode failed receipt json");
+    let frame = encode_sr1_receipt(&body);
+    let receipt_file: PathBuf = swarm_dir.join(format!(
+        "native-planning-{}.receipt",
+        sha256_hex(claim_id.as_bytes())
+    ));
+    fs::write(&receipt_file, frame).expect("write failed SR1 receipt");
+}
+
+fn count_swarm_files(root: &Path, prefix: &str) -> usize {
+    fs::read_dir(root.join(".swarm"))
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().starts_with(prefix))
+        .count()
+}
+
+#[test]
+fn hamada_review_regressions_lagging_relay_failure_replay_fence_before_disk_and_diagnostic_tamper() {
+    // 1. Finding #1: bridging against a lagging gen-1 LateDecisionRelayStore MUST refuse
+    //    without calling BusinessRecipient::apply_scope_closure; scope_revision mismatch MUST refuse.
+    {
+        let tmp = tempfile::tempdir().expect("lagging relay tempdir");
+        let (mut store, before_work, claim_old, _) = setup_relayed_native_root(&tmp, "lag");
+        assert_eq!(store.reconcile_planning(&claim_old).err().unwrap().code(), "stale_lease");
+        let now_rfc3339 = OffsetDateTime::now_utc()
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap();
+        let read = store
+            .read_superseded_planning_refusal(&claim_old, "deputy-new", 2, 1, &now_rfc3339)
+            .unwrap();
+
+        let old_key = SigningKey::from_master_seed(&[31u8; 32]);
+        let mut registry = LocalIdentityRegistry::new();
+        registry
+            .register(LocalPrincipalIdentity::new("holder-old", old_key.verifying_key()).unwrap())
+            .unwrap();
+        let mut relay = LateDecisionRelayStore::open(&tmp.path().join("lag-relay.sqlite3")).unwrap();
+        // Deliberately lagging: relay store still has holder-old gen 1 open with can_close=true!
+        relay
+            .register_scope(&before_work.id, "root", "holder-old", 1, 1, true)
+            .unwrap();
+        let expires_at = (OffsetDateTime::now_utc() + Duration::hours(2))
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap();
+        let mut recipient = IndependentRecipient::default();
+
+        // 1a. Mismatched scope_revision must be refused before relay store.
+        let bad_rev_proposal = SignedDecisionProposal::sign(
+            DecisionProposalEnvelope {
+                schema_version: PROPOSAL_ENVELOPE_SCHEMA_VERSION,
+                proposal_id: "prop-bad-scope-rev".into(),
+                work_id: before_work.id.clone(),
+                scope_id: "root".into(),
+                author_principal_id: "holder-old".into(),
+                generation: 1,
+                scope_revision: 99,
+                action: ProposalAction::CloseScope,
+                evidence_digest: read.record.evidence_sha3_512.clone(),
+                expires_at: expires_at.clone(),
+                reason: "Wrong scope_revision".into(),
+            },
+            &old_key,
+        )
+        .unwrap();
+        assert_eq!(
+            store
+                .bridge_superseded_planning_refusal_to_relay(
+                    &claim_old,
+                    &mut relay,
+                    &bad_rev_proposal,
+                    &now_rfc3339,
+                    &registry,
+                    &mut recipient,
+                )
+                .err()
+                .unwrap()
+                .code(),
+            "planning-superseded-relay-proposal-mismatch"
+        );
+        assert_eq!(recipient.closures, 0);
+
+        // 1b. Lagging gen-1 relay store must refuse and MUST NOT close scope!
+        let lagging_proposal = SignedDecisionProposal::sign(
+            DecisionProposalEnvelope {
+                schema_version: PROPOSAL_ENVELOPE_SCHEMA_VERSION,
+                proposal_id: "prop-lagging-relay".into(),
+                work_id: before_work.id.clone(),
+                scope_id: "root".into(),
+                author_principal_id: "holder-old".into(),
+                generation: 1,
+                scope_revision: 1,
+                action: ProposalAction::CloseScope,
+                evidence_digest: read.record.evidence_sha3_512.clone(),
+                expires_at,
+                reason: "Lagging relay guard test".into(),
+            },
+            &old_key,
+        )
+        .unwrap();
+        assert_eq!(
+            store
+                .bridge_superseded_planning_refusal_to_relay(
+                    &claim_old,
+                    &mut relay,
+                    &lagging_proposal,
+                    &now_rfc3339,
+                    &registry,
+                    &mut recipient,
+                )
+                .err()
+                .unwrap()
+                .code(),
+            "planning-superseded-relay-mandate-not-superseded"
+        );
+        assert_eq!(recipient.closures, 0);
+    }
+
+    // 2. Finding #2: replaying reconcile_planning on `!output_complete` failures MUST NOT create
+    //    duplicate superseded artifacts (superseded path) OR spurious superseded artifacts
+    //    (current-owner path).
+    {
+        // 2a. Superseded `!output_complete` failure replay across distinct timestamps.
+        let sup_tmp = tempfile::tempdir().expect("superseded failure tempdir");
+        let mut past_env = FixedClockEnv {
+            now: (OffsetDateTime::now_utc() - Duration::minutes(10))
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap(),
+            counter: 0,
+        };
+        let mut sup_store = RootStore::initialize(sup_tmp.path(), &mut past_env).unwrap();
+        let created = sup_store
+            .execute_external(
+                "",
+                "work.create",
+                &encode_request(&Request {
+                    schema_version: 1,
+                    event_id: "evt-create-supfail".into(),
+                    title: "Superseded failure replay".into(),
+                    objective: "Single artifact on replay".into(),
+                    scope: "SOC".into(),
+                    criteria: Some(vec!["One artifact".into()]),
+                    ..Default::default()
+                })
+                .unwrap(),
+                &mut past_env,
+            )
+            .unwrap()
+            .result
+            .work;
+        let enabled = sup_store
+            .execute_external(
+                &created.id,
+                "planning.enable",
+                &encode_planning_request(&PlanningRequest {
+                    schema_version: 1,
+                    event_id: "evt-enable-supfail".into(),
+                    expected_revision: created.revision,
+                    max_tasks: 4,
+                    max_decisions: 4,
+                    max_activations: 6,
+                    ..Default::default()
+                })
+                .unwrap(),
+                &mut past_env,
+            )
+            .unwrap()
+            .result
+            .work;
+        let claimed_old = sup_store
+            .execute_external(
+                &created.id,
+                "planning.claim",
+                &encode_planning_request(&PlanningRequest {
+                    schema_version: 1,
+                    event_id: "claim-supfail-old".into(),
+                    expected_revision: enabled.revision,
+                    scope: "root".into(),
+                    scope_revision: 1,
+                    holder: "holder-old".into(),
+                    lease_seconds: 60,
+                    ..Default::default()
+                })
+                .unwrap(),
+                &mut past_env,
+            )
+            .unwrap()
+            .result
+            .work;
+        let _relayed = sup_store
+            .execute_external(
+                &created.id,
+                "planning.claim",
+                &encode_planning_request(&PlanningRequest {
+                    schema_version: 1,
+                    event_id: "claim-supfail-new".into(),
+                    expected_revision: claimed_old.revision,
+                    scope: "root".into(),
+                    scope_revision: 1,
+                    holder: "deputy-new".into(),
+                    lease_seconds: 300,
+                    ..Default::default()
+                })
+                .unwrap(),
+                &mut SystemEnvironment,
+            )
+            .unwrap()
+            .result
+            .work;
+        seed_departed_failed_run(
+            sup_tmp.path(),
+            &created.id,
+            "root",
+            "claim-supfail-old",
+            "holder-old",
+            1,
+            1,
+            claimed_old.revision,
+            "planning-provider-failed",
+        );
+        assert!(sup_store.reconcile_planning("claim-supfail-old").is_err());
+        assert_eq!(count_swarm_files(sup_tmp.path(), "planning-superseded-refusal-"), 1);
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        assert!(sup_store.reconcile_planning("claim-supfail-old").is_err());
+        assert_eq!(
+            count_swarm_files(sup_tmp.path(), "planning-superseded-refusal-"),
+            1,
+            "replaying a superseded failure must not publish a second orphan artifact"
+        );
+
+        // 2b. Current-owner `!output_complete` failure replay must emit ZERO superseded artifacts.
+        let cur_tmp = tempfile::tempdir().expect("current failure tempdir");
+        let mut cur_store = RootStore::initialize(cur_tmp.path(), &mut SystemEnvironment).unwrap();
+        let created = cur_store
+            .execute_external(
+                "",
+                "work.create",
+                &encode_request(&Request {
+                    schema_version: 1,
+                    event_id: "evt-create-curfail".into(),
+                    title: "Current failure replay".into(),
+                    objective: "Zero spurious superseded artifacts".into(),
+                    scope: "SOC".into(),
+                    criteria: Some(vec!["No spurious file".into()]),
+                    ..Default::default()
+                })
+                .unwrap(),
+                &mut SystemEnvironment,
+            )
+            .unwrap()
+            .result
+            .work;
+        let enabled = cur_store
+            .execute_external(
+                &created.id,
+                "planning.enable",
+                &encode_planning_request(&PlanningRequest {
+                    schema_version: 1,
+                    event_id: "evt-enable-curfail".into(),
+                    expected_revision: created.revision,
+                    max_tasks: 4,
+                    max_decisions: 4,
+                    max_activations: 6,
+                    ..Default::default()
+                })
+                .unwrap(),
+                &mut SystemEnvironment,
+            )
+            .unwrap()
+            .result
+            .work;
+        let claimed = cur_store
+            .execute_external(
+                &created.id,
+                "planning.claim",
+                &encode_planning_request(&PlanningRequest {
+                    schema_version: 1,
+                    event_id: "claim-curfail".into(),
+                    expected_revision: enabled.revision,
+                    scope: "root".into(),
+                    scope_revision: 1,
+                    holder: "holder-current".into(),
+                    lease_seconds: 300,
+                    ..Default::default()
+                })
+                .unwrap(),
+                &mut SystemEnvironment,
+            )
+            .unwrap()
+            .result
+            .work;
+        seed_departed_failed_run(
+            cur_tmp.path(),
+            &created.id,
+            "root",
+            "claim-curfail",
+            "holder-current",
+            1,
+            1,
+            claimed.revision,
+            "planning-provider-failed",
+        );
+        assert!(cur_store.reconcile_planning("claim-curfail").is_err());
+        assert_eq!(count_swarm_files(cur_tmp.path(), "planning-rejection-"), 1);
+        assert_eq!(count_swarm_files(cur_tmp.path(), "planning-superseded-refusal-"), 0);
+        assert!(cur_store.reconcile_planning("claim-curfail").is_err());
+        assert_eq!(count_swarm_files(cur_tmp.path(), "planning-rejection-"), 1);
+        assert_eq!(
+            count_swarm_files(cur_tmp.path(), "planning-superseded-refusal-"),
+            0,
+            "replaying a current-owner failure must not emit a spurious superseded artifact"
+        );
+    }
+
+    // 3. Findings #3 & #4: fence BEFORE disk read on deliver_superseded_refusal_handoff AND
+    //    unified SupersededDiagnostic schema/field validation across all 4 consumers.
+    {
+        let tmp = tempfile::tempdir().expect("fence & tamper tempdir");
+        let (mut store, before_work, claim_old, _) = setup_relayed_native_root(&tmp, "sec");
+        assert_eq!(store.reconcile_planning(&claim_old).err().unwrap().code(), "stale_lease");
+        let now_rfc3339 = OffsetDateTime::now_utc()
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap();
+        let read = store
+            .read_superseded_planning_refusal(&claim_old, "deputy-new", 2, 1, &now_rfc3339)
+            .unwrap();
+        let artifact_disk = tmp.path().join(".swarm").join(&read.record.artifact_name);
+
+        // 3a. Tamper disk bytes: unauthorized callers MUST receive stale_lease (NOT artifact-conflict).
+        let original_bytes = fs::read(&artifact_disk).unwrap();
+        fs::write(&artifact_disk, b"{\"tampered\":true}").unwrap();
+        assert_eq!(
+            store
+                .deliver_superseded_refusal_handoff(
+                    &claim_old,
+                    "evt-unauth-old",
+                    before_work.revision,
+                    "holder-old",
+                    1,
+                    1,
+                    &now_rfc3339,
+                )
+                .err()
+                .unwrap()
+                .code(),
+            "stale_lease"
+        );
+        assert_eq!(
+            store
+                .deliver_superseded_refusal_handoff(
+                    &claim_old,
+                    "evt-unauth-out",
+                    before_work.revision,
+                    "outsider-eve",
+                    2,
+                    1,
+                    &now_rfc3339,
+                )
+                .err()
+                .unwrap()
+                .code(),
+            "stale_lease"
+        );
+        // Authorized deputy reaches disk verification and observes artifact-conflict.
+        assert_eq!(
+            store
+                .deliver_superseded_refusal_handoff(
+                    &claim_old,
+                    "evt-auth-tampered",
+                    before_work.revision,
+                    "deputy-new",
+                    2,
+                    1,
+                    &now_rfc3339,
+                )
+                .err()
+                .unwrap()
+                .code(),
+            "planning-rejection-artifact-conflict"
+        );
+        fs::write(&artifact_disk, &original_bytes).unwrap();
+
+        // 4. Finding #4: tamper BOTH SQLite diagnostic_json + digests AND matching disk file
+        //    with (a) `{}` invalid schema and (b) valid SupersededDiagnostic with mismatched reason_code.
+        let old_key = SigningKey::from_master_seed(&[41u8; 32]);
+        let mut registry = LocalIdentityRegistry::new();
+        registry
+            .register(LocalPrincipalIdentity::new("holder-old", old_key.verifying_key()).unwrap())
+            .unwrap();
+        let mut relay = LateDecisionRelayStore::open(&tmp.path().join("sec-relay.sqlite3")).unwrap();
+        relay
+            .register_scope(&before_work.id, "root", "holder-old", 1, 1, true)
+            .unwrap();
+        relay
+            .relay_scope_mandate(&before_work.id, "root", "deputy-new", true, "2026-12-26T10:01:00Z", &[])
+            .unwrap();
+        let expires_at = (OffsetDateTime::now_utc() + Duration::hours(2))
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap();
+        let mut recipient = IndependentRecipient::default();
+
+        // 4a. `{}` matching SHA-256 & SHA3-512 on disk and in SQLite -> ALL 4 consumers refuse invalid.
+        let bogus_bytes = b"{}".to_vec();
+        let bogus_sha256 = sha256_hex(&bogus_bytes);
+        let bogus_sha3 = sha3_512_hex(&bogus_bytes);
+        let bogus_name = format!("planning-superseded-refusal-{bogus_sha256}.json");
+        fs::write(tmp.path().join(".swarm").join(&bogus_name), &bogus_bytes).unwrap();
+        {
+            let conn = rusqlite::Connection::open(tmp.path().join(".swarm/state.db")).unwrap();
+            conn.execute(
+                "UPDATE native_planning_superseded_refusals SET artifact_name=?2, artifact_sha256=?3, evidence_sha3_512=?4, diagnostic_json=?5 WHERE claim_id=?1",
+                params![&claim_old, &bogus_name, &bogus_sha256, &bogus_sha3, &bogus_bytes],
+            )
+            .unwrap();
+        }
+        let bogus_proposal = SignedDecisionProposal::sign(
+            DecisionProposalEnvelope {
+                schema_version: PROPOSAL_ENVELOPE_SCHEMA_VERSION,
+                proposal_id: "prop-bogus-diag".into(),
+                work_id: before_work.id.clone(),
+                scope_id: "root".into(),
+                author_principal_id: "holder-old".into(),
+                generation: 1,
+                scope_revision: 1,
+                action: ProposalAction::CloseScope,
+                evidence_digest: bogus_sha3,
+                expires_at: expires_at.clone(),
+                reason: "Bogus diagnostic".into(),
+            },
+            &old_key,
+        )
+        .unwrap();
+        assert_eq!(store.reconcile_planning(&claim_old).err().unwrap().code(), "planning-rejection-record-invalid");
+        assert_eq!(
+            store
+                .read_superseded_planning_refusal(&claim_old, "deputy-new", 2, 1, &now_rfc3339)
+                .err()
+                .unwrap()
+                .code(),
+            "planning-rejection-record-invalid"
+        );
+        assert_eq!(
+            store
+                .deliver_superseded_refusal_handoff(
+                    &claim_old,
+                    "evt-bogus-diag",
+                    before_work.revision,
+                    "deputy-new",
+                    2,
+                    1,
+                    &now_rfc3339,
+                )
+                .err()
+                .unwrap()
+                .code(),
+            "planning-rejection-record-invalid"
+        );
+        assert_eq!(
+            store
+                .bridge_superseded_planning_refusal_to_relay(
+                    &claim_old,
+                    &mut relay,
+                    &bogus_proposal,
+                    &now_rfc3339,
+                    &registry,
+                    &mut recipient,
+                )
+                .err()
+                .unwrap()
+                .code(),
+            "planning-rejection-record-invalid"
+        );
+
+        // 4b. Valid SupersededDiagnostic JSON whose `reason_code` disagrees with SQLite column -> conflict.
+        let mut drifted_json: serde_json::Value = serde_json::from_slice(&original_bytes).unwrap();
+        drifted_json["reason_code"] = json!("forged_reason_code");
+        let drifted_bytes = serde_json::to_vec(&drifted_json).unwrap();
+        let drifted_sha256 = sha256_hex(&drifted_bytes);
+        let drifted_sha3 = sha3_512_hex(&drifted_bytes);
+        let drifted_name = format!("planning-superseded-refusal-{drifted_sha256}.json");
+        fs::write(tmp.path().join(".swarm").join(&drifted_name), &drifted_bytes).unwrap();
+        {
+            let conn = rusqlite::Connection::open(tmp.path().join(".swarm/state.db")).unwrap();
+            conn.execute(
+                "UPDATE native_planning_superseded_refusals SET artifact_name=?2, artifact_sha256=?3, evidence_sha3_512=?4, diagnostic_json=?5 WHERE claim_id=?1",
+                params![&claim_old, &drifted_name, &drifted_sha256, &drifted_sha3, &drifted_bytes],
+            )
+            .unwrap();
+        }
+        let drifted_proposal = SignedDecisionProposal::sign(
+            DecisionProposalEnvelope {
+                schema_version: PROPOSAL_ENVELOPE_SCHEMA_VERSION,
+                proposal_id: "prop-drifted-diag".into(),
+                work_id: before_work.id.clone(),
+                scope_id: "root".into(),
+                author_principal_id: "holder-old".into(),
+                generation: 1,
+                scope_revision: 1,
+                action: ProposalAction::CloseScope,
+                evidence_digest: drifted_sha3,
+                expires_at,
+                reason: "Drifted diagnostic".into(),
+            },
+            &old_key,
+        )
+        .unwrap();
+        assert_eq!(store.reconcile_planning(&claim_old).err().unwrap().code(), "planning-rejection-record-conflict");
+        assert_eq!(
+            store
+                .read_superseded_planning_refusal(&claim_old, "deputy-new", 2, 1, &now_rfc3339)
+                .err()
+                .unwrap()
+                .code(),
+            "planning-rejection-record-conflict"
+        );
+        assert_eq!(
+            store
+                .deliver_superseded_refusal_handoff(
+                    &claim_old,
+                    "evt-drifted-diag",
+                    before_work.revision,
+                    "deputy-new",
+                    2,
+                    1,
+                    &now_rfc3339,
+                )
+                .err()
+                .unwrap()
+                .code(),
+            "planning-rejection-record-conflict"
+        );
+        assert_eq!(
+            store
+                .bridge_superseded_planning_refusal_to_relay(
+                    &claim_old,
+                    &mut relay,
+                    &drifted_proposal,
+                    &now_rfc3339,
+                    &registry,
+                    &mut recipient,
+                )
+                .err()
+                .unwrap()
+                .code(),
+            "planning-rejection-record-conflict"
+        );
+    }
+}

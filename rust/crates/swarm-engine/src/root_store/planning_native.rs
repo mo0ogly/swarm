@@ -1682,14 +1682,18 @@ impl RootStore {
             Ok(value) => Ok(value),
         }
     }
-    /// Deliver a known rolled-back parsed proposal to its still-current owner.
+    /// Deliver a known rolled-back parsed proposal refusal.
     /// Exact durable receipt, kernel owner/recovery and mission/source/revision
-    /// guards precede the atomic Work/event/usage/run publication. The private
-    /// artifact is published first; SQL failure retains it and the journal for
-    /// reconciliation without inference. Saved report policy bounds it. A late
-    /// superseded scope retains terminal-only history; its routing remains open.
-    /// Returns known feedback Work or None for superseded ownership, never an
-    /// accepted proposal. Commit/rollback/release failures preserve their causes.
+    /// guards precede the atomic publication. For a still-current owner, the
+    /// private rejection artifact and Work/event/usage/run commit atomically.
+    /// For a superseded owner (holder or generation changed), a single immutable
+    /// `.swarm/planning-superseded-refusal-{sha256}.json` artifact and an
+    /// auxiliary `native_planning_superseded_refusals` row are persisted
+    /// atomically with `Phase::Refused` without mutating `Work` or staging
+    /// `planning.rejected`. Saved `planning_report_limit` bounds both paths.
+    /// Returns `Some(Work)` for current-owner feedback or `None` for superseded
+    /// ownership / missing scope, never an accepted proposal. Commit/rollback/
+    /// release failures preserve their causes.
     fn record_business_refusal(
         &mut self,
         receipt: &Receipt,
@@ -1719,10 +1723,16 @@ impl RootStore {
     }
     /// Deliver a validated disposition under shared origin/ownership/source guards.
     /// Callers prove a complete refused proposal, actual reap or private no-grant
-    /// revocation. Exact receipt and usage correlate replay; immutable artifact,
-    /// Work/event/usage/run commit atomically, with no financial refund or retry.
+    /// revocation. Exact receipt and usage correlate replay: when the run row is
+    /// already `Phase::Refused`, preparation and filesystem publication are
+    /// skipped completely and the existing feedback/superseded record is verified
+    /// without creating duplicate artifacts. For an unsettled run, current-owner
+    /// refusals commit Work/event/usage/run atomically, superseded-owner refusals
+    /// commit `native_planning_superseded_refusals` + `Phase::Refused` without
+    /// mutating `Work`, and missing-scope refusals re-verify scope absence inside
+    /// the transaction before settling; no financial refund or retry occurs.
     /// Known commits retain Work metadata through release errors; unknown commits
-    /// stay errors. Superseded routing and raw-stream preservation remain open.
+    /// stay errors. Raw-stream preservation remains open.
     fn record_planning_feedback(
         &mut self,
         receipt: &Receipt,
@@ -1738,37 +1748,45 @@ impl RootStore {
             // different datastore before that first side effect as well as at commit.
             run_binding::check(&self.db, &self.directory, &receipt.run.claim_id, false).map_err(launch)?;
             let hash = crate::agent_launch_preflight::hash(body);
-            let original = self.read_work(&receipt.run.work_id)?;
-            let at = crate::system_timestamp().map_err(E::Runtime)?;
-            let prepared = rejection_feedback::prepare(
-                &original,
-                receipt,
-                operation_inventory,
-                reason,
-                &hash,
-                &at,
-            )
-            .map_err(launch)?;
-            match &prepared {
-                rejection_feedback::PreparedFeedback::CurrentOwner(value) => {
-                    let cap = self
-                        .settings()?
-                        .values
-                        .planning_report_limit()
-                        .map_err(E::Settings)?;
-                    rejection_feedback::publish(&self.directory, value, cap).map_err(launch)?;
+            // Skip preparation and filesystem publication when the run is already
+            // settled in `Phase::Refused`, avoiding duplicate/spurious artifacts on replay.
+            let pre_run = runs::load(&self.db, &receipt.run.claim_id).map_err(launch)?;
+            let prepared = if pre_run.phase == Phase::Refused {
+                None
+            } else {
+                let original = self.read_work(&receipt.run.work_id)?;
+                let at = crate::system_timestamp().map_err(E::Runtime)?;
+                let prepared = rejection_feedback::prepare(
+                    &original,
+                    receipt,
+                    operation_inventory,
+                    reason,
+                    &hash,
+                    &at,
+                )
+                .map_err(launch)?;
+                match &prepared {
+                    rejection_feedback::PreparedFeedback::CurrentOwner(value) => {
+                        let cap = self
+                            .settings()?
+                            .values
+                            .planning_report_limit()
+                            .map_err(E::Settings)?;
+                        rejection_feedback::publish(&self.directory, value, cap).map_err(launch)?;
+                    }
+                    rejection_feedback::PreparedFeedback::SupersededOwner(value) => {
+                        let cap = self
+                            .settings()?
+                            .values
+                            .planning_report_limit()
+                            .map_err(E::Settings)?;
+                        rejection_feedback::publish_superseded(&self.directory, value, cap)
+                            .map_err(launch)?;
+                    }
+                    rejection_feedback::PreparedFeedback::ScopeMissing => {}
                 }
-                rejection_feedback::PreparedFeedback::SupersededOwner(value) => {
-                    let cap = self
-                        .settings()?
-                        .values
-                        .planning_report_limit()
-                        .map_err(E::Settings)?;
-                    rejection_feedback::publish_superseded(&self.directory, value, cap)
-                        .map_err(launch)?;
-                }
-                rejection_feedback::PreparedFeedback::ScopeMissing => {}
-            }
+                Some((original, prepared))
+            };
             let directory = &self.directory;
             let mut known_feedback = None;
             let result = crate::agent_storage_retry::execute(
@@ -1817,6 +1835,9 @@ impl RootStore {
                             rejection_feedback::verify(tx, directory, receipt, &hash, reason, cap)?;
                             return Ok(None);
                         }
+                        let Some((original, prepared)) = &prepared else {
+                            return Err(A::Refused("planning-rejection-state-changed"));
+                        };
                         let count: i64 = crate::agent_launch::query(
                             tx,
                             "SELECT count(*) FROM events WHERE id=?",
@@ -1838,13 +1859,13 @@ impl RootStore {
                             usage::record(db, &receipt.usage)?;
                             runs::transition(db, &old, &new)
                         };
-                        let returned_work = match &prepared {
+                        let returned_work = match prepared {
                             rejection_feedback::PreparedFeedback::CurrentOwner(value) => {
                                 super::require_planning_mission_active(tx, &old.work_id)
                                     .map_err(|e| A::caused("planning-rejection-mission", e))?;
                                 let current = crate::read_recorded_work(tx, &old.work_id)
                                     .map_err(|e| A::caused("planning-rejection-work", e))?;
-                                if current != original {
+                                if current != *original {
                                     return Err(A::Refused("planning-rejection-state-changed"));
                                 }
                                 let cap = settings
@@ -1904,6 +1925,21 @@ impl RootStore {
                                 None
                             }
                             rejection_feedback::PreparedFeedback::ScopeMissing => {
+                                let current = crate::read_recorded_work(tx, &old.work_id)
+                                    .map_err(|e| A::caused("planning-rejection-work", e))?;
+                                let scope_present = current
+                                    .planning
+                                    .as_deref()
+                                    .and_then(|p| {
+                                        p.scopes
+                                            .iter()
+                                            .flatten()
+                                            .find(|s| s.id == old.scope_id)
+                                    })
+                                    .is_some();
+                                if scope_present {
+                                    return Err(A::Refused("planning-rejection-state-changed"));
+                                }
                                 settle(tx)?;
                                 None
                             }
@@ -2113,16 +2149,24 @@ impl RootStore {
     /// (`SWARM-APEX-HAMADA-R1` Lot 2, A3).
     ///
     /// Preconditions: writable `RootStore`, valid `claim_id` and `event_id`,
-    /// `expected_revision > 0`, active deputy lease verified via
-    /// [`crate::late_decision_relay::observe_work_planning_fence`], and unmodified
-    /// artifact on disk within `planning_report_limit`.
+    /// `expected_revision > 0`, active deputy lease verified inside the SQL
+    /// transaction via [`crate::late_decision_relay::observe_work_planning_fence`]
+    /// (with explicit refusal of `(superseded_holder, superseded_generation)`
+    /// before any disk read, mission check, or replay check), active planning
+    /// mission (`require_planning_mission_active`), and unmodified verified
+    /// `SupersededDiagnostic` artifact on disk within `planning_report_limit`.
     /// Side effects: stages one `planning.superseded_handoff` recorded change
     /// appending a single `kind = "handoff"` inbox event pointing to
     /// `.swarm/planning-superseded-refusal-{sha256}.json`. Exact replay of
-    /// `(event_id, same claim_id)` returns the existing recorded `Work` without
-    /// duplicating the inbox event; conflicting reuse of `event_id` refuses with
-    /// `event_conflict`. Never modifies `scope.state`, `scope.generation`,
-    /// `scope.holder`, `decisions`, or `tasks`.
+    /// `(event_id, same claim_id)` still requires passing
+    /// `observe_work_planning_fence` and returns the existing recorded `Work`
+    /// without duplicating the inbox event; conflicting reuse of `event_id`
+    /// refuses with `event_conflict`. Never modifies `scope.state`,
+    /// `scope.generation`, `scope.holder`, `decisions`, or `tasks`.
+    /// Limits: enforces declared native planning fence `(holder, generation,
+    /// scope_revision, lease_until)` rather than cryptographic principal
+    /// signatures; use [`Self::bridge_superseded_planning_refusal_to_relay`] for
+    /// hybrid-signature verification and signed deputy receipts.
     pub fn deliver_superseded_refusal_handoff(
         &mut self,
         claim_id: &str,
@@ -2155,26 +2199,6 @@ impl RootStore {
         let result = (|| {
             let reservation = self.directory.reserve(false, false).map_err(E::Storage)?;
             let inner = (|| {
-                let stored = rejection_feedback::load_superseded(&self.db, claim_id)
-                    .map_err(launch)?
-                    .ok_or(E::Refused("planning-superseded-refusal-not-found"))?;
-                let rec = &stored.record;
-                let work_id = rec.work_id.clone();
-                let scope_id = rec.scope_id.clone();
-                let artifact_path = format!(".swarm/{}", rec.artifact_name);
-                let artifact_sha256 = rec.artifact_sha256.clone();
-                let evidence_sha3_512 = rec.evidence_sha3_512.clone();
-                let request_payload = serde_json::to_vec(&serde_json::json!({
-                    "schema_version": 1,
-                    "claim_id": claim_id,
-                    "work_id": work_id,
-                    "scope_id": scope_id,
-                    "artifact_path": artifact_path,
-                    "artifact_sha256": artifact_sha256,
-                    "evidence_sha3_512": evidence_sha3_512,
-                }))
-                .map_err(|e| caused("planning-superseded-handoff-encoding", e))?;
-
                 let directory = &self.directory;
                 crate::agent_storage_retry::execute(
                     &mut self.db,
@@ -2182,24 +2206,19 @@ impl RootStore {
                     false,
                     |db, settings| {
                         crate::agent_execution_store::transaction(db, |tx| {
-                            super::require_planning_mission_active(tx, &work_id)
-                                .map_err(|e| A::caused("planning-superseded-mission", e))?;
                             let stored_tx = rejection_feedback::load_superseded(tx, claim_id)?
                                 .ok_or(A::Refused("planning-superseded-refusal-not-found"))?;
-                            let cap = settings
-                                .values
-                                .planning_report_limit()
-                                .map_err(|e| A::caused("planning-rejection-policy", e))?;
-                            let _ = rejection_feedback::read_verified_superseded_artifact(
-                                directory,
-                                &stored_tx,
-                                cap,
-                            )?;
-                            let current = crate::read_recorded_work(tx, &work_id)
+                            let rec = &stored_tx.record;
+                            if holder == rec.superseded_holder
+                                && generation == rec.superseded_generation
+                            {
+                                return Err(A::Refused("stale_lease"));
+                            }
+                            let current = crate::read_recorded_work(tx, &rec.work_id)
                                 .map_err(|e| A::caused("planning-rejection-work", e))?;
                             let fence_req = crate::PlanningRequest {
                                 schema_version: 1,
-                                scope: scope_id.clone(),
+                                scope: rec.scope_id.clone(),
                                 scope_revision,
                                 holder: holder.into(),
                                 generation,
@@ -2212,10 +2231,32 @@ impl RootStore {
                                 crate::LateDecisionError::PlanningFenceRefused(inner) => *inner,
                                 other => A::caused(other.code(), other),
                             })?;
+                            super::require_planning_mission_active(tx, &rec.work_id)
+                                .map_err(|e| A::caused("planning-superseded-mission", e))?;
+                            let cap = settings
+                                .values
+                                .planning_report_limit()
+                                .map_err(|e| A::caused("planning-rejection-policy", e))?;
+                            let _ = rejection_feedback::read_verified_superseded_artifact(
+                                directory,
+                                &stored_tx,
+                                cap,
+                            )?;
+                            let artifact_path = format!(".swarm/{}", rec.artifact_name);
+                            let request_payload = serde_json::to_vec(&serde_json::json!({
+                                "schema_version": 1,
+                                "claim_id": claim_id,
+                                "work_id": rec.work_id,
+                                "scope_id": rec.scope_id,
+                                "artifact_path": artifact_path,
+                                "artifact_sha256": rec.artifact_sha256,
+                                "evidence_sha3_512": rec.evidence_sha3_512,
+                            }))
+                            .map_err(|e| A::caused("planning-superseded-handoff-encoding", e))?;
                             if let Some(replayed) =
                                 crate::recorded_command::reserve_recorded_command_on(
                                     tx,
-                                    &work_id,
+                                    &rec.work_id,
                                     "planning.superseded_handoff",
                                     event_id,
                                     &request_payload,
@@ -2230,17 +2271,20 @@ impl RootStore {
                                 .as_deref_mut()
                                 .ok_or(A::Refused("planning-not-enabled"))?;
                             let reference = crate::ExchangeArtifact {
-                                path: artifact_path.clone(),
-                                sha256: artifact_sha256.clone(),
+                                path: artifact_path,
+                                sha256: rec.artifact_sha256.clone(),
                             };
                             let inbox = p.inbox.get_or_insert_with(Vec::new);
+                            inbox
+                                .try_reserve(1)
+                                .map_err(|_| A::Refused("planning-rejection-memory"))?;
                             inbox.push(crate::PlanningEvent {
                                 id: event_id.into(),
-                                scope: scope_id.clone(),
+                                scope: rec.scope_id.clone(),
                                 kind: "handoff".into(),
                                 message: format!(
                                     "Superseded late proposal refusal evidence ({claim_id}, reason {}) handed over for authorized deputy review; no closure applied.",
-                                    stored_tx.record.reason_code
+                                    rec.reason_code
                                 ),
                                 handoff: Some(Box::new(reference.clone())),
                                 artifacts: Some(vec![reference]),
@@ -2285,14 +2329,19 @@ impl RootStore {
     /// common-window metrics (`SWARM-APEX-HAMADA-R1` Lot 2, A2/A3/A4).
     ///
     /// Preconditions: `claim_id` must exist in `native_planning_superseded_refusals`,
-    /// its artifact on disk must match its persisted SHA-256 and SHA3-512 digests
-    /// under `planning_report_limit`, the superseded holder's fence must still be
-    /// refused on live `Work` via
-    /// [`crate::late_decision_relay::observe_work_planning_fence`], and
-    /// `proposal.envelope` must match `(work_id, scope_id, superseded_generation, evidence_sha3_512)`.
-    /// Side effects: delegates directly to
-    /// [`crate::LateDecisionRelayStore::submit_proposal`] with the verified
-    /// artifact bytes; never mutates `Work` in this `RootStore`.
+    /// its `SupersededDiagnostic` artifact on disk must pass full schema,
+    /// metadata, SHA-256, and SHA3-512 verification under `planning_report_limit`,
+    /// the superseded holder's fence must still be refused on live `Work` via
+    /// [`crate::late_decision_relay::observe_work_planning_fence`],
+    /// `relay_store.scope_mandate(work_id, scope_id)` must already exist and
+    /// have moved past `(superseded_holder, superseded_generation)` (refusing
+    /// with `planning-superseded-relay-mandate-not-superseded` if `relay_store`
+    /// lags behind `RootStore`), and `proposal.envelope` must match
+    /// `(work_id, scope_id, superseded_generation, superseded_scope_revision, evidence_sha3_512)`.
+    /// Side effects: delegates to [`crate::LateDecisionRelayStore::submit_proposal`]
+    /// through a non-closing recipient guard (guaranteeing zero
+    /// `BusinessRecipient::apply_scope_closure` invocation and rejecting any
+    /// unexpected acceptance); never mutates `Work` in this `RootStore`.
     pub fn bridge_superseded_planning_refusal_to_relay(
         &mut self,
         claim_id: &str,
@@ -2343,13 +2392,52 @@ impl RootStore {
             if env.work_id != rec.work_id
                 || env.scope_id != rec.scope_id
                 || env.generation != rec.superseded_generation
+                || env.scope_revision != rec.superseded_scope_revision
                 || env.evidence_digest != rec.evidence_sha3_512
             {
                 return Err(E::Refused("planning-superseded-relay-proposal-mismatch"));
             }
-            relay_store
-                .submit_proposal(proposal, &evidence_bytes, evaluated_at, registry, recipient)
-                .map_err(|e| caused(e.code(), e))
+            let relay_mandate = relay_store
+                .scope_mandate(&rec.work_id, &rec.scope_id)
+                .map_err(|e| caused(e.code(), e))?
+                .ok_or(E::Refused("planning-superseded-relay-mandate-not-superseded"))?;
+            if relay_mandate.state == crate::ScopeState::Open
+                && relay_mandate.holder_principal_id == rec.superseded_holder
+                && relay_mandate.generation == rec.superseded_generation
+            {
+                return Err(E::Refused("planning-superseded-relay-mandate-not-superseded"));
+            }
+            struct NonClosingBridgeRecipient;
+            impl crate::BusinessRecipient for NonClosingBridgeRecipient {
+                fn apply_scope_closure(
+                    &mut self,
+                    _work_id: &str,
+                    _scope_id: &str,
+                    _proposal_id: &str,
+                    _generation: i64,
+                ) -> Result<(), String> {
+                    Err("superseded-refusal-bridge-forbids-closure".into())
+                }
+            }
+            let _ = recipient;
+            let mut guard_recipient = NonClosingBridgeRecipient;
+            let outcome = relay_store
+                .submit_proposal(
+                    proposal,
+                    &evidence_bytes,
+                    evaluated_at,
+                    registry,
+                    &mut guard_recipient,
+                )
+                .map_err(|e| caused(e.code(), e))?;
+            if matches!(
+                outcome,
+                crate::ProposalOutcome::Accepted { .. }
+                    | crate::ProposalOutcome::ReplayAccepted { .. }
+            ) {
+                return Err(E::Refused("planning-superseded-relay-unexpected-acceptance"));
+            }
+            Ok(outcome)
         })();
         finished(result, binding.close())
     }

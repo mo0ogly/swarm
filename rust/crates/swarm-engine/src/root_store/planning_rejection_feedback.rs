@@ -609,13 +609,58 @@ pub(super) fn load_superseded(
     .transpose()
 }
 
+/// Validate the persisted `SupersededDiagnostic` JSON payload against all
+/// structured columns of `stored.record` (`schema_version == 1`, non-empty
+/// without NUL bytes, `deny_unknown_fields`, and full metadata cross-check).
+///
+/// Errors: `planning-rejection-record-invalid` on empty/NUL/malformed JSON;
+/// `planning-rejection-record-conflict` on any schema or field divergence.
+fn validate_superseded_diagnostic(stored: &StoredSupersededRefusal) -> Result<SupersededDiagnostic, A> {
+    if stored.diagnostic_json.is_empty() || stored.diagnostic_json.contains(&0) {
+        return Err(A::Refused("planning-rejection-record-invalid"));
+    }
+    let value: SupersededDiagnostic = serde_json::from_slice(&stored.diagnostic_json)
+        .map_err(|e| A::caused("planning-rejection-record-invalid", e))?;
+    let rec = &stored.record;
+    if value.schema_version != 1
+        || value.work_id != rec.work_id
+        || value.scope_id != rec.scope_id
+        || value.claim_id != rec.claim_id
+        || value.superseded_holder != rec.superseded_holder
+        || value.superseded_generation != rec.superseded_generation
+        || value.superseded_scope_revision != rec.superseded_scope_revision
+        || value.observed_current_holder != rec.observed_current_holder
+        || value.observed_current_generation != rec.observed_current_generation
+        || value.original_receipt_sha256 != rec.original_receipt_sha256
+        || value.reason_code != rec.reason_code
+        || value.recorded_at != rec.recorded_at
+    {
+        return Err(A::Refused("planning-rejection-record-conflict"));
+    }
+    Ok(value)
+}
+
 /// Read and verify the immutable superseded-refusal artifact on disk against its
-/// persisted SQLite record (report cap, SHA-256, SHA3-512, and exact bytes).
+/// persisted SQLite record.
+///
+/// Checks:
+/// - `SupersededDiagnostic` schema (`schema_version == 1`, `deny_unknown_fields`,
+///   non-empty, no NUL bytes) and equality of all 11 structured metadata fields
+///   against `stored.record`;
+/// - `artifact_name`, `artifact_sha256`, and `evidence_sha3_512` derived from
+///   `stored.diagnostic_json`;
+/// - capped disk read under `cap` (`planning_report_limit`) via `LocalDirectory`
+///   and exact byte equality with `stored.diagnostic_json`.
+///
+/// Errors: `planning-rejection-record-invalid`,
+/// `planning-rejection-record-conflict`, `planning-rejection-read`,
+/// `planning-rejection-artifact-conflict`.
 pub(super) fn read_verified_superseded_artifact(
     directory: &crate::local_storage::LocalDirectory,
     stored: &StoredSupersededRefusal,
     cap: Option<usize>,
 ) -> Result<Vec<u8>, A> {
+    let _ = validate_superseded_diagnostic(stored)?;
     let rec = &stored.record;
     let expected_sha256 = crate::agent_launch_preflight::hash(&stored.diagnostic_json);
     let expected_name = format!("planning-superseded-refusal-{expected_sha256}.json");
@@ -691,11 +736,9 @@ pub(super) fn verify(
             Ok(())
         }
         (None, Some(stored)) => {
-            let value: SupersededDiagnostic = serde_json::from_slice(&stored.diagnostic_json)
-                .map_err(|e| A::caused("planning-rejection-record-invalid", e))?;
+            let value = validate_superseded_diagnostic(&stored)?;
             let rec = &stored.record;
-            if value.schema_version != 1
-                || rec.work_id != receipt.run.work_id
+            if rec.work_id != receipt.run.work_id
                 || rec.scope_id != receipt.run.scope_id
                 || rec.claim_id != receipt.run.claim_id
                 || rec.superseded_holder != receipt.run.holder
@@ -703,17 +746,6 @@ pub(super) fn verify(
                 || rec.superseded_scope_revision != receipt.run.scope_revision
                 || rec.original_receipt_sha256 != hash
                 || rec.reason_code != reason
-                || value.work_id != rec.work_id
-                || value.scope_id != rec.scope_id
-                || value.claim_id != rec.claim_id
-                || value.superseded_holder != rec.superseded_holder
-                || value.superseded_generation != rec.superseded_generation
-                || value.superseded_scope_revision != rec.superseded_scope_revision
-                || value.observed_current_holder != rec.observed_current_holder
-                || value.observed_current_generation != rec.observed_current_generation
-                || value.original_receipt_sha256 != rec.original_receipt_sha256
-                || value.reason_code != rec.reason_code
-                || value.recorded_at != rec.recorded_at
                 || value.proposal.as_deref() != receipt.proposal.as_deref()
                 || value.grant_attempted != receipt.grant_attempted
                 || value.failure_causes != receipt.failure_causes

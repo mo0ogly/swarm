@@ -54,7 +54,8 @@
         "hamada_a3_superseded_refusal_handoff_delivers_once_and_projects_in_deputy_context",
         "hamada_a2_a3_a4_native_superseded_refusal_bridges_to_late_decision_relay_store",
         "hamada_a2_legacy_terminal_refusal_without_feedback_still_refuses_missing",
-        "4 passed; 0 failed"
+        "hamada_review_regressions_lagging_relay_failure_replay_fence_before_disk_and_diagnostic_tamper",
+        "5 passed; 0 failed"
       ],
       "required_stderr": []
     }
