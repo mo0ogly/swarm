@@ -1,0 +1,52 @@
+# APEX — `SWARM-APEX-HAMADA-R1`: Late Decision, Evidence, and Relay (Lots A1–A4)
+
+25 December 2026 · [Français](../../../plans/actions-confiance/SWARM-APEX-HAMADA-R1.md) · [APEX Method](../../../../.claude/skills/apex/SKILL.md)
+
+## 1. Context and Swarm 00 Arbitrage
+
+Following the Swarm 00 documentary arbitrage of 23 December 2026 (23:09 Paris),
+this increment implements the Swarm engine contract for a closure proposal
+authored before a mandate relay that arrives twice after the relay carrying a
+new evidence piece:
+
+- the former holder has lost the right to close the scope;
+- closure refusal is persisted durably with zero unintended business effect;
+- the new evidence piece is preserved as a single logical piece readable only by
+  the authorized deputy, with separate proofs for conservation, authorized read,
+  internal engine acknowledgement, and cryptographically verified deputy receipt;
+- two common-window metrics report distinct stale-proposal ratio (`None` when
+  zero proposals were evaluated) and relay-to-first-verified-receipt delay
+  (listing unreceipted handovers separately without zero delay).
+
+The Swarm-Lite experimental variant `P1-08-Hamada-R2` remains separate and deferred.
+
+## 2. Architectural Choice (APEX)
+
+- **Rejected Route A (Mutate `Work` / `PlanningRequest` and SQLite v37 `recorded_command.rs`)**:
+  a rolled-back closure transaction erases refusal state, conflicting with A3's
+  requirement for a refusal trace distinct from the rolled-back closure, and
+  collides with Go wire compatibility, `EngineSettings` v57, and active `A52` lots.
+- **Adopted Route B (Cohesive `swarm-engine::late_decision_relay` module + dedicated
+  SQLite store + `observe_work_planning_fence` bridge)**:
+  - `#![forbid(unsafe_code)]`, zero changes to `EngineSettings` v57 or SQLite schema 37.
+  - Local pinned hybrid cryptographic identity (`ed25519+ml-dsa-65` via
+    `swarm-hybrid-signature` + `swarm-identity-contract` local principals + `SHA3-512`);
+    SPIFFE workload identity remains explicitly deferred.
+  - Zero hidden operator policies (no implicit clocks, timeouts, retries, or caps).
+
+## 3. Requirement / Evidence Matrix (A1–A4)
+
+| Lot | Requirement | Implemented Contract (`swarm-engine::late_decision_relay`) | Named Integration Test (`hamada_r1_late_decision_relay.rs`) |
+| --- | --- | --- | --- |
+| **A1** | Local hybrid identity and strict separation of content digest, authorship, freshness, and current closure authority (SPIFFE deferred) | `LocalPrincipalIdentity`, `LocalIdentityRegistry`, `SignedDecisionProposal` (`ed25519+ml-dsa-65` + `SHA3-512`), strict `evaluated_at < expires_at`, current mandate check (`holder`, `generation`, `scope_revision`, `can_close`). | `hamada_a1_local_identity_digest_signature_freshness_and_authority_separation` |
+| **A2** | Valid control, accepted replay, durable post-relay refusal, identical refused replay (`ReplayRefused`), payload conflict (`Conflict`), separate recipient witness | `LateDecisionRelayStore::submit_proposal`, `BusinessRecipient` (invoked only on initial authorized closure), close/reopen persistence, real `observe_work_planning_fence` bridge on `planning_decision::fence`. | `hamada_a2_valid_control_accepted_replay_durable_refusal_replay_and_conflicts`, `hamada_a2_real_work_planning_fence_bridge_refuses_stale_holder_without_mutating_work` |
+| **A3** | Separate refusal trace, single logical piece, deputy-only authorized read, internal ack ≠ receipt, durable `Unknown` on interruption, reconcile/resume | `evidence_pieces`, `evidence_read_audit`, `record_internal_ack`, `read_evidence_piece` (signed hybrid read request), `reconcile_or_resume_handover` + `DeputyInboxWitness`, `SignedDeputyReceipt` (`ed25519+ml-dsa-65`). | `hamada_a3_handover_access_control_internal_ack_interruption_reconcile_and_resume` |
+| **A4** | Two common-window metrics over `[window_start, window_end)`: stale ratio (`None` if 0 evaluated), separated counters, relay-to-verified-receipt delay, unreceipted list, clock anomalies | `LateDecisionRelayStore::compute_window_metrics`, `StaleProposalMetrics`, `RelayReceiptMetrics`, `UnreceiptedHandover`, `ClockAnomalyHandover`. | `hamada_a4_window_metrics_undefined_ratio_distinct_counts_unreceipted_and_clock_anomalies`, `hamada_review_regressions_deputy_isolation_outsider_nonstale_subms_skew_and_safe_open` |
+
+## 4. Verification Recipe and Explicit Limits
+
+- **Permanent portable recipe**: [`tools/verification/recipes/swarm-apex-hamada-r1.json`](../../../../tools/verification/recipes/swarm-apex-hamada-r1.json), executed on `SWARM2` via `tools/verification/build_storage.py external-run`.
+- **Explicit limits**:
+  - **SPIFFE deferred**: local pinned hybrid identity only; no multi-host SPIRE/SVID attestation.
+  - **Isolated deterministic witnesses**: business recipient and deputy inbox are local deterministic witnesses; no external network transport, OS power-loss crash testing, LLM campaign, or change to Lite `P1-08-Hamada-R2`.
+  - **Engine library boundary**: future HTTP/CLI/Admin exposure requires a dedicated lot with persisted settings and Biba/BLP controls.

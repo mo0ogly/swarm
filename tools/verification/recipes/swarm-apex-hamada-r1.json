@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "id": "swarm-apex-hamada-r1",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/swarm-hybrid-signature/**/*",
+    "rust/crates/swarm-identity-contract/**/*",
+    "rust/crates/swarm-wire-json/**/*",
+    "rust/crates/swarm-engine/Cargo.toml",
+    "rust/crates/swarm-engine/src/lib.rs",
+    "rust/crates/swarm-engine/src/text.rs",
+    "rust/crates/swarm-engine/src/models.rs",
+    "rust/crates/swarm-engine/src/agent_launch_error.rs",
+    "rust/crates/swarm-engine/src/planning_decision.rs",
+    "rust/crates/swarm-engine/src/late_decision_relay/**/*",
+    "rust/crates/swarm-engine/tests/hamada_r1_late_decision_relay.rs",
+    "docs/plans/actions-confiance/SWARM-APEX-HAMADA-R1.md",
+    "docs/en/plans/actions-confiance/SWARM-APEX-HAMADA-R1.md",
+    "tests/fixture_area.py",
+    "tools/verification/recipe.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tools/verification/recipes/swarm-apex-hamada-r1.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "hamada-r1-a1-a4-integration",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--test",
+        "hamada_r1_late_decision_relay",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "hamada_a1_local_identity_digest_signature_freshness_and_authority_separation",
+        "hamada_a2_valid_control_accepted_replay_durable_refusal_replay_and_conflicts",
+        "hamada_a2_real_work_planning_fence_bridge_refuses_stale_holder_without_mutating_work",
+        "hamada_a3_handover_access_control_internal_ack_interruption_reconcile_and_resume",
+        "hamada_a4_window_metrics_undefined_ratio_distinct_counts_unreceipted_and_clock_anomalies",
+        "hamada_review_regressions_deputy_isolation_outsider_nonstale_subms_skew_and_safe_open",
+        "6 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}
