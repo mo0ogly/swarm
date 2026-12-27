@@ -32,6 +32,38 @@ const REQUESTER: &str = "h05-r3-requester-token-1";
 const APPROVER: &str = "h05-r3-approver-token-1";
 const EFFECT: &str = "h05-r3-effect-secret-token-98765";
 
+static PROCESS_ENV_LOCK: Mutex<()> = Mutex::new(());
+
+struct EnvGuard {
+    prev_tmpdir: Option<std::ffi::OsString>,
+    prev_token: Option<std::ffi::OsString>,
+}
+
+impl EnvGuard {
+    fn enter(token: &str) -> Self {
+        let prev_tmpdir = std::env::var_os("TMPDIR");
+        let prev_token = std::env::var_os("SWARM_TRUST_TOKEN");
+        std::env::set_var("SWARM_TRUST_TOKEN", token);
+        Self {
+            prev_tmpdir,
+            prev_token,
+        }
+    }
+}
+
+impl Drop for EnvGuard {
+    fn drop(&mut self) {
+        match &self.prev_tmpdir {
+            Some(v) => std::env::set_var("TMPDIR", v),
+            None => std::env::remove_var("TMPDIR"),
+        }
+        match &self.prev_token {
+            Some(v) => std::env::set_var("SWARM_TRUST_TOKEN", v),
+            None => std::env::remove_var("SWARM_TRUST_TOKEN"),
+        }
+    }
+}
+
 #[derive(Clone)]
 enum EchoMode {
     Exact,
@@ -299,7 +331,7 @@ fn run_cli(
     cmd.args(args);
     cmd.arg("--root").arg(root);
     let _tmp_input = if let Some(val) = input_json {
-        let file = tempfile::NamedTempFile::new().unwrap();
+        let file = tempfile::NamedTempFile::new_in(root).unwrap();
         std::fs::write(file.path(), serde_json::to_vec(val).unwrap()).unwrap();
         cmd.arg("--input").arg(file.path());
         Some(file)
@@ -340,7 +372,10 @@ fn base_policy() -> Value {
 }
 
 fn setup_root_with_config(http_egress: Option<Value>) -> tempfile::TempDir {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = {
+        let _guard = PROCESS_ENV_LOCK.lock().unwrap();
+        tempfile::tempdir().unwrap()
+    };
     let (code, _out, err) = run_cli(dir.path(), &["init", "--json"], None, None);
     assert_eq!(code, 0, "init failed: {err}");
     let mut cfg = json!({
@@ -1204,7 +1239,7 @@ fn h05_r3_05_output_failure_wrapped_error_and_text_mode_preserve_bridge_observat
 
     // 1. Failing stdout (BrokenPipe) after committed bridge outcome in JSON mode:
     // MUST preserve remote receipt, trust_publication, trust_state_may_be_recorded, and io-kind.
-    let in_pipe = tempfile::NamedTempFile::new().unwrap();
+    let in_pipe = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
     std::fs::write(
         in_pipe.path(),
         serde_json::to_vec(&json!({
@@ -1216,7 +1251,6 @@ fn h05_r3_05_output_failure_wrapped_error_and_text_mode_preserve_bridge_observat
         .unwrap(),
     )
     .unwrap();
-    std::env::set_var("SWARM_TRUST_TOKEN", EFFECT);
     let mut err_buf = Vec::new();
     let args: Vec<String> = vec![
         "trust".into(),
@@ -1233,8 +1267,11 @@ fn h05_r3_05_output_failure_wrapped_error_and_text_mode_preserve_bridge_observat
         errno: None,
         kind: std::io::ErrorKind::BrokenPipe,
     };
-    let outcome_pipe = swarm_cli::run_detailed(&args, "en", &mut sink_pipe, &mut err_buf);
-    std::env::remove_var("SWARM_TRUST_TOKEN");
+    let outcome_pipe = {
+        let _lock = PROCESS_ENV_LOCK.lock().unwrap();
+        let _env = EnvGuard::enter(EFFECT);
+        swarm_cli::run_detailed(&args, "en", &mut sink_pipe, &mut err_buf)
+    };
     assert_eq!(outcome_pipe.code, 2);
     let err_str = String::from_utf8(err_buf).unwrap();
     assert!(!err_str.contains(EFFECT));
@@ -1266,7 +1303,7 @@ fn h05_r3_05_output_failure_wrapped_error_and_text_mode_preserve_bridge_observat
     // 2. Failing stdout (ENOSPC / errno 28) in TEXT mode (without --json):
     // MUST classify storage_unavailable and preserve receipt + trust_publication + trust_state_may_be_recorded=true.
     peer.state.lock().unwrap().next_post_receipt_id = Some("rcpt-out-enospc".to_owned());
-    let in_enospc = tempfile::NamedTempFile::new().unwrap();
+    let in_enospc = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
     std::fs::write(
         in_enospc.path(),
         serde_json::to_vec(&json!({
@@ -1278,7 +1315,6 @@ fn h05_r3_05_output_failure_wrapped_error_and_text_mode_preserve_bridge_observat
         .unwrap(),
     )
     .unwrap();
-    std::env::set_var("SWARM_TRUST_TOKEN", EFFECT);
     let mut err_buf2 = Vec::new();
     let args2: Vec<String> = vec![
         "trust".into(),
@@ -1294,8 +1330,11 @@ fn h05_r3_05_output_failure_wrapped_error_and_text_mode_preserve_bridge_observat
         errno: Some(28),
         kind: std::io::ErrorKind::StorageFull,
     };
-    let outcome_enospc = swarm_cli::run_detailed(&args2, "en", &mut sink_enospc, &mut err_buf2);
-    std::env::remove_var("SWARM_TRUST_TOKEN");
+    let outcome_enospc = {
+        let _lock = PROCESS_ENV_LOCK.lock().unwrap();
+        let _env = EnvGuard::enter(EFFECT);
+        swarm_cli::run_detailed(&args2, "en", &mut sink_enospc, &mut err_buf2)
+    };
     assert_eq!(outcome_enospc.code, 2);
     assert_eq!(
         outcome_enospc.error.as_ref().unwrap().code(),
