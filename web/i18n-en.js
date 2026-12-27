@@ -7584,5 +7584,7 @@ globalThis.SwarmEnglish = {
   "Titulaire courant": "Current holder",
   "Titulaire observé": "Observed holder",
   "Titulaire évincé": "Superseded holder",
-  "Version de politique": "Policy version"
+  "Version de politique": "Policy version",
+  "Horodatage": "Timestamp",
+  "Aucune": "None"
 };

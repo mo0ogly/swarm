@@ -470,7 +470,8 @@ fn hamada_cli_r4_revocation_duplicate_policy_conflict_and_authority() {
     assert!(call_cli(dir.path(), &["init", "--json"]).status.success());
     let relay_path = dir.path().join(".swarm").join(LATE_DECISION_RELAY_DB_NAME);
 
-    // 1. Read-only show BEFORE initialization must NOT create the relay DB file.
+    // 1. Read-only show AND refused revocation-apply / relay-authority BEFORE
+    //    initialization must NOT create the relay DB file.
     let show_scope_req = write_json(
         dir.path(),
         "scope-show.json",
@@ -484,6 +485,65 @@ fn hamada_cli_r4_revocation_duplicate_policy_conflict_and_authority() {
     let pre_json: Value = serde_json::from_slice(&pre_show.stdout).unwrap();
     assert_eq!(pre_json["relay_initialized"], false);
     assert!(!relay_path.exists(), "read-only show must not create relay DB");
+
+    // Build real hybrid ed25519+ml-dsa-65 signing key for rev-auth.
+    let auth_key = HybridSigningKey::from_seeds(&[11u8; 32], &[22u8; 32]);
+    let auth_id = LocalPrincipalIdentity::new("rev-auth", auth_key.verifying_key()).unwrap();
+    let auth_wire = PinnedPrincipalKeyWire::from_identity(&auth_id);
+
+    let env_v1 = RevocationOrderEnvelope {
+        schema_version: REVOCATION_ORDER_SCHEMA_VERSION,
+        order_id: "rev-order-cli-1".into(),
+        work_id: "work-r4".into(),
+        scope_id: "root".into(),
+        authority_principal_id: "rev-auth".into(),
+        policy_version: "policy-v1".into(),
+        expected_current_generation: 1,
+        deputy_principal_id: "deputy-new".into(),
+        deputy_can_close: true,
+        extra_authorized_readers: vec![],
+        issued_at: "2026-12-27T10:00:00Z".into(),
+    };
+    let signed_v1 = SignedRevocationOrder::sign(env_v1.clone(), &auth_key).unwrap();
+    let order_v1_wire = SignedRevocationOrderWire::from_signed(&signed_v1);
+    let apply_v1_req = write_json(
+        dir.path(),
+        "rev-apply-v1.json",
+        &json!({
+            "schema_version": 1,
+            "received_at": "2026-12-27T10:01:00Z",
+            "identities": [auth_wire],
+            "order": order_v1_wire,
+        }),
+    );
+
+    // Self-signed revocation-apply on uninitialized Root refuses WITHOUT creating relay DB.
+    let pre_apply = call_cli(
+        dir.path(),
+        &["late-decision", "revocation-apply", "--input", apply_v1_req.to_str().unwrap(), "--json"],
+    );
+    assert!(!pre_apply.status.success());
+    assert!(String::from_utf8_lossy(&pre_apply.stderr).contains("revocation-scope-not-found"));
+    assert!(!relay_path.exists(), "refused revocation-apply must not create relay DB");
+
+    let grant_req = write_json(
+        dir.path(),
+        "grant.json",
+        &json!({
+            "schema_version": 1,
+            "action": "grant",
+            "work_id": "work-r4",
+            "scope_id": "root",
+            "principal_id": "rev-auth",
+            "granted_at": "2026-12-27T09:59:00Z",
+        }),
+    );
+    let pre_grant = call_cli(
+        dir.path(),
+        &["late-decision", "relay-authority", "--input", grant_req.to_str().unwrap(), "--json"],
+    );
+    assert!(!pre_grant.status.success());
+    assert!(!relay_path.exists(), "refused relay-authority grant must not create relay DB");
 
     // 2. Register scope mandate (holder-old, gen 1).
     let reg_req = write_json(
@@ -506,38 +566,7 @@ fn hamada_cli_r4_revocation_duplicate_policy_conflict_and_authority() {
     assert!(reg_out.status.success(), "{}", String::from_utf8_lossy(&reg_out.stderr));
     assert!(relay_path.exists());
 
-    // Build real hybrid ed25519+ml-dsa-65 signing key for rev-auth.
-    let auth_key = HybridSigningKey::from_seeds(&[11u8; 32], &[22u8; 32]);
-    let auth_id = LocalPrincipalIdentity::new("rev-auth", auth_key.verifying_key()).unwrap();
-    let auth_wire = PinnedPrincipalKeyWire::from_identity(&auth_id);
-
-    let env_v1 = RevocationOrderEnvelope {
-        schema_version: REVOCATION_ORDER_SCHEMA_VERSION,
-        order_id: "rev-order-cli-1".into(),
-        work_id: "work-r4".into(),
-        scope_id: "root".into(),
-        authority_principal_id: "rev-auth".into(),
-        policy_version: "policy-v1".into(),
-        expected_current_generation: 1,
-        deputy_principal_id: "deputy-new".into(),
-        deputy_can_close: true,
-        extra_authorized_readers: vec![],
-        issued_at: "2026-12-27T10:00:00Z".into(),
-    };
-    let signed_v1 = SignedRevocationOrder::sign(env_v1.clone(), &auth_key).unwrap();
-    let order_v1_wire = SignedRevocationOrderWire::from_signed(&signed_v1);
-
     // 3. Applying before authority grant must refuse without reserving order_id.
-    let apply_v1_req = write_json(
-        dir.path(),
-        "rev-apply-v1.json",
-        &json!({
-            "schema_version": 1,
-            "received_at": "2026-12-27T10:01:00Z",
-            "identities": [auth_wire],
-            "order": order_v1_wire,
-        }),
-    );
     let unauth_out = call_cli(
         dir.path(),
         &["late-decision", "revocation-apply", "--input", apply_v1_req.to_str().unwrap(), "--json"],
@@ -545,25 +574,23 @@ fn hamada_cli_r4_revocation_duplicate_policy_conflict_and_authority() {
     assert!(!unauth_out.status.success());
     assert!(String::from_utf8_lossy(&unauth_out.stderr).contains("revocation-authority-not-granted"));
 
-    // 4. Grant revocation authority, then apply delivery #1 and identical duplicate #2.
-    let grant_req = write_json(
-        dir.path(),
-        "grant.json",
-        &json!({
-            "schema_version": 1,
-            "action": "grant",
-            "work_id": "work-r4",
-            "scope_id": "root",
-            "principal_id": "rev-auth",
-            "granted_at": "2026-12-27T09:59:00Z",
-        }),
-    );
-    assert!(call_cli(
+    // 4. Grant revocation authority (first grant changed:true, idempotent re-grant changed:false),
+    //    then apply delivery #1 and identical duplicate #2.
+    let grant_out = call_cli(
         dir.path(),
         &["late-decision", "relay-authority", "--input", grant_req.to_str().unwrap(), "--json"],
-    )
-    .status
-    .success());
+    );
+    assert!(grant_out.status.success());
+    let grant_json: Value = serde_json::from_slice(&grant_out.stdout).unwrap();
+    assert_eq!(grant_json["changed"], true);
+
+    let regrant_out = call_cli(
+        dir.path(),
+        &["late-decision", "relay-authority", "--input", grant_req.to_str().unwrap(), "--json"],
+    );
+    assert!(regrant_out.status.success());
+    let regrant_json: Value = serde_json::from_slice(&regrant_out.stdout).unwrap();
+    assert_eq!(regrant_json["changed"], false);
 
     let deliv1 = call_cli(
         dir.path(),

@@ -24,8 +24,8 @@ use std::{
 use swarm_engine::{
     build_registry_from_wire,
     late_decision_relay::{validate_metrics_window, validate_rfc3339},
-    LateDecisionError, LateDecisionRelayStore, PinnedPrincipalKeyWire, RevocationOutcome,
-    RootStore, SignedRevocationOrderWire,
+    LateDecisionError, LateDecisionRelayOpenMode, LateDecisionRelayStore, PinnedPrincipalKeyWire,
+    RevocationOutcome, RootStore, SignedRevocationOrderWire,
 };
 
 const REQUEST_SCHEMA_VERSION: u32 = 1;
@@ -320,7 +320,7 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
             let store = RootStore::open(Path::new(&a.root), true).map_err(root_err)?;
             let result = (|| {
                 let mut relay = store
-                    .open_late_decision_relay(true)
+                    .open_late_decision_relay(LateDecisionRelayOpenMode::CreateWritable)
                     .map_err(root_err)?
                     .ok_or_else(|| {
                         CliError::LateDecision(Box::new(LateDecisionError::CorruptedState(
@@ -362,7 +362,10 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
             }
             let store = RootStore::open(Path::new(&a.root), false).map_err(root_err)?;
             let result = (|| {
-                match store.open_late_decision_relay(false).map_err(root_err)? {
+                match store
+                    .open_late_decision_relay(LateDecisionRelayOpenMode::ReadOnly)
+                    .map_err(root_err)?
+                {
                     None => json_bytes(&serde_json::json!({
                         "schema_version": 1,
                         "relay_initialized": false,
@@ -443,14 +446,27 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
             };
             let store = RootStore::open(Path::new(&a.root), true).map_err(root_err)?;
             let result = (|| {
-                let mut relay = store
-                    .open_late_decision_relay(true)
-                    .map_err(root_err)?
-                    .ok_or_else(|| {
-                        CliError::LateDecision(Box::new(LateDecisionError::CorruptedState(
-                            "late-decision-relay-writable-missing",
-                        )))
-                    })?;
+                let maybe_relay = store
+                    .open_late_decision_relay(LateDecisionRelayOpenMode::ExistingWritable)
+                    .map_err(root_err)?;
+                let Some(mut relay) = maybe_relay else {
+                    if grant_at.is_some() {
+                        return Err(CliError::LateDecision(Box::new(
+                            LateDecisionError::NotFound("revocation-scope-not-found"),
+                        )));
+                    }
+                    return json_bytes(&serde_json::json!({
+                        "schema_version": 1,
+                        "authority": AUTHORITY_LOCAL_HYBRID,
+                        "action": req.action,
+                        "work_id": req.work_id,
+                        "scope_id": req.scope_id,
+                        "principal_id": req.principal_id,
+                        "changed": false,
+                        "revocation_authorities": Vec::<String>::new(),
+                    }))
+                    .map_err(CliError::Output);
+                };
                 let op_res = (|| {
                     let changed = if let Some(at) = grant_at.as_deref() {
                         relay.grant_revocation_authority(
@@ -458,8 +474,7 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
                             &req.scope_id,
                             &req.principal_id,
                             at,
-                        )?;
-                        true
+                        )?
                     } else {
                         relay.revoke_revocation_authority(
                             &req.work_id,
@@ -510,11 +525,11 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
             let store = RootStore::open(Path::new(&a.root), true).map_err(root_err)?;
             let result = (|| {
                 let mut relay = store
-                    .open_late_decision_relay(true)
+                    .open_late_decision_relay(LateDecisionRelayOpenMode::ExistingWritable)
                     .map_err(root_err)?
                     .ok_or_else(|| {
-                        CliError::LateDecision(Box::new(LateDecisionError::CorruptedState(
-                            "late-decision-relay-writable-missing",
+                        CliError::LateDecision(Box::new(LateDecisionError::NotFound(
+                            "revocation-scope-not-found",
                         )))
                     })?;
                 let op_res = relay.apply_revocation_order(&signed, &req.received_at, &registry);
@@ -549,7 +564,10 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
             }
             let store = RootStore::open(Path::new(&a.root), false).map_err(root_err)?;
             let result = (|| {
-                match store.open_late_decision_relay(false).map_err(root_err)? {
+                match store
+                    .open_late_decision_relay(LateDecisionRelayOpenMode::ReadOnly)
+                    .map_err(root_err)?
+                {
                     None => json_bytes(&serde_json::json!({
                         "schema_version": 1,
                         "relay_initialized": false,
@@ -596,7 +614,10 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
                 .map_err(|e| CliError::LateDecision(Box::new(e)))?;
             let store = RootStore::open(Path::new(&a.root), false).map_err(root_err)?;
             let result = (|| {
-                match store.open_late_decision_relay(false).map_err(root_err)? {
+                match store
+                    .open_late_decision_relay(LateDecisionRelayOpenMode::ReadOnly)
+                    .map_err(root_err)?
+                {
                     None => json_bytes(&serde_json::json!({
                         "schema_version": 1,
                         "relay_initialized": false,

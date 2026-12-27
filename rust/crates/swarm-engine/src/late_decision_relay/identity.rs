@@ -828,9 +828,11 @@ impl SignedRevocationOrderWire {
 
 /// Build a [`LocalIdentityRegistry`] from explicit wire public keys.
 ///
-/// Refuses duplicate principal IDs, malformed base64, or invalid hybrid verifying
-/// keys. Passing an empty slice yields an empty registry (which will refuse any
-/// unknown principal on signature verification).
+/// Refuses conflicting duplicate principal IDs (re-registering the exact same
+/// `principal_id` with identical verifying key bytes is idempotent), malformed
+/// base64, or invalid hybrid verifying keys. Passing an empty slice yields an
+/// empty registry (which will refuse any unknown principal on signature
+/// verification).
 pub fn build_registry_from_wire(
     keys: &[PinnedPrincipalKeyWire],
 ) -> Result<LocalIdentityRegistry, LateDecisionError> {

@@ -249,6 +249,23 @@ fn live(store: &RootStore, row: &Run) -> Result<Work, E> {
     }
     Ok(work)
 }
+/// Explicit open mode for [`RootStore::open_late_decision_relay`].
+///
+/// Separates read-only inspection, writable operations that require an already
+/// initialized relay store (preventing refused requests from creating files on
+/// an uninitialized Root), and explicit initial creation (`relay-scope-register`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LateDecisionRelayOpenMode {
+    /// Open strictly read-only (`SQLITE_OPEN_READ_ONLY`, `PRAGMA query_only = ON`);
+    /// returns `Ok(None)` without creating any file when absent.
+    ReadOnly,
+    /// Open writable ONLY if the relay database file already exists; returns
+    /// `Ok(None)` without creating any file when absent.
+    ExistingWritable,
+    /// Open writable, creating and initializing schema v2 when absent.
+    CreateWritable,
+}
+
 impl RootStore {
     /// Prepare complete claim/model/host observations under the owning read TX and
     /// current saved policy. This starts no process and holds no provider lock on
@@ -1248,6 +1265,23 @@ fn absent_owner(row: &Run) -> Result<(), E> {
     }
     Ok(())
 }
+/// Explicit open mode for [`RootStore::open_late_decision_relay`].
+///
+/// Separates read-only inspection, writable operations that require an already
+/// initialized relay store (preventing refused requests from creating files on
+/// an uninitialized Root), and explicit initial creation (`relay-scope-register`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LateDecisionRelayOpenMode {
+    /// Open strictly read-only (`SQLITE_OPEN_READ_ONLY`, `PRAGMA query_only = ON`);
+    /// returns `Ok(None)` without creating any file when absent.
+    ReadOnly,
+    /// Open writable ONLY if the relay database file already exists; returns
+    /// `Ok(None)` without creating any file when absent.
+    ExistingWritable,
+    /// Open writable, creating and initializing schema v2 when absent.
+    CreateWritable,
+}
+
 impl RootStore {
     /// Run exactly one foreground provider for an existing bound claim. Retain
     /// directory and real SQLite O_PATH witnesses through provider and decision;
@@ -2471,21 +2505,30 @@ impl RootStore {
     /// `<root>/.swarm/late-decision-relay.sqlite3` under Root binding and
     /// symlink containment checks (`SWARM-APEX-HAMADA-R1` / `P1-08-Hamada-R4`).
     ///
-    /// Preconditions: if `writable` is `true`, this `RootStore` must have been
-    /// opened writable (`root-read-only` otherwise). `.swarm` must match this
-    /// store's bound directory `(dev, ino)` and neither the database file nor
-    /// its `-wal`/`-shm`/`-journal` companions may be symlinks or non-regular files.
-    /// Outputs: returns `Ok(None)` when `writable == false` and the relay store
-    /// has never been initialized (creating zero files on disk); otherwise opens
-    /// strictly read-only (`open_readonly`) when `!writable` or read-write
-    /// (`open`, creating/migrating to schema v2) when `writable`.
+    /// Preconditions: writable modes (`ExistingWritable`, `CreateWritable`)
+    /// require a writable `RootStore` (`root-read-only` otherwise). `.swarm`
+    /// must match this store's bound directory `(dev, ino)` and neither the
+    /// database file nor its `-wal`/`-shm`/`-journal` companions may be
+    /// symlinks or non-regular files.
+    /// Outputs:
+    /// - `ReadOnly`: returns `Ok(None)` without creating files when absent;
+    ///   otherwise opens strictly read-only (`open_readonly`).
+    /// - `ExistingWritable`: returns `Ok(None)` without creating files when
+    ///   absent (so refused mutations against an uninitialized Root never flip
+    ///   disk state); otherwise opens read-write (`open`).
+    /// - `CreateWritable`: opens read-write, creating/migrating schema v2 if
+    ///   absent.
     /// Limits: local filesystem identity check, not OS confinement; SQLite schema
     /// 37 (`state.db`) and `EngineSettings` v57 are never modified.
     pub fn open_late_decision_relay(
         &self,
-        writable: bool,
+        mode: LateDecisionRelayOpenMode,
     ) -> Result<Option<crate::LateDecisionRelayStore>, E> {
         use std::os::unix::fs::MetadataExt;
+        let writable = matches!(
+            mode,
+            LateDecisionRelayOpenMode::ExistingWritable | LateDecisionRelayOpenMode::CreateWritable
+        );
         if writable && !self.writable {
             return Err(E::Refused("root-read-only"));
         }
@@ -2515,18 +2558,28 @@ impl RootStore {
                     Err(err) => return Err(caused("late-decision-relay-path-observe", err)),
                 }
             }
-            if !writable {
-                match std::fs::symlink_metadata(&relay_path) {
+            match mode {
+                LateDecisionRelayOpenMode::ReadOnly => match std::fs::symlink_metadata(&relay_path) {
                     Ok(_) => crate::LateDecisionRelayStore::open_readonly(&relay_path)
                         .map(Some)
                         .map_err(|e| caused(e.code(), e)),
                     Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
                     Err(err) => Err(caused("late-decision-relay-path-observe", err)),
+                },
+                LateDecisionRelayOpenMode::ExistingWritable => {
+                    match std::fs::symlink_metadata(&relay_path) {
+                        Ok(_) => crate::LateDecisionRelayStore::open(&relay_path)
+                            .map(Some)
+                            .map_err(|e| caused(e.code(), e)),
+                        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                        Err(err) => Err(caused("late-decision-relay-path-observe", err)),
+                    }
                 }
-            } else {
-                crate::LateDecisionRelayStore::open(&relay_path)
-                    .map(Some)
-                    .map_err(|e| caused(e.code(), e))
+                LateDecisionRelayOpenMode::CreateWritable => {
+                    crate::LateDecisionRelayStore::open(&relay_path)
+                        .map(Some)
+                        .map_err(|e| caused(e.code(), e))
+                }
             }
         })();
         finished(result, binding.close())

@@ -21,9 +21,9 @@ use std::{
 use swarm_engine::{
     encode_planning_request, encode_request,
     late_decision_relay::{HybridSigningKey, REVOCATION_ORDER_SCHEMA_VERSION},
-    LocalPrincipalIdentity, PinnedPrincipalKeyWire, PlanningRequest, Request as WorkRequest,
-    RevocationOrderEnvelope, RootStore, SignedRevocationOrder, SignedRevocationOrderWire,
-    SupervisorIdentity, SystemEnvironment, Work, WorkEnvironment,
+    LateDecisionRelayOpenMode, LocalPrincipalIdentity, PinnedPrincipalKeyWire, PlanningRequest,
+    Request as WorkRequest, RevocationOrderEnvelope, RootStore, SignedRevocationOrder,
+    SignedRevocationOrderWire, SupervisorIdentity, SystemEnvironment, Work, WorkEnvironment,
     LATE_DECISION_RELAY_DB_NAME,
 };
 use swarm_web::{LocalWebAuthority, NativeHttpService};
@@ -556,6 +556,43 @@ fn hamada_http_superseded_list_read_and_non_closing_handoff() {
     let c_json: Value = serde_json::from_slice(conflict.response.body()).unwrap();
     assert_eq!(c_json["failure"]["code"], "event_conflict");
 
+    // Pausing planning stops the scope fence -> POST superseded/read returns 409 Conflict
+    // (planning-decision-stopped), never 500 Internal Server Error.
+    let pause_ok = serde_json::to_vec(&json!({
+        "schema_version": 1,
+        "event_id": "pause-after-handoff",
+        "expected_revision": work.revision + 1,
+        "reason": "Pause planning to test 409 stopped fence"
+    }))
+    .unwrap();
+    let paused = service
+        .handle(f.request(
+            "POST",
+            &format!("/api/v1/planning?work={}&action=pause", work.id),
+            pause_ok,
+        ))
+        .unwrap();
+    assert_eq!(paused.response.status(), StatusCode::OK);
+    let stopped_read_body = serde_json::to_vec(&json!({
+        "schema_version": 1,
+        "claim_id": claim_id,
+        "holder": "deputy-new",
+        "generation": 2,
+        "scope_revision": 1,
+        "at": now,
+    }))
+    .unwrap();
+    let stopped_read = service
+        .handle(f.request(
+            "POST",
+            "/api/v1/late-decision/superseded/read",
+            stopped_read_body,
+        ))
+        .unwrap();
+    assert_eq!(stopped_read.response.status(), StatusCode::CONFLICT);
+    let sr_json: Value = serde_json::from_slice(stopped_read.response.body()).unwrap();
+    assert_eq!(sr_json["failure"]["code"], "planning-decision-stopped");
+
     service.close().unwrap();
 }
 
@@ -613,9 +650,35 @@ fn hamada_http_r4_revocation_apply_duplicate_200_vs_policy_conflict_409_and_scop
     assert_eq!(bad_reply.response.status(), StatusCode::BAD_REQUEST);
     assert!(!relay_path.exists(), "invalid signature must not initialize relay DB");
 
+    // 2b. Validly self-signed order against an uninitialized Root -> 404 Not Found
+    //     WITHOUT creating .swarm/late-decision-relay.sqlite3!
+    let signed_v1 = SignedRevocationOrder::sign(env_v1.clone(), &auth_key).unwrap();
+    let body_v1 = serde_json::to_vec(&json!({
+        "schema_version": 1,
+        "received_at": "2026-12-27T10:01:00Z",
+        "identities": [auth_wire],
+        "order": SignedRevocationOrderWire::from_signed(&signed_v1),
+    }))
+    .unwrap();
+    let pre_apply = service
+        .handle(f.request(
+            "POST",
+            "/api/v1/late-decision/revocation/apply",
+            body_v1.clone(),
+        ))
+        .unwrap();
+    assert_eq!(pre_apply.response.status(), StatusCode::NOT_FOUND);
+    assert!(
+        !relay_path.exists(),
+        "refused 404 revocation/apply must not create relay DB"
+    );
+
     // 3. Seed scope & grant rev-auth via RootStore::open_late_decision_relay.
     let store = RootStore::open(&f.root, true).unwrap();
-    let mut relay = store.open_late_decision_relay(true).unwrap().unwrap();
+    let mut relay = store
+        .open_late_decision_relay(LateDecisionRelayOpenMode::CreateWritable)
+        .unwrap()
+        .unwrap();
     relay
         .register_scope("work-r4", "root", "holder-old", 1, 1, true)
         .unwrap();
@@ -626,14 +689,6 @@ fn hamada_http_r4_revocation_apply_duplicate_200_vs_policy_conflict_409_and_scop
     store.close().unwrap();
 
     // 4. Delivery #1 -> 200 OK (Applied, gen 1 -> 2, is_duplicate=false).
-    let signed_v1 = SignedRevocationOrder::sign(env_v1.clone(), &auth_key).unwrap();
-    let body_v1 = serde_json::to_vec(&json!({
-        "schema_version": 1,
-        "received_at": "2026-12-27T10:01:00Z",
-        "identities": [auth_wire],
-        "order": SignedRevocationOrderWire::from_signed(&signed_v1),
-    }))
-    .unwrap();
     let r1 = service
         .handle(f.request("POST", "/api/v1/late-decision/revocation/apply", body_v1))
         .unwrap();
@@ -768,7 +823,10 @@ fn hamada_http_a4_metrics_and_symlink_safety_status_500() {
 
     // Initialized relay with 0 evaluated proposals -> stale_ratio MUST be null (never 0.0).
     let store = RootStore::open(&f.root, true).unwrap();
-    let mut relay = store.open_late_decision_relay(true).unwrap().unwrap();
+    let mut relay = store
+        .open_late_decision_relay(LateDecisionRelayOpenMode::CreateWritable)
+        .unwrap()
+        .unwrap();
     relay
         .register_scope("work-m", "root", "holder-a", 1, 1, true)
         .unwrap();

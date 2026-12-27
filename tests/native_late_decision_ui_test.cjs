@@ -111,12 +111,13 @@ function mountPanel(transport, translate) {
   assert.equal(/\binnerHTML\b/.test(source), false, 'source must never reference innerHTML');
 
   const translatedKeys = new Set();
+  const missingEnKeys = [];
   const trackingEn = (s) => {
     translatedKeys.add(s);
-    assert.ok(
-      Object.hasOwn(enCatalogue, s),
-      `Missing EN translation in locales/en.json for: ${JSON.stringify(s)}`
-    );
+    if (!Object.hasOwn(enCatalogue, s)) {
+      missingEnKeys.push(s);
+      return s;
+    }
     return enCatalogue[s];
   };
 
@@ -364,23 +365,92 @@ function mountPanel(transport, translate) {
   assert.ok(metricsOut.textContent.includes('50.0 % (1 / 2)'));
   assert.ok(metricsOut.textContent.includes('420 / 420.0 / 420'));
 
-  // 2. English translation verification using the real locales/en.json
-  const en = mountPanel(transport, trackingEn);
+  // 2. English translation verification using the real locales/en.json across ALL actions
+  const enTransport = {
+    ...transport,
+    async showScope(q) {
+      if (q.work === 'empty-auth') {
+        return {
+          schema_version: 1,
+          relay_initialized: true,
+          work_id: q.work,
+          scope_id: q.scope,
+          mandate: {
+            holder_principal_id: 'deputy-planner',
+            generation: 2,
+            scope_revision: 2,
+            state: 'open',
+            can_close: false,
+            transferred_at: null,
+          },
+          revocation_authorities: [],
+          evidence_pieces: [],
+        };
+      }
+      return transport.showScope(q);
+    },
+  };
+  const en = mountPanel(enTransport, trackingEn);
+
   await en.api.loadList();
+  const enListStatus = en.host.find((n) => 'ldListStatus' in n.dataset);
+  const enListOut = en.host.find((n) => 'ldListOutput' in n.dataset);
+  assert.equal(enListStatus.className, 'notice success', enListStatus.textContent);
+  assert.ok(enListOut.textContent.includes('Timestamp'), 'Horodatage must translate to Timestamp');
+  assert.ok(enListOut.textContent.includes('claim-late-1'));
+
+  const enReadForm = en.host.find((n) => 'ldReadForm' in n.dataset);
+  enReadForm.find((n) => n.name === 'claim_id').value = 'claim-late-1';
+  enReadForm.find((n) => n.name === 'holder').value = 'deputy-planner';
+  enReadForm.find((n) => n.name === 'generation').value = '2';
+  enReadForm.find((n) => n.name === 'scope_revision').value = '2';
+  enReadForm.find((n) => n.name === 'at').value = '2026-12-27T10:05:00Z';
+  await en.api.submitRead();
+  assert.equal(en.host.find((n) => 'ldReadStatus' in n.dataset).className, 'notice success');
+
+  const enHandoffForm = en.host.find((n) => 'ldHandoffForm' in n.dataset);
+  enHandoffForm.find((n) => n.name === 'claim_id').value = 'claim-late-1';
+  enHandoffForm.find((n) => n.name === 'event_id').value = 'handoff-en-1';
+  enHandoffForm.find((n) => n.name === 'expected_revision').value = '2';
+  enHandoffForm.find((n) => n.name === 'holder').value = 'deputy-planner';
+  enHandoffForm.find((n) => n.name === 'generation').value = '2';
+  enHandoffForm.find((n) => n.name === 'scope_revision').value = '2';
+  enHandoffForm.find((n) => n.name === 'at').value = '2026-12-27T10:06:00Z';
+  await en.api.submitHandoff();
+  assert.equal(en.host.find((n) => 'ldHandoffStatus' in n.dataset).className, 'notice success');
+
+  const enScopeForm = en.host.find((n) => 'ldScopeForm' in n.dataset);
+  enScopeForm.find((n) => n.name === 'work').value = 'empty-auth';
+  enScopeForm.find((n) => n.name === 'scope').value = 'root';
+  await en.api.submitScope();
+  const enScopeStatus = en.host.find((n) => 'ldScopeStatus' in n.dataset);
+  const enScopeOut = en.host.find((n) => 'ldScopeOutput' in n.dataset);
+  assert.equal(enScopeStatus.className, 'notice success', enScopeStatus.textContent);
+  assert.ok(enScopeOut.textContent.includes('None'), 'Aucune must translate to None');
+  assert.ok(enScopeOut.textContent.includes('Not transferred'));
+
   const enMetricsForm = en.host.find((n) => 'ldMetricsForm' in n.dataset);
   const enMetricsOut = en.host.find((n) => 'ldMetricsOutput' in n.dataset);
   enMetricsForm.find((n) => n.name === 'window_start').value = '2026-12-21T00:00:00Z';
   enMetricsForm.find((n) => n.name === 'window_end').value = '2026-12-22T00:00:00Z';
   await en.api.submitMetrics();
+  assert.equal(en.host.find((n) => 'ldMetricsStatus' in n.dataset).className, 'notice success');
   assert.ok(enMetricsOut.textContent.includes('Undefined'));
+
   const enRevForm = en.host.find((n) => 'ldRevocationForm' in n.dataset);
   enRevForm.find((n) => n.name === 'order_id').value = 'rev-order-1';
   await en.api.submitRevocation();
+  assert.equal(en.host.find((n) => 'ldRevocationStatus' in n.dataset).className, 'notice success');
   const enRevOut = en.host.find((n) => 'ldRevocationOutput' in n.dataset);
   assert.ok(enRevOut.textContent.includes('Initial delivery'));
   assert.ok(enRevOut.textContent.includes('Duplicate'));
   assert.ok(enRevOut.textContent.includes('Policy version conflict'));
 
-  assert.ok(translatedKeys.size >= 40, `expected broad EN catalog exercise, got ${translatedKeys.size}`);
+  assert.deepEqual(
+    missingEnKeys,
+    [],
+    `Missing EN translations in locales/en.json: ${JSON.stringify(missingEnKeys)}`
+  );
+  assert.ok(translatedKeys.size >= 55, `expected broad EN catalog exercise, got ${translatedKeys.size}`);
   console.log(`PASS native_late_decision_ui_test (${calls.length} transport calls, ${translatedKeys.size} EN keys verified)`);
 })();

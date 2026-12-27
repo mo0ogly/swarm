@@ -922,18 +922,30 @@ impl LateDecisionRelayStore {
             path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
-        conn.execute_batch("PRAGMA query_only = ON;")?;
-        let observed: i64 = statement(&conn, "PRAGMA main.user_version", |stmt| {
-            Ok(stmt.query_row([], |row| row.get(0))?)
-        })?;
-        if observed != LATE_DECISION_STORE_SCHEMA_VERSION {
-            return Err(LateDecisionError::SchemaVersion {
-                observed,
-                expected: LATE_DECISION_STORE_SCHEMA_VERSION,
-            });
+        let validated = (|| -> Result<(), LateDecisionError> {
+            conn.execute_batch("PRAGMA query_only = ON;")?;
+            let observed: i64 = statement(&conn, "PRAGMA main.user_version", |stmt| {
+                Ok(stmt.query_row([], |row| row.get(0))?)
+            })?;
+            if observed != LATE_DECISION_STORE_SCHEMA_VERSION {
+                return Err(LateDecisionError::SchemaVersion {
+                    observed,
+                    expected: LATE_DECISION_STORE_SCHEMA_VERSION,
+                });
+            }
+            verify_exact_tables_on(&conn, &V2_REQUIRED_TABLES)?;
+            Ok(())
+        })();
+        match validated {
+            Ok(()) => Ok(Self { conn }),
+            Err(primary) => match conn.close() {
+                Ok(()) => Err(primary),
+                Err((_, cleanup)) => Err(LateDecisionError::Cleanup {
+                    primary: Box::new(primary),
+                    cleanup: Box::new(LateDecisionError::Sql(cleanup)),
+                }),
+            },
         }
-        verify_exact_tables_on(&conn, &V2_REQUIRED_TABLES)?;
-        Ok(Self { conn })
     }
 
     /// Explicitly close the underlying SQLite connection, surfacing any close
@@ -1980,15 +1992,16 @@ impl LateDecisionRelayStore {
     /// `swarm_identity_contract::name`, `granted_at` must be valid RFC 3339,
     /// and `(work_id, scope_id)` must already be registered.
     /// Side effects: idempotently inserts into `scope_revocation_authorities`
-    /// (preserving the original `granted_at` if already present). Does not
-    /// grant scope closure or evidence read rights.
+    /// (preserving the original `granted_at` if already present). Returns `true`
+    /// if a new grant was inserted, `false` if the principal already held the
+    /// grant. Does not grant scope closure or evidence read rights.
     pub fn grant_revocation_authority(
         &mut self,
         work_id: &str,
         scope_id: &str,
         principal_id: &str,
         granted_at: &str,
-    ) -> Result<(), LateDecisionError> {
+    ) -> Result<bool, LateDecisionError> {
         if !swarm_identity_contract::name(work_id.as_bytes())
             || !swarm_identity_contract::name(scope_id.as_bytes())
             || !swarm_identity_contract::name(principal_id.as_bytes())
@@ -2002,21 +2015,18 @@ impl LateDecisionRelayStore {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let result = (|| -> Result<(), LateDecisionError> {
+        let result = (|| -> Result<bool, LateDecisionError> {
             if load_mandate_on(&tx, work_id, scope_id)?.is_none() {
                 return Err(LateDecisionError::NotFound("revocation-scope-not-found"));
             }
-            statement(
+            let inserted = statement(
                 &tx,
                 "INSERT OR IGNORE INTO scope_revocation_authorities (
                     work_id, scope_id, principal_id, granted_at
                  ) VALUES (?1, ?2, ?3, ?4)",
-                |stmt| {
-                    stmt.execute(params![work_id, scope_id, principal_id, granted_at])?;
-                    Ok(())
-                },
+                |stmt| Ok(stmt.execute(params![work_id, scope_id, principal_id, granted_at])? > 0),
             )?;
-            Ok(())
+            Ok(inserted)
         })();
         finish_tx(tx, result)
     }

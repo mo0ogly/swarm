@@ -23,8 +23,9 @@ use super::{close, root, HttpServiceError as E, NativeHttpService, RouteBody};
 use http::{Method, Request, StatusCode};
 use serde::Deserialize;
 use swarm_engine::{
-    build_registry_from_wire, LateDecisionError, LateDecisionRelayStore, PinnedPrincipalKeyWire,
-    RevocationOutcome, RootStore, RootStoreError, SignedRevocationOrderWire,
+    build_registry_from_wire, LateDecisionError, LateDecisionRelayOpenMode, LateDecisionRelayStore,
+    PinnedPrincipalKeyWire, RevocationOutcome, RootStore, RootStoreError,
+    SignedRevocationOrderWire,
 };
 
 const REQUEST_SCHEMA_VERSION: u32 = 1;
@@ -109,18 +110,36 @@ pub(super) fn root_status(operation: &str, cause: &RootStoreError) -> Option<Sta
         | "planning-holder-invalid"
         | "planning-generation-invalid"
         | "planning-revision-invalid" => Some(StatusCode::BAD_REQUEST),
-        "planning-superseded-refusal-not-found" | "work-missing" | "unknown_work" => {
-            Some(StatusCode::NOT_FOUND)
-        }
+        "planning-superseded-refusal-not-found"
+        | "planning-scope-not-found"
+        | "work-missing"
+        | "unknown_work" => Some(StatusCode::NOT_FOUND),
         "stale_lease"
         | "revision_conflict"
         | "event_conflict"
-        | "scope_paused"
-        | "scope_closed"
+        | "planning-decision-stopped"
         | "planning-not-enabled"
-        | "planning-superseded-mission"
-        | "mission-not-active"
-        | "planning-mission-not-active" => Some(StatusCode::CONFLICT),
+        | "planning-mission-paused"
+        | "mission_archived" => Some(StatusCode::CONFLICT),
+        "planning-superseded-mission" => {
+            let is_business_pause_or_archive = matches!(
+                cause,
+                RootStoreError::Launch(inner)
+                    if std::error::Error::source(inner.as_ref())
+                        .and_then(|s| s.downcast_ref::<swarm_engine::MissionSupervisionError>())
+                        .is_some_and(|m| matches!(
+                            m,
+                            swarm_engine::MissionSupervisionError::Refused(
+                                "planning-mission-paused" | "mission_archived"
+                            )
+                        ))
+            );
+            if is_business_pause_or_archive {
+                Some(StatusCode::CONFLICT)
+            } else {
+                Some(StatusCode::INTERNAL_SERVER_ERROR)
+            }
+        }
         _ => None,
     }
 }
@@ -141,9 +160,10 @@ pub(super) fn relay_status(error: &LateDecisionError) -> StatusCode {
             StatusCode::CONFLICT
         }
         LateDecisionError::PlanningFenceRefused(inner) => match inner.code() {
-            "stale_lease" | "revision_conflict" | "scope_paused" | "scope_closed" => {
+            "stale_lease" | "revision_conflict" | "planning-decision-stopped" => {
                 StatusCode::CONFLICT
             }
+            "planning-scope-not-found" => StatusCode::NOT_FOUND,
             _ => StatusCode::BAD_REQUEST,
         },
         LateDecisionError::Encode(_, _)
@@ -425,7 +445,7 @@ impl NativeHttpService {
         let result = (|| {
             self.check_binding(&store)?;
             match store
-                .open_late_decision_relay(false)
+                .open_late_decision_relay(LateDecisionRelayOpenMode::ReadOnly)
                 .map_err(|e| root("late-decision-relay-open", e))?
             {
                 None => serde_json::to_vec(&serde_json::json!({
@@ -476,7 +496,7 @@ impl NativeHttpService {
         let result = (|| {
             self.check_binding(&store)?;
             match store
-                .open_late_decision_relay(false)
+                .open_late_decision_relay(LateDecisionRelayOpenMode::ReadOnly)
                 .map_err(|e| root("late-decision-relay-open", e))?
             {
                 None => serde_json::to_vec(&serde_json::json!({
@@ -518,7 +538,7 @@ impl NativeHttpService {
         let result = (|| {
             self.check_binding(&store)?;
             match store
-                .open_late_decision_relay(false)
+                .open_late_decision_relay(LateDecisionRelayOpenMode::ReadOnly)
                 .map_err(|e| root("late-decision-relay-open", e))?
             {
                 None => serde_json::to_vec(&serde_json::json!({
@@ -589,11 +609,11 @@ impl NativeHttpService {
         let result = (|| {
             self.check_binding(&store)?;
             let mut relay = store
-                .open_late_decision_relay(true)
+                .open_late_decision_relay(LateDecisionRelayOpenMode::ExistingWritable)
                 .map_err(|e| root("late-decision-relay-open", e))?
                 .ok_or_else(|| {
-                    E::LateDecision(Box::new(LateDecisionError::CorruptedState(
-                        "late-decision-relay-writable-missing",
+                    E::LateDecision(Box::new(LateDecisionError::NotFound(
+                        "revocation-scope-not-found",
                     )))
                 })?;
             let op_res = relay.apply_revocation_order(&signed, &body.received_at, &registry);
