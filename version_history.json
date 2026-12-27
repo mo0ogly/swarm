@@ -11,6 +11,10 @@
         "en": "Trust HTTP actions — post-TCP Gap 2 and read-only recovery (H05-Geoffrey-Swarm-R2): added RootStore::trust_preflight_post_remote_recovery, TrustLoopbackEffectBridge::recover_approved_after_sync_failure, and BridgeError::PostRemoteMandateRevoked to audit and recover an approved action after a post-TCP Trust sync failure without ever re-issuing POST /effects or bypassing a revoked mandate (read-only GET /receipts/{key} only, under persisted http_egress policy); deterministic strict post-unlock revocation race test (trust-bridge-trust-denied), std::error::Error and non-collapsing code() on TrustEffectAdmissionError<T>, portable recipe h05-geoffrey-swarm-r2, and local FR/EN Cyber Show packet (no external publishing)."
       },
       {
+        "fr": "Avec les contrôles du lecteur actifs, resume WORK revérifie les droits avant de remplacer le résumé Markdown puis avant toute sortie. Un refus après publication conserve le fichier et laisse la sortie standard vide.",
+        "en": "With reader controls enabled, resume WORK checks access again before replacing the Markdown summary and before emitting output. A denial after publication preserves the file and leaves stdout empty."
+      },
+      {
         "fr": "Actions de confiance HTTP : politique persistée optionnelle http_egress (activation fail-closed, liste blanche de ports loopback, délai IO en millisecondes et exigence d’écho Idempotency-Key), éditable dans Administration Biba et config-preview/config-apply, vérifiée avant toute socket TCP dans le pré-contrôle moteur sous verrou partagé et consommée directement par TrustLoopbackEffectBridge::for_policy_peer. Aucune sortie internet distante activée.",
         "en": "Trust HTTP actions: optional persisted http_egress policy (fail-closed enablement, loopback port allowlist, IO timeout in milliseconds, and required Idempotency-Key echo), editable in Biba Administration and config-preview/config-apply, enforced before any TCP socket in the engine preflight under the held shared reservation, and consumed directly by TrustLoopbackEffectBridge::for_policy_peer. No remote internet egress enabled."
       },
