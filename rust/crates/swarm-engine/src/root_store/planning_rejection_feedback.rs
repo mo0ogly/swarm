@@ -508,6 +508,73 @@ pub(super) fn stage_superseded(db: &Connection, value: &SupersededPrepared) -> R
     Ok(())
 }
 
+/// List persisted superseded-owner refusal metadata rows (read-only), optionally
+/// filtered by `work_id`.
+///
+/// Never selects `diagnostic_json` or reads disk evidence artifacts, so metadata
+/// listing never discloses evidence content prior to `observe_work_planning_fence`.
+/// Returns an empty vector only when `native_planning_superseded_refusals` does
+/// not exist yet or contains no matching rows; schema/version/SQL errors refuse.
+pub(super) fn list_superseded(
+    db: &Connection,
+    work_id: Option<&str>,
+) -> Result<Vec<SupersededPlanningRefusalRecord>, A> {
+    if !superseded_schema(db)? {
+        return Ok(Vec::new());
+    }
+    let map_row = |r: &rusqlite::Row<'_>| -> Result<SupersededPlanningRefusalRecord, rusqlite::Error> {
+        let schema_version: i64 = r.get(0)?;
+        if schema_version != 1 {
+            return Err(rusqlite::Error::InvalidColumnType(
+                0,
+                "schema_version".into(),
+                rusqlite::types::Type::Integer,
+            ));
+        }
+        Ok(SupersededPlanningRefusalRecord {
+            claim_id: r.get(1)?,
+            work_id: r.get(2)?,
+            scope_id: r.get(3)?,
+            superseded_holder: r.get(4)?,
+            superseded_generation: r.get(5)?,
+            superseded_scope_revision: r.get(6)?,
+            observed_current_holder: r.get(7)?,
+            observed_current_generation: r.get(8)?,
+            reason_code: r.get(9)?,
+            original_receipt_sha256: r.get(10)?,
+            artifact_name: r.get(11)?,
+            artifact_sha256: r.get(12)?,
+            evidence_sha3_512: r.get(13)?,
+            recorded_at: r.get(14)?,
+        })
+    };
+    let collect = |rows: &mut rusqlite::Rows<'_>| -> Result<Vec<SupersededPlanningRefusalRecord>, A> {
+        let mut out = Vec::new();
+        while let Some(r) = rows.next()? {
+            let schema_version: i64 = r.get(0)?;
+            if schema_version != 1 {
+                return Err(A::Refused("planning-superseded-schema-version"));
+            }
+            out.push(map_row(r)?);
+        }
+        Ok(out)
+    };
+    match work_id {
+        Some(work) => crate::agent_launch::query(
+            db,
+            "SELECT schema_version,claim_id,work_id,scope_id,superseded_holder,superseded_generation,superseded_scope_revision,observed_current_holder,observed_current_generation,reason_code,original_receipt_sha256,artifact_name,artifact_sha256,evidence_sha3_512,recorded_at FROM native_planning_superseded_refusals WHERE work_id=? ORDER BY recorded_at DESC, claim_id ASC",
+            [work],
+            collect,
+        ),
+        None => crate::agent_launch::query(
+            db,
+            "SELECT schema_version,claim_id,work_id,scope_id,superseded_holder,superseded_generation,superseded_scope_revision,observed_current_holder,observed_current_generation,reason_code,original_receipt_sha256,artifact_name,artifact_sha256,evidence_sha3_512,recorded_at FROM native_planning_superseded_refusals ORDER BY recorded_at DESC, claim_id ASC",
+            [],
+            collect,
+        ),
+    }
+}
+
 /// Load a persisted superseded-owner refusal record by `claim_id` (read-only).
 ///
 /// Returns `Ok(None)` when the auxiliary table does not yet exist or `claim_id`

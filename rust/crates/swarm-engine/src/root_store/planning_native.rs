@@ -2441,6 +2441,96 @@ impl RootStore {
         })();
         finished(result, binding.close())
     }
+
+    /// List persisted native superseded-owner planning refusal metadata rows
+    /// (`SWARM-APEX-HAMADA-R1` CLI/HTTP/Admin surface), optionally filtered by
+    /// `work_id`.
+    ///
+    /// Preconditions: if `work_id` is `Some`, it must satisfy
+    /// `swarm_identity_contract::name`.
+    /// Security & limits: read-only; returns structured metadata only (never
+    /// reads `.swarm/planning-superseded-refusal-*.json` or discloses
+    /// `diagnostic_json`). Evidence content access still requires
+    /// [`Self::read_superseded_planning_refusal`]. Never converts schema or SQL
+    /// corruption into an empty list.
+    pub fn list_superseded_planning_refusals(
+        &self,
+        work_id: Option<&str>,
+    ) -> Result<Vec<SupersededPlanningRefusalRecord>, E> {
+        if let Some(work) = work_id {
+            if !swarm_identity_contract::name(work.as_bytes()) {
+                return Err(E::Refused("planning-work-invalid"));
+            }
+        }
+        let binding = self.bind_root()?;
+        let result = rejection_feedback::list_superseded(&self.db, work_id).map_err(launch);
+        finished(result, binding.close())
+    }
+
+    /// Open the dedicated per-Root [`crate::LateDecisionRelayStore`] at
+    /// `<root>/.swarm/late-decision-relay.sqlite3` under Root binding and
+    /// symlink containment checks (`SWARM-APEX-HAMADA-R1` / `P1-08-Hamada-R4`).
+    ///
+    /// Preconditions: if `writable` is `true`, this `RootStore` must have been
+    /// opened writable (`root-read-only` otherwise). `.swarm` must match this
+    /// store's bound directory `(dev, ino)` and neither the database file nor
+    /// its `-wal`/`-shm`/`-journal` companions may be symlinks or non-regular files.
+    /// Outputs: returns `Ok(None)` when `writable == false` and the relay store
+    /// has never been initialized (creating zero files on disk); otherwise opens
+    /// strictly read-only (`open_readonly`) when `!writable` or read-write
+    /// (`open`, creating/migrating to schema v2) when `writable`.
+    /// Limits: local filesystem identity check, not OS confinement; SQLite schema
+    /// 37 (`state.db`) and `EngineSettings` v57 are never modified.
+    pub fn open_late_decision_relay(
+        &self,
+        writable: bool,
+    ) -> Result<Option<crate::LateDecisionRelayStore>, E> {
+        use std::os::unix::fs::MetadataExt;
+        if writable && !self.writable {
+            return Err(E::Refused("root-read-only"));
+        }
+        let binding = self.bind_root()?;
+        let result = (|| {
+            let swarm_dir = self.root.join(".swarm");
+            let dir_meta = std::fs::symlink_metadata(&swarm_dir)
+                .map_err(|e| caused("late-decision-relay-dir-observe", e))?;
+            if !dir_meta.file_type().is_dir() {
+                return Err(E::Refused("late-decision-relay-path-invalid"));
+            }
+            let bound_id = self.directory.identity().map_err(E::Storage)?;
+            if (dir_meta.dev(), dir_meta.ino()) != bound_id {
+                return Err(E::Refused("late-decision-relay-root-changed"));
+            }
+            let db_name = crate::LATE_DECISION_RELAY_DB_NAME;
+            let relay_path = swarm_dir.join(db_name);
+            for suffix in ["", "-wal", "-shm", "-journal"] {
+                let candidate = swarm_dir.join(format!("{db_name}{suffix}"));
+                match std::fs::symlink_metadata(&candidate) {
+                    Ok(meta) => {
+                        if !meta.file_type().is_file() {
+                            return Err(E::Refused("late-decision-relay-path-invalid"));
+                        }
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(err) => return Err(caused("late-decision-relay-path-observe", err)),
+                }
+            }
+            if !writable {
+                match std::fs::symlink_metadata(&relay_path) {
+                    Ok(_) => crate::LateDecisionRelayStore::open_readonly(&relay_path)
+                        .map(Some)
+                        .map_err(|e| caused(e.code(), e)),
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                    Err(err) => Err(caused("late-decision-relay-path-observe", err)),
+                }
+            } else {
+                crate::LateDecisionRelayStore::open(&relay_path)
+                    .map(Some)
+                    .map_err(|e| caused(e.code(), e))
+            }
+        })();
+        finished(result, binding.close())
+    }
 }
 
 #[cfg(test)]

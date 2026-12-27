@@ -37,14 +37,22 @@ pub mod identity;
 pub mod metrics;
 pub mod store;
 
+/// Fixed filename of the dedicated per-Root late-decision relay SQLite database
+/// stored inside `<root>/.swarm/` (completely separate from `state.db` schema 37).
+pub const LATE_DECISION_RELAY_DB_NAME: &str = "late-decision-relay.sqlite3";
+
 pub use identity::{
-    is_valid_sha3_512_hex, sha3_512_hex, DecisionProposalEnvelope, DeputyReceiptEnvelope,
-    EvidenceReadEnvelope, LocalIdentityRegistry, LocalPrincipalIdentity, ProposalAction,
-    ProposalAuthFailure, RevocationOrderEnvelope, SignedDecisionProposal, SignedDeputyReceipt,
-    SignedReadRequest, SignedRevocationOrder, VerifiedAuthorship, LOCAL_PRINCIPAL_ISSUER,
+    build_registry_from_wire, is_valid_sha3_512_hex, sha3_512_hex, DecisionProposalEnvelope,
+    DeputyReceiptEnvelope, EvidenceReadEnvelope, LocalIdentityRegistry, LocalPrincipalIdentity,
+    PinnedPrincipalKeyWire, ProposalAction, ProposalAuthFailure, RevocationOrderEnvelope,
+    SignedDecisionProposal, SignedDeputyReceipt, SignedReadRequest, SignedRevocationOrder,
+    SignedRevocationOrderWire, VerifiedAuthorship, LOCAL_PRINCIPAL_ISSUER,
     PROPOSAL_ENVELOPE_SCHEMA_VERSION, PROPOSAL_SIGNATURE_DOMAIN, READ_REQUEST_SIGNATURE_DOMAIN,
     RECEIPT_SIGNATURE_DOMAIN, REVOCATION_ORDER_SCHEMA_VERSION, REVOCATION_ORDER_SIGNATURE_DOMAIN,
     SHA3_512_HEX_LEN,
+};
+pub use swarm_hybrid_signature::{
+    SigningKey as HybridSigningKey, VerifyingKey as HybridVerifyingKey,
 };
 pub use metrics::{
     ClockAnomalyHandover, HamadaWindowMetrics, RelayReceiptMetrics, StaleProposalMetrics,
@@ -203,6 +211,30 @@ impl From<rusqlite::Error> for LateDecisionError {
     fn from(error: rusqlite::Error) -> Self {
         Self::Sql(error)
     }
+}
+
+/// Validate a single RFC 3339 timestamp string using the shared Go-compatible
+/// parser without mutating any state.
+pub fn validate_rfc3339(raw: &str, code: &'static str) -> Result<(), LateDecisionError> {
+    swarm_wire_json::go_rfc3339::parse(raw)
+        .map(|_| ())
+        .map_err(|e| LateDecisionError::Timestamp(code, e))
+}
+
+/// Validate a half-open A4 metrics window `[window_start, window_end)` where
+/// both bounds are strict RFC 3339 timestamps and `window_start < window_end`.
+pub fn validate_metrics_window(
+    window_start: &str,
+    window_end: &str,
+) -> Result<(), LateDecisionError> {
+    let start = swarm_wire_json::go_rfc3339::parse(window_start)
+        .map_err(|e| LateDecisionError::Timestamp("metrics-window-start-invalid", e))?;
+    let end = swarm_wire_json::go_rfc3339::parse(window_end)
+        .map_err(|e| LateDecisionError::Timestamp("metrics-window-end-invalid", e))?;
+    if start >= end {
+        return Err(LateDecisionError::InvalidInput("metrics-window-inverted"));
+    }
+    Ok(())
 }
 
 /// Observe the existing engine planning lease fence (`planning_decision::fence`)

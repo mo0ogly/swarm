@@ -10,7 +10,8 @@
 //! closure attempts without mutating the closed/open scope state or invoking
 //! the external business recipient.
 
-use rusqlite::{params, Connection, OptionalExtension, Statement, TransactionBehavior};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Statement, TransactionBehavior};
+use serde::Serialize;
 use std::{collections::BTreeSet, path::Path};
 use time::OffsetDateTime;
 
@@ -220,7 +221,7 @@ CREATE TABLE IF NOT EXISTS revocation_conflicts (
 /// subsequent identical delivery records a new acknowledgement (`delivery_seq >= 2`,
 /// `is_duplicate = true`) carrying the exact same `decision_id` and
 /// `resulting_generation` without triggering a second generation transition.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RevocationAcknowledgement {
     /// Stable unique identifier of this delivery acknowledgement.
     pub ack_id: String,
@@ -241,7 +242,7 @@ pub struct RevocationAcknowledgement {
 }
 
 /// Persisted authority record of an applied revocation order (`P1-08-Hamada-R4`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RevocationOrderRecord {
     /// Revocation order identifier.
     pub order_id: String,
@@ -277,7 +278,8 @@ pub struct RevocationOrderRecord {
 
 /// Classification of a conflicting revocation order reusing an existing `order_id`
 /// (`P1-08-Hamada-R4`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RevocationConflictKind {
     /// Same `order_id` presented with a different `policy_version`.
     PolicyVersionConflict,
@@ -306,7 +308,7 @@ impl RevocationConflictKind {
 }
 
 /// Durable audit record of a rejected conflicting revocation order (`P1-08-Hamada-R4`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RevocationConflictRecord {
     /// Conflicting revocation order identifier.
     pub order_id: String,
@@ -330,7 +332,8 @@ pub struct RevocationConflictRecord {
 
 /// Outcome returned by [`LateDecisionRelayStore::apply_revocation_order`]
 /// (`P1-08-Hamada-R4`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum RevocationOutcome {
     /// First delivery of a valid authorized revocation order: executed exactly
     /// one generation transition and recorded acknowledgement #1 (`is_duplicate = false`).
@@ -385,7 +388,8 @@ pub enum RevocationOutcome {
 }
 
 /// Lifecycle state of a tracked scope.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ScopeState {
     /// Scope is open and may be relayed or closed by its current authorized holder.
     Open,
@@ -412,7 +416,7 @@ impl ScopeState {
 }
 
 /// Durable mandate state for a `(work_id, scope_id)` pair.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ScopeMandate {
     /// Work identifier.
     pub work_id: String,
@@ -439,7 +443,8 @@ pub struct ScopeMandate {
 /// Typed refusal reasons preserving the distinction between stale proposals
 /// (counted in A4 `distinct_stale`) and authentication/authorization/integrity
 /// refusals (counted in `distinct_non_stale_refusals`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum RefusalReason {
     /// Proposal carries an outdated mandate generation.
     StaleGeneration,
@@ -579,7 +584,8 @@ pub enum ProposalOutcome {
 }
 
 /// Durable handover delivery state for a preserved evidence piece (`HAMADA-A3`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum HandoverDeliveryState {
     /// Durably preserved in the refusal trace; not yet dispatched to the deputy.
     Preserved,
@@ -615,7 +621,7 @@ impl HandoverDeliveryState {
 }
 
 /// Persisted metadata for a preserved post-relay evidence piece (`HAMADA-A3`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct EvidencePieceRecord {
     /// Deterministic logical piece identifier bound to `(proposal_id, evidence_digest)`.
     pub piece_id: String,
@@ -900,6 +906,42 @@ impl LateDecisionRelayStore {
         })();
         finish_tx(tx, init_result)?;
         Ok(Self { conn })
+    }
+
+    /// Open an existing late-decision relay SQLite store strictly read-only
+    /// (`SQLITE_OPEN_READ_ONLY`, `PRAGMA query_only = ON`) without creating
+    /// files, setting WAL, or running schema migrations.
+    ///
+    /// Preconditions: `path` must point to an existing v2 store matching the
+    /// exact 12 expected tables (`V2_REQUIRED_TABLES`).
+    /// Errors: returns [`LateDecisionError::SchemaVersion`] on non-v2 databases,
+    /// [`LateDecisionError::CorruptedState`] on foreign/incomplete schemas, or
+    /// [`LateDecisionError::Sql`] on open/IO failures.
+    pub fn open_readonly(path: &Path) -> Result<Self, LateDecisionError> {
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.execute_batch("PRAGMA query_only = ON;")?;
+        let observed: i64 = statement(&conn, "PRAGMA main.user_version", |stmt| {
+            Ok(stmt.query_row([], |row| row.get(0))?)
+        })?;
+        if observed != LATE_DECISION_STORE_SCHEMA_VERSION {
+            return Err(LateDecisionError::SchemaVersion {
+                observed,
+                expected: LATE_DECISION_STORE_SCHEMA_VERSION,
+            });
+        }
+        verify_exact_tables_on(&conn, &V2_REQUIRED_TABLES)?;
+        Ok(Self { conn })
+    }
+
+    /// Explicitly close the underlying SQLite connection, surfacing any close
+    /// failure instead of discarding it on `Drop`.
+    pub fn close(self) -> Result<(), LateDecisionError> {
+        self.conn
+            .close()
+            .map_err(|(_, err)| LateDecisionError::Sql(err))
     }
 
     /// Register a new open scope mandate at `generation` and `scope_revision`.
