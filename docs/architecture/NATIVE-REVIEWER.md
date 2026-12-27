@@ -2246,7 +2246,7 @@ standard. Les identités sont fictives. Conserver les traces en privé.
 
 ### Publication du résumé par resume WORK
 
-Raccord proposé, en attente de qualification. `resume WORK` utilise la même
+`resume WORK` utilise la même
 vue que `work show WORK` et publie aussi `.swarm/views/WORK.md`. Après
 contrôle initial du lecteur, la projection prend la réservation exclusive
 Work. Le moteur revalide les droits sous Trust partagé avant de remplacer

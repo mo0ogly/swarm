@@ -2134,7 +2134,7 @@ empty stdout. Identities are synthetic. Keep the traces private.
 
 ### Summary publication by resume WORK
 
-Proposed change awaiting qualification. `resume WORK` uses the same view as
+`resume WORK` uses the same view as
 `work show WORK` and also publishes `.swarm/views/WORK.md`. After the initial
 reader check the engine projects under an exclusive Work reservation and
 rechecks under shared Trust before replacing the file. A refusal here
