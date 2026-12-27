@@ -143,6 +143,17 @@ JSON requests stay on `409 Conflict`. Any value other than `409` or `422`
 and simulated receipt, with no new purge. See the
 [contract and limits](plans/actions-confiance/BIBA-HTTP-IDEMPOTENCY-APEX.md)
 and the [`REDDIT-SWARM-QUALIF R1` qualification](plans/actions-confiance/REDDIT-SWARM-QUALIF-R1-APEX.md).
+A second optional persisted policy `http_egress` (`enabled`,
+`allowed_loopback_ports`, `io_timeout_ms`, `require_idempotency_key_echo`,
+editable via `config-preview`/`config-apply` and Biba Administration, with
+technical bounds exposed in `show.policy_bounds.http_egress`: max 64 ports, max
+300,000 ms, `loopback_only: true`) governs `TrustLoopbackEffectBridge`:
+fail-closed when omitted or disabled, requires at least one unique loopback
+port (`1..=65535`) and a positive timeout when enabled, refuses disallowed
+ports or disabled egress before any TCP socket, supplies the effective IO
+timeout, and when `require_idempotency_key_echo` is true classifies responses
+missing a matching `Idempotency-Key` header as `OutcomeUnknown`. No remote
+internet egress is admitted.
 Permanent recipes available (`biba-http-idempotency`, `reddit-swarm-qualif-r1`).
 
 ## Bell-LaPadula confidentiality — policy administration, no runtime control

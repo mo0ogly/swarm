@@ -1344,3 +1344,583 @@ fn trust_loopback_effect_bridge_preflight_guards_409_and_sync_failure() {
 
     service.close().unwrap();
 }
+
+/// End-to-end qualification of persisted `http_egress` operator policy:
+/// preview (non-mutating), invalid-input refusals without mutation, close/reopen
+/// persistence, fail-closed `for_policy_peer` on absent/disabled policy, loopback
+/// port allowlist refusal on BOTH `for_policy_peer` and `new`, strict
+/// `require_idempotency_key_echo` enforcement (`UnknownRecorded` on omitted echo,
+/// `Reconciled`/`Committed` on matching echo), and kill-switch disabling reconcile.
+#[cfg(target_os = "linux")]
+#[test]
+fn trust_http_egress_policy_persisted_reopen_allowlist_timeout_and_echo_enforcement() {
+    use http::{header, Request};
+    use swarm_engine::{RootStore, SystemEnvironment};
+    use swarm_web::{
+        trust_http_connector::{BridgeError, BridgeOutcome, TrustLoopbackEffectBridge},
+        LocalWebAuthority, NativeHttpService,
+    };
+
+    const SESSION: &str = "session-112233445566778899aabbcc";
+    const ADMIN: &str = "admin-egress-policy-01";
+    const REQUESTER: &str = "req-egress-policy-001";
+    const APPROVER: &str = "app-egress-policy-001";
+    const EFFECT: &str = "eff-egress-policy-001";
+
+    // Non-loopback refuses immediately in for_policy_peer before any Root or socket.
+    let remote = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 10)), 443);
+    assert_eq!(
+        TrustLoopbackEffectBridge::for_policy_peer(remote)
+            .err()
+            .unwrap(),
+        BridgeError::Contract(ConnectorContractError::NonLoopbackAddress)
+    );
+
+    let area = swarm_engine::fixture_area();
+    let dir = tempfile::Builder::new()
+        .prefix("trust-http-egress-")
+        .tempdir_in(&area)
+        .unwrap();
+    let web_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let authority = LocalWebAuthority::from_listener(&web_listener, SESSION).unwrap();
+    RootStore::initialize(dir.path(), &mut SystemEnvironment)
+        .unwrap()
+        .close()
+        .unwrap();
+    let service = NativeHttpService::open(
+        dir.path(),
+        LocalWebAuthority::from_listener(&web_listener, SESSION).unwrap(),
+    )
+    .unwrap();
+
+    let trust_raw =
+        |svc: &NativeHttpService, op: &str, body: &Value, token: &str| -> (u16, Value) {
+            let mut builder = Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/trust-actions?action={op}"))
+                .header(header::HOST, authority.host())
+                .header(header::COOKIE, format!("{}={SESSION}", authority.cookie_name()))
+                .header(header::ORIGIN, format!("http://{}", authority.host()))
+                .header("x-swarm-csrf", authority.csrf_token());
+            if !token.is_empty() {
+                builder = builder.header("authorization", format!("Bearer {token}"));
+            }
+            let req = builder.body(serde_json::to_vec(body).unwrap()).unwrap();
+            let reply = svc.handle(req).unwrap();
+            (
+                reply.response.status().as_u16(),
+                serde_json::from_slice(reply.response.body()).unwrap(),
+            )
+        };
+
+    let base_identities = json!([
+        {"subject": "admin", "token": ADMIN, "integrity": 3, "roles": ["admin", "effect"]},
+        {"subject": "requester", "token": REQUESTER, "integrity": 1, "roles": ["requester"]},
+        {"subject": "approver", "token": APPROVER, "integrity": 2, "roles": ["approver"]},
+        {"subject": "effect", "token": EFFECT, "integrity": 2, "roles": ["effect"]}
+    ]);
+    let base_policy = json!({
+        "mandate_ttl_seconds": 3600,
+        "unknown_reconcile_seconds": 0,
+        "evidence_retention_days": 30,
+        "require_separation": true
+    });
+
+    // 1. Initial configuration WITHOUT http_egress preserves legacy omission.
+    let (st, _) = trust_raw(
+        &service,
+        "config-apply",
+        &json!({
+            "schema_version": 1,
+            "event_id": "cfg-egress-0",
+            "expected_revision": 0,
+            "reason": "Initial Trust setup without http_egress",
+            "policy": base_policy,
+            "identities": base_identities
+        }),
+        "",
+    );
+    assert_eq!(st, 200);
+
+    // Prepare mandate + approved action 1.
+    let (st, _) = trust_raw(
+        &service,
+        "mandate-create",
+        &json!({
+            "schema_version": 1,
+            "event_id": "m-egress-1",
+            "mandate_id": "m-egress",
+            "subject": "requester",
+            "actions": ["settle"],
+            "resource": "invoice/egress",
+            "max_amount_minor": 1000,
+            "currency": "EUR",
+            "beneficiary": "supplier-egress"
+        }),
+        ADMIN,
+    );
+    assert_eq!(st, 200);
+    let (st, act1) = trust_raw(
+        &service,
+        "request",
+        &json!({
+            "schema_version": 1,
+            "event_id": "req-egress-1",
+            "mandate_id": "m-egress",
+            "resource": "invoice/egress",
+            "amount_minor": 250,
+            "currency": "EUR",
+            "beneficiary": "supplier-egress",
+            "idempotency_key": "egress-key-1"
+        }),
+        REQUESTER,
+    );
+    assert_eq!(st, 200);
+    let act1_id = act1["id"].as_str().unwrap().to_string();
+    let act1_digest = act1["content_digest"].as_str().unwrap().to_string();
+    let (st, app1) = trust_raw(
+        &service,
+        "approve",
+        &json!({
+            "schema_version": 1,
+            "event_id": "app-egress-1",
+            "action_id": act1_id,
+            "mandate_id": "m-egress",
+            "content_digest": act1_digest,
+            "resource": "invoice/egress",
+            "amount_minor": 250,
+            "currency": "EUR",
+            "beneficiary": "supplier-egress"
+        }),
+        APPROVER,
+    );
+    assert_eq!(st, 200);
+    assert_eq!(app1["state"], "approved");
+
+    // 2. Policy-governed bridge fails closed (EgressDisabled, 0 TCP calls) when http_egress is absent.
+    let peer_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let peer_addr = peer_listener.local_addr().unwrap();
+    let peer_port = peer_addr.port();
+    peer_listener.set_nonblocking(true).unwrap();
+
+    let policy_bridge = TrustLoopbackEffectBridge::for_policy_peer(peer_addr).unwrap();
+    assert_eq!(
+        policy_bridge
+            .commit_approved(&service, &authority, SESSION, EFFECT, "ev-unconfigured", &act1_id)
+            .unwrap_err(),
+        BridgeError::EgressDisabled
+    );
+    assert!(matches!(
+        peer_listener.accept(),
+        Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock
+    ));
+
+    // 3. Invalid http_egress configurations MUST refuse 400 without mutating trust-actions.json.
+    let snap_before_invalid = std::fs::read(dir.path().join(".swarm/trust-actions.json")).unwrap();
+    let invalid_blocks = [
+        json!(null),
+        json!({"enabled": true, "allowed_loopback_ports": [], "io_timeout_ms": 2000, "require_idempotency_key_echo": false}),
+        json!({"enabled": true, "allowed_loopback_ports": [peer_port], "io_timeout_ms": 0, "require_idempotency_key_echo": false}),
+        json!({"enabled": false, "allowed_loopback_ports": [0], "io_timeout_ms": 0, "require_idempotency_key_echo": false}),
+        json!({"enabled": false, "allowed_loopback_ports": [peer_port, peer_port], "io_timeout_ms": 0, "require_idempotency_key_echo": false}),
+        json!({"enabled": false, "allowed_loopback_ports": [peer_port], "io_timeout_ms": 300001, "require_idempotency_key_echo": false}),
+        json!({"enabled": false, "allowed_loopback_ports": [peer_port], "io_timeout_ms": 1000, "require_idempotency_key_echo": false, "extra": true}),
+    ];
+    for (idx, block) in invalid_blocks.iter().enumerate() {
+        let (bad_st, _) = trust_raw(
+            &service,
+            "config-apply",
+            &json!({
+                "schema_version": 1,
+                "event_id": format!("cfg-egress-bad-{idx}"),
+                "expected_revision": 1,
+                "reason": "Invalid http_egress regression check",
+                "policy": base_policy,
+                "http_egress": block,
+                "identities": base_identities
+            }),
+            ADMIN,
+        );
+        assert_eq!(bad_st, 400, "invalid http_egress #{idx} must refuse 400");
+    }
+    assert_eq!(
+        std::fs::read(dir.path().join(".swarm/trust-actions.json")).unwrap(),
+        snap_before_invalid
+    );
+
+    // 4. config-preview projects http_egress without mutating state.
+    let other_port = if peer_port == 65535 { 65534 } else { peer_port + 1 };
+    let (prev_st, prev_doc) = trust_raw(
+        &service,
+        "config-preview",
+        &json!({
+            "schema_version": 1,
+            "event_id": "cfg-egress-preview-1",
+            "expected_revision": 1,
+            "reason": "Preview loopback egress allowlist without peer port",
+            "policy": base_policy,
+            "http_egress": {
+                "enabled": true,
+                "allowed_loopback_ports": [other_port],
+                "io_timeout_ms": 2000,
+                "require_idempotency_key_echo": true
+            },
+            "identities": base_identities
+        }),
+        ADMIN,
+    );
+    assert_eq!(prev_st, 200);
+    assert_eq!(prev_doc["applied"], false);
+    assert_eq!(prev_doc["http_egress"]["enabled"], true);
+    assert_eq!(prev_doc["http_egress"]["allowed_loopback_ports"], json!([other_port]));
+    assert_eq!(
+        std::fs::read(dir.path().join(".swarm/trust-actions.json")).unwrap(),
+        snap_before_invalid
+    );
+
+    // 5. Persist http_egress with enabled=true on [other_port], close & reopen Root ->
+    //    BOTH for_policy_peer AND new() refuse peer_port with EgressPortDenied at 0 TCP calls.
+    let (st, _) = trust_raw(
+        &service,
+        "config-apply",
+        &json!({
+            "schema_version": 1,
+            "event_id": "cfg-egress-apply-other-port",
+            "expected_revision": 1,
+            "reason": "Enable loopback egress on other_port only",
+            "policy": base_policy,
+            "http_egress": {
+                "enabled": true,
+                "allowed_loopback_ports": [other_port],
+                "io_timeout_ms": 2000,
+                "require_idempotency_key_echo": true
+            },
+            "identities": base_identities
+        }),
+        ADMIN,
+    );
+    assert_eq!(st, 200);
+    service.close().unwrap();
+
+    let reopened = NativeHttpService::open(
+        dir.path(),
+        LocalWebAuthority::from_listener(&web_listener, SESSION).unwrap(),
+    )
+    .unwrap();
+    // Verify show projection retains http_egress and policy_bounds.http_egress after reopen.
+    let show_req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/trust-actions")
+        .header(header::HOST, authority.host())
+        .header(header::COOKIE, format!("{}={SESSION}", authority.cookie_name()))
+        .body(Vec::new())
+        .unwrap();
+    let show_doc: Value =
+        serde_json::from_slice(reopened.handle(show_req).unwrap().response.body()).unwrap();
+    assert_eq!(show_doc["http_egress"]["enabled"], true);
+    assert_eq!(show_doc["http_egress"]["allowed_loopback_ports"], json!([other_port]));
+    assert_eq!(show_doc["http_egress"]["io_timeout_ms"], 2000);
+    assert_eq!(show_doc["http_egress"]["require_idempotency_key_echo"], true);
+    assert_eq!(show_doc["policy_bounds"]["http_egress"]["loopback_only"], true);
+    assert_eq!(show_doc["policy_bounds"]["http_egress"]["max_allowed_ports"], 64);
+
+    // Re-create mandate + action on current revision 2 (policy revision changed).
+    let (st, _) = trust_raw(
+        &reopened,
+        "mandate-create",
+        &json!({
+            "schema_version": 1,
+            "event_id": "m-egress-2",
+            "mandate_id": "m-egress-2",
+            "subject": "requester",
+            "actions": ["settle"],
+            "resource": "invoice/egress",
+            "max_amount_minor": 1000,
+            "currency": "EUR",
+            "beneficiary": "supplier-egress"
+        }),
+        ADMIN,
+    );
+    assert_eq!(st, 200);
+    let (st, act2) = trust_raw(
+        &reopened,
+        "request",
+        &json!({
+            "schema_version": 1,
+            "event_id": "req-egress-2",
+            "mandate_id": "m-egress-2",
+            "resource": "invoice/egress",
+            "amount_minor": 300,
+            "currency": "EUR",
+            "beneficiary": "supplier-egress",
+            "idempotency_key": "egress-key-2"
+        }),
+        REQUESTER,
+    );
+    assert_eq!(st, 200);
+    let act2_id = act2["id"].as_str().unwrap().to_string();
+    let act2_digest = act2["content_digest"].as_str().unwrap().to_string();
+    let (st, _) = trust_raw(
+        &reopened,
+        "approve",
+        &json!({
+            "schema_version": 1,
+            "event_id": "app-egress-2",
+            "action_id": act2_id,
+            "mandate_id": "m-egress-2",
+            "content_digest": act2_digest,
+            "resource": "invoice/egress",
+            "amount_minor": 300,
+            "currency": "EUR",
+            "beneficiary": "supplier-egress"
+        }),
+        APPROVER,
+    );
+    assert_eq!(st, 200);
+
+    assert_eq!(
+        policy_bridge
+            .commit_approved(&reopened, &authority, SESSION, EFFECT, "ev-port-denied-1", &act2_id)
+            .unwrap_err(),
+        BridgeError::EgressPortDenied
+    );
+    let explicit_bridge = TrustLoopbackEffectBridge::new(peer_addr, Duration::from_secs(2)).unwrap();
+    assert_eq!(
+        explicit_bridge
+            .commit_approved(&reopened, &authority, SESSION, EFFECT, "ev-port-denied-2", &act2_id)
+            .unwrap_err(),
+        BridgeError::EgressPortDenied
+    );
+    assert!(matches!(
+        peer_listener.accept(),
+        Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock
+    ));
+
+    // 6. Admit peer_port with require_idempotency_key_echo = true; test missing echo ->
+    //    UnknownRecorded -> matching echo GET /receipts/{key} -> Reconciled, then matching
+    //    echo POST /effects -> Committed using persisted io_timeout_ms!
+    let (st, _) = trust_raw(
+        &reopened,
+        "config-apply",
+        &json!({
+            "schema_version": 1,
+            "event_id": "cfg-egress-apply-peer-port",
+            "expected_revision": 2,
+            "reason": "Admit peer_port with strict Idempotency-Key echo requirement",
+            "policy": base_policy,
+            "http_egress": {
+                "enabled": true,
+                "allowed_loopback_ports": [peer_port],
+                "io_timeout_ms": 2000,
+                "require_idempotency_key_echo": true
+            },
+            "identities": base_identities
+        }),
+        ADMIN,
+    );
+    assert_eq!(st, 200);
+
+    // Create fresh mandate + 2 approved actions under revision 3.
+    let (st, _) = trust_raw(
+        &reopened,
+        "mandate-create",
+        &json!({
+            "schema_version": 1,
+            "event_id": "m-egress-3",
+            "mandate_id": "m-egress-3",
+            "subject": "requester",
+            "actions": ["settle"],
+            "resource": "invoice/egress",
+            "max_amount_minor": 2000,
+            "currency": "EUR",
+            "beneficiary": "supplier-egress"
+        }),
+        ADMIN,
+    );
+    assert_eq!(st, 200);
+    let make_approved = |svc: &NativeHttpService, suffix: &str, amount: i64| -> (String, String) {
+        let (s1, a) = trust_raw(
+            svc,
+            "request",
+            &json!({
+                "schema_version": 1,
+                "event_id": format!("req-egress-{suffix}"),
+                "mandate_id": "m-egress-3",
+                "resource": "invoice/egress",
+                "amount_minor": amount,
+                "currency": "EUR",
+                "beneficiary": "supplier-egress",
+                "idempotency_key": format!("egress-key-{suffix}")
+            }),
+            REQUESTER,
+        );
+        assert_eq!(s1, 200);
+        let id = a["id"].as_str().unwrap().to_string();
+        let dig = a["content_digest"].as_str().unwrap().to_string();
+        let (s2, ap) = trust_raw(
+            svc,
+            "approve",
+            &json!({
+                "schema_version": 1,
+                "event_id": format!("app-egress-{suffix}"),
+                "action_id": id,
+                "mandate_id": "m-egress-3",
+                "content_digest": dig,
+                "resource": "invoice/egress",
+                "amount_minor": amount,
+                "currency": "EUR",
+                "beneficiary": "supplier-egress"
+            }),
+            APPROVER,
+        );
+        assert_eq!(s2, 200);
+        assert_eq!(ap["state"], "approved");
+        (id, dig)
+    };
+    let (act3_id, act3_digest) = make_approved(&reopened, "3a", 400);
+    let (act4_id, act4_digest) = make_approved(&reopened, "3b", 450);
+
+    // Spawn a minimal loopback peer handling 3 requests:
+    //   req 1 (POST egress-key-3a): 201 Created WITHOUT echoed Idempotency-Key -> UnknownRecorded
+    //   req 2 (GET /receipts/egress-key-3a): 200 OK WITH echoed Idempotency-Key -> Reconciled
+    //   req 3 (POST egress-key-3b): 201 Created WITH echoed Idempotency-Key -> Committed
+    let d3 = act3_digest.clone();
+    let d4 = act4_digest.clone();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_srv = Arc::clone(&stop);
+    let peer_handle = std::thread::spawn(move || {
+        let mut req_no = 0usize;
+        while !stop_srv.load(Ordering::Relaxed) {
+            match peer_listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    if read_http1_request(&mut stream).is_none() {
+                        continue;
+                    }
+                    req_no += 1;
+                    match req_no {
+                        1 => {
+                            let raw = serde_json::to_vec(&json!({
+                                "idempotency_key": "egress-key-3a",
+                                "receipt_id": "rcpt-egress-3a",
+                                "action_digest": d3,
+                                "replayed": false
+                            }))
+                            .unwrap();
+                            let head = format!(
+                                "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                raw.len()
+                            );
+                            let _ = stream.write_all(head.as_bytes());
+                            let _ = stream.write_all(&raw);
+                        }
+                        2 => {
+                            let raw = serde_json::to_vec(&json!({
+                                "idempotency_key": "egress-key-3a",
+                                "receipt_id": "rcpt-egress-3a",
+                                "action_digest": d3,
+                                "replayed": true
+                            }))
+                            .unwrap();
+                            let head = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nIdempotency-Key: \"egress-key-3a\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                raw.len()
+                            );
+                            let _ = stream.write_all(head.as_bytes());
+                            let _ = stream.write_all(&raw);
+                        }
+                        3 => {
+                            let raw = serde_json::to_vec(&json!({
+                                "idempotency_key": "egress-key-3b",
+                                "receipt_id": "rcpt-egress-3b",
+                                "action_digest": d4,
+                                "replayed": false
+                            }))
+                            .unwrap();
+                            let head = format!(
+                                "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nIdempotency-Key: \"egress-key-3b\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                raw.len()
+                            );
+                            let _ = stream.write_all(head.as_bytes());
+                            let _ = stream.write_all(&raw);
+                        }
+                        _ => {}
+                    }
+                    let _ = stream.flush();
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+        req_no
+    });
+
+    assert_eq!(
+        policy_bridge
+            .commit_approved(&reopened, &authority, SESSION, EFFECT, "ev-3a-no-echo", &act3_id)
+            .unwrap(),
+        BridgeOutcome::UnknownRecorded {
+            action_id: act3_id.clone(),
+            action_digest: act3_digest.clone(),
+            reason: "remote-idempotency-header-missing",
+        }
+    );
+    assert_eq!(
+        policy_bridge
+            .reconcile_unknown(&reopened, &authority, SESSION, EFFECT, "ev-3a-rec-echo", &act3_id)
+            .unwrap(),
+        BridgeOutcome::Reconciled {
+            action_id: act3_id,
+            remote_receipt_id: "rcpt-egress-3a".into(),
+            action_digest: act3_digest,
+        }
+    );
+    assert_eq!(
+        policy_bridge
+            .commit_approved(&reopened, &authority, SESSION, EFFECT, "ev-3b-with-echo", &act4_id)
+            .unwrap(),
+        BridgeOutcome::Committed {
+            action_id: act4_id,
+            remote_receipt_id: "rcpt-egress-3b".into(),
+            action_digest: act4_digest,
+            replayed: false,
+        }
+    );
+
+    // 7. Disabling http_egress acts as a fail-closed kill switch (0 extra TCP calls).
+    let (act5_id, _) = make_approved(&reopened, "3c", 100);
+    let (st, _) = trust_raw(
+        &reopened,
+        "config-apply",
+        &json!({
+            "schema_version": 1,
+            "event_id": "cfg-egress-killswitch",
+            "expected_revision": 3,
+            "reason": "Disable http_egress while retaining allowlist and timeout",
+            "policy": base_policy,
+            "http_egress": {
+                "enabled": false,
+                "allowed_loopback_ports": [peer_port],
+                "io_timeout_ms": 2000,
+                "require_idempotency_key_echo": true
+            },
+            "identities": base_identities
+        }),
+        ADMIN,
+    );
+    assert_eq!(st, 200);
+    assert_eq!(
+        policy_bridge
+            .commit_approved(&reopened, &authority, SESSION, EFFECT, "ev-3c-killed", &act5_id)
+            .unwrap_err(),
+        BridgeError::EgressDisabled
+    );
+
+    stop.store(true, Ordering::Relaxed);
+    let _ = TcpStream::connect(peer_addr);
+    let served_requests = peer_handle.join().unwrap();
+    assert_eq!(served_requests, 3);
+    reopened.close().unwrap();
+}

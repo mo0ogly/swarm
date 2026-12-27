@@ -150,6 +150,17 @@ requis comme auparavant. Le registre du Root conserve sa clé et son reçu simul
 sans nouvelle purge. Voir le
 [contrat et les limites](plans/actions-confiance/BIBA-HTTP-IDEMPOTENCY-APEX.md)
 et la [qualification `REDDIT-SWARM-QUALIF R1`](plans/actions-confiance/REDDIT-SWARM-QUALIF-R1-APEX.md).
+Une seconde politique persistée optionnelle `http_egress` (`enabled`,
+`allowed_loopback_ports`, `io_timeout_ms`, `require_idempotency_key_echo`,
+administrable via `config-preview`/`config-apply` et dans l’Administration
+Biba, exposée avec ses bornes techniques dans `show.policy_bounds.http_egress` :
+64 ports max, 300 000 ms max, `loopback_only: true`) régit le pont loopback
+`TrustLoopbackEffectBridge` : désactivée par défaut (fail-closed), elle exige
+au moins un port loopback explicite (`1..=65535`, unique) et un délai positif
+lorsqu’elle est active, refuse avant toute socket TCP les ports non admis ou
+un état désactivé, applique son délai IO et, si `require_idempotency_key_echo`
+est actif, classe en `OutcomeUnknown` toute réponse dépourvue d’en-tête
+`Idempotency-Key` concordant. Aucune sortie internet distante n’est admise.
 Recettes permanentes disponibles (`biba-http-idempotency`, `reddit-swarm-qualif-r1`).
 
 ## Confidentialité Bell-LaPadula — administration de politique, sans contrôle d’exécution

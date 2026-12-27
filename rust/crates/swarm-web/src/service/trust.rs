@@ -139,15 +139,18 @@ impl NativeHttpService {
 
     /// Atomic read-only preflight for `TrustLoopbackEffectBridge` bound to
     /// this Root instance. Reuses the engine's exact `"commit"` / `"reconcile"`
-    /// admission predicates under one shared read-only Trust reservation before
-    /// any loopback TCP IO. Performs no mutation and does not substitute for
-    /// Trust's authoritative write transition.
+    /// admission predicates (including persisted `http_egress` enablement and
+    /// loopback port allowlist) under one shared read-only Trust reservation
+    /// before any loopback TCP IO. Performs no mutation and does not substitute
+    /// for Trust's authoritative write transition.
     pub(crate) fn preflight_trust_effect_bridge(
         &self,
         op: &str,
         action_id: &str,
         event_id: &str,
         token: &str,
+        peer_port: Option<u16>,
+        require_configured_egress: bool,
     ) -> Result<
         Result<swarm_engine::TrustBridgePreflight, swarm_engine::TrustBridgePreflightRefusal>,
         HttpServiceError,
@@ -156,7 +159,14 @@ impl NativeHttpService {
         let result = (|| {
             self.check_binding(&store)?;
             store
-                .trust_preflight_effect_bridge(op, action_id, event_id, token)
+                .trust_preflight_effect_bridge_for_port(
+                    op,
+                    action_id,
+                    event_id,
+                    token,
+                    peer_port,
+                    require_configured_egress,
+                )
                 .map_err(|e| root("trust-effect-preflight", e))
         })();
         close(result, store.close())
@@ -179,6 +189,8 @@ impl NativeHttpService {
         action_id: &str,
         event_id: &str,
         expected_revision: Option<i64>,
+        peer_port: Option<u16>,
+        require_configured_egress: bool,
         sink: F,
     ) -> Result<
         Result<T, swarm_engine::TrustBridgePreflightRefusal>,
@@ -201,11 +213,13 @@ impl NativeHttpService {
                 },
             });
         }
-        let result = store.with_trust_effect_bridge_commit(
+        let result = store.with_trust_effect_bridge_commit_for_port(
             token,
             action_id,
             event_id,
             expected_revision,
+            peer_port,
+            require_configured_egress,
             sink,
         );
         let closed = store.close();
