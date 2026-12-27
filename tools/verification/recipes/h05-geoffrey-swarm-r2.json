@@ -119,7 +119,8 @@
         "test loopback_ietf09_connector_commit_replay_422_409_drop_and_reconcile ... ok",
         "test trust_loopback_effect_bridge_commit_drop_reopen_reconcile_and_refusals ... ok",
         "test trust_loopback_effect_bridge_preflight_guards_409_and_sync_failure ... ok",
-        "3 passed; 0 failed"
+        "test trust_http_egress_policy_persisted_reopen_allowlist_timeout_and_echo_enforcement ... ok",
+        "4 passed; 0 failed"
       ],
       "required_stderr": []
     }
