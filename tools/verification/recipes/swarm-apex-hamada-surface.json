@@ -1,0 +1,126 @@
+{
+  "schema_version": 1,
+  "id": "swarm-apex-hamada-surface",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/swarm-engine/src/lib.rs",
+    "rust/crates/swarm-engine/src/root_store.rs",
+    "rust/crates/swarm-engine/src/late_decision_relay/**/*",
+    "rust/crates/swarm-engine/src/root_store/planning_native.rs",
+    "rust/crates/swarm-engine/src/root_store/planning_rejection_feedback.rs",
+    "rust/crates/swarm-cli/src/lib.rs",
+    "rust/crates/swarm-cli/src/late_decision.rs",
+    "rust/crates/swarm-cli/tests/hamada_r1_cli.rs",
+    "rust/crates/swarm-web/src/service.rs",
+    "rust/crates/swarm-web/src/service/late_decision.rs",
+    "rust/crates/swarm-web/src/service/native_admin.rs",
+    "rust/crates/swarm-web/tests/hamada_r1_http.rs",
+    "web/native-late-decision.js",
+    "web/native-runtime.html",
+    "web/native-runtime.js",
+    "web/i18n-en.js",
+    "locales/en.json",
+    "tests/native_late_decision_ui_test.cjs",
+    "tests/i18n_test.cjs",
+    "scripts/i18n/build.cjs",
+    "docs/plans/actions-confiance/SWARM-APEX-HAMADA-R1.md",
+    "docs/en/plans/actions-confiance/SWARM-APEX-HAMADA-R1.md",
+    "version_history.json",
+    "tests/fixture_area.py",
+    "tools/verification/recipe.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tools/verification/recipes/swarm-apex-hamada-surface.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "hamada-r1-cli-surface",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-cli",
+        "--test",
+        "hamada_r1_cli",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "hamada_cli_superseded_list_read_handoff_and_guards",
+        "hamada_cli_r4_revocation_duplicate_policy_conflict_and_authority",
+        "hamada_cli_a4_metrics_uninitialized_undefined_ratio_and_inverted_window",
+        "hamada_cli_refuses_symlink_relay_path_without_following",
+        "4 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "hamada-r1-http-surface",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-web",
+        "--test",
+        "hamada_r1_http",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "hamada_http_capabilities_auth_csrf_and_embedded_asset_identity",
+        "hamada_http_superseded_list_read_and_non_closing_handoff",
+        "hamada_http_r4_revocation_apply_duplicate_200_vs_policy_conflict_409_and_scope_inspect",
+        "hamada_http_a4_metrics_and_symlink_safety_status_500",
+        "4 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "hamada-r1-admin-ui-and-i18n",
+      "command": [
+        "node",
+        "tests/native_late_decision_ui_test.cjs"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS native_late_decision_ui_test"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "hamada-r1-i18n-catalog-parity",
+      "command": [
+        "node",
+        "tests/i18n_test.cjs"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS i18n locale, fallback, interpolation, engine formats and catalogue parity",
+        "PASS i18n build check accepts current output and refuses stale output without mutation"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

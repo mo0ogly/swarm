@@ -69,6 +69,8 @@ mod admin_budget;
 mod reviewer_model;
 #[cfg(target_os = "linux")]
 mod quotas;
+#[cfg(target_os = "linux")]
+mod late_decision;
 use http::{
     header::{ALLOW, CACHE_CONTROL, CONTENT_TYPE},
     HeaderValue, Method, Request, Response, StatusCode,
@@ -161,6 +163,16 @@ pub enum HttpServiceError {
     Telemetry(Box<swarm_engine::TelemetryStoreError>),
     /// OTLP body not decodable as the expected signal; cause retained.
     TelemetryInput(swarm_engine::TelemetryInputError),
+    /// Typed `SWARM-APEX-HAMADA-R1` relay, revocation, or metrics failure.
+    #[cfg(target_os = "linux")]
+    LateDecision(Box<swarm_engine::LateDecisionError>),
+    /// Structured 409 Conflict JSON body (e.g. durable R4 revocation conflict)
+    /// preserved alongside the typed conflict code without mutating mandate state.
+    #[cfg(target_os = "linux")]
+    ConflictDocument {
+        code: &'static str,
+        body: Vec<u8>,
+    },
 }
 impl HttpServiceError {
     /// Fixed reason from the authenticated security observation producer.
@@ -268,6 +280,10 @@ impl HttpServiceError {
             Self::Refused(code) => code,
             Self::Telemetry(e) => e.code(),
             Self::TelemetryInput(e) => e.code(),
+            #[cfg(target_os = "linux")]
+            Self::LateDecision(e) => e.code(),
+            #[cfg(target_os = "linux")]
+            Self::ConflictDocument { code, .. } => code,
         }
     }
     /// Whether a failed startup retained a successfully read/published session,
@@ -366,6 +382,8 @@ impl HttpServiceError {
     /// No retry, rollback or authentication decision is inferred from this code.
     fn status(&self) -> StatusCode {
         if let Self::Root{operation,cause}=self {if let Some(status)=graph_batch::status(operation,cause){return status}}
+        #[cfg(target_os = "linux")]
+        if let Self::Root{operation,cause}=self {if let Some(status)=late_decision::root_status(operation,cause){return status}}
         if self.trust_publication().is_some(){return StatusCode::INTERNAL_SERVER_ERROR;}
         if let Self::Root{operation,cause}=self {if cause.trust_publication().is_some()||matches!(cause.as_ref(),RootStoreError::Cleanup{..}){return StatusCode::INTERNAL_SERVER_ERROR;}
         if let Some(e)=cause.trust_failure(){return match e{swarm_engine::TrustError::Authorization|swarm_engine::TrustError::Data(_)=>StatusCode::FORBIDDEN,swarm_engine::TrustError::IdempotencyConflictHttp422 if matches!(*operation,"trust-keyed-request"|"trust-enrollment-keyed-request")=>StatusCode::UNPROCESSABLE_ENTITY,swarm_engine::TrustError::Conflict(_)|swarm_engine::TrustError::IdempotencyConflictHttp422|swarm_engine::TrustError::Integrity(_)=>StatusCode::CONFLICT,swarm_engine::TrustError::Unsupported(_)=>StatusCode::NOT_IMPLEMENTED,_=>StatusCode::BAD_REQUEST};}}
@@ -394,6 +412,10 @@ impl HttpServiceError {
                 otel::status(e.code()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
             }
             Self::TelemetryInput(_) => StatusCode::BAD_REQUEST,
+            #[cfg(target_os = "linux")]
+            Self::LateDecision(e) => late_decision::relay_status(e),
+            #[cfg(target_os = "linux")]
+            Self::ConflictDocument { .. } => StatusCode::CONFLICT,
             Self::Protection(_) => StatusCode::BAD_REQUEST,
             Self::Refused(
                 "web-login-template-invalid"
@@ -692,6 +714,8 @@ impl Error for HttpServiceError {
             Self::Root { cause, .. } => Some(cause.as_ref()),
             Self::Telemetry(e) => Some(e.as_ref()),
             Self::TelemetryInput(e) => Some(e),
+            #[cfg(target_os = "linux")]
+            Self::LateDecision(e) => Some(e.as_ref()),
             Self::Close {
                 primary: Some(primary),
                 ..
@@ -780,12 +804,16 @@ impl DispatchProfile {
     /// Exact implemented capability DTO. Framing remains the shared native limit;
     /// an advertised method is not authenticated agent identity or peer delivery.
     fn capabilities(self) -> serde_json::Value {
+        #[cfg(target_os = "linux")]
+        let late_decision_caps: Vec<&'static str> = late_decision::capabilities().to_vec();
+        #[cfg(not(target_os = "linux"))]
+        let late_decision_caps: Vec<&'static str> = Vec::new();
         match self {
             Self::Typed => {
-                serde_json::json!({"schema_version":1,"profile":"rust-native-in-construction","actions":["task","task-add"],"graph_batch":["preview","apply","undo-last-batch"],"trust":{"biba":"strict-with-named-endorsement-v1","scope":"trust-actions-only","simulation":true},"planning":planning::capabilities(),"planning_history":["show"],"lifecycle_inventory":["list"],"mission":mission::capabilities(),"settings":["describe","show","preview","apply"],"provider_policies":["show","preview","apply"],"provider_resolution":["show"],"provider_admin":["show"],"api_connections":["show","preview","apply","test"],"provider_wait":["show","history","preview","apply"],"web_requests":["show","history","preview","apply","script"],"graph_performance":["show","history","preview","apply"],"exchanges":["list"],"logs":["query"],"runtime_health":["show"],"session_visit":["show","mark"],"log_read_policy":["show","history","preview","apply"],"activity":["show"],"activity_policy":["show","history","preview","apply"],"run_limits":["show","history","effective","preview","apply","rollback-preview","rollback"],"preparations":["list","methods","show","history","create","save","method","adopt-brief","validate-plan","answer-questions","create-missions", "revise-missions", "configure-team", "release-plan", "budget", "files", "source", "source-add", "source-remove", "templates", "template-check"],"admin_advice_budget":if cfg!(target_os="linux"){vec!["show","preview","apply"]}else{vec![]},"command_input_transport":swarm_engine::CommandInputTransport::current()})
+                serde_json::json!({"schema_version":1,"profile":"rust-native-in-construction","actions":["task","task-add"],"graph_batch":["preview","apply","undo-last-batch"],"trust":{"biba":"strict-with-named-endorsement-v1","scope":"trust-actions-only","simulation":true},"planning":planning::capabilities(),"planning_history":["show"],"lifecycle_inventory":["list"],"late_decision":late_decision_caps,"mission":mission::capabilities(),"settings":["describe","show","preview","apply"],"provider_policies":["show","preview","apply"],"provider_resolution":["show"],"provider_admin":["show"],"api_connections":["show","preview","apply","test"],"provider_wait":["show","history","preview","apply"],"web_requests":["show","history","preview","apply","script"],"graph_performance":["show","history","preview","apply"],"exchanges":["list"],"logs":["query"],"runtime_health":["show"],"session_visit":["show","mark"],"log_read_policy":["show","history","preview","apply"],"activity":["show"],"activity_policy":["show","history","preview","apply"],"run_limits":["show","history","effective","preview","apply","rollback-preview","rollback"],"preparations":["list","methods","show","history","create","save","method","adopt-brief","validate-plan","answer-questions","create-missions", "revise-missions", "configure-team", "release-plan", "budget", "files", "source", "source-add", "source-remove", "templates", "template-check"],"admin_advice_budget":if cfg!(target_os="linux"){vec!["show","preview","apply"]}else{vec![]},"command_input_transport":swarm_engine::CommandInputTransport::current()})
             }
             Self::ObservedHttp1 => {
-                serde_json::json!({"schema_version":1,"profile":"rust-native-http1-observed","actions":["task","task-add"],"graph_batch":["preview","apply","undo-last-batch"],"trust":{"biba":"strict-with-named-endorsement-v1","scope":"trust-actions-only","simulation":true},"planning":planning::capabilities(),"planning_history":["show"],"lifecycle_inventory":["list"],"mission":mission::capabilities(),"settings":["describe","show","preview","apply"],"provider_policies":["show","preview","apply"],"provider_resolution":["show"],"provider_admin":["show"],"api_connections":["show","preview","apply","test"],"provider_wait":["show","history","preview","apply"],"web_requests":["show","history","preview","apply","script"],"graph_performance":["show","history","preview","apply"],"exchanges":["list"],"logs":["query"],"runtime_health":["show"],"session_visit":["show","mark"],"log_read_policy":["show","history","preview","apply"],"activity":["show"],"activity_policy":["show","history","preview","apply"],"run_limits":["show","history","effective","preview","apply","rollback-preview","rollback"],"preparations":["list","methods","show","history","create","save","method","adopt-brief","validate-plan","answer-questions","create-missions", "revise-missions", "configure-team", "release-plan", "budget", "files", "source", "source-add", "source-remove", "templates", "template-check"],"admin_advice_budget":if cfg!(target_os="linux"){vec!["show","preview","apply"]}else{vec![]},"command_input_transport":swarm_engine::CommandInputTransport::current()})
+                serde_json::json!({"schema_version":1,"profile":"rust-native-http1-observed","actions":["task","task-add"],"graph_batch":["preview","apply","undo-last-batch"],"trust":{"biba":"strict-with-named-endorsement-v1","scope":"trust-actions-only","simulation":true},"planning":planning::capabilities(),"planning_history":["show"],"lifecycle_inventory":["list"],"late_decision":late_decision_caps,"mission":mission::capabilities(),"settings":["describe","show","preview","apply"],"provider_policies":["show","preview","apply"],"provider_resolution":["show"],"provider_admin":["show"],"api_connections":["show","preview","apply","test"],"provider_wait":["show","history","preview","apply"],"web_requests":["show","history","preview","apply","script"],"graph_performance":["show","history","preview","apply"],"exchanges":["list"],"logs":["query"],"runtime_health":["show"],"session_visit":["show","mark"],"log_read_policy":["show","history","preview","apply"],"activity":["show"],"activity_policy":["show","history","preview","apply"],"run_limits":["show","history","effective","preview","apply","rollback-preview","rollback"],"preparations":["list","methods","show","history","create","save","method","adopt-brief","validate-plan","answer-questions","create-missions", "revise-missions", "configure-team", "release-plan", "budget", "files", "source", "source-add", "source-remove", "templates", "template-check"],"admin_advice_budget":if cfg!(target_os="linux"){vec!["show","preview","apply"]}else{vec![]},"command_input_transport":swarm_engine::CommandInputTransport::current()})
             }
         }
     }
@@ -1519,6 +1547,14 @@ impl NativeHttpService {
             "/api/v1/quotas/preview" => self.quotas(quotas::Operation::Preview,request),
             #[cfg(target_os = "linux")]
             "/api/v1/quotas/apply" => self.quotas(quotas::Operation::Apply,request),
+            #[cfg(target_os = "linux")]
+            "/api/v1/late-decision/superseded"
+            | "/api/v1/late-decision/superseded/read"
+            | "/api/v1/late-decision/superseded/handoff"
+            | "/api/v1/late-decision/scope"
+            | "/api/v1/late-decision/metrics"
+            | "/api/v1/late-decision/revocation"
+            | "/api/v1/late-decision/revocation/apply" => self.late_decision(request),
             "/api/v1/trust-actions" => self.trust_actions(request),
             #[cfg(target_os = "linux")]
             "/api/v1/paea/git-call" => self.paea_git_call(request),
@@ -1625,6 +1661,17 @@ impl NativeHttpService {
 /// causes and known recorded Work metadata. Failed JSON encoding returns compound
 /// Err; it never manufactures empty success or rolls back a known transaction.
 fn error_reply(error: HttpServiceError, head: bool) -> Result<HttpReply, HttpServiceError> {
+    #[cfg(target_os = "linux")]
+    if let HttpServiceError::ConflictDocument { body, .. } = &error {
+        let response = response(StatusCode::CONFLICT, body.clone(), head, None);
+        return Ok(HttpReply {
+            response,
+            failure: Some(error),
+            recorded_work: None,
+            configuration_may_be_recorded: false,
+            recorded_configuration: None,
+        });
+    }
     let mut document = serde_json::json!({"schema_version":1,"error":error.code(),"failure":{"code":error.code()}});
     #[cfg(target_os = "linux")]
     if let Some(effect) = paea_git_call::error_observation(&error) { document["paea_git_effect"] = effect; }

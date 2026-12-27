@@ -741,3 +741,104 @@ impl SignedRevocationOrder {
         Ok(identity.principal.id.clone())
     }
 }
+
+/// Wire JSON representation of a pinned local principal public key
+/// (`ed25519+ml-dsa-65`, standard base64, zero private key material).
+///
+/// Used by CLI and HTTP surfaces to construct a [`LocalIdentityRegistry`]
+/// without exposing or accepting private signing keys.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PinnedPrincipalKeyWire {
+    /// Local principal identifier (`swarm_identity_contract::name`).
+    pub principal_id: String,
+    /// Standard base64 encoding of [`swarm_hybrid_signature::VerifyingKey::to_bytes`].
+    pub verifying_key_base64: String,
+}
+
+impl PinnedPrincipalKeyWire {
+    /// Encode an existing [`LocalPrincipalIdentity`] for wire transport.
+    pub fn from_identity(identity: &LocalPrincipalIdentity) -> Self {
+        use base64::Engine as _;
+        Self {
+            principal_id: identity.principal.id.clone(),
+            verifying_key_base64: base64::engine::general_purpose::STANDARD
+                .encode(identity.verifying_key().to_bytes()),
+        }
+    }
+
+    /// Decode and validate a pinned local principal public key.
+    ///
+    /// Errors: [`LateDecisionError::InvalidInput`] on invalid base64 or principal
+    /// name; [`LateDecisionError::Signature`] on malformed verifying key bytes.
+    pub fn to_identity(&self) -> Result<LocalPrincipalIdentity, LateDecisionError> {
+        use base64::Engine as _;
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(self.verifying_key_base64.as_bytes())
+            .map_err(|_| LateDecisionError::InvalidInput("identity-key-base64-invalid"))?;
+        let key = VerifyingKey::from_bytes(&raw)
+            .map_err(|e| LateDecisionError::Signature("identity-key-invalid", e))?;
+        LocalPrincipalIdentity::new(&self.principal_id, key)
+    }
+}
+
+/// Wire JSON representation of a [`SignedRevocationOrder`] (`P1-08-Hamada-R4`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignedRevocationOrderWire {
+    /// Complete signed revocation order envelope.
+    pub envelope: RevocationOrderEnvelope,
+    /// Standard base64 encoding of the hybrid `ed25519+ml-dsa-65` signature bytes.
+    pub signature_base64: String,
+}
+
+impl SignedRevocationOrderWire {
+    /// Encode a [`SignedRevocationOrder`] into its JSON wire representation.
+    pub fn from_signed(order: &SignedRevocationOrder) -> Self {
+        use base64::Engine as _;
+        Self {
+            envelope: order.envelope.clone(),
+            signature_base64: base64::engine::general_purpose::STANDARD
+                .encode(&order.signature_bytes),
+        }
+    }
+
+    /// Decode and structurally validate a wire revocation order before signature
+    /// verification.
+    ///
+    /// Errors: [`LateDecisionError::InvalidInput`] or [`LateDecisionError::Timestamp`]
+    /// on malformed base64, invalid signature byte length, or invalid envelope fields.
+    pub fn to_signed(&self) -> Result<SignedRevocationOrder, LateDecisionError> {
+        use base64::Engine as _;
+        self.envelope.validate_structure()?;
+        let signature_bytes = base64::engine::general_purpose::STANDARD
+            .decode(self.signature_base64.as_bytes())
+            .map_err(|_| LateDecisionError::InvalidInput("revocation-signature-base64-invalid"))?;
+        if signature_bytes.len() != swarm_hybrid_signature::SIGNATURE_BYTES {
+            return Err(LateDecisionError::InvalidInput(
+                "revocation-signature-length-invalid",
+            ));
+        }
+        Ok(SignedRevocationOrder {
+            envelope: self.envelope.clone(),
+            signature_bytes,
+        })
+    }
+}
+
+/// Build a [`LocalIdentityRegistry`] from explicit wire public keys.
+///
+/// Refuses conflicting duplicate principal IDs (re-registering the exact same
+/// `principal_id` with identical verifying key bytes is idempotent), malformed
+/// base64, or invalid hybrid verifying keys. Passing an empty slice yields an
+/// empty registry (which will refuse any unknown principal on signature
+/// verification).
+pub fn build_registry_from_wire(
+    keys: &[PinnedPrincipalKeyWire],
+) -> Result<LocalIdentityRegistry, LateDecisionError> {
+    let mut registry = LocalIdentityRegistry::new();
+    for item in keys {
+        registry.register(item.to_identity()?)?;
+    }
+    Ok(registry)
+}
