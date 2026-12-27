@@ -1924,3 +1924,438 @@ fn trust_http_egress_policy_persisted_reopen_allowlist_timeout_and_echo_enforcem
     assert_eq!(served_requests, 3);
     reopened.close().unwrap();
 }
+
+/// Held-lock `reconcile_unknown` / `reconcile_unknown_at_revision` witness:
+/// 1. Unauthenticated caller refuses `EffectUnauthorized` before `revision`
+///    check (0 TCP requests, never leaks current revision).
+/// 2. Stale `expected_revision` refuses `RevisionChanged` with 0 TCP requests.
+/// 3. While `GET /receipts/{key}` is in flight on the loopback peer, Trust's
+///    shared reservation (`reserve_trust(false)`) is genuinely held: a
+///    concurrent exclusive `config-apply` disabling `http_egress` blocks until
+///    the reconcile TCP exchange completes, while a concurrent shared `show`
+///    progresses without waiting.
+/// 4. Once `config-apply` finishes and disables `http_egress`, any subsequent
+///    `reconcile_unknown` fails closed with `EgressDisabled` (0 TCP requests).
+/// 5. Re-enabling `http_egress` allows `reconcile_unknown_at_revision` at the
+///    exact new revision to transition `unknown -> reconciled`.
+#[cfg(target_os = "linux")]
+#[test]
+fn trust_reconcile_unknown_holds_shared_lock_enforces_revision_and_egress_policy() {
+    use http::{
+        header::{COOKIE, HOST, ORIGIN},
+        Request, StatusCode,
+    };
+    use std::sync::mpsc;
+    use swarm_engine::{RootStore, SystemEnvironment};
+    use swarm_web::{
+        trust_http_connector::{BridgeError, BridgeOutcome, TrustLoopbackEffectBridge},
+        LocalWebAuthority, NativeHttpService,
+    };
+
+    const SESSION: &str = "session-fedcba9876543210fedcba98";
+    const REQUESTER: &str = "reclock-requester-token-1";
+    const APPROVER: &str = "reclock-approver-token-1";
+    const EFFECT: &str = "reclock-effect-token-0001";
+    const ADMIN: &str = "reclock-admin-token-00001";
+
+    let area = swarm_engine::fixture_area();
+    let dir = tempfile::Builder::new()
+        .prefix("trust-reconcile-lock-")
+        .tempdir_in(&area)
+        .unwrap();
+    let web_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let authority = LocalWebAuthority::from_listener(&web_listener, SESSION).unwrap();
+    RootStore::initialize(dir.path(), &mut SystemEnvironment)
+        .unwrap()
+        .close()
+        .unwrap();
+    let service = Arc::new(
+        NativeHttpService::open(
+            dir.path(),
+            LocalWebAuthority::from_listener(&web_listener, SESSION).unwrap(),
+        )
+        .unwrap(),
+    );
+
+    let peer_listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let peer_addr = peer_listener.local_addr().unwrap();
+    let peer_port = peer_addr.port();
+
+    let base_policy = json!({
+        "mandate_ttl_seconds": 3600,
+        "unknown_reconcile_seconds": 0,
+        "evidence_retention_days": 365,
+        "require_separation": true
+    });
+    let base_identities = json!([
+        {"subject": "requester", "token": REQUESTER, "integrity": 1, "roles": ["requester"]},
+        {"subject": "approver", "token": APPROVER, "integrity": 2, "roles": ["approver"]},
+        {"subject": "executor", "token": EFFECT, "integrity": 2, "roles": ["effect"]},
+        {"subject": "admin", "token": ADMIN, "integrity": 3, "roles": ["admin"]}
+    ]);
+
+    let post_trust = |svc: &NativeHttpService, op: &str, body: &Value, token: &str| -> Value {
+        let mut req = Request::builder()
+            .method("POST")
+            .uri(format!("/api/v1/trust-actions?action={op}"))
+            .header(HOST, authority.host())
+            .header(COOKIE, format!("{}={SESSION}", authority.cookie_name()))
+            .header(ORIGIN, format!("http://{}", authority.host()))
+            .header("x-swarm-csrf", authority.csrf_token());
+        if !token.is_empty() {
+            req = req.header("authorization", format!("Bearer {token}"));
+        }
+        let reply = svc
+            .handle(req.body(serde_json::to_vec(body).unwrap()).unwrap())
+            .unwrap();
+        assert_eq!(reply.response.status(), StatusCode::OK, "{op}");
+        serde_json::from_slice(reply.response.body()).unwrap()
+    };
+
+    post_trust(
+        &service,
+        "config-apply",
+        &json!({
+            "schema_version": 1,
+            "event_id": "cfg-reclock-1",
+            "expected_revision": 0,
+            "reason": "Enable loopback http_egress for reconcile lock test",
+            "policy": base_policy,
+            "http_egress": {
+                "enabled": true,
+                "allowed_loopback_ports": [peer_port],
+                "io_timeout_ms": 5000,
+                "require_idempotency_key_echo": true
+            },
+            "identities": base_identities
+        }),
+        "",
+    );
+    assert_eq!(
+        post_trust(
+            &service,
+            "mandate-create",
+            &json!({
+                "schema_version": 1,
+                "event_id": "m-reclock",
+                "mandate_id": "m-reclock",
+                "subject": "requester",
+                "actions": ["settle"],
+                "resource": "invoice/reclock",
+                "max_amount_minor": 5000,
+                "currency": "EUR",
+                "beneficiary": "supplier-reclock"
+            }),
+            ADMIN,
+        )["state"],
+        "admitted"
+    );
+
+    // Create two actions in state `unknown` (via commit lose_response: true).
+    let make_unknown = |suffix: &str| -> (String, String) {
+        let req = post_trust(
+            &service,
+            "request",
+            &json!({
+                "schema_version": 1,
+                "event_id": format!("req-reclock-{suffix}"),
+                "mandate_id": "m-reclock",
+                "resource": "invoice/reclock",
+                "amount_minor": 250,
+                "currency": "EUR",
+                "beneficiary": "supplier-reclock",
+                "idempotency_key": format!("reclock-key-{suffix}")
+            }),
+            REQUESTER,
+        );
+        let id = req["id"].as_str().unwrap().to_string();
+        let digest = req["content_digest"].as_str().unwrap().to_string();
+        assert_eq!(
+            post_trust(
+                &service,
+                "approve",
+                &json!({
+                    "schema_version": 1,
+                    "event_id": format!("app-reclock-{suffix}"),
+                    "action_id": id,
+                    "mandate_id": "m-reclock",
+                    "content_digest": digest,
+                    "resource": "invoice/reclock",
+                    "amount_minor": 250,
+                    "currency": "EUR",
+                    "beneficiary": "supplier-reclock"
+                }),
+                APPROVER,
+            )["state"],
+            "approved"
+        );
+        assert_eq!(
+            post_trust(
+                &service,
+                "commit",
+                &json!({
+                    "schema_version": 1,
+                    "event_id": format!("com-reclock-{suffix}"),
+                    "action_id": id,
+                    "lose_response": true
+                }),
+                EFFECT,
+            )["state"],
+            "unknown"
+        );
+        (id, digest)
+    };
+    let (act1_id, _act1_digest) = make_unknown("1");
+    let (act2_id, act2_digest) = make_unknown("2");
+
+    let bridge = TrustLoopbackEffectBridge::for_policy_peer(peer_addr).unwrap();
+
+    // 1. Auth-before-revision guard: bad token with wrong expected_revision MUST
+    // return EffectUnauthorized, never RevisionChanged (0 TCP calls).
+    let unauth_err = bridge
+        .reconcile_unknown_at_revision(
+            &service,
+            &authority,
+            SESSION,
+            "bad-effect-token",
+            "ev-reclock-unauth",
+            &act1_id,
+            999,
+        )
+        .unwrap_err();
+    assert!(
+        matches!(unauth_err, BridgeError::EffectUnauthorized { .. }),
+        "{unauth_err:?}"
+    );
+
+    // 2. Stale expected_revision refuses RevisionChanged with 0 TCP calls.
+    assert_eq!(
+        bridge
+            .reconcile_unknown_at_revision(
+                &service,
+                &authority,
+                SESSION,
+                EFFECT,
+                "ev-reclock-stale",
+                &act1_id,
+                99,
+            )
+            .unwrap_err(),
+        BridgeError::RevisionChanged {
+            expected: 99,
+            actual: 1,
+        }
+    );
+
+    // 3. Synchronized loopback peer:
+    //   req 1 (GET /receipts/reclock-key-1): signals `entered_tx`, waits on
+    //         `release_rx`, then replies 404 (so action 1 stays `unknown` without
+    //         needing a follow-up exclusive write while we observe the lock!).
+    //   req 2 (GET /receipts/reclock-key-2): replies 200 OK with echoed header.
+    let (entered_tx, entered_rx) = mpsc::channel::<()>();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let d2 = act2_digest.clone();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_srv = Arc::clone(&stop);
+    peer_listener.set_nonblocking(true).unwrap();
+    let peer_handle = std::thread::spawn(move || {
+        let mut req_no = 0usize;
+        while !stop_srv.load(Ordering::Relaxed) {
+            match peer_listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    if read_http1_request(&mut stream).is_none() {
+                        continue;
+                    }
+                    req_no += 1;
+                    match req_no {
+                        1 => {
+                            let _ = entered_tx.send(());
+                            let _ = release_rx.recv_timeout(Duration::from_secs(5));
+                            let raw = b"{\"error\":\"transient-still-unknown\"}";
+                            let head = format!(
+                                "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nIdempotency-Key: \"reclock-key-1\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                raw.len()
+                            );
+                            let _ = stream.write_all(head.as_bytes());
+                            let _ = stream.write_all(raw);
+                        }
+                        2 => {
+                            let raw = serde_json::to_vec(&json!({
+                                "idempotency_key": "reclock-key-2",
+                                "receipt_id": "rcpt-reclock-2",
+                                "action_digest": d2,
+                                "replayed": true
+                            }))
+                            .unwrap();
+                            let head = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nIdempotency-Key: \"reclock-key-2\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                raw.len()
+                            );
+                            let _ = stream.write_all(head.as_bytes());
+                            let _ = stream.write_all(&raw);
+                        }
+                        _ => {}
+                    }
+                    let _ = stream.flush();
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+        req_no
+    });
+
+    // Launch reconcile_unknown on action 1 in a background thread; wait until
+    // the peer has accepted GET /receipts/reclock-key-1 (inside held shared lock).
+    let svc_rec = Arc::clone(&service);
+    let auth_rec = LocalWebAuthority::from_listener(&web_listener, SESSION).unwrap();
+    let act1_clone = act1_id.clone();
+    let rec_thread = std::thread::spawn(move || {
+        let b = TrustLoopbackEffectBridge::for_policy_peer(peer_addr).unwrap();
+        b.reconcile_unknown_at_revision(
+            &svc_rec,
+            &auth_rec,
+            SESSION,
+            EFFECT,
+            "ev-reclock-inflight",
+            &act1_clone,
+            1,
+        )
+    });
+    entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("reconcile GET should reach loopback peer");
+
+    // While reconcile holds reserve_trust(false), a concurrent read-only GET show
+    // MUST succeed without blocking.
+    let show_req = Request::builder()
+        .method("GET")
+        .uri("/api/v1/trust-actions")
+        .header(HOST, authority.host())
+        .header(COOKIE, format!("{}={SESSION}", authority.cookie_name()))
+        .body(Vec::new())
+        .unwrap();
+    let show_reply = service.handle(show_req).unwrap();
+    assert_eq!(show_reply.response.status(), StatusCode::OK);
+
+    // Meanwhile, a concurrent exclusive config-apply disabling http_egress MUST
+    // block until reconcile releases reserve_trust(false).
+    let (cfg_done_tx, cfg_done_rx) = mpsc::channel::<StatusCode>();
+    let svc_cfg = Arc::clone(&service);
+    let auth_cfg = LocalWebAuthority::from_listener(&web_listener, SESSION).unwrap();
+    let disable_body = serde_json::to_vec(&json!({
+        "schema_version": 1,
+        "event_id": "cfg-reclock-disable",
+        "expected_revision": 1,
+        "reason": "Disable http_egress concurrently during reconcile",
+        "policy": base_policy,
+        "http_egress": {
+            "enabled": false,
+            "allowed_loopback_ports": [peer_port],
+            "io_timeout_ms": 5000,
+            "require_idempotency_key_echo": true
+        },
+        "identities": base_identities
+    }))
+    .unwrap();
+    let cfg_thread = std::thread::spawn(move || {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/v1/trust-actions?action=config-apply")
+            .header(HOST, auth_cfg.host())
+            .header(COOKIE, format!("{}={SESSION}", auth_cfg.cookie_name()))
+            .header(ORIGIN, format!("http://{}", auth_cfg.host()))
+            .header("x-swarm-csrf", auth_cfg.csrf_token())
+            .header("authorization", format!("Bearer {ADMIN}"))
+            .body(disable_body)
+            .unwrap();
+        let reply = svc_cfg.handle(req).unwrap();
+        let _ = cfg_done_tx.send(reply.response.status());
+    });
+
+    // Exclusive writer must NOT complete while reconcile holds the shared lock.
+    assert!(
+        cfg_done_rx.recv_timeout(Duration::from_millis(120)).is_err(),
+        "exclusive config-apply must block while reconcile_unknown holds reserve_trust(false)"
+    );
+
+    // Release the peer -> reconcile completes as StillUnknown, releasing lock -> config-apply completes.
+    release_tx.send(()).unwrap();
+    assert_eq!(
+        rec_thread.join().unwrap().unwrap(),
+        BridgeOutcome::StillUnknown {
+            action_id: act1_id.clone(),
+            reason: "remote-receipt-absent",
+            trust_mutated: false,
+        }
+    );
+    assert_eq!(
+        cfg_done_rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        StatusCode::OK
+    );
+    cfg_thread.join().unwrap();
+
+    // 4. Now http_egress is disabled at revision 2 -> reconcile_unknown refuses
+    // EgressDisabled with 0 extra TCP calls.
+    assert_eq!(
+        bridge
+            .reconcile_unknown_at_revision(
+                &service,
+                &authority,
+                SESSION,
+                EFFECT,
+                "ev-reclock-disabled",
+                &act2_id,
+                2,
+            )
+            .unwrap_err(),
+        BridgeError::EgressDisabled
+    );
+
+    // 5. Re-enable http_egress (revision 3) -> reconcile_unknown_at_revision(3)
+    // transitions action 2 from `unknown` to `reconciled`.
+    post_trust(
+        &service,
+        "config-apply",
+        &json!({
+            "schema_version": 1,
+            "event_id": "cfg-reclock-reenable",
+            "expected_revision": 2,
+            "reason": "Re-enable http_egress for reconcile completion",
+            "policy": base_policy,
+            "http_egress": {
+                "enabled": true,
+                "allowed_loopback_ports": [peer_port],
+                "io_timeout_ms": 5000,
+                "require_idempotency_key_echo": true
+            },
+            "identities": base_identities
+        }),
+        ADMIN,
+    );
+    assert_eq!(
+        bridge
+            .reconcile_unknown_at_revision(
+                &service,
+                &authority,
+                SESSION,
+                EFFECT,
+                "ev-reclock-complete",
+                &act2_id,
+                3,
+            )
+            .unwrap(),
+        BridgeOutcome::Reconciled {
+            action_id: act2_id,
+            remote_receipt_id: "rcpt-reclock-2".into(),
+            action_digest: act2_digest,
+        }
+    );
+
+    stop.store(true, Ordering::Relaxed);
+    let _ = TcpStream::connect(peer_addr);
+    assert_eq!(peer_handle.join().unwrap(), 2);
+}

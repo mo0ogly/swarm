@@ -152,9 +152,15 @@ fail-closed when omitted or disabled, requires at least one unique loopback
 port (`1..=65535`) and a positive timeout when enabled, refuses disallowed
 ports or disabled egress before any TCP socket, supplies the effective IO
 timeout, and when `require_idempotency_key_echo` is true classifies responses
-missing a matching `Idempotency-Key` header as `OutcomeUnknown`. No remote
-internet egress is admitted.
-Permanent recipes available (`biba-http-idempotency`, `reddit-swarm-qualif-r1`).
+missing a matching `Idempotency-Key` header as `OutcomeUnknown`. Both
+`commit_approved` and `reconcile_unknown` (plus their `_at_revision` variants
+enforcing auth-before-revision `expected_revision`) hold Trust's shared
+reservation (`reserve_trust(false)`) across engine preflight and the bounded
+loopback TCP exchange (`with_trust_effect_bridge_commit_for_port` /
+`with_trust_effect_bridge_reconcile_for_port`). CLI parity (`swarm-rust trust
+config-preview|config-apply|show|export|anchor|verify`) shares the same engine
+validation. No remote internet egress is admitted.
+Permanent recipes available (`biba-http-idempotency`, `h05-geoffrey-swarm-r1`, `reddit-swarm-qualif-r1`).
 
 ## Bell-LaPadula confidentiality — policy administration, no runtime control
 

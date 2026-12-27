@@ -120,10 +120,13 @@ def _build_admitted(root,out,target,version,admission):
         raise
 
 
-def main():
+def main(argv=None):
     """Build a frozen native candidate, optionally emit it for canonical build.sh.
 
     --install-candidate names a build output, not a running-service installation.
+    When --output is also provided, receipts are written directly to --output
+    instead of a temporary directory under .cache/local-delivery; overlapping
+    --output and --install-candidate paths are refused before building.
     Explicit qualification paths remain supported. Build failures precede output
     publication. Publication/chmod/durability errors may leave new output visible;
     inspect it before retrying. No service is stopped/started by this command.
@@ -132,13 +135,20 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--root',type=Path,default=Path.cwd());p.add_argument('--output',type=Path)
     p.add_argument('--target-dir',type=Path);p.add_argument('--version')
-    p.add_argument('--install-candidate',type=Path);a=p.parse_args();root=a.root.resolve()
+    p.add_argument('--install-candidate',type=Path);a=p.parse_args(argv);root=a.root.resolve()
     if a.install_candidate:
-        base=root/'.cache/local-delivery';base.mkdir(parents=True,exist_ok=True)
-        parent=Path(tempfile.mkdtemp(prefix='build-sh-',dir=base))
+        output=a.install_candidate.resolve()
+        if a.output is not None:
+            proof_dir=a.output.resolve()
+            if proof_dir==output or proof_dir in output.parents or output in proof_dir.parents:
+                p.error('--output and --install-candidate must not overlap')
+        else:
+            base=root/'.cache/local-delivery';base.mkdir(parents=True,exist_ok=True)
+            parent=Path(tempfile.mkdtemp(prefix='build-sh-',dir=base))
+            proof_dir=parent/'build'
         target=a.target_dir or Path(os.environ.get('SWARM_RUST_TARGET_DIR',str(root/'.cache/rust-build-local')))
-        result=build(root,parent/'build',target.resolve(),a.version or os.environ.get('SWARM_VERSION','devel'))
-        output=a.install_candidate.resolve();output.parent.mkdir(parents=True,exist_ok=True)
+        result=build(root,proof_dir,target.resolve(),a.version or os.environ.get('SWARM_VERSION','devel'))
+        output.parent.mkdir(parents=True,exist_ok=True)
         profile.publish(output,Path(result['binary']).read_bytes());output.chmod(0o700)
     else:
         if a.output is None or a.target_dir is None:p.error('--output and --target-dir required')

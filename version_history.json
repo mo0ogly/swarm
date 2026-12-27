@@ -7,6 +7,10 @@
     },
     "items": [
       {
+        "fr": "Actions de confiance HTTP et construction native : reconcile_unknown et reconcile_unknown_at_revision exécutent désormais GET /receipts/{key} sous la même réservation partagée reserve_trust(false) que commit_approved (contrôle auth avant révision, politique http_egress et conservation des causes de nettoyage/sync), avec parité CLI vérifiée (swarm-rust trust config-preview/config-apply/show/export/anchor/verify) ; build_native.py honore désormais --output explicite lorsqu’il est passé avec --install-candidate et refuse tout chevauchement de chemins avant compilation.",
+        "en": "Trust HTTP actions and native build receipts: reconcile_unknown and reconcile_unknown_at_revision now execute GET /receipts/{key} under the same held shared reserve_trust(false) reservation as commit_approved (auth-before-revision guard, http_egress policy enforcement, and cleanup/sync cause retention), with verified CLI parity (swarm-rust trust config-preview/config-apply/show/export/anchor/verify); build_native.py now honors an explicit --output alongside --install-candidate and refuses overlapping paths before building."
+      },
+      {
         "fr": "Actions de confiance HTTP : politique persistée optionnelle http_egress (activation fail-closed, liste blanche de ports loopback, délai IO en millisecondes et exigence d’écho Idempotency-Key), éditable dans Administration Biba et config-preview/config-apply, vérifiée avant toute socket TCP dans le pré-contrôle moteur sous verrou partagé et consommée directement par TrustLoopbackEffectBridge::for_policy_peer. Aucune sortie internet distante activée.",
         "en": "Trust HTTP actions: optional persisted http_egress policy (fail-closed enablement, loopback port allowlist, IO timeout in milliseconds, and required Idempotency-Key echo), editable in Biba Administration and config-preview/config-apply, enforced before any TCP socket in the engine preflight under the held shared reservation, and consumed directly by TrustLoopbackEffectBridge::for_policy_peer. No remote internet egress enabled."
       },
