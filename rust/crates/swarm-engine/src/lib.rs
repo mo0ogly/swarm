@@ -35,7 +35,8 @@ mod trust;
 #[cfg(unix)]
 pub use trust::{
     CheckpointUpdate, PublicCheckpointRetention, TrustBridgePreflight,
-    TrustBridgePreflightRefusal, TrustError, TrustReply, digest_trust, verify_public_trust,
+    TrustBridgePreflightRefusal, TrustError, TrustPostRemoteRecoveryPreflight, TrustReply,
+    digest_trust, verify_public_trust,
     verify_public_trust_checkpoint, verify_trust,
 };
 #[cfg(target_os = "linux")]
