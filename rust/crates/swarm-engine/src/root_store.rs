@@ -68,7 +68,10 @@ pub use review_preview::{TaskReviewPreview, ManagedReviewControlInput, ManagedRe
 #[cfg(target_os = "linux")]
 pub use review_preview::TaskReviewFileReader;
 #[cfg(target_os = "linux")]
-pub use planning_native::{execute_planning_gate, PlanningRunOutcome};
+pub use planning_native::{
+    execute_planning_gate, PlanningRunOutcome, SupersededPlanningRefusalRead,
+    SupersededPlanningRefusalRecord,
+};
 #[cfg(target_os = "linux")]
 pub use planning_step::PlanningStepOutcome;
 #[cfg(target_os = "linux")]
