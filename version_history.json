@@ -7,6 +7,10 @@
     },
     "items": [
       {
+        "fr": "Avec les contrôles du lecteur actifs, resume WORK revérifie les droits avant de remplacer le résumé Markdown puis avant toute sortie. Un refus après publication conserve le fichier et laisse la sortie standard vide.",
+        "en": "With reader controls enabled, resume WORK checks access again before replacing the Markdown summary and before emitting output. A denial after publication preserves the file and leaves stdout empty."
+      },
+      {
         "fr": "Actions de confiance HTTP : politique persistée optionnelle http_egress (activation fail-closed, liste blanche de ports loopback, délai IO en millisecondes et exigence d’écho Idempotency-Key), éditable dans Administration Biba et config-preview/config-apply, vérifiée avant toute socket TCP dans le pré-contrôle moteur sous verrou partagé et consommée directement par TrustLoopbackEffectBridge::for_policy_peer. Aucune sortie internet distante activée.",
         "en": "Trust HTTP actions: optional persisted http_egress policy (fail-closed enablement, loopback port allowlist, IO timeout in milliseconds, and required Idempotency-Key echo), editable in Biba Administration and config-preview/config-apply, enforced before any TCP socket in the engine preflight under the held shared reservation, and consumed directly by TrustLoopbackEffectBridge::for_policy_peer. No remote internet egress enabled."
       },

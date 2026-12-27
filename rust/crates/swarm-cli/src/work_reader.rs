@@ -25,6 +25,39 @@ pub(super) fn serve(
     work: &str,
     render: impl FnOnce(&RootStore) -> Result<Vec<u8>, CliError>,
 ) -> Result<u8, CliError> {
+    serve_inner(a, out, work, false, |store, _| render(store))
+}
+
+/// Publish the authorized summary before encoding, then require a fresh
+/// permit for stdout. Refusal after publication does not undo the file.
+#[cfg(target_os = "linux")]
+pub(super) fn resume(
+    a: &Arguments,
+    out: &mut dyn Write,
+    work: &str,
+    language: swarm_engine::WorkViewLanguage,
+) -> Result<u8, CliError> {
+    serve_inner(a, out, work, true, |store, token| {
+        let view = store.resume_work_view(work, language, token)
+            .map_err(|e| CliError::Root(Box::new(e)))?;
+        if a.json {
+            swarm_engine::encode_work_view(&view).map_err(CliError::View)
+        } else {
+            Ok(format!("{}\n", view.resume_markdown).into_bytes())
+        }
+    })
+}
+
+/// Open writable only for resume, which must check the reader internally
+/// before rendering and publishing. All paths recheck before stdout and
+/// retain primary and cleanup failures. No Work reservation survives render.
+fn serve_inner(
+    a: &Arguments,
+    out: &mut dyn Write,
+    work: &str,
+    publish: bool,
+    render: impl FnOnce(&RootStore, Option<&str>) -> Result<Vec<u8>, CliError>,
+) -> Result<u8, CliError> {
     let root_error = |e| CliError::Root(Box::new(e));
     let raw = std::env::var("SWARM_TRUST_TOKEN");
     let token = match &raw {
@@ -36,10 +69,12 @@ pub(super) fn serve(
         }
         _ => None,
     };
-    let store = RootStore::open(std::path::Path::new(&a.root), false).map_err(root_error)?;
+    let store = RootStore::open(std::path::Path::new(&a.root), publish).map_err(root_error)?;
     let result = (|| {
-        store.check_work_reader(work, token).map_err(root_error)?;
-        let bytes = render(&store)?;
+        if !publish {
+            store.check_work_reader(work, token).map_err(root_error)?;
+        }
+        let bytes = render(&store, token)?;
         let permit = store.reserve_work_reader(work, token).map_err(root_error)?;
         Ok((bytes, permit))
     })();
