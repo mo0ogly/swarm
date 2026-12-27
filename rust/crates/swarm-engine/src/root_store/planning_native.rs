@@ -1265,23 +1265,6 @@ fn absent_owner(row: &Run) -> Result<(), E> {
     }
     Ok(())
 }
-/// Explicit open mode for [`RootStore::open_late_decision_relay`].
-///
-/// Separates read-only inspection, writable operations that require an already
-/// initialized relay store (preventing refused requests from creating files on
-/// an uninitialized Root), and explicit initial creation (`relay-scope-register`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LateDecisionRelayOpenMode {
-    /// Open strictly read-only (`SQLITE_OPEN_READ_ONLY`, `PRAGMA query_only = ON`);
-    /// returns `Ok(None)` without creating any file when absent.
-    ReadOnly,
-    /// Open writable ONLY if the relay database file already exists; returns
-    /// `Ok(None)` without creating any file when absent.
-    ExistingWritable,
-    /// Open writable, creating and initializing schema v2 when absent.
-    CreateWritable,
-}
-
 impl RootStore {
     /// Run exactly one foreground provider for an existing bound claim. Retain
     /// directory and real SQLite O_PATH witnesses through provider and decision;
