@@ -803,11 +803,14 @@ impl RootStore {
     ///
     /// Runs under a held shared Trust reservation (`reserve_trust(false)`) bound
     /// to the opened Root instance. Validates the full `effect` actor, proof
-    /// chain, action binding, unused `event_id`, role separation, `approved`
-    /// state, and absence of prior connector receipt without mutating Trust.
-    /// Preserves secondary reservation close errors via `RefusedWithCleanup`
-    /// and never authorizes a second `POST /effects` or bypasses a revoked
-    /// mandate (`mandate_unavailable_reason: Some(reason)`).
+    /// chain, action binding, unused `event_id`, role separation, persisted
+    /// `http_egress` enablement and loopback `peer_port` allowlist (failing
+    /// closed with `EgressDisabled` when `require_configured_egress` is true
+    /// and no policy is configured), `approved` state, and absence of prior
+    /// connector receipt without mutating Trust. Preserves secondary
+    /// reservation close errors via `RefusedWithCleanup` and never authorizes a
+    /// second `POST /effects` or bypasses a revoked mandate
+    /// (`mandate_unavailable_reason: Some(reason)`).
     pub fn trust_preflight_post_remote_recovery(
         &self,
         action_id: &str,
