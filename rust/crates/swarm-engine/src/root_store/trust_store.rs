@@ -149,8 +149,12 @@ pub enum TrustEffectAdmissionError<T> {
 
 impl<T> TrustEffectAdmissionError<T> {
     /// Stable safe diagnostic code family containing no credential or private payload.
+    /// Maps `Refused(RootStoreError::Cleanup { .. })` to `"trust-effect-refused-with-cleanup"`
+    /// rather than collapsing to `"root-cleanup"`; call [`Self::safe_code_chain`]
+    /// to inspect every primary and secondary leaf code joined with `"+"`.
     pub fn code(&self) -> &'static str {
         match self {
+            Self::Refused(R::Cleanup { .. }) => "trust-effect-refused-with-cleanup",
             Self::Refused(err) => err.code(),
             Self::ActionNotFound => "trust-effect-action-not-found",
             Self::ActionStateInvalid { .. } => "trust-effect-action-state-invalid",
@@ -207,6 +211,24 @@ impl<T> std::fmt::Display for TrustEffectAdmissionError<T> {
 impl<T> std::fmt::Debug for TrustEffectAdmissionError<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.safe_code_chain())
+    }
+}
+
+/// Standard error traversal for [`TrustEffectAdmissionError`].
+/// `source()` walks primary/storage causes while [`Self::safe_code_chain`]
+/// retains both primary and secondary cleanup codes (including nested
+/// `RootStoreError::Cleanup` causes that single-link `source()` cannot list).
+impl<T: 'static> std::error::Error for TrustEffectAdmissionError<T> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Refused(err) => Some(err),
+            Self::RefusedWithCleanup { primary, .. } => Some(primary.as_ref()),
+            Self::CloseFailedAfterUse { cause, .. } => Some(cause),
+            Self::ActionNotFound
+            | Self::ActionStateInvalid { .. }
+            | Self::RevisionMismatch { .. }
+            | Self::MandateUnavailable { .. } => None,
+        }
     }
 }
 
@@ -699,6 +721,104 @@ impl RootStore {
         })();
         finished(result, reservation.close().map_err(R::Storage))
     }
+
+    /// Atomic read-only preflight for post-Gap-2 recovery on an `approved`
+    /// action after a post-TCP Trust sync failure.
+    ///
+    /// Runs under a held shared Trust reservation (`reserve_trust(false)`) bound
+    /// to the opened Root instance. Validates the full `effect` actor, proof
+    /// chain, action binding, unused `event_id`, role separation, `approved`
+    /// state, and absence of prior connector receipt without mutating Trust.
+    /// Preserves secondary reservation close errors via `RefusedWithCleanup`
+    /// and never authorizes a second `POST /effects` or bypasses a revoked
+    /// mandate (`mandate_unavailable_reason: Some(reason)`).
+    pub fn trust_preflight_post_remote_recovery(
+        &self,
+        action_id: &str,
+        event_id: &str,
+        token: &str,
+        peer_port: Option<u16>,
+        require_configured_egress: bool,
+    ) -> Result<
+        Result<trust::TrustPostRemoteRecoveryPreflight, trust::TrustBridgePreflightRefusal>,
+        TrustEffectAdmissionError<()>,
+    > {
+        if !swarm_identity_contract::name(action_id.as_bytes()) {
+            return Err(TrustEffectAdmissionError::Refused(failure(E::Invalid(
+                "action_id invalide",
+            ))));
+        }
+        if !swarm_identity_contract::name(event_id.as_bytes()) {
+            return Err(TrustEffectAdmissionError::Refused(failure(E::Invalid(
+                "event_id invalide",
+            ))));
+        }
+        let initial = self.instance().map_err(TrustEffectAdmissionError::Refused)?;
+        let reservation = self
+            .directory
+            .reserve_trust(false)
+            .map_err(|e| TrustEffectAdmissionError::Refused(R::Storage(e)))?;
+        let preflight_result: Result<
+            Result<trust::TrustPostRemoteRecoveryPreflight, trust::TrustBridgePreflightRefusal>,
+            TrustEffectAdmissionError<()>,
+        > = (|| {
+            if self.instance().map_err(TrustEffectAdmissionError::Refused)? != initial {
+                return Err(TrustEffectAdmissionError::Refused(R::Refused(
+                    "root-instance-changed",
+                )));
+            }
+            let st = match self.directory.read_bounded(STATE, MAX_STATE) {
+                Ok(bytes) => State::decode(&bytes)
+                    .map_err(|e| TrustEffectAdmissionError::Refused(failure(e)))?,
+                Err(e) if absent(&e) => State::initial(),
+                Err(e) => return Err(TrustEffectAdmissionError::Refused(R::Storage(e))),
+            };
+            st.validate()
+                .map_err(|e| TrustEffectAdmissionError::Refused(failure(e)))?;
+            trust::operations::preflight_post_remote_recovery(
+                &st,
+                action_id,
+                event_id,
+                Source::Local(token),
+                OffsetDateTime::now_utc(),
+                peer_port,
+                require_configured_egress,
+            )
+            .map_err(|e| {
+                if matches!(e, E::Unsupported("trust-bridge-connector-unsupported")) {
+                    let is_access = st
+                        .actions
+                        .get(action_id)
+                        .and_then(|a| a.get("connector"))
+                        .and_then(|c| c.get("id"))
+                        .and_then(serde_json::Value::as_str)
+                        == Some("local-access-simulation");
+                    let code = if is_access {
+                        "trust-bridge-operation-grant-access"
+                    } else {
+                        "trust-bridge-connector-unsupported"
+                    };
+                    return TrustEffectAdmissionError::Refused(R::Refused(code));
+                }
+                TrustEffectAdmissionError::Refused(failure(e))
+            })
+        })();
+        match (preflight_result, reservation.close().map_err(R::Storage)) {
+            (Ok(outcome), Ok(())) => Ok(outcome),
+            (Ok(Ok(_)), Err(cleanup)) => Err(TrustEffectAdmissionError::Refused(cleanup)),
+            (Ok(Err(refusal)), Err(cleanup)) => Err(TrustEffectAdmissionError::RefusedWithCleanup {
+                primary: Box::new(TrustEffectAdmissionError::Refused(R::Refused(
+                    refusal.code(),
+                ))),
+                cleanup,
+            }),
+            (Err(primary), Ok(())) => Err(primary),
+            (Err(primary), Err(cleanup)) => Err(TrustEffectAdmissionError::RefusedWithCleanup {
+                primary: Box::new(primary),
+                cleanup,
+            }),
+        }
+    }
     /// Read-only observation of the current persisted Trust revision, without
     /// executing any trust operation or reserving the trust lock: a shared
     /// reader is deliberately NOT taken because this is presentation-only
@@ -1083,5 +1203,28 @@ mod tests {
             trust::TrustBridgePreflightRefusal::EventAlreadyUsed.code(),
             "trust-bridge-event-already-used"
         );
+        // H05-R2-04 guard: std::error::Error traversal and non-collapsing code()
+        // on Refused(RootStoreError::Cleanup { .. }).
+        let refused_cleanup: TrustEffectAdmissionError<()> =
+            TrustEffectAdmissionError::Refused(R::Cleanup {
+                primary: Some(Box::new(R::Refused("trust-proof-integrity"))),
+                cleanup: Box::new(R::Refused("root-close-failed")),
+            });
+        assert_eq!(refused_cleanup.code(), "trust-effect-refused-with-cleanup");
+        assert_eq!(
+            refused_cleanup.safe_code_chain(),
+            "trust-proof-integrity+root-close-failed"
+        );
+        let err_ref: &dyn std::error::Error = &refused_cleanup;
+        assert!(err_ref.source().is_some());
+        let with_cleanup_ref: &dyn std::error::Error = &err;
+        assert_eq!(
+            with_cleanup_ref.source().map(|s| s.to_string()).as_deref(),
+            Some("trust-effect-mandate-unavailable")
+        );
+        let after_use_ref: &dyn std::error::Error = &after_use;
+        assert!(after_use_ref.source().is_some());
+        let leaf: TrustEffectAdmissionError<()> = TrustEffectAdmissionError::ActionNotFound;
+        assert!(std::error::Error::source(&leaf).is_none());
     }
 }

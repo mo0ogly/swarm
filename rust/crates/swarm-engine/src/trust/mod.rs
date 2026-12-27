@@ -23,7 +23,9 @@ pub use error::TrustError;
 pub use http_egress::{
     HttpEgressPolicy, HTTP_EGRESS_MAX_ALLOWED_PORTS, HTTP_EGRESS_MAX_IO_TIMEOUT_MS,
 };
-pub use operations::{TrustBridgePreflight, TrustBridgePreflightRefusal};
+pub use operations::{
+    TrustBridgePreflight, TrustBridgePreflightRefusal, TrustPostRemoteRecoveryPreflight,
+};
 pub use public_evidence::{
     CheckpointUpdate, PublicCheckpointRetention,
     verify as verify_public_trust, verify_checkpoint as verify_public_trust_checkpoint,

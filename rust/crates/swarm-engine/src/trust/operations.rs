@@ -1385,6 +1385,22 @@ pub struct TrustBridgePreflight {
     pub http_egress: Option<super::http_egress::HttpEgressPolicy>,
 }
 
+/// Read-only authoritative engine preflight for post-Gap-2 recovery on an
+/// `approved` action whose local Trust `commit` failed after remote TCP IO.
+///
+/// Carries the validated action bindings alongside `mandate_unavailable_reason`:
+/// `None` when the bound mandate (including its full delegation chain) is still
+/// active, or `Some(reason)` when the mandate became unavailable (for example
+/// revoked or expired) during Gap 2. Never authorizes a second `POST /effects`
+/// or bypasses a revoked mandate: callers may only execute read-only remote
+/// receipt observation (`GET /receipts/{key}`) and may attempt local `commit`
+/// only when `mandate_unavailable_reason` is `None`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrustPostRemoteRecoveryPreflight {
+    pub action: TrustBridgePreflight,
+    pub mandate_unavailable_reason: Option<String>,
+}
+
 /// Typed pre-socket business/policy refusal produced by [`preflight_effect_bridge`].
 /// Never embeds credentials, raw payloads, or localized UI guesswork.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1618,6 +1634,165 @@ pub(crate) fn preflight_effect_bridge<'a>(
         currency: currency.to_owned(),
         beneficiary: beneficiary.to_owned(),
         http_egress: st.http_egress.clone(),
+    }))
+}
+
+/// Read-only authoritative engine preflight for post-Gap-2 recovery on an
+/// `approved` action after a post-TCP Trust sync failure.
+///
+/// Mirrors the exact admission checks of `preflight_effect_bridge("commit")`
+/// (proof chain, supported policy, actor authentication, `effect` role + Biba
+/// `I2` invoke, `native_admission`, unused `event_id`, `bound_action`,
+/// `separation::conflict`, `local-ledger-simulation` connector, `state ==
+/// "approved"`, absence of prior connector receipt, approval/separation
+/// invariants) WITHOUT failing pre-socket on a mandate revoked during Gap 2:
+/// instead, `mandate_unavailable_reason` reports `Some(reason)` so the bridge
+/// can observe read-only `GET /receipts/{key}` without ever calling `POST
+/// /effects` or local `commit`. When the mandate is still active (`None`),
+/// `data_policy::action_admission` is also enforced pre-socket.
+pub(crate) fn preflight_post_remote_recovery<'a>(
+    st: &State,
+    action_id: &str,
+    event_id: &str,
+    token: impl Into<Source<'a>>,
+    now: OffsetDateTime,
+    peer_port: Option<u16>,
+    require_configured_egress: bool,
+) -> Result<Result<TrustPostRemoteRecoveryPreflight, TrustBridgePreflightRefusal>, E> {
+    st.require_supported()?;
+    proof::verify_chain(&proof::export(st)?)?;
+    let actor = match authenticated(st, token) {
+        Ok(actor) => actor,
+        Err(E::Authorization) => {
+            return Ok(Err(TrustBridgePreflightRefusal::EffectAuthorizationDenied));
+        }
+        Err(other) => return Err(other),
+    };
+    let synthetic_raw = serde_json::to_vec(&serde_json::json!({
+        "schema_version": 1,
+        "event_id": event_id,
+        "action_id": action_id,
+    }))?;
+    let cmd = command::decode(&synthetic_raw)?;
+    match native_admission(st, "commit", &cmd, &actor, now) {
+        Ok(()) => {}
+        Err(E::Authorization) => {
+            return Ok(Err(TrustBridgePreflightRefusal::EffectAuthorizationDenied));
+        }
+        Err(other) => return Err(other),
+    }
+    if !role(&actor, "effect") || access(&actor, 2, BibaAccess::Invoke).is_err() {
+        return Ok(Err(TrustBridgePreflightRefusal::EffectAuthorizationDenied));
+    }
+    if st.event_digests.contains_key(event_id) || st.event_replies.contains_key(event_id) {
+        return Ok(Err(TrustBridgePreflightRefusal::EventAlreadyUsed));
+    }
+    let Some(a) = st.actions.get(action_id) else {
+        return Ok(Err(TrustBridgePreflightRefusal::ActionNotFound));
+    };
+    bound_action(st, a)?;
+    match super::separation::conflict(st, "commit", &cmd, &actor) {
+        Ok(true) => return Ok(Err(TrustBridgePreflightRefusal::RoleSeparationConflict)),
+        Ok(false) => {}
+        Err(E::Authorization) => {
+            return Ok(Err(TrustBridgePreflightRefusal::EffectAuthorizationDenied));
+        }
+        Err(other) => return Err(other),
+    }
+    let connector_id = a
+        .get("connector")
+        .map(|c| text(c, "id"))
+        .unwrap_or("local-ledger-simulation");
+    if connector_id != "local-ledger-simulation" {
+        return Err(E::Unsupported("trust-bridge-connector-unsupported"));
+    }
+    match &st.http_egress {
+        Some(egress) => {
+            if !egress.enabled {
+                return Ok(Err(TrustBridgePreflightRefusal::EgressDisabled));
+            }
+            if let Some(port) = peer_port {
+                if !egress.admits_loopback_port(port) {
+                    return Ok(Err(TrustBridgePreflightRefusal::EgressPortDenied));
+                }
+            }
+        }
+        None if require_configured_egress => {
+            return Ok(Err(TrustBridgePreflightRefusal::EgressDisabled));
+        }
+        None => {}
+    }
+    let key = a
+        .get("idempotency_key")
+        .and_then(Value::as_str)
+        .filter(|v| swarm_identity_contract::name(v.as_bytes()))
+        .ok_or(E::Integrity("trust-action-idempotency-key"))?;
+    let content_digest = a
+        .get("content_digest")
+        .and_then(Value::as_str)
+        .filter(|v| swarm_identity_contract::digest(v.as_bytes()))
+        .ok_or(E::Integrity("trust-action-content-digest"))?;
+    let resource = a
+        .get("resource")
+        .and_then(Value::as_str)
+        .ok_or(E::Integrity("trust-action-resource"))?;
+    let amount_minor = a
+        .get("amount_minor")
+        .and_then(Value::as_i64)
+        .ok_or(E::Integrity("trust-action-amount-minor"))?;
+    let currency = a
+        .get("currency")
+        .and_then(Value::as_str)
+        .ok_or(E::Integrity("trust-action-currency"))?;
+    let beneficiary = a
+        .get("beneficiary")
+        .and_then(Value::as_str)
+        .ok_or(E::Integrity("trust-action-beneficiary"))?;
+    if text(a, "state") != "approved" {
+        return Ok(Err(TrustBridgePreflightRefusal::ActionStateInvalid {
+            expected: "approved",
+        }));
+    }
+    if st.connector_receipts.contains_key(key) {
+        return Ok(Err(TrustBridgePreflightRefusal::IdempotencyConflict));
+    }
+    let approvals_exist = st.evidence.iter().any(|e| {
+        e.kind == "approve"
+            && e.object_id == text(a, "id")
+            && e.content_digest == content_digest
+            && e.actor == text(a, "approver")
+            && e.result == "approved"
+    });
+    if !approvals_exist
+        || text(a, "approver").is_empty()
+        || (st.policy.require_separation && text(a, "approver") == text(a, "requester"))
+    {
+        return Ok(Err(TrustBridgePreflightRefusal::EffectAuthorizationDenied));
+    }
+    let reason = active(st, text(a, "mandate_id"), now)?;
+    let mandate_unavailable_reason = if reason.is_empty() {
+        match data_policy::action_admission(st, "commit", action_id) {
+            Ok(()) => None,
+            Err(E::Data(_) | E::Authorization) => {
+                return Ok(Err(TrustBridgePreflightRefusal::DataPolicyDenied));
+            }
+            Err(other) => return Err(other),
+        }
+    } else {
+        Some(reason)
+    };
+    Ok(Ok(TrustPostRemoteRecoveryPreflight {
+        action: TrustBridgePreflight {
+            action_id: action_id.to_owned(),
+            idempotency_key: key.to_owned(),
+            content_digest: content_digest.to_owned(),
+            resource: resource.to_owned(),
+            amount_minor,
+            currency: currency.to_owned(),
+            beneficiary: beneficiary.to_owned(),
+            http_egress: st.http_egress.clone(),
+        },
+        mandate_unavailable_reason,
     }))
 }
 

@@ -263,4 +263,65 @@ impl NativeHttpService {
             }),
         }
     }
+
+    /// Atomic read-only preflight for post-Gap-2 recovery on an `approved`
+    /// action bound to this Root instance. Preserves exact engine/storage/close
+    /// refusal leaf codes via `TrustEffectAdmissionError<()>` without mutating
+    /// Trust or issuing any remote IO.
+    pub(crate) fn preflight_trust_post_remote_recovery(
+        &self,
+        action_id: &str,
+        event_id: &str,
+        token: &str,
+        peer_port: Option<u16>,
+        require_configured_egress: bool,
+    ) -> Result<
+        Result<
+            swarm_engine::TrustPostRemoteRecoveryPreflight,
+            swarm_engine::TrustBridgePreflightRefusal,
+        >,
+        swarm_engine::TrustEffectAdmissionError<()>,
+    > {
+        use swarm_engine::{RootStoreError, TrustEffectAdmissionError as A};
+        let store = RootStore::open(&self.root, false).map_err(A::Refused)?;
+        if let Err(err) = self.check_binding(&store) {
+            let primary = RootStoreError::Refused(err.code());
+            return Err(match store.close() {
+                Ok(()) => A::Refused(primary),
+                Err(cleanup) => A::RefusedWithCleanup {
+                    primary: Box::new(A::Refused(primary)),
+                    cleanup,
+                },
+            });
+        }
+        let result = store.trust_preflight_post_remote_recovery(
+            action_id,
+            event_id,
+            token,
+            peer_port,
+            require_configured_egress,
+        );
+        match (result, store.close()) {
+            (Ok(outcome), Ok(())) => Ok(outcome),
+            (Ok(Ok(_)), Err(cleanup)) => Err(A::Refused(cleanup)),
+            (Ok(Err(refusal)), Err(cleanup)) => Err(A::RefusedWithCleanup {
+                primary: Box::new(A::Refused(RootStoreError::Refused(refusal.code()))),
+                cleanup,
+            }),
+            (Err(primary), Ok(())) => Err(primary),
+            (Err(A::RefusedWithCleanup { primary, cleanup: first }), Err(second)) => {
+                Err(A::RefusedWithCleanup {
+                    primary,
+                    cleanup: RootStoreError::Cleanup {
+                        primary: Some(Box::new(first)),
+                        cleanup: Box::new(second),
+                    },
+                })
+            }
+            (Err(other), Err(cleanup)) => Err(A::RefusedWithCleanup {
+                primary: Box::new(other),
+                cleanup,
+            }),
+        }
+    }
 }
