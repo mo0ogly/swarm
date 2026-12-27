@@ -308,7 +308,10 @@ impl NativeHttpService {
     }
 
     /// Atomic read-only preflight for post-Gap-2 recovery on an `approved`
-    /// action bound to this Root instance. Preserves exact engine/storage/close
+    /// action bound to this Root instance. Enforces the same persisted
+    /// `http_egress` enablement and loopback `peer_port` allowlist predicates
+    /// as `preflight_trust_effect_bridge` (failing closed under
+    /// `require_configured_egress`), preserves exact engine/storage/close
     /// refusal leaf codes via `TrustEffectAdmissionError<()>` without mutating
     /// Trust or issuing any remote IO.
     pub(crate) fn preflight_trust_post_remote_recovery(
