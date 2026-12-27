@@ -120,7 +120,8 @@
         "test trust_loopback_effect_bridge_commit_drop_reopen_reconcile_and_refusals ... ok",
         "test trust_loopback_effect_bridge_preflight_guards_409_and_sync_failure ... ok",
         "test trust_http_egress_policy_persisted_reopen_allowlist_timeout_and_echo_enforcement ... ok",
-        "4 passed; 0 failed"
+        "test trust_reconcile_unknown_holds_shared_lock_enforces_revision_and_egress_policy ... ok",
+        "5 passed; 0 failed"
       ],
       "required_stderr": []
     }

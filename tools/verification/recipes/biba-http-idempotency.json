@@ -11,6 +11,7 @@
     "rust/crates/swarm-engine/config/*.json",
     "rust/crates/swarm-web/tests/trust_http_idempotency.rs",
     "rust/crates/swarm-web/tests/trust_http_connector_ietf09.rs",
+    "rust/crates/swarm-cli/tests/trust_http_policies.rs",
     "web/**/*",
     "frontend/engine-settings/*",
     "version_history.json",
@@ -147,7 +148,8 @@
         "test trust_loopback_effect_bridge_commit_drop_reopen_reconcile_and_refusals ... ok",
         "test trust_loopback_effect_bridge_preflight_guards_409_and_sync_failure ... ok",
         "test trust_http_egress_policy_persisted_reopen_allowlist_timeout_and_echo_enforcement ... ok",
-        "4 passed; 0 failed"
+        "test trust_reconcile_unknown_holds_shared_lock_enforces_revision_and_egress_policy ... ok",
+        "5 passed; 0 failed"
       ],
       "required_stderr": []
     },
@@ -170,6 +172,29 @@
       "expected_exit": 0,
       "required_stdout": [
         "test trust::http_egress::tests::validates_disabled_and_enabled_http_egress_policies_strictly ... ok",
+        "1 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "cli-trust-http-policies-parity",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-cli",
+        "--test",
+        "trust_http_policies",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test cli_trust_http_idempotency_and_http_egress_preview_reject_apply_and_reopen ... ok",
         "1 passed; 0 failed"
       ],
       "required_stderr": []

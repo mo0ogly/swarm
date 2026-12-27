@@ -700,14 +700,33 @@ fn h05_r3_02_cli_effect_bridge_tcp_drop_records_unknown_and_reconciles_with_echo
     assert_eq!(peer.counts(), (1, 0));
     assert_eq!(trust_show(dir.path())["actions"][&act_drop]["state"], "unknown");
 
-    // 2. expected_revision rejected on reconcile pre-socket.
+    // 2. Stale expected_revision on reconcile refuses pre-socket (exit 3, 0 extra TCP),
+    // while expected_revision on recover-post-sync is rejected pre-Root (exit 2).
     let (code, _out, err) = run_cli(
         dir.path(),
         &["trust", "effect-bridge", "reconcile", &peer_addr_str, "--json"],
         Some(EFFECT),
         Some(&json!({
             "schema_version": 1,
-            "event_id": "ev-rec-bad",
+            "event_id": "ev-rec-stale-rev",
+            "action_id": &act_drop,
+            "expected_revision": 99
+        })),
+    );
+    assert_eq!(code, 3, "expected exit 3 on reconcile stale revision: {err}");
+    let err_doc: Value = serde_json::from_str(&err).unwrap();
+    assert_eq!(err_doc["failure"]["code"], "trust-bridge-revision-changed");
+    assert_eq!(err_doc["trust_effect_bridge"]["expected_revision"], 99);
+    assert_eq!(err_doc["trust_effect_bridge"]["actual_revision"], 1);
+    assert_eq!(peer.counts(), (1, 0));
+
+    let (code, _out, err) = run_cli(
+        dir.path(),
+        &["trust", "effect-bridge", "recover-post-sync", &peer_addr_str, "--json"],
+        Some(EFFECT),
+        Some(&json!({
+            "schema_version": 1,
+            "event_id": "ev-recover-bad-rev",
             "action_id": &act_drop,
             "expected_revision": 1
         })),
@@ -722,7 +741,7 @@ fn h05_r3_02_cli_effect_bridge_tcp_drop_records_unknown_and_reconciles_with_echo
         dir.path(),
         &["trust", "effect-bridge", "reconcile", &peer_addr_str, "--json"],
         Some(EFFECT),
-        Some(&json!({"schema_version": 1, "event_id": "ev-rec-1", "action_id": &act_drop})),
+        Some(&json!({"schema_version": 1, "event_id": "ev-rec-1", "action_id": &act_drop, "expected_revision": 1})),
     );
     assert_eq!(code, 0, "reconcile missing echo failed: {err}");
     let doc: Value = serde_json::from_str(&out).unwrap();
@@ -732,13 +751,13 @@ fn h05_r3_02_cli_effect_bridge_tcp_drop_records_unknown_and_reconciles_with_echo
     assert_eq!(peer.counts(), (1, 1));
     assert_eq!(trust_show(dir.path())["actions"][&act_drop]["state"], "unknown");
 
-    // 4. Peer echoes exact Idempotency-Key -> reconcile succeeds (0 second POST).
+    // 4. Peer echoes exact Idempotency-Key -> reconcile at revision 1 succeeds (0 second POST).
     peer.state.lock().unwrap().echo_mode = EchoMode::Exact;
     let (code, out, err) = run_cli(
         dir.path(),
         &["trust", "effect-bridge", "reconcile", &peer_addr_str, "--json"],
         Some(EFFECT),
-        Some(&json!({"schema_version": 1, "event_id": "ev-rec-2", "action_id": &act_drop})),
+        Some(&json!({"schema_version": 1, "event_id": "ev-rec-2", "action_id": &act_drop, "expected_revision": 1})),
     );
     assert_eq!(code, 0, "reconcile exact echo failed: {err}");
     let doc: Value = serde_json::from_str(&out).unwrap();
@@ -1116,5 +1135,206 @@ fn h05_r3_04_recovery_directly_enforces_egress_port_allowlist_and_idempotency_ke
     assert_eq!(
         trust_show(dir.path())["actions"][&act_p3_echo]["state"],
         "committed"
+    );
+}
+
+struct FailingWriter {
+    errno: Option<i32>,
+    kind: std::io::ErrorKind,
+}
+
+impl Write for FailingWriter {
+    fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+        Err(match self.errno {
+            Some(code) => std::io::Error::from_raw_os_error(code),
+            None => std::io::Error::new(self.kind, "simulated stdout failure"),
+        })
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn h05_r3_05_output_failure_wrapped_error_and_text_mode_preserve_bridge_observation() {
+    let peer = LoopbackPeer::start();
+    let peer_addr_str = peer.addr.to_string();
+    let dir = setup_root_with_config(Some(json!({
+        "enabled": true,
+        "allowed_loopback_ports": [peer.addr.port()],
+        "io_timeout_ms": 2000,
+        "require_idempotency_key_echo": true
+    })));
+    let (act_pipe, _) = create_approved_action(
+        dir.path(),
+        "m-out-1",
+        "out-1",
+        "key-out-1",
+        "acct-out",
+        500,
+        "benef-out",
+    );
+    let (act_enospc, _) = create_approved_action(
+        dir.path(),
+        "m-out-2",
+        "out-2",
+        "key-out-2",
+        "acct-out",
+        600,
+        "benef-out",
+    );
+    let (act_text_rev, digest_rev) = create_approved_action(
+        dir.path(),
+        "m-text-rev",
+        "text-rev",
+        "key-text-rev",
+        "acct-out",
+        700,
+        "benef-out",
+    );
+    {
+        let mut st = peer.state.lock().unwrap();
+        st.next_post_receipt_id = Some("rcpt-out-pipe".to_owned());
+        st.receipts.insert(
+            "key-text-rev".to_owned(),
+            ("rcpt-text-rev".to_owned(), digest_rev),
+        );
+    }
+
+    // 1. Failing stdout (BrokenPipe) after committed bridge outcome in JSON mode:
+    // MUST preserve remote receipt, trust_publication, trust_state_may_be_recorded, and io-kind.
+    let in_pipe = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(
+        in_pipe.path(),
+        serde_json::to_vec(&json!({
+            "schema_version": 1,
+            "event_id": "ev-out-pipe",
+            "action_id": &act_pipe,
+            "expected_revision": 1
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    std::env::set_var("SWARM_TRUST_TOKEN", EFFECT);
+    let mut err_buf = Vec::new();
+    let args: Vec<String> = vec![
+        "trust".into(),
+        "effect-bridge".into(),
+        "commit".into(),
+        peer_addr_str.clone(),
+        "--root".into(),
+        dir.path().to_string_lossy().into_owned(),
+        "--input".into(),
+        in_pipe.path().to_string_lossy().into_owned(),
+        "--json".into(),
+    ];
+    let mut sink_pipe = FailingWriter {
+        errno: None,
+        kind: std::io::ErrorKind::BrokenPipe,
+    };
+    let outcome_pipe = swarm_cli::run_detailed(&args, "en", &mut sink_pipe, &mut err_buf);
+    std::env::remove_var("SWARM_TRUST_TOKEN");
+    assert_eq!(outcome_pipe.code, 2);
+    let err_str = String::from_utf8(err_buf).unwrap();
+    assert!(!err_str.contains(EFFECT));
+    let err_doc: Value = serde_json::from_str(&err_str).unwrap();
+    assert_eq!(err_doc["failure"]["code"], "trust-bridge-output-failed");
+    assert_eq!(err_doc["trust_publication"], "committed");
+    assert_eq!(err_doc["trust_state_may_be_recorded"], true);
+    assert_eq!(err_doc["trust_effect_bridge"]["outcome"], "committed");
+    assert_eq!(
+        err_doc["trust_effect_bridge"]["remote_receipt_id"],
+        "rcpt-out-pipe"
+    );
+    assert_eq!(err_doc["trust_effect_bridge"]["output_failed"], true);
+    let causes: Vec<&str> = err_doc["failure"]["causes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(
+        causes.iter().any(|c| *c == "io-kind:BrokenPipe"),
+        "expected io-kind:BrokenPipe in causes: {causes:?}"
+    );
+    assert_eq!(
+        trust_show(dir.path())["actions"][&act_pipe]["state"],
+        "committed"
+    );
+
+    // 2. Failing stdout (ENOSPC / errno 28) in TEXT mode (without --json):
+    // MUST classify storage_unavailable and preserve receipt + trust_publication + trust_state_may_be_recorded=true.
+    peer.state.lock().unwrap().next_post_receipt_id = Some("rcpt-out-enospc".to_owned());
+    let in_enospc = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(
+        in_enospc.path(),
+        serde_json::to_vec(&json!({
+            "schema_version": 1,
+            "event_id": "ev-out-enospc",
+            "action_id": &act_enospc,
+            "expected_revision": 1
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    std::env::set_var("SWARM_TRUST_TOKEN", EFFECT);
+    let mut err_buf2 = Vec::new();
+    let args2: Vec<String> = vec![
+        "trust".into(),
+        "effect-bridge".into(),
+        "commit".into(),
+        peer_addr_str.clone(),
+        "--root".into(),
+        dir.path().to_string_lossy().into_owned(),
+        "--input".into(),
+        in_enospc.path().to_string_lossy().into_owned(),
+    ];
+    let mut sink_enospc = FailingWriter {
+        errno: Some(28),
+        kind: std::io::ErrorKind::StorageFull,
+    };
+    let outcome_enospc = swarm_cli::run_detailed(&args2, "en", &mut sink_enospc, &mut err_buf2);
+    std::env::remove_var("SWARM_TRUST_TOKEN");
+    assert_eq!(outcome_enospc.code, 2);
+    assert_eq!(
+        outcome_enospc.error.as_ref().unwrap().code(),
+        "storage_unavailable"
+    );
+    let text_err = String::from_utf8(err_buf2).unwrap();
+    assert!(!text_err.contains(EFFECT));
+    assert!(
+        text_err.contains("storage_unavailable")
+            && text_err.contains("receipt_id=rcpt-out-enospc")
+            && text_err.contains("trust_publication=committed")
+            && text_err.contains("trust_state_may_be_recorded=true"),
+        "text mode output failure must retain receipt & publication: {text_err}"
+    );
+
+    // 3. Text-mode (without --json) on PostRemoteMandateRevoked retains remote_outcome & receipt_id.
+    let (code, _out, err) = run_cli(
+        dir.path(),
+        &["trust", "mandate-revoke"],
+        Some(ADMIN),
+        Some(&json!({
+            "schema_version": 1,
+            "event_id": "ev-rev-text",
+            "mandate_id": "m-text-rev",
+            "reason": "revoked for text-mode check"
+        })),
+    );
+    assert_eq!(code, 0, "mandate-revoke failed: {err}");
+    let (code, _out, text_rev_err) = run_cli(
+        dir.path(),
+        &["trust", "effect-bridge", "recover-post-sync", &peer_addr_str],
+        Some(EFFECT),
+        Some(&json!({"schema_version": 1, "event_id": "ev-text-rec", "action_id": &act_text_rev})),
+    );
+    assert_eq!(code, 3, "expected exit 3 on text-mode PostRemoteMandateRevoked: {text_rev_err}");
+    assert!(
+        text_rev_err.contains("trust-bridge-post-remote-mandate-revoked")
+            && text_rev_err.contains("remote_outcome=committed(receipt_id=rcpt-text-rev")
+            && text_rev_err.contains("trust_mutated=false"),
+        "text mode PostRemoteMandateRevoked must retain remote receipt: {text_rev_err}"
     );
 }

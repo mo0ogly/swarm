@@ -45,7 +45,31 @@
         "test h05_r3_02_cli_effect_bridge_tcp_drop_records_unknown_and_reconciles_with_echo_guard ... ok",
         "test h05_r3_03_cli_effect_bridge_recover_post_sync_handles_revoked_transient_and_404_without_second_post ... ok",
         "test h05_r3_04_recovery_directly_enforces_egress_port_allowlist_and_idempotency_key_echo ... ok",
-        "4 passed; 0 failed"
+        "test h05_r3_05_output_failure_wrapped_error_and_text_mode_preserve_bridge_observation ... ok",
+        "5 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "h05-geoffrey-swarm-r3-cli-unit",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-cli",
+        "--lib",
+        "trust_effect_bridge::tests",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test trust_effect_bridge::tests::helpers_traverse_wrapped_cli_errors_without_dropping_observation ... ok",
+        "1 passed; 0 failed"
       ],
       "required_stderr": []
     },
@@ -124,7 +148,8 @@
         "test trust_loopback_effect_bridge_commit_drop_reopen_reconcile_and_refusals ... ok",
         "test trust_loopback_effect_bridge_preflight_guards_409_and_sync_failure ... ok",
         "test trust_http_egress_policy_persisted_reopen_allowlist_timeout_and_echo_enforcement ... ok",
-        "4 passed; 0 failed"
+        "test trust_reconcile_unknown_holds_shared_lock_enforces_revision_and_egress_policy ... ok",
+        "5 passed; 0 failed"
       ],
       "required_stderr": []
     }

@@ -137,41 +137,6 @@ impl NativeHttpService {
         close(result, closed)
     }
 
-    /// Atomic read-only preflight for `TrustLoopbackEffectBridge` bound to
-    /// this Root instance. Reuses the engine's exact `"commit"` / `"reconcile"`
-    /// admission predicates (including persisted `http_egress` enablement and
-    /// loopback port allowlist) under one shared read-only Trust reservation
-    /// before any loopback TCP IO. Performs no mutation and does not substitute
-    /// for Trust's authoritative write transition.
-    pub(crate) fn preflight_trust_effect_bridge(
-        &self,
-        op: &str,
-        action_id: &str,
-        event_id: &str,
-        token: &str,
-        peer_port: Option<u16>,
-        require_configured_egress: bool,
-    ) -> Result<
-        Result<swarm_engine::TrustBridgePreflight, swarm_engine::TrustBridgePreflightRefusal>,
-        HttpServiceError,
-    > {
-        let store = RootStore::open(&self.root, false).map_err(|e| root("trust-open", e))?;
-        let result = (|| {
-            self.check_binding(&store)?;
-            store
-                .trust_preflight_effect_bridge_for_port(
-                    op,
-                    action_id,
-                    event_id,
-                    token,
-                    peer_port,
-                    require_configured_egress,
-                )
-                .map_err(|e| root("trust-effect-preflight", e))
-        })();
-        close(result, store.close())
-    }
-
     /// Run a bounded loopback-bridge `commit` sink under the engine's held
     /// shared Trust reservation (`reserve_trust(false)`) on this bound Root,
     /// combining `preflight_effect_bridge` with `expected_revision` and
@@ -201,6 +166,72 @@ impl NativeHttpService {
     where
         F: FnOnce(&swarm_engine::TrustBridgePreflight) -> T,
     {
+        self.with_trust_effect_bridge_operation(
+            true,
+            token,
+            action_id,
+            event_id,
+            expected_revision,
+            peer_port,
+            require_configured_egress,
+            sink,
+        )
+    }
+
+    /// Run a bounded loopback-bridge `reconcile` sink (`GET /receipts/{key}`)
+    /// under the engine's held shared Trust reservation (`reserve_trust(false)`)
+    /// on this bound Root, combining `"reconcile"` preflight, auth-before-revision
+    /// `expected_revision`, persisted `http_egress` enablement + port allowlist,
+    /// and close-error / outcome preservation.
+    pub(crate) fn with_trust_effect_bridge_reconcile<T, F>(
+        &self,
+        token: &str,
+        action_id: &str,
+        event_id: &str,
+        expected_revision: Option<i64>,
+        peer_port: Option<u16>,
+        require_configured_egress: bool,
+        sink: F,
+    ) -> Result<
+        Result<T, swarm_engine::TrustBridgePreflightRefusal>,
+        swarm_engine::TrustEffectAdmissionError<
+            Result<T, swarm_engine::TrustBridgePreflightRefusal>,
+        >,
+    >
+    where
+        F: FnOnce(&swarm_engine::TrustBridgePreflight) -> T,
+    {
+        self.with_trust_effect_bridge_operation(
+            false,
+            token,
+            action_id,
+            event_id,
+            expected_revision,
+            peer_port,
+            require_configured_egress,
+            sink,
+        )
+    }
+
+    fn with_trust_effect_bridge_operation<T, F>(
+        &self,
+        is_commit: bool,
+        token: &str,
+        action_id: &str,
+        event_id: &str,
+        expected_revision: Option<i64>,
+        peer_port: Option<u16>,
+        require_configured_egress: bool,
+        sink: F,
+    ) -> Result<
+        Result<T, swarm_engine::TrustBridgePreflightRefusal>,
+        swarm_engine::TrustEffectAdmissionError<
+            Result<T, swarm_engine::TrustBridgePreflightRefusal>,
+        >,
+    >
+    where
+        F: FnOnce(&swarm_engine::TrustBridgePreflight) -> T,
+    {
         use swarm_engine::{RootStoreError, TrustEffectAdmissionError as A};
         let store = RootStore::open(&self.root, false).map_err(A::Refused)?;
         if let Err(err) = self.check_binding(&store) {
@@ -213,15 +244,27 @@ impl NativeHttpService {
                 },
             });
         }
-        let result = store.with_trust_effect_bridge_commit_for_port(
-            token,
-            action_id,
-            event_id,
-            expected_revision,
-            peer_port,
-            require_configured_egress,
-            sink,
-        );
+        let result = if is_commit {
+            store.with_trust_effect_bridge_commit_for_port(
+                token,
+                action_id,
+                event_id,
+                expected_revision,
+                peer_port,
+                require_configured_egress,
+                sink,
+            )
+        } else {
+            store.with_trust_effect_bridge_reconcile_for_port(
+                token,
+                action_id,
+                event_id,
+                expected_revision,
+                peer_port,
+                require_configured_egress,
+                sink,
+            )
+        };
         let closed = store.close();
         match (result, closed) {
             (Ok(outcome), Ok(())) => Ok(outcome),

@@ -542,8 +542,84 @@ impl RootStore {
     where
         F: FnOnce(&trust::TrustBridgePreflight) -> T,
     {
+        self.with_trust_effect_bridge_operation_for_port(
+            "commit",
+            token,
+            action_id,
+            event_id,
+            expected_revision,
+            peer_port,
+            require_configured_egress,
+            sink,
+        )
+    }
+
+    /// Execute one bounded loopback-bridge `reconcile` sink (`GET /receipts/{key}`)
+    /// under a held shared Trust reservation (`reserve_trust(false)`), combining
+    /// auth-before-revision `expected_revision`, full `"reconcile"` preflight
+    /// (`state == "unknown"`, matching connector receipt, elapsed
+    /// `unknown_reconcile_seconds` cooldown, unused `event_id`), and persisted
+    /// `http_egress` enablement + loopback port allowlist checks before invoking
+    /// `sink`.
+    ///
+    /// Re-entrancy and limits: `sink` MUST NOT re-enter Trust with an exclusive
+    /// writer (`reserve_trust(true)`) on the same Root (self-deadlock on held
+    /// shared `flock`). Secondary close errors after a refusal return
+    /// [`TrustEffectAdmissionError::RefusedWithCleanup`]; close errors after
+    /// `sink` ran return [`TrustEffectAdmissionError::CloseFailedAfterUse`]
+    /// retaining `outcome`.
+    pub fn with_trust_effect_bridge_reconcile_for_port<T, F>(
+        &self,
+        token: &str,
+        action_id: &str,
+        event_id: &str,
+        expected_revision: Option<i64>,
+        peer_port: Option<u16>,
+        require_configured_egress: bool,
+        sink: F,
+    ) -> Result<
+        Result<T, trust::TrustBridgePreflightRefusal>,
+        TrustEffectAdmissionError<Result<T, trust::TrustBridgePreflightRefusal>>,
+    >
+    where
+        F: FnOnce(&trust::TrustBridgePreflight) -> T,
+    {
+        self.with_trust_effect_bridge_operation_for_port(
+            "reconcile",
+            token,
+            action_id,
+            event_id,
+            expected_revision,
+            peer_port,
+            require_configured_egress,
+            sink,
+        )
+    }
+
+    fn with_trust_effect_bridge_operation_for_port<T, F>(
+        &self,
+        operation: &str,
+        token: &str,
+        action_id: &str,
+        event_id: &str,
+        expected_revision: Option<i64>,
+        peer_port: Option<u16>,
+        require_configured_egress: bool,
+        sink: F,
+    ) -> Result<
+        Result<T, trust::TrustBridgePreflightRefusal>,
+        TrustEffectAdmissionError<Result<T, trust::TrustBridgePreflightRefusal>>,
+    >
+    where
+        F: FnOnce(&trust::TrustBridgePreflight) -> T,
+    {
         type BridgeErr<T> =
             TrustEffectAdmissionError<Result<T, trust::TrustBridgePreflightRefusal>>;
+        if !matches!(operation, "commit" | "reconcile") {
+            return Err(TrustEffectAdmissionError::Refused(failure(E::Unsupported(
+                "trust-bridge-operation-unsupported",
+            ))));
+        }
         if !swarm_identity_contract::name(action_id.as_bytes()) {
             return Err(TrustEffectAdmissionError::Refused(failure(E::Invalid(
                 "action_id invalide",
@@ -596,7 +672,7 @@ impl RootStore {
             }
             trust::operations::preflight_effect_bridge(
                 &st,
-                "commit",
+                operation,
                 action_id,
                 event_id,
                 Source::Local(token),

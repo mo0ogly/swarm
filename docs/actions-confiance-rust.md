@@ -160,8 +160,15 @@ au moins un port loopback explicite (`1..=65535`, unique) et un délai positif
 lorsqu’elle est active, refuse avant toute socket TCP les ports non admis ou
 un état désactivé, applique son délai IO et, si `require_idempotency_key_echo`
 est actif, classe en `OutcomeUnknown` toute réponse dépourvue d’en-tête
-`Idempotency-Key` concordant. Aucune sortie internet distante n’est admise.
-Recettes permanentes disponibles (`biba-http-idempotency`, `reddit-swarm-qualif-r1`).
+`Idempotency-Key` concordant. Les opérations `commit_approved` et
+`reconcile_unknown` (ainsi que leurs variantes `_at_revision` contrôlant
+`expected_revision` après authentification) tiennent toutes deux la réservation
+partagée `reserve_trust(false)` pendant le pré-contrôle moteur et l’échange TCP
+loopback (`with_trust_effect_bridge_commit_for_port` /
+`with_trust_effect_bridge_reconcile_for_port`). La parité CLI (`swarm-rust
+trust config-preview|config-apply|show|export|anchor|verify`) partage la même
+validation moteur. Aucune sortie internet distante n’est admise.
+Recettes permanentes disponibles (`biba-http-idempotency`, `h05-geoffrey-swarm-r1`, `reddit-swarm-qualif-r1`).
 
 ## Confidentialité Bell-LaPadula — administration de politique, sans contrôle d’exécution
 

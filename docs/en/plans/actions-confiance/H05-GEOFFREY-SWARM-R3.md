@@ -6,9 +6,11 @@
 [Authority diagram](../../../diagrams/identity-authority-en.mmd)
 
 Strictly separate from the experimental Swarm-Lite track (`H05-Geoffrey-Lite-R1`,
-tracked independently). Git base: `origin/main`
+tracked independently). Initial Git base: `origin/main`
 (`b88a610be53f4118889a7ccc55f9d67cc57d5a4d`, PR #316 merged, post-merge CI
-`52160315336` 2/2 `PASS`), isolated branch `apex/h05-geoffrey-swarm-r3`.
+`52160315336` 2/2 `PASS`), unified onto `origin/main` (`bba0ac4d`, PR #318
+held-lock `reconcile_unknown_at_revision`), isolated branch
+`apex/h05-geoffrey-swarm-r3`.
 
 ## Product Gap Reproduced Before Fix
 
@@ -54,20 +56,24 @@ Deterministic before-fix reproducer (`repro-before-r3.log`, exit `2`, SHA-256
     `http_egress` is absent/disabled (`trust-bridge-egress-disabled`, exit `4`)
     or when the port is unlisted (`trust-bridge-egress-port-denied`, exit `4`).
   - **Strict JSON input (`#[serde(deny_unknown_fields)]`)**: `schema_version:
-    1`, `event_id`, `action_id`, and `expected_revision` (allowed only on
-    `commit`, refused on `reconcile`/`recover-post-sync`). Free-text fields
-    (such as `reason`) or credentials in JSON are refused before opening Root
-    (`trust-bridge-input-invalid`, exit `2`, `0` TCP).
+    1`, `event_id`, `action_id`, and `expected_revision` (allowed on `commit`
+    and held-lock `reconcile`, refused on `recover-post-sync`). Free-text
+    fields (such as `reason`) or credentials in JSON are refused before opening
+    Root (`trust-bridge-input-invalid`, exit `2`, `0` TCP).
   - **`effect` credential isolation**: read exclusively from
     `SWARM_TRUST_TOKEN` (zeroized on drop), never accepted in argv/JSON and
     never printed to stdout or stderr.
-  - **Preserved structured diagnostics**: on post-remote failures
-    (`PostRemoteMandateRevoked`, `TrustSyncFailedAfterRemote`,
-    `TrustStateUncertain`), JSON failure output attaches `trust_effect_bridge`
-    (retaining `remote_outcome`, `receipt_id`, `trust_code`, or
-    `mandate_unavailable_reason`) and sets `trust_state_may_be_recorded: true`
-    when Trust persistence is uncertain, never claiming rollback or turning a
-    denial into an empty success.
+  - **Preserved structured diagnostics (JSON, text mode, and output failure)**:
+    on post-remote failures (`PostRemoteMandateRevoked`,
+    `TrustSyncFailedAfterRemote`, `TrustStateUncertain`) or stdout write/flush
+    failure after a completed bridge outcome (`OutputAfterOutcome`, preserving
+    `storage_unavailable` on `ENOSPC`), JSON output attaches
+    `trust_effect_bridge`, `trust_publication`, and
+    `trust_state_may_be_recorded: true` via wrapper-safe `typed_causes`
+    traversal, while text mode retains safe structured markers
+    (`remote_outcome`, `receipt_id`, `trust_publication`,
+    `trust_state_may_be_recorded=true`), never claiming rollback or turning a
+    denial/output error into an empty success.
 
 ```mermaid
 flowchart LR
@@ -104,10 +110,10 @@ flowchart LR
 | ID | Observable requirement | Check / test | Scope |
 | --- | --- | --- | --- |
 | H05-R3-01 | Real `swarm-rust trust effect-bridge commit`: pre-socket refusal on non-loopback, free-text `reason`, absent/unlisted `http_egress`, missing token, stale `expected_revision`, and revoked mandate B (`0` TCP), while authorized C commits and persists; zero `SWARM_TRUST_TOKEN` leakage | `h05_r3_01_cli_effect_bridge_enforces_http_egress_strict_input_revision_and_revocation_while_c_commits` | Real CLI binary + loopback peer |
-| H05-R3-02 | Real `commit` (TCP drop -> `unknown_recorded`) then `reconcile` under `require_idempotency_key_echo: true` (omitted echo refuses without mutation, exact echo transitions to `reconciled`, `0` second `POST`), plus `expected_revision` rejected on `reconcile` | `h05_r3_02_cli_effect_bridge_tcp_drop_records_unknown_and_reconciles_with_echo_guard` | Real CLI binary + loopback peer |
-| H05-R3-03 | Real `recover-post-sync`: (a) Gap 2 concurrent revocation -> exit `3`, `trust-bridge-post-remote-mandate-revoked` + `trust_effect_bridge.remote_outcome` (`Committed`, receipt intact, `0` Trust mutation, `0` second `POST`); (b) transient outage -> `committed` (`replayed: true`, second call refused pre-socket); (c) `404` -> `still_unknown` (`trust_mutated: false`) | `h05_r3_03_cli_effect_bridge_recover_post_sync_handles_revoked_transient_and_404_without_second_post` | Real CLI binary + loopback peer |
-| H05-R3-04 | r2 P3 closure: direct `EgressPortDenied` (`0` TCP) and `require_idempotency_key_echo` (omitted + mismatch + exact) on `recover_approved_after_sync_failure_on_root` and CLI; Rustdoc updated on all 3 recovery preflight helpers (`cargo doc --no-deps` exit `0`) | `h05_r3_04_recovery_directly_enforces_egress_port_allowlist_and_idempotency_key_echo` + `cargo doc` | Engine + web bridge + CLI binary |
-| H05-R3-05 | Portable recipe `h05-geoffrey-swarm-r3.json` (`check-portability` + `run` + `verify` on `SWARM2`), H05-R2/R1/IETF-09 regressions, FR/EN docs, `version_history.json`, independent review, merged PR, Obsidian fiches, and local Cyber Show packet (`published: false`) | `recipe.py` + `code-reviewer` + GitHub CI | Repository + Obsidian |
+| H05-R3-02 | Real `commit` (TCP drop -> `unknown_recorded`) then held-lock `reconcile` with `expected_revision` and `require_idempotency_key_echo: true` (stale revision refused pre-socket, omitted echo refuses without mutation, exact echo transitions to `reconciled`, `0` second `POST`), plus `expected_revision` rejected on `recover-post-sync` | `h05_r3_02_cli_effect_bridge_tcp_drop_records_unknown_and_reconciles_with_echo_guard` | Real CLI binary + loopback peer |
+| H05-R3-03 | Real `recover-post-sync`: (a) Gap 2 concurrent revocation -> exit `3`, `trust-bridge-post-remote-mandate-revoked` + `trust_effect_bridge.remote_outcome` (`Committed`, receipt intact, `0` Trust mutation, `0` second `POST`); (b) transient outage -> `committed` (`replayed: true`, second call refused pre-socket); (c) `404`/`503` -> `still_unknown` (`trust_mutated: false`) | `h05_r3_03_cli_effect_bridge_recover_post_sync_handles_revoked_transient_and_404_without_second_post` | Real CLI binary + loopback peer |
+| H05-R3-04 | r2 P3 & r1 review closure: direct `EgressPortDenied` (`0` TCP) and `require_idempotency_key_echo` on recovery; `OutputAfterOutcome` (`BrokenPipe` / `ENOSPC`), wrapper-safe `typed_causes`, and text-mode diagnostics without `--json`; Rustdoc updated (`cargo doc --no-deps` exit `0`) | `h05_r3_04_*` + `h05_r3_05_*` + `trust_effect_bridge::tests` + `cargo doc` | Engine + web bridge + CLI binary |
+| H05-R3-05 | Portable recipe `h05-geoffrey-swarm-r3.json` (`check-portability` + `run` + `verify` on isolated storage), H05-R2/R1/IETF-09 (5 tests) regressions, FR/EN docs, `version_history.json`, independent review, merged PR, Obsidian fiches, and local Cyber Show packet (`published: false`) | `recipe.py` + `code-reviewer` + GitHub CI | Repository + Obsidian |
 
 ## Explicit Limits
 

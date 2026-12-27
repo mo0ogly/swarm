@@ -421,7 +421,8 @@ pub enum BridgeError {
     /// Action's bound mandate is no longer currently active in Trust.
     MandateUnavailable { reason: String },
     /// Persisted Trust configuration revision changed between contract read and
-    /// last-use admission before writing; zero remote TCP IO occurred.
+    /// last-use admission before loopback TCP IO (`commit` or `reconcile`);
+    /// zero remote TCP IO occurred.
     RevisionChanged { expected: i64, actual: i64 },
     /// Action uses a connector/operation not supported by this ledger HTTP bridge
     /// (for example `grant-access`); refused before opening any TCP socket.
@@ -452,7 +453,9 @@ pub enum BridgeError {
     EgressDisabled,
     /// Target loopback port is not admitted by `http_egress.allowed_loopback_ports`; zero remote TCP IO occurred.
     EgressPortDenied,
-    /// Technical/storage/binding/integrity refusal during read-only Trust preflight; zero remote TCP IO occurred.
+    /// Legacy preflight technical/storage refusal variant retained for public
+    /// enum compatibility (held-lock bridge admission now maps technical
+    /// pre-socket refusals to [`Self::AdmissionRefused`]); zero remote TCP IO occurred.
     TrustPreflightError { code: String },
     /// Stored Trust action projection missed a required binding (`idempotency_key`, `content_digest`, etc.).
     TrustActionMalformed(&'static str),
@@ -586,15 +589,25 @@ pub enum BridgeOutcome {
     },
 }
 
-/// End-to-end loopback-only bridge connecting the protected Trust HTTP service
-/// (`POST /api/v1/trust-actions`) to a loopback IETF HTTPAPI -09 effect peer.
+/// End-to-end loopback-only bridge connecting Trust (`NativeHttpService` web
+/// routes OR direct local `RootStore` via `*_on_root`) to a loopback IETF
+/// HTTPAPI -09 effect peer.
 ///
 /// Preconditions & authority:
 /// - Target peer MUST be loopback (`NonLoopbackAddress` refuses before any Trust
-///   or TCP call) and caller MUST pass an explicit non-zero `io_timeout`.
-/// - Never bypasses Biba or native session/CSRF/Host/Origin checks: every Trust
-///   read and write runs through `NativeHttpService::handle` with the caller's
-///   explicit session credential and `effect` bearer token.
+///   or TCP call). [`Self::new`] requires an explicit non-zero caller
+///   `io_timeout` (still bounded by persisted `http_egress.io_timeout_ms` when
+///   present); [`Self::for_policy_peer`] takes zero hardcoded timeout and fails
+///   closed (`EgressDisabled`) unless `.swarm/trust-actions.json` enables
+///   `http_egress` and lists the target loopback port.
+/// - Web-service methods (`commit_approved*`, `reconcile_unknown*`,
+///   `recover_approved_after_sync_failure`) authenticate the native web session
+///   through `NativeHttpService::handle` and run under the caller's `effect`
+///   bearer token; direct `*_on_root` methods (used by `swarm-rust trust
+///   effect-bridge`) run directly against the local `RootStore` via
+///   `trust_as_principal` and held `reserve_trust(false)` barriers with the
+///   exact same engine/Biba `I2`/`http_egress` admission predicates and no web
+///   session.
 /// - Never dispatches unapproved actions (`pending_approval`, `denied`, etc.),
 ///   never auto-retries uncertain outcomes, and never claims remote rollback.
 #[cfg(target_os = "linux")]
@@ -765,7 +778,8 @@ impl TrustLoopbackEffectBridge {
             self.require_configured_egress,
             |preflight| self.dispatch_commit_preflight(preflight),
         );
-        let (content_digest_owned, remote_outcome) = Self::map_commit_admission(admitted_remote)?;
+        let (content_digest_owned, remote_outcome) =
+            Self::map_admitted_bridge_result(admitted_remote, "approved", |(_, outcome)| outcome)?;
         Self::finalize_commit_remote_outcome(
             action_id,
             event_id,
@@ -798,7 +812,7 @@ impl TrustLoopbackEffectBridge {
         action_id: &str,
         expected_revision: Option<i64>,
     ) -> Result<BridgeOutcome, BridgeError> {
-        use swarm_engine::{RootStore, RootStoreError, TrustEffectAdmissionError as AdmErr};
+        use swarm_engine::{RootStore, TrustEffectAdmissionError as AdmErr};
         Self::validate_root_inputs(effect_token, event_id, action_id)?;
         let store = RootStore::open(root, false).map_err(|err| BridgeError::AdmissionRefused {
             code: AdmErr::<()>::root_code_chain(&err),
@@ -812,7 +826,34 @@ impl TrustLoopbackEffectBridge {
             self.require_configured_egress,
             |preflight| self.dispatch_commit_preflight(preflight),
         );
-        let admitted_remote = match (result, store.close()) {
+        let admitted_remote = Self::join_root_admission_close(result, store.close());
+        let (content_digest_owned, remote_outcome) =
+            Self::map_admitted_bridge_result(admitted_remote, "approved", |(_, outcome)| outcome)?;
+        Self::finalize_commit_remote_outcome(
+            action_id,
+            event_id,
+            content_digest_owned.as_str(),
+            remote_outcome,
+            |op, body| Self::call_root_trust(root, effect_token, op, body),
+        )
+    }
+
+    fn join_root_admission_close<T>(
+        result: Result<
+            Result<T, swarm_engine::TrustBridgePreflightRefusal>,
+            swarm_engine::TrustEffectAdmissionError<
+                Result<T, swarm_engine::TrustBridgePreflightRefusal>,
+            >,
+        >,
+        closed: Result<(), swarm_engine::RootStoreError>,
+    ) -> Result<
+        Result<T, swarm_engine::TrustBridgePreflightRefusal>,
+        swarm_engine::TrustEffectAdmissionError<
+            Result<T, swarm_engine::TrustBridgePreflightRefusal>,
+        >,
+    > {
+        use swarm_engine::{RootStoreError, TrustEffectAdmissionError as AdmErr};
+        match (result, closed) {
             (Ok(outcome), Ok(())) => Ok(outcome),
             (Ok(Err(refusal)), Err(cleanup)) => Err(AdmErr::RefusedWithCleanup {
                 primary: Box::new(AdmErr::Refused(RootStoreError::Refused(refusal.code()))),
@@ -848,15 +889,7 @@ impl TrustLoopbackEffectBridge {
                 primary: Box::new(other),
                 cleanup,
             }),
-        };
-        let (content_digest_owned, remote_outcome) = Self::map_commit_admission(admitted_remote)?;
-        Self::finalize_commit_remote_outcome(
-            action_id,
-            event_id,
-            content_digest_owned.as_str(),
-            remote_outcome,
-            |op, body| Self::call_root_trust(root, effect_token, op, body),
-        )
+        }
     }
 
     fn dispatch_commit_preflight(
@@ -899,94 +932,6 @@ impl TrustLoopbackEffectBridge {
             Refusal::ReconcileNotReady => BridgeError::ReconcileNotReady,
             Refusal::EgressDisabled => BridgeError::EgressDisabled,
             Refusal::EgressPortDenied => BridgeError::EgressPortDenied,
-        }
-    }
-
-    fn map_commit_admission(
-        admitted_remote: Result<
-            Result<
-                Result<(String, RemoteEffectOutcome), BridgeError>,
-                swarm_engine::TrustBridgePreflightRefusal,
-            >,
-            swarm_engine::TrustEffectAdmissionError<
-                Result<
-                    Result<(String, RemoteEffectOutcome), BridgeError>,
-                    swarm_engine::TrustBridgePreflightRefusal,
-                >,
-            >,
-        >,
-    ) -> Result<(String, RemoteEffectOutcome), BridgeError> {
-        use swarm_engine::{RootStoreError, TrustEffectAdmissionError as AdmErr};
-        match admitted_remote {
-            Ok(Ok(Ok(pair))) => Ok(pair),
-            Ok(Ok(Err(err))) => Err(err),
-            Ok(Err(refusal)) => Err(Self::map_preflight_refusal(refusal)),
-            Err(AdmErr::ActionNotFound) => Err(BridgeError::ActionNotFound),
-            Err(AdmErr::ActionStateInvalid { .. }) => Err(BridgeError::ActionStateInvalid {
-                expected: "approved",
-            }),
-            Err(AdmErr::RevisionMismatch { expected, actual }) => {
-                Err(BridgeError::RevisionChanged { expected, actual })
-            }
-            Err(AdmErr::MandateUnavailable { reason }) => {
-                Err(BridgeError::MandateUnavailable { reason })
-            }
-            Err(AdmErr::Refused(err)) => {
-                if matches!(err, RootStoreError::Refused("trust-bridge-operation-grant-access")) {
-                    return Err(BridgeError::OperationUnsupported {
-                        operation: "grant-access".to_owned(),
-                    });
-                }
-                if matches!(err, RootStoreError::Refused("trust-bridge-connector-unsupported")) {
-                    return Err(BridgeError::OperationUnsupported {
-                        operation: "unsupported-connector".to_owned(),
-                    });
-                }
-                if AdmErr::<()>::is_authorization_refusal(&err) {
-                    return Err(BridgeError::EffectUnauthorized {
-                        code: AdmErr::<()>::root_code_chain(&err),
-                    });
-                }
-                Err(BridgeError::AdmissionRefused {
-                    code: AdmErr::<()>::root_code_chain(&err),
-                })
-            }
-            Err(AdmErr::RefusedWithCleanup { primary, cleanup }) => {
-                Err(BridgeError::AdmissionRefused {
-                    code: format!(
-                        "{}+{}",
-                        primary.safe_code_chain(),
-                        AdmErr::<()>::root_code_chain(&cleanup)
-                    ),
-                })
-            }
-            Err(AdmErr::CloseFailedAfterUse {
-                outcome: Ok(Ok((_digest, remote_outcome))),
-                cause,
-            }) => Err(BridgeError::TrustSyncFailedAfterRemote {
-                remote_outcome,
-                trust_code: AdmErr::<()>::root_code_chain(&cause),
-            }),
-            Err(AdmErr::CloseFailedAfterUse {
-                outcome: Ok(Err(pre_io_err)),
-                cause,
-            }) => Err(BridgeError::AdmissionRefused {
-                code: format!(
-                    "{}+{}",
-                    pre_io_err.code(),
-                    AdmErr::<()>::root_code_chain(&cause)
-                ),
-            }),
-            Err(AdmErr::CloseFailedAfterUse {
-                outcome: Err(refusal),
-                cause,
-            }) => Err(BridgeError::AdmissionRefused {
-                code: format!(
-                    "{}+{}",
-                    refusal.code(),
-                    AdmErr::<()>::root_code_chain(&cause)
-                ),
-            }),
         }
     }
 
@@ -1096,13 +1041,23 @@ impl TrustLoopbackEffectBridge {
     /// Reconcile a Trust action currently in state `unknown` by reading
     /// `GET /receipts/{key}` from the loopback peer without mutation.
     ///
-    /// Pre-socket guards authenticate the native web session and run one atomic
-    /// read-only engine preflight verifying `effect_token` authority, unused
-    /// `event_id`, `state == "unknown"`, matching Trust connector receipt, and
-    /// elapsed `unknown_reconcile_seconds` cooldown. Transitions Trust
-    /// `unknown -> reconciled` ONLY when the peer returns a verified
-    /// `RemoteEffectOutcome::Committed` matching both `idempotency_key` and
-    /// `content_digest`. Any other outcome keeps Trust untouched in `unknown`.
+    /// Security contract: authenticates `session_token` (plus Host/Cookie)
+    /// through `NativeHttpService::handle` (`verify_native_session`), then runs
+    /// `GET /receipts/{key}` strictly inside
+    /// [`crate::NativeHttpService::with_trust_effect_bridge_reconcile`], holding
+    /// Trust's shared reservation (`reserve_trust(false)`) across BOTH full
+    /// last-use `"reconcile"` revalidation (`effect_token` authority + Biba `I2`,
+    /// unused `event_id`, `state == "unknown"`, matching Trust connector receipt,
+    /// elapsed `unknown_reconcile_seconds` cooldown, persisted `http_egress`
+    /// enablement + loopback port allowlist) AND the bounded TCP read.
+    /// Transitions Trust `unknown -> reconciled` ONLY when the peer returns a
+    /// verified `RemoteEffectOutcome::Committed` matching both `idempotency_key`
+    /// and `content_digest`. Any other outcome keeps Trust untouched in
+    /// `unknown`. Residual limit: `reserve_trust(false)` is released before the
+    /// separate durable `reconcile` HTTP call (`reserve_trust(true)`); any lock
+    /// release or Trust sync failure after `GET /receipts/{key}` surfaces as
+    /// `BridgeError::TrustSyncFailedAfterRemote`, retaining the observed
+    /// `RemoteEffectOutcome`.
     pub fn reconcile_unknown(
         &self,
         service: &crate::NativeHttpService,
@@ -1114,18 +1069,75 @@ impl TrustLoopbackEffectBridge {
     ) -> Result<BridgeOutcome, BridgeError> {
         Self::validate_inputs(session_token, effect_token, event_id, action_id)?;
         Self::verify_native_session(service, authority, session_token)?;
-        let preflight = self.run_engine_preflight(
+        self.reconcile_unknown_with_verified_session(
             service,
-            "reconcile",
+            authority,
+            session_token,
+            effect_token,
+            event_id,
+            action_id,
+            None,
+        )
+    }
+
+    /// Reconcile a Trust action currently in state `unknown` while pinning an
+    /// already-read `contract_revision` (for example from a prior
+    /// `GET /api/v1/trust-actions` call).
+    ///
+    /// Enforces `expected_revision == contract_revision` strictly after
+    /// `effect_token` authentication (so unauthenticated callers never probe
+    /// `revision`) alongside all `"reconcile"` and `http_egress` predicates
+    /// under a held shared `reserve_trust(false)` reservation across
+    /// `GET /receipts/{key}`.
+    pub fn reconcile_unknown_at_revision(
+        &self,
+        service: &crate::NativeHttpService,
+        authority: &crate::LocalWebAuthority,
+        session_token: &str,
+        effect_token: &str,
+        event_id: &str,
+        action_id: &str,
+        contract_revision: i64,
+    ) -> Result<BridgeOutcome, BridgeError> {
+        Self::validate_inputs(session_token, effect_token, event_id, action_id)?;
+        Self::verify_native_session(service, authority, session_token)?;
+        self.reconcile_unknown_with_verified_session(
+            service,
+            authority,
+            session_token,
+            effect_token,
+            event_id,
+            action_id,
+            Some(contract_revision),
+        )
+    }
+
+    fn reconcile_unknown_with_verified_session(
+        &self,
+        service: &crate::NativeHttpService,
+        authority: &crate::LocalWebAuthority,
+        session_token: &str,
+        effect_token: &str,
+        event_id: &str,
+        action_id: &str,
+        expected_revision: Option<i64>,
+    ) -> Result<BridgeOutcome, BridgeError> {
+        let admitted_remote = service.with_trust_effect_bridge_reconcile(
+            effect_token,
             action_id,
             event_id,
-            effect_token,
-        )?;
-        let client = self.effective_client(preflight.http_egress.as_ref())?;
-        let remote_outcome = client.reconcile(
-            preflight.idempotency_key.as_str(),
-            preflight.content_digest.as_str(),
-        )?;
+            expected_revision,
+            Some(self.peer_address.port()),
+            self.require_configured_egress,
+            |preflight| -> Result<RemoteEffectOutcome, BridgeError> {
+                let client = self.effective_client(preflight.http_egress.as_ref())?;
+                client
+                    .reconcile(&preflight.idempotency_key, &preflight.content_digest)
+                    .map_err(BridgeError::from)
+            },
+        );
+        let remote_outcome =
+            Self::map_admitted_bridge_result(admitted_remote, "unknown", |outcome| outcome)?;
         Self::finalize_reconcile_remote_outcome(
             action_id,
             event_id,
@@ -1135,10 +1147,8 @@ impl TrustLoopbackEffectBridge {
     }
 
     /// Direct `RootStore`-backed read-only reconciliation for a Trust action in
-    /// state `unknown` (used by `swarm-rust trust effect-bridge reconcile`).
-    /// Enforces identical pre-socket engine admission (including persisted
-    /// `http_egress` policy, `unknown_reconcile_seconds`, and `effect` Biba `I2`
-    /// authority) and never emits `POST /effects`.
+    /// state `unknown` without pinning a contract revision (convenience wrapper
+    /// over [`Self::reconcile_unknown_at_revision_on_root`]).
     pub fn reconcile_unknown_on_root(
         &self,
         root: &std::path::Path,
@@ -1146,61 +1156,45 @@ impl TrustLoopbackEffectBridge {
         event_id: &str,
         action_id: &str,
     ) -> Result<BridgeOutcome, BridgeError> {
+        self.reconcile_unknown_at_revision_on_root(root, effect_token, event_id, action_id, None)
+    }
+
+    /// Direct `RootStore`-backed read-only reconciliation for a Trust action in
+    /// state `unknown` (used by `swarm-rust trust effect-bridge reconcile`),
+    /// holding Trust's shared reservation (`reserve_trust(false)`) across full
+    /// last-use admission (optional `expected_revision`, persisted
+    /// `http_egress`, `unknown_reconcile_seconds`, `effect` Biba `I2`
+    /// authority) and `GET /receipts/{key}`. Never emits `POST /effects`.
+    pub fn reconcile_unknown_at_revision_on_root(
+        &self,
+        root: &std::path::Path,
+        effect_token: &str,
+        event_id: &str,
+        action_id: &str,
+        expected_revision: Option<i64>,
+    ) -> Result<BridgeOutcome, BridgeError> {
         use swarm_engine::{RootStore, TrustEffectAdmissionError as AdmErr};
         Self::validate_root_inputs(effect_token, event_id, action_id)?;
         let store = RootStore::open(root, false).map_err(|err| BridgeError::AdmissionRefused {
             code: AdmErr::<()>::root_code_chain(&err),
         })?;
-        let preflight_res = store.trust_preflight_effect_bridge_for_port(
-            "reconcile",
+        let result = store.with_trust_effect_bridge_reconcile_for_port(
+            effect_token,
             action_id,
             event_id,
-            effect_token,
+            expected_revision,
             Some(self.peer_address.port()),
             self.require_configured_egress,
+            |preflight| -> Result<RemoteEffectOutcome, BridgeError> {
+                let client = self.effective_client(preflight.http_egress.as_ref())?;
+                client
+                    .reconcile(&preflight.idempotency_key, &preflight.content_digest)
+                    .map_err(BridgeError::from)
+            },
         );
-        let preflight = match (preflight_res, store.close()) {
-            (Ok(Ok(preflight)), Ok(())) => preflight,
-            (Ok(Err(refusal)), Ok(())) => return Err(Self::map_preflight_refusal(refusal)),
-            (Ok(Err(refusal)), Err(cleanup)) => {
-                return Err(BridgeError::AdmissionRefused {
-                    code: format!(
-                        "{}+{}",
-                        refusal.code(),
-                        AdmErr::<()>::root_code_chain(&cleanup)
-                    ),
-                });
-            }
-            (Ok(Ok(_)), Err(cleanup)) => {
-                return Err(BridgeError::AdmissionRefused {
-                    code: AdmErr::<()>::root_code_chain(&cleanup),
-                });
-            }
-            (Err(err), Ok(())) => {
-                if AdmErr::<()>::is_authorization_refusal(&err) {
-                    return Err(BridgeError::EffectUnauthorized {
-                        code: AdmErr::<()>::root_code_chain(&err),
-                    });
-                }
-                return Err(BridgeError::TrustPreflightError {
-                    code: AdmErr::<()>::root_code_chain(&err),
-                });
-            }
-            (Err(err), Err(cleanup)) => {
-                return Err(BridgeError::AdmissionRefused {
-                    code: format!(
-                        "{}+{}",
-                        AdmErr::<()>::root_code_chain(&err),
-                        AdmErr::<()>::root_code_chain(&cleanup)
-                    ),
-                });
-            }
-        };
-        let client = self.effective_client(preflight.http_egress.as_ref())?;
-        let remote_outcome = client.reconcile(
-            preflight.idempotency_key.as_str(),
-            preflight.content_digest.as_str(),
-        )?;
+        let admitted_remote = Self::join_root_admission_close(result, store.close());
+        let remote_outcome =
+            Self::map_admitted_bridge_result(admitted_remote, "unknown", |outcome| outcome)?;
         Self::finalize_reconcile_remote_outcome(
             action_id,
             event_id,
@@ -1395,12 +1389,18 @@ impl TrustLoopbackEffectBridge {
             Ok(Ok(preflight)) => Ok(preflight),
             Ok(Err(refusal)) => Err(Self::map_preflight_refusal(refusal)),
             Err(AdmErr::Refused(err)) => {
-                if matches!(err, RootStoreError::Refused("trust-bridge-operation-grant-access")) {
+                if matches!(
+                    err,
+                    RootStoreError::Refused("trust-bridge-operation-grant-access")
+                ) {
                     return Err(BridgeError::OperationUnsupported {
                         operation: "grant-access".to_owned(),
                     });
                 }
-                if matches!(err, RootStoreError::Refused("trust-bridge-connector-unsupported")) {
+                if matches!(
+                    err,
+                    RootStoreError::Refused("trust-bridge-connector-unsupported")
+                ) {
                     return Err(BridgeError::OperationUnsupported {
                         operation: "unsupported-connector".to_owned(),
                     });
@@ -1492,6 +1492,99 @@ impl TrustLoopbackEffectBridge {
         }
     }
 
+    fn map_admitted_bridge_result<T, F>(
+        admitted_remote: Result<
+            Result<Result<T, BridgeError>, swarm_engine::TrustBridgePreflightRefusal>,
+            swarm_engine::TrustEffectAdmissionError<
+                Result<Result<T, BridgeError>, swarm_engine::TrustBridgePreflightRefusal>,
+            >,
+        >,
+        expected_state: &'static str,
+        extract_remote: F,
+    ) -> Result<T, BridgeError>
+    where
+        F: FnOnce(T) -> RemoteEffectOutcome,
+    {
+        use swarm_engine::{RootStoreError, TrustEffectAdmissionError as AdmErr};
+        match admitted_remote {
+            Ok(Ok(Ok(value))) => Ok(value),
+            Ok(Ok(Err(err))) => Err(err),
+            Ok(Err(refusal)) => Err(Self::map_preflight_refusal(refusal)),
+            Err(AdmErr::ActionNotFound) => Err(BridgeError::ActionNotFound),
+            Err(AdmErr::ActionStateInvalid { .. }) => Err(BridgeError::ActionStateInvalid {
+                expected: expected_state,
+            }),
+            Err(AdmErr::RevisionMismatch { expected, actual }) => {
+                Err(BridgeError::RevisionChanged { expected, actual })
+            }
+            Err(AdmErr::MandateUnavailable { reason }) => {
+                Err(BridgeError::MandateUnavailable { reason })
+            }
+            Err(AdmErr::Refused(err)) => {
+                if matches!(
+                    err,
+                    RootStoreError::Refused("trust-bridge-operation-grant-access")
+                ) {
+                    return Err(BridgeError::OperationUnsupported {
+                        operation: "grant-access".to_owned(),
+                    });
+                }
+                if matches!(
+                    err,
+                    RootStoreError::Refused("trust-bridge-connector-unsupported")
+                ) {
+                    return Err(BridgeError::OperationUnsupported {
+                        operation: "unsupported-connector".to_owned(),
+                    });
+                }
+                if AdmErr::<()>::is_authorization_refusal(&err) {
+                    return Err(BridgeError::EffectUnauthorized {
+                        code: AdmErr::<()>::root_code_chain(&err),
+                    });
+                }
+                Err(BridgeError::AdmissionRefused {
+                    code: AdmErr::<()>::root_code_chain(&err),
+                })
+            }
+            Err(AdmErr::RefusedWithCleanup { primary, cleanup }) => {
+                Err(BridgeError::AdmissionRefused {
+                    code: format!(
+                        "{}+{}",
+                        primary.safe_code_chain(),
+                        AdmErr::<()>::root_code_chain(&cleanup)
+                    ),
+                })
+            }
+            Err(AdmErr::CloseFailedAfterUse {
+                outcome: Ok(Ok(value)),
+                cause,
+            }) => Err(BridgeError::TrustSyncFailedAfterRemote {
+                remote_outcome: extract_remote(value),
+                trust_code: AdmErr::<()>::root_code_chain(&cause),
+            }),
+            Err(AdmErr::CloseFailedAfterUse {
+                outcome: Ok(Err(pre_io_err)),
+                cause,
+            }) => Err(BridgeError::AdmissionRefused {
+                code: format!(
+                    "{}+{}",
+                    pre_io_err.code(),
+                    AdmErr::<()>::root_code_chain(&cause)
+                ),
+            }),
+            Err(AdmErr::CloseFailedAfterUse {
+                outcome: Err(refusal),
+                cause,
+            }) => Err(BridgeError::AdmissionRefused {
+                code: format!(
+                    "{}+{}",
+                    refusal.code(),
+                    AdmErr::<()>::root_code_chain(&cause)
+                ),
+            }),
+        }
+    }
+
     fn validate_root_inputs(
         effect_token: &str,
         event_id: &str,
@@ -1568,30 +1661,6 @@ impl TrustLoopbackEffectBridge {
             return Err(BridgeError::InvalidActionId);
         }
         Ok(())
-    }
-
-    fn run_engine_preflight(
-        &self,
-        service: &crate::NativeHttpService,
-        op: &'static str,
-        action_id: &str,
-        event_id: &str,
-        effect_token: &str,
-    ) -> Result<swarm_engine::TrustBridgePreflight, BridgeError> {
-        match service.preflight_trust_effect_bridge(
-            op,
-            action_id,
-            event_id,
-            effect_token,
-            Some(self.peer_address.port()),
-            self.require_configured_egress,
-        ) {
-            Ok(Ok(preflight)) => Ok(preflight),
-            Ok(Err(refusal)) => Err(Self::map_preflight_refusal(refusal)),
-            Err(err) => Err(BridgeError::TrustPreflightError {
-                code: err.code().to_owned(),
-            }),
-        }
     }
 
     fn verify_native_session(
