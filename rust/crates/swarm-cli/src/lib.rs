@@ -1485,6 +1485,9 @@ fn execute_work(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
     } else {
         swarm_engine::WorkViewLanguage::French
     };
+    if kind == "resume" {
+        return work_reader::resume(a, out, id, language);
+    }
     if kind == "work.show" {
         return work_reader::serve(a, out, id, |store| {
             let view = store.inspect_work_view(id, language).map_err(|e| CliError::Root(Box::new(e)))?;
@@ -1534,7 +1537,7 @@ fn execute_work(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
 
             (work.id, Some(work.revision))
         } else {
-            (id.to_owned(), None)
+            return Err(CliError::Usage);
         };
         let view = store.render_work_view(&selected, revision, language)
         .map_err(root_error)?;
