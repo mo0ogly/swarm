@@ -97,6 +97,8 @@ pub(crate) struct ConfigChange {
     pub role_separation:Option<super::separation::RoleSeparation>,
     #[serde(default,deserialize_with="super::http_idempotency::present")]
     pub http_idempotency:Option<super::http_idempotency::HttpIdempotencyPolicy>,
+    #[serde(default,deserialize_with="super::http_egress::present")]
+    pub http_egress:Option<super::http_egress::HttpEgressPolicy>,
     pub schema_version: i64,
     pub event_id: String,
     pub expected_revision: i64,
@@ -171,6 +173,7 @@ impl ConfigChange {
                 "reason",
                 "role_separation",
                 "http_idempotency",
+                "http_egress",
             ],
         )?;
         Ok(c)

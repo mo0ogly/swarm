@@ -34,9 +34,10 @@ pub use native_task_scope::NativeTaskScope;
 mod trust;
 #[cfg(unix)]
 pub use trust::{
-    CheckpointUpdate, PublicCheckpointRetention, TrustBridgePreflight,
+    CheckpointUpdate, HttpEgressPolicy, PublicCheckpointRetention, TrustBridgePreflight,
     TrustBridgePreflightRefusal, TrustError, TrustPostRemoteRecoveryPreflight, TrustReply,
-    digest_trust, verify_public_trust,
+    HTTP_EGRESS_MAX_ALLOWED_PORTS, HTTP_EGRESS_MAX_IO_TIMEOUT_MS, digest_trust,
+    verify_public_trust,
     verify_public_trust_checkpoint, verify_trust,
 };
 #[cfg(target_os = "linux")]

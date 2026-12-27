@@ -473,9 +473,12 @@ fn h05_r2_01_post_unlock_revocation_race_surfaces_trust_denied_and_recovers_read
 
     let svc_rev = Arc::clone(&h.service);
     let auth_rev = h.authority();
+    let rev_completed = Arc::new(AtomicBool::new(false));
+    let rev_completed_bg = Arc::clone(&rev_completed);
     let (rev_done_tx, rev_done_rx) = mpsc::channel();
     peer.set_next_post("rcpt-post-unlock", move || {
         let (queued_tx, queued_rx) = mpsc::channel();
+        let rev_flag = Arc::clone(&rev_completed_bg);
         thread::spawn(move || {
             queued_tx.send(()).unwrap();
             let res = Harness::trust_call_on(
@@ -490,12 +493,17 @@ fn h05_r2_01_post_unlock_revocation_race_surfaces_trust_denied_and_recovers_read
                 }),
                 ADMIN,
             );
+            rev_flag.store(true, Ordering::SeqCst);
             rev_done_tx.send(res).unwrap();
         });
         queued_rx.recv().unwrap();
         // Give the revocation thread time to park on flock(LOCK_EX) before
         // the peer sends HTTP 201 and commit_approved releases LOCK_SH.
         thread::sleep(Duration::from_millis(80));
+        assert!(
+            !rev_completed_bg.load(Ordering::SeqCst),
+            "mandate-revoke must remain blocked on LOCK_EX while LOCK_SH is held"
+        );
     });
 
     let err = bridge
@@ -1061,6 +1069,46 @@ fn h05_r2_04_recovery_enforces_session_auth_event_id_role_separation_integrity_a
     assert!(
         matches!(tamper_err, BridgeError::AdmissionRefused { ref code } if code == "trust-proof-integrity"),
         "expected AdmissionRefused(trust-proof-integrity), got {tamper_err:?}"
+    );
+
+    // 8. Policy-governed bridge fails closed (`EgressDisabled`) pre-socket when
+    // `http_egress` is not configured on the Root (PR #314 parity on recovery).
+    let policy_bridge = TrustLoopbackEffectBridge::for_policy_peer(peer.addr).unwrap();
+    assert_eq!(
+        policy_bridge
+            .recover_approved_after_sync_failure(
+                &h_sep.service,
+                &h_sep.authority,
+                SESSION,
+                ADMIN,
+                "ev-g-egress-disabled",
+                &sep_id,
+            )
+            .unwrap_err(),
+        BridgeError::RoleSeparationConflict
+    );
+    let h_egress = Harness::new("h05-r2-04-egress-");
+    h_egress.create_mandate("m-eg", "invoice/eg", 500, "supplier-eg");
+    let (eg_id, _) = h_egress.request_and_approve(
+        "eg",
+        "m-eg",
+        "invoice/eg",
+        50,
+        "supplier-eg",
+        "h05-r2-key-eg",
+    );
+    assert_eq!(
+        policy_bridge
+            .recover_approved_after_sync_failure(
+                &h_egress.service,
+                &h_egress.authority,
+                SESSION,
+                ADMIN,
+                "ev-g-egress-off",
+                &eg_id,
+            )
+            .unwrap_err(),
+        BridgeError::EgressDisabled
     );
 
     assert_eq!(peer.counts(), (0, 0), "every negative guard must refuse with 0 TCP");

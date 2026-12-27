@@ -511,6 +511,37 @@ impl RootStore {
     where
         F: FnOnce(&trust::TrustBridgePreflight) -> T,
     {
+        self.with_trust_effect_bridge_commit_for_port(
+            token,
+            action_id,
+            event_id,
+            expected_revision,
+            None,
+            false,
+            sink,
+        )
+    }
+
+    /// Execute one bounded loopback-bridge `commit` sink under a held shared
+    /// Trust reservation (`reserve_trust(false)`), combining full preflight,
+    /// auth-before-revision `expected_revision`, and persisted `http_egress`
+    /// enablement + loopback port allowlist checks before invoking `sink`.
+    pub fn with_trust_effect_bridge_commit_for_port<T, F>(
+        &self,
+        token: &str,
+        action_id: &str,
+        event_id: &str,
+        expected_revision: Option<i64>,
+        peer_port: Option<u16>,
+        require_configured_egress: bool,
+        sink: F,
+    ) -> Result<
+        Result<T, trust::TrustBridgePreflightRefusal>,
+        TrustEffectAdmissionError<Result<T, trust::TrustBridgePreflightRefusal>>,
+    >
+    where
+        F: FnOnce(&trust::TrustBridgePreflight) -> T,
+    {
         type BridgeErr<T> =
             TrustEffectAdmissionError<Result<T, trust::TrustBridgePreflightRefusal>>;
         if !swarm_identity_contract::name(action_id.as_bytes()) {
@@ -570,6 +601,8 @@ impl RootStore {
                 event_id,
                 Source::Local(token),
                 OffsetDateTime::now_utc(),
+                peer_port,
+                require_configured_egress,
             )
             .map_err(|e| {
                 if matches!(e, E::Unsupported("trust-bridge-connector-unsupported")) {
@@ -640,6 +673,28 @@ impl RootStore {
         Result<trust::TrustBridgePreflight, trust::TrustBridgePreflightRefusal>,
         R,
     > {
+        self.trust_preflight_effect_bridge_for_port(op, action_id, event_id, token, None, false)
+    }
+    /// Atomic read-only preflight for `TrustLoopbackEffectBridge` including
+    /// persisted `http_egress` gate and loopback port allowlist verification
+    /// under one shared Trust reservation bound to the opened Root instance.
+    ///
+    /// When `require_configured_egress` is `true`, an omitted `http_egress`
+    /// block refuses fail-closed with `TrustBridgePreflightRefusal::EgressDisabled`.
+    /// When `http_egress` is present, both `enabled == true` and `peer_port`
+    /// membership in `allowed_loopback_ports` are enforced before any TCP IO.
+    pub fn trust_preflight_effect_bridge_for_port(
+        &self,
+        op: &str,
+        action_id: &str,
+        event_id: &str,
+        token: &str,
+        peer_port: Option<u16>,
+        require_configured_egress: bool,
+    ) -> Result<
+        Result<trust::TrustBridgePreflight, trust::TrustBridgePreflightRefusal>,
+        R,
+    > {
         let initial = self.instance()?;
         let reservation = self.directory.reserve_trust(false).map_err(R::Storage)?;
         let result = (|| {
@@ -659,6 +714,8 @@ impl RootStore {
                 event_id,
                 Source::Local(token),
                 OffsetDateTime::now_utc(),
+                peer_port,
+                require_configured_egress,
             )
             .map_err(failure)
         })();
@@ -680,6 +737,8 @@ impl RootStore {
         action_id: &str,
         event_id: &str,
         token: &str,
+        peer_port: Option<u16>,
+        require_configured_egress: bool,
     ) -> Result<
         Result<trust::TrustPostRemoteRecoveryPreflight, trust::TrustBridgePreflightRefusal>,
         TrustEffectAdmissionError<()>,
@@ -722,6 +781,8 @@ impl RootStore {
                 event_id,
                 Source::Local(token),
                 OffsetDateTime::now_utc(),
+                peer_port,
+                require_configured_egress,
             )
             .map_err(|e| {
                 if matches!(e, E::Unsupported("trust-bridge-connector-unsupported")) {
@@ -1142,7 +1203,7 @@ mod tests {
             trust::TrustBridgePreflightRefusal::EventAlreadyUsed.code(),
             "trust-bridge-event-already-used"
         );
-        // H05-R2-03 guard: std::error::Error traversal and non-collapsing code()
+        // H05-R2-04 guard: std::error::Error traversal and non-collapsing code()
         // on Refused(RootStoreError::Cleanup { .. }).
         let refused_cleanup: TrustEffectAdmissionError<()> =
             TrustEffectAdmissionError::Refused(R::Cleanup {

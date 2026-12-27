@@ -5,8 +5,9 @@
 [Authority diagram](../../../diagrams/identity-authority-en.mmd)
 
 Strictly separate from the experimental Swarm-Lite track (`H05-Geoffrey-Lite-R1`,
-tracked independently). Git base: `origin/main`
-(`f42986e4554a45404787ebc7ed75cd6a7c4dce56`), isolated branch
+tracked independently). Initial Git base: `origin/main`
+(`f42986e4554a45404787ebc7ed75cd6a7c4dce56`), unified onto `origin/main`
+(`cbabace1`, including PR #314 persisted `http_egress` policy), isolated branch
 `apex/h05-geoffrey-swarm-r2`.
 
 ## Residual Problem (Gap 2) and Reproduced Defect

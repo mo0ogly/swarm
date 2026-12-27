@@ -5,8 +5,9 @@
 [Schéma d’autorité](../../diagrams/identity-authority-fr.mmd)
 
 Périmètre strictement distinct du volet expérimental Swarm-Lite
-(`H05-Geoffrey-Lite-R1`, suivi séparément). Base Git : `origin/main`
-(`f42986e4554a45404787ebc7ed75cd6a7c4dce56`), branche isolée
+(`H05-Geoffrey-Lite-R1`, suivi séparément). Base Git initiale : `origin/main`
+(`f42986e4554a45404787ebc7ed75cd6a7c4dce56`), unifiée sur `origin/main`
+(`cbabace1`, incluant PR #314 politique persistée `http_egress`), branche isolée
 `apex/h05-geoffrey-swarm-r2`.
 
 ## Problème résiduel (Gap 2) et défaut reproduit
