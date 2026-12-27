@@ -93,6 +93,38 @@ class NativeOutcomeRetention(unittest.TestCase):
                     outcomes.execute(['inert-not-executed'],out=out,name='cargo',admission=gate,publish=profile.publish,digest=profile.digest,failure_code='fixture-nonzero')
             value=outcomes.failure_document(caught.exception);self.assertIsNone(value['native_outcome']['subprocess']['returncode']);self.assertTrue(value['native_outcome']['subprocess']['execution_attempted'])
             self.assertIn('fixture-spawn-outcome-unknown',json.dumps(value));self.assertIn('fixture-post-admission-change',json.dumps(value))
+    def test_install_candidate_honors_explicit_output_and_refuses_overlap(self):
+        """Passing --output with --install-candidate persists receipts at --output.
+
+        Without --output, .cache/local-delivery remains the default for build.sh.
+        Overlapping --output and --install-candidate paths refuse before build().
+        """
+        import io
+        with tempfile.TemporaryDirectory(prefix='native-cli-output-',dir=fixture_area()) as directory:
+            root=Path(directory);target=root/'target';explicit_out=root/'permanent-receipt';candidate=root/'candidate-bin';built=root/'frozen-bin';built.write_bytes(b'inert-candidate-bytes')
+            calls=[]
+            def fake_build(build_root,proof_dir,build_target,version):
+                calls.append((build_root,proof_dir,build_target,version))
+                proof_dir.mkdir(parents=True,exist_ok=True);(proof_dir/'result.json').write_text('{"status":"VERIFIED_NATIVE_CANDIDATE"}\n')
+                return dict(status='VERIFIED_NATIVE_CANDIDATE',binary=str(built),profile=str(proof_dir/'profile/result.json'))
+            with patch.object(builder,'build',side_effect=fake_build),patch('sys.stdout',new_callable=io.StringIO) as out_buf:
+                builder.main(['--root',str(root),'--output',str(explicit_out),'--target-dir',str(target),'--version','v0.1.1-dev.521','--install-candidate',str(candidate)])
+            self.assertEqual(len(calls),1);self.assertEqual(calls[0][1],explicit_out.resolve())
+            self.assertTrue((explicit_out/'result.json').is_file());self.assertEqual(candidate.read_bytes(),b'inert-candidate-bytes')
+            self.assertEqual(candidate.stat().st_mode&0o777,0o700);self.assertFalse((root/'.cache/local-delivery').exists())
+            payload=json.loads(out_buf.getvalue());self.assertEqual(payload['profile'],str(explicit_out.resolve()/'profile/result.json'))
+            # Default build.sh path (no --output) continues using .cache/local-delivery/build-sh-*/build.
+            default_candidate=root/'default-candidate-bin'
+            with patch.object(builder,'build',side_effect=fake_build),patch('sys.stdout',new_callable=io.StringIO):
+                builder.main(['--root',str(root),'--target-dir',str(target),'--version','devel','--install-candidate',str(default_candidate)])
+            self.assertEqual(len(calls),2);self.assertEqual(calls[1][1].parent.parent,(root/'.cache/local-delivery').resolve());self.assertEqual(default_candidate.read_bytes(),b'inert-candidate-bytes')
+            # Overlapping paths (identical, child, or parent) refuse with exit 2 and never call build().
+            for bad_out,bad_cand in [(root/'same',root/'same'),(root/'wrap',root/'wrap/bin'),(root/'wrap/proof',root/'wrap')]:
+                with self.subTest(bad_out=bad_out,bad_cand=bad_cand),patch.object(builder,'build',side_effect=fake_build),patch('sys.stderr',new_callable=io.StringIO):
+                    with self.assertRaises(SystemExit) as exited:
+                        builder.main(['--root',str(root),'--output',str(bad_out),'--target-dir',str(target),'--install-candidate',str(bad_cand)])
+                    self.assertEqual(exited.exception.code,2)
+            self.assertEqual(len(calls),2)
 
 
 
