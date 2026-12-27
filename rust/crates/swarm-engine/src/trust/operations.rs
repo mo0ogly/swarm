@@ -1643,13 +1643,19 @@ pub(crate) fn preflight_effect_bridge<'a>(
 /// Mirrors the exact admission checks of `preflight_effect_bridge("commit")`
 /// (proof chain, supported policy, actor authentication, `effect` role + Biba
 /// `I2` invoke, `native_admission`, unused `event_id`, `bound_action`,
-/// `separation::conflict`, `local-ledger-simulation` connector, `state ==
-/// "approved"`, absence of prior connector receipt, approval/separation
-/// invariants) WITHOUT failing pre-socket on a mandate revoked during Gap 2:
-/// instead, `mandate_unavailable_reason` reports `Some(reason)` so the bridge
-/// can observe read-only `GET /receipts/{key}` without ever calling `POST
-/// /effects` or local `commit`. When the mandate is still active (`None`),
+/// `separation::conflict`, `local-ledger-simulation` connector, persisted
+/// `http_egress` enablement and loopback `peer_port` allowlist under
+/// `require_configured_egress`, `state == "approved"`, absence of prior
+/// connector receipt, approval/separation invariants) WITHOUT failing
+/// pre-socket on a mandate revoked during Gap 2: instead,
+/// `mandate_unavailable_reason` reports `Some(reason)` so the bridge can
+/// observe read-only `GET /receipts/{key}` without ever calling `POST /effects`
+/// or local `commit`. When the mandate is still active (`None`),
 /// `data_policy::action_admission` is also enforced pre-socket.
+///
+/// Inputs: `peer_port` identifies the target loopback port checked against
+/// `st.http_egress.allowed_loopback_ports`; when `require_configured_egress` is
+/// true, an absent `st.http_egress` fails closed with `EgressDisabled`.
 pub(crate) fn preflight_post_remote_recovery<'a>(
     st: &State,
     action_id: &str,
