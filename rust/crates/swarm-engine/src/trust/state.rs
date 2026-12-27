@@ -20,6 +20,8 @@ pub(crate) struct State {
     pub role_separation:Option<super::separation::RoleSeparation>,
     #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="super::http_idempotency::present")]
     pub http_idempotency:Option<super::http_idempotency::HttpIdempotencyPolicy>,
+    #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="super::http_egress::present")]
+    pub http_egress:Option<super::http_egress::HttpEgressPolicy>,
     pub schema_version: i64,
     pub revision: i64,
     pub policy: TrustPolicy,
@@ -62,6 +64,7 @@ impl State {
                 "confidentiality",
                 "role_separation",
                 "http_idempotency",
+                "http_egress",
                 "public_evidence_registry",
                 "revision",
                 "policy",
@@ -88,6 +91,7 @@ impl State {
             confidentiality:None,
             role_separation:None,
             http_idempotency:None,
+            http_egress:None,
             public_evidence_registry:None,
             schema_version: 1,
             revision: 0,
@@ -138,6 +142,7 @@ impl State {
         }
         if let Some(policy)=&self.role_separation{policy.validate(&self.identities)?;}
         if let Some(policy)=&self.http_idempotency{policy.validate()?;}
+        if let Some(policy)=&self.http_egress{policy.validate()?;}
         let decisions:Vec<_>=self.evidence.iter().filter(|e|matches!(e.kind.as_str(),"evidence-key-prepare"|"evidence-key-activate"|"evidence-key-revoke")).collect();
         if let Some(registry)=&self.public_evidence_registry{
             registry.validate()?;
@@ -279,9 +284,10 @@ impl State {
         for (name, raw) in self.controls()? {
             view[&name] = serde_json::from_str(raw.raw())?;
         }
-        view["policy_bounds"] = serde_json::json!({"mandate_ttl_seconds":{"min":0,"max":9223372036_i64},"unknown_reconcile_seconds":{"min":0,"max":9223372036_i64},"evidence_retention_days":{"min":1,"max":9007199254740991_i64},"state_max_bytes":8388608,"command_max_bytes":crate::COMMAND_INPUT_MAX_BYTES,"proof_key_bytes":32});
+        view["policy_bounds"] = serde_json::json!({"mandate_ttl_seconds":{"min":0,"max":9223372036_i64},"unknown_reconcile_seconds":{"min":0,"max":9223372036_i64},"evidence_retention_days":{"min":1,"max":9007199254740991_i64},"state_max_bytes":8388608,"command_max_bytes":crate::COMMAND_INPUT_MAX_BYTES,"proof_key_bytes":32,"http_egress":{"max_allowed_ports":super::http_egress::HTTP_EGRESS_MAX_ALLOWED_PORTS,"io_timeout_ms":{"min":1,"max":super::http_egress::HTTP_EGRESS_MAX_IO_TIMEOUT_MS},"loopback_only":true}});
         if let Some(policy)=&self.role_separation{view["role_separation"]=serde_json::to_value(policy)?;}
         if let Some(policy)=&self.http_idempotency{view["http_idempotency"]=serde_json::to_value(policy)?;}
+        if let Some(policy)=&self.http_egress{view["http_egress"]=serde_json::to_value(policy)?;}
         if let Some(registry)=&self.public_evidence_registry{view["public_evidence_registry"]=serde_json::to_value(registry)?;}
         Ok(view)
     }

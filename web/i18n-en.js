@@ -7494,5 +7494,12 @@ globalThis.SwarmEnglish = {
   "Rapport non vérifié.": "Report not verified.",
   "Conflit HTTP Idempotency-Key (requête discordante avec en-tête)": "HTTP Idempotency-Key conflict (discordant request with header)",
   "409 Conflict (défaut historique)": "409 Conflict (historical default)",
-  "422 Unprocessable Entity (opt-in IETF HTTPAPI -09)": "422 Unprocessable Entity (IETF HTTPAPI -09 opt-in)"
+  "422 Unprocessable Entity (opt-in IETF HTTPAPI -09)": "422 Unprocessable Entity (IETF HTTPAPI -09 opt-in)",
+  "Connecteur HTTP loopback (egress)": "Loopback HTTP connector (egress)",
+  "Boucle locale uniquement : aucune sortie internet distante. Désactivé par défaut (fail-closed) ; si actif, exige au moins un port loopback autorisé et un délai IO positif (bornes techniques : 64 ports max, 300000 ms max).": "Loopback only: no remote internet egress. Disabled by default (fail-closed); when enabled, requires at least one allowed loopback port and a positive IO timeout (technical bounds: max 64 ports, max 300000 ms).",
+  "Autoriser le pont HTTP loopback pour les effets approuvés": "Allow loopback HTTP bridge for approved effects",
+  "Ports loopback autorisés (séparés par des virgules, ex. 8080, 9090)": "Allowed loopback ports (comma-separated, e.g. 8080, 9090)",
+  "Délai IO du connecteur en millisecondes (0 autorisé seulement si désactivé)": "Connector IO timeout in milliseconds (0 allowed only when disabled)",
+  "Exiger l’écho de l’en-tête Idempotency-Key dans la réponse du pair": "Require echoed Idempotency-Key header in peer response",
+  "Ports loopback invalides : fournir des entiers séparés par des virgules": "Invalid loopback ports: provide comma-separated integers"
 };

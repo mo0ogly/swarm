@@ -8,6 +8,7 @@ pub(crate) mod confidentiality;
 pub(crate) mod data_policy;
 pub(crate) mod extensions;
 pub mod error;
+pub(crate) mod http_egress;
 pub(crate) mod http_idempotency;
 pub(crate) mod json;
 pub(crate) mod operations;
@@ -19,6 +20,9 @@ pub(crate) mod separation;
 pub(crate) mod security;
 pub(crate) mod state;
 pub use error::TrustError;
+pub use http_egress::{
+    HttpEgressPolicy, HTTP_EGRESS_MAX_ALLOWED_PORTS, HTTP_EGRESS_MAX_IO_TIMEOUT_MS,
+};
 pub use operations::{TrustBridgePreflight, TrustBridgePreflightRefusal};
 pub use public_evidence::{
     CheckpointUpdate, PublicCheckpointRetention,

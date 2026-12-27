@@ -7,6 +7,7 @@ let state=null,csrf='',proposal=null,busy=false,focus=null,initialAdminPending=t
 let roleTouched=false;
 let signingTouched=false;
 let idempotencyTouched=false;
+let egressTouched=false;
 const keyStates={prepared:'Préparée',active:'Active',retired:'Retirée',revoked:'Révoquée'};
 /** Availability guides gestures only; authoritative rights stay server-side. */
 function syncGovernance(){
@@ -91,7 +92,7 @@ function roleProposal(){
 const labels={mandate_id:'Mandat',subject:'Sujet',resource:'Ressource',max_amount_minor:'Plafond en unités mineures',amount_minor:'Montant en unités mineures',currency:'Devise',beneficiary:'Bénéficiaire',idempotency_key:'Clé d’idempotence',action_id:'Action',content_digest:'Empreinte exacte',mandate_ttl_seconds:'Durée du mandat en secondes — 0 sans échéance',unknown_reconcile_seconds:'Délai de réconciliation en secondes — 0 immédiat',evidence_retention_days:'Conservation des preuves en jours — minimum 1'};
 const shapes={'mandate-create':['mandate_id','subject','resource','max_amount_minor','currency','beneficiary'],request:['mandate_id','resource','amount_minor','currency','beneficiary','idempotency_key'],approve:['action_id','mandate_id','content_digest','resource','amount_minor','currency','beneficiary'],commit:['action_id'],reconcile:['action_id'],'direct-write':['resource']};
 const statusLabels={pending_approval:'Approbation requise',approved:'Approuvée',committed:'Engagée',unknown:'Résultat incertain',reconciled:'Réconciliée',denied:'Refusée'},opLabels={approve:'Approuver',commit:'Engager l’effet simulé',reconcile:'Réconcilier'};
-const numeric=new Set(['key_ttl_seconds','max_amount_minor','amount_minor',...Object.keys(labels).filter(k=>k.endsWith('_seconds')||k.endsWith('_days'))]);
+const numeric=new Set(['key_ttl_seconds','max_amount_minor','amount_minor','io_timeout_ms',...Object.keys(labels).filter(k=>k.endsWith('_seconds')||k.endsWith('_days'))]);
 /** Render editable fields with text semantics; integers are encoded later from
  * validated decimal strings, never rounded by JavaScript Number. */
 function fields(container,keys,prefix,values={}){$(container).replaceChildren();for(const key of keys){const label=document.createElement('label'),span=document.createElement('span'),input=document.createElement('input');span.textContent=t(labels[key]);input.id=prefix+key;input.value=values[key]===undefined?'':String(values[key]);if(numeric.has(key))input.inputMode='numeric';label.append(span,input);$(container).append(label);}}
@@ -159,21 +160,58 @@ function initializeInlineAdmin(){if(initialAdminPending&&initialReadReady&&inlin
 /** A delayed workbench mount may follow the initial read. Surface a DOM/render
  * error in the form and require explicit readback; never silently retry. */
 document.addEventListener('swarm-trust-layout-ready',()=>{try{initializeInlineAdmin();}catch(e){$('admin-message').textContent=e.message+' — '+t('Vérifier l’état avant reprise');}});
+/** Hydrate the persisted loopback HTTP egress fields from the last `show`
+ * projection without inventing defaults or mutating state.
+ * @returns {void} */
+function egressSettings(){
+ const p=state.http_egress;
+ if(!$('trust-http-egress-enabled'))return;
+ $('trust-http-egress-enabled').checked=p?.enabled===true;
+ $('trust-http-egress-ports').value=Array.isArray(p?.allowed_loopback_ports)?p.allowed_loopback_ports.join(', '):'';
+ $('trust-http-egress-timeout-ms').value=p?.io_timeout_ms===undefined?'0':String(p.io_timeout_ms);
+ $('trust-http-egress-require-echo').checked=p?.require_idempotency_key_echo===true;
+ egressTouched=false;
+}
+/** Parse the explicit operator loopback HTTP egress proposal without coercing
+ * invalid tokens to zero; authoritative range/uniqueness checks stay in engine.
+ * @returns {{enabled:boolean,allowed_loopback_ports:number[],io_timeout_ms:string,require_idempotency_key_echo:boolean}} */
+function egressProposal(){
+ const rawPorts=$('trust-http-egress-ports').value.trim();
+ const ports=[];
+ if(rawPorts){
+  for(const token of rawPorts.split(',')){
+   const part=token.trim();
+   if(!/^(0|[1-9][0-9]*)$/.test(part))throw Error(t('Ports loopback invalides : fournir des entiers séparés par des virgules'));
+   const n=Number(part);
+   if(!Number.isSafeInteger(n)||n>65535)throw Error(t('Ports loopback invalides : fournir des entiers séparés par des virgules'));
+   ports.push(n);
+  }
+ }
+ const timeoutRaw=$('trust-http-egress-timeout-ms').value.trim();
+ return {
+  enabled:$('trust-http-egress-enabled').checked,
+  allowed_loopback_ports:ports,
+  io_timeout_ms:timeoutRaw===''?'0':timeoutRaw,
+  require_idempotency_key_echo:$('trust-http-egress-require-echo').checked
+ };
+}
 /** Fill the configuration form from the last `show` projection: policy fields,
- * separation, HTTP idempotency conflict status, roles, identities and signing. Drops any pending preview and
+ * separation, HTTP idempotency conflict status, HTTP egress policy, roles, identities and signing. Drops any pending preview and
  * the private identities JSON. In the dialog the admin token is cleared too
  * (a new opening is a new gesture); inline, the typed token stays in page
  * memory until navigation. No request; `state` must already be loaded.
  * Consumes initial hydration before changing fields; a failure requires an
  * explicit readback, never another automatic refill.
  * @returns {void} */
-function adminForm(){initialAdminPending=false;focus=$('admin');proposal=null;$('identities').value='';if(!inline())$('trust-admin-token').value='';fields('policy',['mandate_ttl_seconds','unknown_reconcile_seconds','evidence_retention_days'],'p-',state.policy);$('separation').checked=state.policy.require_separation;if($('trust-http-idempotency-status'))$('trust-http-idempotency-status').value=String(state.http_idempotency?.conflict_status??409);idempotencyTouched=false;roleSettings();$('admin-message').textContent=t('Renseigner toutes les identités pour modifier la configuration');}
+function adminForm(){initialAdminPending=false;focus=$('admin');proposal=null;$('identities').value='';if(!inline())$('trust-admin-token').value='';fields('policy',['mandate_ttl_seconds','unknown_reconcile_seconds','evidence_retention_days'],'p-',state.policy);$('separation').checked=state.policy.require_separation;if($('trust-http-idempotency-status'))$('trust-http-idempotency-status').value=String(state.http_idempotency?.conflict_status??409);idempotencyTouched=false;egressSettings();roleSettings();$('admin-message').textContent=t('Renseigner toutes les identités pour modifier la configuration');}
 $('admin').addEventListener('click',()=>guarded(async()=>{await load();adminForm();if(inline())return;adminInConfiguration.after(adminLabel);$('settings').showModal();$('p-mandate_ttl_seconds').focus();}));
 $('configuration').addEventListener('input',()=>{initialAdminPending=false;proposal=null;$('save').disabled=true;});
 $('trust-role-settings').addEventListener('input',()=>{roleTouched=true;});
 $('trust-signing-enabled').addEventListener('input',()=>{signingTouched=true;});
 $('trust-signing-ttl').addEventListener('input',()=>{signingTouched=true;});
 $('trust-http-idempotency-status')?.addEventListener('change',()=>{initialAdminPending=false;proposal=null;$('save').disabled=true;idempotencyTouched=true;});
+$('trust-http-egress-settings')?.addEventListener('input',()=>{egressTouched=true;});
+$('trust-http-egress-settings')?.addEventListener('change',()=>{initialAdminPending=false;proposal=null;$('save').disabled=true;egressTouched=true;});
 $('trust-key-id').addEventListener('change',()=>{keyStatus();syncGovernance();});
 for(const [id,op] of [['trust-key-prepare','evidence-key-prepare'],['trust-key-activate','evidence-key-activate'],['trust-key-revoke','evidence-key-revoke']])$(id).addEventListener('click',()=>guarded(async()=>{
  const body={schema_version:1,event_id:'key-'+crypto.randomUUID(),expected_registry_revision:state.public_evidence_registry?.revision||0,reason:$('reason').value};
@@ -199,8 +237,8 @@ $('trust-audit-read').addEventListener('click',()=>guarded(async()=>{
  $('trust-audit-summary').textContent=t(v.transaction_verified?'Chaîne de transaction vérifiée':'Chaîne de transaction incomplète')+' · '+t('Événements')+' : '+v.events.length+' · '+t('Simulation locale, sans certification ni immutabilité physique');
  $('trust-audit-report').textContent=JSON.stringify(v,null,2);
 }));
-$('configuration').addEventListener('submit',event=>{event.preventDefault();guarded(async()=>{const policy={require_separation:$('separation').checked};for(const key of ['mandate_ttl_seconds','unknown_reconcile_seconds','evidence_retention_days'])policy[key]=$('p-'+key).value;const v={schema_version:1,event_id:'config-'+crypto.randomUUID(),expected_revision:state.revision,policy,identities:JSON.parse($('identities').value),reason:$('reason').value};if(roleTouched||state.role_separation)v.role_separation=roleProposal();if(signingTouched)v.evidence_signing={enabled:$('trust-signing-enabled').checked,key_ttl_seconds:$('trust-signing-ttl').value};if((idempotencyTouched||state.http_idempotency)&&$('trust-http-idempotency-status'))v.http_idempotency={conflict_status:Number($('trust-http-idempotency-status').value)};const raw=encode(v),reply=await api('config-preview',raw);if(reply.result.applied!==false||reply.result.current_revision!==state.revision)throw Error(t('Réponse invalide'));proposal=raw;$('admin-message').textContent=t('Prévisualisation validée ; aucun changement appliqué');});});
-$('save').addEventListener('click',()=>guarded(async()=>{if(!proposal)return;const raw=proposal;proposal=null;const reply=await api('config-apply',raw);if(!Number.isSafeInteger(reply.result.revision)||reply.result.revision!==state.revision+1)throw Error(t('Réponse invalide'));$('identities').value='';await load();$('admin-message').textContent=t('Configuration enregistrée et relue');if($('trust-http-idempotency-status'))$('trust-http-idempotency-status').value=String(state.http_idempotency?.conflict_status??409);idempotencyTouched=false;roleSettings();fields('policy',['mandate_ttl_seconds','unknown_reconcile_seconds','evidence_retention_days'],'p-',state.policy);}));
+$('configuration').addEventListener('submit',event=>{event.preventDefault();guarded(async()=>{const policy={require_separation:$('separation').checked};for(const key of ['mandate_ttl_seconds','unknown_reconcile_seconds','evidence_retention_days'])policy[key]=$('p-'+key).value;const v={schema_version:1,event_id:'config-'+crypto.randomUUID(),expected_revision:state.revision,policy,identities:JSON.parse($('identities').value),reason:$('reason').value};if(roleTouched||state.role_separation)v.role_separation=roleProposal();if(signingTouched)v.evidence_signing={enabled:$('trust-signing-enabled').checked,key_ttl_seconds:$('trust-signing-ttl').value};if((idempotencyTouched||state.http_idempotency)&&$('trust-http-idempotency-status'))v.http_idempotency={conflict_status:Number($('trust-http-idempotency-status').value)};if((egressTouched||state.http_egress)&&$('trust-http-egress-enabled'))v.http_egress=egressProposal();const raw=encode(v),reply=await api('config-preview',raw);if(reply.result.applied!==false||reply.result.current_revision!==state.revision)throw Error(t('Réponse invalide'));proposal=raw;$('admin-message').textContent=t('Prévisualisation validée ; aucun changement appliqué');});});
+$('save').addEventListener('click',()=>guarded(async()=>{if(!proposal)return;const raw=proposal;proposal=null;const reply=await api('config-apply',raw);if(!Number.isSafeInteger(reply.result.revision)||reply.result.revision!==state.revision+1)throw Error(t('Réponse invalide'));$('identities').value='';await load();$('admin-message').textContent=t('Configuration enregistrée et relue');if($('trust-http-idempotency-status'))$('trust-http-idempotency-status').value=String(state.http_idempotency?.conflict_status??409);idempotencyTouched=false;egressSettings();roleSettings();fields('policy',['mandate_ttl_seconds','unknown_reconcile_seconds','evidence_retention_days'],'p-',state.policy);}));
 /** Send original UTF-8 textarea bytes under explicit enrollment authentication.
  * No JSON reserialization, role inference, automatic retry or bearer fallback. */
 $('trust-enrolled-password').addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();if(!$('trust-enrolled-execute').disabled)$('trust-enrolled-execute').click();}});
