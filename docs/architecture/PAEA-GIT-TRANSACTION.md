@@ -458,8 +458,12 @@ reste Reconcile : aucun effet de ref. Les lecteurs historiques peuvent décoder
 les anciens reçus `schema_version: 1` (`pack_sha256`) ainsi que `schema_version: 2`
 (`pack_digest`) via `decode_paea_git_transfer_receipt`. Toute erreur ferme
 service, projet, préparé et autorité en retenant chaque cause de fermeture
-(RootCleanup apparié) ; aucun auto-grant, compte ou adoption à distance n'a lieu
-— le provisionnement est un acte opérateur hors bande.
+(RootCleanup apparié) ; si le transfert et l'émission/flush du reçu réussissent
+mais qu'une ou plusieurs fermetures échouent, le reçu `paea-transfer-result`
+reste visible sur stdout et la CLI retourne un code de sortie non nul en
+conservant toutes les causes de fermeture (jamais de code `0` silencieux).
+Aucun auto-grant, compte ou adoption à distance n'a lieu — le provisionnement
+est un acte opérateur hors bande.
 
 Vérification : `tools/verification/recipes/paea-transfer-call-cli-rust.json`
 exécute les deux tests CLI réels (consommation exacte une fois ; refus de

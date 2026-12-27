@@ -715,7 +715,8 @@ mod tests {
         let d_flipped = PackContentDigest::digest_bytes(&flipped);
         assert_ne!(d_flipped.hex(), d_sample.hex());
 
-        // Multi-block streaming (> 65_536 bytes) must equal single-slice digest
+        // Multi-block streaming (> 65_536 bytes, 131_209 bytes) must equal single-slice
+        // digest AND the independent Python hashlib.sha3_512 multi-block KAT vector.
         let big: Vec<u8> = (0..(PACK_STREAM_CHUNK_BYTES * 2 + 137))
             .map(|i| ((i * 31 + 7) & 0xff) as u8)
             .collect();
@@ -724,6 +725,10 @@ mod tests {
             PackContentDigest::digest_stream(&mut cursor, big.len() as u64).unwrap();
         assert_eq!(counted, big.len() as u64);
         assert_eq!(streamed, PackContentDigest::digest_bytes(&big));
+        assert_eq!(
+            streamed.hex(),
+            "fd307129b5879ab4fece9e9108b629ba02e61b0882af5ebe6cfd4765dadd398a9f20e03643e178021dfb95f259897a7ce8a5bb5243fbd3aeea947896aba3c1bf"
+        );
 
         // Length prefix prevents raw-digest confusion (domain separation works)
         let raw_sha3 = encode_lowercase_hex(Sha3_512::digest(sample).as_ref());

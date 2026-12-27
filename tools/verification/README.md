@@ -5857,22 +5857,33 @@ a fresh normal served candidate must exercise both this recipe and operator
 corrections before another CI push. / La hauteur du rapport et la visibilité du
 contrôle restent exigées, sans abaisser les assertions pour obtenir un succès.
 
-PQ 07 r1 — PAEA Git pack content digest (SHA3-512 v2) / Empreinte des paquets Git PAEA (SHA3-512 v2) :
-the recipe `tools/verification/recipes/pq07-git-pack-receipt-sha3-rust.json` and
-independent verifier `tests/pq07_pack_receipt_independent.py` qualify the versioned
-streaming SHA3-512 pack content digest (`SWARM-PAEA-GIT-PACK-V2\0` + 20-digit ASCII
-length + `\n` + raw pack bytes) across `swarm-engine`, `swarm-cli` (`paea-transfer-result`,
-`schema_version: 2`), and `swarm-web` (`paea-git-call-result`, `call: "transfer"`,
-`outcome: "prepared"`, `schema_version: 2`). Historical `schema_version: 1` (`pack_sha256`)
-receipts remain readable as `LegacySha256` via `decode_paea_git_transfer_receipt` with zero
-fallback, Git `sha1`/`sha256` OID formats remain untouched, and preparation mutates zero
-Git references. All builds, fixtures, and outputs must run on admitted external storage
-(no local `.cache` target directory); qualification on isolated fixtures does not claim
-live service installation or external acceptance.
+PQ 07 r2 — PAEA Git pack content digest (SHA3-512 v2) / Empreinte des paquets Git PAEA (SHA3-512 v2) :
+the recipe `tools/verification/recipes/pq07-git-pack-receipt-sha3-rust.json` (30 named
+Rust tests across `swarm-engine`, `swarm-cli`, and `swarm-web`, including the CLI
+close-failure-after-transfer witness) and independent verifier
+`tests/pq07_pack_receipt_independent.py` (run under `python3 -O`, zero disableable
+`assert`s, pre-write external volume admission with held volume/output descriptors
+through fsync and readback, out-of-volume refusal before directory creation, and
+multi-block >128 KiB streaming comparison against the Rust KAT vector) qualify the
+versioned streaming SHA3-512 pack content digest (`SWARM-PAEA-GIT-PACK-V2\0` + 20-digit
+ASCII length + `\n` + raw pack bytes) across `swarm-engine`, `swarm-cli`
+(`paea-transfer-result`, `schema_version: 2`), and `swarm-web` (`paea-git-call-result`,
+`call: "transfer"`, `outcome: "prepared"`, `schema_version: 2`). Historical
+`schema_version: 1` (`pack_sha256`) receipts remain readable as `LegacySha256` via
+`decode_paea_git_transfer_receipt` with zero fallback, Git `sha1`/`sha256` OID formats
+remain untouched, and preparation mutates zero Git references. All builds, fixtures,
+and outputs must run on admitted external storage (no local `.cache` target directory);
+qualification on isolated fixtures does not claim live service installation or external
+acceptance.
 
-La recette `tools/verification/recipes/pq07-git-pack-receipt-sha3-rust.json` et le
-vérifieur indépendant `tests/pq07_pack_receipt_independent.py` qualifient l'empreinte
-de contenu SHA3-512 v2 en flux (`SWARM-PAEA-GIT-PACK-V2\0` + longueur ASCII 20 chiffres
+La recette `tools/verification/recipes/pq07-git-pack-receipt-sha3-rust.json` (30 tests
+Rust nommés dans `swarm-engine`, `swarm-cli` et `swarm-web`, incluant le témoin de
+fermeture CLI en échec après transfert réussi) et le vérifieur indépendant
+`tests/pq07_pack_receipt_independent.py` (exécuté sous `python3 -O`, sans `assert`
+désactivable, admission du stockage externe avant création avec descripteurs volume et
+sortie tenus jusqu'au fsync et à la relecture, refus hors volume avant écriture et
+comparaison multibloc > 128 Kio avec le vecteur KAT Rust) qualifient l'empreinte de
+contenu SHA3-512 v2 en flux (`SWARM-PAEA-GIT-PACK-V2\0` + longueur ASCII 20 chiffres
 + `\n` + octets bruts du pack) dans `swarm-engine`, `swarm-cli` (`paea-transfer-result`,
 `schema_version: 2`) et `swarm-web` (`paea-git-call-result`, `call: "transfer"`,
 `outcome: "prepared"`, `schema_version: 2`). Les reçus historiques `schema_version: 1`

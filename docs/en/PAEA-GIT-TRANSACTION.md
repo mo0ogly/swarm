@@ -450,8 +450,11 @@ Reconcile: no ref effect. Historical `schema_version: 1` (`pack_sha256`) and
 current `schema_version: 2` (`pack_digest`) receipts remain strictly readable
 through `decode_paea_git_transfer_receipt`. Every error closes service, project,
 prepared call and authority while retaining each close cause (paired
-RootCleanup); no auto-grant, account or remote adoption occurs — provisioning
-is an out-of-band operator act.
+RootCleanup); when the transfer and receipt write/flush succeed but one or more
+closes fail, the visible `paea-transfer-result` line remains flushed on stdout
+and the CLI exits non-zero while retaining every close cause (never exit `0`).
+No auto-grant, account or remote adoption occurs — provisioning is an
+out-of-band operator act.
 
 Verification: `tools/verification/recipes/paea-transfer-call-cli-rust.json`
 runs the two real CLI tests (exact one-shot consumption; invalid-frame refusal
