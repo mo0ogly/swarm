@@ -9,8 +9,8 @@ use crate::{
     trust::{authentication, state::State, TrustError},
 };
 
-/// A fresh read grant serialized with Trust writers. Keep until the authorized
-/// output is flushed, then close explicitly. Never reuse for another projection.
+/// A fresh grant serialized with Trust writers. Close explicitly after one
+/// publication or one output flush. Never carry it across a Work acquisition.
 #[must_use]
 pub struct WorkReadPermit(LocalReservation);
 
@@ -86,8 +86,35 @@ impl RootStore {
             .map_err(|_| R::Refused("work-reader-access-denied"))
     }
 
-    /// Recheck current identity, I3/admin attribution and clearance at output.
-    /// No Work lock is held during output. Trust writers serialize until close.
+    /// Render resume WORK with the existing exclusive Work reservation.
+    /// Check the local reader before projection and under shared Trust before
+    /// replacing the file. Unwind Trust before Work even on publication failure.
+    /// Late errors may follow publication. The returned view grants no stdout
+    /// authority. The caller must independently reserve it before emission.
+    #[cfg(target_os = "linux")]
+    pub fn resume_work_view(
+        &self,
+        id: &str,
+        language: crate::WorkViewLanguage,
+        token: Option<&str>,
+    ) -> Result<crate::WorkViewObservation, R> {
+        if !self.writable {
+            return Err(R::Refused("root-read-only"));
+        }
+        self.check_work_reader(id, token)?;
+        let work = self.directory.reserve(true, false).map_err(R::Storage)?;
+        let result = (|| {
+            let view = self.work_view_inner(id, None, language)?;
+            let permit = self.reserve_work_reader(id, token)?;
+            finished(self.publish_work_summary(&view), permit.close())?;
+            Ok(view)
+        })();
+        finished(result, work.close().map_err(R::Storage))
+    }
+
+    /// Recheck identity, attribution and clearance before one release. Acquire
+    /// inside Work for file publication or outside Work for CLI output.
+    /// Trust writers serialize until close.
     /// A refusal retains release failures and returns no permit.
     pub fn reserve_work_reader(
         &self,

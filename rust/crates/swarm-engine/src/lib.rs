@@ -35,8 +35,9 @@ mod trust;
 #[cfg(unix)]
 pub use trust::{
     CheckpointUpdate, HttpEgressPolicy, PublicCheckpointRetention, TrustBridgePreflight,
-    TrustBridgePreflightRefusal, TrustError, TrustReply, HTTP_EGRESS_MAX_ALLOWED_PORTS,
-    HTTP_EGRESS_MAX_IO_TIMEOUT_MS, digest_trust, verify_public_trust,
+    TrustBridgePreflightRefusal, TrustError, TrustPostRemoteRecoveryPreflight, TrustReply,
+    HTTP_EGRESS_MAX_ALLOWED_PORTS, HTTP_EGRESS_MAX_IO_TIMEOUT_MS, digest_trust,
+    verify_public_trust,
     verify_public_trust_checkpoint, verify_trust,
 };
 #[cfg(target_os = "linux")]
@@ -971,7 +972,9 @@ pub use engine_settings::ReportReadPolicy;
 mod anchored_artifact;
 
 #[cfg(target_os = "linux")]
-pub use root_store::MissionDiscoveryObservation;
+pub use root_store::{
+    MissionDiscoveryObservation, SupersededPlanningRefusalRead, SupersededPlanningRefusalRecord,
+};
 
 pub mod late_decision_relay;
 pub use late_decision_relay::{

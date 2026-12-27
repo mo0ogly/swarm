@@ -68,7 +68,10 @@ pub use review_preview::{TaskReviewPreview, ManagedReviewControlInput, ManagedRe
 #[cfg(target_os = "linux")]
 pub use review_preview::TaskReviewFileReader;
 #[cfg(target_os = "linux")]
-pub use planning_native::{execute_planning_gate, PlanningRunOutcome};
+pub use planning_native::{
+    execute_planning_gate, PlanningRunOutcome, SupersededPlanningRefusalRead,
+    SupersededPlanningRefusalRecord,
+};
 #[cfg(target_os = "linux")]
 pub use planning_step::PlanningStepOutcome;
 #[cfg(target_os = "linux")]
@@ -2889,7 +2892,7 @@ impl RootStore {
     }
     /// Atomically publish a fresh local summary under an exclusive reservation.
     /// An optional expected revision refuses stale post-mutation rendering before
-    /// publication. Errors preserve existing files; an earlier committed Work
+    /// publication. Late errors may follow a visible rename. A committed Work
     /// mutation is not rolled back by rendering, storage or cleanup failure.
     #[cfg(target_os = "linux")]
     pub fn render_work_view(
@@ -2907,21 +2910,28 @@ impl RootStore {
             .map_err(RootStoreError::Storage)?;
         let result = (|| {
             let view = self.work_view_inner(id, expected, language)?;
-            let directory = LocalDirectory::open(&self.root.join(".swarm/views"))
-                .map_err(RootStoreError::Storage)?;
-            let published = directory
-                .publish(
-                    &format!("{}.md", view.work.id),
-                    view.resume_markdown.as_bytes(),
-                )
-                .map_err(RootStoreError::Storage);
-            finished(
-                published,
-                directory.close().map_err(RootStoreError::Storage),
-            )?;
+            self.publish_work_summary(&view)?;
             Ok(view)
         })();
         finished(result, reservation.close().map_err(RootStoreError::Storage))
+    }
+    /// Atomically replace the Markdown summary under the caller’s exclusive
+    /// Work reservation. Preserve storage and close errors, including errors
+    /// after a visible rename. This helper grants no reader authority.
+    #[cfg(target_os = "linux")]
+    fn publish_work_summary(&self, view: &crate::WorkViewObservation) -> Result<(), RootStoreError> {
+        let directory = LocalDirectory::open(&self.root.join(".swarm/views"))
+            .map_err(RootStoreError::Storage)?;
+        let published = directory
+            .publish(
+                &format!("{}.md", view.work.id),
+                view.resume_markdown.as_bytes(),
+            )
+            .map_err(RootStoreError::Storage);
+        finished(
+            published,
+            directory.close().map_err(RootStoreError::Storage),
+        )
     }
     /// Render the stored Work list using actual current validations and saved
     /// presentation policy under one shared reservation. No Git command or file

@@ -82,8 +82,14 @@ fn cli_trust_http_idempotency_and_http_egress_preview_reject_apply_and_reopen() 
     assert_eq!(init_doc["revision"], 1);
     assert!(init_doc.get("http_idempotency").is_none());
     assert!(init_doc.get("http_egress").is_none());
-    assert_eq!(init_doc["policy_bounds"]["http_egress"]["loopback_only"], true);
-    assert_eq!(init_doc["policy_bounds"]["http_egress"]["max_allowed_ports"], 64);
+    assert_eq!(
+        init_doc["policy_bounds"]["http_egress"]["loopback_only"],
+        true
+    );
+    assert_eq!(
+        init_doc["policy_bounds"]["http_egress"]["max_allowed_ports"],
+        64
+    );
     assert_eq!(
         init_doc["policy_bounds"]["http_egress"]["io_timeout_ms"]["min"],
         1
@@ -202,14 +208,18 @@ fn cli_trust_http_idempotency_and_http_egress_preview_reject_apply_and_reopen() 
         }
         fs::write(&payload_path, serde_json::to_vec(&bad).unwrap()).unwrap();
         let out = run_trust_cli(dir.path(), "config-apply", Some(&payload_path), Some(ADMIN));
-        assert!(
-            !out.status.success(),
-            "case {label} unexpectedly succeeded"
-        );
+        assert!(!out.status.success(), "case {label} unexpectedly succeeded");
         assert!(out.stdout.is_empty(), "case {label} wrote stdout on error");
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert!(
-            !stderr.contains(ADMIN) && !stderr.contains(EFFECT),
+            !stderr.trim().is_empty(),
+            "case {label} emitted empty stderr on refusal"
+        );
+        assert!(
+            !stderr.contains(ADMIN)
+                && !stderr.contains(EFFECT)
+                && !stderr.contains(REQUESTER)
+                && !stderr.contains(APPROVER),
             "case {label} leaked credential on stderr"
         );
         assert_eq!(
@@ -269,7 +279,12 @@ fn cli_trust_http_idempotency_and_http_egress_preview_reject_apply_and_reopen() 
         .unwrap(),
     )
     .unwrap();
-    let mandate_out = run_trust_cli(dir.path(), "mandate-create", Some(&mandate_path), Some(ADMIN));
+    let mandate_out = run_trust_cli(
+        dir.path(),
+        "mandate-create",
+        Some(&mandate_path),
+        Some(ADMIN),
+    );
     assert!(
         mandate_out.status.success(),
         "mandate-create failed: {}",
