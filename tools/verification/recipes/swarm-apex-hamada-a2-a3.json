@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "id": "swarm-apex-hamada-a2-a3",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/swarm-hybrid-signature/**/*",
+    "rust/crates/swarm-identity-contract/**/*",
+    "rust/crates/swarm-wire-json/**/*",
+    "rust/crates/swarm-engine/Cargo.toml",
+    "rust/crates/swarm-engine/src/lib.rs",
+    "rust/crates/swarm-engine/src/root_store.rs",
+    "rust/crates/swarm-engine/src/root_store/planning_native.rs",
+    "rust/crates/swarm-engine/src/root_store/planning_rejection_feedback.rs",
+    "rust/crates/swarm-engine/src/planning_decision.rs",
+    "rust/crates/swarm-engine/src/planning_report.rs",
+    "rust/crates/swarm-engine/src/late_decision_relay/**/*",
+    "rust/crates/swarm-engine/tests/hamada_a2_a3_native_wiring.rs",
+    "docs/plans/actions-confiance/SWARM-APEX-HAMADA-R1.md",
+    "docs/en/plans/actions-confiance/SWARM-APEX-HAMADA-R1.md",
+    "tests/fixture_area.py",
+    "tools/verification/recipe.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tools/verification/recipes/swarm-apex-hamada-a2-a3.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "hamada-a2-a3-native-wiring",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--test",
+        "hamada_a2_a3_native_wiring",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "hamada_a2_a3_superseded_refusal_reconciles_preserves_single_piece_and_forbids_old_holder_read",
+        "hamada_a3_superseded_refusal_handoff_delivers_once_and_projects_in_deputy_context",
+        "hamada_a2_a3_a4_native_superseded_refusal_bridges_to_late_decision_relay_store",
+        "hamada_a2_legacy_terminal_refusal_without_feedback_still_refuses_missing",
+        "hamada_review_regressions_lagging_relay_failure_replay_fence_before_disk_and_diagnostic_tamper",
+        "5 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

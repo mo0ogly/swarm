@@ -971,7 +971,9 @@ pub use engine_settings::ReportReadPolicy;
 mod anchored_artifact;
 
 #[cfg(target_os = "linux")]
-pub use root_store::MissionDiscoveryObservation;
+pub use root_store::{
+    MissionDiscoveryObservation, SupersededPlanningRefusalRead, SupersededPlanningRefusalRecord,
+};
 
 pub mod late_decision_relay;
 pub use late_decision_relay::{
