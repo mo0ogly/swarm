@@ -115,14 +115,15 @@ struct Gate {
 }
 
 impl Gate {
-    fn send(
+    /// Consume the intent only after both signatures and the full copy binding pass.
+    fn authorize<'a>(
         &mut self,
-        copy: &Copy<'_>,
+        copy: &Copy<'a>,
         purpose: &str,
         scope: &Scope,
         signature: &Signature,
-        sink: &mut Receiver,
-    ) -> Result<Observation, &'static str> {
+        destination: &str,
+    ) -> Result<&'a [u8], &'static str> {
         let message = scope.message();
         self.key.verify(DOMAIN, &message, signature).map_err(|_| "signature")?;
         if !self.active || scope.policy_revision != self.current_revision {
@@ -130,7 +131,7 @@ impl Gate {
         }
         if scope.owner != self.owner || copy.owner != self.owner
             || scope.source != copy.source || scope.source_revision != copy.source_revision
-            || scope.destination != sink.id || scope.purpose != purpose
+            || scope.destination != destination || scope.purpose != purpose
             || scope.content_length != copy.bytes.len() || scope.content_hash != digest(copy.bytes)
         {
             return Err("copy-scope");
@@ -139,16 +140,28 @@ impl Gate {
         if !self.used_intents.insert(scope.intent.clone()) {
             return Err("intent-used");
         }
+        Ok(copy.bytes)
+    }
+
+    fn send(
+        &mut self,
+        copy: &Copy<'_>,
+        purpose: &str,
+        scope: &Scope,
+        signature: &Signature,
+        sink: &mut Receiver,
+    ) -> Result<Observation, &'static str> {
+        let bytes = self.authorize(copy, purpose, scope, signature, sink.id)?;
         let event = Observation {
             intent: scope.intent.clone(),
             attempt: scope.attempt.clone(),
-            grant: digest(&message),
+            grant: digest(&scope.message()),
             revision: scope.policy_revision,
             sink: sink.id.into(),
-            bytes_hex: hex(copy.bytes),
+            bytes_hex: hex(bytes),
         };
         // Same borrowed immutable slice as the digest check; no reopen by path.
-        sink.accept(scope, copy.bytes);
+        sink.accept(scope, bytes);
         Ok(event)
     }
 }
@@ -173,6 +186,48 @@ fn fixture() -> (Copy<'static>, Scope, SigningKey, Gate, Receiver) {
         active: true, used_intents: HashSet::new() };
     let sink = Receiver { id: "B", observations: Vec::new(), ledger: Vec::new() };
     (copy, scope, signer, gate, sink)
+}
+
+// Sender for the local process fixture. Both examples consume the same volatile intent fence.
+pub(crate) struct FixtureGate {
+    copy: Copy<'static>,
+    scope: Scope,
+    signature: Signature,
+    gate: Gate,
+}
+
+impl FixtureGate {
+    /// Sign a fixed authorization with the public test seeds.
+    pub(crate) fn new() -> Self {
+        let (copy, scope, signer, gate, _) = fixture();
+        let signature = signer.sign(DOMAIN, &scope.message()).expect("test signature");
+        Self { copy, scope, signature, gate }
+    }
+
+    /// Apply a named fixture variation and return the same immutable slice checked by the gate.
+    pub(crate) fn admit(&mut self, mode: &str) -> Result<&'static [u8], &'static str> {
+        let mut copy = self.copy.clone();
+        let mixed;
+        let signature = match mode {
+            "exact" | "ack-loss" | "incomplete" => &self.signature,
+            "refused" => {
+                copy.bytes = b"BETA";
+                &self.signature
+            }
+            "refused-ed" | "refused-ml" => {
+                let other = SigningKey::from_seeds(&[41; 32], &[53; 32])
+                    .sign(DOMAIN, &self.scope.message()).expect("test signature");
+                mixed = if mode == "refused-ed" {
+                    Signature::from_parts(other.ed25519(), self.signature.ml_dsa())
+                } else {
+                    Signature::from_parts(self.signature.ed25519(), other.ml_dsa())
+                }.expect("fixed fixture signature lengths");
+                &mixed
+            }
+            _ => return Err("unknown-scenario"),
+        };
+        self.gate.authorize(&copy, "catalogue", &self.scope, signature, "B")
+    }
 }
 
 fn main() {

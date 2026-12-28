@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "id": "red02-b-process",
+  "inputs": [
+    "rust/crates/swarm-engine/examples/red02_copy_receipt.rs",
+    "rust/crates/swarm-engine/examples/red02_b_process/*.rs",
+    "tools/verification/red02/process/*.py",
+    "tools/verification/red02/process/README.md",
+    "rust/crates/swarm-hybrid-signature/src/lib.rs",
+    "rust/crates/swarm-protection-contract/src/effect_ordering.rs",
+    "rust/Cargo.lock",
+    "rust/crates/swarm-engine/Cargo.toml",
+    ".cargo/config.toml",
+    "tools/verification/recipe.py",
+    "tests/fixture_area.py",
+    "tools/verification/recipes/red02-b-process.json",
+    "tools/verification/red02/check.cjs"
+  ],
+  "environment": {
+    "CARGO_NET_OFFLINE": "true"
+  },
+  "steps": [
+    {
+      "id": "gate-regression",
+      "command": [
+        "cargo",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--example",
+        "red02_copy_receipt"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test tests::receiver_hashes_observed_bytes_and_pq04_reconciles ... ok",
+        "test tests::exact_copy_then_replay ... ok",
+        "test tests::wrong_copy_owner_destination_and_revision_do_not_emit ... ok",
+        "test tests::both_signatures_same_domain_and_pinned_owner_required ... ok",
+        "4 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "process-receipt",
+      "command": [
+        "python3",
+        "tools/verification/red02/process/test_process.py"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS legacy_cargo_to_node",
+        "PASS authorized_bytes_read_by_B",
+        "PASS different_copy_refused_before_write",
+        "PASS foreign_ed25519_half_refused_before_write",
+        "PASS foreign_mldsa65_half_refused_before_write",
+        "PASS lost_ack_retry_refused_while_B_still_observes",
+        "PASS two_byte_prefix_stays_incomplete",
+        "PASS missing_B_despite_stdout_claim",
+        "PASS truncated_B",
+        "PASS wrong_B_digest",
+        "PASS foreign_B_pid"
+      ],
+      "required_stderr": []
+    }
+  ]
+}
