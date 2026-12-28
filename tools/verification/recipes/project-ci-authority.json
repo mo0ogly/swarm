@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "id": "project-ci-authority",
+  "inputs": [
+    "rust/crates/swarm-engine/src/validation_method.rs",
+    "rust/crates/swarm-engine/src/request.rs",
+    "rust/crates/swarm-engine/src/models.rs",
+    "rust/crates/swarm-engine/src/lib.rs",
+    "rust/crates/swarm-engine/src/validation_policy.rs",
+    "rust/crates/swarm-engine/src/planning_control.rs",
+    "rust/crates/swarm-engine/src/task_definition.rs",
+    "rust/crates/swarm-engine/src/root_store.rs",
+    "rust/crates/swarm-engine/src/managed_repository_controls.rs",
+    "rust/crates/swarm-engine/src/root_store/task_validation/managed_execution.rs",
+    "rust/crates/swarm-engine/src/root_store/task_validation/process.rs",
+    "rust/crates/swarm-engine/src/root_store/task_validation/biba.rs",
+    "rust/crates/swarm-engine/src/native_provider_biba.rs",
+    "rust/crates/swarm-engine/src/root_store/task_validation/source_policy.rs",
+    "rust/crates/swarm-engine/src/root_store/task_validation/managed_receipt.rs",
+    "rust/crates/swarm-engine/src/root_store/task_validation/source_origin.rs",
+    "rust/crates/swarm-engine/src/root_store/task_validation/publication.rs",
+    "rust/crates/swarm-engine/src/root_store/task_validation/review_candidate.rs",
+    "rust/crates/swarm-engine/src/root_store/task_validation/review_refresh.rs",
+    "rust/crates/swarm-engine/src/root_store/review_preview/managed_context.rs",
+    "rust/crates/swarm-engine/src/root_store/managed_publication.rs",
+    "rust/crates/swarm-engine/src/root_store/managed_publication/writer.rs",
+    "rust/crates/swarm-engine/src/archive_history.rs",
+    "rust/crates/swarm-biba-linux/src/lib.rs",
+    "rust/crates/swarm-biba-linux/src/kernel.rs",
+    "rust/crates/swarm-engine/src/managed_repository_candidate_store.rs",
+    "rust/crates/swarm-engine/src/validation_method_store.rs",
+    "tests/project_ci_authority.py",
+    "tools/verification/recipes/project-ci-authority.json",
+    "tests/rust_agent_model_route.py",
+    "tests/fixture_area.py",
+    "rust/crates/swarm-engine/config/engine-settings.json",
+    "docs/architecture/NATIVE-REVIEWER.md",
+    "docs/en/NATIVE-REVIEWER.md",
+    "rust/crates/swarm-engine/src/mutation_guard.rs",
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "tools/verification/cargo_space_guard.py",
+    "rust/crates/swarm-engine/src/native_diagnostics.rs",
+    "rust/crates/swarm-engine/src/root_store/task_validation/review_evidence.rs"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "native-ci-witness-refusal-recovery",
+      "command": [
+        "python3",
+        "-B",
+        "-c",
+        "import os,subprocess,uuid\nfrom pathlib import Path\np=Path(os.environ['SWARM_CI_EVIDENCE_PARENT']).resolve()/('ci-'+uuid.uuid4().hex)\nsubprocess.run(['python3','-B','tests/project_ci_authority.py','--binary',os.environ['SWARM_CI_BINARY'],'--profile-result',os.environ['SWARM_CI_PROFILE_RESULT'],'--output',str(p),'--baseline-binary',os.environ['SWARM_CI_BASELINE_BINARY'],'--baseline-profile',os.environ['SWARM_CI_BASELINE_PROFILE']],check=True)\nprint('CI_EVIDENCE '+str(p))\n"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "PASS legacy-exact-source-preview-and-current-control",
+        "PASS witness-control-and-review-before-injection",
+        "PASS CIA2-native-write-refusal-under-original-CI",
+        "PASS CIA4-witness-method-revision-stale-refusal-and-recovery",
+        "PASS CIA4-attack-method-revision-stale-refusal-and-recovery",
+        "PASS invalid-data-original-CI-and-publication-refusal",
+        "PROJECT_CI_AUTHORITY_VERIFIED cases=4",
+        "CI_EVIDENCE",
+        "PASS method-publication-replay-frame-refusal-and-followup-cohort"
+      ],
+      "required_stderr": []
+    }
+  ]
+}
