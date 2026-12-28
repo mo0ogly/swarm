@@ -420,6 +420,7 @@ def main(argv: list[str] | None = None) -> int:
         fchdir_fd = os.open(
             "fchdir-proof", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=sandbox_fd
         )
+        fchdir_primary: BaseException | None = None
         try:
             require(os.fstat(fchdir_fd).st_dev == vol_dev, "case7b-wrong-dev")
             os.rename("fchdir-proof", "fchdir-proof-moved", src_dir_fd=sandbox_fd, dst_dir_fd=sandbox_fd)
@@ -446,8 +447,11 @@ def main(argv: list[str] | None = None) -> int:
                 and not (outside_probe_parent / "objects").exists(),
                 "case7b-git-wrote-outside-volume",
             )
+        except BaseException as exc:
+            fchdir_primary = exc
+            raise
         finally:
-            os.close(fchdir_fd)
+            mod._close_fds_safely([("fchdir_fd", fchdir_fd)], fchdir_primary)
         results["cases"]["7_git_fchdir_binding_and_path_swap_refusal"] = {
             "status": "PASS",
             "pre_spawn_swap_reason": caught_git_toctou,
@@ -539,34 +543,74 @@ def main(argv: list[str] | None = None) -> int:
         empty_repl_ino = os.lstat("empty-replacement-preserved", dir_fd=sandbox_fd).st_ino
         require(os.lstat("empty-replacement-preserved", dir_fd=sandbox_fd).st_ino == empty_repl_ino, "case9a-inode")
 
-        # 9b: Real entrypoint (`mod.run_entrypoint`) with primary OSError + secondary close error
-        # (EBADF) -> exit 2, zero PASS on stdout, BOTH primary OSError and secondary close error
-        # visibly reported on stderr (exercised for both verifier and witness prefixes).
+        # 9b: Real `main()` entrypoints (`pq07_pack_receipt_independent.main` AND
+        # `test_pq07_pack_receipt_independent.main`) with real `os.statvfs` OSError
+        # followed by `os.close(vfd)` OSError inside `_open_admitted_volume`:
+        # verify exit 2, zero PASS on stdout, BOTH primary `injected-statvfs-failure`
+        # and secondary `close(vfd):errno=9` visibly reported on stderr, and zero output created.
         oserror_script = (
             "import errno, os, sys\n"
             f"sys.path.insert(0, {str(script_dir)!r})\n"
+            "mode = sys.argv[1]\n"
+            "obs = sys.argv[2]\n"
+            "out_path = sys.argv[3]\n"
+            "mount_str = sys.argv[4]\n"
+            "policy_path = sys.argv[5]\n"
             "import pq07_pack_receipt_independent as mod\n"
-            "prefix = sys.argv[1]\n"
-            "pfd = os.open(sys.argv[2], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)\n"
-            "bad_fd = os.dup(pfd); os.close(bad_fd)\n"
-            "def _failing_main():\n"
-            "    primary = None\n"
-            "    try:\n"
-            "        raise OSError(errno.EIO, 'injected-primary-oserror')\n"
-            "    except BaseException as exc:\n"
-            "        primary = exc\n"
-            "        raise\n"
-            "    finally:\n"
-            "        mod._close_fds_safely([('bad_fd', bad_fd), ('pfd', pfd)], primary)\n"
-            "raise SystemExit(mod.run_entrypoint(_failing_main, prefix))\n"
+            "import test_pq07_pack_receipt_independent as tw\n"
+            "orig_open = os.open\n"
+            "orig_statvfs = os.statvfs\n"
+            "orig_close = os.close\n"
+            "captured_vfd = None\n"
+            "def patched_open(path, flags, *args, **kwargs):\n"
+            "    global captured_vfd\n"
+            "    fd = orig_open(path, flags, *args, **kwargs)\n"
+            "    if captured_vfd is None and str(path) == mount_str:\n"
+            "        captured_vfd = fd\n"
+            "    return fd\n"
+            "def patched_statvfs(path):\n"
+            "    if str(path) == '/':\n"
+            "        raise OSError(errno.EIO, 'injected-statvfs-failure')\n"
+            "    return orig_statvfs(path)\n"
+            "def patched_close(fd):\n"
+            "    if captured_vfd is not None and fd == captured_vfd:\n"
+            "        orig_close(fd)\n"
+            "        raise OSError(errno.EBADF, 'injected-vfd-close-failure')\n"
+            "    return orig_close(fd)\n"
+            "os.open = patched_open\n"
+            "os.statvfs = patched_statvfs\n"
+            "os.close = patched_close\n"
+            "if mode == 'verifier':\n"
+            "    rc = mod.run_entrypoint(\n"
+            "        lambda: mod.main(['--observe-dir', obs, '--output', out_path, '--storage-policy', policy_path]),\n"
+            "        'PQ07_INDEPENDENT_VERIFICATION_REFUSED',\n"
+            "    )\n"
+            "else:\n"
+            "    os.environ['SWARM_PQ07_OBSERVE_PACK_DIR'] = obs\n"
+            "    rc = mod.run_entrypoint(\n"
+            "        lambda: tw.main(['--observe-dir-env', 'SWARM_PQ07_OBSERVE_PACK_DIR', '--work-parent-env', 'TMPDIR', '--storage-policy', policy_path]),\n"
+            "        'PQ07_STORAGE_GUARD_WITNESSES_REFUSED',\n"
+            "    )\n"
+            "raise SystemExit(rc)\n"
         )
         entrypoint_checks = {}
-        for key, prefix in (
-            ("verifier_entrypoint", "PQ07_INDEPENDENT_VERIFICATION_REFUSED"),
-            ("witness_entrypoint", "PQ07_STORAGE_GUARD_WITNESSES_REFUSED"),
+        oserr_out = sandbox / "oserr-probe-out"
+        for key, mode, prefix in (
+            ("verifier_real_main", "verifier", "PQ07_INDEPENDENT_VERIFICATION_REFUSED"),
+            ("witness_real_main", "witness", "PQ07_STORAGE_GUARD_WITNESSES_REFUSED"),
         ):
             proc_oserr = subprocess.run(
-                [sys.executable, "-O", "-c", oserror_script, prefix, str(sandbox)],
+                [
+                    sys.executable,
+                    "-O",
+                    "-c",
+                    oserror_script,
+                    mode,
+                    str(observe_dir),
+                    str(oserr_out),
+                    str(mount),
+                    str(args.storage_policy),
+                ],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -576,16 +620,19 @@ def main(argv: list[str] | None = None) -> int:
             require(
                 prefix in proc_oserr.stderr
                 and "OSError:" in proc_oserr.stderr
-                and "injected-primary-oserror" in proc_oserr.stderr
+                and "injected-statvfs-failure" in proc_oserr.stderr
                 and "secondary_errors:" in proc_oserr.stderr
-                and "close(bad_fd):errno=9" in proc_oserr.stderr,
+                and "close(vfd):errno=9" in proc_oserr.stderr,
                 f"case9b-{key}-missing-causes",
                 proc_oserr.stderr,
             )
+            require(not oserr_out.exists(), f"case9b-{key}-created-output")
             entrypoint_checks[key] = {
                 "exit": proc_oserr.returncode,
                 "no_pass_on_stdout": True,
-                "primary_oserror_and_secondary_close_visible": True,
+                "primary_statvfs_oserror_visible": True,
+                "secondary_vfd_close_visible": True,
+                "stderr": proc_oserr.stderr.strip(),
             }
 
         results["cases"]["9_zero_rmdir_preservation_and_oserror_entrypoint_diagnostics"] = {

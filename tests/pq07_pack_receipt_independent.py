@@ -244,8 +244,8 @@ def _open_admitted_volume(policy_path: Path) -> tuple[int, Path, os.stat_result,
             "minimum_free_bytes": min_free,
         }
         return vfd, mount, vol_stat, info
-    except BaseException:
-        os.close(vfd)
+    except BaseException as exc:
+        _close_fds_safely([("vfd", vfd)], exc)
         raise
 
 
@@ -294,15 +294,15 @@ def _open_verified_dir_chain(
             try:
                 next_stat = os.fstat(next_fd)
                 require(next_stat.st_dev == vol_dev, f"storage-{role}-wrong-device", str(walked))
-            except BaseException:
-                os.close(next_fd)
+            except BaseException as exc:
+                _close_fds_safely([(f"{role}_next_fd", next_fd)], exc)
                 raise
             os.close(cur_fd)
             cur_fd = next_fd
             cur_stat = next_stat
         return cur_fd, cur_stat
-    except BaseException:
-        os.close(cur_fd)
+    except BaseException as exc:
+        _close_fds_safely([(f"{role}_cur_fd", cur_fd)], exc)
         raise
 
 
@@ -326,6 +326,7 @@ def _verify_path_still_bound_to_fd(
         )
     except VerificationError as exc:
         raise VerificationError(f"storage-{role}-path-changed-before-create: {exc}") from exc
+    probe_primary: BaseException | None = None
     try:
         require(
             probe_stat.st_dev == vol_dev
@@ -334,8 +335,11 @@ def _verify_path_still_bound_to_fd(
             f"storage-{role}-path-changed-before-create",
             f"({probe_stat.st_dev},{probe_stat.st_ino}) != ({expected_stat.st_dev},{expected_stat.st_ino})",
         )
+    except BaseException as exc:
+        probe_primary = exc
+        raise
     finally:
-        os.close(probe_fd)
+        _close_fds_safely([(f"{role}_probe_fd", probe_fd)], probe_primary)
 
 
 def admit_and_create_external_output(
