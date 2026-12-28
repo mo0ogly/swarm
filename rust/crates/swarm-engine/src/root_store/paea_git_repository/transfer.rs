@@ -8,7 +8,7 @@ use swarm_protection_contract::Proposal;
 pub(crate) struct TransferReceipt {
     pub candidate: String,
     pub pack_bytes: u64,
-    pub pack_sha256: String,
+    pub pack_digest: crate::PackContentDigest,
 }
 /// Original error and exact attempted phase. Import may have changed object
 /// storage before an error; no object rollback or zero effect is inferred.
@@ -305,7 +305,8 @@ impl GitTransferJob {
                 &settings,
             )?;
         }
-        let (pack_bytes, pack_sha256) = self.files.pack_identity()?;
+        self.phase = "digest";
+        let (pack_bytes, pack_digest) = self.files.pack_identity()?;
         self.files.prepare_import()?;
         self.phase = "import";
         {
@@ -341,7 +342,7 @@ impl GitTransferJob {
         Ok(TransferReceipt {
             candidate,
             pack_bytes,
-            pack_sha256,
+            pack_digest,
         })
     }
     /// Nonblocking try_wait on actual children retained by supported native wrappers.
@@ -445,12 +446,19 @@ mod tests {
         let raw = std::fs::read(dir.path().join(".swarm/pack-job/candidate.pack")).unwrap();
         let receipt = job.receipt().unwrap();
         assert!(receipt.pack_bytes > 0);
-        assert_eq!(receipt.pack_sha256.len(), 64);
-        use sha2::Digest;
+        assert_eq!(
+            receipt.pack_digest.version(),
+            crate::PAEA_GIT_PACK_DIGEST_V2_VERSION
+        );
+        assert_eq!(
+            receipt.pack_digest.algorithm(),
+            crate::PackContentDigestAlgorithm::Sha3_512
+        );
+        assert_eq!(receipt.pack_digest.hex().len(), 128);
         assert_eq!(receipt.pack_bytes, raw.len() as u64);
         assert_eq!(
-            receipt.pack_sha256,
-            format!("{:x}", sha2::Sha256::digest(&raw))
+            receipt.pack_digest,
+            crate::PackContentDigest::digest_bytes(&raw)
         );
         assert!(raw.starts_with(b"PACK"));
         let swarm_protection_contract::Action::Git { candidate_oid, .. } = &proposal.action else {
@@ -627,7 +635,17 @@ mod tests {
         let before = project.read_work(&work).unwrap();
         job.run_once(&service, &project, &proposal).unwrap();
         assert!(matches!(job.source, SourceState::Ready(_)));
-        assert!(job.receipt().unwrap().pack_bytes > 0);
+        let pending_receipt = job.receipt().unwrap();
+        assert!(pending_receipt.pack_bytes > 0);
+        assert_eq!(
+            pending_receipt.pack_digest.version(),
+            crate::PAEA_GIT_PACK_DIGEST_V2_VERSION
+        );
+        assert_eq!(
+            pending_receipt.pack_digest.algorithm(),
+            crate::PackContentDigestAlgorithm::Sha3_512
+        );
+        assert_eq!(pending_receipt.pack_digest.hex().len(), 128);
         let settings = service.read_settings().unwrap();
         assert!(job
             .git(&["--git-dir", ".", "for-each-ref"], &settings)

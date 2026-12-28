@@ -501,9 +501,16 @@ fn owned(operation: &str) -> Owned {
         trust_revision,
         &proposal,
     );
+    assert_eq!(receipt["schema_version"], 2);
     assert_eq!(receipt["candidate"], candidate);
+    assert!(receipt.get("pack_sha256").is_none());
     assert!(receipt["pack_bytes"].as_u64().unwrap() > 0);
-    assert_eq!(receipt["pack_sha256"].as_str().unwrap().len(), 64);
+    let decoded =
+        swarm_engine::decode_paea_git_transfer_receipt(&serde_json::to_vec(&receipt).unwrap())
+            .unwrap();
+    assert_eq!(decoded.schema_version, 2);
+    assert_eq!(decoded.surface, swarm_engine::PaeaGitTransferReceiptSurface::Cli);
+    assert_eq!(decoded.pack_digest.hex().len(), 128);
     Owned {
         project_path,
         project,
@@ -655,7 +662,7 @@ fn invoke_with(
 /// fixture plan scope and the current Trust revision to bind the grant to, and
 /// the exact promotion request document whose `{proposal, context}` form feeds
 /// the transfer's strict input grammar. Output: the parsed
-/// `paea-transfer-result` receipt (candidate, pack_bytes, pack_sha256). No
+/// `paea-transfer-result` v2 receipt (schema_version, candidate, pack_bytes, pack_digest). No
 /// library transfer call happens here; every refusal propagates as a panic
 /// with the CLI stderr so a blocked chain cannot silently fall back.
 ///
