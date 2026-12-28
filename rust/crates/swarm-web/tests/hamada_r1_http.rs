@@ -20,7 +20,7 @@ use std::{
 };
 use swarm_engine::{
     encode_planning_request, encode_request,
-    late_decision_relay::{HybridSigningKey, REVOCATION_ORDER_SCHEMA_VERSION},
+    late_decision_relay::{PqSigningKey, REVOCATION_ORDER_SCHEMA_VERSION},
     LateDecisionRelayOpenMode, LocalPrincipalIdentity, PinnedPrincipalKeyWire, PlanningRequest,
     Request as WorkRequest, RevocationOrderEnvelope, RootStore, SignedRevocationOrder,
     SignedRevocationOrderWire, SupervisorIdentity, SystemEnvironment, Work, WorkEnvironment,
@@ -628,8 +628,8 @@ fn hamada_http_r4_revocation_apply_duplicate_200_vs_policy_conflict_409_and_scop
     assert!(!relay_path.exists());
 
     // 2. Invalid signature on POST revocation/apply refuses 400 BEFORE creating relay DB.
-    let auth_key = HybridSigningKey::from_seeds(&[31u8; 32], &[42u8; 32]);
-    let other_key = HybridSigningKey::from_seeds(&[51u8; 32], &[62u8; 32]);
+    let auth_key = PqSigningKey::from_seed(&[31u8; 32]);
+    let other_key = PqSigningKey::from_seed(&[51u8; 32]);
     let auth_id = LocalPrincipalIdentity::new("rev-auth", auth_key.verifying_key()).unwrap();
     let other_id = LocalPrincipalIdentity::new("ungranted-auth", other_key.verifying_key()).unwrap();
     let auth_wire = PinnedPrincipalKeyWire::from_identity(&auth_id);
@@ -854,8 +854,85 @@ fn hamada_http_a4_metrics_and_symlink_safety_status_500() {
     assert_eq!(init_m.response.status(), StatusCode::OK);
     let jm: Value = serde_json::from_slice(init_m.response.body()).unwrap();
     assert_eq!(jm["relay_initialized"], true);
+    assert_eq!(jm["authority"], "local-ml-dsa-65-strict");
     assert_eq!(jm["metrics"]["stale_proposals"]["distinct_evaluated"], 0);
     assert!(jm["metrics"]["stale_proposals"]["stale_ratio"].is_null());
+
+    // Strict PQ guard on HTTP POST /api/v1/late-decision/revocation/apply:
+    // classical Ed25519 (32 B key / 64 B sig), hybrid ed25519+ml-dsa-65 (1984 B key / 3373 B sig),
+    // and degraded chains — including valid 1952 B ML-DSA-65 keys paired with bad signatures —
+    // MUST return 400 Bad Request with exact refusal codes and zero state mutation.
+    {
+        use base64::Engine as _;
+        let valid_pq_key = PqSigningKey::from_seed(&[42u8; 32]).verifying_key().to_bytes();
+        for (label, key_bytes, sig_bytes, expected_code) in [
+            (
+                "classical-ed25519-key",
+                vec![0x11u8; 32],
+                vec![0x22u8; 64],
+                "local-pq-hybrid-or-classical-refused",
+            ),
+            (
+                "hybrid-ed25519-mldsa65-key",
+                vec![0x33u8; 1984],
+                vec![0x44u8; 3373],
+                "local-pq-hybrid-or-classical-refused",
+            ),
+            (
+                "valid-pq-key-classical-sig",
+                valid_pq_key.clone(),
+                vec![0x22u8; 64],
+                "local-pq-hybrid-or-classical-refused",
+            ),
+            (
+                "valid-pq-key-hybrid-sig",
+                valid_pq_key.clone(),
+                vec![0x44u8; 3373],
+                "local-pq-hybrid-or-classical-refused",
+            ),
+            (
+                "valid-pq-key-degraded-sig",
+                valid_pq_key,
+                vec![0x55u8; 256],
+                "revocation-signature-length-invalid",
+            ),
+        ] {
+            let body = serde_json::to_vec(&json!({
+                "schema_version": 1,
+                "received_at": "2026-12-28T10:01:00Z",
+                "identities": [{
+                    "principal_id": "rev-auth",
+                    "verifying_key_base64": base64::engine::general_purpose::STANDARD.encode(&key_bytes),
+                }],
+                "order": {
+                    "envelope": {
+                        "schema_version": 1,
+                        "order_id": format!("rev-http-bad-{label}"),
+                        "work_id": "work-m",
+                        "scope_id": "root",
+                        "authority_principal_id": "rev-auth",
+                        "policy_version": "policy-v1",
+                        "expected_current_generation": 1,
+                        "deputy_principal_id": "deputy-new",
+                        "deputy_can_close": true,
+                        "extra_authorized_readers": [],
+                        "issued_at": "2026-12-28T10:00:00Z"
+                    },
+                    "signature_base64": base64::engine::general_purpose::STANDARD.encode(&sig_bytes),
+                }
+            }))
+            .unwrap();
+            let reply = service
+                .handle(f.request("POST", "/api/v1/late-decision/revocation/apply", body))
+                .unwrap();
+            assert_eq!(reply.response.status(), StatusCode::BAD_REQUEST, "HTTP must refuse {label}");
+            let rj: Value = serde_json::from_slice(reply.response.body()).unwrap();
+            assert_eq!(
+                rj["error"], expected_code,
+                "expected strict PQ refusal code {expected_code} for {label}, got {rj}"
+            );
+        }
+    }
 
     // Replace relay DB with a symlink -> 500 Internal Server Error (never 400/200).
     for suffix in ["", "-wal", "-shm", "-journal"] {

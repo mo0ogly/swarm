@@ -4,6 +4,7 @@
 //! and non-closing handoff, `P1-08-Hamada-R4` signed revocation orders, A4
 //! common-window metrics, and symlink/isolation guards).
 
+use base64::Engine as _;
 use rusqlite::params;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -15,7 +16,7 @@ use std::{
 };
 use swarm_engine::{
     encode_planning_request, encode_request,
-    late_decision_relay::{HybridSigningKey, REVOCATION_ORDER_SCHEMA_VERSION},
+    late_decision_relay::{PqSigningKey, REVOCATION_ORDER_SCHEMA_VERSION},
     LocalPrincipalIdentity, PinnedPrincipalKeyWire, PlanningRequest, Request,
     RevocationOrderEnvelope, RootStore, SignedRevocationOrder, SignedRevocationOrderWire,
     SupervisorIdentity, SystemEnvironment, Work, WorkEnvironment,
@@ -486,8 +487,8 @@ fn hamada_cli_r4_revocation_duplicate_policy_conflict_and_authority() {
     assert_eq!(pre_json["relay_initialized"], false);
     assert!(!relay_path.exists(), "read-only show must not create relay DB");
 
-    // Build real hybrid ed25519+ml-dsa-65 signing key for rev-auth.
-    let auth_key = HybridSigningKey::from_seeds(&[11u8; 32], &[22u8; 32]);
+    // Build strict post-quantum ML-DSA-65 signing key for rev-auth.
+    let auth_key = PqSigningKey::from_seed(&[11u8; 32]);
     let auth_id = LocalPrincipalIdentity::new("rev-auth", auth_key.verifying_key()).unwrap();
     let auth_wire = PinnedPrincipalKeyWire::from_identity(&auth_id);
 
@@ -764,8 +765,104 @@ fn hamada_cli_a4_metrics_uninitialized_undefined_ratio_and_inverted_window() {
     assert!(m_out.status.success());
     let jm: Value = serde_json::from_slice(&m_out.stdout).unwrap();
     assert_eq!(jm["relay_initialized"], true);
+    assert_eq!(jm["authority"], "local-ml-dsa-65-strict");
     assert_eq!(jm["metrics"]["stale_proposals"]["distinct_evaluated"], 0);
     assert!(jm["metrics"]["stale_proposals"]["stale_ratio"].is_null());
+
+    // Strict PQ guard on CLI revocation-apply: classical (32B/64B), hybrid (1984B/3373B),
+    // and degraded (1000B/256B) wire keys/signatures MUST be refused with zero state change,
+    // including a valid 1952B ML-DSA-65 key paired with classical/hybrid/degraded signatures.
+    let b64 = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
+    let valid_pq_key_b64 = b64(&PqSigningKey::from_seed(&[41u8; 32]).verifying_key().to_bytes());
+    for (name, key_b64, sig_b64, expected_code) in [
+        (
+            "classical-ed25519-key",
+            b64(&[0x11u8; 32]),
+            b64(&[0x44u8; 64]),
+            "local-pq-hybrid-or-classical-refused",
+        ),
+        (
+            "hybrid-ed25519-mldsa65-key",
+            b64(&[0x22u8; 1984]),
+            b64(&[0x55u8; 3373]),
+            "local-pq-hybrid-or-classical-refused",
+        ),
+        (
+            "degraded-truncated-key",
+            b64(&[0x33u8; 1000]),
+            b64(&[0x66u8; 256]),
+            "identity-key-invalid",
+        ),
+        (
+            "valid-pq-key-classical-sig",
+            valid_pq_key_b64.clone(),
+            b64(&[0x44u8; 64]),
+            "local-pq-hybrid-or-classical-refused",
+        ),
+        (
+            "valid-pq-key-hybrid-sig",
+            valid_pq_key_b64.clone(),
+            b64(&[0x55u8; 3373]),
+            "local-pq-hybrid-or-classical-refused",
+        ),
+        (
+            "valid-pq-key-degraded-sig",
+            valid_pq_key_b64,
+            b64(&[0x66u8; 256]),
+            "revocation-signature-length-invalid",
+        ),
+    ] {
+        let bad_req = write_json(
+            dir.path(),
+            &format!("rev-bad-{name}.json"),
+            &json!({
+                "schema_version": 1,
+                "received_at": "2026-12-28T10:01:00Z",
+                "identities": [{"principal_id": "rev-auth", "verifying_key_base64": key_b64}],
+                "order": {
+                    "envelope": {
+                        "schema_version": 1,
+                        "order_id": format!("rev-cli-bad-{name}"),
+                        "work_id": "work-m",
+                        "scope_id": "root",
+                        "authority_principal_id": "rev-auth",
+                        "policy_version": "policy-v1",
+                        "expected_current_generation": 1,
+                        "deputy_principal_id": "deputy-new",
+                        "deputy_can_close": true,
+                        "extra_authorized_readers": [],
+                        "issued_at": "2026-12-28T10:00:00Z"
+                    },
+                    "signature_base64": sig_b64
+                }
+            }),
+        );
+        let bad_out = call_cli(
+            dir.path(),
+            &["late-decision", "revocation-apply", "--input", bad_req.to_str().unwrap(), "--json"],
+        );
+        assert!(!bad_out.status.success(), "CLI must refuse {name}");
+        let stderr = String::from_utf8_lossy(&bad_out.stderr);
+        assert!(
+            stderr.contains(expected_code),
+            "CLI refusal {name} expected {expected_code}, got: {stderr}"
+        );
+    }
+
+    // Verify generation stayed at 1 with zero mutation after all refused attempts.
+    let show_m_req = write_json(
+        dir.path(),
+        "scope-show-m.json",
+        &json!({"schema_version": 1, "work_id": "work-m", "scope_id": "root"}),
+    );
+    let show_m = call_cli(
+        dir.path(),
+        &["late-decision", "relay-scope-show", "--input", show_m_req.to_str().unwrap(), "--json"],
+    );
+    assert!(show_m.status.success(), "{}", String::from_utf8_lossy(&show_m.stderr));
+    let jm_scope: Value = serde_json::from_slice(&show_m.stdout).unwrap();
+    assert_eq!(jm_scope["mandate"]["generation"], 1);
+    assert_eq!(jm_scope["mandate"]["holder_principal_id"], "holder-a");
 }
 
 #[test]

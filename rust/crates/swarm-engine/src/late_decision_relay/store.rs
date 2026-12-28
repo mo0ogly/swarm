@@ -323,7 +323,7 @@ pub struct FederatedAuthProvenanceRecord {
     pub record_id: String,
     /// Verified Swarm `principal_id`.
     pub principal_id: String,
-    /// Authentication scheme identifier (`spiffe-svid+ed25519-ml-dsa-65`).
+    /// Authentication scheme identifier (`spiffe-svid+ml-dsa-65-strict`).
     pub auth_scheme: String,
     /// Verified workload SPIFFE ID URI.
     pub spiffe_id: String,
@@ -585,9 +585,12 @@ pub enum RefusalReason {
     ScopeAlreadyClosed,
     /// Attached evidence bytes do not match `envelope.evidence_digest`.
     EvidenceDigestMismatch,
+    /// Classical (`Ed25519`) or hybrid (`ed25519+ml-dsa-65`) signature refused
+    /// under the strict post-quantum (`ML-DSA-65`) mandate.
+    PreQuantumOrHybridRefused,
     /// Author principal is not pinned in the local identity registry.
     UnknownPrincipal,
-    /// Hybrid `ed25519+ml-dsa-65` signature verification failed.
+    /// Strict `ML-DSA-65` signature verification failed.
     SignatureInvalid,
     /// Presented SPIFFE SVID failed structural or cryptographic validation.
     SvidInvalid,
@@ -616,6 +619,7 @@ impl RefusalReason {
             Self::ProposalExpired => "proposal_expired",
             Self::ScopeAlreadyClosed => "scope_already_closed",
             Self::EvidenceDigestMismatch => "evidence_digest_mismatch",
+            Self::PreQuantumOrHybridRefused => "pre_quantum_or_hybrid_refused",
             Self::UnknownPrincipal => "unknown_principal",
             Self::SignatureInvalid => "signature_invalid",
             Self::SvidInvalid => "svid_invalid",
@@ -648,6 +652,7 @@ impl RefusalReason {
             "proposal_expired" => Ok(Self::ProposalExpired),
             "scope_already_closed" => Ok(Self::ScopeAlreadyClosed),
             "evidence_digest_mismatch" => Ok(Self::EvidenceDigestMismatch),
+            "pre_quantum_or_hybrid_refused" => Ok(Self::PreQuantumOrHybridRefused),
             "unknown_principal" => Ok(Self::UnknownPrincipal),
             "signature_invalid" => Ok(Self::SignatureInvalid),
             "svid_invalid" => Ok(Self::SvidInvalid),
@@ -1452,7 +1457,7 @@ impl LateDecisionRelayStore {
                 };
             }
 
-            // Step 2 (A1): Verify evidence content digest and pinned local hybrid signature.
+            // Step 2 (A1): Verify evidence content digest and pinned local strict ML-DSA-65 signature.
             // Content integrity and authorship NEVER establish closure authority.
             let mandate_opt = load_mandate_on(&tx, &env.work_id, &env.scope_id)?;
             let current_generation = mandate_opt.as_ref().map_or(0, |m| m.generation);
@@ -1466,6 +1471,9 @@ impl LateDecisionRelayStore {
                     let reason = match failure {
                         ProposalAuthFailure::EvidenceDigestMismatch => {
                             RefusalReason::EvidenceDigestMismatch
+                        }
+                        ProposalAuthFailure::PreQuantumOrHybridRefused => {
+                            RefusalReason::PreQuantumOrHybridRefused
                         }
                         ProposalAuthFailure::UnknownPrincipal => RefusalReason::UnknownPrincipal,
                         ProposalAuthFailure::SignatureInvalid => RefusalReason::SignatureInvalid,
@@ -1750,10 +1758,10 @@ impl LateDecisionRelayStore {
     /// Authorize and perform a verified read of a preserved evidence piece (`HAMADA-A3`).
     ///
     /// # Access control
-    /// 1. Validates `request` structure and verifies its hybrid `ed25519+ml-dsa-65`
-    ///    signature against `registry`. Unauthenticated or bad-signature attempts
-    ///    targeting an existing piece are durably audited as unauthorized before
-    ///    returning the error.
+    /// 1. Validates `request` structure and verifies its strict `ML-DSA-65`
+    ///    signature against `registry`. Unauthenticated, classical/hybrid, or
+    ///    bad-signature attempts targeting an existing piece are durably audited
+    ///    as unauthorized before returning the error.
     /// 2. Checks that the verified reader is currently authorized on the piece's
     ///    scope at its **current** generation (current deputy or explicit read-only
     ///    reader). Superseded former holders and unauthorized third parties are
@@ -2259,9 +2267,10 @@ impl LateDecisionRelayStore {
     /// Enforces cryptographic authority separation, single generation transition
     /// across duplicate deliveries, and explicit conflict detection when the same
     /// `order_id` is reused with a different `policy_version` or modified payload:
-    /// - Verifies the issuer's hybrid `ed25519+ml-dsa-65` signature against
-    ///   `registry` before touching durable state; unpinned or invalidly signed
-    ///   orders fail with zero state mutation and never reserve `order_id`.
+    /// - Verifies the issuer's strict `ML-DSA-65` signature against `registry`
+    ///   (refusing classical/hybrid keys and signatures with zero effect) before
+    ///   touching durable state; unpinned or invalidly signed orders fail with
+    ///   zero state mutation and never reserve `order_id`.
     /// - If `order_id` was already applied:
     ///   - Exact same canonical envelope → zero new generation transition; records
     ///     a second acknowledgement (`is_duplicate = true`) carrying the exact same
@@ -4151,6 +4160,7 @@ fn store_user_version_on(conn: &Connection) -> Result<i64, LateDecisionError> {
 fn map_proposal_auth_failure(failure: ProposalAuthFailure) -> RefusalReason {
     match failure {
         ProposalAuthFailure::EvidenceDigestMismatch => RefusalReason::EvidenceDigestMismatch,
+        ProposalAuthFailure::PreQuantumOrHybridRefused => RefusalReason::PreQuantumOrHybridRefused,
         ProposalAuthFailure::UnknownPrincipal => RefusalReason::UnknownPrincipal,
         ProposalAuthFailure::SignatureInvalid => RefusalReason::SignatureInvalid,
         ProposalAuthFailure::SvidInvalid => RefusalReason::SvidInvalid,
