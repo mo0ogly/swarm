@@ -44,6 +44,7 @@ from pathlib import Path
 
 DOMAIN_LABEL = "SWARM-PAEA-GIT-PACK-V2"
 DOMAIN_PREFIX = b"SWARM-PAEA-GIT-PACK-V2\x00"
+VERIFIER_VERSION = "pq07-independent-verifier-v2"
 CHUNK_BYTES = 65536
 HEX128_RE = re.compile(r"^[0-9a-f]{128}$")
 OID_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
@@ -64,7 +65,37 @@ MIN_RESERVE_FLOOR_BYTES = 10 * 1024**3
 
 
 class VerificationError(RuntimeError):
-    """Explicit non-disableable verification failure (unaffected by `python3 -O`)."""
+    """Explicit non-disableable verification failure (unaffected by `python3 -O`).
+
+    Retains optional `secondary_errors` (cleanup/close failures occurring while
+    unwinding a primary failure) so neither primary nor secondary causes are lost.
+    """
+
+    def __init__(self, message: str, *, secondary_errors: tuple[str, ...] = ()) -> None:
+        super().__init__(message)
+        self.secondary_errors: tuple[str, ...] = tuple(secondary_errors)
+
+    def __str__(self) -> str:
+        base = super().__str__()
+        if self.secondary_errors:
+            return f"{base} [secondary_errors: {'; '.join(self.secondary_errors)}]"
+        return base
+
+
+def attach_secondary_error(exc: BaseException, detail: str) -> None:
+    """Attach a secondary close/cleanup failure onto `exc` without replacing its primary cause."""
+    existing = tuple(getattr(exc, "secondary_errors", ()))
+    exc.secondary_errors = existing + (detail,)
+
+
+def format_verification_error(exc: BaseException) -> str:
+    """Render primary cause plus any retained secondary close/cleanup errors safely."""
+    if isinstance(exc, VerificationError):
+        return str(exc)
+    secondary = tuple(getattr(exc, "secondary_errors", ()))
+    if secondary:
+        return f"{exc} [secondary_errors: {'; '.join(secondary)}]"
+    return str(exc)
 
 
 def require(condition: bool, code: str, detail: str = "") -> None:
@@ -75,15 +106,21 @@ def require(condition: bool, code: str, detail: str = "") -> None:
 
 
 def _close_fds_safely(fds: list[tuple[str, int]], primary_exc: BaseException | None) -> None:
-    """Close owned descriptors explicitly; preserve primary errors and never hide close errors."""
+    """Close owned descriptors explicitly; preserve primary errors AND retain secondary close errors."""
     close_errors: list[str] = []
     for label, fd in reversed(fds):
         try:
             os.close(fd)
         except OSError as exc:
-            close_errors.append(f"{label}:errno={exc.errno}")
-    if close_errors and primary_exc is None:
-        raise VerificationError("storage-descriptor-close-failed: " + ",".join(close_errors))
+            close_errors.append(f"close({label}):errno={exc.errno}")
+    if close_errors:
+        if primary_exc is None:
+            raise VerificationError(
+                "storage-descriptor-close-failed: " + close_errors[0],
+                secondary_errors=tuple(close_errors[1:]),
+            )
+        for item in close_errors:
+            attach_secondary_error(primary_exc, item)
 
 
 def resolve_cli_or_env_path(
@@ -1069,10 +1106,23 @@ def run_verification(
         admission["volume_free_bytes_after"] = vol_free_after
         admission["descriptors_held_through_readback"] = True
 
+        repo_root = Path(__file__).resolve().parent.parent
+        git_commit = subprocess.check_output(
+            ["git", "-C", str(repo_root), "rev-parse", "HEAD"], text=True
+        ).strip()
+        git_tree = subprocess.check_output(
+            ["git", "-C", str(repo_root), "rev-parse", "HEAD^{tree}"], text=True
+        ).strip()
+        verifier_sha256 = hashlib.sha256(Path(__file__).resolve().read_bytes()).hexdigest()
+
         report = {
             "schema_version": 2,
             "status": "PASS",
-            "lot": "PQ07-r4",
+            "lot": "PQ07",
+            "verifier_version": VERIFIER_VERSION,
+            "verifier_sha256": verifier_sha256,
+            "verified_git_commit": git_commit,
+            "verified_git_tree": git_tree,
             "python_optimize_flag": sys.flags.optimize,
             "preimage_domain": DOMAIN_LABEL,
             "storage_admission": admission,
@@ -1143,5 +1193,9 @@ if __name__ == "__main__":
     try:
         raise SystemExit(main())
     except VerificationError as err:
-        print(f"PQ07_INDEPENDENT_VERIFICATION_REFUSED {err}", file=sys.stderr, flush=True)
+        print(
+            f"PQ07_INDEPENDENT_VERIFICATION_REFUSED {format_verification_error(err)}",
+            file=sys.stderr,
+            flush=True,
+        )
         raise SystemExit(2)
