@@ -158,6 +158,13 @@ pub use paea_effect_reconcile::{
 pub(crate) use paea_git_repository::transfer::TransferFailure;
 #[cfg(target_os="linux")]
 mod trust_evidence_runtime;
+#[cfg(unix)]
+mod identity_commit;
+#[cfg(unix)]
+pub use identity_commit::{
+    IdentityAuthorityReceipt, IdentityCommitError, IdentityOperationAdmission,
+    MemoryUsageAdmission,
+};
 mod quotas;
 pub use quotas::QuotaPreview;
 const SETTINGS: &str = "engine-settings.json";

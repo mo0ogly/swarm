@@ -54,6 +54,7 @@ impl<'de> Deserialize<'de> for GoTime {
 /// Mirrors Go's `agentIdentityActor` (JSON `principal`, `instance_id` omitted
 /// when empty so digests match Go's `omitempty`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Actor {
     pub principal: Principal,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -69,6 +70,7 @@ impl Actor {
 /// Go's `agentIdentityGrant`. Field order and JSON names match Go's struct so
 /// `agentIdentityDigest` reproduces Go's canonical encoding byte for byte.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Grant {
     pub id: String,
     #[serde(default, skip_serializing_if = "String::is_empty", rename = "parent_grant_id")]
@@ -90,6 +92,7 @@ pub struct Grant {
 
 /// Go's `agentIdentityInstance`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Instance {
     pub id: String,
     #[serde(rename = "logical_agent_id")]
@@ -120,6 +123,7 @@ pub struct Snapshot {
 
 /// Go's `agentIdentityRequest`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Request {
     #[serde(rename = "schema_version")]
     pub schema: i64,
@@ -139,6 +143,7 @@ pub struct Request {
 /// changed. `expires_at` models Go's non-pointer `time.Time`: an unset value
 /// serializes as Go's zero instant, never as JSON null.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Decision {
     #[serde(rename = "project_context_digest")]
     pub project_digest: String,
@@ -505,6 +510,24 @@ fn validate_snapshot_records(next: &Snapshot) -> Result<(), LaunchError> {
             || !identity::name(instance.grant_id.as_bytes())
             || !text(&instance.binding_id)
         {
+            return Err(identity_error("agent-identity-transition-invalid"));
+        }
+    }
+    Ok(())
+}
+
+/// Validate an initial IA2.2 identity snapshot before persistence (schema,
+/// revision, grant/instance record invariants, and non-zero `revoked_at`
+/// timestamps). Used by `apply_identity_authority` when no prior snapshot exists.
+pub(crate) fn validate_agent_identity_snapshot(next: &Snapshot) -> Result<(), LaunchError> {
+    validate_snapshot_records(next)?;
+    for grant in next.grants.values() {
+        if !revocation_preserved(None, grant.revoked_at) {
+            return Err(identity_error("agent-identity-transition-invalid"));
+        }
+    }
+    for instance in next.instances.values() {
+        if !revocation_preserved(None, instance.revoked_at) {
             return Err(identity_error("agent-identity-transition-invalid"));
         }
     }
