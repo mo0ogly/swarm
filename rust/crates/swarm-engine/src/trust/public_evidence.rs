@@ -825,6 +825,27 @@ mod pq_strict_tests {
             verify_checkpoint_event(&hyb_input, &hyb_pin, &hyb_key_raw, &wanted),
             Err(E::Integrity("trust-public-anchor-hybrid-refused"))
         ));
+        let (cls_cp, cls_key) = classical_anchor(&prefix, at(10));
+        let (cls_cur, _) = classical_anchor(&export, at(11));
+        let cls_key_raw = encoded(&cls_key).unwrap();
+        let cls_pin = format!(
+            r#"{{"anchor":{},"trusted_key":{}}}"#,
+            part(encoded(&cls_cp).unwrap()),
+            part(cls_key_raw.clone())
+        )
+        .into_bytes();
+        let cls_input = format!(
+            r#"{{"export":{},"anchor":{},"trusted_key":{},"trusted_checkpoint":{}}}"#,
+            part(encoded(&export).unwrap()),
+            part(encoded(&cls_cur).unwrap()),
+            part(cls_key_raw.clone()),
+            part(cls_pin.clone())
+        )
+        .into_bytes();
+        assert!(matches!(
+            verify_checkpoint_event(&cls_input, &cls_pin, &cls_key_raw, &wanted),
+            Err(E::Integrity("trust-public-anchor-prequantum-refused"))
+        ));
         verify_checkpoint_event(&input, &pin, &key_raw, &wanted).unwrap();
     }
 

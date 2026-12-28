@@ -181,22 +181,23 @@ l'opération refuse avec `trust-public-checkpoint-required`. Une valeur nulle
 ou incomplète provoque un refus de format. Le mode existant conserve son
 checkpoint facultatif. Choisir le mode strict en dehors du document reçu.
 
-Le nouveau domaine est `swarm-rust-public-evidence-v1`, schéma 1. Sa préimage
-Ed25519 est un objet sérialisé par le codec Go-compatible partagé, dans cet ordre :
-`domain`, `schema_version`, `key_id`, `registry_revision`,
+Le domaine courant est `swarm-rust-public-evidence-v3`, schéma 3. Sa préimage
+`ML-DSA-65` (FIPS 204) est un objet sérialisé par le codec Go-compatible partagé,
+dans cet ordre : `domain`, `schema_version`, `key_id`, `registry_revision`,
 `configuration_revision`, `sequence`, `hash`, `export_digest`, `signed_at`.
 La signature n’entre pas dans sa propre préimage. Le digest d’export couvre le
 type export v2 complet et ses originaux référencés, pas le seul dernier événement.
 Ce contrat est distinct de JCS et du schéma public historique Go.
 
-Le pin doit être cohérent, non faible, activé et valide à l’instant signé. Une
-clé retirée reste vérifiable dans sa période historique ; un pin révoqué refuse.
-Un ancien pin hors ligne ne reçoit pas les révocations ultérieures. Le décodeur
-de ce nouveau contrat refuse Unicode invalide et clés JSON dupliquées à toute
-profondeur ; aucune normalisation historique Go ne remplace ces refus.
+Le pin doit être cohérent, strictement post-quantique (`ML-DSA-65`, 1952 octets),
+activé et valide à l’instant signé. Un pin `ML-DSA-65` retiré (`retired`) reste
+vérifiable dans sa période historique ; un pin révoqué ou non-PQ (classique 32
+octets ou hybride 1984 octets) refuse. Un ancien pin hors ligne ne reçoit pas
+les révocations ultérieures. Le décodeur de ce contrat refuse Unicode invalide
+et clés JSON dupliquées à toute profondeur ; aucune normalisation historique Go
+ne remplace ces refus.
 
-Références : [Ed25519 / RFC8032](https://www.rfc-editor.org/rfc/rfc8032) et
-[vérification stricte dalek 2.2.0](https://docs.rs/ed25519-dalek/2.2.0/ed25519_dalek/struct.VerifyingKey.html#method.verify_strict).
+Référence : [NIST FIPS 204 (ML-DSA)](https://csrc.nist.gov/pubs/fips/204/final).
 
 ### Signature post-quantique stricte des ancres — depuis le 28 décembre 2026 (`SWARM-TRUST-PQ-STRICT-R1`)
 
@@ -234,19 +235,22 @@ de données. Ils ne confèrent plus aucun droit courant : `evidence-key-activate
 que `evidence-key-revoke` reste autorisé et que l'activation d'une nouvelle clé
 `ML-DSA-65` retire proprement l'ancienne clé active en statut `retired`.
 
-### Historique antérieur (supplanté le 28 décembre 2026) — Signature hybride du 8 décembre 2026
+### Historique antérieur (supplanté le 28 décembre 2026) — Schémas 1 (Ed25519) et 2 (hybride)
 
-Entre le 8 et le 28 décembre 2026, les ancres portaient `schema_version` 2, le
-domaine `swarm-rust-public-evidence-v2` et une signature hybride `ed25519+ml-dsa-65`
-de 3373 octets (clé publique de 1984 octets), avec pont depuis le schéma 1 Ed25519.
-Cette voie hybride et le repli classique sont désormais fermés.
+Antérieurement au 8 décembre 2026, les ancres utilisaient `schema_version` 1
+(`swarm-rust-public-evidence-v1`, Ed25519 seul, clé publique 32 octets). Entre
+le 8 et le 28 décembre 2026, elles portaient `schema_version` 2, le domaine
+`swarm-rust-public-evidence-v2` et une signature hybride `ed25519+ml-dsa-65`
+de 3373 octets (clé publique de 1984 octets), avec pont depuis le schéma 1.
+Ces deux voies antérieures (classique et hybride) sont désormais fermées.
 
 Limites : la bibliothèque `ml-dsa` (`=0.1.2`) indique n'avoir jamais été auditée
 de façon indépendante ; l'adoption stricte `ML-DSA-65` reflète la décision
 explicite du 28 décembre 2026 sans repli pré-quantique. Les autres modules hors
-`trust/public_evidence.rs` qui importent encore `ed25519-dalek` ou
-`swarm-hybrid-signature` dans le workspace font l'objet de lots de migration
-séparés. Aucun essai sur le Root d'une mission en cours.
+`trust/public_evidence.rs` et `root_store/trust_evidence_runtime.rs` qui
+importent encore `ed25519-dalek` ou `swarm-hybrid-signature` dans le workspace
+font l'objet de lots de migration séparés. Aucun essai sur le Root d'une mission
+en cours.
 Ces primitives ne prouvent ni certification cryptographique, ni heure tierce,
 ni stockage physiquement immuable, ni complétude des événements collectés.
 
@@ -263,7 +267,7 @@ flowchart TB
   Admin --> Audit
   Audit --> Access[Événement audit-access attribué]
   Access --> Export[Export v2 historique]
-  Keys[Deux administrateurs / clé Ed25519 mémoire] --> Sign[Ancre publique du préfixe]
+  Keys[Deux administrateurs / clé ML-DSA-65 mémoire] --> Sign[Ancre publique du préfixe]
   Export --> Sign
   Sign --> Verify[Vérification pure]
   Pin[Pin et checkpoint acquis séparément] --> Verify

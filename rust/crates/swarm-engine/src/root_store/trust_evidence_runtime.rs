@@ -275,7 +275,7 @@ fn prepare(
         return Err(R::Refused("trust-signing-dumpable"));
     }
     // Single 32-byte system entropy seed for pure ML-DSA-65 (FIPS 204),
-    // zeroized on drop and never persisted.
+    // zeroized on drop (including the temporary Seed wrapper) and never persisted.
     let mut seed = Zeroizing::new([0u8; 32]);
     getrandom::getrandom(&mut *seed).map_err(|e| {
         R::Launch(Box::new(crate::AgentLaunchError::caused(
@@ -283,7 +283,9 @@ fn prepare(
             e,
         )))
     })?;
-    let key = SigningKey::<MlDsa65>::from_seed(&ml_dsa::Seed::from(*seed));
+    let mut ml_seed = ml_dsa::Seed::from(*seed);
+    let key = SigningKey::<MlDsa65>::from_seed(&ml_seed);
+    zeroize::Zeroize::zeroize(ml_seed.as_mut_slice());
     let public = key.verifying_key().encode();
     let id = trust::hash(&public);
     if registry.keys.contains_key(&id) {

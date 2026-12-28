@@ -114,18 +114,20 @@ checkpoint fails with `trust-public-checkpoint-required`. Null and incomplete
 checkpoints fail with a format error. The existing operation keeps its optional
 checkpoint. Select strict mode outside the received document.
 
-The separate schema-1 domain is `swarm-rust-public-evidence-v1`. Ed25519 signs the
-shared Go-compatible codec's typed object in this order: `domain`, `schema_version`,
-`key_id`, `registry_revision`, `configuration_revision`, `sequence`, `hash`,
-`export_digest`, `signed_at`. Signature is excluded from its preimage. Export digest
-covers the complete typed v2 export and referenced originals. This is neither JCS
-nor the historical Go public-anchor contract. Strict new decoding rejects duplicate
-JSON keys at every depth and invalid Unicode without historical Go replacement.
+The current strict post-quantum domain is `swarm-rust-public-evidence-v3`,
+schema 3. `ML-DSA-65` (FIPS 204) signs the shared Go-compatible codec's typed
+object in this order: `domain`, `schema_version`, `key_id`, `registry_revision`,
+`configuration_revision`, `sequence`, `hash`, `export_digest`, `signed_at`.
+Signature is excluded from its preimage. Export digest covers the complete typed
+v2 export and referenced originals. This is neither JCS nor the historical Go
+public-anchor contract. Strict decoding rejects duplicate JSON keys at every
+depth and invalid Unicode without historical Go replacement.
 
-Pins must be coherent, non-weak, activated and valid at signed time. Retired pins
-verify in their historical interval; revoked pins refuse. An old offline pin
-cannot learn later revocation. See [RFC8032](https://www.rfc-editor.org/rfc/rfc8032)
-and [dalek 2.2.0 strict verification](https://docs.rs/ed25519-dalek/2.2.0/ed25519_dalek/struct.VerifyingKey.html#method.verify_strict).
+Pins must be coherent, strictly post-quantum (`ML-DSA-65`, 1952 bytes),
+activated and valid at signed time. Retired pure `ML-DSA-65` pins verify in
+their historical interval; revoked and non-PQ pins (32-byte classical or
+1984-byte hybrid) refuse. An old offline pin cannot learn later revocation. See
+[NIST FIPS 204 (ML-DSA)](https://csrc.nist.gov/pubs/fips/204/final).
 
 ### Strict post-quantum anchor signatures — since 28 December 2026 (`SWARM-TRUST-PQ-STRICT-R1`)
 
@@ -163,19 +165,21 @@ intact without deleting keys or data. They confer zero active rights:
 any non-PQ key, while `evidence-key-revoke` remains permitted and activating a
 fresh pure `ML-DSA-65` key cleanly rotates a legacy active key to `retired`.
 
-### Prior history (superseded 28 December 2026) — Hybrid signature of 8 December 2026
+### Prior history (superseded 28 December 2026) — Schema 1 (Ed25519) and Schema 2 (Hybrid)
 
-Between 8 and 28 December 2026, anchors carried `schema_version` 2, the
+Prior to 8 December 2026, anchors used `schema_version` 1
+(`swarm-rust-public-evidence-v1`, Ed25519 alone, 32-byte public key). Between 8
+and 28 December 2026, anchors carried `schema_version` 2, the
 `swarm-rust-public-evidence-v2` domain, and a 3373-byte `ed25519+ml-dsa-65`
 hybrid signature (1984-byte public key) with a bridge from classical schema 1.
-That hybrid path and classical fallback are now closed.
+Both earlier paths (classical and hybrid) are now closed.
 
 Limits: the `ml-dsa` (`=0.1.2`) library states it has never been independently
 audited; strict `ML-DSA-65` adoption implements the explicit 28 December 2026
 decision with zero pre-quantum fallback. Other crates/modules outside
-`trust/public_evidence.rs` that still import `ed25519-dalek` or
-`swarm-hybrid-signature` are migrated in separate bounded lots. Nothing was tried
-on the Root of a running mission.
+`trust/public_evidence.rs` and `root_store/trust_evidence_runtime.rs` that still
+import `ed25519-dalek` or `swarm-hybrid-signature` are migrated in separate
+bounded lots. Nothing was tried on the Root of a running mission.
 These primitives prove neither cryptographic certification, third-party time,
 physical immutability nor completeness of business collection.
 
@@ -192,7 +196,7 @@ flowchart TB
   Admin --> Audit
   Audit --> Access[Attributed audit-access event]
   Access --> Export[Historical v2 export]
-  Keys[Two administrators / memory-only Ed25519 key] --> Sign[Public prefix anchor]
+  Keys[Two administrators / memory-only ML-DSA-65 key] --> Sign[Public prefix anchor]
   Export --> Sign
   Sign --> Verify[Pure verification]
   Pin[Separately acquired public pin and checkpoint] --> Verify

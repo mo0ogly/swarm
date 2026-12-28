@@ -33,7 +33,7 @@ flowchart LR
   - `activate()`, `anchor()` et `prune()` exigent `is_post_quantum()` ; `evidence-key-revoke` et la rotation depuis une ancienne clé active classique/hybride vers une clé `ML-DSA-65` conservent les enregistrements historiques et leurs empreintes.
 - **Documentation & recette** :
   - Mise à jour de `docs/architecture/BIBA-GOUVERNANCE-RUST.md`, `docs/en/BIBA-GOVERNANCE-RUST.md` et `version_history.json`.
-  - Recette portable `tools/verification/recipes/swarm-trust-pq-strict-r1.json` (4 étapes, 9 tests).
+  - Recette portable `tools/verification/recipes/swarm-trust-pq-strict-r1.json` (4 étapes, 8 tests).
 
 ## Matrice d’exigences
 

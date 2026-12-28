@@ -33,7 +33,7 @@ flowchart LR
   - `activate()`, `anchor()`, and `prune()` require `is_post_quantum()`; `evidence-key-revoke` and rotation from a legacy active key to a pure `ML-DSA-65` key preserve all historical records and `key_id` digests.
 - **Documentation & recipe**:
   - Updated `docs/architecture/BIBA-GOUVERNANCE-RUST.md`, `docs/en/BIBA-GOVERNANCE-RUST.md`, and `version_history.json`.
-  - Portable recipe `tools/verification/recipes/swarm-trust-pq-strict-r1.json` (4 steps, 9 tests).
+  - Portable recipe `tools/verification/recipes/swarm-trust-pq-strict-r1.json` (4 steps, 8 tests).
 
 ## Requirement Matrix
 
