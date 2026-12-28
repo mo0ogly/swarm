@@ -12,10 +12,12 @@
 //!   (`SQLITE_OPEN_READ_ONLY`) and return `relay_initialized: false` without
 //!   creating files on disk when absent.
 //! - `POST /api/v1/late-decision/revocation/apply` validates the wire structure
-//!   and hybrid `ed25519+ml-dsa-65` signature BEFORE opening the writable relay
-//!   store, returns `200 OK` on `Applied` or `Duplicate`, and returns `409
-//!   Conflict` with the full structured `RevocationOutcome` JSON payload on
-//!   `PolicyVersionConflict` or `PayloadConflict`.
+//!   and strict post-quantum `ML-DSA-65` signature BEFORE opening the writable relay
+//!   store (refusing classical `Ed25519` and hybrid `ed25519+ml-dsa-65` keys or
+//!   signatures with `400 Bad Request` and zero side effects), returns `200 OK`
+//!   on `Applied` or `Duplicate`, and returns `409 Conflict` with the full
+//!   structured `RevocationOutcome` JSON payload on `PolicyVersionConflict` or
+//!   `PayloadConflict`.
 //! - All timestamps, window bounds, keys, and fences are caller-supplied; no
 //!   implicit clock, default window, or hidden operator policy exists here.
 
@@ -25,12 +27,11 @@ use serde::Deserialize;
 use swarm_engine::{
     build_registry_from_wire, LateDecisionError, LateDecisionRelayOpenMode, LateDecisionRelayStore,
     PinnedPrincipalKeyWire, RevocationOutcome, RootStore, RootStoreError,
-    SignedRevocationOrderWire, AUTH_SCHEME_SPIFFE_PQ,
+    SignedRevocationOrderWire, AUTH_SCHEME_LOCAL_PQ, AUTH_SCHEME_SPIFFE_PQ,
 };
 
 const REQUEST_SCHEMA_VERSION: u32 = 1;
 const AUTHORITY_NATIVE_FENCE: &str = "native-planning-fence";
-const AUTHORITY_LOCAL_HYBRID: &str = "local-hybrid-ed25519-ml-dsa-65";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -152,7 +153,7 @@ pub(super) fn relay_status(error: &LateDecisionError) -> StatusCode {
     match error {
         LateDecisionError::InvalidInput(_)
         | LateDecisionError::Timestamp(_, _)
-        | LateDecisionError::Signature(_, _)
+        | LateDecisionError::Signature(_)
         | LateDecisionError::Spiffe(_) => StatusCode::BAD_REQUEST,
         LateDecisionError::UnauthorizedReader(_) | LateDecisionError::UnauthorizedRevocation(_) => {
             StatusCode::FORBIDDEN
@@ -454,7 +455,7 @@ impl NativeHttpService {
                 None => serde_json::to_vec(&serde_json::json!({
                     "schema_version": 1,
                     "relay_initialized": false,
-                    "authority": AUTHORITY_LOCAL_HYBRID,
+                    "authority": AUTH_SCHEME_LOCAL_PQ,
                     "work_id": work_id,
                     "scope_id": scope_id,
                     "mandate": serde_json::Value::Null,
@@ -474,7 +475,7 @@ impl NativeHttpService {
                     serde_json::to_vec(&serde_json::json!({
                         "schema_version": 1,
                         "relay_initialized": true,
-                        "authority": AUTHORITY_LOCAL_HYBRID,
+                        "authority": AUTH_SCHEME_LOCAL_PQ,
                         "work_id": work_id,
                         "scope_id": scope_id,
                         "mandate": mandate,
@@ -505,7 +506,7 @@ impl NativeHttpService {
                 None => serde_json::to_vec(&serde_json::json!({
                     "schema_version": 1,
                     "relay_initialized": false,
-                    "authority": AUTHORITY_LOCAL_HYBRID,
+                    "authority": AUTH_SCHEME_LOCAL_PQ,
                     "window_start": window_start,
                     "window_end": window_end,
                     "metrics": serde_json::Value::Null,
@@ -518,7 +519,7 @@ impl NativeHttpService {
                     serde_json::to_vec(&serde_json::json!({
                         "schema_version": 1,
                         "relay_initialized": true,
-                        "authority": AUTHORITY_LOCAL_HYBRID,
+                        "authority": AUTH_SCHEME_LOCAL_PQ,
                         "window_start": window_start,
                         "window_end": window_end,
                         "metrics": metrics,
@@ -547,7 +548,7 @@ impl NativeHttpService {
                 None => serde_json::to_vec(&serde_json::json!({
                     "schema_version": 1,
                     "relay_initialized": false,
-                    "authority": AUTHORITY_LOCAL_HYBRID,
+                    "authority": AUTH_SCHEME_LOCAL_PQ,
                     "order_id": order_id,
                     "order": serde_json::Value::Null,
                     "acknowledgements": Vec::<serde_json::Value>::new(),
@@ -566,7 +567,7 @@ impl NativeHttpService {
                     serde_json::to_vec(&serde_json::json!({
                         "schema_version": 1,
                         "relay_initialized": true,
-                        "authority": AUTHORITY_LOCAL_HYBRID,
+                        "authority": AUTH_SCHEME_LOCAL_PQ,
                         "order_id": order_id,
                         "order": order,
                         "acknowledgements": acknowledgements,
@@ -581,7 +582,7 @@ impl NativeHttpService {
     }
 
     /// `POST /api/v1/late-decision/revocation/apply` — apply a signed R4
-    /// revocation order under pinned local hybrid keys.
+    /// revocation order under pinned local strict `ML-DSA-65` keys.
     ///
     /// Returns `200 OK` on `Applied` or `Duplicate`, and `409 Conflict` with
     /// the complete structured JSON conflict document on `PolicyVersionConflict`
@@ -628,7 +629,7 @@ impl NativeHttpService {
                         "schema_version": 1,
                         "error": code,
                         "failure": { "code": code },
-                        "authority": AUTHORITY_LOCAL_HYBRID,
+                        "authority": AUTH_SCHEME_LOCAL_PQ,
                         "conflict": true,
                         "result": outcome,
                     }))
@@ -641,7 +642,7 @@ impl NativeHttpService {
                         "schema_version": 1,
                         "error": code,
                         "failure": { "code": code },
-                        "authority": AUTHORITY_LOCAL_HYBRID,
+                        "authority": AUTH_SCHEME_LOCAL_PQ,
                         "conflict": true,
                         "result": outcome,
                     }))
@@ -651,7 +652,7 @@ impl NativeHttpService {
                 RevocationOutcome::Applied { .. } | RevocationOutcome::Duplicate { .. } => {
                     serde_json::to_vec(&serde_json::json!({
                         "schema_version": 1,
-                        "authority": AUTHORITY_LOCAL_HYBRID,
+                        "authority": AUTH_SCHEME_LOCAL_PQ,
                         "conflict": false,
                         "result": outcome,
                     }))

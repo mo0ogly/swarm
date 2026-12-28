@@ -6,7 +6,6 @@
     "rust/Cargo.lock",
     ".cargo/config.toml",
     ".cargo/storage-policy.json",
-    "rust/crates/swarm-hybrid-signature/**/*",
     "rust/crates/swarm-identity-contract/**/*",
     "rust/crates/swarm-wire-json/**/*",
     "rust/crates/swarm-engine/Cargo.toml",

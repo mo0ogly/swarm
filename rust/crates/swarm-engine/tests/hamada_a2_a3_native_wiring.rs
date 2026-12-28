@@ -16,7 +16,7 @@
 //! 3. Full bridge from `RootStore` into `LateDecisionRelayStore` paired with an
 //!    R4 signed revocation order (`apply_revocation_order` + `bridge_superseded_planning_refusal_to_relay`),
 //!    verifying single logical `piece_id` across repeated presentation, zero
-//!    closures on an independent `BusinessRecipient`, deputy signed hybrid receipt,
+//!    closures on an independent `BusinessRecipient`, deputy signed `ML-DSA-65` receipt,
 //!    and A4 common-window metrics.
 //! 4. Legacy terminal-only `Phase::Refused` regression: absence from both
 //!    `events(kind='planning.rejected')` and `native_planning_superseded_refusals`
@@ -42,7 +42,7 @@ use swarm_engine::{
     SignedRevocationOrder, SupervisorIdentity, SystemEnvironment, Work, WorkEnvironment,
     PROPOSAL_ENVELOPE_SCHEMA_VERSION, REVOCATION_ORDER_SCHEMA_VERSION,
 };
-use swarm_hybrid_signature::SigningKey;
+use swarm_engine::PqSigningKey as SigningKey;
 use time::{Duration, OffsetDateTime};
 
 struct FixedClockEnv {
@@ -731,11 +731,11 @@ fn hamada_a2_a3_a4_native_superseded_refusal_bridges_to_late_decision_relay_stor
         .read_superseded_planning_refusal(&claim_old, "deputy-new", 2, 1, &now_rfc3339)
         .unwrap();
 
-    // Setup LateDecisionRelayStore with local hybrid keys and apply an R4 signed revocation order
+    // Setup LateDecisionRelayStore with strict PQ ML-DSA-65 local keys and apply an R4 signed revocation order
     // (gen 1 -> 2) matching the native relay.
-    let old_key = SigningKey::from_master_seed(&[11u8; 32]);
-    let deputy_key = SigningKey::from_master_seed(&[22u8; 32]);
-    let auth_key = SigningKey::from_master_seed(&[55u8; 32]);
+    let old_key = SigningKey::from_seed(&[11u8; 32]);
+    let deputy_key = SigningKey::from_seed(&[22u8; 32]);
+    let auth_key = SigningKey::from_seed(&[55u8; 32]);
     let mut registry = LocalIdentityRegistry::new();
     registry
         .register(LocalPrincipalIdentity::new("holder-old", old_key.verifying_key()).unwrap())
@@ -888,7 +888,7 @@ fn hamada_a2_a3_a4_native_superseded_refusal_bridges_to_late_decision_relay_stor
     );
     assert_eq!(recipient.closures, 0);
 
-    // Deputy reads the bridged piece via signed hybrid request and issues a signed hybrid receipt.
+    // Deputy reads the bridged piece via signed ML-DSA-65 request and issues a signed ML-DSA-65 receipt.
     let read_req = SignedReadRequest::sign(
         EvidenceReadEnvelope {
             piece_id: piece_id.clone(),
@@ -1166,7 +1166,7 @@ fn hamada_review_regressions_lagging_relay_failure_replay_fence_before_disk_and_
             .read_superseded_planning_refusal(&claim_old, "deputy-new", 2, 1, &now_rfc3339)
             .unwrap();
 
-        let old_key = SigningKey::from_master_seed(&[31u8; 32]);
+        let old_key = SigningKey::from_seed(&[31u8; 32]);
         let mut registry = LocalIdentityRegistry::new();
         registry
             .register(LocalPrincipalIdentity::new("holder-old", old_key.verifying_key()).unwrap())
@@ -1518,7 +1518,7 @@ fn hamada_review_regressions_lagging_relay_failure_replay_fence_before_disk_and_
 
         // 4. Finding #4: tamper BOTH SQLite diagnostic_json + digests AND matching disk file
         //    with (a) `{}` invalid schema and (b) valid SupersededDiagnostic with mismatched reason_code.
-        let old_key = SigningKey::from_master_seed(&[41u8; 32]);
+        let old_key = SigningKey::from_seed(&[41u8; 32]);
         let mut registry = LocalIdentityRegistry::new();
         registry
             .register(LocalPrincipalIdentity::new("holder-old", old_key.verifying_key()).unwrap())
