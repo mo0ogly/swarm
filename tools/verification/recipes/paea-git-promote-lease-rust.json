@@ -22,7 +22,10 @@
     "tools/verification/build_storage.py",
     "tools/verification/recipes/paea-git-promote-lease-rust.json",
     "docs/architecture/PAEA-EFFECT-AUTHORITY.md",
-    "docs/en/PAEA-EFFECT-AUTHORITY.md"
+    "docs/en/PAEA-EFFECT-AUTHORITY.md",
+    "docs/architecture/PAEA-GIT-TRANSACTION.md",
+    "docs/en/PAEA-GIT-TRANSACTION.md",
+    "tests/fixture_area.py"
   ],
   "environment": {},
   "steps": [
@@ -132,6 +135,126 @@
       ],
       "expected_exit": 0,
       "required_stdout": [
+        "1 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "original-mandate",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "root_store::paea_git_agreement::tests::agreement_requires_the_original_active_mandate",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test root_store::paea_git_agreement::tests::agreement_requires_the_original_active_mandate ... ok",
+        "1 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "pending-intent",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "root_store::paea_git_promote_call::effect::post_effect_regression::existing_intent_without_receipt_blocks_republication",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test root_store::paea_git_promote_call::effect::post_effect_regression::existing_intent_without_receipt_blocks_republication ... ok",
+        "1 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "existing-candidate",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "root_store::paea_git_promote_call::effect::post_effect_regression::existing_candidate_cannot_authorize_a_receipt",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test root_store::paea_git_promote_call::effect::post_effect_regression::existing_candidate_cannot_authorize_a_receipt ... ok",
+        "1 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "revocation",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "root_store::paea_git_agreement::tests::agreement_is_void_after_public_mandate_revocation",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test root_store::paea_git_agreement::tests::agreement_is_void_after_public_mandate_revocation ... ok",
+        "1 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "git-restored-old",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "root_store::paea_git_promote_call::effect::post_effect_regression::lost_receipt_after_git_commit_never_republishes_restored_old",
+        "--",
+        "--exact",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test root_store::paea_git_promote_call::effect::post_effect_regression::lost_receipt_after_git_commit_never_republishes_restored_old ... ok",
         "1 passed; 0 failed"
       ],
       "required_stderr": []

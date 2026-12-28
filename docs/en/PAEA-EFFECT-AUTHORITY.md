@@ -131,11 +131,12 @@ the native public recipe remain separate evidence.
 
 ## Git promotion admission lease — source candidate
 
-The matched agreement now carries optional RFC3339 `expires_at` from the approved
-action's persisted active mandate, captured under the same shared reservation.
-It is never supplied by a browser/agent field. No mandate means null metadata
-and the signed identity expiry alone bounds the lease. Validated delegation
-already requires a child to expire no later than its parent.
+Promotion requires the active mandate named by the retained approval command.
+The action must refer to that same mandate. Missing, null, empty, mistyped or
+substituted IDs cannot authorize publication. Each match carries the persisted
+RFC3339 mandate expiry under the shared reservation. The optional wire shape
+remains compatible with existing readers. The engine rejects a match without
+expiry before reserving intent. Delegation bounds each child by its parent.
 
 Commit retains the match and derives one fixed monotonic deadline from the
 earlier signed/mandate expiry. Monotonic time is sampled before UTC; mapping is
@@ -169,8 +170,13 @@ PA/H2/PV2 claim follows. Injected clocks and inert Git repositories are componen
 evidence; signed native flow, concurrent withdrawal and delivered profile remain
 separate.
 
+Qualification of the signed path requires both Ed25519 and ML-DSA-65 over
+the same bytes in the same domain, with no fallback. This includes the parent
+journal and revocation at final use. The isolated mandate and effect journal
+checks do not qualify that chain.
+
 Permanent recipe: `tools/verification/recipes/paea-git-promote-lease-rust.json`.
-It declares twelve named component checks, consumer typing and Rustdoc compilation.
+It declares lease, mandate, intent and read checks, consumer typing and Rustdoc compilation.
 Its inventory is declarative, not a qualified native graph. An external Cargo
 target requires the existing held-mount admission context before Cargo starts;
 the recipe grants no rights and does not itself admit removable storage. Use

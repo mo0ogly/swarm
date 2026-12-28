@@ -669,19 +669,11 @@ impl RootStore {
                                 // after the captured lookup is the same typed
                                 // refusal; Reconcile observes the journal and
                                 // the current direct ref and needs no agreement.
-                                // The actual matched agreement is retained and
-                                // its validated mandate expiry (persisted
-                                // RFC3339 string; None only for the preexisting
-                                // no-mandate branch, where the signed identity
-                                // expiry alone bounds the lease) is passed to
-                                // the effect; no authority check is bypassed.
-                                let agreement = project
-                                    .paea_git_agreement_match(prepared.canonical.bytes())?;
-                                if agreement.is_none() {
-                                    return Err(R::Refused("paea-git-promote-agreement-stale"));
-                                }
-                                let mandate_expires_at =
-                                    agreement.and_then(|matched| matched.expires_at);
+                                // Even a legacy match without expiry must fail closed.
+                                let mandate_expires_at = project
+                                    .paea_git_agreement_match(prepared.canonical.bytes())?
+                                    .and_then(|matched| matched.expires_at)
+                                    .ok_or(R::Refused("paea-git-promote-agreement-stale"))?;
                                 // Fixture observation only, after final agreement
                                 // and while the actual Trust SH reservation lives.
                                 #[cfg(all(target_os = "linux", feature = "test-fixtures"))]
@@ -944,9 +936,178 @@ mod effect {
         )
         .map_err(|e| R::SqlTransaction(Box::new(e)))
     }
+    /// Inspect the exact reservation and receipt before opening Git. A
+    /// recorded result is replayed without publication. Only Ok(None) lets
+    /// the caller proceed to the remaining publication guards.
+    fn replay_or_admit(
+        db: &rusqlite::Connection,
+        reservation: &super::super::paea_git_intent::PaeaGitIntentReservation,
+        requested_digest: &str,
+        expected_old_oid: &str,
+    ) -> Result<Option<PaeaGitPromoteOutcome>, R> {
+        use super::super::paea_git_intent::PaeaGitIntentReservation as Slot;
+        let row = match reservation {
+            Slot::New(row) | Slot::Existing(row) => row,
+        };
+        if row.action_digest != requested_digest {
+            return Err(R::Refused("paea-git-promote-intent-conflict"));
+        }
+        let intent_id = &row.intent_id;
+        let action_digest = &row.action_digest;
+        // Replay without any Git when the effect already exists.
+        if let Some((digest, target, new, raw)) = existing_effect(db, intent_id)? {
+            let stored: PaeaGitPromoteReceipt = serde_json::from_str(&raw)
+                .map_err(|_| R::Refused("paea-git-promote-effect-decode"))?;
+            validate_effect(&stored, &target, &new, expected_old_oid)?;
+            if &digest != action_digest {
+                return Err(R::Refused("paea-git-promote-intent-conflict"));
+            }
+            return Ok(Some(PaeaGitPromoteOutcome::Recorded {
+                intent_id: intent_id.clone(),
+                action_digest: digest,
+                target_ref: target,
+                new_oid: new,
+                replayed: true,
+            }));
+        }
+        // A crash before publication and a lost receipt are indistinguishable.
+        // Even OLD restored by another writer cannot authorize a second write.
+        if matches!(reservation, Slot::Existing(_)) {
+            return observed_unknown(R::Refused("paea-git-promote-intent-pending"), Ok(()))
+                .map(Some);
+        }
+        Ok(None)
+    }
+
     #[cfg(test)]
     mod post_effect_regression {
         use super::*;
+
+        /// One fresh admission, then a lost receipt. The previous intent
+        /// must never reach Git again even if the ref has returned to OLD.
+        #[test]
+        fn existing_intent_without_receipt_blocks_republication() {
+            use super::super::super::paea_git_intent::{PaeaGitIntent, PaeaGitIntentReservation as Slot};
+            let db = rusqlite::Connection::open_in_memory().unwrap();
+            db.execute_batch(super::super::EFFECTS).unwrap();
+            let row = PaeaGitIntent {
+                intent_id: "intent".into(), action_digest: "digest".into(),
+                canonical_action: Vec::new(),
+            };
+            let old = "1".repeat(40);
+            assert!(replay_or_admit(&db, &Slot::New(row.clone()), "digest", &old).unwrap().is_none());
+            let prior = Slot::Existing(row);
+            let error = replay_or_admit(&db, &prior, "digest", &old).unwrap_err();
+            assert!(super::super::PaeaGitPromoteCallError::Action(error).effect_unknown());
+            assert!(existing_effect(&db, "intent").unwrap().is_none());
+            let receipt = PaeaGitPromoteReceipt {
+                target_ref: "refs/heads/release".into(), old_oid: old.clone(), new_oid: "f".repeat(40),
+            };
+            db.execute("INSERT INTO paea_git_promote_effects VALUES(?,?,?,?,?)",
+                params!["intent", "digest", receipt.target_ref, receipt.new_oid,
+                    serde_json::to_string(&receipt).unwrap()]).unwrap();
+            assert!(matches!(replay_or_admit(&db, &prior, "digest", &old),
+                Ok(Some(PaeaGitPromoteOutcome::Recorded { replayed: true, .. }))));
+            assert!(matches!(replay_or_admit(&db, &prior, "other", &old),
+                Err(R::Refused("paea-git-promote-intent-conflict"))));
+        }
+
+        /// Real isolated Git transaction followed by loss of the receipt
+        /// and another writer restoring OLD. The durable reservation must
+        /// stop dispatch, independently of the current reference value.
+        #[test]
+        fn lost_receipt_after_git_commit_never_republishes_restored_old() {
+            use super::super::super::paea_git_intent::PaeaGitIntentReservation as Slot;
+            use swarm_protection_contract::{AdmissionContext, Proposal};
+            use std::os::unix::fs::PermissionsExt;
+            let dir = tempfile::tempdir_in(crate::fixture_area()).unwrap();
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+            let root = RootStore::initialize(dir.path(), &mut crate::SystemEnvironment).unwrap();
+            let pin = "a".repeat(64);
+            root.paea_initialize_git_intents("project", &pin).unwrap();
+            root.paea_initialize_git_promotions("project", &pin).unwrap();
+            let repo = tempfile::tempdir_in(crate::fixture_area()).unwrap();
+            let settings = crate::EngineSettingsDocument::initial(
+                crate::EngineSettingsValues::installation_defaults().unwrap(),
+                "fixture".into(), "2026-11-17T00:00:00Z".into(),
+            ).unwrap();
+            let git = |args: &[&str]| String::from_utf8(
+                crate::managed_repository::git(repo.path(), args, &settings).unwrap()
+            ).unwrap().trim().to_owned();
+            git(&["init", "--bare", "."]);
+            let tree = git(&["hash-object", "-w", "-t", "tree", "--stdin"]);
+            let make = |msg: &str| git(&["-c", "user.name=Fixture",
+                "-c", "user.email=fixture@example.invalid", "commit-tree", &tree, "-m", msg]);
+            let old = make("old");
+            let new = make("new");
+            let target = "refs/heads/target";
+            git(&["update-ref", target, &old]);
+            let proposal = Proposal {
+                schema_version: 1, request_id: "transport".into(),
+                action: Action::Git { repository_id: "repo".into(), target_ref: target.into(),
+                    expected_old_oid: old.clone(), candidate_oid: new.clone() },
+            };
+            let context = AdmissionContext {
+                project_id: "project".into(), principal_id: "person".into(), instance_id: "instance".into(),
+                mandate_id: "mandate".into(), mandate_revision: 1, policy_revision: 1,
+                policy_digest: pin.clone(), tool_manifest_digest: "b".repeat(64), sources: vec![],
+            };
+            let slot = root.paea_reserve_git_intent(&proposal, &context, &pin).unwrap();
+            let Slot::New(row) = &slot else { panic!("fresh intent expected") };
+            assert!(replay_or_admit(&root.db, &slot, &row.action_digest, &old).unwrap().is_none());
+            let (command, deadline) = crate::managed_repository::git_command(repo.path(), &[], &settings).unwrap();
+            let run = crate::run_git_reference_transaction(command, &proposal, deadline, None, || {
+                decide_from_read(read_current_ref(repo.path(), target, &settings),
+                    Ok(()), &old, &new, &Cell::new(false))
+            }).unwrap();
+            assert_eq!(run.observation, crate::GitReferenceObservation::CommitAcknowledged);
+            assert_eq!(git(&["rev-parse", target]), new);
+            root.close().unwrap();
+            git(&["update-ref", target, &old, &new]);
+            let root = RootStore::open(dir.path(), true).unwrap();
+            let prior = root.paea_reserve_git_intent(&proposal, &context, &pin).unwrap();
+            assert_eq!(prior, Slot::Existing(row.clone()));
+            let err = replay_or_admit(&root.db, &prior, &row.action_digest, &old).unwrap_err();
+            assert!(super::super::PaeaGitPromoteCallError::Action(err).effect_unknown());
+            assert_eq!(git(&["rev-parse", target]), old);
+            assert!(existing_effect(&root.db, &row.intent_id).unwrap().is_none());
+            root.close().unwrap();
+        }
+
+        /// Use the same receipt gate as commit. A matching candidate can
+        /// never turn an Abort into a signed-off publication by this caller.
+        #[test]
+        fn existing_candidate_cannot_authorize_a_receipt() {
+            use crate::GitReferenceObservation::{AbortAcknowledged, CommitAcknowledged};
+            use std::os::unix::fs::PermissionsExt;
+            let dir = tempfile::tempdir_in(crate::fixture_area()).unwrap();
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+            let root = RootStore::initialize(dir.path(), &mut crate::SystemEnvironment).unwrap();
+            let pin = "a".repeat(64);
+            root.paea_initialize_git_intents("project", &pin).unwrap();
+            root.paea_initialize_git_promotions("project", &pin).unwrap();
+            let old = "1".repeat(40);
+            let new = "f".repeat(40);
+            let seen = Cell::new(false);
+            assert!(matches!(decide_from_read(Ok(Some(old.clone())), Ok(()), &old, &new, &seen),
+                Ok(crate::GitReferenceDecision::Commit)));
+            let receipt = PaeaGitPromoteReceipt {
+                target_ref: "refs/heads/target".into(), old_oid: old.clone(), new_oid: new.clone(),
+            };
+            let complete = |id: &str, observation| {
+                require_publication_ack(observation, seen.get())?;
+                record(&root, id, "digest", &receipt)
+            };
+            assert!(matches!(complete("control", CommitAcknowledged),
+                Ok(PaeaGitPromoteOutcome::Recorded { replayed: false, .. })));
+            assert!(existing_effect(&root.db, "control").unwrap().is_some());
+            assert!(matches!(decide_from_read(Ok(Some(new.clone())), Ok(()), &old, &new, &seen),
+                Ok(crate::GitReferenceDecision::Abort)));
+            assert!(matches!(complete("foreign", AbortAcknowledged),
+                Err(R::Refused("paea-git-promote-candidate-unattributed"))));
+            assert!(existing_effect(&root.db, "foreign").unwrap().is_none());
+            root.close().unwrap();
+        }
 
         /// A recorded effect is a known observation even when custody close
         /// fails. This reproduces the historical loss without opening a Root,
@@ -1036,7 +1197,6 @@ mod effect {
         intent_id: &str,
         action_digest: &str,
         receipt: &PaeaGitPromoteReceipt,
-        replayed: bool,
     ) -> Result<PaeaGitPromoteOutcome, R> {
         let tx = Transaction::new_unchecked(&service.db, TransactionBehavior::Immediate)
             .map_err(R::Sql)?;
@@ -1072,7 +1232,7 @@ mod effect {
                 action_digest: action_digest.to_owned(),
                 target_ref: receipt.target_ref.clone(),
                 new_oid: receipt.new_oid.clone(),
-                replayed,
+                replayed: false,
             })
         })();
         match result {
@@ -1137,14 +1297,11 @@ mod effect {
         /// deadline refuses `paea-git-promote-lease-representation`.
         pub(super) fn from_samples(
             signed: time::OffsetDateTime,
-            mandate: Option<time::OffsetDateTime>,
+            mandate: time::OffsetDateTime,
             mono_now: Instant,
             utc_now: time::OffsetDateTime,
         ) -> Result<Self, R> {
-            let earliest = match mandate {
-                Some(mandate) if mandate < signed => mandate,
-                _ => signed,
-            };
+            let earliest = signed.min(mandate);
             let remaining = std::time::Duration::try_from(earliest - utc_now)
                 .ok()
                 .filter(|remaining| !remaining.is_zero())
@@ -1162,7 +1319,7 @@ mod effect {
         /// monotonic sample first, UTC sample second.
         pub(super) fn derive(
             signed: time::OffsetDateTime,
-            mandate: Option<time::OffsetDateTime>,
+            mandate: time::OffsetDateTime,
         ) -> Result<Self, R> {
             let mono_now = Instant::now();
             Self::from_samples(signed, mandate, mono_now, time::OffsetDateTime::now_utc())
@@ -1200,8 +1357,7 @@ mod effect {
     /// lease recheck refusal likewise refuses. A successful absent ref
     /// permits creation only for the all-zero OLD marker; the observed
     /// candidate sets the recovery flag and aborts without a new update (the
-    /// preexisting commit-recovery semantics, with no causality inferred
-    /// beyond it); the expected OLD permits Commit; any other value refuses
+    /// caller retains unknown attribution); the expected OLD permits Commit; any other value refuses
     /// typed.
     pub(super) fn decide_from_read(
         read: Result<Option<String>, R>,
@@ -1222,8 +1378,7 @@ mod effect {
             )) as Box<dyn Error + Send + Sync>),
             Some(current) => {
                 if current == candidate_oid {
-                    // Crash recovery: the reference is already at the
-                    // candidate; record the known outcome, publish nothing.
+                    // Abort without inventing a receipt for another writer.
                     already.set(true);
                     return Ok(crate::GitReferenceDecision::Abort);
                 }
@@ -1237,18 +1392,31 @@ mod effect {
         }
     }
 
+    /// Only our own acknowledged Commit may proceed to receipt collection.
+    /// An already present candidate proves no authorship, even after an
+    /// acknowledged Abort. The caller preserves that uncertainty on close.
+    fn require_publication_ack(
+        observation: crate::GitReferenceObservation,
+        already_present: bool,
+    ) -> Result<(), R> {
+        if already_present {
+            return Err(R::Refused("paea-git-promote-candidate-unattributed"));
+        }
+        if observation != crate::GitReferenceObservation::CommitAcknowledged {
+            return Err(R::Refused("paea-git-promote-not-committed"));
+        }
+        Ok(())
+    }
+
     /// One exact guarded publication. Reserves the durable intent before any
     /// Git, verifies the actual OLD under Git's prepared lock via the decision
     /// callback, runs the reference transaction once and records the observed
-    /// effect. A crash between intent and effect is recovered under OLD
-    /// fencing: a reference already at the candidate records the known outcome
-    /// without a new publication.
+    /// effect. A pending intent without a receipt and a candidate already
+    /// present without attribution both require explicit reconciliation.
+    /// No new effect or receipt is permitted in either case.
     ///
-    /// Admission is bounded by one fixed monotonic publication lease derived
-    /// once at entry from the earliest absolute expiry of the signed identity
-    /// and the validated current approval's mandate (the raw persisted
-    /// RFC3339 string supplied by the caller; `None` keeps the signed expiry
-    /// alone, the preexisting no-mandate branch). The lease deadline is
+    /// The earlier of the signed identity and mandatory persisted mandate
+    /// expiries bounds admission. The fixed monotonic lease deadline is
     /// sampled monotonic-first and then UTC, so the remaining lifetime is
     /// fixed relative to that observed UTC sample, with trustworthy UTC during
     /// derivation assumed; later preflights cannot restart the lease;
@@ -1276,7 +1444,7 @@ mod effect {
         project: &RootStore,
         prepared: &super::PaeaGitPromoteCall,
         identity: &Identity<'_>,
-        mandate_expires_at: Option<String>,
+        mandate_expires_at: String,
     ) -> Result<PaeaGitPromoteOutcome, R> {
         if identity.principal().kind != "human"
             || time::OffsetDateTime::now_utc() >= identity.expires_at()
@@ -1292,21 +1460,17 @@ mod effect {
         else {
             return Err(R::Refused("paea-git-promote-git-required"));
         };
-        // One fixed lease for the whole publication. A present mandate expiry
+        // One fixed lease for the whole publication. The required mandate expiry
         // is parsed here with the existing Go RFC3339 parser; an invalid
         // persisted value typed-refuses with the original parse cause. The
         // earliest absolute expiry is mapped once to the fixed monotonic
         // deadline (monotonic sample before UTC sample, checked positive
         // conversion and checked_add, exact expiry refuses).
-        let mandate_expiry = match &mandate_expires_at {
-            Some(raw) => Some(go_rfc3339::parse(raw).map_err(|cause| {
-                R::Launch(Box::new(crate::AgentLaunchError::caused(
-                    "paea-git-promote-mandate-expiry",
-                    cause,
-                )))
-            })?),
-            None => None,
-        };
+        let mandate_expiry = go_rfc3339::parse(&mandate_expires_at).map_err(|cause| {
+            R::Launch(Box::new(crate::AgentLaunchError::caused(
+                "paea-git-promote-mandate-expiry", cause,
+            )))
+        })?;
         let lease = PublicationLease::derive(identity.expires_at(), mandate_expiry)?;
         // Durable intent reservation precedes any Git effect on the service
         // journal; Existing retains the original bytes for the business key.
@@ -1318,32 +1482,14 @@ mod effect {
                     e,
                 )))
             })?;
-        let (intent_id, action_digest, _fresh) = match &reservation {
-            super::super::paea_git_intent::PaeaGitIntentReservation::New(record) => {
-                (record.intent_id.clone(), record.action_digest.clone(), true)
-            }
-            super::super::paea_git_intent::PaeaGitIntentReservation::Existing(record) => {
-                if record.action_digest != prepared.canonical.digest() {
-                    return Err(R::Refused("paea-git-promote-intent-conflict"));
-                }
-                (record.intent_id.clone(), record.action_digest.clone(), false)
-            }
+        let (intent_id, action_digest) = match &reservation {
+            super::super::paea_git_intent::PaeaGitIntentReservation::New(row)
+            | super::super::paea_git_intent::PaeaGitIntentReservation::Existing(row) =>
+                (row.intent_id.clone(), row.action_digest.clone()),
         };
-        // Replay without any Git when the effect already exists.
-        if let Some((digest, target, new, raw)) = existing_effect(&service.db, &intent_id)? {
-            let stored: PaeaGitPromoteReceipt = serde_json::from_str(&raw)
-                .map_err(|_| R::Refused("paea-git-promote-effect-decode"))?;
-            validate_effect(&stored, &target, &new, expected_old_oid)?;
-            if digest != action_digest {
-                return Err(R::Refused("paea-git-promote-intent-conflict"));
-            }
-            return Ok(PaeaGitPromoteOutcome::Recorded {
-                intent_id,
-                action_digest,
-                target_ref: target,
-                new_oid: new,
-                replayed: true,
-            });
+        if let Some(outcome) = replay_or_admit(&service.db, &reservation,
+            prepared.canonical.digest(), expected_old_oid)? {
+            return Ok(outcome);
         }
         // Actual current candidate under the project writer, before any Git.
         let repository = match service
@@ -1456,14 +1602,8 @@ mod effect {
             // keeps its own observation beside the explicit unknown.
             Err(e) => return observed_unknown(e, repository.close()),
         };
-        if run.observation != crate::GitReferenceObservation::CommitAcknowledged
-            && !(run.observation == crate::GitReferenceObservation::AbortAcknowledged
-                && already.get())
-        {
-            return finished_out(
-                Err(R::Refused("paea-git-promote-not-committed")),
-                repository.close(),
-            );
+        if let Err(cause) = require_publication_ack(run.observation, already.get()) {
+            return observed_unknown(cause, repository.close());
         }
         // Observe the actual new ref value after the protocol; the recorded
         // receipt binds this observation, not a promise. The same fixed lease
@@ -1518,7 +1658,7 @@ mod effect {
         };
         // After an acknowledged publication every record failure stays an
         // explicit unknown, and a recorded outcome survives a failed close.
-        match record(service, &intent_id, &action_digest, &receipt, already.get()) {
+        match record(service, &intent_id, &action_digest, &receipt) {
             Ok(outcome) => observed_known(outcome, closed),
             Err(cause) => observed_unknown(cause, closed),
         }
@@ -2207,8 +2347,7 @@ mod paea_publication_lease_guards {
     }
 
     /// The lease bounds at the EARLIEST of the signed identity expiry and the
-    /// validated mandate expiry; with no mandate the signed expiry alone
-    /// bounds (the preexisting no-mandate branch).
+    /// required mandate expiry. Neither lifetime extends the other.
     #[test]
     fn lease_takes_earliest_of_signed_and_mandate() {
         let mono = Instant::now();
@@ -2219,20 +2358,16 @@ mod paea_publication_lease_guards {
         // even though the signed identity is still valid then.
         let lease = lease_or_panic(PublicationLease::from_samples(
             signed,
-            Some(mandate),
+            mandate,
             mono,
             base,
         ));
         assert!(!lease.expired(mono, utc(2029, 5, 31, 23, 59, 59)));
         assert!(lease.expired(mono, mandate));
-        // No mandate: the signed expiry alone bounds the lease.
-        let lease = lease_or_panic(PublicationLease::from_samples(signed, None, mono, base));
-        assert!(!lease.expired(mono, mandate));
-        assert!(lease.expired(mono, signed));
         // Earlier signed expiry wins when the mandate is later.
         let lease = lease_or_panic(PublicationLease::from_samples(
             mandate,
-            Some(signed),
+            signed,
             mono,
             base,
         ));
@@ -2247,27 +2382,27 @@ mod paea_publication_lease_guards {
         let mono = Instant::now();
         let base = utc(2026, 1, 1, 0, 0, 0);
         lease_or_panic(PublicationLease::from_samples(
-            utc(2031, 1, 1, 0, 0, 0), None, mono, base,
+            utc(2031, 1, 1, 0, 0, 0), utc(2032, 1, 1, 0, 0, 0), mono, base,
         ));
         assert!(matches!(
-            PublicationLease::from_samples(base, None, mono, base),
+            PublicationLease::from_samples(base, utc(2032, 1, 1, 0, 0, 0), mono, base),
             Err(_)
         ));
         assert!(matches!(
-            PublicationLease::from_samples(utc(2025, 1, 1, 0, 0, 0), None, mono, base),
+            PublicationLease::from_samples(utc(2025, 1, 1, 0, 0, 0), utc(2032, 1, 1, 0, 0, 0), mono, base),
             Err(_)
         ));
         assert!(matches!(
             PublicationLease::from_samples(
                 utc(2031, 1, 1, 0, 0, 0),
-                Some(utc(2025, 6, 1, 0, 0, 0)),
+                utc(2025, 6, 1, 0, 0, 0),
                 mono,
                 base
             ),
             Err(_)
         ));
         assert!(matches!(
-            PublicationLease::from_samples(utc(2031, 1, 1, 0, 0, 0), Some(base), mono, base),
+            PublicationLease::from_samples(utc(2031, 1, 1, 0, 0, 0), base, mono, base),
             Err(_)
         ));
     }
@@ -2280,7 +2415,7 @@ mod paea_publication_lease_guards {
         let mono = Instant::now();
         let base = utc(2026, 1, 1, 0, 0, 0);
         let signed = utc(2027, 1, 1, 0, 0, 0);
-        let lease = lease_or_panic(PublicationLease::from_samples(signed, None, mono, base));
+        let lease = lease_or_panic(PublicationLease::from_samples(signed, utc(2032, 1, 1, 0, 0, 0), mono, base));
         let deadline = lease.deadline();
         // Forward UTC jump past the absolute expiry: caught by the absolute
         // check even though the monotonic deadline has not been reached.
@@ -2309,7 +2444,7 @@ mod paea_publication_lease_guards {
         assert_eq!(super::effect::read_current_ref(temporary.path(), "refs/tags/fixture", &settings).unwrap(), None);
         let base = utc(2026, 1, 1, 0, 0, 0);
         let lease = lease_or_panic(PublicationLease::from_samples(
-            utc(2031, 1, 1, 0, 0, 0), None, Instant::now(), base,
+            utc(2031, 1, 1, 0, 0, 0), utc(2032, 1, 1, 0, 0, 0), Instant::now(), base,
         ));
         assert_eq!(super::effect::read_current_ref_with_deadline(
             temporary.path(), "refs/tags/fixture", &settings, Some(lease.deadline()),
@@ -2340,7 +2475,7 @@ mod paea_publication_lease_guards {
     fn representation_refusals_never_wrap() {
         let mono = Instant::now();
         let base = utc(2026, 1, 1, 0, 0, 0);
-        lease_or_panic(PublicationLease::from_samples(base + time::Duration::seconds(2), None, mono, base));
+        lease_or_panic(PublicationLease::from_samples(base + time::Duration::seconds(2), utc(2032, 1, 1, 0, 0, 0), mono, base));
         assert!(mono.checked_add(Duration::from_secs(u64::MAX)).is_none());
         let (mut low, mut high) = (0_u64, u64::MAX);
         while high - low > 1 {
@@ -2350,7 +2485,7 @@ mod paea_publication_lease_guards {
         }
         let boundary = mono.checked_add(Duration::from_secs(low)).unwrap();
         assert!(matches!(PublicationLease::from_samples(
-            base + time::Duration::seconds(2), None, boundary, base,
+            base + time::Duration::seconds(2), utc(2032, 1, 1, 0, 0, 0), boundary, base,
         ), Err(R::Refused("paea-git-promote-lease-representation"))));
     }
 
