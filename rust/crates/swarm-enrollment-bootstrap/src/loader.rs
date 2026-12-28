@@ -285,7 +285,7 @@ fn authenticated_roots(d: &AuthenticatedDocument) -> Result<Vec<StorageRoot<'_>>
     });
     Ok(roots)
 }
-/// V4 adds a dedicated enrollment-parent journal root plus the dual-signature personal
+/// V5 retains the dedicated enrollment-parent root introduced in v4, the personal
 /// checkpoint directory and v2 WAL root. Complete logical checks run in the codec.
 fn hybrid_authenticated_roots(
     d: &HybridAuthenticatedDocument,

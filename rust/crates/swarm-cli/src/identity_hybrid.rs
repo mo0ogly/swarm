@@ -1411,6 +1411,23 @@ mod tests {
     }
 
     #[test]
+    fn hybrid_v5_cli_help_matches_observer_in_both_languages() {
+        for (language, description) in [
+            ("fr", "Défi observateur hybride v5 à usage unique"),
+            ("en", "One-shot v5 hybrid observer verification"),
+        ] {
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            assert_eq!(run(&["--help".into()], language, &mut out, &mut err), 0);
+            assert!(err.is_empty());
+            let text = String::from_utf8(out).unwrap();
+            let help = text.split_once("identity hybrid-personal-observe ").unwrap().1;
+            assert!(help.lines().next().unwrap().contains("BOOTSTRAP_V5"));
+            assert!(help.lines().nth(1).unwrap().trim_start().starts_with(description));
+        }
+    }
+
+    #[test]
     fn hybrid_v5_cli_installs_reconciles_resumes_from_h0_and_recovers_without_v3_fallback() {
         let uid = rustix::process::geteuid().as_raw();
         let area = private_tempdir();

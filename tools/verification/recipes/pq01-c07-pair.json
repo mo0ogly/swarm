@@ -23,7 +23,11 @@
     {
       "id": "pair-parent",
       "command": [
-        "cargo",
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
         "test",
         "--manifest-path",
         "rust/Cargo.toml",
@@ -41,12 +45,18 @@
         "test tests::paired_parent_requires_both_signatures_on_one_change ... ok",
         "test result: ok. 1 passed; 0 failed; 0 ignored"
       ],
-      "required_stderr": []
+      "required_stderr": [
+        "storage-external-cargo-admission: "
+      ]
     },
     {
       "id": "pair-startup",
       "command": [
-        "cargo",
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
         "test",
         "--manifest-path",
         "rust/Cargo.toml",
@@ -64,12 +74,18 @@
         "test authenticated_startup::hybrid::declaration::tests::v5_hybrid_declaration_strict_separation_and_startup_binding ... ok",
         "test result: ok. 1 passed; 0 failed; 0 ignored"
       ],
-      "required_stderr": []
+      "required_stderr": [
+        "storage-external-cargo-admission: "
+      ]
     },
     {
       "id": "pair-provisioning",
       "command": [
-        "cargo",
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
         "test",
         "--manifest-path",
         "rust/Cargo.toml",
@@ -87,12 +103,18 @@
         "test provisioning::hybrid_v4::tests::v5_provisioning_produces_verified_service_artifact_stages_and_loads_into_hybrid_startup ... ok",
         "test result: ok. 1 passed; 0 failed; 0 ignored"
       ],
-      "required_stderr": []
+      "required_stderr": [
+        "storage-external-cargo-admission: "
+      ]
     },
     {
       "id": "pair-reservation",
       "command": [
-        "cargo",
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
         "test",
         "--manifest-path",
         "rust/Cargo.toml",
@@ -115,12 +137,18 @@
         "test authenticated_startup::hybrid::commitment::tests::private_pair_binding_and_readback ... ok",
         "test result: ok. 6 passed; 0 failed; 0 ignored"
       ],
-      "required_stderr": []
+      "required_stderr": [
+        "storage-external-cargo-admission: "
+      ]
     },
     {
       "id": "pair-recovery",
       "command": [
-        "cargo",
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
         "test",
         "--manifest-path",
         "rust/Cargo.toml",
@@ -140,12 +168,18 @@
         "test authenticated_startup::hybrid::coordinator::tests::hybrid_coordinator_resumes_pending_intent_from_h0_and_refuses_revoked_parent ... ok",
         "test result: ok. 3 passed; 0 failed; 0 ignored"
       ],
-      "required_stderr": []
+      "required_stderr": [
+        "storage-external-cargo-admission: "
+      ]
     },
     {
       "id": "pair-install",
       "command": [
-        "cargo",
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
         "test",
         "--manifest-path",
         "rust/Cargo.toml",
@@ -161,12 +195,18 @@
         "test provisioning::hybrid_service_installation::tests::hybrid_v5_service_installation_publishes_recovers_and_runs_full_c07_chain ... ok",
         "test result: ok. 1 passed; 0 failed; 0 ignored"
       ],
-      "required_stderr": []
+      "required_stderr": [
+        "storage-external-cargo-admission: "
+      ]
     },
     {
       "id": "pair-cli",
       "command": [
-        "cargo",
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
         "test",
         "--manifest-path",
         "rust/Cargo.toml",
@@ -179,11 +219,14 @@
       ],
       "expected_exit": 0,
       "required_stdout": [
+        "test identity_hybrid::tests::hybrid_v5_cli_help_matches_observer_in_both_languages ... ok",
         "test identity_hybrid::tests::hybrid_v5_cli_installs_reconciles_resumes_from_h0_and_recovers_without_v3_fallback ... ok",
         "test identity_hybrid::tests::hybrid_v5_cli_enrolls_and_verifies_one_shot_observer_receipt ... ok",
-        "test result: ok. 2 passed; 0 failed; 0 ignored"
+        "test result: ok. 3 passed; 0 failed; 0 ignored"
       ],
-      "required_stderr": []
+      "required_stderr": [
+        "storage-external-cargo-admission: "
+      ]
     }
   ]
 }

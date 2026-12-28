@@ -2,6 +2,10 @@
 
 ## Signature contract v5
 
+The recipe requires a registered Cargo target and external directories for the Cargo cache (`CARGO_HOME`), scratch files and test fixtures. Each step must emit the `storage-external-cargo-admission` receipt. Storage refusal blocks the command.
+
+Both CLI help languages identify the one-shot observer challenge as v5.
+
 C07 requires Ed25519 **and** ML-DSA-65 over identical bytes. Parent and business journals retain v1 storage with a full 1,984-byte key and a 3,373-byte signature. `sign_change_paired` binds each change to the NUL-terminated `swarm-c07-parent-ed25519-ml-dsa-65-v1` domain. `open_paired` rejects partial keys before opening storage. On readback, missing, truncated or mismatched signatures prevent the effect. Revocation prevents the reserved callback. SHA-256 identifies content and cannot replace either signature. Transport is outside this check.
 
 Use a fresh root and independent keys. The 32-byte business seed produces the pair through `from_legacy_ed25519_seed`. Both components rely on the secrecy of that seed. Retain prior secrets, pins and journals separately. There is no automatic v4 conversion. The Rust module keeps its `hybrid_v4` name for callers. This [C07 recipe](../../tools/verification/recipes/pq01-c07-pair.json) does not qualify A3 paths still opening a v3 declaration.
