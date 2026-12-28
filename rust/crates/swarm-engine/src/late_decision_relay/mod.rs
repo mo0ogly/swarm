@@ -35,6 +35,8 @@ use std::{error::Error, fmt};
 
 pub mod identity;
 pub mod metrics;
+pub mod spiffe;
+pub mod spiffe_workload_api;
 pub mod store;
 
 /// Fixed filename of the dedicated per-Root late-decision relay SQLite database
@@ -58,12 +60,27 @@ pub use metrics::{
     ClockAnomalyHandover, HamadaWindowMetrics, RelayReceiptMetrics, StaleProposalMetrics,
     UnreceiptedHandover, VerifiedHandoverDelay,
 };
+pub use spiffe::{
+    verify_federated_proposal, verify_federated_read, verify_federated_receipt,
+    verify_federated_revocation, verify_presented_svid, FederatedIdentityRegistry,
+    JwtSvidAlgorithm, PqSignedDecisionProposal, PqSignedDeputyReceipt, PqSignedReadRequest,
+    PqSignedRevocationOrder, PqSigningKey, PqVerifyingKey, PresentedSvid, SpiffeJwkKey,
+    SpiffePrincipalBinding, SpiffePrincipalBindingWire, SpiffeTrustBundle, SvidKind,
+    VerifiedFederatedAuthorship, VerifiedSvidClaims, AUTH_SCHEME_SPIFFE_PQ,
+    ML_DSA_65_PUBLIC_KEY_BYTES, ML_DSA_65_SIGNATURE_BYTES, OID_ML_DSA_65,
+};
+pub use spiffe_workload_api::{
+    SpiffeWorkloadApiClient, WorkloadApiConfig, WorkloadJwtBundlesResponse, WorkloadJwtSvid,
+    WorkloadX509BundlesResponse, WorkloadX509Svid, WorkloadX509SvidResponse,
+    RPC_FETCH_JWT_BUNDLES, RPC_FETCH_JWT_SVID, RPC_FETCH_X509_BUNDLES, RPC_FETCH_X509_SVID,
+};
 pub use store::{
     BusinessRecipient, DeputyInboxWitness, EvidencePieceDelivery, EvidencePieceRecord,
-    EvidenceReadAuditEntry, HandoverDeliveryState, HandoverReconcileResult,
-    LateDecisionRelayStore, ProposalOutcome, RecordedVerdict, RefusalReason,
-    RevocationAcknowledgement, RevocationConflictKind, RevocationConflictRecord,
-    RevocationOrderRecord, RevocationOutcome, ScopeMandate, ScopeState, VerifiedEvidenceRead,
+    EvidenceReadAuditEntry, FederatedAuthProvenanceRecord, HandoverDeliveryState,
+    HandoverReconcileResult, LateDecisionRelayStore, ProposalOutcome, RecordedVerdict,
+    RefusalReason, RevocationAcknowledgement, RevocationConflictKind, RevocationConflictRecord,
+    RevocationOrderRecord, RevocationOutcome, ScopeMandate, ScopeState,
+    SpiffePrincipalBindingRecord, SpiffeTrustBundleRecord, VerifiedEvidenceRead,
     LATE_DECISION_STORE_SCHEMA_VERSION,
 };
 
@@ -81,6 +98,8 @@ pub enum LateDecisionError {
     Encode(&'static str, serde_json::Error),
     /// Hybrid signature creation or verification error preserving cause.
     Signature(&'static str, swarm_hybrid_signature::Error),
+    /// Federated SPIFFE / SVID or Workload API validation/transport refusal.
+    Spiffe(&'static str),
     /// Target scope or evidence piece does not exist.
     NotFound(&'static str),
     /// Disallowed state transition (e.g. relaying a closed scope).
@@ -138,6 +157,7 @@ impl LateDecisionError {
             | Self::Timestamp(code, _)
             | Self::Encode(code, _)
             | Self::Signature(code, _)
+            | Self::Spiffe(code)
             | Self::NotFound(code)
             | Self::InvalidTransition(code)
             | Self::UnauthorizedReader(code)

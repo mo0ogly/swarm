@@ -25,7 +25,7 @@ use serde::Deserialize;
 use swarm_engine::{
     build_registry_from_wire, LateDecisionError, LateDecisionRelayOpenMode, LateDecisionRelayStore,
     PinnedPrincipalKeyWire, RevocationOutcome, RootStore, RootStoreError,
-    SignedRevocationOrderWire,
+    SignedRevocationOrderWire, AUTH_SCHEME_SPIFFE_PQ,
 };
 
 const REQUEST_SCHEMA_VERSION: u32 = 1;
@@ -67,7 +67,7 @@ struct RevocationApplyBody {
 
 /// Advertised route capabilities for `/api/v1/native-capabilities`.
 /// Fixed static vocabulary; grants no permission or runtime authority.
-pub(super) fn capabilities() -> [&'static str; 7] {
+pub(super) fn capabilities() -> [&'static str; 8] {
     [
         "superseded-list",
         "superseded-read",
@@ -76,6 +76,7 @@ pub(super) fn capabilities() -> [&'static str; 7] {
         "metrics-show",
         "revocation-show",
         "revocation-apply",
+        "spiffe-status",
     ]
 }
 
@@ -151,7 +152,8 @@ pub(super) fn relay_status(error: &LateDecisionError) -> StatusCode {
     match error {
         LateDecisionError::InvalidInput(_)
         | LateDecisionError::Timestamp(_, _)
-        | LateDecisionError::Signature(_, _) => StatusCode::BAD_REQUEST,
+        | LateDecisionError::Signature(_, _)
+        | LateDecisionError::Spiffe(_) => StatusCode::BAD_REQUEST,
         LateDecisionError::UnauthorizedReader(_) | LateDecisionError::UnauthorizedRevocation(_) => {
             StatusCode::FORBIDDEN
         }
@@ -320,6 +322,7 @@ impl NativeHttpService {
             "/api/v1/late-decision/revocation/apply" => {
                 self.late_decision_revocation_apply(request)
             }
+            "/api/v1/late-decision/spiffe/status" => self.late_decision_spiffe_status(request),
             _ => Err(E::Refused("web-route-unported")),
         }
     }
@@ -651,6 +654,62 @@ impl NativeHttpService {
                         "authority": AUTHORITY_LOCAL_HYBRID,
                         "conflict": false,
                         "result": outcome,
+                    }))
+                    .map(RouteBody::plain)
+                    .map_err(E::ResponseJson)
+                }
+            }
+        })();
+        close(result, store.close())
+    }
+
+    /// `GET/HEAD /api/v1/late-decision/spiffe/status` — strictly read-only
+    /// inspection of the persisted `EngineSettings` v57 SPIFFE federation
+    /// policy, recorded trust bundles, and injective principal bindings. Never
+    /// creates files when the relay store is uninitialized.
+    fn late_decision_spiffe_status(&self, request: &Request<Vec<u8>>) -> Result<RouteBody, E> {
+        require_get_or_head(request)?;
+        if request.uri().query().is_some_and(|q| !q.is_empty()) {
+            return Err(E::Refused("late-decision-query-invalid"));
+        }
+        let store = RootStore::open(&self.root, false).map_err(|e| root("open", e))?;
+        let result = (|| {
+            self.check_binding(&store)?;
+            let settings = store
+                .settings()
+                .map_err(|e| root("late-decision-spiffe-settings", e))?;
+            let policy = settings
+                .values
+                .spiffe_federation_policy()
+                .map_err(|e| root("late-decision-spiffe-settings", RootStoreError::Settings(e)))?;
+            match store
+                .open_late_decision_relay(LateDecisionRelayOpenMode::ReadOnly)
+                .map_err(|e| root("late-decision-relay-open", e))?
+            {
+                None => serde_json::to_vec(&serde_json::json!({
+                    "schema_version": 1,
+                    "relay_initialized": false,
+                    "authority": AUTH_SCHEME_SPIFFE_PQ,
+                    "policy": policy,
+                    "bundles": Vec::<serde_json::Value>::new(),
+                    "bindings": Vec::<serde_json::Value>::new(),
+                }))
+                .map(RouteBody::plain)
+                .map_err(E::ResponseJson),
+                Some(relay) => {
+                    let read_res = (|| {
+                        let bundles = relay.list_spiffe_trust_bundles()?;
+                        let bindings = relay.list_spiffe_principal_bindings()?;
+                        Ok((bundles, bindings))
+                    })();
+                    let (bundles, bindings) = close_relay(read_res, relay)?;
+                    serde_json::to_vec(&serde_json::json!({
+                        "schema_version": 1,
+                        "relay_initialized": true,
+                        "authority": AUTH_SCHEME_SPIFFE_PQ,
+                        "policy": policy,
+                        "bundles": bundles,
+                        "bindings": bindings,
                     }))
                     .map(RouteBody::plain)
                     .map_err(E::ResponseJson)

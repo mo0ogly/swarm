@@ -24,6 +24,12 @@ use super::{
         ClockAnomalyHandover, HamadaWindowMetrics, RelayReceiptMetrics, StaleProposalMetrics,
         UnreceiptedHandover, VerifiedHandoverDelay,
     },
+    spiffe::{
+        verify_federated_proposal, verify_federated_read, verify_federated_receipt,
+        verify_federated_revocation, FederatedIdentityRegistry, PqSignedDecisionProposal,
+        PqSignedDeputyReceipt, PqSignedReadRequest, PqSignedRevocationOrder, PresentedSvid,
+        SpiffePrincipalBinding, SpiffeTrustBundle, VerifiedSvidClaims, AUTH_SCHEME_SPIFFE_PQ,
+    },
     LateDecisionError,
 };
 
@@ -32,8 +38,11 @@ use super::{
 ///
 /// Epoch 2 adds durable revocation authority grants, idempotent revocation
 /// orders, separate delivery acknowledgements, and explicit conflict records
-/// (`P1-08-Hamada-R4`). Existing verified epoch-1 stores upgrade additively.
-pub const LATE_DECISION_STORE_SCHEMA_VERSION: i64 = 2;
+/// (`P1-08-Hamada-R4`).
+/// Epoch 3 adds federated SPIFFE trust bundles, injective SPIFFE-to-principal
+/// bindings, and cryptographic provenance records (`_LD 11`). Existing verified
+/// epoch-1 and epoch-2 stores upgrade additively.
+pub const LATE_DECISION_STORE_SCHEMA_VERSION: i64 = 3;
 
 const V1_REQUIRED_TABLES: [&str; 8] = [
     "scope_mandates",
@@ -59,6 +68,24 @@ const V2_REQUIRED_TABLES: [&str; 12] = [
     "revocation_orders",
     "revocation_acknowledgements",
     "revocation_conflicts",
+];
+
+const V3_REQUIRED_TABLES: [&str; 15] = [
+    "scope_mandates",
+    "scope_holder_history",
+    "scope_evidence_readers",
+    "received_proposals",
+    "evaluated_proposals",
+    "proposal_events",
+    "evidence_pieces",
+    "evidence_read_audit",
+    "scope_revocation_authorities",
+    "revocation_orders",
+    "revocation_acknowledgements",
+    "revocation_conflicts",
+    "spiffe_trust_bundles",
+    "spiffe_principal_bindings",
+    "federated_auth_provenance",
 ];
 
 const SCHEMA_SQL: &str = r#"
@@ -213,6 +240,106 @@ CREATE TABLE IF NOT EXISTS revocation_conflicts (
     observed_at TEXT NOT NULL
 );
 "#;
+
+const SCHEMA_V3_ADDITIVE_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS spiffe_trust_bundles (
+    trust_domain TEXT NOT NULL,
+    bundle_version TEXT NOT NULL,
+    bundle_sha3_512 TEXT NOT NULL,
+    issued_at TEXT NOT NULL,
+    refresh_hint_seconds INTEGER,
+    recorded_at TEXT NOT NULL,
+    PRIMARY KEY (trust_domain, bundle_version)
+);
+
+CREATE TABLE IF NOT EXISTS spiffe_principal_bindings (
+    principal_id TEXT PRIMARY KEY,
+    spiffe_id TEXT NOT NULL UNIQUE,
+    trust_domain TEXT NOT NULL,
+    pq_key_sha3_512 TEXT NOT NULL,
+    bound_at TEXT NOT NULL,
+    revoked_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS federated_auth_provenance (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    operation_kind TEXT NOT NULL,
+    record_id TEXT NOT NULL,
+    principal_id TEXT NOT NULL,
+    auth_scheme TEXT NOT NULL,
+    spiffe_id TEXT NOT NULL,
+    trust_domain TEXT NOT NULL,
+    svid_kind TEXT NOT NULL,
+    svid_fingerprint_sha3_512 TEXT NOT NULL,
+    svid_expires_at TEXT NOT NULL,
+    bundle_version TEXT NOT NULL,
+    verified_at TEXT NOT NULL
+);
+"#;
+
+/// Persisted metadata of a recorded SPIFFE trust bundle snapshot (`_LD 11`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SpiffeTrustBundleRecord {
+    /// Validated lowercase SPIFFE trust domain.
+    pub trust_domain: String,
+    /// Monotonic bundle version identifier.
+    pub bundle_version: String,
+    /// Domain-separated SHA3-512 digest of the canonical bundle.
+    pub bundle_sha3_512: String,
+    /// RFC 3339 issuance timestamp of the bundle.
+    pub issued_at: String,
+    /// Optional informational refresh hint in seconds.
+    pub refresh_hint_seconds: Option<u64>,
+    /// RFC 3339 timestamp when the bundle was recorded in the store.
+    pub recorded_at: String,
+}
+
+/// Persisted injective binding between a Swarm `principal_id`, a workload
+/// `spiffe_id`, and its strict `ML-DSA-65` key digest (`_LD 11`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SpiffePrincipalBindingRecord {
+    /// Swarm principal identifier.
+    pub principal_id: String,
+    /// Validated workload SPIFFE ID URI.
+    pub spiffe_id: String,
+    /// Lowercase trust domain.
+    pub trust_domain: String,
+    /// SHA3-512 hex digest of the pinned 1952-byte `ML-DSA-65` verifying key.
+    pub pq_key_sha3_512: String,
+    /// RFC 3339 timestamp when the binding was recorded.
+    pub bound_at: String,
+    /// Optional RFC 3339 timestamp when the binding was revoked.
+    pub revoked_at: Option<String>,
+}
+
+/// Persisted Option B1 double-proof provenance row for a federated operation
+/// (`proposal`, `read`, `receipt`, or `revocation`), preserving SVID auditability
+/// even after the short-lived SVID later expires (`_LD 11`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FederatedAuthProvenanceRecord {
+    /// Operation category (`proposal`, `read`, `receipt`, or `revocation`).
+    pub operation_kind: String,
+    /// Associated record identifier (`proposal_id`, `piece_id`, or `order_id`).
+    pub record_id: String,
+    /// Verified Swarm `principal_id`.
+    pub principal_id: String,
+    /// Authentication scheme identifier (`spiffe-svid+ed25519-ml-dsa-65`).
+    pub auth_scheme: String,
+    /// Verified workload SPIFFE ID URI.
+    pub spiffe_id: String,
+    /// Verified lowercase trust domain.
+    pub trust_domain: String,
+    /// Verified SVID kind (`x509_svid` or `jwt_svid`).
+    pub svid_kind: String,
+    /// SHA3-512 hex fingerprint of the presented SVID bytes.
+    pub svid_fingerprint_sha3_512: String,
+    /// RFC 3339 expiration instant of the verified SVID.
+    pub svid_expires_at: String,
+    /// Trust bundle version used during verification.
+    pub bundle_version: String,
+    /// RFC 3339 instant at which verification succeeded.
+    pub verified_at: String,
+}
 
 /// Persisted acknowledgement returned for each identical delivery of an applied
 /// revocation order (`P1-08-Hamada-R4`).
@@ -462,6 +589,16 @@ pub enum RefusalReason {
     UnknownPrincipal,
     /// Hybrid `ed25519+ml-dsa-65` signature verification failed.
     SignatureInvalid,
+    /// Presented SPIFFE SVID failed structural or cryptographic validation.
+    SvidInvalid,
+    /// Presented SPIFFE SVID is expired or not yet valid at `evaluated_at`.
+    SvidExpired,
+    /// Presented SPIFFE SVID or signing key is explicitly revoked.
+    SvidRevoked,
+    /// Trust domain of the bound SPIFFE ID has no registered trust bundle.
+    SvidTrustDomainUnknown,
+    /// Verified SPIFFE ID in the SVID does not match the bound principal's SPIFFE ID.
+    SvidIdentityMismatch,
     /// Known local principal is not authorized to close this scope (or supplied
     /// a non-existent future generation).
     UnauthorizedHolder,
@@ -481,6 +618,11 @@ impl RefusalReason {
             Self::EvidenceDigestMismatch => "evidence_digest_mismatch",
             Self::UnknownPrincipal => "unknown_principal",
             Self::SignatureInvalid => "signature_invalid",
+            Self::SvidInvalid => "svid_invalid",
+            Self::SvidExpired => "svid_expired",
+            Self::SvidRevoked => "svid_revoked",
+            Self::SvidTrustDomainUnknown => "svid_trust_domain_unknown",
+            Self::SvidIdentityMismatch => "svid_identity_mismatch",
             Self::UnauthorizedHolder => "unauthorized_holder",
             Self::ScopeNotFound => "scope_not_found",
         }
@@ -508,6 +650,11 @@ impl RefusalReason {
             "evidence_digest_mismatch" => Ok(Self::EvidenceDigestMismatch),
             "unknown_principal" => Ok(Self::UnknownPrincipal),
             "signature_invalid" => Ok(Self::SignatureInvalid),
+            "svid_invalid" => Ok(Self::SvidInvalid),
+            "svid_expired" => Ok(Self::SvidExpired),
+            "svid_revoked" => Ok(Self::SvidRevoked),
+            "svid_trust_domain_unknown" => Ok(Self::SvidTrustDomainUnknown),
+            "svid_identity_mismatch" => Ok(Self::SvidIdentityMismatch),
             "unauthorized_holder" => Ok(Self::UnauthorizedHolder),
             "scope_not_found" => Ok(Self::ScopeNotFound),
             _ => Err(LateDecisionError::CorruptedState("refusal-reason-unknown")),
@@ -855,8 +1002,10 @@ impl LateDecisionRelayStore {
             }
         } else if observed == 1 {
             verify_exact_tables_on(&conn, &V1_REQUIRED_TABLES)?;
-        } else if observed == LATE_DECISION_STORE_SCHEMA_VERSION {
+        } else if observed == 2 {
             verify_exact_tables_on(&conn, &V2_REQUIRED_TABLES)?;
+        } else if observed == LATE_DECISION_STORE_SCHEMA_VERSION {
+            verify_exact_tables_on(&conn, &V3_REQUIRED_TABLES)?;
         } else {
             return Err(LateDecisionError::SchemaVersion {
                 observed,
@@ -885,17 +1034,25 @@ impl LateDecisionRelayStore {
                 }
                 tx.execute_batch(SCHEMA_SQL)?;
                 tx.execute_batch(SCHEMA_V2_ADDITIVE_SQL)?;
+                tx.execute_batch(SCHEMA_V3_ADDITIVE_SQL)?;
                 tx.execute_batch(&format!(
                     "PRAGMA main.user_version = {LATE_DECISION_STORE_SCHEMA_VERSION};"
                 ))?;
             } else if recheck == 1 {
                 verify_exact_tables_on(&tx, &V1_REQUIRED_TABLES)?;
                 tx.execute_batch(SCHEMA_V2_ADDITIVE_SQL)?;
+                tx.execute_batch(SCHEMA_V3_ADDITIVE_SQL)?;
+                tx.execute_batch(&format!(
+                    "PRAGMA main.user_version = {LATE_DECISION_STORE_SCHEMA_VERSION};"
+                ))?;
+            } else if recheck == 2 {
+                verify_exact_tables_on(&tx, &V2_REQUIRED_TABLES)?;
+                tx.execute_batch(SCHEMA_V3_ADDITIVE_SQL)?;
                 tx.execute_batch(&format!(
                     "PRAGMA main.user_version = {LATE_DECISION_STORE_SCHEMA_VERSION};"
                 ))?;
             } else if recheck == LATE_DECISION_STORE_SCHEMA_VERSION {
-                verify_exact_tables_on(&tx, &V2_REQUIRED_TABLES)?;
+                verify_exact_tables_on(&tx, &V3_REQUIRED_TABLES)?;
             } else {
                 return Err(LateDecisionError::SchemaVersion {
                     observed: recheck,
@@ -912,11 +1069,11 @@ impl LateDecisionRelayStore {
     /// (`SQLITE_OPEN_READ_ONLY`, `PRAGMA query_only = ON`) without creating
     /// files, setting WAL, or running schema migrations.
     ///
-    /// Preconditions: `path` must point to an existing v2 store matching the
-    /// exact 12 expected tables (`V2_REQUIRED_TABLES`).
-    /// Errors: returns [`LateDecisionError::SchemaVersion`] on non-v2 databases,
-    /// [`LateDecisionError::CorruptedState`] on foreign/incomplete schemas, or
-    /// [`LateDecisionError::Sql`] on open/IO failures.
+    /// Preconditions: `path` must point to an existing v2 (12 tables) or v3
+    /// (15 tables) store matching the exact expected table set.
+    /// Errors: returns [`LateDecisionError::SchemaVersion`] on other schema
+    /// versions, [`LateDecisionError::CorruptedState`] on foreign/incomplete
+    /// schemas, or [`LateDecisionError::Sql`] on open/IO failures.
     pub fn open_readonly(path: &Path) -> Result<Self, LateDecisionError> {
         let conn = Connection::open_with_flags(
             path,
@@ -927,13 +1084,16 @@ impl LateDecisionRelayStore {
             let observed: i64 = statement(&conn, "PRAGMA main.user_version", |stmt| {
                 Ok(stmt.query_row([], |row| row.get(0))?)
             })?;
-            if observed != LATE_DECISION_STORE_SCHEMA_VERSION {
+            if observed == 2 {
+                verify_exact_tables_on(&conn, &V2_REQUIRED_TABLES)?;
+            } else if observed == LATE_DECISION_STORE_SCHEMA_VERSION {
+                verify_exact_tables_on(&conn, &V3_REQUIRED_TABLES)?;
+            } else {
                 return Err(LateDecisionError::SchemaVersion {
                     observed,
                     expected: LATE_DECISION_STORE_SCHEMA_VERSION,
                 });
             }
-            verify_exact_tables_on(&conn, &V2_REQUIRED_TABLES)?;
             Ok(())
         })();
         match validated {
@@ -1309,6 +1469,15 @@ impl LateDecisionRelayStore {
                         }
                         ProposalAuthFailure::UnknownPrincipal => RefusalReason::UnknownPrincipal,
                         ProposalAuthFailure::SignatureInvalid => RefusalReason::SignatureInvalid,
+                        ProposalAuthFailure::SvidInvalid => RefusalReason::SvidInvalid,
+                        ProposalAuthFailure::SvidExpired => RefusalReason::SvidExpired,
+                        ProposalAuthFailure::SvidRevoked => RefusalReason::SvidRevoked,
+                        ProposalAuthFailure::SvidTrustDomainUnknown => {
+                            RefusalReason::SvidTrustDomainUnknown
+                        }
+                        ProposalAuthFailure::SvidIdentityMismatch => {
+                            RefusalReason::SvidIdentityMismatch
+                        }
                     };
                     return persist_refusal_on(
                         &tx,
@@ -2810,6 +2979,1252 @@ impl LateDecisionRelayStore {
             }),
         }
     }
+
+    /// Persist a validated [`SpiffeTrustBundle`] snapshot in the v3 store (`_LD 11`).
+    ///
+    /// Idempotent when the exact `(trust_domain, bundle_version, bundle_sha3_512)`
+    /// already exists; refuses conflicting digests for the same version.
+    pub fn record_spiffe_trust_bundle(
+        &mut self,
+        bundle: &SpiffeTrustBundle,
+        recorded_at: &str,
+    ) -> Result<SpiffeTrustBundleRecord, LateDecisionError> {
+        let digest = bundle.canonical_digest()?;
+        parse_rfc3339(recorded_at, "spiffe-bundle-recorded-at-invalid")?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let res = (|| -> Result<SpiffeTrustBundleRecord, LateDecisionError> {
+            let existing: Option<(String, String, Option<i64>, String)> = statement(
+                &tx,
+                "SELECT bundle_sha3_512, issued_at, refresh_hint_seconds, recorded_at
+                 FROM spiffe_trust_bundles
+                 WHERE trust_domain = ?1 AND bundle_version = ?2",
+                |stmt| {
+                    Ok(stmt
+                        .query_row(params![&bundle.trust_domain, &bundle.bundle_version], |row| {
+                            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+                        })
+                        .optional()?)
+                },
+            )?;
+            if let Some((old_digest, old_issued, old_hint, old_recorded)) = existing {
+                if old_digest != digest {
+                    return Err(LateDecisionError::Spiffe("spiffe-bundle-version-conflict"));
+                }
+                return Ok(SpiffeTrustBundleRecord {
+                    trust_domain: bundle.trust_domain.clone(),
+                    bundle_version: bundle.bundle_version.clone(),
+                    bundle_sha3_512: old_digest,
+                    issued_at: old_issued,
+                    refresh_hint_seconds: old_hint.and_then(|v| u64::try_from(v).ok()),
+                    recorded_at: old_recorded,
+                });
+            }
+            let hint_sql = bundle
+                .refresh_hint_seconds
+                .map(|v| i64::try_from(v).map_err(|_| LateDecisionError::Spiffe("spiffe-bundle-hint-overflow")))
+                .transpose()?;
+            statement(
+                &tx,
+                "INSERT INTO spiffe_trust_bundles (
+                    trust_domain, bundle_version, bundle_sha3_512, issued_at,
+                    refresh_hint_seconds, recorded_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                |stmt| {
+                    stmt.execute(params![
+                        &bundle.trust_domain,
+                        &bundle.bundle_version,
+                        &digest,
+                        &bundle.issued_at,
+                        hint_sql,
+                        recorded_at,
+                    ])?;
+                    Ok(())
+                },
+            )?;
+            Ok(SpiffeTrustBundleRecord {
+                trust_domain: bundle.trust_domain.clone(),
+                bundle_version: bundle.bundle_version.clone(),
+                bundle_sha3_512: digest,
+                issued_at: bundle.issued_at.clone(),
+                refresh_hint_seconds: bundle.refresh_hint_seconds,
+                recorded_at: recorded_at.to_owned(),
+            })
+        })();
+        finish_tx(tx, res)
+    }
+
+    /// List all recorded SPIFFE trust bundle snapshots ordered by `(trust_domain, bundle_version)`.
+    ///
+    /// Returns an empty list on read-only v2 stores without failing `no such table`.
+    pub fn list_spiffe_trust_bundles(
+        &self,
+    ) -> Result<Vec<SpiffeTrustBundleRecord>, LateDecisionError> {
+        if store_user_version_on(&self.conn)? < 3 {
+            return Ok(Vec::new());
+        }
+        statement(
+            &self.conn,
+            "SELECT trust_domain, bundle_version, bundle_sha3_512, issued_at,
+                    refresh_hint_seconds, recorded_at
+             FROM spiffe_trust_bundles
+             ORDER BY trust_domain ASC, bundle_version ASC",
+            |stmt| {
+                let mut rows = stmt.query([])?;
+                let mut out = Vec::new();
+                while let Some(row) = rows.next()? {
+                    let hint: Option<i64> = row.get(4)?;
+                    out.push(SpiffeTrustBundleRecord {
+                        trust_domain: row.get(0)?,
+                        bundle_version: row.get(1)?,
+                        bundle_sha3_512: row.get(2)?,
+                        issued_at: row.get(3)?,
+                        refresh_hint_seconds: hint.and_then(|v| u64::try_from(v).ok()),
+                        recorded_at: row.get(5)?,
+                    });
+                }
+                Ok(out)
+            },
+        )
+    }
+
+    /// Persist an injective strict-PQ [`SpiffePrincipalBinding`] (`principal_id <-> spiffe_id`
+    /// plus `ML-DSA-65` key digest) (`_LD 11`).
+    ///
+    /// Idempotent when the exact active binding already exists; refuses
+    /// conflicting `spiffe_id`, conflicting PQ key digest, or silent
+    /// reactivation of a revoked binding.
+    pub fn record_spiffe_principal_binding(
+        &mut self,
+        binding: &SpiffePrincipalBinding,
+        bound_at: &str,
+    ) -> Result<SpiffePrincipalBindingRecord, LateDecisionError> {
+        parse_rfc3339(bound_at, "spiffe-binding-bound-at-invalid")?;
+        let key_digest = binding.pq_key_sha3_512();
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let res = (|| -> Result<SpiffePrincipalBindingRecord, LateDecisionError> {
+            let existing: Option<(String, String, String, String, Option<String>)> = statement(
+                &tx,
+                "SELECT spiffe_id, trust_domain, pq_key_sha3_512, bound_at, revoked_at
+                 FROM spiffe_principal_bindings
+                 WHERE principal_id = ?1",
+                |stmt| {
+                    Ok(stmt
+                        .query_row([binding.principal_id()], |row| {
+                            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+                        })
+                        .optional()?)
+                },
+            )?;
+            if let Some((old_sid, old_td, old_key, old_bound, old_revoked)) = existing {
+                if old_revoked.is_some() {
+                    return Err(LateDecisionError::Spiffe("spiffe-binding-revoked"));
+                }
+                if old_sid != binding.spiffe_id().as_str()
+                    || old_td != binding.trust_domain()
+                    || old_key != key_digest
+                {
+                    return Err(LateDecisionError::Spiffe("spiffe-binding-conflict"));
+                }
+                return Ok(SpiffePrincipalBindingRecord {
+                    principal_id: binding.principal_id().to_owned(),
+                    spiffe_id: old_sid,
+                    trust_domain: old_td,
+                    pq_key_sha3_512: old_key,
+                    bound_at: old_bound,
+                    revoked_at: None,
+                });
+            }
+            let sid_owner: Option<String> = statement(
+                &tx,
+                "SELECT principal_id FROM spiffe_principal_bindings WHERE spiffe_id = ?1",
+                |stmt| Ok(stmt.query_row([binding.spiffe_id().as_str()], |row| row.get(0)).optional()?),
+            )?;
+            if sid_owner.is_some() {
+                return Err(LateDecisionError::Spiffe("spiffe-id-already-bound"));
+            }
+            statement(
+                &tx,
+                "INSERT INTO spiffe_principal_bindings (
+                    principal_id, spiffe_id, trust_domain, pq_key_sha3_512,
+                    bound_at, revoked_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, NULL)",
+                |stmt| {
+                    stmt.execute(params![
+                        binding.principal_id(),
+                        binding.spiffe_id().as_str(),
+                        binding.trust_domain(),
+                        &key_digest,
+                        bound_at,
+                    ])?;
+                    Ok(())
+                },
+            )?;
+            Ok(SpiffePrincipalBindingRecord {
+                principal_id: binding.principal_id().to_owned(),
+                spiffe_id: binding.spiffe_id().as_str().to_owned(),
+                trust_domain: binding.trust_domain().to_owned(),
+                pq_key_sha3_512: key_digest,
+                bound_at: bound_at.to_owned(),
+                revoked_at: None,
+            })
+        })();
+        finish_tx(tx, res)
+    }
+
+    /// Explicitly revoke a persisted SPIFFE principal binding without deleting
+    /// its audit trail. Returns `true` if newly revoked, `false` if already
+    /// absent or already revoked.
+    pub fn revoke_spiffe_principal_binding(
+        &mut self,
+        principal_id: &str,
+        revoked_at: &str,
+    ) -> Result<bool, LateDecisionError> {
+        if !swarm_identity_contract::name(principal_id.as_bytes()) {
+            return Err(LateDecisionError::InvalidInput("spiffe-principal-id-invalid"));
+        }
+        parse_rfc3339(revoked_at, "spiffe-binding-revoked-at-invalid")?;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let changed = statement(
+            &tx,
+            "UPDATE spiffe_principal_bindings
+             SET revoked_at = ?2
+             WHERE principal_id = ?1 AND revoked_at IS NULL",
+            |stmt| Ok(stmt.execute(params![principal_id, revoked_at])? > 0),
+        );
+        finish_tx(tx, changed)
+    }
+
+    /// List all persisted SPIFFE principal bindings ordered by `principal_id`.
+    ///
+    /// Returns an empty list on read-only v2 stores without failing `no such table`.
+    pub fn list_spiffe_principal_bindings(
+        &self,
+    ) -> Result<Vec<SpiffePrincipalBindingRecord>, LateDecisionError> {
+        if store_user_version_on(&self.conn)? < 3 {
+            return Ok(Vec::new());
+        }
+        statement(
+            &self.conn,
+            "SELECT principal_id, spiffe_id, trust_domain, pq_key_sha3_512,
+                    bound_at, revoked_at
+             FROM spiffe_principal_bindings
+             ORDER BY principal_id ASC",
+            |stmt| {
+                let mut rows = stmt.query([])?;
+                let mut out = Vec::new();
+                while let Some(row) = rows.next()? {
+                    out.push(SpiffePrincipalBindingRecord {
+                        principal_id: row.get(0)?,
+                        spiffe_id: row.get(1)?,
+                        trust_domain: row.get(2)?,
+                        pq_key_sha3_512: row.get(3)?,
+                        bound_at: row.get(4)?,
+                        revoked_at: row.get(5)?,
+                    });
+                }
+                Ok(out)
+            },
+        )
+    }
+
+    /// List persisted strict-PQ federated provenance records for `record_id`
+    /// (`proposal_id`, `piece_id`, or `order_id`).
+    ///
+    /// Returns an empty list on read-only v2 stores without failing `no such table`.
+    pub fn list_federated_auth_provenance(
+        &self,
+        record_id: &str,
+    ) -> Result<Vec<FederatedAuthProvenanceRecord>, LateDecisionError> {
+        if store_user_version_on(&self.conn)? < 3 {
+            return Ok(Vec::new());
+        }
+        statement(
+            &self.conn,
+            "SELECT operation_kind, record_id, principal_id, auth_scheme, spiffe_id,
+                    trust_domain, svid_kind, svid_fingerprint_sha3_512, svid_expires_at,
+                    bundle_version, verified_at
+             FROM federated_auth_provenance
+             WHERE record_id = ?1
+             ORDER BY seq ASC",
+            |stmt| {
+                let mut rows = stmt.query([record_id])?;
+                let mut out = Vec::new();
+                while let Some(row) = rows.next()? {
+                    out.push(FederatedAuthProvenanceRecord {
+                        operation_kind: row.get(0)?,
+                        record_id: row.get(1)?,
+                        principal_id: row.get(2)?,
+                        auth_scheme: row.get(3)?,
+                        spiffe_id: row.get(4)?,
+                        trust_domain: row.get(5)?,
+                        svid_kind: row.get(6)?,
+                        svid_fingerprint_sha3_512: row.get(7)?,
+                        svid_expires_at: row.get(8)?,
+                        bundle_version: row.get(9)?,
+                        verified_at: row.get(10)?,
+                    });
+                }
+                Ok(out)
+            },
+        )
+    }
+
+    /// Submit a strict-PQ (`ML-DSA-65`) federated proposal enforcing the
+    /// persisted [`crate::SpiffeFederationPolicy`], verified `ML-DSA-65` SVID,
+    /// persisted non-revoked binding, mandate checks, and provenance logging
+    /// inside a **single atomic SQLite `IMMEDIATE` transaction** (`_LD 11`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn submit_federated_proposal(
+        &mut self,
+        proposal: &PqSignedDecisionProposal,
+        evidence_bytes: &[u8],
+        presented_svid: &PresentedSvid,
+        evaluated_at: &str,
+        policy: &crate::SpiffeFederationPolicy,
+        registry: &FederatedIdentityRegistry,
+        recipient: &mut dyn BusinessRecipient,
+    ) -> Result<ProposalOutcome, LateDecisionError> {
+        proposal.envelope.validate_structure()?;
+        let evaluated_instant = parse_rfc3339(evaluated_at, "evaluated-at-invalid")?;
+        let expires_instant =
+            parse_rfc3339(&proposal.envelope.expires_at, "proposal-expires-at-invalid")?;
+        let canonical_digest = proposal.canonical_request_digest(evidence_bytes)?;
+        let env = &proposal.envelope;
+
+        // Enforce persisted policy & strict-PQ SVID + envelope signature before write tx.
+        let verified_auth = verify_federated_proposal(
+            proposal,
+            evidence_bytes,
+            presented_svid,
+            evaluated_at,
+            policy,
+            registry,
+        );
+
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut recipient_applied = false;
+        let outcome_result = (|| -> Result<ProposalOutcome, LateDecisionError> {
+            // Replay/conflict check for already-evaluated proposals (requires valid policy/auth check first
+            // when policy is disabled so disabled federation never leaks replay state).
+            if !policy.enabled {
+                return Err(LateDecisionError::Spiffe("spiffe-policy-federation-disabled"));
+            }
+            if let Some(existing) = load_evaluated_proposal_on(&tx, &env.proposal_id)? {
+                if existing.canonical_request_digest != canonical_digest {
+                    insert_proposal_event_on(
+                        &tx,
+                        &env.proposal_id,
+                        "conflict",
+                        None,
+                        evaluated_at,
+                        &canonical_digest,
+                    )?;
+                    return Ok(ProposalOutcome::Conflict {
+                        proposal_id: env.proposal_id.clone(),
+                        existing_verdict: existing.verdict,
+                    });
+                }
+                return match existing.verdict {
+                    RecordedVerdict::Accepted => {
+                        let current_state =
+                            load_mandate_on(&tx, &existing.work_id, &existing.scope_id)?
+                                .ok_or(LateDecisionError::CorruptedState(
+                                    "accepted-proposal-scope-missing",
+                                ))?
+                                .state;
+                        insert_proposal_event_on(
+                            &tx,
+                            &env.proposal_id,
+                            "replay_accepted",
+                            None,
+                            evaluated_at,
+                            &canonical_digest,
+                        )?;
+                        Ok(ProposalOutcome::ReplayAccepted {
+                            proposal_id: env.proposal_id.clone(),
+                            scope_state: current_state,
+                            generation: existing.generation,
+                        })
+                    }
+                    RecordedVerdict::Refused(reason) => {
+                        insert_proposal_event_on(
+                            &tx,
+                            &env.proposal_id,
+                            "replay_refused",
+                            Some(reason.as_str()),
+                            evaluated_at,
+                            &canonical_digest,
+                        )?;
+                        Ok(ProposalOutcome::ReplayRefused {
+                            proposal_id: env.proposal_id.clone(),
+                            reason,
+                            observed_generation: existing.generation,
+                            current_generation: existing.observed_current_generation,
+                            evidence_piece_id: existing.evidence_piece_id,
+                        })
+                    }
+                };
+            }
+
+            let mandate_opt = load_mandate_on(&tx, &env.work_id, &env.scope_id)?;
+            let current_generation = mandate_opt.as_ref().map_or(0, |m| m.generation);
+            let current_holder = mandate_opt
+                .as_ref()
+                .map_or_else(String::new, |m| m.holder_principal_id.clone());
+
+            let auth = match verified_auth {
+                Ok(auth) => auth,
+                Err(failure) => {
+                    let reason = map_proposal_auth_failure(failure);
+                    return persist_refusal_on(
+                        &tx,
+                        env,
+                        &canonical_digest,
+                        evaluated_at,
+                        reason,
+                        current_generation,
+                        &current_holder,
+                        None,
+                    );
+                }
+            };
+
+            // Verify persisted binding inside the SAME IMMEDIATE transaction (zero TOCTOU).
+            if let Err(err) = verify_persisted_spiffe_binding_on(
+                &tx,
+                &auth.principal_id,
+                &auth.svid.spiffe_id,
+                &auth.svid.trust_domain,
+                &auth.pq_key_sha3_512,
+            ) {
+                let reason = if err.code() == "spiffe-binding-revoked" {
+                    RefusalReason::SvidRevoked
+                } else {
+                    RefusalReason::SvidIdentityMismatch
+                };
+                return persist_refusal_on(
+                    &tx,
+                    env,
+                    &canonical_digest,
+                    evaluated_at,
+                    reason,
+                    current_generation,
+                    &current_holder,
+                    None,
+                );
+            }
+
+            insert_federated_provenance_on(
+                &tx,
+                "proposal",
+                &env.proposal_id,
+                &auth.principal_id,
+                &auth.svid,
+                evaluated_at,
+            )?;
+
+            let Some(mandate) = mandate_opt else {
+                return persist_refusal_on(
+                    &tx,
+                    env,
+                    &canonical_digest,
+                    evaluated_at,
+                    RefusalReason::ScopeNotFound,
+                    0,
+                    "",
+                    None,
+                );
+            };
+
+            let is_current_holder = auth.principal_id == mandate.holder_principal_id;
+            let was_former_holder =
+                is_former_holder_on(&tx, &env.work_id, &env.scope_id, &auth.principal_id)?;
+
+            let refusal_reason = if !is_current_holder && !was_former_holder {
+                Some(RefusalReason::UnauthorizedHolder)
+            } else if evaluated_instant >= expires_instant {
+                Some(RefusalReason::ProposalExpired)
+            } else if mandate.state == ScopeState::Closed {
+                Some(RefusalReason::ScopeAlreadyClosed)
+            } else if env.generation > mandate.generation {
+                Some(RefusalReason::UnauthorizedHolder)
+            } else if env.generation < mandate.generation {
+                Some(RefusalReason::StaleGeneration)
+            } else if !is_current_holder {
+                if mandate.transferred_at.is_some() {
+                    Some(RefusalReason::HolderSuperseded)
+                } else {
+                    Some(RefusalReason::UnauthorizedHolder)
+                }
+            } else if env.scope_revision != mandate.scope_revision {
+                Some(RefusalReason::StaleRevision)
+            } else if env.action == ProposalAction::CloseScope && !mandate.can_close {
+                Some(RefusalReason::UnauthorizedHolder)
+            } else {
+                None
+            };
+
+            if let Some(reason) = refusal_reason {
+                let preserve_for_deputy = !evidence_bytes.is_empty()
+                    && mandate.transferred_at.is_some()
+                    && reason.is_stale_family()
+                    && was_former_holder
+                    && !is_current_holder;
+                let evidence_digest = auth
+                    .evidence_digest
+                    .as_deref()
+                    .unwrap_or(&env.evidence_digest);
+                let piece_id = if preserve_for_deputy {
+                    let transferred_at = mandate
+                        .transferred_at
+                        .as_deref()
+                        .ok_or(LateDecisionError::CorruptedState("relay-timestamp-missing"))?;
+                    let pid = deterministic_piece_id(&env.proposal_id, evidence_digest);
+                    statement(
+                        &tx,
+                        "INSERT INTO evidence_pieces (
+                            piece_id, proposal_id, work_id, scope_id, source_author_id,
+                            observed_generation, relay_generation, transferred_at,
+                            refusal_reason, refused_at, evidence_digest, evidence_bytes,
+                            internal_ack_at, delivery_state, last_transition_at
+                         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, NULL, 'preserved', ?10)",
+                        |stmt| {
+                            stmt.execute(params![
+                                &pid,
+                                &env.proposal_id,
+                                &env.work_id,
+                                &env.scope_id,
+                                &auth.principal_id,
+                                env.generation,
+                                mandate.generation,
+                                transferred_at,
+                                reason.as_str(),
+                                evaluated_at,
+                                evidence_digest,
+                                evidence_bytes,
+                            ])?;
+                            Ok(())
+                        },
+                    )?;
+                    Some(pid)
+                } else {
+                    None
+                };
+                return persist_refusal_on(
+                    &tx,
+                    env,
+                    &canonical_digest,
+                    evaluated_at,
+                    reason,
+                    mandate.generation,
+                    &mandate.holder_principal_id,
+                    piece_id,
+                );
+            }
+
+            let resulting_state = match env.action {
+                ProposalAction::CloseScope => {
+                    recipient
+                        .apply_scope_closure(
+                            &env.work_id,
+                            &env.scope_id,
+                            &env.proposal_id,
+                            mandate.generation,
+                        )
+                        .map_err(LateDecisionError::RecipientFailed)?;
+                    recipient_applied = true;
+                    statement(
+                        &tx,
+                        "UPDATE scope_mandates
+                         SET state = 'closed',
+                             closed_by_proposal_id = ?3,
+                             closed_at = ?4
+                         WHERE work_id = ?1 AND scope_id = ?2",
+                        |stmt| {
+                            stmt.execute(params![
+                                &env.work_id,
+                                &env.scope_id,
+                                &env.proposal_id,
+                                evaluated_at,
+                            ])?;
+                            Ok(())
+                        },
+                    )?;
+                    ScopeState::Closed
+                }
+                ProposalAction::Observe => ScopeState::Open,
+            };
+
+            statement(
+                &tx,
+                "INSERT INTO evaluated_proposals (
+                    proposal_id, canonical_request_digest, work_id, scope_id,
+                    author_principal_id, generation, scope_revision, action,
+                    evidence_digest, expires_at, evaluated_at, verdict,
+                    refusal_reason, observed_current_generation,
+                    observed_current_holder, evidence_piece_id
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 'accepted', NULL, ?12, ?13, NULL)",
+                |stmt| {
+                    stmt.execute(params![
+                        &env.proposal_id,
+                        &canonical_digest,
+                        &env.work_id,
+                        &env.scope_id,
+                        &auth.principal_id,
+                        env.generation,
+                        env.scope_revision,
+                        env.action.as_str(),
+                        &env.evidence_digest,
+                        &env.expires_at,
+                        evaluated_at,
+                        mandate.generation,
+                        &mandate.holder_principal_id,
+                    ])?;
+                    Ok(())
+                },
+            )?;
+            insert_proposal_event_on(
+                &tx,
+                &env.proposal_id,
+                "accepted",
+                None,
+                evaluated_at,
+                &canonical_digest,
+            )?;
+            Ok(ProposalOutcome::Accepted {
+                proposal_id: env.proposal_id.clone(),
+                scope_state: resulting_state,
+                generation: mandate.generation,
+            })
+        })();
+
+        match outcome_result {
+            Ok(outcome) => match tx.commit() {
+                Ok(()) => Ok(outcome),
+                Err(cause) if recipient_applied => {
+                    Err(LateDecisionError::CommitAfterRecipientEffect {
+                        proposal_id: env.proposal_id.clone(),
+                        cause,
+                    })
+                }
+                Err(cause) => Err(LateDecisionError::Sql(cause)),
+            },
+            Err(primary) => match tx.rollback() {
+                Ok(()) => Err(primary),
+                Err(cleanup) => Err(LateDecisionError::Cleanup {
+                    primary: Box::new(primary),
+                    cleanup: Box::new(LateDecisionError::Sql(cleanup)),
+                }),
+            },
+        }
+    }
+
+    /// Apply a strict-PQ (`ML-DSA-65`) federated revocation order atomically
+    /// inside a single `IMMEDIATE` transaction, enforcing `policy` and persisted
+    /// binding status (`_LD 11`).
+    pub fn apply_federated_revocation_order(
+        &mut self,
+        order: &PqSignedRevocationOrder,
+        presented_svid: &PresentedSvid,
+        received_at: &str,
+        policy: &crate::SpiffeFederationPolicy,
+        registry: &FederatedIdentityRegistry,
+    ) -> Result<RevocationOutcome, LateDecisionError> {
+        let auth =
+            verify_federated_revocation(order, presented_svid, received_at, policy, registry)?;
+        parse_rfc3339(received_at, "revocation-received-at-invalid")?;
+        let env = &order.envelope;
+        let incoming_digest = env.canonical_envelope_digest()?;
+
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let result = (|| -> Result<RevocationOutcome, LateDecisionError> {
+            verify_persisted_spiffe_binding_on(
+                &tx,
+                &auth.principal_id,
+                &auth.svid.spiffe_id,
+                &auth.svid.trust_domain,
+                &auth.pq_key_sha3_512,
+            )?;
+
+            if let Some(existing) = load_revocation_order_on(&tx, &env.order_id)? {
+                let current = load_mandate_on(&tx, &existing.work_id, &existing.scope_id)?
+                    .ok_or(LateDecisionError::CorruptedState(
+                        "revocation-order-scope-missing",
+                    ))?;
+                if existing.canonical_envelope_digest == incoming_digest {
+                    let prev_seq: i64 = statement(
+                        &tx,
+                        "SELECT COALESCE(MAX(delivery_seq), 0)
+                         FROM revocation_acknowledgements
+                         WHERE order_id = ?1",
+                        |stmt| Ok(stmt.query_row([&existing.order_id], |row| row.get(0))?),
+                    )?;
+                    if prev_seq <= 0 {
+                        return Err(LateDecisionError::CorruptedState(
+                            "revocation-initial-ack-missing",
+                        ));
+                    }
+                    let next_seq = prev_seq.checked_add(1).ok_or(
+                        LateDecisionError::InvalidInput("revocation-ack-seq-overflow"),
+                    )?;
+                    let ack_id = make_revocation_ack_id(&existing.order_id, next_seq);
+                    statement(
+                        &tx,
+                        "INSERT INTO revocation_acknowledgements (
+                            ack_id, order_id, decision_id, delivery_seq, is_duplicate,
+                            policy_version, resulting_generation, acknowledged_at
+                         ) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, ?7)",
+                        |stmt| {
+                            stmt.execute(params![
+                                &ack_id,
+                                &existing.order_id,
+                                &existing.decision_id,
+                                next_seq,
+                                &existing.policy_version,
+                                existing.resulting_generation,
+                                received_at,
+                            ])?;
+                            Ok(())
+                        },
+                    )?;
+                    insert_federated_provenance_on(
+                        &tx,
+                        "revocation",
+                        &env.order_id,
+                        &auth.principal_id,
+                        &auth.svid,
+                        received_at,
+                    )?;
+                    return Ok(RevocationOutcome::Duplicate {
+                        mandate: current,
+                        ack: RevocationAcknowledgement {
+                            ack_id,
+                            order_id: existing.order_id,
+                            decision_id: existing.decision_id,
+                            delivery_seq: next_seq,
+                            is_duplicate: true,
+                            policy_version: existing.policy_version,
+                            resulting_generation: existing.resulting_generation,
+                            acknowledged_at: received_at.to_owned(),
+                        },
+                    });
+                }
+                if !has_revocation_authority_on(
+                    &tx,
+                    &existing.work_id,
+                    &existing.scope_id,
+                    &auth.principal_id,
+                )? {
+                    return Err(LateDecisionError::UnauthorizedRevocation(
+                        "revocation-authority-not-granted",
+                    ));
+                }
+                let conflict_kind = if existing.policy_version != env.policy_version {
+                    RevocationConflictKind::PolicyVersionConflict
+                } else {
+                    RevocationConflictKind::PayloadConflict
+                };
+                statement(
+                    &tx,
+                    "INSERT INTO revocation_conflicts (
+                        order_id, decision_id, conflict_kind, recorded_policy_version,
+                        incoming_policy_version, recorded_digest, incoming_digest,
+                        authority_principal_id, observed_at
+                     ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    |stmt| {
+                        stmt.execute(params![
+                            &existing.order_id,
+                            &existing.decision_id,
+                            conflict_kind.as_str(),
+                            &existing.policy_version,
+                            &env.policy_version,
+                            &existing.canonical_envelope_digest,
+                            &incoming_digest,
+                            &auth.principal_id,
+                            received_at,
+                        ])?;
+                        Ok(())
+                    },
+                )?;
+                insert_federated_provenance_on(
+                    &tx,
+                    "revocation",
+                    &env.order_id,
+                    &auth.principal_id,
+                    &auth.svid,
+                    received_at,
+                )?;
+                return match conflict_kind {
+                    RevocationConflictKind::PolicyVersionConflict => {
+                        Ok(RevocationOutcome::PolicyVersionConflict {
+                            order_id: existing.order_id,
+                            decision_id: existing.decision_id,
+                            recorded_policy_version: existing.policy_version,
+                            incoming_policy_version: env.policy_version.clone(),
+                            recorded_generation: existing.resulting_generation,
+                            current_generation: current.generation,
+                        })
+                    }
+                    RevocationConflictKind::PayloadConflict => {
+                        Ok(RevocationOutcome::PayloadConflict {
+                            order_id: existing.order_id,
+                            decision_id: existing.decision_id,
+                            policy_version: existing.policy_version,
+                            recorded_generation: existing.resulting_generation,
+                            current_generation: current.generation,
+                        })
+                    }
+                };
+            }
+
+            let current = load_mandate_on(&tx, &env.work_id, &env.scope_id)?
+                .ok_or(LateDecisionError::NotFound("revocation-scope-not-found"))?;
+            if !has_revocation_authority_on(&tx, &env.work_id, &env.scope_id, &auth.principal_id)? {
+                return Err(LateDecisionError::UnauthorizedRevocation(
+                    "revocation-authority-not-granted",
+                ));
+            }
+            if current.state != ScopeState::Open {
+                return Err(LateDecisionError::InvalidTransition(
+                    "revocation-scope-already-closed",
+                ));
+            }
+            if current.generation != env.expected_current_generation {
+                return Err(LateDecisionError::InvalidTransition(
+                    "revocation-generation-mismatch",
+                ));
+            }
+            if current.holder_principal_id == env.deputy_principal_id {
+                return Err(LateDecisionError::InvalidTransition(
+                    "revocation-deputy-same-as-holder",
+                ));
+            }
+            let next_generation = current
+                .generation
+                .checked_add(1)
+                .ok_or(LateDecisionError::InvalidInput("generation-overflow"))?;
+            let next_revision = current
+                .scope_revision
+                .checked_add(1)
+                .ok_or(LateDecisionError::InvalidInput("scope-revision-overflow"))?;
+            let mut readers = BTreeSet::new();
+            readers.insert(env.deputy_principal_id.clone());
+            for reader in &env.extra_authorized_readers {
+                readers.insert(reader.clone());
+            }
+
+            statement(
+                &tx,
+                "INSERT INTO scope_holder_history (
+                    work_id, scope_id, holder_principal_id, generation, relayed_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5)",
+                |stmt| {
+                    stmt.execute(params![
+                        &env.work_id,
+                        &env.scope_id,
+                        &current.holder_principal_id,
+                        current.generation,
+                        received_at,
+                    ])?;
+                    Ok(())
+                },
+            )?;
+            statement(
+                &tx,
+                "UPDATE scope_mandates
+                 SET holder_principal_id = ?3,
+                     generation = ?4,
+                     scope_revision = ?5,
+                     can_close = ?6,
+                     transferred_at = ?7
+                 WHERE work_id = ?1 AND scope_id = ?2",
+                |stmt| {
+                    stmt.execute(params![
+                        &env.work_id,
+                        &env.scope_id,
+                        &env.deputy_principal_id,
+                        next_generation,
+                        next_revision,
+                        i64::from(env.deputy_can_close),
+                        received_at,
+                    ])?;
+                    Ok(())
+                },
+            )?;
+            for reader in &readers {
+                statement(
+                    &tx,
+                    "INSERT INTO scope_evidence_readers (work_id, scope_id, generation, principal_id)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    |stmt| {
+                        stmt.execute(params![&env.work_id, &env.scope_id, next_generation, reader])?;
+                        Ok(())
+                    },
+                )?;
+            }
+
+            let decision_id = make_revocation_decision_id(&env.order_id, &incoming_digest);
+            let ack_id = make_revocation_ack_id(&env.order_id, 1);
+            statement(
+                &tx,
+                "INSERT INTO revocation_orders (
+                    order_id, decision_id, work_id, scope_id, authority_principal_id,
+                    policy_version, canonical_envelope_digest, previous_holder_id,
+                    previous_generation, deputy_principal_id, deputy_can_close,
+                    resulting_generation, resulting_scope_revision, issued_at, applied_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                |stmt| {
+                    stmt.execute(params![
+                        &env.order_id,
+                        &decision_id,
+                        &env.work_id,
+                        &env.scope_id,
+                        &auth.principal_id,
+                        &env.policy_version,
+                        &incoming_digest,
+                        &current.holder_principal_id,
+                        current.generation,
+                        &env.deputy_principal_id,
+                        i64::from(env.deputy_can_close),
+                        next_generation,
+                        next_revision,
+                        &env.issued_at,
+                        received_at,
+                    ])?;
+                    Ok(())
+                },
+            )?;
+            statement(
+                &tx,
+                "INSERT INTO revocation_acknowledgements (
+                    ack_id, order_id, decision_id, delivery_seq, is_duplicate,
+                    policy_version, resulting_generation, acknowledged_at
+                 ) VALUES (?1, ?2, ?3, 1, 0, ?4, ?5, ?6)",
+                |stmt| {
+                    stmt.execute(params![
+                        &ack_id,
+                        &env.order_id,
+                        &decision_id,
+                        &env.policy_version,
+                        next_generation,
+                        received_at,
+                    ])?;
+                    Ok(())
+                },
+            )?;
+            insert_federated_provenance_on(
+                &tx,
+                "revocation",
+                &env.order_id,
+                &auth.principal_id,
+                &auth.svid,
+                received_at,
+            )?;
+
+            let ack = RevocationAcknowledgement {
+                ack_id,
+                order_id: env.order_id.clone(),
+                decision_id,
+                delivery_seq: 1,
+                is_duplicate: false,
+                policy_version: env.policy_version.clone(),
+                resulting_generation: next_generation,
+                acknowledged_at: received_at.to_owned(),
+            };
+            let mandate = load_mandate_on(&tx, &env.work_id, &env.scope_id)?
+                .ok_or(LateDecisionError::CorruptedState("mandate-missing-after-revocation"))?;
+            Ok(RevocationOutcome::Applied { mandate, ack })
+        })();
+        finish_tx(tx, result)
+    }
+
+    /// Read a preserved evidence piece with strict-PQ (`ML-DSA-65`) federated
+    /// authentication, recording audit and provenance atomically (`_LD 11`).
+    pub fn read_federated_evidence_piece(
+        &mut self,
+        request: &PqSignedReadRequest,
+        presented_svid: &PresentedSvid,
+        policy: &crate::SpiffeFederationPolicy,
+        registry: &FederatedIdentityRegistry,
+    ) -> Result<VerifiedEvidenceRead, LateDecisionError> {
+        let auth = verify_federated_read(
+            request,
+            presented_svid,
+            &request.envelope.requested_at,
+            policy,
+            registry,
+        )?;
+        let env = &request.envelope;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let result = (|| -> Result<Result<VerifiedEvidenceRead, LateDecisionError>, LateDecisionError> {
+            verify_persisted_spiffe_binding_on(
+                &tx,
+                &auth.principal_id,
+                &auth.svid.spiffe_id,
+                &auth.svid.trust_domain,
+                &auth.pq_key_sha3_512,
+            )?;
+            let Some((record, bytes)) = load_piece_on(&tx, &env.piece_id)? else {
+                return Ok(Err(LateDecisionError::NotFound("evidence-piece-not-found")));
+            };
+            if record.work_id != env.work_id || record.scope_id != env.scope_id {
+                insert_read_audit_on(
+                    &tx,
+                    &env.piece_id,
+                    &auth.principal_id,
+                    false,
+                    Some("read-scope-mismatch"),
+                    &env.requested_at,
+                )?;
+                return Ok(Err(LateDecisionError::UnauthorizedReader(
+                    "read-scope-mismatch",
+                )));
+            }
+            let Some(mandate) = load_mandate_on(&tx, &record.work_id, &record.scope_id)? else {
+                return Ok(Err(LateDecisionError::CorruptedState("piece-scope-missing")));
+            };
+            let allowed = is_authorized_reader_on(
+                &tx,
+                &record.work_id,
+                &record.scope_id,
+                mandate.generation,
+                &auth.principal_id,
+            )?;
+            if !allowed {
+                insert_read_audit_on(
+                    &tx,
+                    &env.piece_id,
+                    &auth.principal_id,
+                    false,
+                    Some("reader-not-authorized-for-current-generation"),
+                    &env.requested_at,
+                )?;
+                return Ok(Err(LateDecisionError::UnauthorizedReader(
+                    "reader-not-authorized-for-current-generation",
+                )));
+            }
+            if sha3_512_hex(&bytes) != record.evidence_digest {
+                return Ok(Err(LateDecisionError::CorruptedState(
+                    "stored-evidence-digest-mismatch",
+                )));
+            }
+            insert_read_audit_on(
+                &tx,
+                &env.piece_id,
+                &auth.principal_id,
+                true,
+                None,
+                &env.requested_at,
+            )?;
+            insert_federated_provenance_on(
+                &tx,
+                "read",
+                &env.piece_id,
+                &auth.principal_id,
+                &auth.svid,
+                &env.requested_at,
+            )?;
+            Ok(Ok(VerifiedEvidenceRead {
+                record,
+                evidence_bytes: bytes,
+            }))
+        })();
+        match finish_tx(tx, result) {
+            Ok(inner) => inner,
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Confirm a deputy handover receipt with strict-PQ (`ML-DSA-65`) federated
+    /// authentication, persisting receipt and provenance atomically (`_LD 11`).
+    pub fn confirm_federated_deputy_receipt(
+        &mut self,
+        receipt: &PqSignedDeputyReceipt,
+        presented_svid: &PresentedSvid,
+        policy: &crate::SpiffeFederationPolicy,
+        registry: &FederatedIdentityRegistry,
+    ) -> Result<EvidencePieceRecord, LateDecisionError> {
+        let auth = verify_federated_receipt(
+            receipt,
+            presented_svid,
+            &receipt.envelope.received_at,
+            policy,
+            registry,
+        )?;
+        let env = &receipt.envelope;
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let result = (|| -> Result<EvidencePieceRecord, LateDecisionError> {
+            verify_persisted_spiffe_binding_on(
+                &tx,
+                &auth.principal_id,
+                &auth.svid.spiffe_id,
+                &auth.svid.trust_domain,
+                &auth.pq_key_sha3_512,
+            )?;
+            let (record, _) = load_piece_on(&tx, &env.piece_id)?
+                .ok_or(LateDecisionError::NotFound("evidence-piece-not-found"))?;
+            if env.piece_id != record.piece_id
+                || env.work_id != record.work_id
+                || env.scope_id != record.scope_id
+                || env.relay_generation != record.relay_generation
+                || env.evidence_digest != record.evidence_digest
+            {
+                return Err(LateDecisionError::InvalidReceipt("receipt-binding-mismatch"));
+            }
+            verify_current_deputy_on(&tx, &record, &auth.principal_id)?;
+            if record.delivery_state == HandoverDeliveryState::ReceiptVerified {
+                if record.receipt_id.as_deref() == Some(env.receipt_id.as_str())
+                    && record.receipt_deputy_id.as_deref() == Some(auth.principal_id.as_str())
+                    && record.receipt_verified_at.as_deref() == Some(env.received_at.as_str())
+                {
+                    return Ok(record);
+                }
+                return Err(LateDecisionError::InvalidReceipt(
+                    "receipt-conflict-with-existing-verified",
+                ));
+            }
+            if !matches!(
+                record.delivery_state,
+                HandoverDeliveryState::InFlight | HandoverDeliveryState::Unknown
+            ) {
+                return Err(LateDecisionError::InvalidTransition(
+                    "handover-must-be-dispatched-before-receipt",
+                ));
+            }
+            statement(
+                &tx,
+                "UPDATE evidence_pieces
+                 SET delivery_state = 'receipt_verified',
+                     last_transition_at = ?4,
+                     receipt_id = ?2,
+                     receipt_deputy_id = ?3,
+                     receipt_verified_at = ?4,
+                     receipt_signature = ?5
+                 WHERE piece_id = ?1",
+                |stmt| {
+                    stmt.execute(params![
+                        &env.piece_id,
+                        &env.receipt_id,
+                        &env.deputy_principal_id,
+                        &env.received_at,
+                        &receipt.signature_bytes,
+                    ])?;
+                    Ok(())
+                },
+            )?;
+            insert_federated_provenance_on(
+                &tx,
+                "receipt",
+                &env.piece_id,
+                &auth.principal_id,
+                &auth.svid,
+                &env.received_at,
+            )?;
+            load_piece_on(&tx, &env.piece_id)?
+                .map(|(r, _)| r)
+                .ok_or(LateDecisionError::CorruptedState("evidence-piece-missing"))
+        })();
+        finish_tx(tx, result)
+    }
+}
+
+fn store_user_version_on(conn: &Connection) -> Result<i64, LateDecisionError> {
+    statement(conn, "PRAGMA main.user_version", |stmt| {
+        Ok(stmt.query_row([], |row| row.get(0))?)
+    })
+}
+
+fn map_proposal_auth_failure(failure: ProposalAuthFailure) -> RefusalReason {
+    match failure {
+        ProposalAuthFailure::EvidenceDigestMismatch => RefusalReason::EvidenceDigestMismatch,
+        ProposalAuthFailure::UnknownPrincipal => RefusalReason::UnknownPrincipal,
+        ProposalAuthFailure::SignatureInvalid => RefusalReason::SignatureInvalid,
+        ProposalAuthFailure::SvidInvalid => RefusalReason::SvidInvalid,
+        ProposalAuthFailure::SvidExpired => RefusalReason::SvidExpired,
+        ProposalAuthFailure::SvidRevoked => RefusalReason::SvidRevoked,
+        ProposalAuthFailure::SvidTrustDomainUnknown => RefusalReason::SvidTrustDomainUnknown,
+        ProposalAuthFailure::SvidIdentityMismatch => RefusalReason::SvidIdentityMismatch,
+    }
+}
+
+fn verify_persisted_spiffe_binding_on(
+    conn: &Connection,
+    principal_id: &str,
+    spiffe_id: &str,
+    trust_domain: &str,
+    pq_key_sha3_512: &str,
+) -> Result<(), LateDecisionError> {
+    let row: Option<(String, String, String, Option<String>)> = statement(
+        conn,
+        "SELECT spiffe_id, trust_domain, pq_key_sha3_512, revoked_at
+         FROM spiffe_principal_bindings
+         WHERE principal_id = ?1",
+        |stmt| {
+            Ok(stmt
+                .query_row([principal_id], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+                })
+                .optional()?)
+        },
+    )?;
+    let Some((stored_sid, stored_td, stored_key, revoked_at)) = row else {
+        return Err(LateDecisionError::Spiffe("spiffe-binding-not-persisted"));
+    };
+    if revoked_at.is_some() {
+        return Err(LateDecisionError::Spiffe("spiffe-binding-revoked"));
+    }
+    if stored_sid != spiffe_id || stored_td != trust_domain || stored_key != pq_key_sha3_512 {
+        return Err(LateDecisionError::Spiffe("spiffe-binding-mismatch"));
+    }
+    Ok(())
+}
+
+fn insert_federated_provenance_on(
+    conn: &Connection,
+    operation_kind: &str,
+    record_id: &str,
+    principal_id: &str,
+    svid: &VerifiedSvidClaims,
+    verified_at: &str,
+) -> Result<(), LateDecisionError> {
+    statement(
+        conn,
+        "INSERT INTO federated_auth_provenance (
+            operation_kind, record_id, principal_id, auth_scheme, spiffe_id,
+            trust_domain, svid_kind, svid_fingerprint_sha3_512, svid_expires_at,
+            bundle_version, verified_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        |stmt| {
+            stmt.execute(params![
+                operation_kind,
+                record_id,
+                principal_id,
+                AUTH_SCHEME_SPIFFE_PQ,
+                &svid.spiffe_id,
+                &svid.trust_domain,
+                svid.svid_kind.as_str(),
+                &svid.svid_fingerprint_sha3_512,
+                &svid.expires_at,
+                &svid.bundle_version,
+                verified_at,
+            ])?;
+            Ok(())
+        },
+    )
 }
 
 struct EvaluatedProposalRow {

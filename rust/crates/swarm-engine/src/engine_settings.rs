@@ -17,7 +17,8 @@ use std::{collections::BTreeSet, error::Error, fmt};
 /// v54 adds the pinned definition publication key.
 /// v55 adds the reconciliation mode of a review whose owner has departed.
 /// v56 adds the preparation bound of a validation control's private helper.
-const SETTINGS_SCHEMA_MAX: i64 = 56;
+/// v57 adds the persisted SPIFFE / SVID federation and Workload API policy.
+const SETTINGS_SCHEMA_MAX: i64 = 57;
 /// Highest settings schema this engine reads and writes. An observation of
 /// the running build for compatibility checks, never a setting or a permission.
 pub fn engine_settings_schema_max() -> i64 {
@@ -1088,6 +1089,25 @@ pub struct EngineSettingsValues {
     /// historical absence is unbounded too and adopts no default.
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_cap")]
     pub validation_preparation_timeout_seconds: Option<SettingCap>,
+    /// v57: whether federated SPIFFE/SVID double-proof authentication is
+    /// enabled (`0` disabled, `1` enabled). Historical absence stays disabled.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_count")]
+    pub spiffe_federation_enabled: Option<SettingCount>,
+    /// v57: SPIRE Agent Workload API Unix socket path (`unix:///...` or absolute).
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_string")]
+    pub spiffe_workload_socket_path: Option<String>,
+    /// v57: explicit allowlist of lowercase SPIFFE trust domains.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_string_array")]
+    pub spiffe_allowed_trust_domains: Option<Vec<String>>,
+    /// v57: expected JWT-SVID audience when JWT-SVIDs are presented.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_string")]
+    pub spiffe_expected_audience: Option<String>,
+    /// v57: per-RPC timeout in seconds for SPIFFE Workload API calls.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_count")]
+    pub spiffe_workload_timeout_seconds: Option<SettingCount>,
+    /// v57: maximum gRPC payload size in bytes accepted from SPIFFE Workload API.
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_count")]
+    pub spiffe_workload_max_response_bytes: Option<SettingCount>,
 }
 /// Preserve legacy absence separately from a validated explicit set; null and
 /// unknown phase names refuse. No task mutation, IO or authorization occurs.
@@ -1222,6 +1242,7 @@ impl EngineSettingsValues {
         self.definition_publication_key()?;
         self.review_departed_owner_reconciliation_automatic()?;
         self.validation_preparation_timeout()?;
+        self.spiffe_federation_policy()?;
         if self.has_web_access_policy() {
             // A legacy Ed25519-only authority key keeps the document readable;
             // every consumer of the policy still refuses it.
@@ -1641,6 +1662,9 @@ impl EngineSettingsValues {
     /// Return the complete declared settings version, preserving historical
     /// absence. This does not adopt defaults, mutate history or grant authority.
     pub fn schema_version(&self) -> i64 {
+        if self.has_spiffe_federation_settings() {
+            return 57;
+        }
         if self.validation_preparation_timeout_seconds.is_some() {
             return 56;
         }
@@ -2753,6 +2777,8 @@ pub use web_access::{WebAccessMode, WebAccessPolicy};
 mod definition_publication;
 mod review_reconciliation;
 mod validation_preparation;
+mod spiffe_federation;
+pub use spiffe_federation::SpiffeFederationPolicy;
 mod p01_output;
 pub use p01_output::P01OutputLimits;
 

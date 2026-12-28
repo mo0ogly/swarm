@@ -37,11 +37,11 @@ mod tests {
         assert_eq!(old.validation_preparation_timeout().unwrap(), None);
         assert_eq!(old.schema_version(), 55);
         let mut values = EngineSettingsValues::installation_defaults().unwrap();
-        assert_eq!(values.schema_version(), 56);
+        assert_eq!(values.schema_version(), 57);
         assert_eq!(values.validation_preparation_timeout().unwrap(), Some(Duration::from_secs(600)));
         values.validation_preparation_timeout_seconds = Some(SettingCap(None));
         assert_eq!(values.validation_preparation_timeout().unwrap(), None);
-        assert_eq!(values.schema_version(), 56);
+        assert_eq!(values.schema_version(), 57);
         values.validation_preparation_timeout_seconds = Some(SettingCap(Some(SettingCount(0))));
         assert_eq!(
             values.validation_preparation_timeout().unwrap_err().reason(),

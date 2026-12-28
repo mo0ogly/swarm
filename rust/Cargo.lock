@@ -1636,10 +1636,13 @@ name = "swarm-engine"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "bytes",
  "ed25519-dalek",
  "getrandom 0.2.17",
+ "h2",
  "hmac",
  "http",
+ "ml-dsa",
  "nix",
  "regex",
  "ring",
@@ -1666,6 +1669,7 @@ dependencies = [
  "swarm-wire-json",
  "tempfile",
  "time",
+ "tokio",
  "wait4",
  "zeroize",
 ]
