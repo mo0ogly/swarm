@@ -1,4 +1,4 @@
-//! Closed v4 hybrid authenticated declaration. Strictly separate from classical
+//! Closed v5 hybrid authenticated declaration. Strictly separate from classical
 //! v3 (`AuthenticatedDocument`): no implicit migration, negotiation or classical
 //! fallback. This is pinned startup data only, never current authority, a live
 //! service, an adopted head or operational PRE-02 governance approval.
@@ -95,7 +95,7 @@ impl HybridPersonalDeclaration {
     }
 }
 
-/// Canonical v4 composition combining the existing business control declaration,
+/// Canonical v5 composition combining the existing business control declaration,
 /// a dedicated enrollment-parent journal declaration and a hybrid v2 personal
 /// declaration. Strictly distinct from v3 (`schema_version = 3`). Contains no
 /// private keys, passwords, secrets, caller actor fields or policy defaults.
@@ -123,11 +123,11 @@ impl HybridAuthenticatedDocument {
     }
 }
 
-/// Validate and canonically encode a closed v4 hybrid declaration.
+/// Validate and canonically encode a closed v5 hybrid declaration.
 ///
 /// Enforces:
-/// - `schema_version == 4` and valid nested v2 `control` declaration;
-/// - valid classical 32-byte Ed25519 pin for `enrollment_parent`, non-blank
+/// - `schema_version == 5` and valid nested v2 `control` declaration;
+/// - valid dual-signature pin for `enrollment_parent`, non-blank
 ///   `grant_id`, positive `grant_generation` and positive v1 `expected_head`;
 /// - valid full hybrid Ed25519+ML-DSA-65 `AuthorityPin` for both
 ///   `personal.authority_public_key` and `personal.issuer_public_key`, with
@@ -139,10 +139,10 @@ impl HybridAuthenticatedDocument {
 ///
 /// Pure validation/encoding only: performs no IO and establishes no authority.
 pub fn encode_hybrid_authenticated(d: &HybridAuthenticatedDocument) -> Result<Vec<u8>, Error> {
-    encode_control(&d.control)?;
+    super::encode_control_paired(&d.control)?;
     let ep = &d.enrollment_parent;
     let p = &d.personal;
-    if d.schema_version != 4
+    if d.schema_version != 5
         || !digest(ep.project_context_digest.as_bytes())
         || !digest(p.project_context_digest.as_bytes())
         || ep.project_context_digest == d.control.project_context_digest
@@ -164,7 +164,7 @@ pub fn encode_hybrid_authenticated(d: &HybridAuthenticatedDocument) -> Result<Ve
     }
     let mut parent_pins = d.control.installation.pins.clone();
     parent_pins.public_key = ep.authority_public_key.clone();
-    parent_pins.validate().map_err(Error::Binding)?;
+    parent_pins.validate_paired().map_err(Error::Binding)?;
 
     let personal_pin = AuthorityPin::parse(&p.authority_public_key).map_err(Error::HybridPin)?;
     let issuer_pin = AuthorityPin::parse(&p.issuer_public_key).map_err(Error::HybridPin)?;
@@ -189,7 +189,7 @@ pub fn encode_hybrid_authenticated(d: &HybridAuthenticatedDocument) -> Result<Ve
     wire::encode(d).map_err(Error::Frame)
 }
 
-/// Decode exact canonical closed v4 hybrid JSON. Unknown, ambiguous, null or
+/// Decode exact canonical closed v5 hybrid JSON. Unknown, ambiguous, null or
 /// missing fields, v1/v2/v3 schemas, classical 32-byte personal keys, v1 64-hex
 /// personal heads and alternate encodings refuse with zero fallback to v3.
 pub fn decode_hybrid_authenticated(raw: &[u8]) -> Result<HybridAuthenticatedDocument, Error> {

@@ -11,7 +11,7 @@ pub use hybrid_authenticated::{
     decode_hybrid_authenticated, encode_hybrid_authenticated, EnrollmentParentDeclaration,
     HybridAuthenticatedDocument, HybridHead, HybridPersonalDeclaration,
 };
-pub use control::{decode_control, encode_control, ControlDocument};
+pub use control::{decode_control, encode_control, encode_control_paired, ControlDocument};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use swarm_enrollment_config::Pins;
@@ -19,7 +19,9 @@ use swarm_wire_json as wire;
 #[cfg(target_os = "linux")]
 mod loader;
 #[cfg(target_os = "linux")]
-pub use loader::{load, load_authenticated, load_control, load_hybrid_authenticated};
+pub use loader::{
+    load, load_authenticated, load_control, load_control_paired, load_hybrid_authenticated,
+};
 #[cfg(all(target_os = "linux", feature = "test-fixtures"))]
 pub use loader::{
     load_authenticated_with_faults, load_control_with_faults,
@@ -157,8 +159,18 @@ fn overlaps(a: &str, b: &str) -> bool {
 /// UID0 is allowed as data, never proof of an existing account or permission.
 /// Invalid schema/pins/UID/path returns a typed refusal before serialization.
 pub fn encode(d: &Document) -> Result<Vec<u8>, Error> {
+    encode_checked(d, swarm_enrollment_config::Pins::validate)
+}
+/// Validate the strict C07 control path without falling back to legacy pins.
+pub fn encode_paired(d: &Document) -> Result<Vec<u8>, Error> {
+    encode_checked(d, swarm_enrollment_config::Pins::validate_paired)
+}
+fn encode_checked(
+    d: &Document,
+    check: fn(&swarm_enrollment_config::Pins) -> Result<(), swarm_enrollment_config::Error>,
+) -> Result<Vec<u8>, Error> {
     if d.schema_version != 1
-        || d.pins.validate().is_err()
+        || check(&d.pins).is_err()
         || !swarm_identity_contract::linux_uid(d.service_uid)
         || !swarm_identity_contract::linux_uid(d.controller_uid)
         || d.service_uid == d.controller_uid
