@@ -374,6 +374,16 @@ pub enum ProposalAuthFailure {
     UnknownPrincipal,
     /// Hybrid `ed25519+ml-dsa-65` signature is missing, malformed, or invalid.
     SignatureInvalid,
+    /// Presented SPIFFE SVID failed structural or cryptographic validation.
+    SvidInvalid,
+    /// Presented SPIFFE SVID is expired or not yet valid at `evaluated_at`.
+    SvidExpired,
+    /// Presented SPIFFE SVID (or its signing key) is explicitly revoked.
+    SvidRevoked,
+    /// Trust domain of the bound SPIFFE ID has no registered trust bundle.
+    SvidTrustDomainUnknown,
+    /// Verified SPIFFE ID in the SVID does not match the bound principal's SPIFFE ID.
+    SvidIdentityMismatch,
 }
 
 /// Canonical payload signed by a caller requesting authorized read access to a

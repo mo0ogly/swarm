@@ -250,5 +250,11 @@
  "p01_output_window_seconds": null,
  "definition_publication_public_key": "",
  "review_departed_owner_reconciliation": "0",
- "validation_preparation_timeout_seconds": "600"
+ "validation_preparation_timeout_seconds": "600",
+ "spiffe_federation_enabled": "0",
+ "spiffe_workload_socket_path": "",
+ "spiffe_allowed_trust_domains": [],
+ "spiffe_expected_audience": "",
+ "spiffe_workload_timeout_seconds": "5",
+ "spiffe_workload_max_response_bytes": "262144"
 }

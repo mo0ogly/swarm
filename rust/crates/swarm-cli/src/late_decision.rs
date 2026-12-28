@@ -25,7 +25,8 @@ use swarm_engine::{
     build_registry_from_wire,
     late_decision_relay::{validate_metrics_window, validate_rfc3339},
     LateDecisionError, LateDecisionRelayOpenMode, LateDecisionRelayStore, PinnedPrincipalKeyWire,
-    RevocationOutcome, RootStore, SignedRevocationOrderWire,
+    RevocationOutcome, RootStore, SignedRevocationOrderWire, SpiffePrincipalBindingWire,
+    SpiffeTrustBundle, AUTH_SCHEME_SPIFFE_PQ,
 };
 
 const REQUEST_SCHEMA_VERSION: u32 = 1;
@@ -110,6 +111,30 @@ struct RelayMetricsRequest {
     schema_version: u32,
     window_start: String,
     window_end: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpiffeBundleRecordRequest {
+    schema_version: u32,
+    recorded_at: String,
+    bundle: SpiffeTrustBundle,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpiffeBindingRecordRequest {
+    schema_version: u32,
+    bound_at: String,
+    binding: SpiffePrincipalBindingWire,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SpiffeBindingRevokeRequest {
+    schema_version: u32,
+    principal_id: String,
+    revoked_at: String,
 }
 
 fn read_input<T: for<'de> Deserialize<'de>>(a: &Arguments) -> Result<T, CliError> {
@@ -642,6 +667,171 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
                         .map_err(CliError::Output)
                     }
                 }
+            })();
+            let bytes = close_root(result, store)?;
+            write_output(out, &bytes)?;
+            Ok(0)
+        }
+        "spiffe-status" => {
+            if a.pos.len() != 2 || !a.input.is_empty() {
+                return Err(CliError::Usage);
+            }
+            let store = RootStore::open(Path::new(&a.root), false).map_err(root_err)?;
+            let result = (|| {
+                let settings = store.settings().map_err(root_err)?;
+                let policy = settings
+                    .values
+                    .spiffe_federation_policy()
+                    .map_err(|e| CliError::Root(Box::new(swarm_engine::RootStoreError::Settings(e))))?;
+                match store
+                    .open_late_decision_relay(LateDecisionRelayOpenMode::ReadOnly)
+                    .map_err(root_err)?
+                {
+                    None => json_bytes(&serde_json::json!({
+                        "schema_version": 1,
+                        "relay_initialized": false,
+                        "authority": AUTH_SCHEME_SPIFFE_PQ,
+                        "policy": policy,
+                        "bundles": Vec::<serde_json::Value>::new(),
+                        "bindings": Vec::<serde_json::Value>::new(),
+                    }))
+                    .map_err(CliError::Output),
+                    Some(relay) => {
+                        let read_res = (|| {
+                            let bundles = relay.list_spiffe_trust_bundles()?;
+                            let bindings = relay.list_spiffe_principal_bindings()?;
+                            Ok((bundles, bindings))
+                        })();
+                        let (bundles, bindings) = close_relay(read_res, relay)?;
+                        json_bytes(&serde_json::json!({
+                            "schema_version": 1,
+                            "relay_initialized": true,
+                            "authority": AUTH_SCHEME_SPIFFE_PQ,
+                            "policy": policy,
+                            "bundles": bundles,
+                            "bindings": bindings,
+                        }))
+                        .map_err(CliError::Output)
+                    }
+                }
+            })();
+            let bytes = close_root(result, store)?;
+            write_output(out, &bytes)?;
+            Ok(0)
+        }
+        "spiffe-bundle-record" => {
+            if a.pos.len() != 2 {
+                return Err(CliError::Usage);
+            }
+            let req: SpiffeBundleRecordRequest = read_input(a)?;
+            check_schema(req.schema_version)?;
+            validate_rfc3339(&req.recorded_at, "spiffe-bundle-recorded-at-invalid")
+                .map_err(|e| CliError::LateDecision(Box::new(e)))?;
+            req.bundle
+                .validate()
+                .map_err(|e| CliError::LateDecision(Box::new(e)))?;
+            let store = RootStore::open(Path::new(&a.root), true).map_err(root_err)?;
+            let result = (|| {
+                let settings = store.settings().map_err(root_err)?;
+                let policy = settings
+                    .values
+                    .spiffe_federation_policy()
+                    .map_err(|e| CliError::Root(Box::new(swarm_engine::RootStoreError::Settings(e))))?;
+                policy
+                    .enforce_federated_access(&req.bundle.trust_domain, None)
+                    .map_err(|e| CliError::LateDecision(Box::new(e)))?;
+                let mut relay = store
+                    .open_late_decision_relay(LateDecisionRelayOpenMode::CreateWritable)
+                    .map_err(root_err)?
+                    .ok_or_else(|| {
+                        CliError::LateDecision(Box::new(LateDecisionError::CorruptedState(
+                            "late-decision-relay-missing-after-create",
+                        )))
+                    })?;
+                let op_res = relay.record_spiffe_trust_bundle(&req.bundle, &req.recorded_at);
+                let saved = close_relay(op_res, relay)?;
+                json_bytes(&serde_json::json!({
+                    "schema_version": 1,
+                    "authority": AUTH_SCHEME_SPIFFE_PQ,
+                    "bundle": saved,
+                }))
+                .map_err(CliError::Output)
+            })();
+            let bytes = close_root(result, store)?;
+            write_output(out, &bytes)?;
+            Ok(0)
+        }
+        "spiffe-binding-record" => {
+            if a.pos.len() != 2 {
+                return Err(CliError::Usage);
+            }
+            let req: SpiffeBindingRecordRequest = read_input(a)?;
+            check_schema(req.schema_version)?;
+            validate_rfc3339(&req.bound_at, "spiffe-binding-bound-at-invalid")
+                .map_err(|e| CliError::LateDecision(Box::new(e)))?;
+            let binding = req
+                .binding
+                .to_binding()
+                .map_err(|e| CliError::LateDecision(Box::new(e)))?;
+            let store = RootStore::open(Path::new(&a.root), true).map_err(root_err)?;
+            let result = (|| {
+                let settings = store.settings().map_err(root_err)?;
+                let policy = settings
+                    .values
+                    .spiffe_federation_policy()
+                    .map_err(|e| CliError::Root(Box::new(swarm_engine::RootStoreError::Settings(e))))?;
+                policy
+                    .enforce_federated_access(binding.trust_domain(), None)
+                    .map_err(|e| CliError::LateDecision(Box::new(e)))?;
+                let mut relay = store
+                    .open_late_decision_relay(LateDecisionRelayOpenMode::CreateWritable)
+                    .map_err(root_err)?
+                    .ok_or_else(|| {
+                        CliError::LateDecision(Box::new(LateDecisionError::CorruptedState(
+                            "late-decision-relay-missing-after-create",
+                        )))
+                    })?;
+                let op_res = relay.record_spiffe_principal_binding(&binding, &req.bound_at);
+                let saved = close_relay(op_res, relay)?;
+                json_bytes(&serde_json::json!({
+                    "schema_version": 1,
+                    "authority": AUTH_SCHEME_SPIFFE_PQ,
+                    "binding": saved,
+                }))
+                .map_err(CliError::Output)
+            })();
+            let bytes = close_root(result, store)?;
+            write_output(out, &bytes)?;
+            Ok(0)
+        }
+        "spiffe-binding-revoke" => {
+            if a.pos.len() != 2 {
+                return Err(CliError::Usage);
+            }
+            let req: SpiffeBindingRevokeRequest = read_input(a)?;
+            check_schema(req.schema_version)?;
+            validate_rfc3339(&req.revoked_at, "spiffe-binding-revoked-at-invalid")
+                .map_err(|e| CliError::LateDecision(Box::new(e)))?;
+            let store = RootStore::open(Path::new(&a.root), true).map_err(root_err)?;
+            let result = (|| {
+                let mut relay = store
+                    .open_late_decision_relay(LateDecisionRelayOpenMode::ExistingWritable)
+                    .map_err(root_err)?
+                    .ok_or_else(|| {
+                        CliError::LateDecision(Box::new(LateDecisionError::NotFound(
+                            "late-decision-relay-uninitialized",
+                        )))
+                    })?;
+                let op_res =
+                    relay.revoke_spiffe_principal_binding(&req.principal_id, &req.revoked_at);
+                let revoked = close_relay(op_res, relay)?;
+                json_bytes(&serde_json::json!({
+                    "schema_version": 1,
+                    "authority": AUTH_SCHEME_SPIFFE_PQ,
+                    "principal_id": req.principal_id,
+                    "revoked": revoked,
+                }))
+                .map_err(CliError::Output)
             })();
             let bytes = close_root(result, store)?;
             write_output(out, &bytes)?;

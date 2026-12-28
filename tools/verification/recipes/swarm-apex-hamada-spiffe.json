@@ -1,0 +1,198 @@
+{
+  "schema_version": 1,
+  "id": "swarm-apex-hamada-spiffe",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/swarm-hybrid-signature/**/*",
+    "rust/crates/swarm-identity-contract/**/*",
+    "rust/crates/swarm-wire-json/**/*",
+    "rust/crates/swarm-engine/Cargo.toml",
+    "rust/crates/swarm-engine/config/engine-settings.json",
+    "rust/crates/swarm-engine/config/engine-settings-catalog.json",
+    "rust/crates/swarm-engine/src/lib.rs",
+    "rust/crates/swarm-engine/src/engine_settings.rs",
+    "rust/crates/swarm-engine/src/engine_settings/spiffe_federation.rs",
+    "rust/crates/swarm-engine/src/late_decision_relay/**/*",
+    "rust/crates/swarm-engine/tests/hamada_spiffe_federation.rs",
+    "rust/crates/swarm-engine/tests/hamada_r1_late_decision_relay.rs",
+    "rust/crates/swarm-engine/tests/engine_settings_catalog.rs",
+    "rust/crates/swarm-cli/src/late_decision.rs",
+    "rust/crates/swarm-cli/tests/hamada_r1_cli.rs",
+    "rust/crates/swarm-web/src/service.rs",
+    "rust/crates/swarm-web/src/service/late_decision.rs",
+    "rust/crates/swarm-web/tests/hamada_r1_http.rs",
+    "tests/fixture_area.py",
+    "tools/verification/recipe.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tools/verification/recipes/swarm-apex-hamada-spiffe.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "spiffe-identity-contract",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-identity-contract",
+        "--test",
+        "contract",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "spiffe_id_trust_domain_and_service_principal_contract",
+        "8 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "hamada-spiffe-b1-and-workload-api",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--test",
+        "hamada_spiffe_federation",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "hamada_spiffe_strict_pq_x509_svid_mandate_refusal_and_post_expiry_audit",
+        "hamada_spiffe_strict_pq_jwt_svid_and_r4_revocation_order",
+        "hamada_spiffe_sqlite_v2_to_v3_additive_migration_and_readonly_compat",
+        "hamada_spiffe_workload_api_grpc_uds_streaming_and_security_guards",
+        "4 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "hamada-r1-non-regression",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--test",
+        "hamada_r1_late_decision_relay",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "7 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "engine-settings-v57-catalog",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--test",
+        "engine_settings_catalog",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "catalog_covers_all_actual_values_and_nullable_fields_match_authoritative_validation",
+        "2 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "hamada-spiffe-cli-and-http-surfaces",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-cli",
+        "--test",
+        "hamada_r1_cli",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "4 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "hamada-spiffe-http-surface",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-web",
+        "--test",
+        "hamada_r1_http",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "4 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}
