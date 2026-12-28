@@ -4,32 +4,40 @@
 Verifies without reusing any Rust crate and without Python `assert` statements
 (all checks remain active under `python3 -O` / `-OO`):
 1. Pre-write external storage admission against `~/.config/swarm/recipe-storage.json`
-   (mountpoint, ext4, rw, UUID, distinct device from `/`, >= 10 GiB reserve on both
-   host `/` and external volume, no symlink traversal), holding volume and output
-   directory descriptors open through fsync and final readback. Any output path
-   outside the admitted external volume is refused BEFORE creating any directory.
+   (mountpoint, ext4, rw, UUID, MAJ:MIN, distinct device from `/`, >= 10 GiB reserve
+   on both host `/` and external volume, no symlink traversal). Both the observed
+   directory and the output parent directory are opened component-by-component from
+   the admitted volume descriptor (`O_RDONLY | O_DIRECTORY | O_NOFOLLOW`) and checked
+   against the admitted device BEFORE any filesystem creation. The output directory
+   itself is created exclusively via `os.mkdir(leaf, 0o700, dir_fd=parent_fd)` after
+   re-verifying that the pathname still binds to the admitted parent `(st_dev, st_ino)`.
+   Volume, parent, output, scratch, and observed descriptors stay open through fsync
+   and descriptor-anchored final readback, and descriptor close failures propagate.
 2. Independent known-answer vectors (empty pack, binary+NUL pack, >128 KiB
    multi-block file streaming vs single-shot vs Rust KAT vector, 1-byte tamper
-   sensitivity, domain separation from raw SHA3-512).
+   sensitivity in block 2, domain separation from raw SHA3-512).
 3. Real Git pack streaming for both `sha1` (40-hex OID) and `sha256` (64-hex OID)
    object formats with unchanged `for-each-ref` and `index-pack` refusal on
    1-byte corruption and truncation.
 4. Exact cross-check of the CLI (`paea-transfer-result`) and HTTP
    (`paea-git-call-result`, `call="transfer"`, `outcome="prepared"`) JSON receipts
-   against the raw `candidate.pack` bytes observed during isolated end-to-end tests.
+   against the raw `candidate.pack` bytes observed via `observe_fd`.
 
-Preconditions: explicit isolated `--output` directory (non-existing) strictly
-inside the admitted external volume, and `--observe-dir` containing
-`cli.receipt.json`, `cli.candidate.pack`, `http.receipt.json`, and
-`http.candidate.pack` produced by the exercised candidate tests. Performs no live
-service mutation, deployment, or Git reference update on any shared repository.
+Invocation contract (compatible with `tools/verification/recipe.py` which only
+expands `{root}`):
+- Pass either `--observe-dir <ABS_PATH>` or `--observe-dir-env <ENV_NAME>` (never both).
+- Pass either `--output <ABS_PATH>` or `--output-env <ENV_NAME>` (never both).
+- Missing, empty, ambiguous, non-canonical, or unresolved `{...}` placeholder paths
+  refuse with exit code 2 before any filesystem write.
 """
 
 import argparse
+import errno
 import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -66,6 +74,62 @@ def require(condition: bool, code: str, detail: str = "") -> None:
         raise VerificationError(msg)
 
 
+def _close_fds_safely(fds: list[tuple[str, int]], primary_exc: BaseException | None) -> None:
+    """Close owned descriptors explicitly; preserve primary errors and never hide close errors."""
+    close_errors: list[str] = []
+    for label, fd in reversed(fds):
+        try:
+            os.close(fd)
+        except OSError as exc:
+            close_errors.append(f"{label}:errno={exc.errno}")
+    if close_errors and primary_exc is None:
+        raise VerificationError("storage-descriptor-close-failed: " + ",".join(close_errors))
+
+
+def resolve_cli_or_env_path(
+    direct: str | None,
+    env_name: str | None,
+    *,
+    role: str,
+) -> Path:
+    """Resolve one explicit absolute path from either a direct CLI flag or an env var.
+
+    Purpose: allow `tools/verification/recipe.py` (which only substitutes `{root}`)
+    to wire operator-admitted external paths via `--observe-dir-env` / `--output-env`
+    without hardcoded workstation paths or unresolved `{...}` templates.
+    Refuses missing, empty, conflicting, or template-placeholder values before any IO.
+    """
+    require(
+        (direct is not None) ^ (env_name is not None),
+        f"{role}-source-invalid",
+        "provide exactly one of direct path or env var name",
+    )
+    if env_name is not None:
+        require(
+            bool(env_name) and "=" not in env_name and "\x00" not in env_name,
+            f"{role}-env-name-invalid",
+            env_name,
+        )
+        raw = os.environ.get(env_name, "")
+        require(bool(raw), f"{role}-env-unset", env_name)
+    else:
+        raw = direct or ""
+        require(bool(raw), f"{role}-path-empty")
+    require(
+        "{" not in raw and "}" not in raw,
+        f"{role}-placeholder-unresolved",
+        raw,
+    )
+    require("\x00" not in raw, f"{role}-nul-byte")
+    path = Path(raw)
+    require(
+        path.is_absolute() and raw == os.path.normpath(raw) and not raw.startswith("//"),
+        f"storage-{role}-path-noncanonical",
+        raw,
+    )
+    return path
+
+
 def load_storage_policy(policy_path: Path) -> dict:
     """Load and validate `~/.config/swarm/recipe-storage.json` before any write."""
     require(policy_path.is_file(), "storage-policy-missing", str(policy_path))
@@ -92,49 +156,22 @@ def load_storage_policy(policy_path: Path) -> dict:
     return data
 
 
-def admit_external_output_prewrite(out_raw: Path, policy_path: Path) -> tuple[int, Path, dict]:
-    """Verify admitted external volume, path containment, and reserves BEFORE creating `out`.
-
-    Returns `(volume_fd, canonical_out, admission_summary)`. Caller MUST keep
-    `volume_fd` open until final fsync and readback, then close it explicitly.
-    Raises `VerificationError` before any filesystem mutation on refusal.
-    """
+def _open_admitted_volume(policy_path: Path) -> tuple[int, Path, os.stat_result, dict]:
+    """Open the admitted external mountpoint with `O_NOFOLLOW` and verify findmnt/reserves."""
     policy = load_storage_policy(policy_path)
     mount = Path(policy["mountpoint"])
-    require(not mount.is_symlink() and mount.is_dir(), "storage-mount-unavailable", str(mount))
-
-    # Reject non-absolute, relative-normalized, or symlinked output paths before creation.
-    out_str = str(out_raw)
-    require(
-        out_raw.is_absolute() and out_str == os.path.normpath(out_str) and not out_str.startswith("//"),
-        "storage-output-path-noncanonical",
-        out_str,
-    )
-    require(not out_raw.exists() and not out_raw.is_symlink(), "storage-output-already-exists", out_str)
-
-    # Check lexical containment and no symlink on any existing ancestor.
     try:
-        rel = out_raw.relative_to(mount)
-    except ValueError as exc:
-        raise VerificationError(f"storage-output-outside-volume: {out_str}") from exc
-    require(len(rel.parts) >= 1, "storage-output-equals-mountpoint", out_str)
-
-    cur = mount
-    for part in rel.parts[:-1]:
-        cur = cur / part
-        if cur.exists() or cur.is_symlink():
-            require(not cur.is_symlink() and cur.is_dir(), "storage-ancestor-invalid", str(cur))
-
-    # Open volume descriptor and validate real mount table + device identity + free reserve.
-    vfd = os.open(str(mount), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        vfd = os.open(str(mount), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as exc:
+        raise VerificationError(f"storage-mount-unavailable: {mount} (errno={exc.errno})") from exc
     try:
         mnt_line = subprocess.check_output(
-            ["findmnt", "-r", "-n", "-o", "TARGET,FSTYPE,OPTIONS,UUID", str(mount)],
+            ["findmnt", "-r", "-n", "-o", "TARGET,FSTYPE,OPTIONS,UUID,MAJ:MIN", str(mount)],
             text=True,
         ).strip()
         parts = mnt_line.split()
-        require(len(parts) >= 4, "storage-findmnt-invalid", mnt_line)
-        mnt_target, mnt_fstype, mnt_opts, mnt_uuid = parts[0], parts[1], parts[2], parts[3]
+        require(len(parts) >= 5, "storage-findmnt-invalid", mnt_line)
+        mnt_target, mnt_fstype, mnt_opts, mnt_uuid, mnt_maj_min = parts[:5]
         require(mnt_target == str(mount), "storage-mount-target-mismatch", mnt_line)
         require(mnt_fstype == policy["fstype"], "storage-mount-fstype-mismatch", mnt_line)
         require("rw" in mnt_opts.split(","), "storage-mount-not-rw", mnt_line)
@@ -143,15 +180,11 @@ def admit_external_output_prewrite(out_raw: Path, policy_path: Path) -> tuple[in
         root_stat = os.stat("/")
         vol_stat = os.fstat(vfd)
         require(vol_stat.st_dev != root_stat.st_dev, "storage-volume-same-device-as-root")
-
-        # Existing parent (if any) must already reside on the admitted volume device.
-        parent = out_raw.parent
-        while not parent.exists():
-            parent = parent.parent
+        observed_maj_min = f"{os.major(vol_stat.st_dev)}:{os.minor(vol_stat.st_dev)}"
         require(
-            os.stat(str(parent)).st_dev == vol_stat.st_dev,
-            "storage-parent-wrong-device",
-            str(parent),
+            observed_maj_min == mnt_maj_min,
+            "storage-mount-device-mismatch",
+            f"{observed_maj_min} != {mnt_maj_min}",
         )
 
         st_host = os.statvfs("/")
@@ -162,21 +195,251 @@ def admit_external_output_prewrite(out_raw: Path, policy_path: Path) -> tuple[in
         require(host_free >= min_free, "storage-host-reserve-insufficient", str(host_free))
         require(vol_free >= min_free, "storage-volume-reserve-insufficient", str(vol_free))
 
-        summary = {
+        info = {
             "mountpoint": mnt_target,
             "fstype": mnt_fstype,
             "uuid": mnt_uuid,
+            "maj_min": observed_maj_min,
             "rw": True,
             "volume_dev": vol_stat.st_dev,
             "host_free_bytes_before": host_free,
             "volume_free_bytes_before": vol_free,
             "minimum_free_bytes": min_free,
-            "admitted_before_mkdir": True,
         }
-        return vfd, out_raw, summary
+        return vfd, mount, vol_stat, info
     except BaseException:
         os.close(vfd)
         raise
+
+
+def _open_verified_dir_chain(
+    vfd: int,
+    vol_dev: int,
+    mount: Path,
+    rel_parts: tuple[str, ...],
+    *,
+    role: str,
+) -> tuple[int, os.stat_result]:
+    """Walk `rel_parts` strictly via `dir_fd` + `O_NOFOLLOW` from `vfd` and check `st_dev`.
+
+    Refuses symlinks (`ELOOP`), missing directories (`ENOENT`), non-directories (`ENOTDIR`),
+    and any mountpoint crossing (`st_dev != vol_dev`) before returning an owned directory fd.
+    """
+    cur_fd = os.dup(vfd)
+    try:
+        cur_stat = os.fstat(cur_fd)
+        require(cur_stat.st_dev == vol_dev, f"storage-{role}-wrong-device", str(mount))
+        walked = mount
+        for part in rel_parts:
+            require(part not in ("", ".", ".."), f"storage-{role}-component-invalid", part)
+            walked = walked / part
+            try:
+                next_fd = os.open(
+                    part,
+                    os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                    dir_fd=cur_fd,
+                )
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    raise VerificationError(f"storage-{role}-symlink: {walked}") from exc
+                if exc.errno == errno.ENOTDIR:
+                    try:
+                        if stat.S_ISLNK(os.lstat(part, dir_fd=cur_fd).st_mode):
+                            raise VerificationError(f"storage-{role}-symlink: {walked}") from exc
+                    except OSError:
+                        pass
+                    raise VerificationError(f"storage-{role}-not-directory: {walked}") from exc
+                if exc.errno == errno.ENOENT:
+                    raise VerificationError(f"storage-{role}-missing: {walked}") from exc
+                raise VerificationError(
+                    f"storage-{role}-open-failed: {walked} (errno={exc.errno})"
+                ) from exc
+            try:
+                next_stat = os.fstat(next_fd)
+                require(next_stat.st_dev == vol_dev, f"storage-{role}-wrong-device", str(walked))
+            except BaseException:
+                os.close(next_fd)
+                raise
+            os.close(cur_fd)
+            cur_fd = next_fd
+            cur_stat = next_stat
+        return cur_fd, cur_stat
+    except BaseException:
+        os.close(cur_fd)
+        raise
+
+
+def _verify_path_still_bound_to_fd(
+    vfd: int,
+    vol_dev: int,
+    mount: Path,
+    rel_parts: tuple[str, ...],
+    expected_stat: os.stat_result,
+    *,
+    role: str,
+) -> None:
+    """Re-walk `rel_parts` from `vfd` and require exact `(st_dev, st_ino)` match with held fd.
+
+    Detects path-swap / rename / symlink replacement occurring after parent admission
+    and refuses before any directory creation or file write.
+    """
+    try:
+        probe_fd, probe_stat = _open_verified_dir_chain(
+            vfd, vol_dev, mount, rel_parts, role=f"{role}-recheck"
+        )
+    except VerificationError as exc:
+        raise VerificationError(f"storage-{role}-path-changed-before-create: {exc}") from exc
+    try:
+        require(
+            probe_stat.st_dev == vol_dev
+            and probe_stat.st_dev == expected_stat.st_dev
+            and probe_stat.st_ino == expected_stat.st_ino,
+            f"storage-{role}-path-changed-before-create",
+            f"({probe_stat.st_dev},{probe_stat.st_ino}) != ({expected_stat.st_dev},{expected_stat.st_ino})",
+        )
+    finally:
+        os.close(probe_fd)
+
+
+def admit_and_create_external_output(
+    out_raw: Path,
+    policy_path: Path,
+    *,
+    before_create_hook=None,
+    after_mkdir_hook=None,
+) -> tuple[int, int, int, Path, dict]:
+    """Admit external volume and parent fd BEFORE creating `out_raw` via `mkdirat(parent_fd)`.
+
+    Purpose: bind output creation strictly to the already-admitted parent directory
+    descriptor on `SWARM2` (never path-based `Path.mkdir(..., parents=True)`).
+    Preconditions: `out_raw` is an absolute canonical path under the admitted mountpoint
+    whose parent directory already exists on the admitted device and whose leaf does not exist.
+    Returns `(vfd, parent_fd, out_fd, out_raw, admission_summary)`. Caller MUST keep
+    all three descriptors open until final fsync and descriptor-anchored readback.
+    Optional hooks (`before_create_hook`, `after_mkdir_hook`) exist strictly for
+    deterministic TOCTOU refusal verification in `tests/test_pq07_pack_receipt_independent.py`.
+    """
+    out_str = str(out_raw)
+    require(
+        out_raw.is_absolute()
+        and out_str == os.path.normpath(out_str)
+        and not out_str.startswith("//")
+        and "{" not in out_str
+        and "}" not in out_str,
+        "storage-output-path-noncanonical",
+        out_str,
+    )
+
+    vfd, mount, vol_stat, vol_info = _open_admitted_volume(policy_path)
+    owned: list[tuple[str, int]] = [("vfd", vfd)]
+    primary: BaseException | None = None
+    try:
+        try:
+            rel = out_raw.relative_to(mount)
+        except ValueError as exc:
+            raise VerificationError(f"storage-output-outside-volume: {out_str}") from exc
+        require(len(rel.parts) >= 1, "storage-output-equals-mountpoint", out_str)
+        parent_parts = rel.parts[:-1]
+        leaf_name = rel.parts[-1]
+        require(leaf_name not in ("", ".", ".."), "storage-output-leaf-invalid", leaf_name)
+
+        parent_fd, parent_stat = _open_verified_dir_chain(
+            vfd, vol_stat.st_dev, mount, parent_parts, role="parent"
+        )
+        owned.append(("parent_fd", parent_fd))
+
+        # Leaf must not exist under the admitted parent descriptor before creation.
+        try:
+            os.lstat(leaf_name, dir_fd=parent_fd)
+        except FileNotFoundError:
+            pass
+        else:
+            raise VerificationError(f"storage-output-already-exists: {out_str}")
+
+        if before_create_hook is not None:
+            before_create_hook(parent_fd, out_raw)
+
+        # Re-verify parent pathname identity and device binding immediately before mkdirat.
+        _verify_path_still_bound_to_fd(
+            vfd, vol_stat.st_dev, mount, parent_parts, parent_stat, role="parent"
+        )
+        require(
+            os.fstat(parent_fd).st_dev == vol_stat.st_dev,
+            "storage-parent-device-changed",
+        )
+
+        # Descriptor-anchored creation strictly inside admitted parent_fd (never path mkdir).
+        try:
+            os.mkdir(leaf_name, mode=0o700, dir_fd=parent_fd)
+        except FileExistsError as exc:
+            raise VerificationError(f"storage-output-already-exists: {out_str}") from exc
+        except OSError as exc:
+            raise VerificationError(
+                f"storage-output-mkdirat-failed: {out_str} (errno={exc.errno})"
+            ) from exc
+
+        try:
+            out_fd = os.open(
+                leaf_name,
+                os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                dir_fd=parent_fd,
+            )
+        except OSError as exc:
+            raise VerificationError(
+                f"storage-output-open-after-mkdir-failed: {out_str} (errno={exc.errno})"
+            ) from exc
+        owned.append(("out_fd", out_fd))
+
+        out_stat = os.fstat(out_fd)
+        require(out_stat.st_dev == vol_stat.st_dev, "storage-created-output-wrong-device")
+
+        if after_mkdir_hook is not None:
+            after_mkdir_hook(parent_fd, out_fd, out_raw)
+
+        _verify_path_still_bound_to_fd(
+            vfd, vol_stat.st_dev, mount, rel.parts, out_stat, role="output"
+        )
+        os.fsync(parent_fd)
+
+        summary = dict(vol_info)
+        summary.update(
+            {
+                "output_path": out_str,
+                "parent_dev": parent_stat.st_dev,
+                "parent_ino": parent_stat.st_ino,
+                "output_dev": out_stat.st_dev,
+                "output_ino": out_stat.st_ino,
+                "admitted_before_mkdir": True,
+                "created_via_parent_dir_fd": True,
+            }
+        )
+        return vfd, parent_fd, out_fd, out_raw, summary
+    except BaseException as exc:
+        primary = exc
+        _close_fds_safely(owned, primary)
+        raise
+
+
+def admit_external_observe_dir(
+    vfd: int,
+    vol_dev: int,
+    mount: Path,
+    observe_raw: Path,
+) -> tuple[int, dict]:
+    """Admit and open `--observe-dir` strictly under `vfd` via `dir_fd` + `O_NOFOLLOW`."""
+    obs_str = str(observe_raw)
+    try:
+        rel = observe_raw.relative_to(mount)
+    except ValueError as exc:
+        raise VerificationError(f"storage-observe-outside-volume: {obs_str}") from exc
+    require(len(rel.parts) >= 1, "storage-observe-equals-mountpoint", obs_str)
+    obs_fd, obs_stat = _open_verified_dir_chain(vfd, vol_dev, mount, rel.parts, role="observe")
+    return obs_fd, {
+        "observe_path": obs_str,
+        "observe_dev": obs_stat.st_dev,
+        "observe_ino": obs_stat.st_ino,
+        "admitted_on_volume": True,
+    }
 
 
 def sha3_512_pack_bytes(data: bytes) -> str:
@@ -188,41 +451,70 @@ def sha3_512_pack_bytes(data: bytes) -> str:
     return h.hexdigest()
 
 
-def sha3_512_pack_file(path: Path) -> tuple[int, str]:
-    """Stream a pack file in fixed 64 KiB chunks and verify length stability."""
-    st_before = path.stat()
-    expected_len = st_before.st_size
-    dev_ino_before = (st_before.st_dev, st_before.st_ino)
-    h = hashlib.sha3_512()
-    h.update(DOMAIN_PREFIX)
-    h.update(f"{expected_len:020d}\n".encode("ascii"))
-    total = 0
-    chunks_read = 0
-    with path.open("rb") as stream:
+def sha3_512_pack_fd(dir_fd: int, filename: str, expected_dev: int) -> tuple[int, str, bytes]:
+    """Stream one file opened via `dir_fd` + `O_NOFOLLOW` in 64 KiB chunks; check device/inode."""
+    try:
+        fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
+    except OSError as exc:
+        raise VerificationError(f"pack-open-failed: {filename} (errno={exc.errno})") from exc
+    with os.fdopen(fd, "rb") as stream:
+        st_before = os.fstat(stream.fileno())
+        require(st_before.st_dev == expected_dev, "pack-wrong-device", filename)
+        expected_len = st_before.st_size
+        dev_ino_before = (st_before.st_dev, st_before.st_ino)
+        h = hashlib.sha3_512()
+        h.update(DOMAIN_PREFIX)
+        h.update(f"{expected_len:020d}\n".encode("ascii"))
+        total = 0
+        head = b""
         while True:
             chunk = stream.read(CHUNK_BYTES)
             if not chunk:
                 break
+            if len(head) < 4:
+                head += chunk[: 4 - len(head)]
             total += len(chunk)
-            chunks_read += 1
             h.update(chunk)
-    st_after = path.stat()
-    require(total == expected_len, "pack-stream-length-mismatch", f"{total} != {expected_len}")
-    require(st_after.st_size == expected_len, "pack-size-changed-during-read")
-    require((st_after.st_dev, st_after.st_ino) == dev_ino_before, "pack-inode-changed-during-read")
-    return total, h.hexdigest()
+        st_after = os.fstat(stream.fileno())
+        require(total == expected_len, "pack-stream-length-mismatch", f"{total} != {expected_len}")
+        require(st_after.st_size == expected_len, "pack-size-changed-during-read")
+        require(
+            (st_after.st_dev, st_after.st_ino) == dev_ino_before,
+            "pack-inode-changed-during-read",
+        )
+        return total, h.hexdigest(), head
 
 
-def sha256_file(path: Path) -> str:
-    """Compute SHA-256 of an evidence artifact for manifest traceability."""
-    h = hashlib.sha256()
-    with path.open("rb") as stream:
+def sha256_fd(dir_fd: int, filename: str, expected_dev: int) -> str:
+    """Compute SHA-256 of an artifact opened via `dir_fd` + `O_NOFOLLOW`."""
+    try:
+        fd = os.open(filename, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
+    except OSError as exc:
+        raise VerificationError(f"artifact-open-failed: {filename} (errno={exc.errno})") from exc
+    with os.fdopen(fd, "rb") as stream:
+        require(os.fstat(stream.fileno()).st_dev == expected_dev, "artifact-wrong-device", filename)
+        h = hashlib.sha256()
         for block in iter(lambda: stream.read(CHUNK_BYTES), b""):
             h.update(block)
-    return h.hexdigest()
+        return h.hexdigest()
 
 
-def verify_vectors(work_dir: Path) -> dict:
+def _write_exclusive_fd(dir_fd: int, filename: str, data: bytes, expected_dev: int) -> None:
+    """Write a file exclusively via `dir_fd` + `O_NOFOLLOW`, verify device, and fsync."""
+    fd = os.open(
+        filename,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+        0o600,
+        dir_fd=dir_fd,
+    )
+    with os.fdopen(fd, "wb") as stream:
+        require(os.fstat(stream.fileno()).st_dev == expected_dev, "write-wrong-device", filename)
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def verify_vectors(scratch_fd: int, vol_dev: int) -> dict:
     """Verify KAT vectors, multi-block file streaming vs single-shot vs Rust KAT, tamper, and domain."""
     empty_hex = sha3_512_pack_bytes(b"")
     require(empty_hex == EXPECTED_EMPTY_HEX, "kat-empty-mismatch", empty_hex)
@@ -240,10 +532,8 @@ def verify_vectors(work_dir: Path) -> dict:
 
     # Multi-block streaming comparison (> 2 * 64 KiB): file-streamed == single-shot == Rust KAT.
     big = bytes(((i * 31 + 7) & 0xFF) for i in range(MULTIBLOCK_LEN))
-    big_file = work_dir / "multiblock.pack"
-    big_file.write_bytes(big)
-    os.chmod(big_file, 0o600)
-    streamed_len, streamed_hex = sha3_512_pack_file(big_file)
+    _write_exclusive_fd(scratch_fd, "multiblock.pack", big, vol_dev)
+    streamed_len, streamed_hex, _ = sha3_512_pack_fd(scratch_fd, "multiblock.pack", vol_dev)
     single_shot_hex = sha3_512_pack_bytes(big)
     require(streamed_len == MULTIBLOCK_LEN, "multiblock-len-mismatch", str(streamed_len))
     require(bool(HEX128_RE.match(streamed_hex)), "multiblock-hex-format", streamed_hex)
@@ -261,10 +551,8 @@ def verify_vectors(work_dir: Path) -> dict:
     # Flip 1 byte in the second 64 KiB block and verify chunked streaming detects it.
     big_corrupt = bytearray(big)
     big_corrupt[CHUNK_BYTES + 42] ^= 0x01
-    big_corrupt_file = work_dir / "multiblock-corrupt.pack"
-    big_corrupt_file.write_bytes(bytes(big_corrupt))
-    os.chmod(big_corrupt_file, 0o600)
-    _, big_corrupt_hex = sha3_512_pack_file(big_corrupt_file)
+    _write_exclusive_fd(scratch_fd, "multiblock-corrupt.pack", bytes(big_corrupt), vol_dev)
+    _, big_corrupt_hex, _ = sha3_512_pack_fd(scratch_fd, "multiblock-corrupt.pack", vol_dev)
     require(big_corrupt_hex != streamed_hex, "multiblock-second-block-tamper-missed")
 
     return {
@@ -280,8 +568,14 @@ def verify_vectors(work_dir: Path) -> dict:
     }
 
 
-def verify_git_formats(work_dir: Path) -> dict:
-    """Exercise isolated bare Git repos in both sha1 and sha256 object formats."""
+def verify_git_formats(
+    vfd: int,
+    mount: Path,
+    scratch_fd: int,
+    scratch_path: Path,
+    vol_dev: int,
+) -> dict:
+    """Exercise isolated bare Git repos in both sha1 and sha256 object formats under `scratch_fd`."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(
         GIT_CONFIG_NOSYSTEM="1",
@@ -300,133 +594,157 @@ def verify_git_formats(work_dir: Path) -> dict:
         "-c",
         "user.email=fixture@invalid",
     ]
+    scratch_stat = os.fstat(scratch_fd)
     results = {}
     for fmt, expected_oid_len in (("sha1", 40), ("sha256", 64)):
-        root = work_dir / f"git-{fmt}"
-        src = root / "src"
-        dst = root / "dst"
-        src.mkdir(mode=0o700, parents=True)
-        dst.mkdir(mode=0o700, parents=True)
-        for repo in (src, dst):
-            subprocess.run(
-                prefix + ["init", "--bare", f"--object-format={fmt}", "."],
-                cwd=repo,
-                env=env,
-                check=True,
-                capture_output=True,
-            )
-        tree = (
-            subprocess.check_output(
-                prefix + ["--git-dir", ".", "mktree"], cwd=src, env=env, input=b""
-            )
-            .decode()
-            .strip()
+        _verify_path_still_bound_to_fd(
+            vfd, vol_dev, mount, scratch_path.relative_to(mount).parts, scratch_stat, role="scratch"
         )
-        oid = (
-            subprocess.check_output(
-                prefix + ["--git-dir", ".", "commit-tree", tree, "-m", f"pq07-{fmt}"],
-                cwd=src,
-                env=env,
-            )
-            .decode()
-            .strip()
+        fmt_dir_name = f"git-{fmt}"
+        os.mkdir(fmt_dir_name, mode=0o700, dir_fd=scratch_fd)
+        fmt_fd = os.open(
+            fmt_dir_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=scratch_fd
         )
-        require(len(oid) == expected_oid_len and bool(OID_RE.match(oid)), "git-oid-invalid", oid)
+        try:
+            require(os.fstat(fmt_fd).st_dev == vol_dev, "git-scratch-wrong-device", fmt)
+            os.mkdir("src", mode=0o700, dir_fd=fmt_fd)
+            os.mkdir("dst", mode=0o700, dir_fd=fmt_fd)
+            os.mkdir("bad-dst", mode=0o700, dir_fd=fmt_fd)
+            root = scratch_path / fmt_dir_name
+            src = root / "src"
+            dst = root / "dst"
+            bad_dst = root / "bad-dst"
 
-        pack_path = root / "candidate.pack"
-        with pack_path.open("wb") as out_f:
-            subprocess.run(
-                prefix + ["--git-dir", ".", "pack-objects", "--revs", "--stdout"],
-                cwd=src,
-                env=env,
-                input=(oid + "\n").encode("ascii"),
-                stdout=out_f,
-                stderr=subprocess.PIPE,
-                check=True,
+            for repo in (src, dst, bad_dst):
+                subprocess.run(
+                    prefix + ["init", "--bare", f"--object-format={fmt}", "."],
+                    cwd=repo,
+                    env=env,
+                    check=True,
+                    capture_output=True,
+                )
+            tree = (
+                subprocess.check_output(
+                    prefix + ["--git-dir", ".", "mktree"], cwd=src, env=env, input=b""
+                )
+                .decode()
+                .strip()
             )
-        pack_len, pack_hex = sha3_512_pack_file(pack_path)
-        require(pack_len > 0 and pack_path.read_bytes().startswith(b"PACK"), "git-pack-header")
-
-        with pack_path.open("rb") as in_f:
-            subprocess.run(
-                prefix + ["--git-dir", ".", "index-pack", "--stdin", "--fix-thin"],
-                cwd=dst,
-                env=env,
-                stdin=in_f,
-                check=True,
-                capture_output=True,
+            oid = (
+                subprocess.check_output(
+                    prefix + ["--git-dir", ".", "commit-tree", tree, "-m", f"pq07-{fmt}"],
+                    cwd=src,
+                    env=env,
+                )
+                .decode()
+                .strip()
             )
-        obj_type = subprocess.check_output(
-            prefix + ["--git-dir", ".", "cat-file", "-t", oid], cwd=dst, env=env
-        )
-        require(obj_type == b"commit\n", "git-cat-file-type", repr(obj_type))
-        refs = subprocess.check_output(
-            prefix + ["--git-dir", ".", "for-each-ref"], cwd=dst, env=env
-        )
-        require(refs == b"", "git-refs-mutated", repr(refs))
+            require(len(oid) == expected_oid_len and bool(OID_RE.match(oid)), "git-oid-invalid", oid)
 
-        raw = pack_path.read_bytes()
-        corrupt = bytearray(raw)
-        corrupt[-1] ^= 0x01
-        corrupt_path = root / "corrupt.pack"
-        corrupt_path.write_bytes(bytes(corrupt))
-        _, corrupt_hex = sha3_512_pack_file(corrupt_path)
-        require(corrupt_hex != pack_hex, "git-corrupt-digest-unchanged")
-        bad_dst = root / "bad-dst"
-        bad_dst.mkdir(mode=0o700)
-        subprocess.run(
-            prefix + ["init", "--bare", f"--object-format={fmt}", "."],
-            cwd=bad_dst,
-            env=env,
-            check=True,
-            capture_output=True,
-        )
-        with corrupt_path.open("rb") as in_f:
-            r_corrupt = subprocess.run(
-                prefix + ["--git-dir", ".", "index-pack", "--stdin", "--fix-thin"],
-                cwd=bad_dst,
-                env=env,
-                stdin=in_f,
-                capture_output=True,
+            pack_fd = os.open(
+                "candidate.pack",
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                0o600,
+                dir_fd=fmt_fd,
             )
-        require(r_corrupt.returncode != 0, "git-corrupt-pack-accepted")
+            with os.fdopen(pack_fd, "wb") as out_f:
+                subprocess.run(
+                    prefix + ["--git-dir", ".", "pack-objects", "--revs", "--stdout"],
+                    cwd=src,
+                    env=env,
+                    input=(oid + "\n").encode("ascii"),
+                    stdout=out_f,
+                    stderr=subprocess.PIPE,
+                    check=True,
+                )
+                out_f.flush()
+                os.fsync(out_f.fileno())
 
-        trunc_path = root / "truncated.pack"
-        trunc_path.write_bytes(raw[:-1])
-        with trunc_path.open("rb") as in_f:
-            r_trunc = subprocess.run(
-                prefix + ["--git-dir", ".", "index-pack", "--stdin", "--fix-thin"],
-                cwd=bad_dst,
-                env=env,
-                stdin=in_f,
-                capture_output=True,
+            pack_len, pack_hex, pack_head = sha3_512_pack_fd(fmt_fd, "candidate.pack", vol_dev)
+            require(pack_len > 0 and pack_head.startswith(b"PACK"), "git-pack-header")
+
+            in_fd = os.open("candidate.pack", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fmt_fd)
+            with os.fdopen(in_fd, "rb") as in_f:
+                subprocess.run(
+                    prefix + ["--git-dir", ".", "index-pack", "--stdin", "--fix-thin"],
+                    cwd=dst,
+                    env=env,
+                    stdin=in_f,
+                    check=True,
+                    capture_output=True,
+                )
+            obj_type = subprocess.check_output(
+                prefix + ["--git-dir", ".", "cat-file", "-t", oid], cwd=dst, env=env
             )
-        require(r_trunc.returncode != 0, "git-truncated-pack-accepted")
-        bad_refs = subprocess.check_output(
-            prefix + ["--git-dir", ".", "for-each-ref"], cwd=bad_dst, env=env
-        )
-        require(bad_refs == b"", "git-bad-dst-refs-mutated", repr(bad_refs))
+            require(obj_type == b"commit\n", "git-cat-file-type", repr(obj_type))
+            refs = subprocess.check_output(
+                prefix + ["--git-dir", ".", "for-each-ref"], cwd=dst, env=env
+            )
+            require(refs == b"", "git-refs-mutated", repr(refs))
 
-        results[fmt] = {
-            "oid": oid,
-            "oid_len": len(oid),
-            "pack_bytes": pack_len,
-            "pack_digest_v2_hex": pack_hex,
-            "corrupt_refused": True,
-            "truncated_refused": True,
-            "refs_unchanged": True,
-        }
+            raw_fd = os.open("candidate.pack", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fmt_fd)
+            with os.fdopen(raw_fd, "rb") as rf:
+                raw = rf.read()
+            corrupt = bytearray(raw)
+            corrupt[-1] ^= 0x01
+            _write_exclusive_fd(fmt_fd, "corrupt.pack", bytes(corrupt), vol_dev)
+            _, corrupt_hex, _ = sha3_512_pack_fd(fmt_fd, "corrupt.pack", vol_dev)
+            require(corrupt_hex != pack_hex, "git-corrupt-digest-unchanged")
+
+            c_fd = os.open("corrupt.pack", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fmt_fd)
+            with os.fdopen(c_fd, "rb") as in_f:
+                r_corrupt = subprocess.run(
+                    prefix + ["--git-dir", ".", "index-pack", "--stdin", "--fix-thin"],
+                    cwd=bad_dst,
+                    env=env,
+                    stdin=in_f,
+                    capture_output=True,
+                )
+            require(r_corrupt.returncode != 0, "git-corrupt-pack-accepted")
+
+            _write_exclusive_fd(fmt_fd, "truncated.pack", raw[:-1], vol_dev)
+            t_fd = os.open("truncated.pack", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fmt_fd)
+            with os.fdopen(t_fd, "rb") as in_f:
+                r_trunc = subprocess.run(
+                    prefix + ["--git-dir", ".", "index-pack", "--stdin", "--fix-thin"],
+                    cwd=bad_dst,
+                    env=env,
+                    stdin=in_f,
+                    capture_output=True,
+                )
+            require(r_trunc.returncode != 0, "git-truncated-pack-accepted")
+            bad_refs = subprocess.check_output(
+                prefix + ["--git-dir", ".", "for-each-ref"], cwd=bad_dst, env=env
+            )
+            require(bad_refs == b"", "git-bad-dst-refs-mutated", repr(bad_refs))
+
+            results[fmt] = {
+                "oid": oid,
+                "oid_len": len(oid),
+                "pack_bytes": pack_len,
+                "pack_digest_v2_hex": pack_hex,
+                "corrupt_refused": True,
+                "truncated_refused": True,
+                "refs_unchanged": True,
+            }
+        finally:
+            os.close(fmt_fd)
     return results
 
 
-def verify_observed_surface(observe_dir: Path, surface: str) -> dict:
-    """Compare one observed CLI or HTTP JSON receipt with its raw exported candidate.pack."""
-    receipt_path = observe_dir / f"{surface}.receipt.json"
-    pack_path = observe_dir / f"{surface}.candidate.pack"
-    require(receipt_path.is_file(), "observed-receipt-missing", str(receipt_path))
-    require(pack_path.is_file(), "observed-pack-missing", str(pack_path))
+def verify_observed_surface(observe_fd: int, vol_dev: int, surface: str) -> dict:
+    """Compare one observed CLI or HTTP JSON receipt with its raw exported candidate.pack via `observe_fd`."""
+    receipt_name = f"{surface}.receipt.json"
+    pack_name = f"{surface}.candidate.pack"
+    try:
+        r_fd = os.open(receipt_name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=observe_fd)
+    except OSError as exc:
+        raise VerificationError(f"observed-receipt-missing: {receipt_name} (errno={exc.errno})") from exc
+    with os.fdopen(r_fd, "rb") as rf:
+        require(os.fstat(rf.fileno()).st_dev == vol_dev, "observed-receipt-wrong-device", receipt_name)
+        raw_receipt = rf.read()
 
-    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    receipt = json.loads(raw_receipt.decode("utf-8"))
     require(isinstance(receipt, dict), "observed-receipt-not-object")
     require(receipt.get("schema_version") == 2, "observed-schema-version", str(receipt))
     require("pack_sha256" not in receipt, "observed-unexpected-legacy-field", str(receipt))
@@ -471,10 +789,13 @@ def verify_observed_surface(observe_dir: Path, surface: str) -> dict:
     require(digest["version"] == 2, "observed-digest-version")
     require(digest["algorithm"] == "sha3-512", "observed-digest-algorithm")
     require(digest["domain"] == DOMAIN_LABEL, "observed-digest-domain")
-    require(isinstance(digest["hex"], str) and bool(HEX128_RE.match(digest["hex"])), "observed-digest-hex")
+    require(
+        isinstance(digest["hex"], str) and bool(HEX128_RE.match(digest["hex"])),
+        "observed-digest-hex",
+    )
 
-    pack_len, independent_hex = sha3_512_pack_file(pack_path)
-    require(pack_path.read_bytes().startswith(b"PACK"), "observed-pack-magic")
+    pack_len, independent_hex, pack_head = sha3_512_pack_fd(observe_fd, pack_name, vol_dev)
+    require(pack_head.startswith(b"PACK"), "observed-pack-magic")
     require(
         receipt["pack_bytes"] == pack_len,
         "observed-pack-bytes-mismatch",
@@ -493,39 +814,48 @@ def verify_observed_surface(observe_dir: Path, surface: str) -> dict:
         "candidate": candidate,
         "pack_bytes": pack_len,
         "pack_digest_v2_hex": independent_hex,
-        "receipt_sha256": sha256_file(receipt_path),
-        "pack_sha256_artifact": sha256_file(pack_path),
+        "receipt_sha256": hashlib.sha256(raw_receipt).hexdigest(),
+        "pack_sha256_artifact": sha256_fd(observe_fd, pack_name, vol_dev),
         "matches_independent_hashlib_sha3_512": True,
     }
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--observe-dir", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument(
-        "--storage-policy",
-        type=Path,
-        default=Path.home() / ".config/swarm/recipe-storage.json",
+def run_verification(
+    observe_raw: Path,
+    output_raw: Path,
+    policy_path: Path,
+    *,
+    before_create_hook=None,
+    after_mkdir_hook=None,
+) -> tuple[Path, str, dict]:
+    """Execute full PQ07 independent verification anchored on admitted `SWARM2` descriptors."""
+    vfd, parent_fd, out_fd, out, admission = admit_and_create_external_output(
+        output_raw,
+        policy_path,
+        before_create_hook=before_create_hook,
+        after_mkdir_hook=after_mkdir_hook,
     )
-    args = parser.parse_args()
-
-    vfd, out, admission = admit_external_output_prewrite(args.output, args.storage_policy)
-    out_fd = None
+    owned: list[tuple[str, int]] = [("vfd", vfd), ("parent_fd", parent_fd), ("out_fd", out_fd)]
+    primary: BaseException | None = None
     try:
-        out.mkdir(mode=0o700, parents=True, exist_ok=False)
-        out_fd = os.open(str(out), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        require(
-            os.fstat(out_fd).st_dev == admission["volume_dev"],
-            "storage-created-output-wrong-device",
-        )
-        scratch = out / "scratch"
-        scratch.mkdir(mode=0o700)
+        mount = Path(admission["mountpoint"])
+        vol_dev = admission["volume_dev"]
 
-        vectors = verify_vectors(scratch)
-        git_formats = verify_git_formats(scratch)
-        cli_check = verify_observed_surface(args.observe_dir.resolve(), "cli")
-        http_check = verify_observed_surface(args.observe_dir.resolve(), "http")
+        observe_fd, obs_admission = admit_external_observe_dir(vfd, vol_dev, mount, observe_raw)
+        owned.append(("observe_fd", observe_fd))
+        admission["observe_admission"] = obs_admission
+
+        os.mkdir("scratch", mode=0o700, dir_fd=out_fd)
+        scratch_fd = os.open(
+            "scratch", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=out_fd
+        )
+        owned.append(("scratch_fd", scratch_fd))
+        require(os.fstat(scratch_fd).st_dev == vol_dev, "storage-scratch-wrong-device")
+
+        vectors = verify_vectors(scratch_fd, vol_dev)
+        git_formats = verify_git_formats(vfd, mount, scratch_fd, out / "scratch", vol_dev)
+        cli_check = verify_observed_surface(observe_fd, vol_dev, "cli")
+        http_check = verify_observed_surface(observe_fd, vol_dev, "http")
         require(
             cli_check["candidate"] == http_check["candidate"],
             "cli-http-candidate-mismatch",
@@ -547,7 +877,7 @@ def main() -> int:
         report = {
             "schema_version": 2,
             "status": "PASS",
-            "lot": "PQ07-r2",
+            "lot": "PQ07-r3",
             "python_optimize_flag": sys.flags.optimize,
             "preimage_domain": DOMAIN_LABEL,
             "storage_admission": admission,
@@ -559,36 +889,59 @@ def main() -> int:
         }
         payload = (json.dumps(report, indent=2, sort_keys=True) + "\n").encode("utf-8")
         report_name = "independent-verification.json"
-        fd_rep = os.open(
-            report_name,
-            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
-            0o600,
-            dir_fd=out_fd,
-        )
-        try:
-            with os.fdopen(fd_rep, "wb") as f:
-                f.write(payload)
-                f.flush()
-                os.fsync(f.fileno())
-        except BaseException:
-            raise
+        _write_exclusive_fd(out_fd, report_name, payload, vol_dev)
         os.fsync(out_fd)
 
-        # Final descriptor-anchored readback BEFORE closing out_fd and vfd.
+        # Final descriptor-anchored readback BEFORE closing any held descriptor.
         fd_read = os.open(report_name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=out_fd)
         with os.fdopen(fd_read, "rb") as f:
+            require(os.fstat(f.fileno()).st_dev == vol_dev, "report-readback-wrong-device")
             readback = f.read()
         require(readback == payload, "report-readback-mismatch")
-        report_sha256 = hashlib.sha256(readback).hexdigest()
-        print(
-            f"PQ07_INDEPENDENT_VERIFICATION_PASS report={out / report_name} sha256={report_sha256}",
-            flush=True,
+
+        # Re-verify reserves after final fsync & readback while vfd is still open.
+        st_host_final = os.statvfs("/")
+        st_vol_final = os.fstatvfs(vfd)
+        require(
+            st_host_final.f_bavail * st_host_final.f_frsize >= min_free,
+            "storage-host-reserve-final-insufficient",
         )
-        return 0
+        require(
+            st_vol_final.f_bavail * st_vol_final.f_frsize >= min_free,
+            "storage-volume-reserve-final-insufficient",
+        )
+        report_sha256 = hashlib.sha256(readback).hexdigest()
+        return out / report_name, report_sha256, report
+    except BaseException as exc:
+        primary = exc
+        raise
     finally:
-        if out_fd is not None:
-            os.close(out_fd)
-        os.close(vfd)
+        _close_fds_safely(owned, primary)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--observe-dir", type=str, default=None)
+    parser.add_argument("--observe-dir-env", type=str, default=None)
+    parser.add_argument("--output", type=str, default=None)
+    parser.add_argument("--output-env", type=str, default=None)
+    parser.add_argument(
+        "--storage-policy",
+        type=Path,
+        default=Path.home() / ".config/swarm/recipe-storage.json",
+    )
+    args = parser.parse_args(argv)
+
+    observe_path = resolve_cli_or_env_path(args.observe_dir, args.observe_dir_env, role="observe")
+    output_path = resolve_cli_or_env_path(args.output, args.output_env, role="output")
+    report_path, report_sha256, _ = run_verification(
+        observe_path, output_path, args.storage_policy
+    )
+    print(
+        f"PQ07_INDEPENDENT_VERIFICATION_PASS report={report_path} sha256={report_sha256}",
+        flush=True,
+    )
+    return 0
 
 
 if __name__ == "__main__":

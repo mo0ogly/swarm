@@ -17,7 +17,9 @@
   "rust/crates/swarm-cli/tests/paea_promote.rs",
   "rust/crates/swarm-web/src/service/paea_git_call.rs",
   "rust/crates/swarm-web/tests/paea_git_call.rs",
+  "tests/fixture_area.py",
   "tests/pq07_pack_receipt_independent.py",
+  "tests/test_pq07_pack_receipt_independent.py",
   "tools/verification/recipes/pq07-git-pack-receipt-sha3-rust.json"
  ],
  "environment": {
@@ -298,14 +300,31 @@
     "python3",
     "-O",
     "tests/pq07_pack_receipt_independent.py",
-    "--observe-dir",
-    "{SWARM_PQ07_OBSERVE_PACK_DIR}",
-    "--output",
-    "{SWARM_PQ07_INDEPENDENT_OUT}"
+    "--observe-dir-env",
+    "SWARM_PQ07_OBSERVE_PACK_DIR",
+    "--output-env",
+    "SWARM_PQ07_INDEPENDENT_OUT"
    ],
    "expected_exit": 0,
    "required_stdout": [
     "PQ07_INDEPENDENT_VERIFICATION_PASS"
+   ],
+   "required_stderr": []
+  },
+  {
+   "id": "independent-python-storage-guard-witnesses",
+   "command": [
+    "python3",
+    "-O",
+    "tests/test_pq07_pack_receipt_independent.py",
+    "--observe-dir-env",
+    "SWARM_PQ07_OBSERVE_PACK_DIR",
+    "--work-parent-env",
+    "TMPDIR"
+   ],
+   "expected_exit": 0,
+   "required_stdout": [
+    "PQ07_STORAGE_GUARD_WITNESSES_PASS cases=6 ast_asserts=0"
    ],
    "required_stderr": []
   }
