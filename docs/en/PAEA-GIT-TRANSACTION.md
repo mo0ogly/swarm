@@ -489,16 +489,15 @@ project IMMEDIATE transaction + shared Trust reservation (current revision,
 non-disabled, Biba I2 Invoke, `require_separation`/`role_separation` refused at
 Commit, policy freshness at Commit). Then:
 
-- Commit: non-expired human authority checked; durable intent reserved BEFORE
-  any Git (`paea_reserve_git_intent`); replay without Git when an identical
-  effect already exists (crash recovery); opened custody
-  (`paea_open_git_repository` + `inspect_for_effect`: actual current candidate
-  under the project writer); `run_git_reference_transaction` with the decision
-  under the Git lock — exact OLD required (`rev-parse --verify`), creation only
-  when OLD is absent (zero), ref already at the candidate → Abort + recording
-  (recovery), different OLD → `paea-git-promote-old-changed` refusal; actually
-  observed OID after the protocol; effect recorded on the service journal;
-  uncertain SQL COMMIT preserved as `paea-git-promote-commit-uncertain`.
+- Commit requires both identity and [active mandate](PAEA-EFFECT-AUTHORITY.md).
+  Only a newly reserved intent may reach Git. A matching receipt replays the
+  outcome without writing Git. A prior reservation with no receipt remains
+  unknown and requires reconciliation even if the ref returned to OLD. A crash
+  before dispatch may therefore block automatic progress. Under the Git lock,
+  only exact OLD permits publication (creation requires zero OLD and an absent
+  ref). An already present candidate causes an abort without attributing it or
+  minting a receipt. Recording requires an acknowledged commit and observed
+  candidate. An uncertain SQL commit remains explicit.
 - Reconcile: read the service journal and the exact direct Git reference
   under the held repository fence, without publishing. A recorded effect is
   historical. An absent journal row leaves the effect unknown. The observed

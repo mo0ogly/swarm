@@ -498,16 +498,16 @@ opération exacts, liaisons physiques revérifiées, plan d'identité courant lu
 séparation `require_separation`/`role_separation` refusée au Commit, fraîcheur
 policy au Commit). Puis :
 
-- Commit : autorité humaine non expirée vérifiée ; réservation d'intention
-  durable AVANT tout Git (`paea_reserve_git_intent`) ; replay sans Git si un
-  effet identique existe déjà (récupération de crash) ; custody ouverte
-  (`paea_open_git_repository` + `inspect_for_effect` : candidat courant réel
-  sous l'écrivain projet) ; `run_git_reference_transaction` avec décision sous
-  verrou Git — OLD exact exigé (`rev-parse --verify`), création seulement si
-  OLD absent (zéro), ref déjà au candidat → Abort + enregistrement (récupération),
-  OLD différent → refus `paea-git-promote-old-changed` ; OID réellement observé
-  après le protocole ; effet enregistré sur le journal service ; COMMIT SQL
-  incertain conservé comme `paea-git-promote-commit-uncertain`.
+- Commit exige une identité et un [mandat actif](PAEA-EFFECT-AUTHORITY.md).
+  Seule une intention nouvellement réservée peut atteindre Git. Une intention
+  connue et son reçu concordant restituent le résultat sans écriture Git.
+  Sans reçu, le résultat reste inconnu et impose une réconciliation, même si
+  la référence est revenue à OLD. Une coupure avant envoi peut donc bloquer
+  la reprise automatique. Sous verrou Git, seul OLD exact permet la publication
+  (création si OLD nul et référence absente). Si le candidat est déjà présent,
+  abandonner sans lui attribuer d’auteur ni produire de reçu. L’enregistrement
+  exige un Commit acquitté et l’observation du candidat. Une incertitude sur
+  la transaction SQL reste explicite.
 - Reconcile : lecture du journal service et de la référence Git directe
   exacte sous la protection du dépôt, sans publication. Un effet enregistré
   reste historique. Sans ligne de journal, son existence reste indéterminée.
