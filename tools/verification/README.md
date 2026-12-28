@@ -5857,23 +5857,24 @@ a fresh normal served candidate must exercise both this recipe and operator
 corrections before another CI push. / La hauteur du rapport et la visibilité du
 contrôle restent exigées, sans abaisser les assertions pour obtenir un succès.
 
-PQ 07 r3 — PAEA Git pack content digest (SHA3-512 v2) / Empreinte des paquets Git PAEA (SHA3-512 v2) :
+PQ 07 r4 — PAEA Git pack content digest (SHA3-512 v2) / Empreinte des paquets Git PAEA (SHA3-512 v2) :
 the recipe `tools/verification/recipes/pq07-git-pack-receipt-sha3-rust.json` (12 steps:
 30 named Rust tests across `swarm-engine`, `swarm-cli`, and `swarm-web`, including the
 CLI close-failure-after-transfer witness, plus the independent verifier
 `tests/pq07_pack_receipt_independent.py` wired to `tools/verification/recipe.py` via
 `--observe-dir-env SWARM_PQ07_OBSERVE_PACK_DIR --output-env SWARM_PQ07_INDEPENDENT_OUT`
-and the 6-case storage-guard & TOCTOU refusal witness suite
+and the 8-case storage-guard, Git-`fchdir`, and TOCTOU refusal witness suite
 `tests/test_pq07_pack_receipt_independent.py`, both run under `python3 -O` with zero
 disableable `assert`s) qualifies the versioned streaming SHA3-512 pack content digest
 (`SWARM-PAEA-GIT-PACK-V2\0` + 20-digit ASCII length + `\n` + raw pack bytes) across
 `swarm-engine`, `swarm-cli` (`paea-transfer-result`, `schema_version: 2`), and
 `swarm-web` (`paea-git-call-result`, `call: "transfer"`, `outcome: "prepared"`,
-`schema_version: 2`). Output creation in `tests/pq07_pack_receipt_independent.py` is
-bound exclusively to the already-admitted parent directory descriptor on `SWARM2` via
-`os.mkdir(leaf, 0o700, dir_fd=parent_fd)` after pre-create path re-verification, with
-volume, parent, output, scratch, and observed descriptors held open through fsync and
-descriptor-anchored final readback. Historical `schema_version: 1` (`pack_sha256`)
+`schema_version: 2`). Output creation, scratch work directories, optional witness
+reports, and all Git child processes (`git init`, `pack-objects`, `index-pack`, etc.)
+remain bound to already-admitted `SWARM2` directory descriptors (`mkdirat(parent_fd)`,
+`write_admitted_external_file`, and `os.fchdir(repo_fd)` without reconstructed `cwd`
+paths), with pre-operation path re-verification and descriptors held open through fsync
+and descriptor-anchored final readback. Historical `schema_version: 1` (`pack_sha256`)
 receipts remain readable as `LegacySha256` via `decode_paea_git_transfer_receipt` with
 zero fallback, Git `sha1`/`sha256` OID formats remain untouched, and preparation
 mutates zero Git references. All builds, fixtures, and outputs must run on admitted
@@ -5885,19 +5886,20 @@ La recette `tools/verification/recipes/pq07-git-pack-receipt-sha3-rust.json` (12
 de fermeture CLI en échec après transfert réussi, le vérifieur indépendant
 `tests/pq07_pack_receipt_independent.py` raccordé à `tools/verification/recipe.py` via
 `--observe-dir-env SWARM_PQ07_OBSERVE_PACK_DIR --output-env SWARM_PQ07_INDEPENDENT_OUT`
-et la suite de 6 témoins garde-stockage/TOCTOU
+et la suite de 8 témoins garde-stockage/Git-`fchdir`/TOCTOU
 `tests/test_pq07_pack_receipt_independent.py`, tous deux exécutés sous `python3 -O` sans
 aucun `assert` désactivable) qualifie l'empreinte de contenu SHA3-512 v2 en flux
 (`SWARM-PAEA-GIT-PACK-V2\0` + longueur ASCII 20 chiffres + `\n` + octets bruts du pack)
 dans `swarm-engine`, `swarm-cli` (`paea-transfer-result`, `schema_version: 2`) et
 `swarm-web` (`paea-git-call-result`, `call: "transfer"`, `outcome: "prepared"`,
-`schema_version: 2`). La création de sortie dans
-`tests/pq07_pack_receipt_independent.py` est liée exclusivement au descripteur du
-parent déjà admis sur `SWARM2` via `os.mkdir(leaf, 0o700, dir_fd=parent_fd)` après
-re-vérification du chemin avant création, avec descripteurs volume, parent, sortie,
-scratch et observation tenus ouverts jusqu'au fsync et à la relecture ancrée par
-descripteur. Les reçus historiques `schema_version: 1` (`pack_sha256`) restent lisibles
-en `LegacySha256` sans repli, les formats d'OID Git `sha1`/`sha256` demeurent inchangés
-et la préparation ne modifie aucune référence Git. Les compilations, fixtures et sorties
-s'exécutent exclusivement sur le stockage externe admis (aucun `.cache` local) ; la
-qualification sur fixture isolée ne vaut ni installation ni acceptation en exploitation.
+`schema_version: 2`). La création de sortie, le dossier de travail du témoin, le rapport
+optionnel et tous les processus enfants Git (`git init`, `pack-objects`, `index-pack`,
+etc.) restent liés aux descripteurs de répertoires admis sur `SWARM2`
+(`mkdirat(parent_fd)`, `write_admitted_external_file` et `os.fchdir(repo_fd)` sans `cwd`
+reconstruit par nom), avec re-vérification du chemin avant opération et descripteurs
+tenus ouverts jusqu'au fsync et à la relecture ancrée par descripteur. Les reçus
+historiques `schema_version: 1` (`pack_sha256`) restent lisibles en `LegacySha256` sans
+repli, les formats d'OID Git `sha1`/`sha256` demeurent inchangés et la préparation ne
+modifie aucune référence Git. Les compilations, fixtures et sorties s'exécutent
+exclusivement sur le stockage externe admis (aucun `.cache` local) ; la qualification sur
+fixture isolée ne vaut ni installation ni acceptation en exploitation.

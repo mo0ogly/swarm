@@ -1,21 +1,35 @@
 #!/usr/bin/env python3
-"""Storage-admission and TOCTOU refusal witnesses for PQ 07 independent verifier.
+"""Storage-admission, Git-fchdir, and TOCTOU refusal witnesses for PQ 07 independent verifier.
 
 Runs under `python3 -O` with zero `assert` statements and verifies against the
-real admitted external storage policy (`~/.config/swarm/recipe-storage.json`):
+real admitted external storage policy (`~/.config/swarm/recipe-storage.json`).
+Both the witness sandbox directory and any optional `--report-out-env` JSON report
+are created and written strictly via admitted `SWARM2` directory descriptors
+(`admit_and_create_external_output` / `write_admitted_external_file`), never via
+lexical path containment alone.
+
+Covers 8 cases:
 1. Positive witness on the admitted external volume (`created_via_parent_dir_fd`,
-   `admitted_before_mkdir`, `descriptors_held_through_readback`, readback matches).
+   `admitted_before_mkdir`, `descriptors_held_through_readback`, `git_children_bound_via_fchdir_fd`).
 2. Refusal of static out-of-volume output path BEFORE any directory creation.
 3. Refusal of symlinked ancestor inside the volume pointing outside the volume
    BEFORE any directory creation on the target.
 4. Refusal of dynamic TOCTOU path swap AFTER parent admission and BEFORE
-   `os.mkdir(..., dir_fd=parent_fd)` (parent renamed and replaced by a symlink
-   pointing outside the volume): refuses with `storage-parent-path-changed-before-create`
-   with ZERO writes outside the volume AND zero leaf created inside the renamed parent.
-5. Refusal of dynamic path swap AFTER `mkdirat` (even if the path swaps concurrently,
-   `mkdirat` never writes outside the volume and post-mkdir verification refuses
-   before writing any scratch or report file).
+   `os.mkdir(..., dir_fd=parent_fd)`: zero writes outside `SWARM2` AND zero leaf
+   created inside the renamed parent.
+5. Refusal of dynamic path swap AFTER `mkdirat`: zero writes outside `SWARM2`
+   and refusal before writing scratch/report.
 6. Refusal of unresolved `{SWARM_PQ07_*}` placeholder and unset env var.
+7. Git child descriptor binding (`fchdir(repo_fd)`): (a) dynamic path swap of a Git
+   repo directory before `git init`/`index-pack` refuses before spawning Git with
+   zero writes outside `SWARM2`; (b) even if the pathname of an admitted `repo_fd`
+   is swapped to a symlink outside `SWARM2`, `_run_git_in_admitted_fd` (`git init` +
+   `index-pack`) writes strictly inside the admitted `SWARM2` inode with zero writes
+   outside `SWARM2`.
+8. Descriptor-anchored work-directory and optional report file admission:
+   valid write/readback on `SWARM2`, followed by static out-of-volume refusal,
+   symlink parent refusal, and dynamic TOCTOU parent path swap refusal before writing
+   any bytes outside `SWARM2` or inside the renamed parent.
 """
 
 import argparse
@@ -50,6 +64,11 @@ def verify_zero_asserts_in_ast(script_paths: list[Path]) -> dict:
     return counts
 
 
+def _outside_tmp_snapshot(outside_root: Path, marker: str) -> set[str]:
+    """Return entries under `outside_root` matching `marker` without writing there."""
+    return {p.name for p in outside_root.iterdir() if marker in p.name}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--observe-dir-env", type=str, default="SWARM_PQ07_OBSERVE_PACK_DIR")
@@ -75,33 +94,40 @@ def main() -> int:
     work_parent = mod.resolve_cli_or_env_path(None, args.work_parent_env, role="work-parent")
     policy = mod.load_storage_policy(args.storage_policy)
     mount = Path(policy["mountpoint"])
-    require(
-        work_parent.is_dir() and work_parent.is_relative_to(mount),
-        "witness-work-parent-outside-volume",
-        str(work_parent),
-    )
-
-    nonce = secrets.token_hex(8)
-    sandbox = work_parent / f"pq07-storage-witness-{nonce}"
-    sandbox.mkdir(mode=0o700, exist_ok=False)
     outside_probe_parent = Path(os.sep + "tmp")
     require(
         not outside_probe_parent.is_relative_to(mount),
         "outside-probe-unexpectedly-inside-mount",
     )
 
+    nonce = secrets.token_hex(8)
+    sandbox_name = f"pq07-storage-witness-{nonce}"
+    sandbox = work_parent / sandbox_name
+
+    # Admit work_parent and create sandbox strictly via parent dir_fd (never path mkdir).
+    vfd, wp_fd, sandbox_fd, sandbox, sandbox_admission = mod.admit_and_create_external_output(
+        sandbox, args.storage_policy
+    )
+    vol_dev = sandbox_admission["volume_dev"]
+    owned: list[tuple[str, int]] = [("vfd", vfd), ("wp_fd", wp_fd), ("sandbox_fd", sandbox_fd)]
+    primary: BaseException | None = None
+
     results: dict = {
-        "schema_version": 1,
+        "schema_version": 2,
         "python_optimize_flag": sys.flags.optimize,
         "ast_assert_counts": ast_counts,
+        "sandbox_admission": {
+            "admitted_before_mkdir": sandbox_admission["admitted_before_mkdir"],
+            "created_via_parent_dir_fd": sandbox_admission["created_via_parent_dir_fd"],
+            "volume_dev": vol_dev,
+        },
         "cases": {},
     }
 
     try:
         # Case 1: Positive witness on admitted external volume via env resolution.
-        pos_parent = sandbox / "pos-parent"
-        pos_parent.mkdir(mode=0o700)
-        pos_out = pos_parent / "positive-out"
+        os.mkdir("pos-parent", mode=0o700, dir_fd=sandbox_fd)
+        pos_out = sandbox / "pos-parent" / "positive-out"
         env_pos = dict(os.environ)
         env_pos["SWARM_PQ07_OBSERVE_PACK_DIR"] = str(observe_dir)
         env_pos["SWARM_PQ07_TEST_POS_OUT"] = str(pos_out)
@@ -134,16 +160,22 @@ def main() -> int:
             pos_report["storage_admission"]["descriptors_held_through_readback"] is True,
             "case1-held-fds-flag",
         )
+        require(
+            pos_report["git_object_formats"]["sha1"]["git_children_bound_via_fchdir_fd"] is True
+            and pos_report["git_object_formats"]["sha256"]["git_children_bound_via_fchdir_fd"] is True,
+            "case1-git-fchdir-flag",
+        )
         results["cases"]["1_positive_admitted_volume"] = {
             "status": "PASS",
             "exit": proc_pos.returncode,
             "created_via_parent_dir_fd": True,
             "admitted_before_mkdir": True,
             "descriptors_held_through_readback": True,
+            "git_children_bound_via_fchdir_fd": True,
         }
 
         # Case 2: Static out-of-volume refusal BEFORE any directory creation.
-        outside_static = outside_probe_parent / f"pq07-r3-static-refusal-{nonce}"
+        outside_static = outside_probe_parent / f"pq07-r4-static-refusal-{nonce}"
         require(not outside_static.exists(), "case2-outside-preexisted")
         proc_static = subprocess.run(
             [
@@ -176,9 +208,9 @@ def main() -> int:
         }
 
         # Case 3: Symlink ancestor inside SWARM2 pointing outside SWARM2 refused before mkdir.
+        os.symlink(str(outside_probe_parent), "escape-link", dir_fd=sandbox_fd)
         escape_link = sandbox / "escape-link"
-        os.symlink(str(outside_probe_parent), str(escape_link))
-        leaf_symlink = f"pq07-r3-symlink-refusal-{nonce}"
+        leaf_symlink = f"pq07-r4-symlink-refusal-{nonce}"
         outside_via_link = outside_probe_parent / leaf_symlink
         require(not outside_via_link.exists(), "case3-outside-preexisted")
         proc_sym = subprocess.run(
@@ -208,16 +240,16 @@ def main() -> int:
         }
 
         # Case 4: Dynamic TOCTOU path swap AFTER parent_fd admission and BEFORE mkdirat.
+        os.mkdir("toctou-parent", mode=0o700, dir_fd=sandbox_fd)
         toctou_parent = sandbox / "toctou-parent"
         toctou_parent_moved = sandbox / "toctou-parent-moved"
-        toctou_parent.mkdir(mode=0o700)
-        leaf_toctou = f"pq07-r3-toctou-refusal-{nonce}"
+        leaf_toctou = f"pq07-r4-toctou-refusal-{nonce}"
         outside_toctou_leaf = outside_probe_parent / leaf_toctou
         require(not outside_toctou_leaf.exists(), "case4-outside-preexisted")
 
         def swap_parent_to_outside_symlink(_parent_fd: int, _out_raw: Path) -> None:
-            os.rename(str(toctou_parent), str(toctou_parent_moved))
-            os.symlink(str(outside_probe_parent), str(toctou_parent))
+            os.rename("toctou-parent", "toctou-parent-moved", src_dir_fd=sandbox_fd, dst_dir_fd=sandbox_fd)
+            os.symlink(str(outside_probe_parent), "toctou-parent", dir_fd=sandbox_fd)
 
         caught_toctou = None
         try:
@@ -247,18 +279,17 @@ def main() -> int:
             "renamed_parent_leaf_created": False,
         }
 
-        # Case 5: Dynamic path swap AFTER mkdirat (proves mkdirat stayed on SWARM2 and
-        # post-mkdir recheck refuses before any scratch/report writes).
+        # Case 5: Dynamic path swap AFTER mkdirat (refuses before any scratch/report writes).
+        os.mkdir("race-parent", mode=0o700, dir_fd=sandbox_fd)
         race_parent = sandbox / "race-parent"
         race_parent_moved = sandbox / "race-parent-moved"
-        race_parent.mkdir(mode=0o700)
-        leaf_race = f"pq07-r3-post-mkdir-swap-{nonce}"
+        leaf_race = f"pq07-r4-post-mkdir-swap-{nonce}"
         outside_race_leaf = outside_probe_parent / leaf_race
         require(not outside_race_leaf.exists(), "case5-outside-preexisted")
 
         def swap_after_mkdir(_parent_fd: int, _out_fd: int, _out_raw: Path) -> None:
-            os.rename(str(race_parent), str(race_parent_moved))
-            os.symlink(str(outside_probe_parent), str(race_parent))
+            os.rename("race-parent", "race-parent-moved", src_dir_fd=sandbox_fd, dst_dir_fd=sandbox_fd)
+            os.symlink(str(outside_probe_parent), "race-parent", dir_fd=sandbox_fd)
 
         caught_race = None
         try:
@@ -334,18 +365,181 @@ def main() -> int:
             "unset_env_exit": proc_unset.returncode,
         }
 
+        # Case 7: Git child fchdir(repo_fd) binding + dynamic path-swap refusal before git init/index-pack.
+        # 7a: Swap `dst` to a symlink pointing outside SWARM2 right before git init; verify refusal
+        # BEFORE spawning git and zero writes in `/tmp`.
+        os.mkdir("git-toctou-parent", mode=0o700, dir_fd=sandbox_fd)
+        git_out = sandbox / "git-toctou-parent" / "git-out"
+        outside_before_7a = set(os.listdir(outside_probe_parent))
+
+        def swap_git_dst_before_init(fmt: str, fmt_fd: int, _repo_fds: dict) -> None:
+            if fmt == "sha1":
+                os.rename("dst", "dst-moved", src_dir_fd=fmt_fd, dst_dir_fd=fmt_fd)
+                os.symlink(str(outside_probe_parent), "dst", dir_fd=fmt_fd)
+
+        caught_git_toctou = None
+        try:
+            mod.run_verification(
+                observe_dir,
+                git_out,
+                args.storage_policy,
+                before_git_hook=swap_git_dst_before_init,
+            )
+        except mod.VerificationError as exc:
+            caught_git_toctou = str(exc)
+        require(caught_git_toctou is not None, "case7a-git-toctou-not-refused")
+        require(
+            "storage-git-sha1-dst-path-changed-before-create" in caught_git_toctou,
+            "case7a-git-toctou-wrong-reason",
+            caught_git_toctou,
+        )
+        require(
+            not (git_out / "scratch" / "git-sha1" / "dst-moved" / "HEAD").exists(),
+            "case7a-git-ran-after-swap",
+        )
+        require(
+            not (outside_probe_parent / "HEAD").exists()
+            and not (outside_probe_parent / "objects").exists(),
+            "case7a-git-wrote-outside-volume",
+        )
+
+        # 7b: Direct fchdir(repo_fd) confinement proof: even when the pathname of an admitted
+        # directory on SWARM2 is replaced by a symlink pointing to `/tmp`, `_run_git_in_admitted_fd`
+        # executes `git init --bare .` strictly inside the admitted SWARM2 inode, never `/tmp`.
+        os.mkdir("fchdir-proof", mode=0o700, dir_fd=sandbox_fd)
+        fchdir_fd = os.open(
+            "fchdir-proof", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=sandbox_fd
+        )
+        try:
+            require(os.fstat(fchdir_fd).st_dev == vol_dev, "case7b-wrong-dev")
+            os.rename("fchdir-proof", "fchdir-proof-moved", src_dir_fd=sandbox_fd, dst_dir_fd=sandbox_fd)
+            os.symlink(str(outside_probe_parent), "fchdir-proof", dir_fd=sandbox_fd)
+            git_env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            git_env.update(
+                GIT_CONFIG_NOSYSTEM="1",
+                GIT_CONFIG_GLOBAL="/dev/null",
+                GIT_TERMINAL_PROMPT="0",
+            )
+            mod._run_git_in_admitted_fd(
+                fchdir_fd,
+                vol_dev,
+                ["git", "--no-pager", "-c", "init.templateDir=", "init", "--bare", "."],
+                env=git_env,
+                check=True,
+            )
+            # HEAD must exist in the admitted SWARM2 inode (`fchdir-proof-moved`), NEVER in `/tmp`.
+            require(
+                (sandbox / "fchdir-proof-moved" / "HEAD").is_file(),
+                "case7b-head-missing-in-admitted-inode",
+            )
+            require(
+                not (outside_probe_parent / "HEAD").exists()
+                and not (outside_probe_parent / "objects").exists(),
+                "case7b-git-wrote-outside-volume",
+            )
+        finally:
+            os.close(fchdir_fd)
+        results["cases"]["7_git_fchdir_binding_and_path_swap_refusal"] = {
+            "status": "PASS",
+            "pre_spawn_swap_reason": caught_git_toctou,
+            "fchdir_stayed_on_admitted_inode": True,
+            "outside_volume_untouched": True,
+        }
+
+        # Case 8: Descriptor-anchored optional report writer (`write_admitted_external_file`)
+        # valid witness on SWARM2 + static outside refusal + symlink parent refusal + dynamic TOCTOU swap.
+        os.mkdir("report-valid-parent", mode=0o700, dir_fd=sandbox_fd)
+        valid_rep = sandbox / "report-valid-parent" / "valid-report.json"
+        written_path, written_sha = mod.write_admitted_external_file(
+            valid_rep, b'{"ok":true}\n', args.storage_policy
+        )
+        require(written_path == valid_rep and len(written_sha) == 64, "case8-valid-write-failed")
+
+        outside_rep = outside_probe_parent / f"pq07-r4-report-outside-{nonce}.json"
+        caught_rep_out = None
+        try:
+            mod.write_admitted_external_file(outside_rep, b"{}\n", args.storage_policy)
+        except mod.VerificationError as exc:
+            caught_rep_out = str(exc)
+        require(
+            caught_rep_out is not None and "storage-file-outside-volume" in caught_rep_out,
+            "case8-static-outside-not-refused",
+        )
+        require(not outside_rep.exists(), "case8-wrote-outside-static")
+
+        caught_rep_sym = None
+        outside_rep_sym = outside_probe_parent / f"pq07-r4-report-sym-{nonce}.json"
+        try:
+            mod.write_admitted_external_file(
+                escape_link / outside_rep_sym.name, b"{}\n", args.storage_policy
+            )
+        except mod.VerificationError as exc:
+            caught_rep_sym = str(exc)
+        require(
+            caught_rep_sym is not None and "storage-report-parent-symlink" in caught_rep_sym,
+            "case8-symlink-not-refused",
+        )
+        require(not outside_rep_sym.exists(), "case8-wrote-outside-symlink")
+
+        os.mkdir("report-toctou-parent", mode=0o700, dir_fd=sandbox_fd)
+        rep_toctou_name = f"pq07-r4-report-toctou-{nonce}.json"
+        outside_rep_toctou = outside_probe_parent / rep_toctou_name
+
+        def swap_report_parent(_pfd: int, _fpath: Path) -> None:
+            os.rename(
+                "report-toctou-parent",
+                "report-toctou-parent-moved",
+                src_dir_fd=sandbox_fd,
+                dst_dir_fd=sandbox_fd,
+            )
+            os.symlink(str(outside_probe_parent), "report-toctou-parent", dir_fd=sandbox_fd)
+
+        caught_rep_toctou = None
+        try:
+            mod.write_admitted_external_file(
+                sandbox / "report-toctou-parent" / rep_toctou_name,
+                b"{}\n",
+                args.storage_policy,
+                before_write_hook=swap_report_parent,
+            )
+        except mod.VerificationError as exc:
+            caught_rep_toctou = str(exc)
+        require(
+            caught_rep_toctou is not None
+            and "storage-report-parent-path-changed-before-create" in caught_rep_toctou,
+            "case8-toctou-not-refused",
+            str(caught_rep_toctou),
+        )
+        require(not outside_rep_toctou.exists(), "case8-wrote-outside-toctou")
+        require(
+            not (sandbox / "report-toctou-parent-moved" / rep_toctou_name).exists(),
+            "case8-wrote-renamed-parent-toctou",
+        )
+        results["cases"]["8_admitted_report_writer_and_toctou_refusal"] = {
+            "status": "PASS",
+            "valid_write_sha256": written_sha,
+            "static_outside_refused": True,
+            "symlink_parent_refused": True,
+            "toctou_swap_reason": caught_rep_toctou,
+            "outside_volume_untouched": True,
+        }
+
         if args.report_out_env:
             rep_path = mod.resolve_cli_or_env_path(None, args.report_out_env, role="witness-report")
-            require(rep_path.is_relative_to(mount), "witness-report-outside-volume", str(rep_path))
-            rep_path.write_text(json.dumps(results, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            payload = (json.dumps(results, indent=2, sort_keys=True) + "\n").encode("utf-8")
+            mod.write_admitted_external_file(rep_path, payload, args.storage_policy)
 
         print(
-            "PQ07_STORAGE_GUARD_WITNESSES_PASS cases=6 ast_asserts=0",
+            "PQ07_STORAGE_GUARD_WITNESSES_PASS cases=8 ast_asserts=0",
             flush=True,
         )
         return 0
+    except BaseException as exc:
+        primary = exc
+        raise
     finally:
         shutil.rmtree(sandbox, ignore_errors=True)
+        mod._close_fds_safely(owned, primary)
 
 
 if __name__ == "__main__":

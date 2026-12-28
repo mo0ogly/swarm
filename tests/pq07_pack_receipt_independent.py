@@ -568,14 +568,144 @@ def verify_vectors(scratch_fd: int, vol_dev: int) -> dict:
     }
 
 
+def write_admitted_external_file(
+    file_raw: Path,
+    payload: bytes,
+    policy_path: Path,
+    *,
+    before_write_hook=None,
+) -> tuple[Path, str]:
+    """Write one new file exclusively under an admitted `SWARM2` parent descriptor.
+
+    Purpose: bind file creation, fsync, and readback strictly to an already-admitted
+    parent directory descriptor (`O_NOFOLLOW | O_DIRECTORY`, `st_dev == vol_dev`)
+    without relying on lexical path containment alone. Refuses existing targets,
+    symlinks, out-of-volume paths, and dynamic parent path swaps before writing.
+    """
+    file_str = str(file_raw)
+    require(
+        file_raw.is_absolute()
+        and file_str == os.path.normpath(file_str)
+        and not file_str.startswith("//")
+        and "{" not in file_str
+        and "}" not in file_str,
+        "storage-file-path-noncanonical",
+        file_str,
+    )
+    vfd, mount, vol_stat, vol_info = _open_admitted_volume(policy_path)
+    owned: list[tuple[str, int]] = [("vfd", vfd)]
+    primary: BaseException | None = None
+    try:
+        try:
+            rel = file_raw.relative_to(mount)
+        except ValueError as exc:
+            raise VerificationError(f"storage-file-outside-volume: {file_str}") from exc
+        require(len(rel.parts) >= 1, "storage-file-equals-mountpoint", file_str)
+        parent_parts = rel.parts[:-1]
+        leaf_name = rel.parts[-1]
+        require(leaf_name not in ("", ".", ".."), "storage-file-leaf-invalid", leaf_name)
+
+        parent_fd, parent_stat = _open_verified_dir_chain(
+            vfd, vol_stat.st_dev, mount, parent_parts, role="report-parent"
+        )
+        owned.append(("parent_fd", parent_fd))
+
+        try:
+            os.lstat(leaf_name, dir_fd=parent_fd)
+        except FileNotFoundError:
+            pass
+        else:
+            raise VerificationError(f"storage-file-already-exists: {file_str}")
+
+        if before_write_hook is not None:
+            before_write_hook(parent_fd, file_raw)
+
+        _verify_path_still_bound_to_fd(
+            vfd, vol_stat.st_dev, mount, parent_parts, parent_stat, role="report-parent"
+        )
+        require(
+            os.fstat(parent_fd).st_dev == vol_stat.st_dev,
+            "storage-report-parent-device-changed",
+        )
+
+        _write_exclusive_fd(parent_fd, leaf_name, payload, vol_stat.st_dev)
+        os.fsync(parent_fd)
+
+        fd_read = os.open(leaf_name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=parent_fd)
+        with os.fdopen(fd_read, "rb") as rf:
+            require(
+                os.fstat(rf.fileno()).st_dev == vol_stat.st_dev,
+                "storage-file-readback-wrong-device",
+            )
+            readback = rf.read()
+        require(readback == payload, "storage-file-readback-mismatch")
+
+        min_free = vol_info["minimum_free_bytes"]
+        st_host_after = os.statvfs("/")
+        st_vol_after = os.fstatvfs(vfd)
+        require(
+            st_host_after.f_bavail * st_host_after.f_frsize >= min_free,
+            "storage-host-reserve-after-insufficient",
+        )
+        require(
+            st_vol_after.f_bavail * st_vol_after.f_frsize >= min_free,
+            "storage-volume-reserve-after-insufficient",
+        )
+        return file_raw, hashlib.sha256(readback).hexdigest()
+    except BaseException as exc:
+        primary = exc
+        raise
+    finally:
+        _close_fds_safely(owned, primary)
+
+
+def _run_git_in_admitted_fd(
+    repo_fd: int,
+    vol_dev: int,
+    args: list[str],
+    *,
+    env: dict[str, str],
+    stdin=None,
+    stdout=subprocess.PIPE,
+    input_bytes: bytes | None = None,
+    check: bool = True,
+) -> subprocess.CompletedProcess:
+    """Spawn a Git child bound directly to an admitted `repo_fd` via `os.fchdir`.
+
+    Purpose: never pass a reconstructed directory pathname as `cwd` to `git init`,
+    `pack-objects`, or `index-pack`. Even under concurrent pathname swaps, the child
+    changes working directory strictly to the admitted `SWARM2` inode via `fchdir`
+    before `execve` and closes `repo_fd` before executing Git.
+    """
+    require(os.fstat(repo_fd).st_dev == vol_dev, "git-repo-fd-wrong-device")
+
+    def _enter_admitted_dir() -> None:
+        os.fchdir(repo_fd)
+        os.close(repo_fd)
+
+    return subprocess.run(
+        args,
+        env=env,
+        stdin=stdin,
+        stdout=stdout,
+        stderr=subprocess.PIPE,
+        input=input_bytes,
+        check=check,
+        pass_fds=(repo_fd,),
+        preexec_fn=_enter_admitted_dir,
+    )
+
+
 def verify_git_formats(
     vfd: int,
     mount: Path,
     scratch_fd: int,
     scratch_path: Path,
     vol_dev: int,
+    *,
+    before_git_hook=None,
 ) -> dict:
-    """Exercise isolated bare Git repos in both sha1 and sha256 object formats under `scratch_fd`."""
+    """Exercise isolated bare Git repos in both sha1 and sha256 object formats via held `dir_fd`s."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(
         GIT_CONFIG_NOSYSTEM="1",
@@ -595,48 +725,81 @@ def verify_git_formats(
         "user.email=fixture@invalid",
     ]
     scratch_stat = os.fstat(scratch_fd)
+    scratch_rel = scratch_path.relative_to(mount).parts
     results = {}
     for fmt, expected_oid_len in (("sha1", 40), ("sha256", 64)):
         _verify_path_still_bound_to_fd(
-            vfd, vol_dev, mount, scratch_path.relative_to(mount).parts, scratch_stat, role="scratch"
+            vfd, vol_dev, mount, scratch_rel, scratch_stat, role="scratch"
         )
         fmt_dir_name = f"git-{fmt}"
         os.mkdir(fmt_dir_name, mode=0o700, dir_fd=scratch_fd)
         fmt_fd = os.open(
             fmt_dir_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=scratch_fd
         )
+        fmt_owned: list[tuple[str, int]] = [("fmt_fd", fmt_fd)]
+        fmt_primary: BaseException | None = None
         try:
-            require(os.fstat(fmt_fd).st_dev == vol_dev, "git-scratch-wrong-device", fmt)
-            os.mkdir("src", mode=0o700, dir_fd=fmt_fd)
-            os.mkdir("dst", mode=0o700, dir_fd=fmt_fd)
-            os.mkdir("bad-dst", mode=0o700, dir_fd=fmt_fd)
-            root = scratch_path / fmt_dir_name
-            src = root / "src"
-            dst = root / "dst"
-            bad_dst = root / "bad-dst"
+            fmt_stat = os.fstat(fmt_fd)
+            require(fmt_stat.st_dev == vol_dev, "git-scratch-wrong-device", fmt)
+            fmt_rel = scratch_rel + (fmt_dir_name,)
 
-            for repo in (src, dst, bad_dst):
-                subprocess.run(
+            repo_fds: dict[str, tuple[int, os.stat_result, tuple[str, ...]]] = {}
+            for name in ("src", "dst", "bad-dst"):
+                os.mkdir(name, mode=0o700, dir_fd=fmt_fd)
+                rfd = os.open(
+                    name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fmt_fd
+                )
+                fmt_owned.append((f"{fmt}_{name}_fd", rfd))
+                rstat = os.fstat(rfd)
+                require(rstat.st_dev == vol_dev, "git-repo-wrong-device", f"{fmt}/{name}")
+                repo_fds[name] = (rfd, rstat, fmt_rel + (name,))
+
+            if before_git_hook is not None:
+                before_git_hook(fmt, fmt_fd, repo_fds)
+
+            # Re-verify path binding before spawning any Git child; children themselves
+            # enter each repo strictly via `os.fchdir(repo_fd)` (never `cwd=path`).
+            for name in ("src", "dst", "bad-dst"):
+                rfd, rstat, rrel = repo_fds[name]
+                _verify_path_still_bound_to_fd(
+                    vfd, vol_dev, mount, rrel, rstat, role=f"git-{fmt}-{name}"
+                )
+                _run_git_in_admitted_fd(
+                    rfd,
+                    vol_dev,
                     prefix + ["init", "--bare", f"--object-format={fmt}", "."],
-                    cwd=repo,
                     env=env,
                     check=True,
-                    capture_output=True,
                 )
+
+            src_fd, src_stat, src_rel = repo_fds["src"]
+            dst_fd, dst_stat, dst_rel = repo_fds["dst"]
+            bad_dst_fd, bad_dst_stat, bad_dst_rel = repo_fds["bad-dst"]
+
+            _verify_path_still_bound_to_fd(
+                vfd, vol_dev, mount, src_rel, src_stat, role=f"git-{fmt}-src"
+            )
             tree = (
-                subprocess.check_output(
-                    prefix + ["--git-dir", ".", "mktree"], cwd=src, env=env, input=b""
+                _run_git_in_admitted_fd(
+                    src_fd,
+                    vol_dev,
+                    prefix + ["--git-dir", ".", "mktree"],
+                    env=env,
+                    input_bytes=b"",
+                    check=True,
                 )
-                .decode()
+                .stdout.decode()
                 .strip()
             )
             oid = (
-                subprocess.check_output(
+                _run_git_in_admitted_fd(
+                    src_fd,
+                    vol_dev,
                     prefix + ["--git-dir", ".", "commit-tree", tree, "-m", f"pq07-{fmt}"],
-                    cwd=src,
                     env=env,
+                    check=True,
                 )
-                .decode()
+                .stdout.decode()
                 .strip()
             )
             require(len(oid) == expected_oid_len and bool(OID_RE.match(oid)), "git-oid-invalid", oid)
@@ -648,13 +811,13 @@ def verify_git_formats(
                 dir_fd=fmt_fd,
             )
             with os.fdopen(pack_fd, "wb") as out_f:
-                subprocess.run(
+                _run_git_in_admitted_fd(
+                    src_fd,
+                    vol_dev,
                     prefix + ["--git-dir", ".", "pack-objects", "--revs", "--stdout"],
-                    cwd=src,
                     env=env,
-                    input=(oid + "\n").encode("ascii"),
+                    input_bytes=(oid + "\n").encode("ascii"),
                     stdout=out_f,
-                    stderr=subprocess.PIPE,
                     check=True,
                 )
                 out_f.flush()
@@ -663,23 +826,34 @@ def verify_git_formats(
             pack_len, pack_hex, pack_head = sha3_512_pack_fd(fmt_fd, "candidate.pack", vol_dev)
             require(pack_len > 0 and pack_head.startswith(b"PACK"), "git-pack-header")
 
+            _verify_path_still_bound_to_fd(
+                vfd, vol_dev, mount, dst_rel, dst_stat, role=f"git-{fmt}-dst"
+            )
             in_fd = os.open("candidate.pack", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fmt_fd)
             with os.fdopen(in_fd, "rb") as in_f:
-                subprocess.run(
+                _run_git_in_admitted_fd(
+                    dst_fd,
+                    vol_dev,
                     prefix + ["--git-dir", ".", "index-pack", "--stdin", "--fix-thin"],
-                    cwd=dst,
                     env=env,
                     stdin=in_f,
                     check=True,
-                    capture_output=True,
                 )
-            obj_type = subprocess.check_output(
-                prefix + ["--git-dir", ".", "cat-file", "-t", oid], cwd=dst, env=env
-            )
+            obj_type = _run_git_in_admitted_fd(
+                dst_fd,
+                vol_dev,
+                prefix + ["--git-dir", ".", "cat-file", "-t", oid],
+                env=env,
+                check=True,
+            ).stdout
             require(obj_type == b"commit\n", "git-cat-file-type", repr(obj_type))
-            refs = subprocess.check_output(
-                prefix + ["--git-dir", ".", "for-each-ref"], cwd=dst, env=env
-            )
+            refs = _run_git_in_admitted_fd(
+                dst_fd,
+                vol_dev,
+                prefix + ["--git-dir", ".", "for-each-ref"],
+                env=env,
+                check=True,
+            ).stdout
             require(refs == b"", "git-refs-mutated", repr(refs))
 
             raw_fd = os.open("candidate.pack", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fmt_fd)
@@ -691,31 +865,40 @@ def verify_git_formats(
             _, corrupt_hex, _ = sha3_512_pack_fd(fmt_fd, "corrupt.pack", vol_dev)
             require(corrupt_hex != pack_hex, "git-corrupt-digest-unchanged")
 
+            _verify_path_still_bound_to_fd(
+                vfd, vol_dev, mount, bad_dst_rel, bad_dst_stat, role=f"git-{fmt}-bad-dst"
+            )
             c_fd = os.open("corrupt.pack", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fmt_fd)
             with os.fdopen(c_fd, "rb") as in_f:
-                r_corrupt = subprocess.run(
+                r_corrupt = _run_git_in_admitted_fd(
+                    bad_dst_fd,
+                    vol_dev,
                     prefix + ["--git-dir", ".", "index-pack", "--stdin", "--fix-thin"],
-                    cwd=bad_dst,
                     env=env,
                     stdin=in_f,
-                    capture_output=True,
+                    check=False,
                 )
             require(r_corrupt.returncode != 0, "git-corrupt-pack-accepted")
 
             _write_exclusive_fd(fmt_fd, "truncated.pack", raw[:-1], vol_dev)
             t_fd = os.open("truncated.pack", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fmt_fd)
             with os.fdopen(t_fd, "rb") as in_f:
-                r_trunc = subprocess.run(
+                r_trunc = _run_git_in_admitted_fd(
+                    bad_dst_fd,
+                    vol_dev,
                     prefix + ["--git-dir", ".", "index-pack", "--stdin", "--fix-thin"],
-                    cwd=bad_dst,
                     env=env,
                     stdin=in_f,
-                    capture_output=True,
+                    check=False,
                 )
             require(r_trunc.returncode != 0, "git-truncated-pack-accepted")
-            bad_refs = subprocess.check_output(
-                prefix + ["--git-dir", ".", "for-each-ref"], cwd=bad_dst, env=env
-            )
+            bad_refs = _run_git_in_admitted_fd(
+                bad_dst_fd,
+                vol_dev,
+                prefix + ["--git-dir", ".", "for-each-ref"],
+                env=env,
+                check=True,
+            ).stdout
             require(bad_refs == b"", "git-bad-dst-refs-mutated", repr(bad_refs))
 
             results[fmt] = {
@@ -723,12 +906,16 @@ def verify_git_formats(
                 "oid_len": len(oid),
                 "pack_bytes": pack_len,
                 "pack_digest_v2_hex": pack_hex,
+                "git_children_bound_via_fchdir_fd": True,
                 "corrupt_refused": True,
                 "truncated_refused": True,
                 "refs_unchanged": True,
             }
+        except BaseException as exc:
+            fmt_primary = exc
+            raise
         finally:
-            os.close(fmt_fd)
+            _close_fds_safely(fmt_owned, fmt_primary)
     return results
 
 
@@ -827,6 +1014,7 @@ def run_verification(
     *,
     before_create_hook=None,
     after_mkdir_hook=None,
+    before_git_hook=None,
 ) -> tuple[Path, str, dict]:
     """Execute full PQ07 independent verification anchored on admitted `SWARM2` descriptors."""
     vfd, parent_fd, out_fd, out, admission = admit_and_create_external_output(
@@ -853,7 +1041,14 @@ def run_verification(
         require(os.fstat(scratch_fd).st_dev == vol_dev, "storage-scratch-wrong-device")
 
         vectors = verify_vectors(scratch_fd, vol_dev)
-        git_formats = verify_git_formats(vfd, mount, scratch_fd, out / "scratch", vol_dev)
+        git_formats = verify_git_formats(
+            vfd,
+            mount,
+            scratch_fd,
+            out / "scratch",
+            vol_dev,
+            before_git_hook=before_git_hook,
+        )
         cli_check = verify_observed_surface(observe_fd, vol_dev, "cli")
         http_check = verify_observed_surface(observe_fd, vol_dev, "http")
         require(
@@ -877,7 +1072,7 @@ def run_verification(
         report = {
             "schema_version": 2,
             "status": "PASS",
-            "lot": "PQ07-r3",
+            "lot": "PQ07-r4",
             "python_optimize_flag": sys.flags.optimize,
             "preimage_domain": DOMAIN_LABEL,
             "storage_admission": admission,
