@@ -397,7 +397,10 @@ pub use root_store::{
 #[cfg(target_os = "linux")]
 pub use root_store::TrustEnrollmentCallError;
 #[cfg(unix)]
-pub use root_store::{TrustEffectAdmission, TrustEffectAdmissionError};
+pub use root_store::{
+    IdentityAuthorityReceipt, IdentityCommitError, IdentityOperationAdmission,
+    MemoryUsageAdmission, TrustEffectAdmission, TrustEffectAdmissionError,
+};
 #[cfg(target_os = "linux")]
 pub use root_store::CurrentManagedGitPublication;
 #[cfg(target_os = "linux")]

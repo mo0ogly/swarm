@@ -1,0 +1,148 @@
+{
+  "schema_version": 1,
+  "id": "h05-geoffrey-swarm-r4",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/*/Cargo.toml",
+    "rust/crates/*/src/**/*",
+    "rust/crates/swarm-engine/config/*.json",
+    "rust/crates/swarm-engine/tests/h05_geoffrey_swarm_r4_icommit.rs",
+    "rust/crates/swarm-cli/tests/h05_geoffrey_swarm_r4_cli.rs",
+    "rust/crates/swarm-cli/tests/h05_geoffrey_swarm_r3.rs",
+    "version_history.json",
+    "docs/plans/actions-confiance/H05-GEOFFREY-SWARM-R4.md",
+    "docs/en/plans/actions-confiance/H05-GEOFFREY-SWARM-R4.md",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tools/verification/recipe.py",
+    "tools/verification/recipes/h05-geoffrey-swarm-r4.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "h05-geoffrey-swarm-r4-icommit-engine",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-engine",
+        "--test",
+        "h05_geoffrey_swarm_r4_icommit",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test h05_r4_01_all_five_icommit_families_admit_and_reject_tampered_or_stale_authority ... ok",
+        "test h05_r4_02_concurrent_grant_and_instance_revocation_blocks_b_while_c_succeeds ... ok",
+        "2 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "h05-geoffrey-swarm-r4-memory-unit",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "root_store::identity_commit::tests",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test root_store::identity_commit::tests::h05_r4_03_memory_usage_admission_blocks_revoked_requester_or_recipient_without_partial_verdict ... ok",
+        "1 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "h05-geoffrey-swarm-r4-cli-unit",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-cli",
+        "--lib",
+        "identity_commit::tests",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test identity_commit::tests::helpers_traverse_wrapped_cli_errors_without_dropping_observation ... ok",
+        "1 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "h05-geoffrey-swarm-r4-cli-e2e",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-cli",
+        "--test",
+        "h05_geoffrey_swarm_r4_cli",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test h05_r4_cli_01_apply_admit_all_five_families_revoke_b_and_continue_c ... ok",
+        "test h05_r4_cli_02_reject_free_text_reason_before_root_open_and_unauthenticated_before_revision ... ok",
+        "test h05_r4_cli_03_output_failure_text_mode_and_wrapped_error_preserve_observation ... ok",
+        "3 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "h05-geoffrey-swarm-r3-cli-regression",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-cli",
+        "--test",
+        "h05_geoffrey_swarm_r3",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test h05_r3_01_cli_effect_bridge_enforces_http_egress_strict_input_revision_and_revocation_while_c_commits ... ok",
+        "test h05_r3_02_cli_effect_bridge_tcp_drop_records_unknown_and_reconciles_with_echo_guard ... ok",
+        "test h05_r3_03_cli_effect_bridge_recover_post_sync_handles_revoked_transient_and_404_without_second_post ... ok",
+        "test h05_r3_04_recovery_directly_enforces_egress_port_allowlist_and_idempotency_key_echo ... ok",
+        "test h05_r3_05_output_failure_wrapped_error_and_text_mode_preserve_bridge_observation ... ok",
+        "5 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}
