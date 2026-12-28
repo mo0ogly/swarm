@@ -9,7 +9,7 @@
 //! `tempfile::tempdir()`. Preconditions: run from a workspace checkout
 //! (`CARGO_MANIFEST_DIR` locates the repository); the saved setting, when
 //! present in `<repo>/.swarm/engine-settings.json`, must pass
-//! [`EngineSettingsValues::runtime_temporary_directory`].
+//! [`crate::engine_settings::EngineSettingsValues::runtime_temporary_directory()`].
 //! Outputs: a fresh 0700 directory `<prefix><random>` (or the area itself).
 //! Errors: resolution refusals panic with a cloneable FixtureAreaError payload;
 //! directory-creation errors panic. No dependent allocation follows a refusal. Side effects: creates the area (0700) and the root on
