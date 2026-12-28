@@ -19,12 +19,14 @@
 //!   retry policy exists here.
 
 use base64::Engine as _;
-use ml_dsa::{KeyInit as _, Keypair as _, MlDsa65};
 use serde::{Deserialize, Serialize};
 use sha3::{Digest, Sha3_512};
 use std::collections::{BTreeMap, BTreeSet};
 use swarm_identity_contract::{Principal, SpiffeId};
 
+pub use super::identity::{
+    PqSigningKey, PqVerifyingKey, ML_DSA_65_PUBLIC_KEY_BYTES, ML_DSA_65_SIGNATURE_BYTES,
+};
 use super::{
     identity::{
         sha3_512_hex, DecisionProposalEnvelope, DeputyReceiptEnvelope, EvidenceReadEnvelope,
@@ -37,117 +39,8 @@ use super::{
 /// strict post-quantum SPIFFE + `ML-DSA-65` (FIPS 204) verification.
 pub const AUTH_SCHEME_SPIFFE_PQ: &str = "spiffe-svid+ml-dsa-65-strict";
 
-/// Exact `ML-DSA-65` (FIPS 204) public key length in bytes.
-pub const ML_DSA_65_PUBLIC_KEY_BYTES: usize = 1952;
-
-/// Exact `ML-DSA-65` (FIPS 204) signature length in bytes.
-pub const ML_DSA_65_SIGNATURE_BYTES: usize = 3309;
-
 /// Official NIST / IETF OID bytes for `id-ml-dsa-65` (`2.16.840.1.101.3.4.3.18`).
 pub const OID_ML_DSA_65: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12];
-
-/// Strict post-quantum `ML-DSA-65` (FIPS 204) signing key.
-/// `Debug` is intentionally omitted; underlying key material zeroizes on drop.
-pub struct PqSigningKey {
-    inner: ml_dsa::SigningKey<MlDsa65>,
-}
-
-impl PqSigningKey {
-    /// Derive a deterministic `ML-DSA-65` signing key from a 32-byte seed.
-    pub fn from_seed(seed: &[u8; 32]) -> Self {
-        Self {
-            inner: ml_dsa::SigningKey::<MlDsa65>::from_seed(&ml_dsa::Seed::from(*seed)),
-        }
-    }
-
-    /// Return the corresponding `ML-DSA-65` verifying key.
-    pub fn verifying_key(&self) -> PqVerifyingKey {
-        PqVerifyingKey {
-            inner: self.inner.verifying_key(),
-        }
-    }
-
-    /// Sign `domain || message` using deterministic `ML-DSA-65` (empty context).
-    pub fn sign(&self, domain: &[u8], message: &[u8]) -> Result<Vec<u8>, LateDecisionError> {
-        let mut bytes = Vec::with_capacity(domain.len() + message.len());
-        bytes.extend_from_slice(domain);
-        bytes.extend_from_slice(message);
-        self.sign_raw(&bytes)
-    }
-
-    /// Sign raw `bytes` using deterministic `ML-DSA-65` (for X.509 TBS / JWS input).
-    pub fn sign_raw(&self, bytes: &[u8]) -> Result<Vec<u8>, LateDecisionError> {
-        let sig = ml_dsa::signature::Signer::try_sign(&self.inner, bytes)
-            .map_err(|_| LateDecisionError::Spiffe("spiffe-pq-signing-failed"))?;
-        Ok(sig.encode().to_vec())
-    }
-}
-
-/// Strict post-quantum `ML-DSA-65` (FIPS 204) public verifying key.
-///
-/// Refuses classical (`Ed25519` 32 B) and hybrid (`ed25519+ml-dsa-65` 1984 B)
-/// key encodings explicitly.
-#[derive(Clone, Debug, PartialEq)]
-pub struct PqVerifyingKey {
-    inner: ml_dsa::VerifyingKey<MlDsa65>,
-}
-
-impl PqVerifyingKey {
-    /// Decode an exact 1952-byte `ML-DSA-65` public key.
-    ///
-    /// Refuses classical or hybrid keys (`spiffe-pq-hybrid-or-classical-refused`).
-    pub fn from_bytes(raw: &[u8]) -> Result<Self, LateDecisionError> {
-        if raw.len() == swarm_hybrid_signature::ED25519_PUBLIC_BYTES
-            || raw.len() == swarm_hybrid_signature::PUBLIC_KEY_BYTES
-        {
-            return Err(LateDecisionError::Spiffe(
-                "spiffe-pq-hybrid-or-classical-refused",
-            ));
-        }
-        if raw.len() != ML_DSA_65_PUBLIC_KEY_BYTES {
-            return Err(LateDecisionError::Spiffe("spiffe-pq-key-invalid"));
-        }
-        let inner = ml_dsa::VerifyingKey::<MlDsa65>::new_from_slice(raw)
-            .map_err(|_| LateDecisionError::Spiffe("spiffe-pq-key-invalid"))?;
-        Ok(Self { inner })
-    }
-
-    /// Encode this `ML-DSA-65` public key as 1952 raw bytes.
-    pub fn to_bytes(&self) -> Vec<u8> {
-        self.inner.encode().to_vec()
-    }
-
-    /// Verify a 3309-byte `ML-DSA-65` signature over `domain || message`.
-    pub fn verify(
-        &self,
-        domain: &[u8],
-        message: &[u8],
-        sig_bytes: &[u8],
-    ) -> Result<(), LateDecisionError> {
-        let mut bytes = Vec::with_capacity(domain.len() + message.len());
-        bytes.extend_from_slice(domain);
-        bytes.extend_from_slice(message);
-        self.verify_raw(&bytes, sig_bytes)
-    }
-
-    /// Verify a 3309-byte `ML-DSA-65` signature over raw `bytes`.
-    pub fn verify_raw(&self, bytes: &[u8], sig_bytes: &[u8]) -> Result<(), LateDecisionError> {
-        if sig_bytes.len() == swarm_hybrid_signature::ED25519_SIGNATURE_BYTES
-            || sig_bytes.len() == swarm_hybrid_signature::SIGNATURE_BYTES
-        {
-            return Err(LateDecisionError::Spiffe(
-                "spiffe-pq-hybrid-or-classical-refused",
-            ));
-        }
-        if sig_bytes.len() != ML_DSA_65_SIGNATURE_BYTES {
-            return Err(LateDecisionError::Spiffe("spiffe-pq-signature-malformed"));
-        }
-        let decoded = ml_dsa::Signature::<MlDsa65>::try_from(sig_bytes)
-            .map_err(|_| LateDecisionError::Spiffe("spiffe-pq-signature-malformed"))?;
-        ml_dsa::signature::Verifier::verify(&self.inner, bytes, &decoded)
-            .map_err(|_| LateDecisionError::Spiffe("spiffe-pq-signature-invalid"))
-    }
-}
 
 /// Strict `ML-DSA-65` signed decision proposal for federated LD11 workflows.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -741,12 +634,17 @@ pub fn verify_federated_proposal(
     let Ok(canonical) = proposal.envelope.canonical_bytes() else {
         return Err(ProposalAuthFailure::SignatureInvalid);
     };
-    if binding
-        .verifying_key()
-        .verify(super::PROPOSAL_SIGNATURE_DOMAIN, &canonical, &proposal.signature_bytes)
-        .is_err()
-    {
-        return Err(ProposalAuthFailure::SignatureInvalid);
+    if let Err(err) = binding.verifying_key().verify(
+        super::PROPOSAL_SIGNATURE_DOMAIN,
+        &canonical,
+        &proposal.signature_bytes,
+    ) {
+        return Err(match err {
+            LateDecisionError::Spiffe("spiffe-pq-hybrid-or-classical-refused") => {
+                ProposalAuthFailure::PreQuantumOrHybridRefused
+            }
+            _ => ProposalAuthFailure::SignatureInvalid,
+        });
     }
     Ok(VerifiedFederatedAuthorship {
         principal_id: binding.principal_id().to_owned(),
