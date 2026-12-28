@@ -131,16 +131,48 @@ pub fn check(ctx: &Context, path: &str, pin: &str) -> Result<Check, Error> {
     let inputs = resolve(&d)?;
     let authority = BoundJournal::open(ctx, &inputs.journal, &inputs.authority_key, inputs.project)
         .map_err(Error::Authority)?;
+    check_active(ctx, pin, d, authority, inputs.binding)
+}
+/// Check a strict business journal at installation. No execution rights follow.
+/// Retain the same observation, freshness and cleanup checks as control startup.
+pub(crate) fn check_paired(ctx: &Context, path: &str, pin: &str) -> Result<Check, Error> {
+    let d = bootstrap::load_control_paired(path, pin).map_err(Error::Bootstrap)?;
+    let key = URL_SAFE_NO_PAD
+        .decode(&d.installation.pins.public_key)
+        .map_err(Error::Key)?;
+    let mut project = [0u8; 32];
+    for (i, byte) in project.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&d.project_context_digest[i * 2..i * 2 + 2], 16)
+            .map_err(Error::Project)?;
+    }
+    let authority =
+        BoundJournal::open_paired(ctx, &d.journal_path, &key, project).map_err(Error::Authority)?;
+    let binding = Binding {
+        enrollment_id: d.enrollment_id.clone(),
+        generation: d.generation,
+        principal: d.installation.pins.principal.clone(),
+        scope: d.scope.clone(),
+        trust_revision: d.trust_configuration_revision,
+    };
+    check_active(ctx, pin, d, authority, binding)
+}
+fn check_active(
+    ctx: &Context,
+    pin: &str,
+    d: ControlDocument,
+    authority: BoundJournal,
+    binding: Binding,
+) -> Result<Check, Error> {
     let mut checked = None;
     let mut refusal = None;
     let result = authority.with_active(
         ctx,
         &d.authority_head,
-        &inputs.binding.enrollment_id,
+        &binding.enrollment_id,
         |record| {
             let check = (|| {
                 let document =
-                    control::validate_record(&record, &inputs.binding, &d.project_context_digest)?;
+                    control::validate_record(&record, &binding, &d.project_context_digest)?;
                 let at = OffsetDateTime::now_utc();
                 control::validate_time(&document, at)?;
                 checked = Some(at);

@@ -1,4 +1,4 @@
-//! Private initial-root publisher for v4 hybrid declarations (`HybridServiceArtifact`).
+//! Private initial-root publisher for v5 hybrid declarations (`HybridServiceArtifact`).
 //!
 //! Strictly separate from classical v3 (`provisioning::service_installation`):
 //! never writes `bootstrap-v3.json` or `personal-authority.seed`, never falls
@@ -10,7 +10,7 @@
 //! dirs, `0600` regular files, `O_NOFOLLOW`, `flock`, `fsync` before atomic
 //! `RENAME_NOREPLACE`), initializes the v1 business journal and v2 hybrid WAL
 //! personal journal at H0 via `CurrentJournal::create_staged_initial`, and
-//! verifies control, v4 declaration, two protected seeds and v2 WAL history
+//! verifies control, v5 declaration, two protected seeds and v2 WAL history
 //! before publishing. Creates no OS account, listener, CLI wiring or PRE-02
 //! operational governance authority.
 
@@ -60,8 +60,8 @@ const CHILDREN: [&str; 7] = [
     "personal-witness",
 ];
 
-/// Distinct v4 stage suffix so v4 staging never collides with v3 `.paea-stage-v1`.
-const STAGE_SUFFIX: &str = ".paea-stage-v4";
+/// Distinct v5 stage suffix so v5 staging never collides with v3 `.paea-stage-v1`.
+const STAGE_SUFFIX: &str = ".paea-stage-v5";
 
 /// Explicit caller-selected lifecycle mode; never falls back silently from Create.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,13 +154,13 @@ pub enum IoPhase {
     ReadDirectory,
 }
 
-/// Closed v4 private file roles inside `<root>` and `<root>/identity`.
+/// Closed v5 private file roles inside `<root>` and `<root>/identity`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrivateDocument {
     Intent,
-    DeclarationV4,
+    DeclarationV5,
     ControlV2,
-    StagingDeclarationV4,
+    StagingDeclarationV5,
     StagingControlV2,
     PersonalEdSeed,
     PersonalMlSeed,
@@ -170,10 +170,10 @@ impl PrivateDocument {
     /// Closed protocol filename, never an arbitrary caller path.
     fn name(self) -> &'static str {
         match self {
-            Self::Intent => "service-installation-v4.intent",
-            Self::DeclarationV4 => "bootstrap-v4.json",
+            Self::Intent => "service-installation-v5.intent",
+            Self::DeclarationV5 => "bootstrap-v5.json",
             Self::ControlV2 => "bootstrap-control-v2.json",
-            Self::StagingDeclarationV4 => "staging-v4.json",
+            Self::StagingDeclarationV5 => "staging-v5.json",
             Self::StagingControlV2 => "staging-control-v2.json",
             Self::PersonalEdSeed => "personal-ed25519.seed",
             Self::PersonalMlSeed => "personal-mldsa65.seed",
@@ -321,8 +321,8 @@ impl StdError for Failure {
 /// Carries the exact paths and independent SHA-256 pins required by
 /// `load_hybrid_startup`. Debug is redacted.
 pub struct InstalledHybrid {
-    pub bootstrap_v4_path: String,
-    pub bootstrap_v4_pin: String,
+    pub bootstrap_v5_path: String,
+    pub bootstrap_v5_pin: String,
     pub control_v2_path: String,
     pub control_v2_pin: String,
     pub personal_ed_seed_path: String,
@@ -338,7 +338,7 @@ impl fmt::Debug for InstalledHybrid {
     }
 }
 
-/// Closed v4 staging intent persisted durably before child creation or writes.
+/// Closed v5 staging intent persisted durably before child creation or writes.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct IntentV4 {
@@ -379,8 +379,8 @@ fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-/// Decode a validated 32-byte canonical base64url Ed25519 public key.
-fn key32(encoded: &str) -> Result<[u8; 32], Error> {
+/// Decode a validated canonical base64url dual-signature public key.
+fn paired_key(encoded: &str) -> Result<[u8; swarm_hybrid_signature::PUBLIC_KEY_BYTES], Error> {
     URL_SAFE_NO_PAD
         .decode(encoded)
         .map_err(Error::Encoding)?
@@ -400,11 +400,11 @@ fn project32(digest_hex: &str) -> Result<[u8; 32], Error> {
     Ok(out)
 }
 
-/// Encode the closed v4 installation intent binding all pinned identities.
+/// Encode the closed v5 installation intent binding all pinned identities.
 fn encode_intent(a: &HybridServiceArtifact, pin: &str) -> Result<Vec<u8>, Error> {
     let d = a.document();
     wire::encode(&IntentV4 {
-        schema_version: 4,
+        schema_version: 5,
         artifact_pin: pin.to_owned(),
         root_directory: a.root_directory().to_owned(),
         service_uid: d.control.installation.service_uid,
@@ -536,7 +536,7 @@ fn require_absent(parent: &File, name: &str) -> Result<(), Error> {
     }
 }
 
-/// Descriptor-owned v4 private directory tree (`parent`, `stage/root`, 7 children).
+/// Descriptor-owned v5 private directory tree (`parent`, `stage/root`, 7 children).
 struct Tree {
     files: Vec<File>,
     names: Vec<String>,
@@ -559,7 +559,7 @@ impl Tree {
             .collect()
     }
 
-    /// Exclusively create `.paea-stage-v4`, reopen an existing stage, or inspect
+    /// Exclusively create `.paea-stage-v5`, reopen an existing stage, or inspect
     /// the published final root. Always closes acquired FDs on refusal.
     fn open(
         ctx: &Context,
@@ -674,7 +674,7 @@ impl Tree {
         combined(result, close_fd(current))
     }
 
-    /// Confirm that root contains only allowed v4 children, intent and lock.
+    /// Confirm that root contains only allowed v5 children, intent and lock.
     fn root_inventory(&self) -> Result<(), Error> {
         for n in Self::entries(&self.files[1])? {
             if !CHILDREN.iter().any(|c| n == OsStr::new(c))
@@ -791,9 +791,9 @@ impl Tree {
         for child in CHILDREN {
             let allowed: &[&str] = match child {
                 "identity" => &[
-                    PrivateDocument::DeclarationV4.name(),
+                    PrivateDocument::DeclarationV5.name(),
                     PrivateDocument::ControlV2.name(),
-                    PrivateDocument::StagingDeclarationV4.name(),
+                    PrivateDocument::StagingDeclarationV5.name(),
                     PrivateDocument::StagingControlV2.name(),
                     PrivateDocument::PersonalEdSeed.name(),
                     PrivateDocument::PersonalMlSeed.name(),
@@ -916,7 +916,7 @@ impl Tree {
         self.check(ctx)
     }
 
-    /// Atomically publish `.paea-stage-v4` to final root via `RENAME_NOREPLACE`.
+    /// Atomically publish `.paea-stage-v5` to final root via `RENAME_NOREPLACE`.
     fn publish(&mut self, ctx: &Context, progress: &mut Progress) -> Result<(), Error> {
         self.check(ctx)?;
         progress.published = Publication::Unknown;
@@ -957,7 +957,7 @@ impl Tree {
     }
 }
 
-/// Persist or verify `service-installation-v4.intent` durably in stage/root.
+/// Persist or verify `service-installation-v5.intent` durably in stage/root.
 fn persist_intent(
     ctx: &Context,
     tree: &Tree,
@@ -985,7 +985,7 @@ fn persist_intent(
     Ok(())
 }
 
-/// Persist or verify all six v4 private files inside `identity/` via `Documents`.
+/// Persist or verify all six v5 private files inside `identity/` via `Documents`.
 /// All canonical encodings run before opening `Documents` so every post-open
 /// exit path closes the directory handle and retains close errors.
 fn persist_identity_documents(
@@ -997,22 +997,23 @@ fn persist_identity_documents(
     let final_raw =
         bootstrap::encode_hybrid_authenticated(a.document()).map_err(Error::Bootstrap)?;
     let final_control =
-        bootstrap::encode_control(&a.document().control).map_err(Error::Bootstrap)?;
-    let final_v4_pin = hash(&final_raw);
+        bootstrap::encode_control_paired(&a.document().control).map_err(Error::Bootstrap)?;
+    let final_v5_pin = hash(&final_raw);
     let final_ctrl_pin = hash(&final_control);
     let staged = hybrid_v4::stage_declaration(a.document(), &tree.original_stage())
         .map_err(Error::Artifact)?;
     let stage_raw = bootstrap::encode_hybrid_authenticated(&staged).map_err(Error::Bootstrap)?;
-    let stage_control = bootstrap::encode_control(&staged.control).map_err(Error::Bootstrap)?;
+    let stage_control =
+        bootstrap::encode_control_paired(&staged.control).map_err(Error::Bootstrap)?;
 
     let docs = Documents::open(&tree.path.join("identity"), tree.owner).map_err(Error::Storage)?;
     let res = (|| {
         let r = docs.reserve(&ctx.files).map_err(Error::Storage)?;
         let inner = (|| {
             for (doc_role, bytes) in [
-                (PrivateDocument::DeclarationV4, final_raw.as_slice()),
+                (PrivateDocument::DeclarationV5, final_raw.as_slice()),
                 (PrivateDocument::ControlV2, final_control.as_slice()),
-                (PrivateDocument::StagingDeclarationV4, stage_raw.as_slice()),
+                (PrivateDocument::StagingDeclarationV5, stage_raw.as_slice()),
                 (PrivateDocument::StagingControlV2, stage_control.as_slice()),
                 (PrivateDocument::PersonalEdSeed, a.personal_ed_seed().as_slice()),
                 (PrivateDocument::PersonalMlSeed, a.personal_ml_seed().as_slice()),
@@ -1026,21 +1027,21 @@ fn persist_identity_documents(
         combined(inner, r.finish().map_err(Error::Storage))
     })();
     combined(res, docs.close().map_err(Error::Storage))?;
-    Ok((final_v4_pin, final_ctrl_pin))
+    Ok((final_v5_pin, final_ctrl_pin))
 }
 
 /// Apply `business_initial` to the v1 business journal at genesis `Head::default()`.
 fn apply_business_initial(
     ctx: &Context,
     path: &Path,
-    key: [u8; 32],
+    key: [u8; swarm_hybrid_signature::PUBLIC_KEY_BYTES],
     project: [u8; 32],
     raw: &[u8],
     expected: &Head,
     progress: &mut JournalProgress,
 ) -> Result<(), Error> {
     ctx.check()?;
-    let journal = Journal::open(&ctx.journal, path, &key, project).map_err(Error::State)?;
+    let journal = Journal::open_paired(&ctx.journal, path, &key, project).map_err(Error::State)?;
     *progress = JournalProgress::Unknown;
     let res = journal
         .apply(&ctx.journal, &Head::default(), raw)
@@ -1056,7 +1057,7 @@ fn apply_business_initial(
     combined(res, journal.close().map_err(Error::State))
 }
 
-/// Verify control v2 + v1 business journal, canonical v4 declaration bytes,
+/// Verify control v2 + v1 business journal, canonical v5 declaration bytes,
 /// both protected hybrid seed files, and v2 hybrid WAL journal at H0.
 fn verify_installed(
     ctx: &Context,
@@ -1071,9 +1072,9 @@ fn verify_installed(
     } else {
         hybrid_v4::stage_declaration(a.document(), &tree.path).map_err(Error::Artifact)?
     };
-    let control_raw = bootstrap::encode_control(&d.control).map_err(Error::Bootstrap)?;
+    let control_raw = bootstrap::encode_control_paired(&d.control).map_err(Error::Bootstrap)?;
     let control_path = tree.path.join(format!("identity/{prefix}-control-v2.json"));
-    startup::check(
+    startup::check_paired(
         &ctx.journal,
         control_path.to_str().ok_or(Error::Binding)?,
         &hash(&control_raw),
@@ -1081,7 +1082,7 @@ fn verify_installed(
     .map_err(Error::Startup)?;
 
     let decl_raw = bootstrap::encode_hybrid_authenticated(&d).map_err(Error::Bootstrap)?;
-    let decl_name = format!("{prefix}-v4.json");
+    let decl_name = format!("{prefix}-v5.json");
     let id_dir = tree.child("identity")?;
     let decl_fd = unix::openat(
         id_dir,
@@ -1146,7 +1147,7 @@ fn verify_installed(
     tree.check(ctx)
 }
 
-/// Publish or explicitly recover a protected v4 hybrid service root from an
+/// Publish or explicitly recover a protected v5 hybrid service root from an
 /// independently pinned `HybridServiceArtifact`.
 ///
 /// Preconditions: caller supplies `expected_pin` from an independent channel
@@ -1207,7 +1208,7 @@ pub fn install(
             apply_business_initial(
                 ctx,
                 &tree.path.join("business/journal.sqlite"),
-                key32(&doc.control.installation.pins.public_key)?,
+                paired_key(&doc.control.installation.pins.public_key)?,
                 project32(&doc.control.project_context_digest)?,
                 artifact.business_initial(),
                 &doc.control.authority_head,
@@ -1250,12 +1251,12 @@ pub fn install(
     let final_root = tree.path.clone();
     let close_res = tree.close();
     match combined(body, close_res) {
-        Ok((bootstrap_v4_pin, control_v2_pin)) => Ok(InstalledHybrid {
-            bootstrap_v4_path: final_root
-                .join("identity/bootstrap-v4.json")
+        Ok((bootstrap_v5_pin, control_v2_pin)) => Ok(InstalledHybrid {
+            bootstrap_v5_path: final_root
+                .join("identity/bootstrap-v5.json")
                 .to_string_lossy()
                 .into_owned(),
-            bootstrap_v4_pin,
+            bootstrap_v5_pin,
             control_v2_path: final_root
                 .join("identity/bootstrap-control-v2.json")
                 .to_string_lossy()
@@ -1294,7 +1295,7 @@ mod tests {
             Request,
         },
     };
-    use ed25519_dalek::SigningKey as EdSigningKey;
+
     use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     use swarm_enrollment_config::AuthorityPin;
     use swarm_hybrid_signature::SigningKey as HybridSigningKey;
@@ -1321,7 +1322,7 @@ mod tests {
             base,
             enrollment_parent_public_key: parent_pub.into(),
             enrollment_parent_project_context_digest: "2".repeat(64),
-            enrollment_grant_id: "enroll-grant-v4".into(),
+            enrollment_grant_id: "enroll-grant-v5".into(),
             enrollment_grant_generation: 1,
             enrollment_parent_expected_head: parent_head,
             issuer_public_key: issuer_pub.into(),
@@ -1329,15 +1330,16 @@ mod tests {
     }
 
     #[test]
-    fn hybrid_v4_service_installation_publishes_recovers_and_runs_full_c07_chain() {
+    fn hybrid_v5_service_installation_publishes_recovers_and_runs_full_c07_chain() {
         let uid = rustix::process::geteuid().as_raw();
         let area = private_tempdir();
-        let service_root = area.path().join("service-v4");
+        let service_root = area.path().join("service-v5");
 
         // Independent enrollment-parent key & issuer key (never carried in service artifact).
-        let parent_key = EdSigningKey::from_bytes(&[0x71u8; 32]);
+        let parent_key =
+            swarm_hybrid_signature::SigningKey::from_legacy_ed25519_seed(&[0x71u8; 32]);
         let parent_pub_bytes = parent_key.verifying_key().to_bytes();
-        let parent_pub = URL_SAFE_NO_PAD.encode(parent_pub_bytes);
+        let parent_pub = URL_SAFE_NO_PAD.encode(&parent_pub_bytes);
         let parent_project = project32(&"2".repeat(64)).unwrap();
 
         let issuer_key = HybridSigningKey::from_seeds(&[0x81u8; 32], &[0x82u8; 32]);
@@ -1370,23 +1372,23 @@ mod tests {
         assert_eq!(err_cancel.progress.stage, Publication::NotAttempted);
         assert!(!service_root.exists());
 
-        // 2. Valid Create on `service_root`: publishes v4 root cleanly without touching v3 or parent DB.
+        // 2. Valid Create on `service_root`: publishes v5 root cleanly without touching v3 or parent DB.
         let installed = install(&ctx, &artifact0, &pin0, Mode::Create).unwrap();
         assert_eq!(installed.progress.stage, Publication::Durable);
         assert_eq!(installed.progress.intent, Publication::Durable);
         assert_eq!(installed.progress.business, JournalProgress::Acknowledged);
         assert_eq!(installed.progress.personal, JournalProgress::Acknowledged);
         assert_eq!(installed.progress.published, Publication::Durable);
-        assert!(!format!("{installed:?}").contains("service-v4"));
-        assert!(!format!("{installed:?}").contains(&installed.bootstrap_v4_pin));
+        assert!(!format!("{installed:?}").contains("service-v5"));
+        assert!(!format!("{installed:?}").contains(&installed.bootstrap_v5_pin));
 
-        // Zero classical v3 files exist; v3 decoder refuses bootstrap-v4.json.
+        // Zero classical v3 files exist; v3 decoder refuses bootstrap-v5.json.
         assert!(!service_root.join("identity/bootstrap-v3.json").exists());
         assert!(!service_root.join("identity/personal-authority.seed").exists());
         assert!(service_root.join("enrollment-parent").is_dir());
         assert!(!Path::new(&installed.enrollment_parent_journal_path).exists());
-        let raw_v4 = std::fs::read(&installed.bootstrap_v4_path).unwrap();
-        assert!(bootstrap::decode_authenticated(&raw_v4).is_err());
+        let raw_v5 = std::fs::read(&installed.bootstrap_v5_path).unwrap();
+        assert!(bootstrap::decode_authenticated(&raw_v5).is_err());
         assert_eq!(
             std::fs::metadata(&installed.personal_ed_seed_path)
                 .unwrap()
@@ -1413,11 +1415,11 @@ mod tests {
         assert_eq!(recovered.progress.business, JournalProgress::Observed);
         assert_eq!(recovered.progress.personal, JournalProgress::Observed);
         assert_eq!(recovered.progress.published, Publication::Durable);
-        assert_eq!(recovered.bootstrap_v4_pin, installed.bootstrap_v4_pin);
+        assert_eq!(recovered.bootstrap_v5_pin, installed.bootstrap_v5_pin);
         assert!(install(&ctx, &artifact0, &wrong_pin, Mode::RecoverPublished).is_err());
 
         // 5. ResumeStage: pre-created stage with durable intent completes cleanly; mismatched intent refuses.
-        let resume_root = area.path().join("service-v4-resume");
+        let resume_root = area.path().join("service-v5-resume");
         let req_res = build_request(
             &resume_root,
             uid,
@@ -1431,7 +1433,7 @@ mod tests {
         let prep_res = prepare_hybrid(&req_res).unwrap();
         let art_res = HybridServiceArtifact::from_prepared(&prep_res).unwrap();
         let pin_res = art_res.pin().unwrap();
-        let stage_dir = area.path().join(format!("service-v4-resume{STAGE_SUFFIX}"));
+        let stage_dir = area.path().join(format!("service-v5-resume{STAGE_SUFFIX}"));
         std::fs::create_dir(&stage_dir).unwrap();
         std::fs::set_permissions(&stage_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         // Write exact durable intent into stage_dir (simulating crash right after intent).
@@ -1521,7 +1523,11 @@ mod tests {
         std::fs::remove_file(&rogue_ep).unwrap();
 
         // Concurrent flock contention on stage refuses Storage(Busy) ("busy").
-        let held_stage = open_dir(&File::open(area.path()).unwrap(), &format!("service-v4-resume{STAGE_SUFFIX}")).unwrap();
+        let held_stage = open_dir(
+            &File::open(area.path()).unwrap(),
+            &format!("service-v5-resume{STAGE_SUFFIX}"),
+        )
+        .unwrap();
         unix::flock(&held_stage, unix::FlockOperation::NonBlockingLockExclusive).unwrap();
         let err_busy = install(&ctx, &art_res, &pin_res, Mode::ResumeStage).unwrap_err();
         assert_eq!(err_busy.cause.code(), "busy");
@@ -1543,7 +1549,7 @@ mod tests {
         assert_eq!(err_rec_fail.progress.published, Publication::Visible);
 
         // Wrong service_uid refuses Binding before touching disk.
-        let wrong_uid_root = area.path().join("service-v4-wrong-uid");
+        let wrong_uid_root = area.path().join("service-v5-wrong-uid");
         let req_uid = build_request(
             &wrong_uid_root,
             uid.saturating_add(1000),
@@ -1565,7 +1571,7 @@ mod tests {
         //    prepare_hybrid -> HybridServiceArtifact -> install(Create) -> independent enrollment-parent
         //    grant -> load_hybrid_startup -> HybridEnrollmentCoordinator::open -> enroll_once -> H2 ->
         //    reopen -> recover_committed -> one-shot issue_observation + verify_observation!
-        let e2e_root = area.path().join("service-v4-e2e");
+        let e2e_root = area.path().join("service-v5-e2e");
         let bootstrap_record = personal::Bootstrap {
             schema_version: 1,
             installation_digest: req0.base.installation_digest.clone(),
@@ -1576,7 +1582,7 @@ mod tests {
         };
         // First prepare material with placeholder head, compute exact commitment C for the real H0,
         // sign the real independent enrollment-parent grant to obtain the real parent_live Head,
-        // then build the final v4 artifact bound to that exact parent_live Head!
+        // then build the final v5 artifact bound to that exact parent_live Head!
         let account_record = credentials::Record {
             schema_version: 1,
             algorithm: "argon2id-v19".into(),
@@ -1588,7 +1594,7 @@ mod tests {
             derived: URL_SAFE_NO_PAD.encode([10u8; 32]),
         };
         let account_body = credentials::encode(&account_record).unwrap();
-        let lot = "lot-e2e-v4";
+        let lot = "lot-e2e-v5";
 
         // Prepare e2e material using real OS entropy, then re-pin parent_expected_head to the
         // exact independently signed parent grant frame matching this material's personal key & H0!
@@ -1641,7 +1647,7 @@ mod tests {
         let approval_e2e = issuer_key.sign(DOMAIN, &commitment_c).unwrap().to_bytes();
 
         // Sign the independent enrollment-parent grant frame (pure, before creating disk DB).
-        let parent_grant_frame = state::sign_change(
+        let parent_grant_frame = state::sign_change_paired(
             &parent_key,
             parent_project,
             &Head::default(),
@@ -1665,14 +1671,14 @@ mod tests {
         );
         let final_req_bytes = hybrid_v4::encode_hybrid_request(&final_req).unwrap();
         let mut final_pkg = Vec::new();
-        let hdr_len = b"swarm-initial-provisioning-v4\n".len() + 4 * 32;
+        let hdr_len = b"swarm-initial-provisioning-v5\n".len() + 4 * 32;
         final_pkg.extend_from_slice(&raw_pkg[..hdr_len]);
         final_pkg.extend_from_slice(&final_req_bytes);
         let prep_e2e = hybrid_v4::PreparedHybrid::decode_private(&final_pkg).unwrap();
         let art_e2e = HybridServiceArtifact::from_prepared(&prep_e2e).unwrap();
         let pin_e2e = art_e2e.pin().unwrap();
 
-        // Install v4 root on disk via hybrid_service_installation::install!
+        // Install v5 root on disk via hybrid_service_installation::install!
         let inst_e2e = install(&ctx, &art_e2e, &pin_e2e, Mode::Create).unwrap();
 
         // Independently create the enrollment-parent journal at `inst_e2e.enrollment_parent_journal_path`.
@@ -1686,16 +1692,17 @@ mod tests {
             .unwrap();
         drop(parent_file);
         let parent_writer =
-            Journal::open(&state_ctx, &parent_path, &parent_pub_bytes, parent_project).unwrap();
+            Journal::open_paired(&state_ctx, &parent_path, &parent_pub_bytes, parent_project)
+                .unwrap();
         let applied_parent = parent_writer
             .apply(&state_ctx, &Head::default(), &parent_grant_frame)
             .unwrap();
         assert_eq!(applied_parent, parent_live_head);
 
-        // Load published v4 root through the real startup loader & coordinator!
+        // Load published v5 root through the real startup loader & coordinator!
         let startup = load_hybrid_startup(
-            &inst_e2e.bootstrap_v4_path,
-            &inst_e2e.bootstrap_v4_pin,
+            &inst_e2e.bootstrap_v5_path,
+            &inst_e2e.bootstrap_v5_pin,
             Path::new(&inst_e2e.personal_ed_seed_path),
             Path::new(&inst_e2e.personal_ml_seed_path),
         )
@@ -1717,8 +1724,8 @@ mod tests {
 
         // Full reopen -> recover_committed -> one-shot observer receipt verification!
         let startup2 = load_hybrid_startup(
-            &inst_e2e.bootstrap_v4_path,
-            &inst_e2e.bootstrap_v4_pin,
+            &inst_e2e.bootstrap_v5_path,
+            &inst_e2e.bootstrap_v5_pin,
             Path::new(&inst_e2e.personal_ed_seed_path),
             Path::new(&inst_e2e.personal_ml_seed_path),
         )
