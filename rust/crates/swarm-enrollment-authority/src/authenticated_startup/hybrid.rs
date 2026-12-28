@@ -1,4 +1,4 @@
-//! Explicit v2 proposal startup. The independent, still-classical grant
+//! Explicit v2 proposal startup. The independent, dual-signature grant
 //! journal is not a v2 journal. No fallback or implicit authority migration.
 pub mod commitment;
 pub mod coordinator;
@@ -26,7 +26,7 @@ pub fn grant_body(
     project: [u8; 32],
     change: &Change<'_>,
 ) -> Vec<u8> {
-    let mut out = b"swarm-enrollment-signing-grant-v1\0swarm-enrollment-change-v2\0".to_vec();
+    let mut out = b"swarm-enrollment-signing-grant-pair-v2\0swarm-enrollment-change-v2\0".to_vec();
     out.extend_from_slice(authority.public_bytes());
     out.extend_from_slice(&project);
     out.extend_from_slice(&change.base.sequence().to_be_bytes());
@@ -66,7 +66,11 @@ pub fn open<'a>(
     grant: &str,
     generation: i64,
 ) -> Result<Signer<'a>, super::Error> {
-    if generation <= 0 || grant.trim().is_empty() || grant.chars().any(char::is_control) {
+    if !grants.is_paired()
+        || generation <= 0
+        || grant.trim().is_empty()
+        || grant.chars().any(char::is_control)
+    {
         return Err(super::Error::Binding);
     }
     let key = protected_signer::load_hybrid(ed, ml, authority.public_bytes())

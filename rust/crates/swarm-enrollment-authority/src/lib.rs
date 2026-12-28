@@ -177,13 +177,8 @@ pub fn decode(raw: &[u8]) -> Result<Document, Error> {
     }
     Ok(document)
 }
-/// Sign a proposal only. Generation must equal the actual next journal sequence.
-pub fn sign_enrollment(
-    key: &SigningKey,
-    project: [u8; 32],
-    base: &Head,
-    document: &Document,
-) -> Result<Vec<u8>, Error> {
+/// Validate project and next generation identically for both signing formats.
+fn enrollment_body(project: [u8; 32], base: &Head, document: &Document) -> Result<Vec<u8>, Error> {
     let body = encode(document)?;
     let hex: String = project.iter().map(|b| format!("{b:02x}")).collect();
     if base.sequence < 0
@@ -193,7 +188,36 @@ pub fn sign_enrollment(
     {
         return Err(Error::Binding);
     }
+    Ok(body)
+}
+/// Sign a proposal only. Generation must equal the actual next journal sequence.
+pub fn sign_enrollment(
+    key: &SigningKey,
+    project: [u8; 32],
+    base: &Head,
+    document: &Document,
+) -> Result<Vec<u8>, Error> {
+    let body = enrollment_body(project, base, document)?;
     sign_change(key, project, base, "enroll", &document.enrollment_id, &body).map_err(Error::State)
+}
+#[cfg(target_os = "linux")]
+/// Sign a strict business enrollment after validating its generation and project.
+pub fn sign_enrollment_paired(
+    key: &swarm_hybrid_signature::SigningKey,
+    project: [u8; 32],
+    base: &Head,
+    document: &Document,
+) -> Result<Vec<u8>, Error> {
+    let body = enrollment_body(project, base, document)?;
+    swarm_enrollment_state::sign_change_paired(
+        key,
+        project,
+        base,
+        "enroll",
+        &document.enrollment_id,
+        &body,
+    )
+    .map_err(Error::State)
 }
 /// Check authenticated bytes against independent context and explicit observation
 /// time. This does not reread storage: an old Statement and old expected Head can

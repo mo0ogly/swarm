@@ -27,6 +27,12 @@ struct ConnectionState {
     closed: bool,
 }
 impl BoundJournal {
+    /// Whether this connection was opened with a complete Ed25519 + ML-DSA-65 pin.
+    /// This does not imply a current grant or a particular subject.
+    pub fn is_paired(&self) -> bool {
+        self.journal.key.len() == swarm_hybrid_signature::PUBLIC_KEY_BYTES
+    }
+
     /// Open an existing WAL database, validate its signed history and retain its
     /// actual connection. Pins/path must come from independent protected startup;
     /// NOFOLLOW rejects links in the final component only. No schema is created.
@@ -37,13 +43,34 @@ impl BoundJournal {
         key: &[u8],
         project: [u8; 32],
     ) -> Result<Self, Error> {
-        if key.len() != 32 || !path.as_ref().is_absolute() {
+        if key.len() != 32 {
+            return Err(Error::Context);
+        }
+        Self::open_inner(ctx, path, key, project)
+    }
+    /// Require a full Ed25519 + ML-DSA-65 key before any journal IO. No negotiation.
+    pub fn open_paired(
+        ctx: &Context,
+        path: impl AsRef<Path>,
+        key: &[u8],
+        project: [u8; 32],
+    ) -> Result<Self, Error> {
+        swarm_hybrid_signature::VerifyingKey::from_bytes(key).map_err(|_| Error::Context)?;
+        Self::open_inner(ctx, path, key, project)
+    }
+    fn open_inner(
+        ctx: &Context,
+        path: impl AsRef<Path>,
+        key: &[u8],
+        project: [u8; 32],
+    ) -> Result<Self, Error> {
+        if !path.as_ref().is_absolute() {
             return Err(Error::Context);
         }
         ctx.check()?;
         let journal = Journal {
             path: path.as_ref().to_path_buf(),
-            key: key.try_into().map_err(|_| Error::Context)?,
+            key: key.to_vec(),
             key_id: hash(key),
             project: hex(&project),
             closed: RwLock::new(false),

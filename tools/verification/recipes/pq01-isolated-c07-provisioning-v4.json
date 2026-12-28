@@ -21,7 +21,7 @@
   "environment": {},
   "steps": [
     {
-      "id": "hybrid-v4-provisioning-and-staging",
+      "id": "hybrid-v5-provisioning-and-staging",
       "command": [
         "python3",
         "-B",
@@ -36,14 +36,14 @@
         "-p",
         "swarm-enrollment-authority",
         "--lib",
-        "provisioning::hybrid_v4::tests::v4_provisioning_produces_verified_service_artifact_stages_and_loads_into_hybrid_startup",
+        "provisioning::hybrid_v4::tests::v5_provisioning_produces_verified_service_artifact_stages_and_loads_into_hybrid_startup",
         "--",
         "--exact"
       ],
       "expected_exit": 0,
       "required_stdout": [
         "running 1 test",
-        "test provisioning::hybrid_v4::tests::v4_provisioning_produces_verified_service_artifact_stages_and_loads_into_hybrid_startup ... ok",
+        "test provisioning::hybrid_v4::tests::v5_provisioning_produces_verified_service_artifact_stages_and_loads_into_hybrid_startup ... ok",
         "1 passed; 0 failed; 0 ignored"
       ],
       "required_stderr": []
