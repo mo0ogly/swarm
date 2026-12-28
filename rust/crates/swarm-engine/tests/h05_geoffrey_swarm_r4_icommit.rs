@@ -662,42 +662,26 @@ fn h05_r4_02_concurrent_grant_and_instance_revocation_blocks_b_while_c_succeeds(
 #[test]
 fn h05_r4_04_tampered_snapshot_stale_trust_invalid_initial_and_effect_execute_refused() {
     let dir = tempfile::tempdir().expect("tempdir");
-    setup_trust_root(dir.path());
-    let store = RootStore::open(dir.path(), true).expect("open store");
-    let at = t("2026-10-17T00:05:00Z");
-    let sc = scope();
-    let root_p = principal("admin", "human");
+    let store = setup_trust_root(dir.path());
+    let at = go_time("2026-12-28T10:00:00Z");
+    let sc = scope("work-r4-04");
+    let (snap1, roots) = build_bc_snapshot(&sc, 1);
 
     // 1. Initial apply with invalid grant record (not_before >= expires_at) MUST refuse
     //    and leave zero persisted identity files on disk.
-    let mut bad_snap = initial_snapshot();
+    let mut bad_snap = snap1.clone();
     bad_snap.grants.get_mut("grant-b").unwrap().expires_at =
         bad_snap.grants["grant-b"].not_before;
     let err_bad = store
-        .apply_identity_authority(
-            ADMIN_TOKEN,
-            &bad_snap,
-            &sc,
-            std::slice::from_ref(&root_p),
-            Some(1),
-            Some(0),
-        )
+        .apply_identity_authority(ADMIN_TOKEN, &bad_snap, &sc, &roots, Some(1), Some(0))
         .unwrap_err();
     assert_eq!(err_bad.code(), "agent-identity-transition-invalid");
     assert!(!dir.path().join(".swarm/agent-identity-snapshot.json").exists());
     assert!(!dir.path().join(".swarm/agent-identity-authority.json").exists());
 
     // 2. Valid initial apply succeeds.
-    let snap1 = initial_snapshot();
     store
-        .apply_identity_authority(
-            ADMIN_TOKEN,
-            &snap1,
-            &sc,
-            std::slice::from_ref(&root_p),
-            Some(1),
-            Some(0),
-        )
+        .apply_identity_authority(ADMIN_TOKEN, &snap1, &sc, &roots, Some(1), Some(0))
         .expect("valid initial apply");
 
     // 3. effect.execute MUST be refused on with_identity_operation_admission (routed via TrustLoopbackEffectBridge).
@@ -733,7 +717,8 @@ fn h05_r4_04_tampered_snapshot_stale_trust_invalid_initial_and_effect_execute_re
     let auth_path = dir.path().join(".swarm/agent-identity-authority.json");
     let orig_snap = std::fs::read(&snap_path).expect("read original snap");
     let orig_auth = std::fs::read(&auth_path).expect("read original auth");
-    let mut tampered: Value = serde_json::from_slice(&orig_snap).expect("parse snap");
+    let mut tampered: serde_json::Value =
+        serde_json::from_slice(&orig_snap).expect("parse snap");
     tampered["revision"] = json!(9);
     let tampered_bytes = serde_json::to_vec_pretty(&tampered).expect("encode tampered");
     std::fs::write(&snap_path, &tampered_bytes).expect("write tampered snap");
@@ -756,14 +741,7 @@ fn h05_r4_04_tampered_snapshot_stale_trust_invalid_initial_and_effect_execute_re
     snap2.revision = 2;
     assert_eq!(
         store
-            .apply_identity_authority(
-                ADMIN_TOKEN,
-                &snap2,
-                &sc,
-                std::slice::from_ref(&root_p),
-                Some(1),
-                None,
-            )
+            .apply_identity_authority(ADMIN_TOKEN, &snap2, &sc, &roots, Some(1), None)
             .unwrap_err()
             .code(),
         "agent-identity-snapshot-changed"
