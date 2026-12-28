@@ -163,10 +163,38 @@ fn transfer_call_cli_consumes_exact_preparation_once() {
     );
     assert!(status.success(), "stderr: {stderr}");
     let reply: Value = serde_json::from_str(rest.trim()).unwrap();
+    assert_eq!(reply["schema_version"], 2);
     assert_eq!(reply["event"], "paea-transfer-result");
     assert_eq!(reply["candidate"], candidate);
+    assert!(reply.get("pack_sha256").is_none());
     assert!(reply["pack_bytes"].as_u64().unwrap() > 0);
-    assert_eq!(reply["pack_sha256"].as_str().unwrap().len(), 64);
+    let decoded = swarm_engine::decode_paea_git_transfer_receipt(rest.trim().as_bytes()).unwrap();
+    assert_eq!(decoded.schema_version, 2);
+    assert_eq!(decoded.surface, swarm_engine::PaeaGitTransferReceiptSurface::Cli);
+    assert_eq!(decoded.candidate, candidate);
+    let raw_pack = fs::read(service_dir.path().join(".swarm/transfer-pack/candidate.pack")).unwrap();
+    assert!(raw_pack.starts_with(b"PACK"));
+    assert_eq!(decoded.pack_bytes, raw_pack.len() as u64);
+    assert_eq!(
+        decoded.pack_digest,
+        swarm_engine::PackContentDigest::digest_bytes(&raw_pack)
+    );
+    assert_eq!(decoded.pack_digest.hex().len(), 128);
+    if let Some(observe_dir) = std::env::var_os("SWARM_PQ07_OBSERVE_PACK_DIR") {
+        let dir = PathBuf::from(observe_dir);
+        fs::write(dir.join("cli.receipt.json"), rest.trim().as_bytes()).unwrap();
+        fs::write(dir.join("cli.candidate.pack"), &raw_pack).unwrap();
+    }
+    // Preparation must leave destination bare refs empty.
+    let refs = std::process::Command::new("git")
+        .args(["--git-dir", ".", "for-each-ref"])
+        .current_dir(&bare)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(refs.status.success());
+    assert!(refs.stdout.is_empty());
     service.close().unwrap();
     project.close().unwrap();
 }
