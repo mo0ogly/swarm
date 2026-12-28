@@ -18,7 +18,7 @@ use swarm_engine::late_decision_relay::spiffe_workload_api::{
 };
 use swarm_engine::late_decision_relay::{
     sha3_512_hex, BusinessRecipient, DecisionProposalEnvelope, DeputyReceiptEnvelope,
-    EvidenceReadEnvelope, FederatedIdentityRegistry, HybridSigningKey, JwtSvidAlgorithm,
+    EvidenceReadEnvelope, FederatedIdentityRegistry, JwtSvidAlgorithm,
     LateDecisionRelayStore, PqSignedDecisionProposal, PqSignedDeputyReceipt, PqSignedReadRequest,
     PqSignedRevocationOrder, PqSigningKey, PqVerifyingKey, PresentedSvid, ProposalAction,
     ProposalOutcome, RefusalReason, RevocationOrderEnvelope, RevocationOutcome, SpiffeJwkKey,
@@ -202,13 +202,12 @@ fn hamada_spiffe_strict_pq_x509_svid_mandate_refusal_and_post_expiry_audit() {
     let mut store = LateDecisionRelayStore::open(&db_path).unwrap();
 
     // 0. Strict PQ key guards: classical Ed25519 (32 B) and hybrid ed25519+ml-dsa-65 (1984 B) MUST be refused.
-    let hybrid_key = HybridSigningKey::from_master_seed(&[0x99; 32]);
     assert_eq!(
         PqVerifyingKey::from_bytes(&[0x42; 32]).unwrap_err().code(),
         "spiffe-pq-hybrid-or-classical-refused"
     );
     assert_eq!(
-        PqVerifyingKey::from_bytes(&hybrid_key.verifying_key().to_bytes())
+        PqVerifyingKey::from_bytes(&[0x99; 1984])
             .unwrap_err()
             .code(),
         "spiffe-pq-hybrid-or-classical-refused"
@@ -360,7 +359,7 @@ fn hamada_spiffe_strict_pq_x509_svid_mandate_refusal_and_post_expiry_audit() {
     // 3. Hybrid ed25519+ml-dsa-65 signature (3373 B) MUST be refused with zero closure.
     let mut hybrid_downgrade = prop_disabled.clone();
     hybrid_downgrade.envelope.proposal_id = "prop-hybrid-refused".into();
-    hybrid_downgrade.signature_bytes = vec![0xaa; swarm_hybrid_signature::SIGNATURE_BYTES];
+    hybrid_downgrade.signature_bytes = vec![0xaa; 3373];
     let out_hyb = store
         .submit_federated_proposal(
             &hybrid_downgrade,
@@ -375,7 +374,7 @@ fn hamada_spiffe_strict_pq_x509_svid_mandate_refusal_and_post_expiry_audit() {
     assert!(matches!(
         out_hyb,
         ProposalOutcome::Refused {
-            reason: RefusalReason::SignatureInvalid,
+            reason: RefusalReason::PreQuantumOrHybridRefused,
             ..
         }
     ));
