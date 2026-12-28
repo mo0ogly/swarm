@@ -581,9 +581,8 @@ fn h05_r4_cli_02_reject_free_text_reason_before_root_open_and_unauthenticated_be
     let rev_inst_f = write_json_in(
         dir.path(),
         &json!({
-            "schema_version": 1,
             "instance_id": "inst-b",
-            "at": "2026-10-17T00:05:00Z",
+            "at": "2026-12-28T10:05:00Z",
             "expected_snapshot_revision": 1
         }),
     );
@@ -613,7 +612,7 @@ fn h05_r4_cli_02_reject_free_text_reason_before_root_open_and_unauthenticated_be
             "ev-after-inst-rev",
             "agent.create",
             "role/worker-b",
-            1,
+            2,
         ),
     );
     let (rc_blocked, _, err_blocked) = run_bin(
