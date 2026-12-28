@@ -1540,6 +1540,64 @@
    "nullable": true,
    "help": "Durée maximale de la préparation d’un contrôle de validation, depuis le début de l’exécution du contrôle jusqu’au démarrage réel de sa commande : enregistrement par le superviseur, ouverture de la racine, réobservation du candidat et préparation du confinement I0. L’expiration est constatée à l’observation suivante du superviseur. Ce délai est distinct de la durée propre du contrôle, qui ne couvre que sa commande. À l’expiration, le contrôle échoue avec le refus « task-validation-preparation-expired » et son groupe de processus est arrêté. Valeur strictement positive ; sans plafond retire cette borne, la préparation restant arrêtée par une interruption. Une installation ancienne sans ce réglage n’a pas de borne jusqu’à son adoption explicite. La valeur d’installation, 600 secondes, laisse une large marge aux 66 secondes mesurées sur un candidat de 1,1 Go.",
    "introduced_schema_version": 56
+  },
+  {
+   "name": "spiffe_federation_enabled",
+   "label": "Fédération SPIFFE — activation (post-quantique strict ML-DSA-65)",
+   "unit": "choice",
+   "nullable": false,
+   "help": "Active ou désactive l’authentification fédérée SPIFFE/SVID post-quantique stricte ML-DSA-65 (FIPS 204), sans pré-quantique ni hybride Ed25519. Désactivée par défaut (fail-closed) ; ne confère aucun droit métier de clôture, lecture ou révocation sans mandat actif.",
+   "introduced_schema_version": 57,
+   "choices": [
+    {
+     "value": "0",
+     "label": "Désactivée"
+    },
+    {
+     "value": "1",
+     "label": "Activée"
+    }
+   ]
+  },
+  {
+   "name": "spiffe_workload_socket_path",
+   "label": "Fédération SPIFFE — socket Workload API SPIRE",
+   "unit": "text",
+   "nullable": false,
+   "help": "Chemin absolu ou URI unix:///... du socket Unix Domain Socket exposé par l’agent SPIRE local. Obligatoire lorsque la fédération SPIFFE est activée ; les liens symboliques sont refusés avant connexion.",
+   "introduced_schema_version": 57
+  },
+  {
+   "name": "spiffe_allowed_trust_domains",
+   "label": "Fédération SPIFFE — trust domains autorisés",
+   "unit": "strings",
+   "nullable": false,
+   "help": "Liste explicite de trust domains SPIFFE en minuscules (a-z, 0-9, ., -, _) admis pour la vérification des SVID. Vide par défaut (fail-closed) ; au moins un trust domain requis lorsque la fédération est activée.",
+   "introduced_schema_version": 57
+  },
+  {
+   "name": "spiffe_expected_audience",
+   "label": "Fédération SPIFFE — audience JWT-SVID attendue",
+   "unit": "text",
+   "nullable": false,
+   "help": "Audience exacte exigée dans la revendication aud des JWT-SVID présentés au relais de décision tardive.",
+   "introduced_schema_version": 57
+  },
+  {
+   "name": "spiffe_workload_timeout_seconds",
+   "label": "Fédération SPIFFE — délai maximal Workload API (secondes)",
+   "unit": "seconds",
+   "nullable": false,
+   "help": "Délai maximal strictement positif en secondes par appel gRPC HTTP/2 vers le socket SPIFFE Workload API.",
+   "introduced_schema_version": 57
+  },
+  {
+   "name": "spiffe_workload_max_response_bytes",
+   "label": "Fédération SPIFFE — taille maximale réponse Workload API (octets)",
+   "unit": "bytes",
+   "nullable": false,
+   "help": "Plafond explicite en octets (minimum 64) sur la taille d’un message gRPC retourné par le socket SPIFFE Workload API.",
+   "introduced_schema_version": 57
   }
  ]
 }

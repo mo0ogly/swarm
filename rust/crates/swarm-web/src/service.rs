@@ -1554,7 +1554,8 @@ impl NativeHttpService {
             | "/api/v1/late-decision/scope"
             | "/api/v1/late-decision/metrics"
             | "/api/v1/late-decision/revocation"
-            | "/api/v1/late-decision/revocation/apply" => self.late_decision(request),
+            | "/api/v1/late-decision/revocation/apply"
+            | "/api/v1/late-decision/spiffe/status" => self.late_decision(request),
             "/api/v1/trust-actions" => self.trust_actions(request),
             #[cfg(target_os = "linux")]
             "/api/v1/paea/git-call" => self.paea_git_call(request),

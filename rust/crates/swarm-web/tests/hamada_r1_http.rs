@@ -391,8 +391,20 @@ fn hamada_http_capabilities_auth_csrf_and_embedded_asset_identity() {
             "metrics-show",
             "revocation-show",
             "revocation-apply",
+            "spiffe-status",
         ]
     );
+
+    // 1b. Read-only SPIFFE status reports disabled v57 default without creating relay store.
+    let spiffe = service
+        .handle(f.request("GET", "/api/v1/late-decision/spiffe/status", vec![]))
+        .unwrap();
+    assert_eq!(spiffe.response.status(), StatusCode::OK);
+    let spiffe_json: Value = serde_json::from_slice(spiffe.response.body()).unwrap();
+    assert_eq!(spiffe_json["relay_initialized"], false);
+    assert_eq!(spiffe_json["policy"]["enabled"], false);
+    assert_eq!(spiffe_json["policy"]["workload_timeout_seconds"], 5);
+    assert_eq!(spiffe_json["policy"]["workload_max_response_bytes"], 262_144);
 
     // 2. Embedded /native-runtime/late-decision.js matches exact disk source bytes.
     let asset = service

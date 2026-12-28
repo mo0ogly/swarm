@@ -37,6 +37,109 @@ pub fn digest(value: &[u8]) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(byte))
 }
 
+/// Required URI scheme prefix for SPIFFE IDs (SPIFFE ID specification invariant).
+pub const SPIFFE_URI_SCHEME: &str = "spiffe://";
+
+/// Maximum interoperability length in bytes of a SPIFFE ID URI (SPIFFE spec).
+/// Protocol representation bound, not an operator execution policy.
+pub const SPIFFE_ID_MAX_BYTES: usize = 2048;
+
+/// Maximum length in bytes of a SPIFFE trust domain name (RFC 3986 / SPIFFE spec).
+/// Protocol representation bound, not an operator execution policy.
+pub const SPIFFE_TRUST_DOMAIN_MAX_BYTES: usize = 255;
+
+/// Validate a SPIFFE trust domain name (`1..=255` lowercase ASCII `[a-z0-9._-]`).
+///
+/// Pure syntactic check only; establishes neither federation trust nor authority.
+pub fn spiffe_trust_domain(value: &[u8]) -> bool {
+    !value.is_empty()
+        && value.len() <= SPIFFE_TRUST_DOMAIN_MAX_BYTES
+        && value.iter().all(|byte| {
+            byte.is_ascii_lowercase()
+                || byte.is_ascii_digit()
+                || matches!(byte, b'.' | b'-' | b'_')
+        })
+}
+
+/// Validate a workload SPIFFE ID URI (`spiffe://<trust-domain>/<path>`).
+///
+/// Enforces the SPIFFE ID specification bounds: total length `<= 2048` bytes,
+/// exact `spiffe://` scheme, valid lowercase trust domain (`1..=255` bytes),
+/// non-empty workload path without trailing slash, empty segments, `.` or `..`
+/// dot-segments, query (`?`), or fragment (`#`), and path bytes restricted to
+/// `[A-Za-z0-9._-/]`. Pure syntactic check; proves no SVID authenticity or grant.
+pub fn spiffe_id(value: &[u8]) -> bool {
+    if value.len() > SPIFFE_ID_MAX_BYTES || !value.starts_with(SPIFFE_URI_SCHEME.as_bytes()) {
+        return false;
+    }
+    let rest = &value[SPIFFE_URI_SCHEME.len()..];
+    let Some(slash) = rest.iter().position(|&b| b == b'/') else {
+        return false;
+    };
+    let td = &rest[..slash];
+    let path = &rest[slash..];
+    if !spiffe_trust_domain(td) || path.len() < 2 || path.ends_with(b"/") {
+        return false;
+    }
+    for segment in path[1..].split(|&b| b == b'/') {
+        if segment.is_empty() || segment == b"." || segment == b".." {
+            return false;
+        }
+        if !segment
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+        {
+            return false;
+        }
+    }
+    true
+}
+
+/// Structurally validated workload SPIFFE ID (`spiffe://<trust-domain>/<path>`).
+///
+/// Pure value object; holding a `SpiffeId` proves neither SVID verification nor
+/// business authorization.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SpiffeId {
+    raw: String,
+    trust_domain_end: usize,
+}
+
+impl SpiffeId {
+    /// Parse and structurally validate a workload SPIFFE ID URI.
+    pub fn parse(raw: &str) -> Option<Self> {
+        if !spiffe_id(raw.as_bytes()) {
+            return None;
+        }
+        let rest = &raw[SPIFFE_URI_SCHEME.len()..];
+        let slash = rest.find('/')?;
+        Some(Self {
+            raw: raw.to_owned(),
+            trust_domain_end: SPIFFE_URI_SCHEME.len() + slash,
+        })
+    }
+
+    /// Return the full canonical SPIFFE ID URI (`spiffe://<trust-domain>/<path>`).
+    pub fn as_str(&self) -> &str {
+        &self.raw
+    }
+
+    /// Return the validated lowercase trust domain component without scheme.
+    pub fn trust_domain(&self) -> &str {
+        &self.raw[SPIFFE_URI_SCHEME.len()..self.trust_domain_end]
+    }
+
+    /// Return the trust domain URI (`spiffe://<trust-domain>`).
+    pub fn trust_domain_uri(&self) -> &str {
+        &self.raw[..self.trust_domain_end]
+    }
+
+    /// Return the validated workload path component starting with `/`.
+    pub fn path(&self) -> &str {
+        &self.raw[self.trust_domain_end..]
+    }
+}
+
 /// Unauthenticated principal data. `valid` is structural validation only.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -51,6 +154,22 @@ pub struct Principal {
 }
 
 impl Principal {
+    /// Construct a structurally validated federated SPIFFE service principal
+    /// mapping a Swarm `principal_id` (`name`) to a workload [`SpiffeId`].
+    ///
+    /// Returns `None` if `id` does not satisfy [`name`]. Produces unauthenticated
+    /// data only; never proves SVID verification or grants authority.
+    pub fn spiffe_service(id: impl Into<String>, spiffe: &SpiffeId) -> Option<Self> {
+        let id = id.into();
+        let principal = Self {
+            id,
+            kind: "service".into(),
+            issuer: spiffe.trust_domain_uri().into(),
+            subject: spiffe.as_str().into(),
+        };
+        principal.valid().then_some(principal)
+    }
+
     pub fn valid(&self) -> bool {
         if !name(self.id.as_bytes())
             || !text(self.issuer.as_bytes())

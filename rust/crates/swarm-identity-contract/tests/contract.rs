@@ -163,3 +163,66 @@ fn permission_operations_and_exact_resources_are_not_globs() {
     }
     .valid());
 }
+
+#[test]
+fn spiffe_id_trust_domain_and_service_principal_contract() {
+    use swarm_identity_contract::{
+        spiffe_id, spiffe_trust_domain, SpiffeId, SPIFFE_ID_MAX_BYTES,
+        SPIFFE_TRUST_DOMAIN_MAX_BYTES,
+    };
+
+    assert!(spiffe_trust_domain(b"prod.swarm-01_eu.example"));
+    assert!(spiffe_trust_domain(&b"a".repeat(SPIFFE_TRUST_DOMAIN_MAX_BYTES)));
+    for bad_td in [
+        "",
+        "Prod.Example",
+        "bad/td",
+        "bad:td",
+        " td",
+        &"a".repeat(SPIFFE_TRUST_DOMAIN_MAX_BYTES + 1),
+    ] {
+        assert!(!spiffe_trust_domain(bad_td.as_bytes()), "{bad_td:?}");
+    }
+
+    let parsed = SpiffeId::parse("spiffe://swarm.example.org/ns/prod/sa/deputy_1").unwrap();
+    assert_eq!(parsed.trust_domain(), "swarm.example.org");
+    assert_eq!(parsed.trust_domain_uri(), "spiffe://swarm.example.org");
+    assert_eq!(parsed.path(), "/ns/prod/sa/deputy_1");
+    assert_eq!(
+        parsed.as_str(),
+        "spiffe://swarm.example.org/ns/prod/sa/deputy_1"
+    );
+
+    let max_uri = format!(
+        "spiffe://a/{}",
+        "x".repeat(SPIFFE_ID_MAX_BYTES - "spiffe://a/".len())
+    );
+    assert_eq!(max_uri.len(), SPIFFE_ID_MAX_BYTES);
+    assert!(spiffe_id(max_uri.as_bytes()));
+    assert!(!spiffe_id(format!("{max_uri}x").as_bytes()));
+
+    for bad_uri in [
+        "",
+        "https://swarm.example.org/workload",
+        "spiffe://swarm.example.org",
+        "spiffe://swarm.example.org/",
+        "spiffe://swarm.example.org/workload/",
+        "spiffe://SWARM.example.org/workload",
+        "spiffe://swarm.example.org//workload",
+        "spiffe://swarm.example.org/./workload",
+        "spiffe://swarm.example.org/../workload",
+        "spiffe://swarm.example.org/workload?a=1",
+        "spiffe://swarm.example.org/workload#frag",
+        "spiffe://swarm.example.org/work load",
+    ] {
+        assert!(!spiffe_id(bad_uri.as_bytes()), "{bad_uri:?}");
+        assert!(SpiffeId::parse(bad_uri).is_none(), "{bad_uri:?}");
+    }
+
+    let principal = Principal::spiffe_service("deputy-1", &parsed).unwrap();
+    assert!(principal.valid());
+    assert_eq!(principal.kind, "service");
+    assert_eq!(principal.issuer, "spiffe://swarm.example.org");
+    assert_eq!(principal.subject, parsed.as_str());
+    assert!(Principal::spiffe_service("../bad", &parsed).is_none());
+}
