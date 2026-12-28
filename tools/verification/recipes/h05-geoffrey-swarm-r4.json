@@ -42,7 +42,8 @@
       "required_stdout": [
         "test h05_r4_01_all_five_icommit_families_admit_and_reject_tampered_or_stale_authority ... ok",
         "test h05_r4_02_concurrent_grant_and_instance_revocation_blocks_b_while_c_succeeds ... ok",
-        "2 passed; 0 failed"
+        "test h05_r4_04_tampered_snapshot_stale_trust_invalid_initial_and_effect_execute_refused ... ok",
+        "3 passed; 0 failed"
       ],
       "required_stderr": []
     },

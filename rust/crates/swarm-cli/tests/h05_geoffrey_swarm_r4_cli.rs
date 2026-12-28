@@ -522,6 +522,116 @@ fn h05_r4_cli_02_reject_free_text_reason_before_root_open_and_unauthenticated_be
     assert_eq!(rc_unauth, 4);
     let v_unauth: Value = serde_json::from_str(&err_unauth).expect("parse unauth JSON");
     assert_eq!(v_unauth["failure"]["code"], "authorization_required");
+
+    // Nested free-text "reason" inside `request` AND inside `snapshot.grants["grant-b"]`
+    // MUST be rejected before Root open (deny_unknown_fields on every nested struct).
+    let mut nested_req = admit_payload(
+        "agent-b",
+        "inst-b",
+        "bind-b",
+        "grant-b",
+        "ev-nested-reason",
+        "agent.create",
+        "role/worker-b",
+        1,
+    );
+    nested_req["request"]["reason"] = json!("Override via nested request justification");
+    let nested_req_f = write_json_in(dir.path(), &nested_req);
+    let (rc_nreq, _, err_nreq) = run_bin(
+        &[
+            "trust",
+            "identity-commit",
+            "admit",
+            "--root",
+            root_s,
+            "--input",
+            nested_req_f.path().to_str().unwrap(),
+            "--json",
+        ],
+        Some(AGENT_B_TOKEN),
+    );
+    assert_eq!(rc_nreq, 2);
+    let v_nreq: Value = serde_json::from_str(&err_nreq).expect("parse nested req refusal");
+    assert_eq!(v_nreq["failure"]["code"], "identity-commit-input-invalid");
+    assert_eq!(v_nreq["identity_commit"]["reason"], "identity-commit-json-invalid");
+
+    let mut nested_grant = apply_payload();
+    nested_grant["snapshot"]["grants"]["grant-b"]["reason"] =
+        json!("Override via nested grant justification");
+    let nested_grant_f = write_json_in(dir.path(), &nested_grant);
+    let (rc_ngrant, _, err_ngrant) = run_bin(
+        &[
+            "trust",
+            "identity-commit",
+            "apply",
+            "--root",
+            root_s,
+            "--input",
+            nested_grant_f.path().to_str().unwrap(),
+            "--json",
+        ],
+        Some(ADMIN_TOKEN),
+    );
+    assert_eq!(rc_ngrant, 2);
+    let v_ngrant: Value = serde_json::from_str(&err_ngrant).expect("parse nested grant refusal");
+    assert_eq!(v_ngrant["failure"]["code"], "identity-commit-input-invalid");
+    assert_eq!(v_ngrant["identity_commit"]["reason"], "identity-commit-json-invalid");
+
+    // End-to-end CLI `revoke-instance` revokes `inst-b` and blocks subsequent admit for agent-b.
+    let rev_inst_f = write_json_in(
+        dir.path(),
+        &json!({
+            "schema_version": 1,
+            "instance_id": "inst-b",
+            "at": "2026-10-17T00:05:00Z",
+            "expected_snapshot_revision": 1
+        }),
+    );
+    let (rc_ri, out_ri, err_ri) = run_bin(
+        &[
+            "trust",
+            "identity-commit",
+            "revoke-instance",
+            "--root",
+            root_s,
+            "--input",
+            rev_inst_f.path().to_str().unwrap(),
+            "--json",
+        ],
+        Some(ADMIN_TOKEN),
+    );
+    assert_eq!(rc_ri, 0, "revoke-instance stderr: {err_ri}");
+    let v_ri: Value = serde_json::from_str(&out_ri).expect("parse revoke-instance JSON");
+    assert_eq!(v_ri["snapshot_revision"], 2);
+    let after_ri_f = write_json_in(
+        dir.path(),
+        &admit_payload(
+            "agent-b",
+            "inst-b",
+            "bind-b",
+            "grant-b",
+            "ev-after-inst-rev",
+            "agent.create",
+            "role/worker-b",
+            1,
+        ),
+    );
+    let (rc_blocked, _, err_blocked) = run_bin(
+        &[
+            "trust",
+            "identity-commit",
+            "admit",
+            "--root",
+            root_s,
+            "--input",
+            after_ri_f.path().to_str().unwrap(),
+            "--json",
+        ],
+        Some(AGENT_B_TOKEN),
+    );
+    assert_eq!(rc_blocked, 3);
+    let v_blocked: Value = serde_json::from_str(&err_blocked).expect("parse blocked JSON");
+    assert_eq!(v_blocked["failure"]["code"], "agent-identity-binding-mismatch");
 }
 
 #[test]

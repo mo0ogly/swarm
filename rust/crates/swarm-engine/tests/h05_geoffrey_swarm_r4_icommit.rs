@@ -658,3 +658,180 @@ fn h05_r4_02_concurrent_grant_and_instance_revocation_blocks_b_while_c_succeeds(
     assert_eq!(c_after_hits.load(Ordering::SeqCst), 2);
     revoker.close().expect("close revoker");
 }
+
+#[test]
+fn h05_r4_04_tampered_snapshot_stale_trust_invalid_initial_and_effect_execute_refused() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    setup_trust_root(dir.path());
+    let store = RootStore::open(dir.path(), true).expect("open store");
+    let at = t("2026-10-17T00:05:00Z");
+    let sc = scope();
+    let root_p = principal("admin", "human");
+
+    // 1. Initial apply with invalid grant record (not_before >= expires_at) MUST refuse
+    //    and leave zero persisted identity files on disk.
+    let mut bad_snap = initial_snapshot();
+    bad_snap.grants.get_mut("grant-b").unwrap().expires_at =
+        bad_snap.grants["grant-b"].not_before;
+    let err_bad = store
+        .apply_identity_authority(
+            ADMIN_TOKEN,
+            &bad_snap,
+            &sc,
+            std::slice::from_ref(&root_p),
+            Some(1),
+            Some(0),
+        )
+        .unwrap_err();
+    assert_eq!(err_bad.code(), "agent-identity-transition-invalid");
+    assert!(!dir.path().join(".swarm/agent-identity-snapshot.json").exists());
+    assert!(!dir.path().join(".swarm/agent-identity-authority.json").exists());
+
+    // 2. Valid initial apply succeeds.
+    let snap1 = initial_snapshot();
+    store
+        .apply_identity_authority(
+            ADMIN_TOKEN,
+            &snap1,
+            &sc,
+            std::slice::from_ref(&root_p),
+            Some(1),
+            Some(0),
+        )
+        .expect("valid initial apply");
+
+    // 3. effect.execute MUST be refused on with_identity_operation_admission (routed via TrustLoopbackEffectBridge).
+    let req_effect = Request {
+        schema: 1,
+        event_id: "ev-effect-denied".to_owned(),
+        scope: sc.clone(),
+        grant_id: "grant-b".to_owned(),
+        operation: "effect.execute".to_owned(),
+        resource: "http://127.0.0.1:8080/pay".to_owned(),
+        content_digest: sha_hex('e'),
+    };
+    let err_effect = store
+        .with_identity_operation_admission(
+            AGENT_B_TOKEN,
+            &actor("agent-b", "service", "inst-b"),
+            "bind-b",
+            &sha_hex('b'),
+            &req_effect,
+            at,
+            Some(1),
+            Some(1),
+            None,
+            |_| unreachable!("effect.execute sink must not run"),
+        )
+        .unwrap_err();
+    assert_eq!(err_effect.code(), "identity-commit-operation-unsupported");
+
+    // 4. Tamper on-disk agent-identity-snapshot.json: revoke_identity_grant,
+    //    revoke_identity_instance, apply_identity_authority, and admission MUST all
+    //    refuse `agent-identity-snapshot-changed` with ZERO file mutation (no laundering!).
+    let snap_path = dir.path().join(".swarm/agent-identity-snapshot.json");
+    let auth_path = dir.path().join(".swarm/agent-identity-authority.json");
+    let orig_snap = std::fs::read(&snap_path).expect("read original snap");
+    let orig_auth = std::fs::read(&auth_path).expect("read original auth");
+    let mut tampered: Value = serde_json::from_slice(&orig_snap).expect("parse snap");
+    tampered["revision"] = json!(9);
+    let tampered_bytes = serde_json::to_vec_pretty(&tampered).expect("encode tampered");
+    std::fs::write(&snap_path, &tampered_bytes).expect("write tampered snap");
+
+    assert_eq!(
+        store
+            .revoke_identity_grant(ADMIN_TOKEN, "grant-b", at, Some(9))
+            .unwrap_err()
+            .code(),
+        "agent-identity-snapshot-changed"
+    );
+    assert_eq!(
+        store
+            .revoke_identity_instance(ADMIN_TOKEN, "inst-b2", at, Some(9))
+            .unwrap_err()
+            .code(),
+        "agent-identity-snapshot-changed"
+    );
+    let mut snap2 = snap1.clone();
+    snap2.revision = 2;
+    assert_eq!(
+        store
+            .apply_identity_authority(
+                ADMIN_TOKEN,
+                &snap2,
+                &sc,
+                std::slice::from_ref(&root_p),
+                Some(1),
+                None,
+            )
+            .unwrap_err()
+            .code(),
+        "agent-identity-snapshot-changed"
+    );
+    // Admission also reports agent-identity-snapshot-changed (not SnapshotRevisionMismatch).
+    let req_b = Request {
+        schema: 1,
+        event_id: "ev-tampered-rev".to_owned(),
+        scope: sc.clone(),
+        grant_id: "grant-b".to_owned(),
+        operation: "tool.invoke".to_owned(),
+        resource: "tool/write-b".to_owned(),
+        content_digest: sha_hex('b'),
+    };
+    assert_eq!(
+        store
+            .with_identity_operation_admission(
+                AGENT_B_TOKEN,
+                &actor("agent-b", "service", "inst-b"),
+                "bind-b",
+                &sha_hex('b'),
+                &req_b,
+                at,
+                Some(1),
+                Some(1),
+                None,
+                |_| unreachable!("tampered snapshot must not admit"),
+            )
+            .unwrap_err()
+            .code(),
+        "agent-identity-snapshot-changed"
+    );
+    assert_eq!(std::fs::read(&snap_path).unwrap(), tampered_bytes);
+    assert_eq!(std::fs::read(&auth_path).unwrap(), orig_auth);
+
+    // 5. Restore untampered snapshot, bump Trust revision to 2 via config-apply:
+    //    revoke_identity_grant MUST refuse `agent-identity-authority-unavailable`
+    //    rather than silently re-stamping authority.trust_revision = 2.
+    std::fs::write(&snap_path, &orig_snap).expect("restore snap");
+    let bump_cfg = json!({
+        "schema_version": 1,
+        "event_id": "bump-trust-rev-2",
+        "expected_revision": 1,
+        "reason": "Bump trust revision to invalidate stale identity authority before revoke",
+        "policy": {
+            "mandate_ttl_seconds": 3600,
+            "unknown_reconcile_seconds": 0,
+            "evidence_retention_days": 365,
+            "require_separation": true
+        },
+        "delegation": {"max_depth": 1},
+        "identities": [
+            {"subject": "admin", "token": ADMIN_TOKEN, "integrity": 3, "roles": ["admin"]},
+            {"subject": "agent-b", "token": AGENT_B_TOKEN, "integrity": 1, "roles": ["requester"]},
+            {"subject": "agent-c", "token": AGENT_C_TOKEN, "integrity": 1, "roles": ["requester"]}
+        ]
+    });
+    store
+        .trust("config-apply", &serde_json::to_vec(&bump_cfg).unwrap(), ADMIN_TOKEN)
+        .expect("bump trust revision");
+    assert_eq!(
+        store
+            .revoke_identity_grant(ADMIN_TOKEN, "grant-b", at, Some(1))
+            .unwrap_err()
+            .code(),
+        "agent-identity-authority-unavailable"
+    );
+    assert_eq!(std::fs::read(&snap_path).unwrap(), orig_snap);
+    assert_eq!(std::fs::read(&auth_path).unwrap(), orig_auth);
+    store.close().expect("close store");
+}

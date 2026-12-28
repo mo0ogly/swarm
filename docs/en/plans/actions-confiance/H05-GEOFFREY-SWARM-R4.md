@@ -46,17 +46,19 @@ sequenceDiagram
 - **`rust/crates/swarm-engine/src/root_store/identity_commit.rs`** (re-exported via `root_store.rs` and `swarm-engine/src/lib.rs`):
   - Types: `IdentityAuthorityReceipt`, `IdentityOperationAdmission`, `MemoryUsageAdmission`, `IdentityCommitError<T>` (implementing `Display`, `Debug`, `std::error::Error`, `code()`, `safe_code_chain()`, `is_trust_authorization_refusal()`).
   - `RootStore` methods: `apply_identity_authority`, `revoke_identity_grant`, `revoke_identity_instance`, `with_identity_operation_admission`, `with_memory_usage_admission`.
-  - Check order under lock: physical `RootStore::instance()` -> Trust authentication `Source::Local(token)` **before** any revision check -> `actor.subject == caller_actor.principal.id` binding -> expected revisions -> snapshot + separate authority validation -> IA2.2 / M25+IA2.2 evaluation (and optional `Decision` / `MemoryUsageDecision` reuse) -> synchronous `sink`.
+  - Check order under lock: physical `RootStore::instance()` -> Trust authentication `Source::Local(token)` **before** any revision check -> `actor.subject == caller_actor.principal.id` binding -> expected Trust revision -> persisted `snapshot.revision` + `snapshot_digest` consistency check (before expected snapshot revision or any transition/revocation, preventing tampered snapshot laundering) -> explicit exclusion of `effect.execute` (`identity-commit-operation-unsupported`, routed exclusively through `TrustLoopbackEffectBridge`) -> IA2.2 / M25+IA2.2 evaluation (and optional `Decision` / `MemoryUsageDecision` reuse) -> synchronous `sink`.
+  - Initial snapshot record validation (`validate_agent_identity_snapshot`) on first `apply_identity_authority`, and refusal of `revoke_identity_grant` / `revoke_identity_instance` when `authority.trust_revision != st.revision` (`agent-identity-authority-unavailable`) rather than silently advancing `trust_revision`.
+  - `#[serde(deny_unknown_fields)]` across `Snapshot`, `Actor`, `Grant`, `Instance`, `Request`, `Decision`, `Principal`, `Scope`, and `Permission`.
 - **`rust/crates/swarm-cli/src/identity_commit.rs` and `rust/crates/swarm-cli/src/lib.rs`**:
   - New Linux product subcommand: `swarm-rust trust identity-commit apply|revoke-grant|revoke-instance|admit --root ROOT --input FILE|- [--json]`.
   - Strict JSON decoding (`deny_unknown_fields`) **before** opening Root (rejects free-text `"reason"` fields, `EXIT:2`, `trust_mutated: false`).
   - Bearer read strictly from `SWARM_TRUST_TOKEN` (`Zeroizing<String>`).
   - Preserves observations across output/flush failure (`Error::OutputAfterOutcome`, `ENOSPC` -> `"storage_unavailable"`), wrapper-safe `error.typed_causes()` traversal, structured markers in `--json` and text mode, aligned `HELP_FR`/`HELP_EN`.
 - **Tests & recipe**:
-  - 2 engine integration tests in `rust/crates/swarm-engine/tests/h05_geoffrey_swarm_r4_icommit.rs` + 1 engine M25+IA2.2 unit test in `rust/crates/swarm-engine/src/root_store/identity_commit.rs` (`root_store::identity_commit::tests`).
-  - 1 CLI unit test in `rust/crates/swarm-cli/src/identity_commit.rs` (`helpers_traverse_wrapped_cli_errors_without_dropping_observation`).
+  - 3 engine integration tests in `rust/crates/swarm-engine/tests/h05_geoffrey_swarm_r4_icommit.rs` + 1 engine M25+IA2.2 unit test in `rust/crates/swarm-engine/src/root_store/identity_commit.rs` (`root_store::identity_commit::tests`).
+  - 1 CLI unit test in `rust/crates/swarm-cli/src/identity_commit.rs` (`helpers_traverse_wrapped_cli_errors_without_dropping_observation`, including `IdentityCommitError::RefusedWithCleanup`).
   - 3 real-binary CLI + output-failure tests in `rust/crates/swarm-cli/tests/h05_geoffrey_swarm_r4_cli.rs`.
-  - Portable recipe `tools/verification/recipes/h05-geoffrey-swarm-r4.json` (5 steps, 12 tests including H05-R3 non-regression).
+  - Portable recipe `tools/verification/recipes/h05-geoffrey-swarm-r4.json` (5 steps, 13 tests including H05-R3 non-regression).
 
 ## Requirement Matrix
 
@@ -70,6 +72,7 @@ sequenceDiagram
 
 ## Explicit Limits
 
+- If a write failure occurs between `.swarm/agent-identity-snapshot.json` and `.swarm/agent-identity-authority.json` on an initial `apply` (`trust_publication: "identity-snapshot-recorded"`), the Root fails closed (`identity-commit-authority-incomplete`): the operator must inspect/restore a consistent pair or remove the orphaned file before re-running `apply` at the current Trust revision.
 - Size ceilings `MAX_IDENTITY_SNAPSHOT` (8 MiB) and `MAX_IDENTITY_AUTHORITY` (1 MiB) are technical JSON representation bounds, distinct from operator policy.
 - Shared `reserve_trust(false)` is a local single-host advisory lock, not a cross-host distributed transaction or OS confinement against same-UID malicious writers.
 - Strict post-quantum migration of `trust/public_evidence.rs` anchors (`ML-DSA-65` only without `Ed25519`/hybrid) is handled in a dedicated separate lot (`SWARM-TRUST-PQ-STRICT-R1`).

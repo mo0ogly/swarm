@@ -8,11 +8,12 @@
 //! - Strict `deny_unknown_fields` on every JSON input (rejects free-text
 //!   `"reason"` or extra fields before opening Root).
 //! - Bearer read strictly from `SWARM_TRUST_TOKEN` and zeroized on drop.
-//! - Preserves observed receipts/outcomes across `write_output` / `json_bytes`
-//!   failures (`Error::OutputAfterOutcome`, mapping `ENOSPC` to
-//!   `"storage_unavailable"`), exposes `trust_publication()`, traverses wrapped
-//!   `CliError` chains via `error.typed_causes()`, and emits safe structured
-//!   markers in both `--json` and text mode.
+//! - Preserves observed receipts/outcomes across `write_output` / JSON encoding
+//!   (`serde_json::to_vec_pretty`) failures (`Error::OutputAfterOutcome`, mapping
+//!   `ENOSPC` to `"storage_unavailable"`), exposes `trust_publication()`,
+//!   traverses wrapped `CliError` and `IdentityCommitError::RefusedWithCleanup`
+//!   chains via `error.typed_causes()`, and emits safe structured markers in both
+//!   `--json` and text mode.
 
 use crate::{write_output, Arguments, CliError};
 use serde::{Deserialize, Serialize};
@@ -196,11 +197,74 @@ pub enum Error {
 }
 
 impl Error {
+    fn admit_exit_code(cause: &IdentityCommitError<AdmitOutcome>) -> u8 {
+        if cause.is_trust_authorization_refusal() {
+            return 4;
+        }
+        match cause {
+            IdentityCommitError::Kernel(_)
+            | IdentityCommitError::TrustRevisionMismatch { .. }
+            | IdentityCommitError::SnapshotRevisionMismatch { .. }
+            | IdentityCommitError::CloseFailedAfterUse { .. } => 3,
+            IdentityCommitError::RefusedWithCleanup { primary, .. } => {
+                Self::admit_exit_code(primary)
+            }
+            _ => 2,
+        }
+    }
+
+    fn admit_observation(cause: &IdentityCommitError<AdmitOutcome>) -> serde_json::Value {
+        match cause {
+            IdentityCommitError::CloseFailedAfterUse { outcome, cause } => serde_json::json!({
+                "command": "admit",
+                "admitted": outcome.admitted,
+                "operation": outcome.operation,
+                "resource": outcome.resource,
+                "grant_id": outcome.grant_id,
+                "snapshot_revision": outcome.snapshot_revision,
+                "trust_revision": outcome.trust_revision,
+                "close_failed": true,
+                "close_code": cause.code(),
+                "trust_mutated": false,
+            }),
+            IdentityCommitError::TrustRevisionMismatch { expected, actual } => {
+                serde_json::json!({
+                    "command": "admit",
+                    "admitted": false,
+                    "expected_trust_revision": expected,
+                    "actual_trust_revision": actual,
+                    "trust_mutated": false,
+                })
+            }
+            IdentityCommitError::SnapshotRevisionMismatch { expected, actual } => {
+                serde_json::json!({
+                    "command": "admit",
+                    "admitted": false,
+                    "expected_snapshot_revision": expected,
+                    "actual_snapshot_revision": actual,
+                    "trust_mutated": false,
+                })
+            }
+            IdentityCommitError::RefusedWithCleanup { primary, cleanup } => {
+                let mut obs = Self::admit_observation(primary);
+                obs["cleanup_failed"] = serde_json::json!(true);
+                obs["cleanup_code"] = serde_json::json!(cleanup.code());
+                obs
+            }
+            other => serde_json::json!({
+                "command": "admit",
+                "admitted": false,
+                "reason": other.code(),
+                "trust_mutated": false,
+            }),
+        }
+    }
+
     pub(crate) fn code(&self) -> &'static str {
         match self {
             Self::InputInvalid { .. } => "identity-commit-input-invalid",
             Self::RootMutation { cause, .. } => {
-                if matches!(cause, RootStoreError::Trust(inner) if matches!(inner.as_ref(), swarm_engine::TrustError::Authorization)) {
+                if matches!(cause.trust_failure(), Some(swarm_engine::TrustError::Authorization)) {
                     "authorization_required"
                 } else {
                     cause.code()
@@ -228,7 +292,7 @@ impl Error {
         match self {
             Self::InputInvalid { .. } => 2,
             Self::RootMutation { cause, .. } => {
-                if matches!(cause, RootStoreError::Trust(inner) if matches!(inner.as_ref(), swarm_engine::TrustError::Authorization)) {
+                if matches!(cause.trust_failure(), Some(swarm_engine::TrustError::Authorization)) {
                     4
                 } else if matches!(
                     cause.code(),
@@ -242,19 +306,7 @@ impl Error {
                     2
                 }
             }
-            Self::Admit { cause } => {
-                if cause.is_trust_authorization_refusal() {
-                    4
-                } else {
-                    match cause {
-                        IdentityCommitError::Kernel(_)
-                        | IdentityCommitError::TrustRevisionMismatch { .. }
-                        | IdentityCommitError::SnapshotRevisionMismatch { .. } => 3,
-                        IdentityCommitError::CloseFailedAfterUse { .. } => 3,
-                        _ => 2,
-                    }
-                }
-            }
+            Self::Admit { cause } => Self::admit_exit_code(cause),
             Self::CloseAfterOutcome { .. } | Self::OutputAfterOutcome { .. } => 3,
         }
     }
@@ -270,10 +322,6 @@ impl Error {
 
     pub(crate) fn trust_state_may_be_recorded(&self) -> bool {
         self.trust_publication().is_some()
-            || matches!(
-                self,
-                Self::RootMutation { op, .. } if op.is_mutating() && matches!(self.trust_publication(), Some(_))
-            )
     }
 
     pub(crate) fn observation(&self) -> serde_json::Value {
@@ -288,44 +336,7 @@ impl Error {
                 "trust_publication": cause.trust_publication(),
                 "trust_state_may_be_recorded": cause.trust_publication().is_some(),
             }),
-            Self::Admit { cause } => match cause {
-                IdentityCommitError::CloseFailedAfterUse { outcome, cause } => serde_json::json!({
-                    "command": "admit",
-                    "admitted": outcome.admitted,
-                    "operation": outcome.operation,
-                    "resource": outcome.resource,
-                    "grant_id": outcome.grant_id,
-                    "snapshot_revision": outcome.snapshot_revision,
-                    "trust_revision": outcome.trust_revision,
-                    "close_failed": true,
-                    "close_code": cause.code(),
-                    "trust_mutated": false,
-                }),
-                IdentityCommitError::TrustRevisionMismatch { expected, actual } => {
-                    serde_json::json!({
-                        "command": "admit",
-                        "admitted": false,
-                        "expected_trust_revision": expected,
-                        "actual_trust_revision": actual,
-                        "trust_mutated": false,
-                    })
-                }
-                IdentityCommitError::SnapshotRevisionMismatch { expected, actual } => {
-                    serde_json::json!({
-                        "command": "admit",
-                        "admitted": false,
-                        "expected_snapshot_revision": expected,
-                        "actual_snapshot_revision": actual,
-                        "trust_mutated": false,
-                    })
-                }
-                other => serde_json::json!({
-                    "command": "admit",
-                    "admitted": false,
-                    "reason": other.code(),
-                    "trust_mutated": false,
-                }),
-            },
+            Self::Admit { cause } => Self::admit_observation(cause),
             Self::CloseAfterOutcome { op, outcome, cause } => {
                 let mut v = outcome.to_json(*op);
                 v["close_failed"] = serde_json::json!(true);
@@ -439,6 +450,34 @@ impl StdError for Error {
 pub(crate) fn error_links<'a>(
     e: &'a (dyn StdError + 'static),
 ) -> (Vec<String>, Vec<&'a (dyn StdError + 'static)>) {
+    if let Some(commit) = e.downcast_ref::<IdentityCommitError<AdmitOutcome>>() {
+        let mut labels = vec![commit.code().to_owned()];
+        let mut children: Vec<&'a (dyn StdError + 'static)> = Vec::new();
+        match commit {
+            IdentityCommitError::Refused(cause) => {
+                labels.push(cause.code().to_owned());
+                children.push(cause);
+            }
+            IdentityCommitError::Kernel(cause) => {
+                labels.push(cause.code().to_owned());
+                children.push(cause);
+            }
+            IdentityCommitError::RefusedWithCleanup { primary, cleanup } => {
+                labels.push(primary.code().to_owned());
+                labels.push(cleanup.code().to_owned());
+                children.push(primary.as_ref());
+                children.push(cleanup);
+            }
+            IdentityCommitError::CloseFailedAfterUse { cause, .. } => {
+                labels.push(cause.code().to_owned());
+                children.push(cause);
+            }
+            IdentityCommitError::NotInitialized
+            | IdentityCommitError::TrustRevisionMismatch { .. }
+            | IdentityCommitError::SnapshotRevisionMismatch { .. } => {}
+        }
+        return (labels, children);
+    }
     let Some(err) = e.downcast_ref::<Error>() else {
         return (Vec::new(), Vec::new());
     };
@@ -721,5 +760,37 @@ mod tests {
         assert_eq!(error_exit_code(&wrapped), Some(3));
         assert!(error_trust_state_may_be_recorded(&wrapped));
         assert_eq!(wrapped.trust_publication(), Some("recorded"));
+
+        // RefusedWithCleanup preserves BOTH primary revision/exit fields AND secondary cleanup cause.
+        let refused_cleanup = wrap(
+            Error::Admit {
+                cause: IdentityCommitError::RefusedWithCleanup {
+                    primary: Box::new(IdentityCommitError::SnapshotRevisionMismatch {
+                        expected: 2,
+                        actual: 3,
+                    }),
+                    cleanup: RootStoreError::Refused("lock-release-failed"),
+                },
+            },
+            true,
+        );
+        assert_eq!(error_exit_code(&refused_cleanup), Some(3));
+        let cleanup_obs = error_observation(&refused_cleanup).expect("cleanup observation");
+        assert_eq!(cleanup_obs["expected_snapshot_revision"], serde_json::json!(2));
+        assert_eq!(cleanup_obs["actual_snapshot_revision"], serde_json::json!(3));
+        assert_eq!(cleanup_obs["cleanup_failed"], serde_json::json!(true));
+        assert_eq!(cleanup_obs["cleanup_code"], serde_json::json!("lock-release-failed"));
+        let safe = refused_cleanup.safe_causes();
+        assert!(
+            safe.iter().any(|c| c.contains("lock-release-failed")),
+            "secondary cleanup cause must be preserved in safe_causes(): {safe:?}"
+        );
+        assert!(
+            refused_cleanup
+                .typed_causes()
+                .iter()
+                .any(|c| c.downcast_ref::<RootStoreError>().is_some_and(|r| r.code() == "lock-release-failed")),
+            "secondary cleanup RootStoreError must be preserved in typed_causes()"
+        );
     }
 }

@@ -32,7 +32,8 @@ use super::{
 use crate::{
     agent_identity_kernel::{
         evaluate_agent_identity, identity_digest, reuse_agent_identity_decision,
-        validate_agent_identity_transition, Actor, Authority, Caller, Decision, GoTime, Request,
+        validate_agent_identity_snapshot, validate_agent_identity_transition, Actor, Authority,
+        Caller, Decision, GoTime, Request,
         Snapshot,
     },
     agent_launch_error::AgentLaunchError,
@@ -334,7 +335,7 @@ impl<T: 'static> std::error::Error for IdentityCommitError<T> {
     }
 }
 
-/// Strictly decode JSON with unique keys and no unknown fields (via `T`'s
+/// Strictly decode bounded JSON with no unknown fields (via `T`'s
 /// `deny_unknown_fields`) and no trailing garbage.
 fn decode_strict<T: serde::de::DeserializeOwned>(
     bytes: &[u8],
@@ -346,6 +347,25 @@ fn decode_strict<T: serde::de::DeserializeOwned>(
         .map_err(|_| R::Refused(code))?;
     d.end().map_err(|_| R::Refused(code))?;
     Ok(value)
+}
+
+/// Verify that the persisted snapshot matches the persisted authority pin
+/// (`snapshot_revision` and canonical `snapshot_digest`). Refuses with
+/// `agent-identity-snapshot-changed` before any transition, revocation, or
+/// revision check so an on-disk snapshot tamper can never be laundered into
+/// trusted authority.
+fn verify_persisted_consistency(
+    snapshot: &Snapshot,
+    auth: &PersistedIdentityAuthority,
+) -> Result<(), R> {
+    if snapshot.revision != auth.snapshot_revision {
+        return Err(R::Refused("agent-identity-snapshot-changed"));
+    }
+    let digest = identity_digest(snapshot).map_err(|e| R::Refused(e.code()))?;
+    if digest != auth.snapshot_digest {
+        return Err(R::Refused("agent-identity-snapshot-changed"));
+    }
+    Ok(())
 }
 
 fn read_trust_state(store: &RootStore) -> Result<State, R> {
@@ -482,6 +502,9 @@ impl RootStore {
                 }
             }
             let existing = read_persisted_identity(self)?;
+            if let Some((prev, prev_auth)) = &existing {
+                verify_persisted_consistency(prev, prev_auth)?;
+            }
             let current_snap_rev = existing.as_ref().map(|(s, _)| s.revision).unwrap_or(0);
             if let Some(expected) = expected_snapshot_revision {
                 if current_snap_rev != expected {
@@ -491,9 +514,11 @@ impl RootStore {
             if snapshot.schema != 1 || snapshot.revision < 1 {
                 return Err(R::Refused("agent-identity-snapshot-invalid"));
             }
-            if let Some((prev, _)) = &existing {
-                validate_agent_identity_transition(prev, snapshot)
-                    .map_err(|e| R::Refused(e.code()))?;
+            match &existing {
+                Some((prev, _)) => validate_agent_identity_transition(prev, snapshot)
+                    .map_err(|e| R::Refused(e.code()))?,
+                None => validate_agent_identity_snapshot(snapshot)
+                    .map_err(|e| R::Refused(e.code()))?,
             }
             let digest = identity_digest(snapshot).map_err(|e| R::Refused(e.code()))?;
             let persisted = PersistedIdentityAuthority {
@@ -600,6 +625,10 @@ impl RootStore {
             trust::authentication::require_administrator(&actor).map_err(trust_failure)?;
             let (prev_snapshot, prev_auth) = read_persisted_identity(self)?
                 .ok_or(R::Refused("identity-commit-not-initialized"))?;
+            verify_persisted_consistency(&prev_snapshot, &prev_auth)?;
+            if prev_auth.trust_revision != st.revision {
+                return Err(R::Refused("agent-identity-authority-unavailable"));
+            }
             if let Some(expected) = expected_snapshot_revision {
                 if prev_snapshot.revision != expected {
                     return Err(R::Refused("identity-commit-snapshot-revision-mismatch"));
@@ -741,11 +770,18 @@ impl RootStore {
             let (snapshot, persisted_auth) = read_persisted_identity(self)
                 .map_err(IdentityCommitError::Refused)?
                 .ok_or(IdentityCommitError::NotInitialized)?;
+            if request.operation == "effect.execute" {
+                return Err(IdentityCommitError::Refused(R::Refused(
+                    "identity-commit-operation-unsupported",
+                )));
+            }
+            verify_persisted_consistency(&snapshot, &persisted_auth)
+                .map_err(IdentityCommitError::Refused)?;
             if let Some(expected) = expected_snapshot_revision {
-                if snapshot.revision != expected {
+                if persisted_auth.snapshot_revision != expected {
                     return Err(IdentityCommitError::SnapshotRevisionMismatch {
                         expected,
-                        actual: snapshot.revision,
+                        actual: persisted_auth.snapshot_revision,
                     });
                 }
             }
@@ -873,11 +909,13 @@ impl RootStore {
             let (snapshot, persisted_auth) = read_persisted_identity(self)
                 .map_err(IdentityCommitError::Refused)?
                 .ok_or(IdentityCommitError::NotInitialized)?;
+            verify_persisted_consistency(&snapshot, &persisted_auth)
+                .map_err(IdentityCommitError::Refused)?;
             if let Some(expected) = expected_snapshot_revision {
-                if snapshot.revision != expected {
+                if persisted_auth.snapshot_revision != expected {
                     return Err(IdentityCommitError::SnapshotRevisionMismatch {
                         expected,
-                        actual: snapshot.revision,
+                        actual: persisted_auth.snapshot_revision,
                     });
                 }
             }
@@ -1342,6 +1380,34 @@ mod tests {
                 },
             )
             .expect("independent memory target C succeeds while B is revoked");
+        assert_eq!(hits.load(Ordering::SeqCst), 2);
+
+        // Revoking the requester grant itself blocks target C without partial verdict.
+        store
+            .revoke_identity_grant(ADMIN_TOKEN, "grant-mem-req", at, Some(2))
+            .expect("revoke requester grant");
+        let err_req = store
+            .with_memory_usage_admission(
+                REQUESTER_TOKEN,
+                &work,
+                &launch,
+                &target_c,
+                &ids_c,
+                &requester_actor,
+                "",
+                "",
+                "bind-recv-c",
+                &sha_hex('e'),
+                at,
+                Some(1),
+                Some(3),
+                None,
+                |_| {
+                    hits.fetch_add(1, Ordering::SeqCst);
+                },
+            )
+            .unwrap_err();
+        assert_eq!(err_req.code(), "agent-identity-grant-inactive");
         assert_eq!(hits.load(Ordering::SeqCst), 2);
         store.close().expect("close store");
     }
