@@ -213,7 +213,9 @@
       tbody.append(trRow);
      }
      table.append(thead,tbody);
-     frag.append(table);
+     const wrap=el('div',undefined,'engine-settings-table-wrap');
+     wrap.append(table);
+     frag.append(wrap);
     }
     listOutput.replaceChildren(frag);
     listStatus.className='notice success';
