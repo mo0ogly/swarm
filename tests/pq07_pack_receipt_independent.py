@@ -1189,13 +1189,30 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-if __name__ == "__main__":
+def run_entrypoint(entry_fn, refused_prefix: str) -> int:
+    """Run a CLI entrypoint and render primary + secondary errors for VerificationError AND OSError.
+
+    Ensures an initial `OSError` (or any unexpected exception) whose unwinding attached
+    secondary close errors still surfaces every primary and secondary cause on stderr,
+    exits with code 2, and never emits PASS.
+    """
     try:
-        raise SystemExit(main())
-    except VerificationError as err:
+        return entry_fn()
+    except (VerificationError, OSError) as err:
         print(
-            f"PQ07_INDEPENDENT_VERIFICATION_REFUSED {format_verification_error(err)}",
+            f"{refused_prefix} {type(err).__name__}: {format_verification_error(err)}",
             file=sys.stderr,
             flush=True,
         )
-        raise SystemExit(2)
+        return 2
+    except Exception as err:
+        print(
+            f"{refused_prefix} {type(err).__name__}: {format_verification_error(err)}",
+            file=sys.stderr,
+            flush=True,
+        )
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(run_entrypoint(main, "PQ07_INDEPENDENT_VERIFICATION_REFUSED"))
