@@ -780,7 +780,7 @@ mod tests {
         assert_eq!(cleanup_obs["actual_snapshot_revision"], serde_json::json!(3));
         assert_eq!(cleanup_obs["cleanup_failed"], serde_json::json!(true));
         assert_eq!(cleanup_obs["cleanup_code"], serde_json::json!("lock-release-failed"));
-        let safe = refused_cleanup.safe_causes();
+        let safe = crate::safe_causes(&refused_cleanup);
         assert!(
             safe.iter().any(|c| c.contains("lock-release-failed")),
             "secondary cleanup cause must be preserved in safe_causes(): {safe:?}"
