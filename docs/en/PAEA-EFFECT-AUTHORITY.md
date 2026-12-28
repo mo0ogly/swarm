@@ -176,6 +176,7 @@ journal and revocation at final use. The isolated mandate and effect journal
 checks do not qualify that chain.
 
 Permanent recipe: `tools/verification/recipes/paea-git-promote-lease-rust.json`.
+The operator deadline test checks both orderings and all three combinations with missing inputs.
 It declares lease, mandate, intent and read checks, consumer typing and Rustdoc compilation.
 Its inventory is declarative, not a qualified native graph. An external Cargo
 target requires the existing held-mount admission context before Cargo starts;

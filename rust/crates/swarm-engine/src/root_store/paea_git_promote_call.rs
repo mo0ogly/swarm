@@ -2321,6 +2321,29 @@ mod reconcile_observation_tests {
 
 
 #[cfg(test)]
+mod promotion_command_deadlines {
+    use crate::managed_repository::combine_deadlines;
+    use std::time::{Duration, Instant};
+
+    /// Check both orderings and optional inputs of the Git runner. Only
+    /// the generic runner permits no lease. Promotion always supplies one.
+    #[test]
+    fn operator_and_lease_keep_the_earliest_deadline() {
+        let early = Instant::now();
+        let late = early + Duration::from_secs(1);
+        for (operator, lease, expected) in [
+            (Some(early), Some(late), Some(early)),
+            (Some(late), Some(early), Some(early)),
+            (None, Some(late), Some(late)),
+            (Some(early), None, Some(early)),
+            (None, None, None),
+        ] {
+            assert_eq!(combine_deadlines(operator, lease), expected);
+        }
+    }
+}
+
+#[cfg(test)]
 mod paea_publication_lease_guards {
     use super::effect::{decide_from_read, PublicationLease};
     use super::R;

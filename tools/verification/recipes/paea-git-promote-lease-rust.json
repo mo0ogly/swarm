@@ -63,12 +63,14 @@
         "-p",
         "swarm-engine",
         "--lib",
-        "managed_git_deadline_guards",
+        "root_store::paea_git_promote_call::promotion_command_deadlines::operator_and_lease_keep_the_earliest_deadline",
         "--",
+        "--exact",
         "--nocapture"
       ],
       "expected_exit": 0,
       "required_stdout": [
+        "test root_store::paea_git_promote_call::promotion_command_deadlines::operator_and_lease_keep_the_earliest_deadline ... ok",
         "1 passed; 0 failed"
       ],
       "required_stderr": []

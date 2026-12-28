@@ -196,6 +196,7 @@ parent et la révocation au dernier usage. Les essais isolés du mandat et
 du journal des effets ne vérifient pas cette chaîne.
 
 Recette permanente : `tools/verification/recipes/paea-git-promote-lease-rust.json`.
+Le témoin du délai opérateur vérifie les deux ordres et les trois combinaisons avec délai absent.
 Elle déclare les contrôles de bail, mandat, intention et lecture, le typage des consommateurs et
 la compilation Rustdoc. Son inventaire est déclaratif, pas le graphe natif qualifié.
 Pour une cible Cargo externe, utiliser le contexte d’admission/maintien de montage
