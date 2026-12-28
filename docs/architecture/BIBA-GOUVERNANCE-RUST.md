@@ -198,35 +198,55 @@ profondeur ; aucune normalisation historique Go ne remplace ces refus.
 Références : [Ed25519 / RFC8032](https://www.rfc-editor.org/rfc/rfc8032) et
 [vérification stricte dalek 2.2.0](https://docs.rs/ed25519-dalek/2.2.0/ed25519_dalek/struct.VerifyingKey.html#method.verify_strict).
 
-### Signature hybride des ancres — depuis le 8 décembre 2026
+### Signature post-quantique stricte des ancres — depuis le 28 décembre 2026 (`SWARM-TRUST-PQ-STRICT-R1`)
 
-Les nouvelles ancres ne sont plus signées en Ed25519 seul. Une ancre courante
-porte `schema_version` 2, le domaine `swarm-rust-public-evidence-v2` et une
-signature hybride de 3373 octets : Ed25519 puis ML-DSA-65 (FIPS 204), toutes
-deux exigées. La clé publique d'un enregistrement neuf fait 1984 octets. Les
-deux graines de la clé privée sont tirées séparément et restent en mémoire
-protégée, comme auparavant.
+Conformément à la décision post-quantique stricte du 28 décembre 2026 (qui prime
+sur l'objectif hybride antérieur du 8 décembre 2026), les ancres publiques Trust
+n'utilisent plus ni Ed25519 seul ni la combinaison hybride `ed25519+ml-dsa-65` :
 
-**Pont avec l'historique.** Les ancres antérieures (`schema_version` 1, domaine
-`…-v1`, clé de 32 octets) restent lisibles et vérifiables comme historique. Le
-verdict nomme toujours l'algorithme : `signature_algorithm` vaut
-`ed25519+ml-dsa-65` ou `ed25519`, et `post_quantum` vaut `false` pour une ancre
-antérieure à la règle. Un enregistrement de clé classique ne signe plus jamais
-(`sign` refuse l'autorisation). Schéma et forme de clé ne se mélangent pas : une
-signature classique présentée sous le schéma 2, ou une clé hybride sous le
-schéma 1, est refusée (`trust-public-anchor-binding`).
+- Une ancre courante porte `schema_version` **3**, le domaine
+  `swarm-rust-public-evidence-v3`, une clé publique pure `ML-DSA-65` (FIPS 204)
+  de **1952 octets** et une signature pure `ML-DSA-65` de **3309 octets**.
+- `evidence-key-prepare` tire une graine système unique de 32 octets (`Zeroizing`)
+  en mémoire non dumpable et ne dépend d'aucune primitive asymétrique pré-quantique
+  (`trust/public_evidence.rs` et `root_store/trust_evidence_runtime.rs` n'importent
+  plus ni `ed25519_dalek` ni `swarm_hybrid_signature` en code de production).
+- Le verdict de `public-verify` / `public-verify-checkpoint` rapporte toujours
+  `signature_algorithm: "ml-dsa-65"` et `post_quantum: true`.
 
-Une ancre hybride émise sur la chaîne courante fait le raccord : elle est
-vérifiée contre l'ancien point de contrôle classique, et la rétention remplace
-ce point de contrôle par l'ancre hybride, même à séquence égale. Dès qu'un point
-de contrôle hybride fait foi, une ancre classique est refusée
-(`trust-public-anchor-classical-after-hybrid`).
+**Refus sans effet des chaînes classiques, hybrides ou dégradées.**
+- Toute ancre ou tout `trusted_checkpoint` classique (`schema_version` 1, domaine
+  `…-v1` ou clé de 32 octets) est refusé avec `trust-public-anchor-prequantum-refused`.
+- Toute ancre ou tout `trusted_checkpoint` hybride (`schema_version` 2, domaine
+  `…-v2` ou clé de 1984 octets) est refusé avec `trust-public-anchor-hybrid-refused`.
+- Aucun pont de rétention ou de vérification depuis un checkpoint classique ou
+  hybride n'est accepté ; `PublicCheckpointRetention::retain` laisse l'état retenu
+  inchangé sur tout refus.
+- Les combinaisons mélangées ou rétrogradées (clé PQ présentée sous schéma 1/2,
+  signature classique/hybride réétiquetée schéma 3) sont refusées.
 
-Limites : la bibliothèque `ml-dsa` indique n'avoir jamais été auditée de façon
-indépendante ; l'exigence simultanée d'Ed25519 borne ce risque. Une ancre
-historique reste protégée par Ed25519 seul : son verdict l'indique, il ne la
-rend pas résistante à un attaquant quantique. Aucun essai sur le Root d'une
-mission en cours.
+**Conservation des enregistrements historiques sans droit actuel.**
+Les enregistrements `PublicKey` historiques déjà persistés dans
+`public_evidence_registry` (32 octets classiques ou 1984 octets hybrides) et
+leurs empreintes `key_id` restent lisibles et intacts sans suppression de clés ni
+de données. Ils ne confèrent plus aucun droit courant : `evidence-key-activate`,
+`public-anchor` et `sign` refusent `Authorization` sur toute clé non-PQ, tandis
+que `evidence-key-revoke` reste autorisé et que l'activation d'une nouvelle clé
+`ML-DSA-65` retire proprement l'ancienne clé active en statut `retired`.
+
+### Historique antérieur (supplanté le 28 décembre 2026) — Signature hybride du 8 décembre 2026
+
+Entre le 8 et le 28 décembre 2026, les ancres portaient `schema_version` 2, le
+domaine `swarm-rust-public-evidence-v2` et une signature hybride `ed25519+ml-dsa-65`
+de 3373 octets (clé publique de 1984 octets), avec pont depuis le schéma 1 Ed25519.
+Cette voie hybride et le repli classique sont désormais fermés.
+
+Limites : la bibliothèque `ml-dsa` (`=0.1.2`) indique n'avoir jamais été auditée
+de façon indépendante ; l'adoption stricte `ML-DSA-65` reflète la décision
+explicite du 28 décembre 2026 sans repli pré-quantique. Les autres modules hors
+`trust/public_evidence.rs` qui importent encore `ed25519-dalek` ou
+`swarm-hybrid-signature` dans le workspace font l'objet de lots de migration
+séparés. Aucun essai sur le Root d'une mission en cours.
 Ces primitives ne prouvent ni certification cryptographique, ni heure tierce,
 ni stockage physiquement immuable, ni complétude des événements collectés.
 

@@ -1,0 +1,124 @@
+{
+  "schema_version": 1,
+  "id": "swarm-trust-pq-strict-r1",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/*/Cargo.toml",
+    "rust/crates/*/src/**/*",
+    "rust/crates/swarm-engine/config/*.json",
+    "rust/crates/swarm-engine/tests/trust_pq_strict_r1.rs",
+    "rust/crates/swarm-engine/tests/trust_governance.rs",
+    "version_history.json",
+    "docs/architecture/BIBA-GOUVERNANCE-RUST.md",
+    "docs/en/BIBA-GOVERNANCE-RUST.md",
+    "docs/plans/actions-confiance/SWARM-TRUST-PQ-STRICT-R1.md",
+    "docs/en/plans/actions-confiance/SWARM-TRUST-PQ-STRICT-R1.md",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tools/verification/recipe.py",
+    "tools/verification/recipes/swarm-trust-pq-strict-r1.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "trust-pq-strict-r1-e2e",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-engine",
+        "--test",
+        "trust_pq_strict_r1",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test pq_strict_r1_01_public_anchor_is_pure_ml_dsa_65_v3_and_verifies_positive_and_tampered ... ok",
+        "test pq_strict_r1_02_refuses_classical_hybrid_and_downgraded_chains_without_effect ... ok",
+        "2 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "trust-governance-public-signatures",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-engine",
+        "--test",
+        "trust_governance",
+        "governance_public_signatures_checkpoints_and_revocation",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test governance_public_signatures_checkpoints_and_revocation ... ok",
+        "1 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "trust-public-evidence-pq-unit",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "trust::public_evidence::pq_strict_tests",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test trust::public_evidence::pq_strict_tests::bf25_checkpoint_event_requires_exact_independent_pq_prefix ... ok",
+        "test trust::public_evidence::pq_strict_tests::historical_classical_and_hybrid_records_stay_readable_in_registry_without_rights ... ok",
+        "test trust::public_evidence::pq_strict_tests::new_anchors_are_strict_ml_dsa_65_and_say_so ... ok",
+        "test trust::public_evidence::pq_strict_tests::schema_and_key_shape_cannot_be_mixed_or_downgraded ... ok",
+        "4 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "trust-evidence-runtime-pq-unit",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "root_store::trust_evidence_runtime::tests",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test root_store::trust_evidence_runtime::tests::pq_strict_runtime_preserves_historical_records_refuses_rights_and_rotates_to_ml_dsa_65 ... ok",
+        "1 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

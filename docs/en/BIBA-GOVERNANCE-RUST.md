@@ -127,33 +127,55 @@ verify in their historical interval; revoked pins refuse. An old offline pin
 cannot learn later revocation. See [RFC8032](https://www.rfc-editor.org/rfc/rfc8032)
 and [dalek 2.2.0 strict verification](https://docs.rs/ed25519-dalek/2.2.0/ed25519_dalek/struct.VerifyingKey.html#method.verify_strict).
 
-### Hybrid anchor signature — since 8 December 2026
+### Strict post-quantum anchor signatures — since 28 December 2026 (`SWARM-TRUST-PQ-STRICT-R1`)
 
-New anchors are no longer signed with Ed25519 alone. A current anchor carries
-`schema_version` 2, the `swarm-rust-public-evidence-v2` domain and a 3373-byte
-hybrid signature: Ed25519 then ML-DSA-65 (FIPS 204), both required. The public
-key of a new record is 1984 bytes. Both private seeds are drawn separately and
-stay in protected memory, as before.
+Under the strict post-quantum decision of 28 December 2026 (which supersedes the
+earlier 8 December 2026 hybrid target), Trust public evidence anchors use neither
+Ed25519 alone nor the hybrid `ed25519+ml-dsa-65` combination:
 
-**Bridge with history.** Earlier anchors (`schema_version` 1, the `…-v1`
-domain, a 32-byte key) stay readable and verifiable as history. The verdict
-always names the algorithm: `signature_algorithm` is `ed25519+ml-dsa-65` or
-`ed25519`, and `post_quantum` is `false` for an anchor older than the rule. A
-classical key record never signs again (`sign` refuses authorization). Schema
-and key shape cannot be mixed: a classical signature presented under schema 2,
-or a hybrid key under schema 1, is refused (`trust-public-anchor-binding`).
+- Current anchors carry `schema_version` **3**, the `swarm-rust-public-evidence-v3`
+  domain, a pure **1952-byte** `ML-DSA-65` (FIPS 204) public key, and a pure
+  **3309-byte** `ML-DSA-65` signature.
+- `evidence-key-prepare` draws a single 32-byte system entropy seed (`Zeroizing`)
+  in non-dumpable memory and has zero pre-quantum asymmetric crypto dependencies
+  (production code in `trust/public_evidence.rs` and
+  `root_store/trust_evidence_runtime.rs` imports neither `ed25519_dalek` nor
+  `swarm_hybrid_signature`).
+- Accepted `public-verify` / `public-verify-checkpoint` verdicts always report
+  `signature_algorithm: "ml-dsa-65"` and `post_quantum: true`.
 
-A hybrid anchor issued on the current chain is the bridge: it is verified
-against the older classical checkpoint, and retention replaces that checkpoint
-with the hybrid anchor, even at the same sequence. Once a hybrid checkpoint is
-trusted, a classical anchor is refused
-(`trust-public-anchor-classical-after-hybrid`).
+**Zero-effect refusal of classical, hybrid, or downgraded chains.**
+- Any classical anchor or `trusted_checkpoint` (`schema_version` 1, `…-v1` domain,
+  or 32-byte key) refuses with `trust-public-anchor-prequantum-refused`.
+- Any hybrid anchor or `trusted_checkpoint` (`schema_version` 2, `…-v2` domain,
+  or 1984-byte key) refuses with `trust-public-anchor-hybrid-refused`.
+- No verification or retention bridge from a classical or hybrid checkpoint is
+  permitted; `PublicCheckpointRetention::retain` leaves retained state untouched
+  on every refusal.
+- Mixed or downgraded shapes (PQ key under schema 1/2, classical/hybrid signature
+  relabelled as schema 3) refuse cleanly.
 
-Limits: the `ml-dsa` library states it has never been independently audited;
-requiring Ed25519 at the same time bounds that risk. A historical anchor is
-still protected by Ed25519 alone: its verdict says so, it does not make it
-resistant to a quantum attacker. Nothing was tried on the Root of a running
-mission.
+**Historical record preservation without active rights.**
+Previously persisted `PublicKey` records in `public_evidence_registry` (32-byte
+classical or 1984-byte hybrid) and their `key_id` digests remain readable and
+intact without deleting keys or data. They confer zero active rights:
+`evidence-key-activate`, `public-anchor`, and `sign` refuse `Authorization` on
+any non-PQ key, while `evidence-key-revoke` remains permitted and activating a
+fresh pure `ML-DSA-65` key cleanly rotates a legacy active key to `retired`.
+
+### Prior history (superseded 28 December 2026) — Hybrid signature of 8 December 2026
+
+Between 8 and 28 December 2026, anchors carried `schema_version` 2, the
+`swarm-rust-public-evidence-v2` domain, and a 3373-byte `ed25519+ml-dsa-65`
+hybrid signature (1984-byte public key) with a bridge from classical schema 1.
+That hybrid path and classical fallback are now closed.
+
+Limits: the `ml-dsa` (`=0.1.2`) library states it has never been independently
+audited; strict `ML-DSA-65` adoption implements the explicit 28 December 2026
+decision with zero pre-quantum fallback. Other crates/modules outside
+`trust/public_evidence.rs` that still import `ed25519-dalek` or
+`swarm-hybrid-signature` are migrated in separate bounded lots. Nothing was tried
+on the Root of a running mission.
 These primitives prove neither cryptographic certification, third-party time,
 physical immutability nor completeness of business collection.
 
