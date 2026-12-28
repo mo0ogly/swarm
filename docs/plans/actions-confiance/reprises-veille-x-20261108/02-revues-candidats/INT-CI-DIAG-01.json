@@ -1,0 +1,41 @@
+{
+  "id": "INT-CI-DIAG-01",
+  "prepared_at": "2026-11-10T09:02:57.203752+00:00",
+  "state": "PREPARED_OWNER_HISTORICAL_ATTRIBUTION_ACKNOWLEDGED_DEPENDENCY_REVIEW_PENDING",
+  "owner_thread": "01a1c096-b8c5-7f83-958c-067e5e3df101",
+  "coordinator_thread": "01a1b540-a5ad-76c2-b0e5-ac4187f04fd4",
+  "existing_consolidation_thread": "01a1bcf7-35c7-7943-8079-52ef453912ff",
+  "branch": "main",
+  "head": "1780611662c2e047b6e85bd8c4891fe44e6e84b7",
+  "candidate_source": "rust/crates/swarm-engine/src/native_diagnostics.rs",
+  "candidate_source_sha256": "61a5d7fa1a4c59c2c312d048c99535e9031a316758b624ce0fb1a0edf64629bd",
+  "diff_sha256": "166743c5879b75cfd4a349a0f512b0d1905aeb6b2ad33310d56dbb2e6f243301",
+  "references": {
+    "rust/crates/swarm-engine/src/native_diagnostics.rs": "61a5d7fa1a4c59c2c312d048c99535e9031a316758b624ce0fb1a0edf64629bd",
+    ".cache/project-ci-authority/c2-l_i9t0bw/diagnostics9.stdout": "2acdfb4279f05f4d83be3cb6d1ef6a0c0ee2f600bace821740be5e3614782b2f",
+    ".cache/project-ci-authority/c2-l_i9t0bw/compile9-inputs.json": "6b8ad06c9f27768ecdf8cbc900efc5cc59129c9c9a2838fd817524af8b24c4ef",
+    ".cache/project-ci-authority/c2-l_i9t0bw/compile9-sources.tar.gz": "ffcb3bb87fa01a5ad546d27bdc15bcc634064eeb87e3209f43a9e0517ff36cec",
+    ".cache/project-ci-authority/c2-l_i9t0bw/final-index.json": "6a36341435098c9b313a1fe25c6f0ef473a5904df8432767da8b48f279b16eda",
+    ".cache/project-ci-authority/js-version-20261110/connected-20261110T065948Z/result.json": "59c18e2a89b878dd8f1bd8886f8b9a6249c188bbda56ef14aaff9393c987aa9c"
+  },
+  "source_comparison": {
+    "compile9": "exact_equal_current",
+    "372": "exact_equal_current",
+    "374": "exact_equal_current"
+  },
+  "proof_scope": "21 historical named diagnostics tests including2held guard regressions; actual stdout read, no execution this turn. Historical full-source environment is not a minimal HEAD-only candidate qualification.",
+  "ui_status_snapshot": " M docs/WORKBENCH-DESIGN.md\n M docs/en/WORKBENCH-DESIGN.md\n M locales/en.json\n M tests/version_dialog_preferences_ui.cjs\n M version_history.json\n M web/cockpit-native-read.js\n M web/i18n-en.js\n M web/trust-native.js\n",
+  "index_at_read": [],
+  "limits": "Current main changed since374; whole dirty tree remains foreign/mixed. Need owner confirmation and dependent-interface compatibility review before selecting exact patch. No tests/build/restart/commit/push/merge authorized by this preparation. Billing deferred.",
+  "transmission": {
+    "sent_to_existing_thread": "01a1c096-b8c5-7f83-958c-067e5e3df101",
+    "turn_id": "01a1c4b2-62e5-7d42-a990-77113e8ba801",
+    "state": "ACKNOWLEDGED_HISTORICAL_ATTRIBUTION_NO_ACTIVE_SOURCE_WRITE",
+    "last_cursor": "85b93623-652d-4494-a52d-380ef37d59cf:568",
+    "observed_at": "2026-11-10T09:09:20.456814+00:00",
+    "scope": "acknowledgement only, no tools or execution requested",
+    "resume": "Read same turn final reply before marking owner confirmed; do not redispatch or start integration.",
+    "checks": "all retained reference hashes match; candidate file matches test9/372/374 archive; links and diff whitespace pass; index unchanged empty; HEAD unchanged178061166.",
+    "acknowledgement": "Owner message to Swarm00 confirms historical native_diagnostics.rs attribution, no active write and no integration started; newer human UI task takes separate bounded ownership."
+  }
+}

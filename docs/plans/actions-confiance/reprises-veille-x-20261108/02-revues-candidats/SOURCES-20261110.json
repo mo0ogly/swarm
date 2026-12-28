@@ -1,0 +1,146 @@
+{
+  "date_context": "2026-11-10 Europe/Paris",
+  "head": "a28bade231bd41f48a4ba264aa1f8b24f241f399",
+  "branch": "main",
+  "compatibility_path": "/home/fpizzi/Documents/ChatGPT/swarm",
+  "scope": "Empreintes en fin de lecture ciblée, pas inventaire de build ni preuve de stabilité pendant toute la lecture. Aucune recette exécutée.",
+  "sources": [
+    {
+      "path": "tools/agent-workflows/CONTRACT.md",
+      "sha256": "877b89a230d830024e068d131d2d2eb2eb27f19137f3dc1bc27b98ba9bc70557"
+    },
+    {
+      "path": "docs/plans/actions-confiance/reprises-veille-x-20261108/STRATEGIE.md",
+      "sha256": "e7ee29760085111279b67407e7c0550faf33a0750e21a5b342b368a3397e3dd2"
+    },
+    {
+      "path": "docs/plans/actions-confiance/reprises-veille-x-20261108/CONCURRENCE.md",
+      "sha256": "8b007f763959704a82e8d0bba6411f9fc300613b205f8f601009d0e046c292cb"
+    },
+    {
+      "path": "docs/plans/actions-confiance/reprises-veille-x-20261108/DISCUSSIONS.json",
+      "sha256": "b181a1912c6a8412b723bb9b793d155c2619e1f4901510a6ec3540b3736502db"
+    },
+    {
+      "path": "docs/plans/actions-confiance/reprises-veille-x-20261108/02-revues-candidats/CONTEXTE.md",
+      "sha256": "68d1674c0359010ad0ca00e2651243e85e9ef6a594eaf4bb4cd03ded74caf5bb"
+    },
+    {
+      "path": "docs/plans/actions-confiance/reprises-veille-x-20261108/02-revues-candidats/ANALYSE-N4-NUIT.md",
+      "sha256": "aadfe16f8317d4dc8c006f07ba6f535eaf9beea76f028586db987ad7d677dd11"
+    },
+    {
+      "path": "docs/plans/actions-confiance/GIETH-REVUE-V1-V2-CADRAGE.md",
+      "sha256": "13065b01239967b80faafb3a1b527dc48bd51ab2e83bf49b5d808a5396bfea1c"
+    },
+    {
+      "path": "docs/plans/actions-confiance/PROJECT-CI-AUTHORITY.md",
+      "sha256": "99107cc892ba6f9587a5023122143b091363cbfc682f1ecc26e4955df0e177ad"
+    },
+    {
+      "path": "docs/architecture/REVIEW-EVIDENCE.md",
+      "sha256": "e6f7cc6b0fb87bbdc5f7664642bdfe871d3e6c69882d97afee5d978bec9194f7"
+    },
+    {
+      "path": "docs/architecture/NATIVE-REVIEWER.md",
+      "sha256": "82ff507e2a00f627b9c05b14694e41e5714245d495bc744ebae9389f53121208"
+    },
+    {
+      "path": "rust/crates/swarm-engine/src/root_store/task_validation/input_inventory.rs",
+      "sha256": "ec5a5e9ff93502ed5ca9c8a02c60e6cddaaa60bbfb30155339324b14f160e0c5"
+    },
+    {
+      "path": "rust/crates/swarm-engine/src/root_store/task_validation/review_candidate.rs",
+      "sha256": "af61497203cb3791eb232fbbc45acfbe75a98196d09b7d2bb20d113c22493f25"
+    },
+    {
+      "path": "rust/crates/swarm-engine/src/root_store/task_validation/review_refresh.rs",
+      "sha256": "bc96e376b9e7e504d50aae9a2a9c08044650d6bb6b843d94a5e6241e5095fbf2"
+    },
+    {
+      "path": "rust/crates/swarm-engine/src/root_store/task_validation/managed_execution.rs",
+      "sha256": "4ebe6fb588f501821946e288942474689e6a71ff7d47b6233058f010131b187c"
+    },
+    {
+      "path": "rust/crates/swarm-engine/src/root_store/task_validation/source_policy.rs",
+      "sha256": "4e407c296fd19d932f5a9e8c9fac035bb8760f5f6cb05582b72c70826a51248f"
+    },
+    {
+      "path": "rust/crates/swarm-engine/src/root_store/managed_publication/writer.rs",
+      "sha256": "273d2e6fcdf70454f02f518fbfebbdb1eccfc550aa9e174e40db6c11f66f90cf"
+    },
+    {
+      "path": "rust/crates/swarm-engine/src/validation_method.rs",
+      "sha256": "c72eeef532880c948e1c0211c4a87a2b8991ca98cdd3bbb87f89f9d9fde68b1a"
+    },
+    {
+      "path": "rust/crates/swarm-engine/src/validation_method_store.rs",
+      "sha256": "fbcd42cdd8fcb3cb52197c0fe84810f12ddf2191335c32c96b9d9bf6c1483719"
+    },
+    {
+      "path": "tools/verification/recipes/gieth-review-refresh.json",
+      "sha256": "e1d31850388a8f9c700f18961955b867ffebfb51402e9ae0b412e13496e74c50"
+    },
+    {
+      "path": "tools/verification/recipes/project-ci-authority.json",
+      "sha256": "dd35d57744f9a40c380872fc4ae4f035dc1f6538569d68ba7ba90b34ec4e5e3d"
+    },
+    {
+      "path": "docs/communication/x-swarm-20261107/lot14-x-sources.json",
+      "sha256": "4ac5d28fdc108a20b24459306973a5a49d29d01bb1c8d7fc0291432214e1e8d4"
+    },
+    {
+      "path": "docs/communication/x-swarm-20261107/lot15-x-sources.json",
+      "sha256": "474d1a2df6d9af15889a66e1b7f875cfa6ecea10dc56a1e4a65ddf2b8e205e65"
+    },
+    {
+      "path": "docs/plans/actions-confiance/reprises-veille-x-20261108/03-resultats-inconnus/ETAT-BF-L0-C.md",
+      "sha256": "363c134eb11aa49e2cbebde6f76a3dd5b7f6ca4ab63d5164b69382add7210eee"
+    },
+    {
+      "path": "docs/plans/actions-confiance/reprises-veille-x-20261108/03-resultats-inconnus/ARBITRAGE-CD01-C3P.md",
+      "sha256": "4fe33f044895bdd265132e0875e56ada1c52532ef327dcbfa309b0c6395f5ee5"
+    },
+    {
+      "path": ".cache/gieth-fix-20261108/run-03/result.json",
+      "sha256": "95bc3388b2a6301afbf3575043e1a95e3841656182e893ea934241f588c9d5ec"
+    },
+    {
+      "path": ".cache/gieth-fix-20261108/flow-03/result.json",
+      "sha256": "3ee6e1b7d6289f89d665dbbad967967b10b96c6448c3b47d64f2aa450362861b"
+    },
+    {
+      "path": ".cache/project-ci-authority/c2-l_i9t0bw/recipe-final-372-capacity26/result.json",
+      "sha256": "8fbf704d4a5b36154cdbd1a13e0b18dc163193b56689f3419728c4e4d709b37b"
+    },
+    {
+      "path": ".cache/project-ci-authority/c2-l_i9t0bw/ci-61bf7062d6404e718dc16a107b368d1e/result.json",
+      "sha256": "e4734b3c4837c487b40ea1ff39d11fdefa9cab9c8940a9e9f13c8e2603b3dc3c"
+    },
+    {
+      "path": ".cache/project-ci-authority/c2-l_i9t0bw/gi-final-readonly-review.json",
+      "sha256": "0101498f0356af9191dda46060de9aab5efabc12c22e61107196f3d2b8cebfb8"
+    },
+    {
+      "path": ".cache/ui-version-20261109/status373.json",
+      "sha256": "7b7c849134639a212dff7da837b0129294f7a763550bb2a115291bc4bc6f9ea6"
+    },
+    {
+      "path": ".cache/ui-version-20261109/gi-final373/result.json",
+      "sha256": "6dba6b0d0db97bdadb880ceb76a49452b46ec718ce256c0f9a8e51c3e48500a5"
+    },
+    {
+      "path": ".cache/ui-version-20261109/gi-final373/comparison.json",
+      "sha256": "377a12e4024dd4248290c09e4e734978f539029efb8df982702f9a847fbdb52c"
+    }
+  ],
+  "runtime_observation": {
+    "historical_pid_373": 2336522,
+    "historical_pid_present": false,
+    "observed_pid": 2516827,
+    "observed_exe": "/home/fpizzi/Documents/ChatGPT/swarm/bin/swarm",
+    "observed_exe_sha256": "d4caa771eefebe0d404b3767b7c413a2207cfd034071008475ec83982a354822",
+    "version": "NOT ESTABLISHED",
+    "scope": "Lecture /proc seule, pas appel API ou exécution du binaire, aucun effet fonctionnel actuel établi."
+  }
+}
