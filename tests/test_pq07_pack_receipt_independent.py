@@ -1,43 +1,42 @@
 #!/usr/bin/env python3
-"""Storage-admission, Git-fchdir, and TOCTOU refusal witnesses for PQ 07 independent verifier.
+"""Storage-admission, Git-fchdir, TOCTOU, and descriptor-anchored cleanup witnesses for PQ 07.
 
 Runs under `python3 -O` with zero `assert` statements and verifies against the
 real admitted external storage policy (`~/.config/swarm/recipe-storage.json`).
-Both the witness sandbox directory and any optional `--report-out-env` JSON report
-are created and written strictly via admitted `SWARM2` directory descriptors
-(`admit_and_create_external_output` / `write_admitted_external_file`), never via
-lexical path containment alone.
+Sandbox creation, optional `--report-out-env` report writing, and recursive
+sandbox cleanup all operate strictly through admitted `SWARM2` directory
+descriptors (`dir_fd`, `O_NOFOLLOW`, `st_dev == vol_dev`), verifying directory
+identity `(st_dev, st_ino)` through cleanup, preserving any replacement
+directory, and propagating cleanup/close errors BEFORE emitting PASS (while
+retaining any primary failure cause).
 
-Covers 8 cases:
+Covers 9 cases:
 1. Positive witness on the admitted external volume (`created_via_parent_dir_fd`,
    `admitted_before_mkdir`, `descriptors_held_through_readback`, `git_children_bound_via_fchdir_fd`).
 2. Refusal of static out-of-volume output path BEFORE any directory creation.
 3. Refusal of symlinked ancestor inside the volume pointing outside the volume
    BEFORE any directory creation on the target.
 4. Refusal of dynamic TOCTOU path swap AFTER parent admission and BEFORE
-   `os.mkdir(..., dir_fd=parent_fd)`: zero writes outside `SWARM2` AND zero leaf
-   created inside the renamed parent.
-5. Refusal of dynamic path swap AFTER `mkdirat`: zero writes outside `SWARM2`
-   and refusal before writing scratch/report.
+   `os.mkdir(..., dir_fd=parent_fd)`.
+5. Refusal of dynamic path swap AFTER `mkdirat`.
 6. Refusal of unresolved `{SWARM_PQ07_*}` placeholder and unset env var.
-7. Git child descriptor binding (`fchdir(repo_fd)`): (a) dynamic path swap of a Git
-   repo directory before `git init`/`index-pack` refuses before spawning Git with
-   zero writes outside `SWARM2`; (b) even if the pathname of an admitted `repo_fd`
-   is swapped to a symlink outside `SWARM2`, `_run_git_in_admitted_fd` (`git init` +
-   `index-pack`) writes strictly inside the admitted `SWARM2` inode with zero writes
-   outside `SWARM2`.
-8. Descriptor-anchored work-directory and optional report file admission:
-   valid write/readback on `SWARM2`, followed by static out-of-volume refusal,
-   symlink parent refusal, and dynamic TOCTOU parent path swap refusal before writing
-   any bytes outside `SWARM2` or inside the renamed parent.
+7. Git child descriptor binding (`fchdir(repo_fd)`) + pre-spawn path-swap refusal.
+8. Descriptor-anchored optional report writer (`write_admitted_external_file`)
+   valid write/readback + static/symlink/TOCTOU refusals.
+9. Descriptor-anchored cleanup (`remove_admitted_tree`): (a) valid recursive
+   cleanup including symlink to outside without touching outside target;
+   (b) identity-mismatch refusal preserving a replacement directory intact;
+   (c) cleanup error propagation (`EACCES`) refusing instead of ignoring errors
+   before any PASS.
 """
 
 import argparse
 import ast
+import errno
 import json
 import os
 import secrets
-import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -64,9 +63,104 @@ def verify_zero_asserts_in_ast(script_paths: list[Path]) -> dict:
     return counts
 
 
-def _outside_tmp_snapshot(outside_root: Path, marker: str) -> set[str]:
-    """Return entries under `outside_root` matching `marker` without writing there."""
-    return {p.name for p in outside_root.iterdir() if marker in p.name}
+def remove_admitted_tree(
+    parent_fd: int,
+    name: str,
+    expected_stat: os.stat_result,
+    vol_dev: int,
+) -> None:
+    """Recursively remove one admitted directory strictly via `parent_fd` without ignoring errors.
+
+    Purpose: verify `(st_dev, st_ino)` identity against `expected_stat` and `vol_dev`
+    before opening and before `rmdir`, never follow symlinks, preserve any replacement
+    directory or symlink untouched on mismatch, and propagate every removal or close error.
+    """
+    require(name not in ("", ".", "..") and "/" not in name, "storage-cleanup-name-invalid", name)
+    require(os.fstat(parent_fd).st_dev == vol_dev, "storage-cleanup-parent-wrong-device", name)
+
+    try:
+        lstat_before = os.lstat(name, dir_fd=parent_fd)
+    except OSError as exc:
+        raise mod.VerificationError(
+            f"storage-cleanup-lstat-failed: {name} (errno={exc.errno})"
+        ) from exc
+
+    if stat.S_ISLNK(lstat_before.st_mode) or not stat.S_ISDIR(lstat_before.st_mode):
+        raise mod.VerificationError(f"storage-cleanup-identity-mismatch: {name} (not-dir)")
+    if lstat_before.st_dev != vol_dev or (lstat_before.st_dev, lstat_before.st_ino) != (
+        expected_stat.st_dev,
+        expected_stat.st_ino,
+    ):
+        raise mod.VerificationError(
+            f"storage-cleanup-identity-mismatch: {name} "
+            f"({lstat_before.st_dev},{lstat_before.st_ino}) != "
+            f"({expected_stat.st_dev},{expected_stat.st_ino})"
+        )
+
+    try:
+        dir_fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+    except OSError as exc:
+        raise mod.VerificationError(
+            f"storage-cleanup-open-failed: {name} (errno={exc.errno})"
+        ) from exc
+
+    primary: BaseException | None = None
+    try:
+        opened_stat = os.fstat(dir_fd)
+        if opened_stat.st_dev != vol_dev or (opened_stat.st_dev, opened_stat.st_ino) != (
+            expected_stat.st_dev,
+            expected_stat.st_ino,
+        ):
+            raise mod.VerificationError(f"storage-cleanup-identity-mismatch: {name} (opened)")
+
+        for entry in os.listdir(dir_fd):
+            entry_stat = os.lstat(entry, dir_fd=dir_fd)
+            if stat.S_ISDIR(entry_stat.st_mode) and not stat.S_ISLNK(entry_stat.st_mode):
+                if entry_stat.st_dev != vol_dev:
+                    raise mod.VerificationError(
+                        f"storage-cleanup-child-wrong-device: {name}/{entry}"
+                    )
+                remove_admitted_tree(dir_fd, entry, entry_stat, vol_dev)
+            else:
+                try:
+                    os.unlink(entry, dir_fd=dir_fd)
+                except OSError as exc:
+                    raise mod.VerificationError(
+                        f"storage-cleanup-failed: unlink {name}/{entry} (errno={exc.errno})"
+                    ) from exc
+    except BaseException as exc:
+        primary = exc
+        raise
+    finally:
+        try:
+            os.close(dir_fd)
+        except OSError as exc:
+            if primary is None:
+                raise mod.VerificationError(
+                    f"storage-cleanup-close-failed: {name} (errno={exc.errno})"
+                ) from exc
+
+    # Re-verify identity immediately before rmdir so a replacement directory is preserved.
+    try:
+        lstat_rmdir = os.lstat(name, dir_fd=parent_fd)
+    except OSError as exc:
+        raise mod.VerificationError(
+            f"storage-cleanup-lstat-before-rmdir-failed: {name} (errno={exc.errno})"
+        ) from exc
+    if (
+        stat.S_ISLNK(lstat_rmdir.st_mode)
+        or not stat.S_ISDIR(lstat_rmdir.st_mode)
+        or lstat_rmdir.st_dev != vol_dev
+        or (lstat_rmdir.st_dev, lstat_rmdir.st_ino) != (expected_stat.st_dev, expected_stat.st_ino)
+    ):
+        raise mod.VerificationError(f"storage-cleanup-identity-mismatch: {name} (before-rmdir)")
+
+    try:
+        os.rmdir(name, dir_fd=parent_fd)
+    except OSError as exc:
+        raise mod.VerificationError(
+            f"storage-cleanup-failed: rmdir {name} (errno={exc.errno})"
+        ) from exc
 
 
 def main() -> int:
@@ -109,7 +203,8 @@ def main() -> int:
         sandbox, args.storage_policy
     )
     vol_dev = sandbox_admission["volume_dev"]
-    owned: list[tuple[str, int]] = [("vfd", vfd), ("wp_fd", wp_fd), ("sandbox_fd", sandbox_fd)]
+    sandbox_stat = os.fstat(sandbox_fd)
+    sandbox_fd_open = True
     primary: BaseException | None = None
 
     results: dict = {
@@ -175,7 +270,7 @@ def main() -> int:
         }
 
         # Case 2: Static out-of-volume refusal BEFORE any directory creation.
-        outside_static = outside_probe_parent / f"pq07-r4-static-refusal-{nonce}"
+        outside_static = outside_probe_parent / f"pq07-r5-static-refusal-{nonce}"
         require(not outside_static.exists(), "case2-outside-preexisted")
         proc_static = subprocess.run(
             [
@@ -210,7 +305,7 @@ def main() -> int:
         # Case 3: Symlink ancestor inside SWARM2 pointing outside SWARM2 refused before mkdir.
         os.symlink(str(outside_probe_parent), "escape-link", dir_fd=sandbox_fd)
         escape_link = sandbox / "escape-link"
-        leaf_symlink = f"pq07-r4-symlink-refusal-{nonce}"
+        leaf_symlink = f"pq07-r5-symlink-refusal-{nonce}"
         outside_via_link = outside_probe_parent / leaf_symlink
         require(not outside_via_link.exists(), "case3-outside-preexisted")
         proc_sym = subprocess.run(
@@ -243,7 +338,7 @@ def main() -> int:
         os.mkdir("toctou-parent", mode=0o700, dir_fd=sandbox_fd)
         toctou_parent = sandbox / "toctou-parent"
         toctou_parent_moved = sandbox / "toctou-parent-moved"
-        leaf_toctou = f"pq07-r4-toctou-refusal-{nonce}"
+        leaf_toctou = f"pq07-r5-toctou-refusal-{nonce}"
         outside_toctou_leaf = outside_probe_parent / leaf_toctou
         require(not outside_toctou_leaf.exists(), "case4-outside-preexisted")
 
@@ -283,7 +378,7 @@ def main() -> int:
         os.mkdir("race-parent", mode=0o700, dir_fd=sandbox_fd)
         race_parent = sandbox / "race-parent"
         race_parent_moved = sandbox / "race-parent-moved"
-        leaf_race = f"pq07-r4-post-mkdir-swap-{nonce}"
+        leaf_race = f"pq07-r5-post-mkdir-swap-{nonce}"
         outside_race_leaf = outside_probe_parent / leaf_race
         require(not outside_race_leaf.exists(), "case5-outside-preexisted")
 
@@ -366,11 +461,8 @@ def main() -> int:
         }
 
         # Case 7: Git child fchdir(repo_fd) binding + dynamic path-swap refusal before git init/index-pack.
-        # 7a: Swap `dst` to a symlink pointing outside SWARM2 right before git init; verify refusal
-        # BEFORE spawning git and zero writes in `/tmp`.
         os.mkdir("git-toctou-parent", mode=0o700, dir_fd=sandbox_fd)
         git_out = sandbox / "git-toctou-parent" / "git-out"
-        outside_before_7a = set(os.listdir(outside_probe_parent))
 
         def swap_git_dst_before_init(fmt: str, fmt_fd: int, _repo_fds: dict) -> None:
             if fmt == "sha1":
@@ -403,9 +495,6 @@ def main() -> int:
             "case7a-git-wrote-outside-volume",
         )
 
-        # 7b: Direct fchdir(repo_fd) confinement proof: even when the pathname of an admitted
-        # directory on SWARM2 is replaced by a symlink pointing to `/tmp`, `_run_git_in_admitted_fd`
-        # executes `git init --bare .` strictly inside the admitted SWARM2 inode, never `/tmp`.
         os.mkdir("fchdir-proof", mode=0o700, dir_fd=sandbox_fd)
         fchdir_fd = os.open(
             "fchdir-proof", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=sandbox_fd
@@ -427,7 +516,6 @@ def main() -> int:
                 env=git_env,
                 check=True,
             )
-            # HEAD must exist in the admitted SWARM2 inode (`fchdir-proof-moved`), NEVER in `/tmp`.
             require(
                 (sandbox / "fchdir-proof-moved" / "HEAD").is_file(),
                 "case7b-head-missing-in-admitted-inode",
@@ -446,8 +534,7 @@ def main() -> int:
             "outside_volume_untouched": True,
         }
 
-        # Case 8: Descriptor-anchored optional report writer (`write_admitted_external_file`)
-        # valid witness on SWARM2 + static outside refusal + symlink parent refusal + dynamic TOCTOU swap.
+        # Case 8: Descriptor-anchored optional report writer (`write_admitted_external_file`).
         os.mkdir("report-valid-parent", mode=0o700, dir_fd=sandbox_fd)
         valid_rep = sandbox / "report-valid-parent" / "valid-report.json"
         written_path, written_sha = mod.write_admitted_external_file(
@@ -455,7 +542,7 @@ def main() -> int:
         )
         require(written_path == valid_rep and len(written_sha) == 64, "case8-valid-write-failed")
 
-        outside_rep = outside_probe_parent / f"pq07-r4-report-outside-{nonce}.json"
+        outside_rep = outside_probe_parent / f"pq07-r5-report-outside-{nonce}.json"
         caught_rep_out = None
         try:
             mod.write_admitted_external_file(outside_rep, b"{}\n", args.storage_policy)
@@ -468,7 +555,7 @@ def main() -> int:
         require(not outside_rep.exists(), "case8-wrote-outside-static")
 
         caught_rep_sym = None
-        outside_rep_sym = outside_probe_parent / f"pq07-r4-report-sym-{nonce}.json"
+        outside_rep_sym = outside_probe_parent / f"pq07-r5-report-sym-{nonce}.json"
         try:
             mod.write_admitted_external_file(
                 escape_link / outside_rep_sym.name, b"{}\n", args.storage_policy
@@ -482,7 +569,7 @@ def main() -> int:
         require(not outside_rep_sym.exists(), "case8-wrote-outside-symlink")
 
         os.mkdir("report-toctou-parent", mode=0o700, dir_fd=sandbox_fd)
-        rep_toctou_name = f"pq07-r4-report-toctou-{nonce}.json"
+        rep_toctou_name = f"pq07-r5-report-toctou-{nonce}.json"
         outside_rep_toctou = outside_probe_parent / rep_toctou_name
 
         def swap_report_parent(_pfd: int, _fpath: Path) -> None:
@@ -524,22 +611,115 @@ def main() -> int:
             "outside_volume_untouched": True,
         }
 
+        # Case 9: Descriptor-anchored cleanup (`remove_admitted_tree`):
+        # 9a: Valid recursive cleanup (including symlink to `/tmp` unlinked without touching `/tmp`).
+        os.mkdir("cleanup-valid", mode=0o700, dir_fd=sandbox_fd)
+        cv_stat = os.lstat("cleanup-valid", dir_fd=sandbox_fd)
+        cv_fd = os.open("cleanup-valid", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=sandbox_fd)
+        try:
+            os.mkdir("nested", mode=0o700, dir_fd=cv_fd)
+            mod._write_exclusive_fd(cv_fd, "data.txt", b"ok\n", vol_dev)
+            os.symlink(str(outside_probe_parent), "outside-link", dir_fd=cv_fd)
+        finally:
+            os.close(cv_fd)
+        remove_admitted_tree(sandbox_fd, "cleanup-valid", cv_stat, vol_dev)
+        require(not (sandbox / "cleanup-valid").exists(), "case9a-valid-cleanup-left-dir")
+
+        # 9b: Replacement directory preservation on identity mismatch.
+        os.mkdir("cleanup-replaced", mode=0o700, dir_fd=sandbox_fd)
+        orig_stat = os.lstat("cleanup-replaced", dir_fd=sandbox_fd)
+        os.rename("cleanup-replaced", "cleanup-orig-moved", src_dir_fd=sandbox_fd, dst_dir_fd=sandbox_fd)
+        os.mkdir("cleanup-replaced", mode=0o700, dir_fd=sandbox_fd)
+        repl_fd = os.open(
+            "cleanup-replaced", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=sandbox_fd
+        )
+        try:
+            mod._write_exclusive_fd(repl_fd, "keep.txt", b"preserved\n", vol_dev)
+        finally:
+            os.close(repl_fd)
+        caught_repl = None
+        try:
+            remove_admitted_tree(sandbox_fd, "cleanup-replaced", orig_stat, vol_dev)
+        except mod.VerificationError as exc:
+            caught_repl = str(exc)
+        require(
+            caught_repl is not None and "storage-cleanup-identity-mismatch" in caught_repl,
+            "case9b-replacement-not-refused",
+            str(caught_repl),
+        )
+        require(
+            (sandbox / "cleanup-replaced" / "keep.txt").read_bytes() == b"preserved\n",
+            "case9b-replacement-not-preserved",
+        )
+
+        # 9c: Cleanup error propagation (read-only directory prevents unlink -> explicit refusal,
+        # never ignored before PASS).
+        os.mkdir("cleanup-ro-fail", mode=0o700, dir_fd=sandbox_fd)
+        ro_stat = os.lstat("cleanup-ro-fail", dir_fd=sandbox_fd)
+        ro_fd = os.open(
+            "cleanup-ro-fail", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=sandbox_fd
+        )
+        try:
+            mod._write_exclusive_fd(ro_fd, "locked.txt", b"locked\n", vol_dev)
+            os.fchmod(ro_fd, 0o500)
+            caught_ro = None
+            try:
+                remove_admitted_tree(sandbox_fd, "cleanup-ro-fail", ro_stat, vol_dev)
+            except mod.VerificationError as exc:
+                caught_ro = str(exc)
+            require(
+                caught_ro is not None and "storage-cleanup-failed" in caught_ro,
+                "case9c-cleanup-error-ignored",
+                str(caught_ro),
+            )
+            # Restore write permission on our own test dir so final sandbox cleanup succeeds.
+            os.fchmod(ro_fd, 0o700)
+        finally:
+            os.close(ro_fd)
+        results["cases"]["9_descriptor_anchored_cleanup_and_error_propagation"] = {
+            "status": "PASS",
+            "valid_cleanup_removed": True,
+            "replacement_mismatch_reason": caught_repl,
+            "replacement_dir_preserved": True,
+            "cleanup_error_reason": caught_ro,
+        }
+
         if args.report_out_env:
             rep_path = mod.resolve_cli_or_env_path(None, args.report_out_env, role="witness-report")
             payload = (json.dumps(results, indent=2, sort_keys=True) + "\n").encode("utf-8")
             mod.write_admitted_external_file(rep_path, payload, args.storage_policy)
-
-        print(
-            "PQ07_STORAGE_GUARD_WITNESSES_PASS cases=8 ast_asserts=0",
-            flush=True,
-        )
-        return 0
     except BaseException as exc:
         primary = exc
         raise
     finally:
-        shutil.rmtree(sandbox, ignore_errors=True)
-        mod._close_fds_safely(owned, primary)
+        cleanup_error: BaseException | None = None
+        if sandbox_fd_open:
+            try:
+                os.close(sandbox_fd)
+            except OSError as exc:
+                cleanup_error = mod.VerificationError(
+                    f"storage-cleanup-sandbox-close-failed: errno={exc.errno}"
+                )
+            sandbox_fd_open = False
+        try:
+            remove_admitted_tree(wp_fd, sandbox_name, sandbox_stat, vol_dev)
+        except BaseException as exc:
+            if cleanup_error is None:
+                cleanup_error = exc
+        try:
+            mod._close_fds_safely([("vfd", vfd), ("wp_fd", wp_fd)], primary or cleanup_error)
+        except BaseException as exc:
+            if cleanup_error is None:
+                cleanup_error = exc
+        if primary is None and cleanup_error is not None:
+            raise cleanup_error
+
+    # PASS is emitted ONLY AFTER descriptor-anchored cleanup and all descriptor closes succeeded.
+    print(
+        "PQ07_STORAGE_GUARD_WITNESSES_PASS cases=9 ast_asserts=0",
+        flush=True,
+    )
+    return 0
 
 
 if __name__ == "__main__":

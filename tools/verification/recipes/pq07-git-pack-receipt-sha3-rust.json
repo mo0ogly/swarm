@@ -325,7 +325,7 @@
    ],
    "expected_exit": 0,
    "required_stdout": [
-    "PQ07_STORAGE_GUARD_WITNESSES_PASS cases=8 ast_asserts=0"
+    "PQ07_STORAGE_GUARD_WITNESSES_PASS cases=9 ast_asserts=0"
    ],
    "required_stderr": []
   }
