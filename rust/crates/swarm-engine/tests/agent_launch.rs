@@ -1258,7 +1258,7 @@ fn lifecycle_stop_checks_epoch_inside_its_transaction() {
     let outcome = store.stop_agent("session", &mut SystemEnvironment);
     store.close().unwrap();
     let after = snapshot(&writer);
-    writer.pragma_update(None, "user_version", 37).unwrap();
+    writer.pragma_update(None, "user_version", 38).unwrap();
     writer.close().unwrap();
     assert!(outcome.is_err(), "unknown epoch accepted a durable stop");
     assert_eq!(outcome.err().unwrap().code(), "storage_version_conflict");

@@ -37,6 +37,11 @@ use std::{
 use std::os::unix::fs::PermissionsExt;
 #[cfg(target_os = "linux")]
 mod planning_native;
+mod planning_direct_refusal;
+pub use planning_direct_refusal::{
+    DirectSupersededPlanningRefusalDisposition, DirectSupersededPlanningRefusalEvent,
+    DirectSupersededPlanningRefusalRead, DirectSupersededPlanningRefusalRecord,
+};
 #[cfg(target_os = "linux")]
 mod planning_step;
 #[cfg(target_os = "linux")]
@@ -1186,12 +1191,16 @@ impl RootStore {
             let version: i64 = db
                 .query_row("PRAGMA main.user_version", [], |r| r.get(0))
                 .map_err(RootStoreError::Sql)?;
-            if version != 37 && !(initialize && version == 0) {
-                return Err(RootStoreError::Refused(if (1..37).contains(&version) {
-                    "storage_upgrade_required"
-                } else {
-                    "storage_version_conflict"
-                }));
+            let is_legacy_v37 = version == crate::LEGACY_RECORDED_COMMAND_SCHEMA_VERSION;
+            let is_current_v38 = version == crate::RECORDED_COMMAND_SCHEMA_VERSION;
+            if !is_current_v38 && !is_legacy_v37 && !(initialize && version == 0) {
+                return Err(RootStoreError::Refused(
+                    if (1..crate::LEGACY_RECORDED_COMMAND_SCHEMA_VERSION).contains(&version) {
+                        "storage_upgrade_required"
+                    } else {
+                        "storage_version_conflict"
+                    },
+                ));
             }
             db.pragma_update(None, "foreign_keys", true)
                 .map_err(RootStoreError::Sql)?;
@@ -1232,9 +1241,73 @@ impl RootStore {
                         cleanup,
                     });
                 }
+            } else if is_legacy_v37 {
+                if writable {
+                    let mut tx = db
+                        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                        .map_err(RootStoreError::Sql)?;
+                    tx.set_drop_behavior(rusqlite::DropBehavior::Ignore);
+                    let tx_version: i64 = match tx
+                        .query_row("PRAGMA main.user_version", [], |r| r.get(0))
+                    {
+                        Ok(v) => v,
+                        Err(primary) => {
+                            return finished(
+                                Err(RootStoreError::Sql(primary)),
+                                tx.rollback().map_err(RootStoreError::Sql),
+                            );
+                        }
+                    };
+                    if tx_version == crate::LEGACY_RECORDED_COMMAND_SCHEMA_VERSION {
+                        if let Err(primary) = crate::root_schema::verify_root_schema_v37(&tx) {
+                            return finished(
+                                Err(RootStoreError::Schema(Box::new(primary))),
+                                tx.rollback().map_err(RootStoreError::Sql),
+                            );
+                        }
+                        if let Err(primary) = tx.execute_batch(crate::root_schema::UPGRADE_37_TO_38)
+                        {
+                            return finished(
+                                Err(RootStoreError::Sql(primary)),
+                                tx.rollback().map_err(RootStoreError::Sql),
+                            );
+                        }
+                        if let Err(cause) = tx.commit() {
+                            let active = !db.is_autocommit();
+                            let cleanup = if active {
+                                db.execute_batch("ROLLBACK").err().map(Box::new)
+                            } else {
+                                None
+                            };
+                            return Err(RootStoreError::SchemaCommit {
+                                cause,
+                                rolled_back: active && cleanup.is_none() && db.is_autocommit(),
+                                cleanup,
+                            });
+                        }
+                    } else if tx_version == crate::RECORDED_COMMAND_SCHEMA_VERSION {
+                        // A concurrent writable open completed v37 -> v38 before we
+                        // acquired the IMMEDIATE lock; end the read-only tx and let
+                        // the canonical v38 schema check below validate the result.
+                        tx.rollback().map_err(RootStoreError::Sql)?;
+                    } else {
+                        return finished(
+                            Err(RootStoreError::Refused("storage_version_conflict")),
+                            tx.rollback().map_err(RootStoreError::Sql),
+                        );
+                    }
+                } else {
+                    crate::root_schema::verify_root_schema_v37(&db)
+                        .map_err(|e| RootStoreError::Schema(Box::new(e)))?;
+                }
             }
-            crate::root_schema::verify_root_schema(&db)
-                .map_err(|e| RootStoreError::Schema(Box::new(e)))?;
+            if is_legacy_v37 && !writable {
+                // Already verified against canonical v37 schema above; read-only
+                // open never mutates legacy v37 roots on disk.
+            } else {
+                crate::root_schema::verify_root_schema(&db)
+                    .map_err(|e| RootStoreError::Schema(Box::new(e)))?;
+            }
             #[cfg(not(target_os = "linux"))]
             if initialize {
                 fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).map_err(io_error)?;
@@ -3254,6 +3327,28 @@ impl RootStore {
                         source = e.source();
                     }
                     if !busy || error.requires_reconciliation() {
+                        if kind == "planning.decide" && fence.is_none() {
+                            if let Some(reason_code) =
+                                planning_direct_refusal::eligible_refusal_code(&error)
+                            {
+                                let persisted = match environment.timestamp() {
+                                    Ok(at) => planning_direct_refusal::record_post_rollback_if_eligible(
+                                        self,
+                                        id,
+                                        raw,
+                                        reason_code,
+                                        &at,
+                                    ),
+                                    Err(ts_err) => Err(RootStoreError::Runtime(ts_err)),
+                                };
+                                if let Err(persist_err) = persisted {
+                                    return Err(RootStoreError::Cleanup {
+                                        primary: Some(Box::new(RootStoreError::Mutation(error))),
+                                        cleanup: Box::new(persist_err),
+                                    });
+                                }
+                            }
+                        }
                         return Err(RootStoreError::Mutation(error));
                     }
                     if doc

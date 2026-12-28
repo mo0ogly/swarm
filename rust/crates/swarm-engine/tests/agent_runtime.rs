@@ -9,7 +9,7 @@ use swarm_engine::{
 /// Small actual-column fixture for readers/control only, not full Root schema.
 fn fixture() -> Connection {
     let db = Connection::open_in_memory().unwrap();
-    db.execute_batch("CREATE TABLE agents(id TEXT PRIMARY KEY, work_id TEXT NOT NULL, status TEXT NOT NULL, desired TEXT NOT NULL DEFAULT '', body BLOB NOT NULL); CREATE TABLE agent_logs(seq INTEGER PRIMARY KEY AUTOINCREMENT,agent_id TEXT NOT NULL,at TEXT NOT NULL,kind TEXT NOT NULL,message TEXT NOT NULL); PRAGMA user_version=37;").unwrap();
+    db.execute_batch("CREATE TABLE agents(id TEXT PRIMARY KEY, work_id TEXT NOT NULL, status TEXT NOT NULL, desired TEXT NOT NULL DEFAULT '', body BLOB NOT NULL); CREATE TABLE agent_logs(seq INTEGER PRIMARY KEY AUTOINCREMENT,agent_id TEXT NOT NULL,at TEXT NOT NULL,kind TEXT NOT NULL,message TEXT NOT NULL); PRAGMA user_version=38;").unwrap();
     db
 }
 
@@ -205,7 +205,7 @@ fn agent_stop_is_idempotent_atomic_and_recovers_without_termination_claim() {
         .unwrap(),
         ""
     );
-    db.execute_batch("PRAGMA user_version=37;").unwrap();
+    db.execute_batch("PRAGMA user_version=38;").unwrap();
     db.execute(
         "UPDATE agents SET body=? WHERE id='mismatch'",
         [br#"{"id":"mismatch"}"#.as_slice()],

@@ -2,7 +2,9 @@
 //! Read-only comparison; never recreate a missing table or silently discard data.
 use rusqlite::Connection;
 use std::{collections::BTreeMap, error::Error, fmt};
-pub(crate) const INITIAL_SCHEMA: &str = include_str!("initial_schema_37.sql");
+pub(crate) const INITIAL_SCHEMA_V37: &str = include_str!("initial_schema_37.sql");
+pub(crate) const INITIAL_SCHEMA: &str = include_str!("initial_schema_38.sql");
+pub(crate) const UPGRADE_37_TO_38: &str = include_str!("upgrade_37_to_38.sql");
 const PROJECTION_UPGRADE: &str = include_str!("identity_plan_upgrade.sql");
 const PROJECTION_FINISH: &str = include_str!("identity_plan_upgrade_finish.sql");
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -204,7 +206,15 @@ fn objects(db: &Connection) -> Result<BTreeMap<(String, String), Object>, RootSc
     }
     Ok(result)
 }
+/// Validate the active v38 root schema against the canonical initial DDL.
 pub(crate) fn verify_root_schema(db: &Connection) -> Result<(), RootSchemaError> {
+    verify_root_schema_with(db, INITIAL_SCHEMA)
+}
+/// Validate a legacy v37 root schema before additive upgrade or read-only access.
+pub(crate) fn verify_root_schema_v37(db: &Connection) -> Result<(), RootSchemaError> {
+    verify_root_schema_with(db, INITIAL_SCHEMA_V37)
+}
+fn verify_root_schema_with(db: &Connection, initial_schema: &str) -> Result<(), RootSchemaError> {
     let actual = objects(db)?;
     let expected = Connection::open_in_memory().map_err(RootSchemaError::sql)?;
     let checked = (|| {
@@ -213,10 +223,10 @@ pub(crate) fn verify_root_schema(db: &Connection) -> Result<(), RootSchemaError>
             .map_err(RootSchemaError::sql)?;
         crate::register_identity_plan_projection(&expected).map_err(RootSchemaError::sql)?;
         expected
-            .execute_batch(INITIAL_SCHEMA)
+            .execute_batch(initial_schema)
             .map_err(RootSchemaError::sql)?;
         // Projection v2 is an existing explicit component migration, independent
-        // of user_version=37. Its complete immutable history/schema is required.
+        // of user_version (37/38). Its complete immutable history/schema is required.
         if actual.contains_key(&(
             "table".into(),
             "agent_identity_plan_projection_history".into(),
