@@ -1,5 +1,6 @@
-//! Process-owned signing material, bound to retained datastore descriptors.
-//! No private key file/import, provider call or fallback to the HMAC key.
+//! Process-owned strict post-quantum (`ML-DSA-65`, FIPS 204) signing material,
+//! bound to retained datastore descriptors. No private key file/import,
+//! pre-quantum/hybrid signer, provider call or fallback to the HMAC key.
 use super::{finished, RootBinding, RootStore, RootStoreError as R};
 use crate::trust::{
     self,
@@ -8,7 +9,7 @@ use crate::trust::{
     TrustError as E,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use swarm_hybrid_signature::SigningKey;
+use ml_dsa::{Keypair as _, MlDsa65, SigningKey};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -20,7 +21,7 @@ use zeroize::Zeroizing;
 
 struct RuntimeKey {
     binding: RootBinding,
-    key: SigningKey,
+    key: SigningKey<MlDsa65>,
     scope: super::RootInstanceIdentity,
 }
 static KEYS: OnceLock<Mutex<BTreeMap<String, RuntimeKey>>> = OnceLock::new();
@@ -85,6 +86,7 @@ fn prune(store: &RootStore, st: &State) -> Result<(), R> {
             let expires = swarm_wire_json::go_rfc3339::parse(&record.expires_at)
                 .map_err(|_| failure(E::Integrity("trust-key-expiration")))?;
             matches!(record.status.as_str(), "active" | "prepared")
+                && record.is_post_quantum()
                 && record.configuration_revision == st.revision
                 && now < expires
         } else {
@@ -272,19 +274,19 @@ fn prepare(
     })? {
         return Err(R::Refused("trust-signing-dumpable"));
     }
-    // Two independent seeds, one per half of the hybrid key. Both are drawn
-    // from the system source and zeroized; neither is persisted.
-    let mut seeds = Zeroizing::new([[0u8; 32]; 2]);
-    for seed in seeds.iter_mut() {
-        getrandom::getrandom(seed).map_err(|e| {
-            R::Launch(Box::new(crate::AgentLaunchError::caused(
-                "trust-signing-entropy",
-                e,
-            )))
-        })?;
-    }
-    let key = SigningKey::from_seeds(&seeds[0], &seeds[1]);
-    let public = key.verifying_key().to_bytes();
+    // Single 32-byte system entropy seed for pure ML-DSA-65 (FIPS 204),
+    // zeroized on drop (including the temporary Seed wrapper) and never persisted.
+    let mut seed = Zeroizing::new([0u8; 32]);
+    getrandom::getrandom(&mut *seed).map_err(|e| {
+        R::Launch(Box::new(crate::AgentLaunchError::caused(
+            "trust-signing-entropy",
+            e,
+        )))
+    })?;
+    let mut ml_seed = ml_dsa::Seed::from(*seed);
+    let key = SigningKey::<MlDsa65>::from_seed(&ml_seed);
+    zeroize::Zeroize::zeroize(ml_seed.as_mut_slice());
+    let public = key.verifying_key().encode();
     let id = trust::hash(&public);
     if registry.keys.contains_key(&id) {
         return Err(failure(E::Conflict("trust-key-collision")));
@@ -343,6 +345,7 @@ fn activate(
         .get(&c.key_id)
         .ok_or_else(|| failure(E::Invalid("trust-key-absent")))?;
     if candidate.status != "prepared"
+        || !candidate.is_post_quantum()
         || candidate.configuration_revision != st.revision
         || candidate.prepared_by == actor
     {
@@ -435,6 +438,9 @@ pub(super) fn anchor(
         .values()
         .find(|k| k.status == "active" && k.configuration_revision == st.revision)
         .ok_or(R::Refused("trust-signing-key-inactive"))?;
+    if !key.is_post_quantum() {
+        return Err(failure(E::Authorization));
+    }
     let keys = keys()?;
     let runtime = keys
         .get(&key.key_id)
@@ -448,4 +454,216 @@ pub(super) fn anchor(
     let export_bytes = trust::encoded(&export).map_err(failure)?;
     let anchor_bytes = trust::encoded(&anchor).map_err(failure)?;
     trust::encoded(&json!({"schema_version":1,"kind":"trust-public-anchor-bundle-v1","anchor":anchor,"export_base64":URL_SAFE_NO_PAD.encode(export_bytes),"anchor_base64":URL_SAFE_NO_PAD.encode(anchor_bytes),"simulation":true})).map_err(failure)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::SystemEnvironment;
+
+    fn historical_record(public_bytes: &[u8], status: &str, now: OffsetDateTime) -> PublicKey {
+        let prepared_at = public_evidence::stamp(now - time::Duration::seconds(60)).unwrap();
+        let activated_at = (status == "active")
+            .then(|| public_evidence::stamp(now - time::Duration::seconds(30)).unwrap());
+        PublicKey {
+            key_id: trust::hash(public_bytes),
+            public_key: URL_SAFE_NO_PAD.encode(public_bytes),
+            status: status.into(),
+            prepared_by: "admin".into(),
+            prepared_at,
+            expires_at: public_evidence::stamp(now + time::Duration::seconds(3600)).unwrap(),
+            configuration_revision: 1,
+            activated_by: (status == "active").then(|| "second-admin".into()),
+            activated_at,
+            activated_registry_revision: (status == "active").then_some(1),
+            retired_at: None,
+            revoked_at: None,
+        }
+    }
+
+    fn setup_state(root: &std::path::Path) -> (RootStore, State) {
+        let store = RootStore::initialize(root, &mut SystemEnvironment).unwrap();
+        let cfg = json!({
+            "schema_version": 1,
+            "event_id": "rt-pq-config",
+            "expected_revision": 0,
+            "reason": "Strict post-quantum runtime historical preservation test",
+            "policy": {
+                "mandate_ttl_seconds": 3600,
+                "unknown_reconcile_seconds": 0,
+                "evidence_retention_days": 365,
+                "require_separation": true
+            },
+            "identities": [
+                {"subject": "requester", "token": "fixture-requester-token", "integrity": 1, "roles": ["requester"]},
+                {"subject": "approver", "token": "fixture-approver-token", "integrity": 2, "roles": ["approver"]},
+                {"subject": "executor", "token": "fixture-executor-token", "integrity": 2, "roles": ["effect"]},
+                {"subject": "admin", "token": "fixture-admin-token", "integrity": 3, "roles": ["admin"]},
+                {"subject": "second-admin", "token": "fixture-second-admin-token", "integrity": 3, "roles": ["admin"]}
+            ],
+            "evidence_signing": {"enabled": true, "key_ttl_seconds": 3600}
+        });
+        store
+            .trust("config-apply", &serde_json::to_vec(&cfg).unwrap(), "")
+            .unwrap();
+        let st_raw = std::fs::read(root.join(".swarm/trust-actions.json")).unwrap();
+        let st = State::decode(&st_raw).unwrap();
+        (store, st)
+    }
+
+    /// Historical classical (32 B) and hybrid (1984 B) records remain preserved
+    /// in the persisted registry with their exact `key_id` digests, cannot be
+    /// activated or used to sign anchors, can be revoked cleanly, and can be
+    /// rotated out by preparing and activating a pure `ML-DSA-65` key.
+    #[test]
+    fn pq_strict_runtime_preserves_historical_records_refuses_rights_and_rotates_to_ml_dsa_65() {
+        let root = crate::fixture_root("trust-pq-runtime-");
+        let (store, mut st) = setup_state(&root);
+        let now = OffsetDateTime::now_utc();
+
+        // 1. Historical hybrid prepared candidate: activate refuses Authorization
+        //    without mutating state; revoke succeeds and preserves record + key_id.
+        let legacy_hybrid_pub = vec![0x5a; 32 + public_evidence::PUBLIC_KEY_BYTES];
+        let legacy_hybrid = historical_record(&legacy_hybrid_pub, "prepared", now);
+        let legacy_hybrid_id = legacy_hybrid.key_id.clone();
+        let mut keys_map = BTreeMap::new();
+        keys_map.insert(legacy_hybrid_id.clone(), legacy_hybrid);
+        st.public_evidence_registry = Some(Registry {
+            schema_version: 1,
+            revision: 1,
+            keys: keys_map,
+        });
+        let before_registry = trust::encoded(&st.public_evidence_registry).unwrap();
+        let act_cmd = serde_json::to_vec(&json!({
+            "schema_version": 1,
+            "event_id": "try-activate-hybrid",
+            "expected_registry_revision": 1,
+            "reason": "Must refuse activating historical hybrid candidate",
+            "key_id": legacy_hybrid_id
+        }))
+        .unwrap();
+        let err = change(
+            &store,
+            &mut st,
+            "evidence-key-activate",
+            &act_cmd,
+            crate::trust::authentication::Source::Local("fixture-second-admin-token"),
+            now,
+        )
+        .unwrap_err();
+        assert!(matches!(err, R::Trust(ref t) if matches!(**t, E::Authorization)));
+        assert_eq!(
+            trust::encoded(&st.public_evidence_registry).unwrap(),
+            before_registry
+        );
+
+        let rev_cmd = serde_json::to_vec(&json!({
+            "schema_version": 1,
+            "event_id": "revoke-legacy-hybrid",
+            "expected_registry_revision": 1,
+            "reason": "Revoke historical hybrid candidate without deleting record",
+            "key_id": legacy_hybrid_id
+        }))
+        .unwrap();
+        change(
+            &store,
+            &mut st,
+            "evidence-key-revoke",
+            &rev_cmd,
+            crate::trust::authentication::Source::Local("fixture-admin-token"),
+            now,
+        )
+        .unwrap();
+        let reg = st.public_evidence_registry.as_ref().unwrap();
+        assert_eq!(reg.keys[&legacy_hybrid_id].status, "revoked");
+        assert_eq!(reg.keys[&legacy_hybrid_id].key_id, legacy_hybrid_id);
+
+        // 2. Historical classical active record: anchor refuses Authorization;
+        //    prepare + activate of a pure ML-DSA-65 key rotates it to retired
+        //    while preserving BOTH historical records and their key_id digests.
+        let legacy_classical_pub = [0x3c; 32];
+        let legacy_classical = historical_record(&legacy_classical_pub, "active", now);
+        let legacy_classical_id = legacy_classical.key_id.clone();
+        st.public_evidence_registry
+            .as_mut()
+            .unwrap()
+            .keys
+            .insert(legacy_classical_id.clone(), legacy_classical);
+
+        let anchor_err = anchor(
+            &store,
+            &st,
+            b"{}",
+            crate::trust::authentication::Source::Local("fixture-admin-token"),
+            now,
+        )
+        .unwrap_err();
+        assert!(matches!(anchor_err, R::Trust(ref t) if matches!(**t, E::Authorization)));
+
+        let prep_cmd = serde_json::to_vec(&json!({
+            "schema_version": 1,
+            "event_id": "prepare-pure-pq",
+            "expected_registry_revision": 2,
+            "reason": "Prepare strict post-quantum ML-DSA-65 key",
+            "key_id": ""
+        }))
+        .unwrap();
+        let prep_out: serde_json::Value = serde_json::from_slice(
+            &change(
+                &store,
+                &mut st,
+                "evidence-key-prepare",
+                &prep_cmd,
+                crate::trust::authentication::Source::Local("fixture-admin-token"),
+                now,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let pq_id = prep_out["key_id"].as_str().unwrap().to_string();
+
+        let act_pq = serde_json::to_vec(&json!({
+            "schema_version": 1,
+            "event_id": "activate-pure-pq",
+            "expected_registry_revision": 3,
+            "reason": "Activate strict post-quantum ML-DSA-65 key",
+            "key_id": pq_id
+        }))
+        .unwrap();
+        change(
+            &store,
+            &mut st,
+            "evidence-key-activate",
+            &act_pq,
+            crate::trust::authentication::Source::Local("fixture-second-admin-token"),
+            now,
+        )
+        .unwrap();
+
+        let reg = st.public_evidence_registry.as_ref().unwrap();
+        assert_eq!(reg.keys.len(), 3);
+        assert_eq!(reg.keys[&legacy_hybrid_id].status, "revoked");
+        assert_eq!(reg.keys[&legacy_classical_id].status, "retired");
+        assert_eq!(reg.keys[&pq_id].status, "active");
+        assert!(reg.keys[&pq_id].is_post_quantum());
+
+        let bundle: serde_json::Value = serde_json::from_slice(
+            &anchor(
+                &store,
+                &st,
+                b"{}",
+                crate::trust::authentication::Source::Local("fixture-admin-token"),
+                now,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(bundle["anchor"]["schema_version"], 3);
+        assert_eq!(bundle["anchor"]["domain"], "swarm-rust-public-evidence-v3");
+        assert_eq!(bundle["anchor"]["key_id"], pq_id);
+
+        remove(&store, &pq_id).unwrap();
+        store.close().unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
