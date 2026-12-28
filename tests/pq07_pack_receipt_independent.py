@@ -261,8 +261,11 @@ def _open_verified_dir_chain(
 
     Refuses symlinks (`ELOOP`), missing directories (`ENOENT`), non-directories (`ENOTDIR`),
     and any mountpoint crossing (`st_dev != vol_dev`) before returning an owned directory fd.
+    Ownership of each intermediate descriptor is relinquished before `os.close(prev_fd)` so a
+    failed close is never retried and `next_fd` is closed exactly once via `_close_fds_safely`
+    with both primary and any secondary close errors preserved.
     """
-    cur_fd = os.dup(vfd)
+    cur_fd: int | None = os.dup(vfd)
     try:
         cur_stat = os.fstat(cur_fd)
         require(cur_stat.st_dev == vol_dev, f"storage-{role}-wrong-device", str(mount))
@@ -297,12 +300,19 @@ def _open_verified_dir_chain(
             except BaseException as exc:
                 _close_fds_safely([(f"{role}_next_fd", next_fd)], exc)
                 raise
-            os.close(cur_fd)
+            prev_fd = cur_fd
+            cur_fd = None
+            try:
+                os.close(prev_fd)
+            except BaseException as exc:
+                _close_fds_safely([(f"{role}_next_fd", next_fd)], exc)
+                raise
             cur_fd = next_fd
             cur_stat = next_stat
         return cur_fd, cur_stat
     except BaseException as exc:
-        _close_fds_safely([(f"{role}_cur_fd", cur_fd)], exc)
+        if cur_fd is not None:
+            _close_fds_safely([(f"{role}_cur_fd", cur_fd)], exc)
         raise
 
 

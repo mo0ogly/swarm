@@ -30,13 +30,19 @@ Covers 9 cases:
 7. Git child descriptor binding (`fchdir(repo_fd)`) + pre-spawn path-swap refusal.
 8. Descriptor-anchored optional report writer (`write_admitted_external_file`)
    valid write/readback + static/symlink/TOCTOU refusals.
-9. Zero-deletion preservation & real entrypoint `OSError` + secondary close error:
+9. Zero-deletion preservation, real entrypoint `OSError` + secondary close error,
+   and `_open_verified_dir_chain` descriptor ownership handoff:
    (a) an empty replacement directory swapped in under `sandbox_fd` is preserved
    unconditionally (zero `rmdir`/`rmtree` calls in the entire module AST);
-   (b) on the real entrypoint (`mod.run_entrypoint`) for BOTH verifier and witness
-   prefixes, a primary `OSError` combined with a secondary descriptor close error
-   exits 2, emits zero PASS on `stdout`, and visibly reports BOTH the primary
-   `OSError` and the secondary close error on `stderr`.
+   (b) on BOTH real `main()` entrypoints (`pq07_pack_receipt_independent.main` and
+   `test_pq07_pack_receipt_independent.main`), a primary `os.statvfs` `OSError`
+   combined with a secondary `os.close(vfd)` error exits 2, emits zero PASS on
+   `stdout`, and visibly reports BOTH causes on `stderr`;
+   (c) on the real `_open_verified_dir_chain` transition via `pq07_pack_receipt_independent.main`,
+   when `os.close(cur_fd)` fails after `next_fd` validation, each owned descriptor
+   (`vfd`, `cur_fd`, `next_fd`) is closed exactly once (zero retry on `cur_fd`, zero
+   leak of `next_fd`), with exit code 2, zero PASS, and both primary and secondary
+   causes preserved when `os.close(next_fd)` also fails.
 """
 
 import argparse
@@ -635,11 +641,142 @@ def main(argv: list[str] | None = None) -> int:
                 "stderr": proc_oserr.stderr.strip(),
             }
 
+        # 9c: Real `_open_verified_dir_chain` descriptor transition failure via real `mod.main`:
+        # after `next_fd` validation, inject `OSError(EIO)` on `os.close(cur_fd)`, both when
+        # `os.close(next_fd)` succeeds and when `os.close(next_fd)` also raises `OSError(EBADF)`.
+        # Verify single close per owned fd (`cur_fd == 1`, `next_fd == 1`, `vfd == 1`), zero leak
+        # of `next_fd`, exit 2, zero PASS, and primary + secondary causes preserved on stderr.
+        dir_chain_script = (
+            "import errno, json, os, sys\n"
+            f"sys.path.insert(0, {str(script_dir)!r})\n"
+            "obs = sys.argv[1]\n"
+            "out_path = sys.argv[2]\n"
+            "mount_str = sys.argv[3]\n"
+            "policy_path = sys.argv[4]\n"
+            "fail_secondary = sys.argv[5] == '1'\n"
+            "import pq07_pack_receipt_independent as mod\n"
+            "orig_dup = os.dup\n"
+            "orig_open = os.open\n"
+            "orig_close = os.close\n"
+            "state = {\n"
+            "    'vfd': None, 'cur_fd': None, 'next_fd': None,\n"
+            "    'vfd_closes': 0, 'cur_closes': 0, 'next_closes': 0,\n"
+            "}\n"
+            "def patched_dup(fd):\n"
+            "    new_fd = orig_dup(fd)\n"
+            "    if state['vfd'] is not None and state['cur_fd'] is None and fd == state['vfd']:\n"
+            "        state['cur_fd'] = new_fd\n"
+            "    return new_fd\n"
+            "def patched_open(path, flags, *args, **kwargs):\n"
+            "    fd = orig_open(path, flags, *args, **kwargs)\n"
+            "    if state['vfd'] is None and str(path) == mount_str:\n"
+            "        state['vfd'] = fd\n"
+            "    elif state['cur_fd'] is not None and state['next_fd'] is None and kwargs.get('dir_fd') == state['cur_fd']:\n"
+            "        state['next_fd'] = fd\n"
+            "    return fd\n"
+            "def patched_close(fd):\n"
+            "    if state['cur_fd'] is not None and fd == state['cur_fd']:\n"
+            "        state['cur_closes'] += 1\n"
+            "        if state['cur_closes'] == 1:\n"
+            "            orig_close(fd)\n"
+            "        raise OSError(errno.EIO, 'injected-cur-fd-close-failure')\n"
+            "    if state['next_fd'] is not None and fd == state['next_fd']:\n"
+            "        state['next_closes'] += 1\n"
+            "        if fail_secondary:\n"
+            "            if state['next_closes'] == 1:\n"
+            "                orig_close(fd)\n"
+            "            raise OSError(errno.EBADF, 'injected-next-fd-close-failure')\n"
+            "        return orig_close(fd)\n"
+            "    if state['vfd'] is not None and fd == state['vfd']:\n"
+            "        state['vfd_closes'] += 1\n"
+            "        return orig_close(fd)\n"
+            "    return orig_close(fd)\n"
+            "os.dup = patched_dup\n"
+            "os.open = patched_open\n"
+            "os.close = patched_close\n"
+            "rc = mod.run_entrypoint(\n"
+            "    lambda: mod.main(['--observe-dir', obs, '--output', out_path, '--storage-policy', policy_path]),\n"
+            "    'PQ07_INDEPENDENT_VERIFICATION_REFUSED',\n"
+            ")\n"
+            "leaked = False\n"
+            "if state['next_fd'] is not None:\n"
+            "    try:\n"
+            "        os.fstat(state['next_fd'])\n"
+            "        leaked = True\n"
+            "        orig_close(state['next_fd'])\n"
+            "    except OSError:\n"
+            "        leaked = False\n"
+            "print('DIRCHAIN_PROBE:' + json.dumps({\n"
+            "    'exit': rc,\n"
+            "    'vfd_close_attempts': state['vfd_closes'],\n"
+            "    'cur_fd_close_attempts': state['cur_closes'],\n"
+            "    'next_fd_close_attempts': state['next_closes'],\n"
+            "    'next_fd_leaked_open': leaked,\n"
+            "}, sort_keys=True), flush=True)\n"
+            "raise SystemExit(rc)\n"
+        )
+        dir_chain_checks = {}
+        for scenario_key, fail_sec in (
+            ("cur_close_fails_only", "0"),
+            ("cur_and_next_close_fail", "1"),
+        ):
+            dc_out = sandbox / f"dirchain-probe-{scenario_key}"
+            proc_dc = subprocess.run(
+                [
+                    sys.executable,
+                    "-O",
+                    "-c",
+                    dir_chain_script,
+                    str(observe_dir),
+                    str(dc_out),
+                    str(mount),
+                    str(args.storage_policy),
+                    fail_sec,
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            require(proc_dc.returncode == 2, f"case9c-{scenario_key}-wrong-exit", str(proc_dc.returncode))
+            require("PASS" not in proc_dc.stdout, f"case9c-{scenario_key}-emitted-pass", proc_dc.stdout)
+            probe_lines = [ln for ln in proc_dc.stdout.splitlines() if ln.startswith("DIRCHAIN_PROBE:")]
+            require(len(probe_lines) == 1, f"case9c-{scenario_key}-missing-probe", proc_dc.stdout)
+            dc_info = json.loads(probe_lines[0].split("DIRCHAIN_PROBE:", 1)[1])
+            require(dc_info["cur_fd_close_attempts"] == 1, f"case9c-{scenario_key}-cur-fd-retried", str(dc_info))
+            require(dc_info["next_fd_close_attempts"] == 1, f"case9c-{scenario_key}-next-fd-not-closed-once", str(dc_info))
+            require(dc_info["vfd_close_attempts"] == 1, f"case9c-{scenario_key}-vfd-not-closed-once", str(dc_info))
+            require(dc_info["next_fd_leaked_open"] is False, f"case9c-{scenario_key}-next-fd-leaked", str(dc_info))
+            require(
+                "PQ07_INDEPENDENT_VERIFICATION_REFUSED" in proc_dc.stderr
+                and "OSError:" in proc_dc.stderr
+                and "injected-cur-fd-close-failure" in proc_dc.stderr,
+                f"case9c-{scenario_key}-missing-primary-cause",
+                proc_dc.stderr,
+            )
+            if fail_sec == "1":
+                require(
+                    "secondary_errors:" in proc_dc.stderr
+                    and "close(parent_next_fd):errno=9" in proc_dc.stderr,
+                    f"case9c-{scenario_key}-missing-secondary-cause",
+                    proc_dc.stderr,
+                )
+            else:
+                require(
+                    "secondary_errors:" not in proc_dc.stderr,
+                    f"case9c-{scenario_key}-unexpected-secondary-error",
+                    proc_dc.stderr,
+                )
+            require(not dc_out.exists(), f"case9c-{scenario_key}-created-output")
+            dc_info["stderr"] = proc_dc.stderr.strip()
+            dc_info["no_pass_on_stdout"] = True
+            dir_chain_checks[scenario_key] = dc_info
+
         results["cases"]["9_zero_rmdir_preservation_and_oserror_entrypoint_diagnostics"] = {
             "status": "PASS",
             "ast_rmdir_rmtree_counts": delete_counts,
             "empty_replacement_preserved_by_construction": True,
             "entrypoint_oserror_checks": entrypoint_checks,
+            "dir_chain_transition_checks": dir_chain_checks,
         }
 
         if args.report_out_env:
