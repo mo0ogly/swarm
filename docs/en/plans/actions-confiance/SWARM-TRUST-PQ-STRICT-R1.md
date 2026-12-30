@@ -1,5 +1,7 @@
 # SWARM-TRUST-PQ-STRICT-R1 — Strict Post-Quantum `ML-DSA-65` Migration for Trust Public Evidence Anchors
 
+> **Historical note (superseded by `SWARM-TRUST-PQ-HYBRID-R2`)**: this file archives the transitional PR #324 lot (`6c3e3855`), implemented under the morning 28 December 2026 `ML-DSA-65`-only interpretation. It has been superseded by the corrected 28 December 2026 decision (`AGENTS.md`) mandating **both** `Ed25519` and `ML-DSA-65` on the exact same bytes — see [SWARM-TRUST-PQ-HYBRID-R2.md](SWARM-TRUST-PQ-HYBRID-R2.md).
+
 French version: [SWARM-TRUST-PQ-STRICT-R1.md (FR)](../../../plans/actions-confiance/SWARM-TRUST-PQ-STRICT-R1.md).
 
 ## Context and Decision

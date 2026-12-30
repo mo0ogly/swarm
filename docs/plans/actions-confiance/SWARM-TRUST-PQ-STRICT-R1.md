@@ -1,5 +1,7 @@
 # SWARM-TRUST-PQ-STRICT-R1 — Migration post-quantique stricte `ML-DSA-65` des ancres publiques Trust
 
+> **Note historique (remplacé par `SWARM-TRUST-PQ-HYBRID-R2`)** : ce document conserve l’archive du lot transitoire PR #324 (`6c3e3855`), issu de l’interprétation du 28 décembre 2026 matin (`ML-DSA-65` seul). Il a été remplacé par la décision corrigée du 28 décembre 2026 (`AGENTS.md`) exigeant le couple obligatoire `Ed25519 + ML-DSA-65` sur les mêmes octets — voir [SWARM-TRUST-PQ-HYBRID-R2.md](SWARM-TRUST-PQ-HYBRID-R2.md).
+
 Version anglaise : [SWARM-TRUST-PQ-STRICT-R1.md (EN)](../../../en/plans/actions-confiance/SWARM-TRUST-PQ-STRICT-R1.md).
 
 ## Contexte et décision
