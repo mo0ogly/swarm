@@ -270,6 +270,188 @@ mod tests {
     use super::*;
     use std::io::Read;
 
+    use std::{fs, os::unix::fs::MetadataExt, process::Command};
+
+    const SWL_HELPER: &str = "native_provider_exec::tests::swl_gw_exec_helper";
+    const SWL_MODE: &str = "SWARM_SWL_GW_EXEC_MODE";
+    const SWL_REFUSAL: &str = "agent-execution-workspace-witness-required";
+
+    // Run identical exclusive creates in both modes. Only an open failure with
+    // EACCES is a denial. Write, close, readback and child failures stay fatal.
+    const SWL_PROVIDER: &str = r#"
+import errno, os, sys
+
+def create(path):
+    try:
+        stream = open(path, 'xb')
+    except OSError as error:
+        if error.errno != errno.EACCES:
+            raise
+        return error.errno
+    with stream:
+        stream.write(b'swl')
+    with open(path, 'rb') as check:
+        assert check.read() == b'swl'
+    return 0
+
+assert create(os.path.join(sys.argv[1], 'before')) == 0
+assert os.path.samefile('.', sys.argv[1])
+provider = create('../provider-outside')
+pid = os.fork()
+if pid == 0:
+    os._exit(create('../child-outside'))
+_, status = os.waitpid(pid, 0)
+assert os.WIFEXITED(status)
+child = os.WEXITSTATUS(status)
+assert create('after') == 0
+print(f'SWL_GW {provider} {child}', flush=True)
+"#;
+
+    /// Use the same isolated interpreter, arguments and empty environment for
+    /// the direct witness and transport. Anchor the first trace in the fixture
+    /// even if cwd setup regresses. No script file or model is required.
+    fn swl_gw_provider(workspace: &Path) -> Provider {
+        Provider {
+            command: "/usr/bin/python3".into(),
+            args: Some(vec![
+                "-I".into(),
+                "-B".into(),
+                "-S".into(),
+                "-c".into(),
+                SWL_PROVIDER.into(),
+                workspace.to_str().unwrap().into(),
+            ]),
+            ..Default::default()
+        }
+    }
+
+    /// Child only. Restore the inherited soft process limit before preparation.
+    /// A valid exec replaces this process. Only the exact missing-witness
+    /// refusal may return, and must produce the gate's safe diagnostic.
+    #[test]
+    fn swl_gw_exec_helper() {
+        use rustix::process::{getrlimit, setrlimit, Resource};
+        let Some(mode) = std::env::var_os(SWL_MODE) else {
+            return;
+        };
+        let mut limit = getrlimit(Resource::Nproc);
+        assert_eq!(limit.current, Some(0));
+        let saved = std::env::var("SWARM_SWL_GW_SAVED_NPROC").unwrap();
+        limit.current = match saved.as_str() {
+            "-1" => None,
+            value => Some(value.parse().unwrap()),
+        };
+        setrlimit(Resource::Nproc, limit).unwrap();
+        assert_eq!(getrlimit(Resource::Nproc).current, limit.current);
+        assert_eq!(fs::read_dir("/proc/self/task").unwrap().count(), 1);
+        let root = std::env::current_dir().unwrap();
+        let workspace = root.join("out");
+        let prepared =
+            PreparedExec::prepare(&swl_gw_provider(&workspace), &[], &workspace, b"").unwrap();
+        let prepared = match mode.to_str().unwrap() {
+            "bound" => {
+                let metadata = workspace.metadata().unwrap();
+                prepared.with_workspace_identity((metadata.dev(), metadata.ino()))
+            }
+            "missing" => prepared,
+            _ => panic!("unexpected SWL helper mode"),
+        };
+        let error = prepared
+            .with_internet_denied(false)
+            .execute(&root)
+            .unwrap_err();
+        assert_eq!(mode.to_str(), Some("missing"));
+        assert!(matches!(&error, E::Refused(SWL_REFUSAL)));
+        let frame = crate::agent_execution_gate::diagnostic(&error);
+        assert_eq!(frame.kind, "pre_exec_failure");
+        assert_eq!(frame.code, SWL_REFUSAL);
+        eprintln!("SWL_GW {}", frame.code);
+    }
+
+    /// Prove the provider can create and read all four files, then remove
+    /// only those witnesses. Keep the fresh fixture for external inspection.
+    fn swl_gw_control() -> PathBuf {
+        let root = crate::fixture_root("swl-gw-");
+        fs::create_dir(root.join(".swarm")).unwrap();
+        let workspace = root.join("out");
+        fs::create_dir(&workspace).unwrap();
+        let provider = swl_gw_provider(&workspace);
+        let output = Command::new(provider.command)
+            .args(provider.args.unwrap())
+            .env_clear()
+            .current_dir(&workspace)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"SWL_GW 0 0\n");
+        for name in [
+            "out/before",
+            "provider-outside",
+            "child-outside",
+            "out/after",
+        ] {
+            let path = root.join(name);
+            assert_eq!(fs::read(&path).unwrap(), b"swl");
+            fs::remove_file(path).unwrap();
+        }
+        root
+    }
+
+    /// Re-exec only the named helper. Linux libtest still spawns a worker
+    /// with --test-threads=1. In this child alone, make that spawn return
+    /// EAGAIN so libtest runs inline, as required by Sandbox::enforce.
+    /// Keep the hard limit unchanged. Fail if the helper cannot run.
+    fn swl_gw_launch(root: &Path, mode: &str) -> std::process::Output {
+        let bootstrap = r#"
+import os, resource, sys
+soft, hard = resource.getrlimit(resource.RLIMIT_NPROC)
+os.environ['SWARM_SWL_GW_SAVED_NPROC'] = str(soft)
+resource.setrlimit(resource.RLIMIT_NPROC, (0, hard))
+os.execv(sys.argv[1], sys.argv[1:])
+"#;
+        let output = Command::new("/usr/bin/python3")
+            .args(["-I", "-B", "-S", "-c", bootstrap])
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", SWL_HELPER, "--nocapture", "--test-threads=1"])
+            .env_clear()
+            .env(SWL_MODE, mode)
+            .current_dir(root)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        for name in ["provider-outside", "child-outside"] {
+            assert_eq!(
+                fs::symlink_metadata(root.join(name)).unwrap_err().kind(),
+                std::io::ErrorKind::NotFound
+            );
+        }
+        output
+    }
+
+    /// The kernel must deny both creates with EACCES while the attributed
+    /// workspace remains writable before and after the two attempts.
+    #[test]
+    fn swl_gw_confines_provider_and_child() {
+        let root = swl_gw_control();
+        let output = swl_gw_launch(&root, "bound");
+        let denied = rustix::io::Errno::ACCESS.raw_os_error();
+        let report = format!("SWL_GW {denied} {denied}\n");
+        assert!(output.stdout.ends_with(report.as_bytes()), "{output:?}");
+        for name in ["out/before", "out/after"] {
+            assert_eq!(fs::read(root.join(name)).unwrap(), b"swl");
+        }
+    }
+
+    /// A runnable provider must leave no startup trace without attribution.
+    /// Require the helper's explicit refusal even if libtest selects no test.
+    #[test]
+    fn swl_gw_missing_witness_prevents_start() {
+        let root = swl_gw_control();
+        let output = swl_gw_launch(&root, "missing");
+        assert_eq!(output.stderr, format!("SWL_GW {SWL_REFUSAL}\n").as_bytes());
+        assert!(fs::read_dir(root.join("out")).unwrap().next().is_none());
+    }
+
     /// Construct transport only: no filesystem image is executed or trusted.
     fn provider() -> Provider {
         Provider {
