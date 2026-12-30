@@ -32,6 +32,8 @@ impl Text {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
+    /// Finished, or work under way as expected.
+    NotBlocked,
     NormalWait,
     HumanDecision,
     IntendedProtection,
@@ -43,6 +45,7 @@ impl Verdict {
     /// Reader-facing label.
     pub fn label(self, language: &str) -> &'static str {
         let (fr, en) = match self {
+            Self::NotBlocked => ("Rien ne bloque", "Nothing is blocked"),
             Self::NormalWait => ("Attente normale", "Normal wait"),
             Self::HumanDecision => ("Décision humaine attendue", "Human decision expected"),
             Self::IntendedProtection => ("Protection voulue", "Intended protection"),
@@ -84,6 +87,9 @@ pub struct Family {
     pub prefixes: Vec<String>,
     /// Beginnings of source paths, used when no prefix matches.
     pub paths: Vec<String>,
+    /// Themes of the Swarm-Lite registry close to this mechanism. A shared theme
+    /// suggests reading; it establishes no cause.
+    pub scenario_themes: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -148,6 +154,20 @@ pub fn known_codes() -> &'static BTreeMap<&'static str, Vec<&'static str>> {
     TABLE.get_or_init(|| {
         CODES.lines().filter_map(|l| l.split_once('\t')).map(|(code, places)| (code, places.split(' ').collect())).collect()
     })
+}
+
+/// Known codes quoted in a text, in order and without repetition. Only exact
+/// codes of the sources count: an ordinary hyphenated word is ignored.
+pub fn codes_in(text: &str) -> Vec<&'static str> {
+    let mut found = Vec::new();
+    for word in text.split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')) {
+        if let Some((code, _)) = known_codes().get_key_value(word) {
+            if !found.contains(code) {
+                found.push(*code);
+            }
+        }
+    }
+    found
 }
 
 /// SHA-256 of the families and codes compiled into this binary.
@@ -241,7 +261,7 @@ mod tests {
     fn family(id: &str, prefixes: &[&str], paths: &[&str]) -> String {
         let t = r#"{"fr":"x","en":"x"}"#;
         format!(
-            r#"{{"id":"{id}","title":{t},"place":{t},"role":{t},"unblock":{t},"default_verdict":"not_established","prefixes":{prefixes:?},"paths":{paths:?}}}"#
+            r#"{{"id":"{id}","title":{t},"place":{t},"role":{t},"unblock":{t},"default_verdict":"not_established","prefixes":{prefixes:?},"paths":{paths:?},"scenario_themes":[]}}"#
         )
     }
     fn document(families: &[String]) -> String {

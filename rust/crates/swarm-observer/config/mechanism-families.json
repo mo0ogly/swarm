@@ -36,6 +36,9 @@
     "swarm-cli/src/late_decision",
     "swarm-web/src/service/mission",
     "swarm-web/src/service/lifecycle_inventory"
+   ],
+   "scenario_themes": [
+    "Continuité, tâches indépendantes, relances et remplacement"
    ]
   },
   {
@@ -74,6 +77,9 @@
     "swarm-engine/src/root_store/planning_",
     "swarm-web/src/service/planning",
     "swarm-engine/src/late_decision_relay/"
+   ],
+   "scenario_themes": [
+    "Continuité, tâches indépendantes, relances et remplacement"
    ]
   },
   {
@@ -123,6 +129,9 @@
     "swarm-cli/src/work_reader",
     "swarm-web/src/service/graph_",
     "swarm-web/src/service/work_resume"
+   ],
+   "scenario_themes": [
+    "Vérification et clôture de tâches"
    ]
   },
   {
@@ -167,6 +176,9 @@
     "swarm-engine/src/root_store/run_",
     "swarm-web/src/service/agent_",
     "swarm-web/src/service/run_limits"
+   ],
+   "scenario_themes": [
+    "Continuité, tâches indépendantes, relances et remplacement"
    ]
   },
   {
@@ -201,6 +213,9 @@
     "swarm-engine/src/root_store/review_",
     "swarm-engine/src/root_store/reviewer_",
     "swarm-cli/src/task_review"
+   ],
+   "scenario_themes": [
+    "Vérification et clôture de tâches"
    ]
   },
   {
@@ -247,6 +262,9 @@
     "swarm-engine/src/anchored_artifact",
     "swarm-engine/src/root_store/gate_",
     "swarm-engine/src/root_store/task_validation"
+   ],
+   "scenario_themes": [
+    "Vérification et clôture de tâches"
    ]
   },
   {
@@ -281,6 +299,9 @@
     "swarm-engine/src/local_pack",
     "swarm-engine/src/root_store/managed_",
     "swarm-engine/src/q03_git_handoff"
+   ],
+   "scenario_themes": [
+    "Réception, rapprochement et effet incertain"
    ]
   },
   {
@@ -314,7 +335,8 @@
     "swarm-api-client/",
     "swarm-web/src/service/provider_",
     "swarm-web/src/service/api_"
-   ]
+   ],
+   "scenario_themes": []
   },
   {
    "id": "budget",
@@ -356,7 +378,8 @@
     "swarm-web/src/service/admin_budget",
     "swarm-web/src/service/work_budget",
     "swarm-web/src/service/pricing"
-   ]
+   ],
+   "scenario_themes": []
   },
   {
    "id": "settings",
@@ -393,7 +416,8 @@
     "swarm-web/src/service/settings",
     "swarm-web/src/service/project_profile",
     "swarm-web/src/service/web_request_policy"
-   ]
+   ],
+   "scenario_themes": []
   },
   {
    "id": "storage",
@@ -434,6 +458,9 @@
     "swarm-engine/src/root_store/material_path",
     "swarm-web/src/service/runtime_health",
     "swarm-engine/src/fixture_area"
+   ],
+   "scenario_themes": [
+    "Réception, rapprochement et effet incertain"
    ]
   },
   {
@@ -490,6 +517,9 @@
     "swarm-web/src/authority_ledger",
     "swarm-web/src/service/login",
     "swarm-web/src/service/trust_enrollment"
+   ],
+   "scenario_themes": [
+    "Autorité, accord, identité, historique"
    ]
   },
   {
@@ -545,6 +575,9 @@
     "swarm-web/src/service/trust",
     "swarm-web/src/service/exchanges",
     "swarm-engine/src/root_store/p02_"
+   ],
+   "scenario_themes": [
+    "Autorité, accord, identité, historique"
    ]
   },
   {
@@ -581,6 +614,9 @@
     "swarm-engine/src/context",
     "swarm-engine/src/passage_",
     "swarm-web/src/service/project_memory"
+   ],
+   "scenario_themes": [
+    "Contrats de versions et consommateur"
    ]
   },
   {
@@ -611,7 +647,8 @@
     "swarm-cli/src/preparation",
     "swarm-web/src/service/preparation",
     "swarm-web/src/service/native_preparation"
-   ]
+   ],
+   "scenario_themes": []
   },
   {
    "id": "interface",
@@ -676,7 +713,8 @@
     "swarm-cli/src/application_journal",
     "swarm-cli/src/version",
     "swarm-observer/"
-   ]
+   ],
+   "scenario_themes": []
   }
  ]
 }
