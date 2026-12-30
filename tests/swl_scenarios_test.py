@@ -77,26 +77,103 @@ class Scenarios(unittest.TestCase):
         self.assertEqual(swl.merged(raw, self.found, COMMIT), (raw, 0, 0))
 
 
+def reachable(text, selected):
+    """Source of the ``selected`` functions of a formatted Rust file, with the helpers and constants they name.
+
+    A test that is not selected is never followed. The link is lexical: it shows that the code belongs to what the
+    recipe runs, not that an assertion compares it. The recipe result is the proof of execution.
+    """
+    items, tests = {}, set()
+    lines = text.split("\n")
+    for n, line in enumerate(lines):
+        found = re.match(r"^( *)(?:pub(?:\([a-z]+\))? )?(?:async )?(?:unsafe )?(fn|const|static) (\w+)", line)
+        if not found:
+            continue
+        indent, kind, name = found.groups()
+        ends = (";",) if kind != "fn" else ("}",)
+        last = next((k for k in range(n, len(lines)) if (lines[k] == indent + "}" if kind == "fn" else lines[k].endswith(ends))), n)
+        if kind == "fn" and line.endswith("}"):
+            last = n
+        items[name] = items.get(name, "") + "\n".join(lines[n:last + 1]) + "\n"
+        above = n - 1
+        while above >= 0 and re.match(r"^ *(#\[|///)", lines[above]):
+            if re.match(r"^ *#\[(tokio::)?test\b", lines[above]):
+                tests.add(name)
+            above -= 1
+    missing = [name for name in selected if name not in tests]
+    if missing:
+        raise ValueError(f"not a test of this file: {missing}")
+    todo, seen = list(selected), set()
+    while todo:
+        name = todo.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        words = set(re.findall(r"\w+", items[name]))
+        todo += [w for w in words & items.keys() if w not in tests]
+    return "".join(items[name] for name in seen)
+
+
+def exercised(recipe):
+    """What the tests named by ``recipe`` can reach, from its test targets and unit test modules."""
+    out = ""
+    for step in recipe["steps"]:
+        command = step["command"]
+        names = [m[1] for m in (re.match(r"^(?:test )?([\w:]+)(?: \.\.\. ok)?$", line) for line in step["required_stdout"]) if m]
+        if "-p" not in command or not names:
+            continue
+        crate = swl.ROOT / "rust/crates" / command[command.index("-p") + 1]
+        if "--test" in command:
+            path = crate / "tests" / f"{command[command.index('--test') + 1]}.rs"
+            text = path.read_text(encoding="utf-8")
+            text += "".join("\n" + (path.parent / p).read_text(encoding="utf-8") for p in re.findall(r'#\[path = "([^"]+)"\]', text))
+            out += reachable(text, [n.split("::")[-1] for n in names])
+        elif "--lib" in command:
+            for name in names:
+                module, test = name.split("::tests::")
+                out += reachable((crate / "src" / (module.replace("::", "/") + ".rs")).read_text(encoding="utf-8"), [test])
+    return out
+
+
 class Attachments(unittest.TestCase):
-    def test_each_quoted_code_is_required_by_a_test_of_its_recipe(self):
-        """The literal code, not only its typed variant, appears in the tests the recipe runs. It does not run them."""
-        checked = 0
-        for module in swl.load()[1]:
-            if module["stage"] == "candidate":
-                continue
-            texts = []
-            for step in json.loads((swl.ROOT / module["recipe"]).read_text(encoding="utf-8"))["steps"]:
-                command = step["command"]
-                if "--test" in command:
-                    path = swl.ROOT / "rust/crates" / command[command.index("-p") + 1] / "tests" / f"{command[command.index('--test') + 1]}.rs"
-                    texts.append(path.read_text(encoding="utf-8"))
-                    texts += [(path.parent / p).read_text(encoding="utf-8") for p in re.findall(r'#\[path = "([^"]+)"\]', texts[-1])]
-                elif "--lib" in command:
-                    texts.append((swl.ROOT / module["control"]["source"]).read_text(encoding="utf-8").split("mod tests", 1)[1])
+    def recipe(self, module):
+        return json.loads((swl.ROOT / module["recipe"]).read_text(encoding="utf-8"))
+
+    def test_each_quoted_code_belongs_to_a_test_the_recipe_selects(self):
+        attached = [m for m in swl.load()[1] if m["stage"] != "candidate"]
+        self.assertTrue(attached)
+        for module in attached:
+            text = exercised(self.recipe(module))
             for code in module["control"]["refusals"]:
-                self.assertTrue(any(f'"{code}"' in t for t in texts), f"{module['id']}: {code} is not required by {module['recipe']}")
-                checked += 1
-        self.assertGreater(checked, 0)
+                self.assertIn(f'"{code}"', text, f"{module['id']}: no selected test of {module['recipe']} names this code")
+
+    def test_a_code_present_only_in_a_filtered_test_is_not_accepted(self):
+        module = next(m for m in swl.load()[1] if m["id"] == "SWL_P01_ORIGINE")
+        whole = (swl.ROOT / "rust/crates/swarm-engine/tests/agent_launch.rs").read_text(encoding="utf-8")
+        text = exercised(self.recipe(module))
+        self.assertIn('"agent-launch-task-already-running"', text)
+        self.assertIn('"agent-launch-context-hash-changed"', whole)
+        self.assertNotIn('"agent-launch-context-hash-changed"', text)
+
+    def test_helpers_are_followed_and_other_tests_are_not(self):
+        rust = """const CODE: &str = "by-constant";
+fn helper() {
+    check("by-helper", CODE);
+}
+/// Selected.
+#[test]
+fn chosen() {
+    helper();
+}
+#[test]
+fn filtered() {
+    check("only-filtered");
+}
+"""
+        text = reachable(rust, ["chosen"])
+        self.assertTrue("by-helper" in text and "by-constant" in text and "only-filtered" not in text)
+        with self.assertRaisesRegex(ValueError, "not a test"):
+            reachable(rust, ["helper"])
 
 
 if __name__ == "__main__":
