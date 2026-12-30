@@ -760,7 +760,7 @@ mod tests {
             native_tool_guard_policy:Some(Box::new(AgentGuardSnapshot {schema_version:1,settings_revision:"1".into(),lookback_multiplier:SettingCap(Some(SettingCount(4))),extensions:BTreeMap::new()})),
             ..Agent::default()};
         let mut db=Connection::open_in_memory().unwrap();
-        db.execute_batch("CREATE TABLE agents(id TEXT PRIMARY KEY,work_id TEXT,task_id TEXT,cwd TEXT,status TEXT,desired TEXT,body BLOB); CREATE TABLE agent_logs(seq INTEGER PRIMARY KEY AUTOINCREMENT,agent_id TEXT,at TEXT,kind TEXT,message TEXT); PRAGMA user_version=37;").unwrap();
+        db.execute_batch("CREATE TABLE agents(id TEXT PRIMARY KEY,work_id TEXT,task_id TEXT,cwd TEXT,status TEXT,desired TEXT,body BLOB); CREATE TABLE agent_logs(seq INTEGER PRIMARY KEY AUTOINCREMENT,agent_id TEXT,at TEXT,kind TEXT,message TEXT); PRAGMA user_version=38;").unwrap();
         let raw=crate::encode_model(&agent).unwrap();
         db.execute("INSERT INTO agents VALUES(?1,?2,?3,?4,?5,?6,?7)",rusqlite::params![agent.id,agent.work_id,agent.task_id,agent.workspace,agent.status,agent.desired,raw]).unwrap();
         let stream=Rc::new(RefCell::new(NativeStream::new(&agent,policy.clone(),Instant::now()).unwrap()));

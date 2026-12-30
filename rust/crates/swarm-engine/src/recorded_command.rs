@@ -4,9 +4,15 @@
 use crate::{read_recorded_work, RecordedWorkError, Work, WorkError};
 use rusqlite::{types::ValueRef, Connection, Statement, Transaction};
 use std::{error::Error, fmt};
-/// Technical storage epoch, bound to the actual Go producer by qualification.
+/// Legacy storage epoch still readable in read-only mode and auto-upgraded
+/// additively to [`RECORDED_COMMAND_SCHEMA_VERSION`] on writable `RootStore::open`.
+pub const LEGACY_RECORDED_COMMAND_SCHEMA_VERSION: i64 = 37;
+/// Technical storage epoch, bound to the actual producer by qualification.
+/// Epoch 38 adds durable post-relay direct `planning.decide` superseded-refusal
+/// tables (`direct_planning_superseded_refusals` and
+/// `direct_planning_superseded_refusal_events`).
 /// Identity plan projection versions are independent of this global epoch.
-pub const RECORDED_COMMAND_SCHEMA_VERSION: i64 = 37;
+pub const RECORDED_COMMAND_SCHEMA_VERSION: i64 = 38;
 pub enum RecordedCommandError {
     Identity,
     InactiveTransaction,
