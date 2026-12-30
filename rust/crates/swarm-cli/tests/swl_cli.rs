@@ -31,10 +31,10 @@ fn list_show_and_check_describe_the_same_embedded_catalogue() {
 
 #[test]
 fn an_unfinished_campaign_shows_no_result_in_either_language() {
-    let fr = text(&swl(&["show", "SWL_P002_SECOND_ENVOI", "--lang", "fr"]).stdout);
+    let fr = text(&swl(&["show", "SWL_H02_BASE", "--lang", "fr"]).stdout);
     assert!(fr.contains("campagne non finie, aucun résultat à citer"), "{fr}");
     assert!(fr.contains("Réglage: aucun\n") && fr.contains("Recette: aucune\n"), "{fr}");
-    let en = text(&swl(&["show", "SWL_P002_SECOND_ENVOI", "--lang", "en"]).stdout);
+    let en = text(&swl(&["show", "SWL_H02_BASE", "--lang", "en"]).stdout);
     assert!(en.contains("campaign unfinished, no result to quote"), "{en}");
     // A scenario only declared says so, and never reads as unfinished or measured.
     let listed = text(&swl(&["show", "SWL_D01_ORIGINE", "--lang", "en"]).stdout);

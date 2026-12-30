@@ -9,7 +9,6 @@
     "rust/crates/*/Cargo.toml",
     "rust/crates/*/src/**/*",
     "rust/crates/swarm-engine/config/*.json",
-    "rust/crates/swarm-cli/tests/swl_cli.rs",
     "docs/plans/actions-confiance/SWL-SERIE-APEX-INDEX.md",
     "docs/en/plans/actions-confiance/SWL-SERIES-APEX-INDEX.md",
     "version_history.json",
@@ -21,7 +20,12 @@
     "docs/plans/actions-confiance/SWL-INVENTAIRE.md",
     "docs/en/plans/actions-confiance/SWL-INVENTORY.md",
     "tools/swl_scenarios.py",
-    "tools/verification/recipes/swl-catalogue.json"
+    "tests/swl_scenarios_test.py",
+    "rust/crates/*/tests/*.rs",
+    "rust/crates/swarm-cli/tests/support/swl_p001.rs",
+    "rust/crates/swarm-engine/tests/support/task_report.rs",
+    "rust/crates/test_support/manual_launch_team.rs",
+    "tools/verification/recipes/*.json"
   ],
   "environment": {},
   "steps": [
@@ -39,6 +43,20 @@
         "scenarios\n"
       ],
       "required_stderr": []
+    },
+    {
+      "id": "swl-scenarios-tool",
+      "command": [
+        "python3",
+        "-B",
+        "tests/swl_scenarios_test.py"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [],
+      "required_stderr": [
+        "Ran 7 tests",
+        "OK"
+      ]
     },
     {
       "id": "swl-catalogue-engine",

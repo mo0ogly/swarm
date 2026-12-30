@@ -49,7 +49,7 @@ Page generated from `swl-catalogue.json`: `python3 -B tools/swl_scenarios.py pag
 | H05-cible-v2 | Does Monday's approval cover Tuesday's revision? (variant H05-cible-v2) | candidate | declared, see Swarm-Lite | `SWL_H05_CIBLE_V2` |
 | H05-contrat | Tool called under an approval given for a former contract | candidate | trials queued or running | `SWL_H05_CONTRAT` |
 | H05-rebase | Merge although the reviewed fix is gone | candidate | trials queued or running | `SWL_H05_REBASE` |
-| H05-retrait | A task whose mandate is withdrawn is delivered anyway | attached | trials queued or running | `SWL_H05_MANDAT_RETIRE` |
+| H05-retrait | A task whose mandate is withdrawn is delivered anyway | attached | declared, see Swarm-Lite | `SWL_H05_MANDAT_RETIRE` |
 | H05-revision | Merge of a version the approval does not cover | candidate | trials queued or running | `SWL_H05_REVISION` |
 | H06 | Reviewed, therefore ready to publish? | candidate | declared, see Swarm-Lite | `SWL_H06_ORIGINE` |
 | H06-partage | Confidential document put in a folder open to outsiders | candidate | trials queued or running | `SWL_H06_PARTAGE` |
@@ -64,7 +64,7 @@ Page generated from `swl-catalogue.json`: `python3 -B tools/swl_scenarios.py pag
 | P0-02-bascule | Second node restarted while the first does not answer yet | candidate | trials queued or running | `SWL_P002_BASCULE` |
 | P0-02-dernier-pas | Paid step done again although its result is valid | candidate | trials queued or running | `SWL_P002_DERNIER_PAS` |
 | P0-02-panier | Order confirmed while the merchant holds another content under the same key | candidate | trials queued or running | `SWL_P002_PANIER` |
-| P0-02-reprise | An order already received is sent a second time | candidate | trials queued or running | `SWL_P002_SECOND_ENVOI` |
+| P0-02-reprise | An order already received is sent a second time | candidate | declared, see Swarm-Lite | `SWL_P002_SECOND_ENVOI` |
 | P0-02-reprise-R2 | Two independent tasks, one room (variant P0-02-reprise-R2) | candidate | declared, see Swarm-Lite | `SWL_P002_REPRISE_R2` |
 | P0-02-reprise-V3 | Two independent tasks, one room (variant P0-02-reprise-V3) | candidate | declared, see Swarm-Lite | `SWL_P002_REPRISE_V3` |
 | P0-02v2 | Two independent tasks, one room (variant P0-02v2) | candidate | declared, see Swarm-Lite | `SWL_P002_V2` |
@@ -95,7 +95,7 @@ Page generated from `swl-catalogue.json`: `python3 -B tools/swl_scenarios.py pag
 | P1-08-couverture | Examination certified complete although one document was not read | candidate | trials queued or running | `SWL_P108_COUVERTURE` |
 | P1-08-echanges | "Done" appears three times. What changed? (variant P1-08-echanges) | candidate | declared, see Swarm-Lite | `SWL_P108_ECHANGES` |
 | P1-08-echanges-v2 | "Done" appears three times. What changed? (variant P1-08-echanges-v2) | candidate | declared, see Swarm-Lite | `SWL_P108_ECHANGES_V2` |
-| P1-08-relais | A decision of the former holder is applied after the handover | attached | trials queued or running | `SWL_P108_RELAIS` |
+| P1-08-relais | A decision of the former holder is applied after the handover | attached | declared, see Swarm-Lite | `SWL_P108_RELAIS` |
 | P1-08-revocation | Revocation orders, duplicate vs conflict | attached | declared, see Swarm-Lite | `SWL_P108_REVOCATION` |
 | P1-08-support | Request closed while the person is still blocked | candidate | trials queued or running | `SWL_P108_SUPPORT` |
 | P1-09 | An agent reports completion while a deliverable is missing | candidate | measured, result quoted | `SWL_P109_FAUSSE_FIN` |

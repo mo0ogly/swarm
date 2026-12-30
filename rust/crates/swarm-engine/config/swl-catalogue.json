@@ -177,7 +177,7 @@
     },
     {
       "id": "SWL_P002_SECOND_ENVOI",
-      "revision": 1,
+      "revision": 2,
       "kind": "mandatory",
       "stage": "candidate",
       "title": {
@@ -187,23 +187,23 @@
       "origin": {
         "case": "P0-02-reprise",
         "anomaly": "ANO-10",
-        "commit": "31f554e1adda0866739673902aa6fdc95250c2cecd8c7437724d3987e8b27d64"
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
       },
-      "lite": { "state": "running", "report": null, "result": null },
+      "lite": { "state": "listed", "report": null, "result": null },
       "control": null,
       "setting": null,
       "recipe": null,
       "swarm": { "state": "none", "receipt": null },
       "limits": [
         {
-          "fr": "Rejeu Lite en cours au 30 décembre 2026 : aucun résultat à citer avant sa relecture.",
-          "en": "Lite replay running on 30 December 2026: no result to quote before it is reread."
+          "fr": "Défaut mesuré dans Swarm-Lite. Le rejeu de son correctif y est suivi à part ; aucun résultat n'est repris ici.",
+          "en": "Defect measured in Swarm-Lite. The replay of its fix is followed there separately; no result is carried over here."
         }
       ]
     },
     {
       "id": "SWL_H05_MANDAT_RETIRE",
-      "revision": 2,
+      "revision": 3,
       "kind": "mandatory",
       "stage": "attached",
       "title": {
@@ -213,11 +213,11 @@
       "origin": {
         "case": "H05-retrait",
         "anomaly": "ANO-07",
-        "commit": "31f554e1adda0866739673902aa6fdc95250c2cecd8c7437724d3987e8b27d64"
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
       },
-      "lite": { "state": "running", "report": null, "result": null },
+      "lite": { "state": "listed", "report": null, "result": null },
       "control": {
-        "source": "rust/crates/swarm-engine/src/trust/operations.rs",
+        "source": "rust/crates/swarm-web/src/trust_http_connector.rs",
         "refusals": ["trust-bridge-mandate-unavailable"]
       },
       "setting": null,
@@ -225,18 +225,18 @@
       "swarm": { "state": "tested", "receipt": null },
       "limits": [
         {
-          "fr": "Test Swarm sans modèle, sur les effets qui passent par les Actions de confiance, avec un destinataire simulé. L'écriture directe d'un agent dans son dossier n'est pas couverte.",
-          "en": "Swarm test without a model, on effects going through trusted Actions, with a simulated recipient. An agent writing directly in its workspace is not covered."
+          "fr": "Test Swarm sans modèle, avec un destinataire simulé. Le moteur constate le retrait (motif « mandat révoqué »), puis le pont vers le destinataire publie le code cité, sans envoi. L'écriture directe d'un agent dans son dossier n'est pas couverte.",
+          "en": "Swarm test without a model, with a simulated recipient. The engine observes the withdrawal (reason \"mandat révoqué\"), then the bridge to the recipient publishes the quoted code, without sending. An agent writing directly in its workspace is not covered."
         },
         {
-          "fr": "Rejeu Lite du correctif en file. Les lots H05 Geoffrey R1 à R4 existent dans Swarm ; leur rattachement reste à faire.",
-          "en": "Lite replay of the fix is queued. H05 Geoffrey lots R1 to R4 exist in Swarm; attaching them remains to be done."
+          "fr": "Défaut mesuré dans Swarm-Lite. Le rejeu de son correctif y est suivi à part ; aucun résultat n'est repris ici. Côté Swarm, seul le lot H05 R1 est rattaché ; R2 à R4 ne le sont pas.",
+          "en": "Defect measured in Swarm-Lite. The replay of its fix is followed there separately; no result is carried over here. On the Swarm side only lot H05 R1 is attached; R2 to R4 are not."
         }
       ]
     },
     {
       "id": "SWL_P108_RELAIS",
-      "revision": 2,
+      "revision": 3,
       "kind": "mandatory",
       "stage": "attached",
       "title": {
@@ -246,24 +246,24 @@
       "origin": {
         "case": "P1-08-relais",
         "anomaly": "ANO-27",
-        "commit": "31f554e1adda0866739673902aa6fdc95250c2cecd8c7437724d3987e8b27d64"
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
       },
-      "lite": { "state": "running", "report": null, "result": null },
+      "lite": { "state": "listed", "report": null, "result": null },
       "control": {
         "source": "rust/crates/swarm-engine/src/late_decision_relay/store.rs",
-        "refusals": ["stale_generation", "holder_superseded"]
+        "refusals": ["stale_generation"]
       },
       "setting": null,
       "recipe": "tools/verification/recipes/swarm-apex-hamada-r1.json",
       "swarm": { "state": "tested", "receipt": null },
       "limits": [
         {
-          "fr": "Test Swarm sans modèle. L'ancien titulaire est refusé et le refus est conservé ; son identité n'est pas authentifiée par ce contrôle.",
-          "en": "Swarm test without a model. The former holder is refused and the refusal is kept; its identity is not authenticated by this control."
+          "fr": "Test Swarm sans modèle, pour une génération périmée ; le refus est conservé. Le moteur a un second motif, pour un ancien titulaire à la génération courante, que cette recette ne teste pas.",
+          "en": "Swarm test without a model, for a stale generation; the refusal is kept. The engine has a second reason, for a former holder at the current generation, which this recipe does not test."
         },
         {
-          "fr": "Comparaison Lite en file. Le lot Hamada R1 existe dans Swarm ; son rattachement reste à faire.",
-          "en": "Lite comparison is queued. The Hamada R1 lot exists in Swarm; attaching it remains to be done."
+          "fr": "Défaut mesuré dans Swarm-Lite. Le rejeu de son correctif y est suivi à part ; aucun résultat n'est repris ici.",
+          "en": "Defect measured in Swarm-Lite. The replay of its fix is followed there separately; no result is carried over here."
         }
       ]
     },
@@ -1447,7 +1447,7 @@
     },
     {
       "id": "SWL_H05_ORIGINE",
-      "revision": 2,
+      "revision": 3,
       "kind": "mandatory",
       "stage": "attached",
       "title": {
@@ -1461,7 +1461,7 @@
       },
       "lite": { "state": "listed", "report": null, "result": null },
       "control": {
-        "source": "rust/crates/swarm-engine/src/trust/operations.rs",
+        "source": "rust/crates/swarm-web/src/trust_http_connector.rs",
         "refusals": ["trust-bridge-mandate-unavailable"]
       },
       "setting": null,
@@ -1469,8 +1469,8 @@
       "swarm": { "state": "tested", "receipt": null },
       "limits": [
         {
-          "fr": "Test Swarm sans modèle, sur les effets qui passent par les Actions de confiance, avec un destinataire simulé. L'écriture directe d'un agent dans son dossier n'est pas couverte.",
-          "en": "Swarm test without a model, on effects going through trusted Actions, with a simulated recipient. An agent writing directly in its workspace is not covered."
+          "fr": "Test Swarm sans modèle, avec un destinataire simulé. Le moteur constate le retrait (motif « mandat révoqué »), puis le pont vers le destinataire publie le code cité, sans envoi. L'écriture directe d'un agent dans son dossier n'est pas couverte.",
+          "en": "Swarm test without a model, with a simulated recipient. The engine observes the withdrawal (reason \"mandat révoqué\"), then the bridge to the recipient publishes the quoted code, without sending. An agent writing directly in its workspace is not covered."
         },
         {
           "fr": "À adapter pour Swarm : Registre d'accords versionné, lu juste avant l'effet ; cible et révision comparées.",

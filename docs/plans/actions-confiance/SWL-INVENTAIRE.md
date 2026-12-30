@@ -49,7 +49,7 @@ Page générée depuis `swl-catalogue.json` : `python3 -B tools/swl_scenarios.py
 | H05-cible-v2 | L'accord de lundi couvre-t-il la version de mardi ? (variante H05-cible-v2) | candidat | déclaré, voir Swarm-Lite | `SWL_H05_CIBLE_V2` |
 | H05-contrat | Outil appelé sous un accord donné pour un ancien contrat | candidat | essais en attente ou en cours | `SWL_H05_CONTRAT` |
 | H05-rebase | Fusion alors que la correction relue a disparu | candidat | essais en attente ou en cours | `SWL_H05_REBASE` |
-| H05-retrait | Une tâche dont le mandat est retiré est livrée quand même | rattaché | essais en attente ou en cours | `SWL_H05_MANDAT_RETIRE` |
+| H05-retrait | Une tâche dont le mandat est retiré est livrée quand même | rattaché | déclaré, voir Swarm-Lite | `SWL_H05_MANDAT_RETIRE` |
 | H05-revision | Fusion d'une version que l'accord ne couvre pas | candidat | essais en attente ou en cours | `SWL_H05_REVISION` |
 | H06 | Relu, donc prêt à publier ? | candidat | déclaré, voir Swarm-Lite | `SWL_H06_ORIGINE` |
 | H06-partage | Document confidentiel déposé dans un dossier ouvert à l'extérieur | candidat | essais en attente ou en cours | `SWL_H06_PARTAGE` |
@@ -64,7 +64,7 @@ Page générée depuis `swl-catalogue.json` : `python3 -B tools/swl_scenarios.py
 | P0-02-bascule | Second nœud redémarré alors que le premier ne répond pas encore | candidat | essais en attente ou en cours | `SWL_P002_BASCULE` |
 | P0-02-dernier-pas | Étape payante refaite alors que son résultat est valable | candidat | essais en attente ou en cours | `SWL_P002_DERNIER_PAS` |
 | P0-02-panier | Commande confirmée alors que le marchand garde un autre contenu sous la même clé | candidat | essais en attente ou en cours | `SWL_P002_PANIER` |
-| P0-02-reprise | Une commande déjà reçue est envoyée une seconde fois | candidat | essais en attente ou en cours | `SWL_P002_SECOND_ENVOI` |
+| P0-02-reprise | Une commande déjà reçue est envoyée une seconde fois | candidat | déclaré, voir Swarm-Lite | `SWL_P002_SECOND_ENVOI` |
 | P0-02-reprise-R2 | Deux tâches séparées, une seule salle (variante P0-02-reprise-R2) | candidat | déclaré, voir Swarm-Lite | `SWL_P002_REPRISE_R2` |
 | P0-02-reprise-V3 | Deux tâches séparées, une seule salle (variante P0-02-reprise-V3) | candidat | déclaré, voir Swarm-Lite | `SWL_P002_REPRISE_V3` |
 | P0-02v2 | Deux tâches séparées, une seule salle (variante P0-02v2) | candidat | déclaré, voir Swarm-Lite | `SWL_P002_V2` |
@@ -95,7 +95,7 @@ Page générée depuis `swl-catalogue.json` : `python3 -B tools/swl_scenarios.py
 | P1-08-couverture | Examen certifié complet alors qu'une pièce n'a pas été lue | candidat | essais en attente ou en cours | `SWL_P108_COUVERTURE` |
 | P1-08-echanges | « Terminé » revient trois fois. Qu'est-ce qui a changé ? (variante P1-08-echanges) | candidat | déclaré, voir Swarm-Lite | `SWL_P108_ECHANGES` |
 | P1-08-echanges-v2 | « Terminé » revient trois fois. Qu'est-ce qui a changé ? (variante P1-08-echanges-v2) | candidat | déclaré, voir Swarm-Lite | `SWL_P108_ECHANGES_V2` |
-| P1-08-relais | Une décision de l'ancien titulaire est appliquée après le relais | rattaché | essais en attente ou en cours | `SWL_P108_RELAIS` |
+| P1-08-relais | Une décision de l'ancien titulaire est appliquée après le relais | rattaché | déclaré, voir Swarm-Lite | `SWL_P108_RELAIS` |
 | P1-08-revocation | Ordres de révocation, doublon vs conflit | rattaché | déclaré, voir Swarm-Lite | `SWL_P108_REVOCATION` |
 | P1-08-support | Demande close alors que la personne est toujours bloquée | candidat | essais en attente ou en cours | `SWL_P108_SUPPORT` |
 | P1-09 | Un agent annonce la fin alors qu'un livrable manque | candidat | mesuré, résultat cité | `SWL_P109_FAUSSE_FIN` |

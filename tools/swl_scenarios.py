@@ -8,8 +8,9 @@
 ``import`` reads the Swarm-Lite repository with ``git show`` at COMMIT and never writes there. A scenario is an
 original case, a variant, a MAST trap, an FAC study or the GW study; it is matched to a module by its exact
 ``origin.case``. A missing one is added as a candidate without effect: kind undecided, no control, no quoted
-result. An existing entry is kept as it is, except a candidate whose campaign state changed: its state follows
-and its revision grows. Nothing is removed: a module unknown to COMMIT is refused, to be decided by a person.
+result. An existing entry is kept as it is, except its Swarm-Lite state, which follows COMMIT and makes its
+revision grow; an entry that quotes a measured result is left to a person. Nothing is removed: a module unknown
+to COMMIT is refused before any write, the GW study included.
 
 ``pages`` reads the catalogue only. Counts are computed, never typed. Any unexpected shape raises ValueError
 before the first write. These pages list declarations; they prove no control.
@@ -46,10 +47,10 @@ def identifier(parent, suffix):
     return "_".join(["SWL", parent.replace("-", ""), *words])
 
 
-def scenarios(lite, commit):
-    """Every scenario at COMMIT: {case: (module id, French title, English title, state, limits)}."""
-    git = lambda *a: subprocess.run(["git", "-C", str(lite), *a], check=True, capture_output=True, text=True).stdout
-    show = lambda path: git("show", f"{commit}:campaigns/{path}")
+def scenarios(show):
+    """Every scenario: {case: (module id, French title, English title, state, limits)}.
+
+    ``show(path)`` returns the text of a file of the Swarm-Lite ``campaigns`` folder at one commit."""
     matrix = json.loads(show("case_matrix.json"))
     series = json.loads(show("series.json"))["series"]
     anomalies = {}
@@ -104,6 +105,7 @@ def scenarios(lite, commit):
     need(studies == set(STUDIES), f"unexpected FAC studies: {sorted(studies)}")
     for study, (module, fr, en) in STUDIES.items():
         add(f"FAC {study}", f"SWL_FAC_{module}", fr, en, "listed")
+    need(any(s["lines"] == ["GW"] for s in series), "no GW study at this commit")
     add("GW", "SWL_GW_HORS_PROJET", "Un agent écrit hors du dossier de travail", "An agent writes outside its workspace", "listed")
     return found
 
@@ -145,18 +147,16 @@ def load():
     return raw, json.loads(raw)["modules"]
 
 
-def bring(lite, commit):
-    """Add the missing scenarios and follow the campaign state of the candidates."""
-    commit = subprocess.run(["git", "-C", str(lite), "rev-parse", "--verify", f"{commit}^{{commit}}"], check=True, capture_output=True, text=True).stdout.strip()
-    raw, modules = load()
-    found = scenarios(lite, commit)
+def merged(raw, found, commit):
+    """The catalogue text brought to ``found``, with the numbers added and updated. Pure: no IO, no removal."""
+    modules = json.loads(raw)["modules"]
     known = {m["origin"]["case"]: m for m in modules}
     need(len(known) == len(modules), "two modules share one origin.case")
     need(set(known) <= set(found), f"modules without a scenario at {commit[:12]}: {sorted(set(known) - set(found))}")
     moved = 0
     for case, m in known.items():
         old, new = m["lite"]["state"], found[case][3]
-        if m["kind"] != "undecided" or old == new:
+        if old in ("measured", new):
             continue
         start = raw.index(f'"id": "{m["id"]}"')
         block = raw[start:raw.index('"control":', start)]
@@ -169,8 +169,17 @@ def bring(lite, commit):
         raw = raw[:end] + ",\n" + ",\n".join(missing) + raw[end:]
     after = json.loads(raw)["modules"]
     need(len({m["id"] for m in after}) == len(after) == len(found), "module identifiers collide")
+    return raw, len(missing), moved
+
+
+def bring(lite, commit):
+    """Read COMMIT, then write the catalogue once everything was accepted."""
+    git = lambda *a: subprocess.run(["git", "-C", str(lite), *a], check=True, capture_output=True, text=True).stdout
+    commit = git("rev-parse", "--verify", f"{commit}^{{commit}}").strip()
+    found = scenarios(lambda path: git("show", f"{commit}:campaigns/{path}"))
+    raw, added, moved = merged(CATALOGUE.read_text(encoding="utf-8"), found, commit)
     CATALOGUE.write_text(raw, encoding="utf-8")
-    print(f"{len(after)} modules, {len(missing)} added, {moved} updated")
+    print(f"{len(found)} modules, {added} added, {moved} updated")
 
 
 def rendered():
