@@ -59,6 +59,30 @@ struct HandoffSupersededBody {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct ReadDirectSupersededBody {
+    schema_version: u32,
+    event_id: String,
+    holder: String,
+    generation: i64,
+    scope_revision: i64,
+    at: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HandoffDirectSupersededBody {
+    schema_version: u32,
+    refusal_event_id: String,
+    handoff_event_id: String,
+    expected_revision: i64,
+    holder: String,
+    generation: i64,
+    scope_revision: i64,
+    at: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RevocationApplyBody {
     schema_version: u32,
     received_at: String,
@@ -68,11 +92,15 @@ struct RevocationApplyBody {
 
 /// Advertised route capabilities for `/api/v1/native-capabilities`.
 /// Fixed static vocabulary; grants no permission or runtime authority.
-pub(super) fn capabilities() -> [&'static str; 8] {
+pub(super) fn capabilities() -> [&'static str; 12] {
     [
         "superseded-list",
         "superseded-read",
         "superseded-handoff",
+        "direct-list",
+        "direct-events",
+        "direct-read",
+        "direct-handoff",
         "scope-show",
         "metrics-show",
         "revocation-show",
@@ -102,6 +130,7 @@ pub(super) fn root_status(operation: &str, cause: &RootStoreError) -> Option<Sta
     }
     match cause.code() {
         "planning-claim-invalid"
+        | "planning-direct-refusal-event-invalid"
         | "planning-work-invalid"
         | "planning-superseded-reader-invalid"
         | "planning-superseded-handoff-invalid"
@@ -113,6 +142,7 @@ pub(super) fn root_status(operation: &str, cause: &RootStoreError) -> Option<Sta
         | "planning-generation-invalid"
         | "planning-revision-invalid" => Some(StatusCode::BAD_REQUEST),
         "planning-superseded-refusal-not-found"
+        | "planning-direct-refusal-not-found"
         | "planning-scope-not-found"
         | "work-missing"
         | "unknown_work" => Some(StatusCode::NOT_FOUND),
@@ -258,6 +288,21 @@ fn parse_order_id_query(raw: Option<&str>) -> Result<String, E> {
         .ok_or(E::Refused("late-decision-query-invalid"))
 }
 
+fn parse_event_id_query(raw: Option<&str>) -> Result<String, E> {
+    let mut event_id = None;
+    for (key, value) in form_urlencoded::parse(raw.unwrap_or("").as_bytes()) {
+        match key.as_ref() {
+            "event_id" if event_id.is_none() && !value.is_empty() => {
+                event_id = Some(value.into_owned())
+            }
+            _ => return Err(E::Refused("late-decision-query-invalid")),
+        }
+    }
+    event_id
+        .filter(|v| swarm_identity_contract::name(v.as_bytes()))
+        .ok_or(E::Refused("late-decision-query-invalid"))
+}
+
 fn parse_metrics_query(raw: Option<&str>) -> Result<(String, String), E> {
     let (mut start_raw, mut end_raw) = (None, None);
     for (key, value) in form_urlencoded::parse(raw.unwrap_or("").as_bytes()) {
@@ -309,7 +354,7 @@ fn close_relay<T>(
 }
 
 impl NativeHttpService {
-    /// Dispatch the 7 protected `/api/v1/late-decision/*` routes.
+    /// Dispatch the 12 protected `/api/v1/late-decision/*` routes.
     pub(super) fn late_decision(&self, request: &Request<Vec<u8>>) -> Result<RouteBody, E> {
         match request.uri().path() {
             "/api/v1/late-decision/superseded" => self.late_decision_superseded_list(request),
@@ -317,6 +362,10 @@ impl NativeHttpService {
             "/api/v1/late-decision/superseded/handoff" => {
                 self.late_decision_superseded_handoff(request)
             }
+            "/api/v1/late-decision/direct" => self.late_decision_direct_list(request),
+            "/api/v1/late-decision/direct/events" => self.late_decision_direct_events(request),
+            "/api/v1/late-decision/direct/read" => self.late_decision_direct_read(request),
+            "/api/v1/late-decision/direct/handoff" => self.late_decision_direct_handoff(request),
             "/api/v1/late-decision/scope" => self.late_decision_scope_show(request),
             "/api/v1/late-decision/metrics" => self.late_decision_metrics(request),
             "/api/v1/late-decision/revocation" => self.late_decision_revocation_show(request),
@@ -325,6 +374,139 @@ impl NativeHttpService {
             }
             "/api/v1/late-decision/spiffe/status" => self.late_decision_spiffe_status(request),
             _ => Err(E::Refused("web-route-unported")),
+        }
+    }
+
+    /// `GET/HEAD /api/v1/late-decision/direct[?work=ID]` — metadata only for
+    /// schema-38 post-relay direct `planning.decide` refusals; never reads disk.
+    fn late_decision_direct_list(&self, request: &Request<Vec<u8>>) -> Result<RouteBody, E> {
+        require_get_or_head(request)?;
+        let work_id = parse_optional_work_query(request.uri().query())?;
+        let store = RootStore::open(&self.root, false).map_err(|e| root("open", e))?;
+        let result = (|| {
+            self.check_binding(&store)?;
+            let items = store
+                .list_direct_planning_superseded_refusals(work_id.as_deref())
+                .map_err(|e| root("late-decision-direct-list", e))?;
+            serde_json::to_vec(&serde_json::json!({
+                "schema_version": 1,
+                "work_id": work_id,
+                "authority": AUTHORITY_NATIVE_FENCE,
+                "items": items,
+            }))
+            .map(RouteBody::plain)
+            .map_err(E::ResponseJson)
+        })();
+        close(result, store.close())
+    }
+
+    /// `GET/HEAD /api/v1/late-decision/direct/events?event_id=ID` — append-only
+    /// audit trail (`recorded`, `replay_refused`, `payload_conflict`).
+    fn late_decision_direct_events(&self, request: &Request<Vec<u8>>) -> Result<RouteBody, E> {
+        require_get_or_head(request)?;
+        let event_id = parse_event_id_query(request.uri().query())?;
+        let store = RootStore::open(&self.root, false).map_err(|e| root("open", e))?;
+        let result = (|| {
+            self.check_binding(&store)?;
+            let events = store
+                .list_direct_planning_superseded_refusal_events(&event_id)
+                .map_err(|e| root("late-decision-direct-events", e))?;
+            serde_json::to_vec(&serde_json::json!({
+                "schema_version": 1,
+                "event_id": event_id,
+                "authority": AUTHORITY_NATIVE_FENCE,
+                "events": events,
+            }))
+            .map(RouteBody::plain)
+            .map_err(E::ResponseJson)
+        })();
+        close(result, store.close())
+    }
+
+    /// `POST /api/v1/late-decision/direct/read` — controlled read of one direct
+    /// post-relay refusal artifact for the verified active scope holder only.
+    fn late_decision_direct_read(&self, request: &Request<Vec<u8>>) -> Result<RouteBody, E> {
+        require_post_no_query(request)?;
+        let body: ReadDirectSupersededBody =
+            serde_json::from_slice(request.body()).map_err(E::Json)?;
+        check_schema(body.schema_version)?;
+        let mut store = RootStore::open(&self.root, false).map_err(|e| root("open", e))?;
+        let result = (|| {
+            self.check_binding(&store)?;
+            let read = store
+                .read_direct_superseded_planning_refusal(
+                    &body.event_id,
+                    &body.holder,
+                    body.generation,
+                    body.scope_revision,
+                    &body.at,
+                )
+                .map_err(|e| root("late-decision-direct-read", e))?;
+            let evidence: serde_json::Value =
+                serde_json::from_slice(&read.evidence_bytes).map_err(|e| {
+                    E::LateDecision(Box::new(LateDecisionError::Encode(
+                        "planning-direct-refusal-evidence-json-invalid",
+                        e,
+                    )))
+                })?;
+            serde_json::to_vec(&serde_json::json!({
+                "schema_version": 1,
+                "authority": AUTHORITY_NATIVE_FENCE,
+                "record": read.record,
+                "artifact": read.artifact,
+                "evidence": evidence,
+            }))
+            .map(RouteBody::plain)
+            .map_err(E::ResponseJson)
+        })();
+        close(result, store.close())
+    }
+
+    /// `POST /api/v1/late-decision/direct/handoff` — idempotent non-closing
+    /// deputy inbox handoff of a verified direct post-relay refusal artifact.
+    fn late_decision_direct_handoff(&self, request: &Request<Vec<u8>>) -> Result<RouteBody, E> {
+        require_post_no_query(request)?;
+        let body: HandoffDirectSupersededBody =
+            serde_json::from_slice(request.body()).map_err(E::Json)?;
+        check_schema(body.schema_version)?;
+        let mut store = RootStore::open(&self.root, true).map_err(|e| root("open", e))?;
+        let mut recorded: Option<(String, i64)> = None;
+        let result = (|| {
+            self.check_binding(&store)?;
+            let work = store
+                .deliver_direct_superseded_refusal_handoff(
+                    &body.refusal_event_id,
+                    &body.handoff_event_id,
+                    body.expected_revision,
+                    &body.holder,
+                    body.generation,
+                    body.scope_revision,
+                    &body.at,
+                )
+                .map_err(|e| root("late-decision-direct-handoff", e))?;
+            recorded = Some((work.id.clone(), work.revision));
+            let bytes = serde_json::to_vec(&serde_json::json!({
+                "schema_version": 1,
+                "authority": AUTHORITY_NATIVE_FENCE,
+                "closure_applied": false,
+                "work_id": work.id,
+                "work_revision": work.revision,
+                "refusal_event_id": body.refusal_event_id,
+                "handoff_event_id": body.handoff_event_id,
+                "work": work,
+            }))
+            .map_err(E::ResponseJson)?;
+            let mut route_body = RouteBody::plain(bytes);
+            route_body.recorded_work = recorded.clone();
+            Ok(route_body)
+        })();
+        match (close(result, store.close()), recorded) {
+            (Err(primary), Some((work, revision))) => Err(E::Recorded {
+                primary: Box::new(primary),
+                work,
+                revision,
+            }),
+            (other, _) => other,
         }
     }
 

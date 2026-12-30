@@ -3,13 +3,15 @@
 //! revocation orders, and A4 common-window metrics).
 //!
 //! # Authority & isolation boundaries
-//! - `list`, `read`, and `handoff` operate on the native planning fence
-//!   (`Work` scope `(holder, generation, scope_revision, lease_until)` and
-//!   `native_planning_superseded_refusals`); they never authenticate
+//! - `list`, `read`, `handoff`, `direct-list`, `direct-events`, `direct-read`,
+//!   and `direct-handoff` operate on the native planning fence (`Work` scope
+//!   `(holder, generation, scope_revision, lease_until)`,
+//!   `native_planning_superseded_refusals`, and schema-38
+//!   `direct_planning_superseded_refusals`); they never authenticate
 //!   cryptographic principal signatures or close a scope.
 //! - `relay-*` and `revocation-*` operate on the dedicated per-Root relay store
 //!   (`<root>/.swarm/late-decision-relay.sqlite3`), strictly separate from
-//!   `state.db` (schema 37) and `EngineSettings` (v57). Read-only commands open
+//!   `state.db` (schema 38) and `EngineSettings` (v57). Read-only commands open
 //!   with `SQLITE_OPEN_READ_ONLY` and never create files on an uninitialized Root.
 //! - Every timestamp, window bound, mandate parameter, and pinned public key is
 //!   explicitly supplied by the caller; zero hidden operator policies or default
@@ -49,6 +51,30 @@ struct HandoffSupersededRequest {
     schema_version: u32,
     claim_id: String,
     event_id: String,
+    expected_revision: i64,
+    holder: String,
+    generation: i64,
+    scope_revision: i64,
+    at: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadDirectSupersededRequest {
+    schema_version: u32,
+    event_id: String,
+    holder: String,
+    generation: i64,
+    scope_revision: i64,
+    at: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HandoffDirectSupersededRequest {
+    schema_version: u32,
+    refusal_event_id: String,
+    handoff_event_id: String,
     expected_revision: i64,
     holder: String,
     generation: i64,
@@ -226,6 +252,147 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
                 });
             let bytes = close_root(result, store)?;
             write_output(out, &bytes)?;
+            Ok(0)
+        }
+        "direct-list" => {
+            if a.pos.len() > 3 || !a.input.is_empty() {
+                return Err(CliError::Usage);
+            }
+            let work_id = a.pos.get(2).map(String::as_str);
+            let store = RootStore::open(Path::new(&a.root), false).map_err(root_err)?;
+            let result = store
+                .list_direct_planning_superseded_refusals(work_id)
+                .map_err(root_err)
+                .and_then(|items| {
+                    json_bytes(&serde_json::json!({
+                        "schema_version": 1,
+                        "work_id": work_id,
+                        "authority": AUTHORITY_NATIVE_FENCE,
+                        "items": items,
+                    }))
+                    .map_err(CliError::Output)
+                });
+            let bytes = close_root(result, store)?;
+            write_output(out, &bytes)?;
+            Ok(0)
+        }
+        "direct-events" => {
+            if a.pos.len() != 3 || !a.input.is_empty() {
+                return Err(CliError::Usage);
+            }
+            let event_id = a.pos[2].as_str();
+            let store = RootStore::open(Path::new(&a.root), false).map_err(root_err)?;
+            let result = store
+                .list_direct_planning_superseded_refusal_events(event_id)
+                .map_err(root_err)
+                .and_then(|events| {
+                    json_bytes(&serde_json::json!({
+                        "schema_version": 1,
+                        "event_id": event_id,
+                        "authority": AUTHORITY_NATIVE_FENCE,
+                        "events": events,
+                    }))
+                    .map_err(CliError::Output)
+                });
+            let bytes = close_root(result, store)?;
+            write_output(out, &bytes)?;
+            Ok(0)
+        }
+        "direct-read" => {
+            if a.pos.len() != 2 {
+                return Err(CliError::Usage);
+            }
+            let req: ReadDirectSupersededRequest = read_input(a)?;
+            check_schema(req.schema_version)?;
+            let mut store = RootStore::open(Path::new(&a.root), false).map_err(root_err)?;
+            let result = store
+                .read_direct_superseded_planning_refusal(
+                    &req.event_id,
+                    &req.holder,
+                    req.generation,
+                    req.scope_revision,
+                    &req.at,
+                )
+                .map_err(root_err)
+                .and_then(|read| {
+                    let evidence: serde_json::Value = serde_json::from_slice(&read.evidence_bytes)
+                        .map_err(|e| {
+                            CliError::LateDecision(Box::new(LateDecisionError::Encode(
+                                "planning-direct-refusal-evidence-json-invalid",
+                                e,
+                            )))
+                        })?;
+                    json_bytes(&serde_json::json!({
+                        "schema_version": 1,
+                        "authority": AUTHORITY_NATIVE_FENCE,
+                        "record": read.record,
+                        "artifact": read.artifact,
+                        "evidence": evidence,
+                    }))
+                    .map_err(CliError::Output)
+                });
+            let bytes = close_root(result, store)?;
+            write_output(out, &bytes)?;
+            Ok(0)
+        }
+        "direct-handoff" => {
+            if a.pos.len() != 2 {
+                return Err(CliError::Usage);
+            }
+            let req: HandoffDirectSupersededRequest = read_input(a)?;
+            check_schema(req.schema_version)?;
+            let mut store = RootStore::open(Path::new(&a.root), true).map_err(root_err)?;
+            let mut recorded: Option<(String, i64)> = None;
+            let result = store
+                .deliver_direct_superseded_refusal_handoff(
+                    &req.refusal_event_id,
+                    &req.handoff_event_id,
+                    req.expected_revision,
+                    &req.holder,
+                    req.generation,
+                    req.scope_revision,
+                    &req.at,
+                )
+                .map_err(root_err)
+                .and_then(|work| {
+                    recorded = Some((work.id.clone(), work.revision));
+                    json_bytes(&serde_json::json!({
+                        "schema_version": 1,
+                        "authority": AUTHORITY_NATIVE_FENCE,
+                        "closure_applied": false,
+                        "work_id": work.id,
+                        "work_revision": work.revision,
+                        "refusal_event_id": req.refusal_event_id,
+                        "handoff_event_id": req.handoff_event_id,
+                        "work": work,
+                    }))
+                    .map_err(CliError::Output)
+                });
+            let bytes = match close_root(result, store) {
+                Ok(bytes) => bytes,
+                Err(primary) => {
+                    return Err(match recorded {
+                        Some((work, revision)) => CliError::PlanningStatePreserved {
+                            primary: Box::new(primary),
+                            work,
+                            revision,
+                            english: a.language == "en",
+                        },
+                        None => primary,
+                    });
+                }
+            };
+            if let Err(primary) = write_output(out, &bytes) {
+                return Err(match recorded {
+                    Some((work, revision)) => CliError::PlanningStatePreserved {
+                        primary: Box::new(primary),
+                        work,
+                        revision,
+                        english: a.language == "en",
+                    },
+                    None => primary,
+                });
+            }
             Ok(0)
         }
         "read" => {

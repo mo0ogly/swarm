@@ -159,7 +159,79 @@
   metricsOutput.dataset.ldMetricsOutput='';
   metricsSection.append(metricsForm,metricsStatus,metricsOutput);
 
-  card.append(heading,intro,listSection,readSection,relaySection,metricsSection);
+  // 5. Direct planning.decide post-relay refusals (schema 38, SHA3-512).
+  const directSection=el('details');
+  directSection.append(el('summary','Refus post-relais voie directe planning.decide (schéma 38)'));
+  const directListForm=el('form');
+  directListForm.dataset.ldDirectListForm='';
+  const dlWork=field('Mission (optionnel)','work','work-1');
+  const dlBtn=el('button','Charger les refus directs');
+  dlBtn.type='submit';
+  dlBtn.dataset.ldDirectListSubmit='';
+  directListForm.append(dlWork.label,dlBtn);
+  const directListStatus=el('p','Lecture à la demande des refus directs (métadonnées uniquement).','notice info');
+  directListStatus.setAttribute('role','status');
+  directListStatus.dataset.ldDirectListStatus='';
+  const directListOutput=el('div');
+  directListOutput.dataset.ldDirectListOutput='';
+
+  const directEventsForm=el('form');
+  directEventsForm.dataset.ldDirectEventsForm='';
+  const deEvent=field('Identifiant d’événement refusé','event_id','ev-late-direct-1');
+  const deBtn=el('button','Inspecter le journal du refus direct');
+  deBtn.type='submit';
+  deBtn.dataset.ldDirectEventsSubmit='';
+  directEventsForm.append(deEvent.label,deBtn);
+  const directEventsStatus=el('p','Affiche la trace append-only (recorded, replay_refused, payload_conflict).','notice info');
+  directEventsStatus.setAttribute('role','status');
+  directEventsStatus.dataset.ldDirectEventsStatus='';
+  const directEventsOutput=el('div');
+  directEventsOutput.dataset.ldDirectEventsOutput='';
+
+  const directReadForm=el('form');
+  directReadForm.dataset.ldDirectReadForm='';
+  const drEvent=field('Identifiant d’événement refusé','event_id','ev-late-direct-1');
+  const drHolder=field('Titulaire actif','holder','deputy-planner');
+  const drGen=field('Génération active','generation','2');
+  const drRev=field('Révision de portée','scope_revision','1');
+  const drAt=field('Horodatage RFC 3339','at','2026-12-28T10:03:00Z');
+  const drBtn=el('button','Lire la pièce directe vérifiée');
+  drBtn.type='submit';
+  drBtn.dataset.ldDirectReadSubmit='';
+  directReadForm.append(drEvent.label,drHolder.label,drGen.label,drRev.label,drAt.label,drBtn);
+  const directReadStatus=el('p','Lecture réservée au titulaire actif vérifié par la barrière de bail.','notice info');
+  directReadStatus.setAttribute('role','status');
+  directReadStatus.dataset.ldDirectReadStatus='';
+  const directReadOutput=el('div');
+  directReadOutput.dataset.ldDirectReadOutput='';
+
+  const directHandoffForm=el('form');
+  directHandoffForm.dataset.ldDirectHandoffForm='';
+  const dhRefusal=field('Identifiant d’événement refusé','refusal_event_id','ev-late-direct-1');
+  const dhEvent=field('Identifiant d’événement de remise','handoff_event_id','ev-ho-1');
+  const dhWorkRev=field('Révision attendue de la mission','expected_revision','4');
+  const dhHolder=field('Titulaire actif','holder','deputy-planner');
+  const dhGen=field('Génération active','generation','2');
+  const dhScopeRev=field('Révision de portée','scope_revision','1');
+  const dhAt=field('Horodatage RFC 3339','at','2026-12-28T10:03:00Z');
+  const dhBtn=el('button','Remettre la pièce directe (sans clôture)');
+  dhBtn.type='submit';
+  dhBtn.dataset.ldDirectHandoffSubmit='';
+  directHandoffForm.append(dhRefusal.label,dhEvent.label,dhWorkRev.label,dhHolder.label,dhGen.label,dhScopeRev.label,dhAt.label,dhBtn);
+  const directHandoffStatus=el('p','La remise dépose un événement de relais en boîte de réception sans clôturer la portée.','notice info');
+  directHandoffStatus.setAttribute('role','status');
+  directHandoffStatus.dataset.ldDirectHandoffStatus='';
+  const directHandoffOutput=el('div');
+  directHandoffOutput.dataset.ldDirectHandoffOutput='';
+
+  directSection.append(
+   directListForm,directListStatus,directListOutput,
+   directEventsForm,directEventsStatus,directEventsOutput,
+   directReadForm,directReadStatus,directReadOutput,
+   directHandoffForm,directHandoffStatus,directHandoffOutput
+  );
+
+  card.append(heading,intro,listSection,readSection,directSection,relaySection,metricsSection);
   host.append(card);
 
   async function loadList(){
@@ -426,9 +498,188 @@
    }finally{metricsBtn.disabled=false;}
   }
 
+  async function loadDirectList(){
+   dlBtn.disabled=true;
+   directListStatus.className='notice info';
+   directListStatus.textContent=tr('Chargement…');
+   try{
+    const work=dlWork.input.value.trim();
+    const res=await transport.listDirectSuperseded(work||undefined);
+    if(!res||res.schema_version!==1||!Array.isArray(res.items)){
+     const e=new Error('invalid');e.code='late-decision-view-invalid';throw e;
+    }
+    const frag=document.createDocumentFragment();
+    if(res.items.length===0){
+     frag.append(el('p','Aucun refus post-relais direct enregistré.'));
+    }else{
+     const table=el('table');
+     const thead=el('thead'),hr=el('tr');
+     for(const col of ['Événement','Mission','Portée','Titulaire évincé','Titulaire observé','Motif','Rejeux / Conflits','SHA3-512 preuve','Action']){
+      hr.append(el('th',col));
+     }
+     thead.append(hr);
+     const tbody=el('tbody');
+     for(const item of res.items){
+      const row=el('tr');
+      row.append(
+       el('td',item.event_id,undefined,true),
+       el('td',item.work_id,undefined,true),
+       el('td',item.scope_id,undefined,true),
+       el('td',`${item.superseded_holder} (g${item.superseded_generation})`,undefined,true),
+       el('td',`${item.observed_current_holder} (g${item.observed_current_generation})`,undefined,true),
+       el('td',item.reason_code,undefined,true),
+       el('td',`${item.replay_count} / ${item.conflict_count}`,undefined,true),
+       el('td',String(item.artifact_sha3_512||'').slice(0,16)+'…',undefined,true)
+      );
+      const actCell=el('td');
+      const selectBtn=el('button','Sélectionner');
+      selectBtn.type='button';
+      selectBtn.addEventListener('click',()=>{
+       deEvent.input.value=item.event_id;
+       drEvent.input.value=item.event_id;
+       dhRefusal.input.value=item.event_id;
+       drHolder.input.value=item.observed_current_holder||'';
+       dhHolder.input.value=item.observed_current_holder||'';
+       drGen.input.value=String(item.observed_current_generation||'');
+       dhGen.input.value=String(item.observed_current_generation||'');
+       drRev.input.value=String(item.observed_current_scope_revision||'');
+       dhScopeRev.input.value=String(item.observed_current_scope_revision||'');
+       dhWorkRev.input.value=String(item.observed_work_revision||'');
+       directSection.open=true;
+      });
+      actCell.append(selectBtn);
+      row.append(actCell);
+      tbody.append(row);
+     }
+     table.append(thead,tbody);
+     frag.append(table);
+    }
+    directListOutput.replaceChildren(frag);
+    directListStatus.className='notice success';
+    directListStatus.textContent=tr('Refus post-relais directs lus (métadonnées uniquement).');
+   }catch(error){
+    directListStatus.className='notice alert';
+    directListStatus.textContent=tr('Lecture des refus directs refusée.')+' ('+safeCode(error,'late-decision-direct-list-failed')+')';
+   }finally{dlBtn.disabled=false;}
+  }
+
+  async function loadDirectEvents(){
+   deBtn.disabled=true;
+   directEventsStatus.className='notice info';
+   directEventsStatus.textContent=tr('Chargement…');
+   try{
+    const ev=deEvent.input.value.trim();
+    const res=await transport.listDirectSupersededEvents({event_id:ev});
+    if(!res||res.schema_version!==1||!Array.isArray(res.events)){
+     const e=new Error('invalid');e.code='late-decision-view-invalid';throw e;
+    }
+    const frag=document.createDocumentFragment();
+    if(res.events.length===0){
+     frag.append(el('p','Aucun événement enregistré pour cet identifiant.'));
+    }else{
+     const table=el('table');
+     const thead=el('thead'),hr=el('tr');
+     for(const col of ['Seq','Disposition','Motif','SHA3-512 requête','Horodatage']){
+      hr.append(el('th',col));
+     }
+     thead.append(hr);
+     const tbody=el('tbody');
+     for(const entry of res.events){
+      const row=el('tr');
+      row.append(
+       el('td',String(entry.seq),undefined,true),
+       el('td',entry.disposition,undefined,true),
+       el('td',entry.reason_code,undefined,true),
+       el('td',String(entry.request_sha3_512||'').slice(0,16)+'…',undefined,true),
+       el('td',entry.observed_at,undefined,true)
+      );
+      tbody.append(row);
+     }
+     table.append(thead,tbody);
+     frag.append(table);
+    }
+    directEventsOutput.replaceChildren(frag);
+    directEventsStatus.className='notice success';
+    directEventsStatus.textContent=tr('Journal du refus direct chargé.');
+   }catch(error){
+    directEventsStatus.className='notice alert';
+    directEventsStatus.textContent=tr('Lecture du journal direct refusée.')+' ('+safeCode(error,'late-decision-direct-events-failed')+')';
+   }finally{deBtn.disabled=false;}
+  }
+
+  async function submitDirectRead(){
+   drBtn.disabled=true;
+   directReadStatus.className='notice info';
+   directReadStatus.textContent=tr('Vérification de la barrière de bail…');
+   try{
+    const res=await transport.readDirectSuperseded({
+     schema_version:1,
+     event_id:drEvent.input.value.trim(),
+     holder:drHolder.input.value.trim(),
+     generation:parsePositiveInt(drGen.input.value,'generation'),
+     scope_revision:parsePositiveInt(drRev.input.value,'scope_revision'),
+     at:drAt.input.value.trim(),
+    });
+    if(!res||res.schema_version!==1||!res.record||!res.artifact){
+     const e=new Error('invalid');e.code='late-decision-view-invalid';throw e;
+    }
+    const frag=document.createDocumentFragment();
+    const dl=el('dl');
+    addPair(dl,'Événement',res.record.event_id);
+    addPair(dl,'Motif',res.record.reason_code);
+    addPair(dl,'Artefact',res.artifact.path);
+    addPair(dl,'SHA3-512 preuve',res.record.artifact_sha3_512);
+    addPair(dl,'Rejeux / Conflits',`${res.record.replay_count} / ${res.record.conflict_count}`);
+    frag.append(dl);
+    const pre=el('pre',JSON.stringify(res.evidence,null,2),undefined,true);
+    frag.append(pre);
+    directReadOutput.replaceChildren(frag);
+    directReadStatus.className='notice success';
+    directReadStatus.textContent=tr('Pièce directe vérifiée et lue par le titulaire actif.');
+   }catch(error){
+    directReadStatus.className='notice alert';
+    directReadStatus.textContent=tr('Lecture directe refusée.')+' ('+safeCode(error,'late-decision-direct-read-failed')+')';
+   }finally{drBtn.disabled=false;}
+  }
+
+  async function submitDirectHandoff(){
+   dhBtn.disabled=true;
+   directHandoffStatus.className='notice info';
+   directHandoffStatus.textContent=tr('Remise en cours…');
+   try{
+    const res=await transport.handoffDirectSuperseded({
+     schema_version:1,
+     refusal_event_id:dhRefusal.input.value.trim(),
+     handoff_event_id:dhEvent.input.value.trim(),
+     expected_revision:parsePositiveInt(dhWorkRev.input.value,'expected_revision'),
+     holder:dhHolder.input.value.trim(),
+     generation:parsePositiveInt(dhGen.input.value,'generation'),
+     scope_revision:parsePositiveInt(dhScopeRev.input.value,'scope_revision'),
+     at:dhAt.input.value.trim(),
+    });
+    if(!res||res.schema_version!==1||res.closure_applied!==false||typeof res.work_id!=='string'){
+     const e=new Error('invalid');e.code='late-decision-view-invalid';throw e;
+    }
+    const dl=el('dl');
+    addPair(dl,'Mission',res.work_id);
+    addPair(dl,'Nouvelle révision',res.work_revision);
+    addPair(dl,'Clôture appliquée',tr('Non'));
+    directHandoffOutput.replaceChildren(dl);
+    directHandoffStatus.className='notice success';
+    directHandoffStatus.textContent=tr('Remise directe enregistrée sans clôture.');
+   }catch(error){
+    directHandoffStatus.className='notice alert';
+    directHandoffStatus.textContent=tr('Remise directe refusée.')+' ('+safeCode(error,'late-decision-direct-handoff-failed')+')';
+   }finally{dhBtn.disabled=false;}
+  }
+
   listForm.addEventListener('submit',e=>{e.preventDefault();loadList();});
   readForm.addEventListener('submit',e=>{e.preventDefault();submitRead();});
   handoffForm.addEventListener('submit',e=>{e.preventDefault();submitHandoff();});
+  directListForm.addEventListener('submit',e=>{e.preventDefault();loadDirectList();});
+  directEventsForm.addEventListener('submit',e=>{e.preventDefault();loadDirectEvents();});
+  directReadForm.addEventListener('submit',e=>{e.preventDefault();submitDirectRead();});
+  directHandoffForm.addEventListener('submit',e=>{e.preventDefault();submitDirectHandoff();});
   scopeForm.addEventListener('submit',e=>{e.preventDefault();submitScope();});
   revForm.addEventListener('submit',e=>{e.preventDefault();submitRevocation();});
   metricsForm.addEventListener('submit',e=>{e.preventDefault();submitMetrics();});
@@ -437,6 +688,10 @@
    loadList,
    submitRead,
    submitHandoff,
+   loadDirectList,
+   loadDirectEvents,
+   submitDirectRead,
+   submitDirectHandoff,
    submitScope,
    submitRevocation,
    submitMetrics,

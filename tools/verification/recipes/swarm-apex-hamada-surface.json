@@ -13,6 +13,7 @@
     "rust/crates/swarm-engine/src/late_decision_relay/**/*",
     "rust/crates/swarm-engine/src/root_store/planning_native.rs",
     "rust/crates/swarm-engine/src/root_store/planning_rejection_feedback.rs",
+    "rust/crates/swarm-engine/src/root_store/planning_direct_refusal.rs",
     "rust/crates/swarm-cli/src/lib.rs",
     "rust/crates/swarm-cli/src/late_decision.rs",
     "rust/crates/swarm-cli/tests/hamada_r1_cli.rs",
@@ -65,7 +66,8 @@
         "hamada_cli_r4_revocation_duplicate_policy_conflict_and_authority",
         "hamada_cli_a4_metrics_uninitialized_undefined_ratio_and_inverted_window",
         "hamada_cli_refuses_symlink_relay_path_without_following",
-        "4 passed; 0 failed"
+        "hamada_cli_direct_list_events_read_and_non_closing_handoff",
+        "5 passed; 0 failed"
       ],
       "required_stderr": []
     },
@@ -95,7 +97,8 @@
         "hamada_http_superseded_list_read_and_non_closing_handoff",
         "hamada_http_r4_revocation_apply_duplicate_200_vs_policy_conflict_409_and_scope_inspect",
         "hamada_http_a4_metrics_and_symlink_safety_status_500",
-        "4 passed; 0 failed"
+        "hamada_http_direct_list_events_read_and_non_closing_handoff",
+        "5 passed; 0 failed"
       ],
       "required_stderr": []
     },

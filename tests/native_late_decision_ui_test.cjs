@@ -180,6 +180,84 @@ function mountPanel(transport, translate) {
         event_id: body.event_id,
       };
     },
+    async listDirectSuperseded(work) {
+      calls.push(['direct-list', work || null]);
+      return {
+        schema_version: 1,
+        work_id: work || null,
+        authority: 'native-planning-fence',
+        items: [
+          {
+            event_id: 'ev-direct-late-1',
+            work_id: 'work-1',
+            scope_id: 'root',
+            superseded_holder: 'old-planner',
+            superseded_generation: 1,
+            superseded_scope_revision: 1,
+            observed_current_holder: 'deputy-planner',
+            observed_current_generation: 2,
+            observed_current_scope_revision: 1,
+            observed_current_scope_state: 'running',
+            observed_work_revision: 4,
+            reason_code: 'stale_lease',
+            request_sha3_512: 'c'.repeat(128),
+            artifact_name: 'planning-direct-refusal-' + 'd'.repeat(128) + '.json',
+            artifact_sha256: 'e'.repeat(64),
+            artifact_sha3_512: 'd'.repeat(128),
+            recorded_at: '2026-12-28T10:02:10Z',
+            replay_count: 1,
+            conflict_count: 1,
+            last_observed_at: '2026-12-28T10:02:30Z',
+          },
+        ],
+      };
+    },
+    async listDirectSupersededEvents(q) {
+      calls.push(['direct-events', q]);
+      return {
+        schema_version: 1,
+        event_id: q.event_id,
+        authority: 'native-planning-fence',
+        events: [
+          { seq: 1, event_id: q.event_id, work_id: 'work-1', disposition: 'recorded', reason_code: 'stale_lease', request_sha3_512: 'c'.repeat(128), observed_current_holder: 'deputy-planner', observed_current_generation: 2, observed_current_scope_revision: 1, observed_at: '2026-12-28T10:02:10Z' },
+          { seq: 2, event_id: q.event_id, work_id: 'work-1', disposition: 'replay_refused', reason_code: 'stale_lease', request_sha3_512: 'c'.repeat(128), observed_current_holder: 'deputy-planner', observed_current_generation: 2, observed_current_scope_revision: 1, observed_at: '2026-12-28T10:02:20Z' },
+          { seq: 3, event_id: q.event_id, work_id: 'work-1', disposition: 'payload_conflict', reason_code: 'stale_lease', request_sha3_512: 'f'.repeat(128), observed_current_holder: 'deputy-planner', observed_current_generation: 2, observed_current_scope_revision: 1, observed_at: '2026-12-28T10:02:30Z' },
+        ],
+      };
+    },
+    async readDirectSuperseded(body) {
+      calls.push(['direct-read', body]);
+      if (body.holder === 'old-planner') {
+        const e = new Error('stale_lease');
+        e.code = 'stale_lease';
+        throw e;
+      }
+      return {
+        schema_version: 1,
+        authority: 'native-planning-fence',
+        record: {
+          event_id: body.event_id,
+          reason_code: 'stale_lease',
+          artifact_sha3_512: 'd'.repeat(128),
+          replay_count: 1,
+          conflict_count: 1,
+        },
+        artifact: { path: '.swarm/planning-direct-refusal-' + 'd'.repeat(128) + '.json', sha256: 'e'.repeat(64) },
+        evidence: { schema_version: 1, event_id: body.event_id, reason_code: 'stale_lease' },
+      };
+    },
+    async handoffDirectSuperseded(body) {
+      calls.push(['direct-handoff', body]);
+      return {
+        schema_version: 1,
+        authority: 'native-planning-fence',
+        closure_applied: false,
+        work_id: 'work-1',
+        work_revision: 5,
+        refusal_event_id: body.refusal_event_id,
+        handoff_event_id: body.handoff_event_id,
+      };
+    },
     async showScope(q) {
       calls.push(['scope', q]);
       if (q.work === 'uninit') {
@@ -448,6 +526,41 @@ function mountPanel(transport, translate) {
   assert.ok(enRevOut.textContent.includes('Initial delivery'));
   assert.ok(enRevOut.textContent.includes('Duplicate'));
   assert.ok(enRevOut.textContent.includes('Policy version conflict'));
+
+  // Direct planning.decide post-relay refusal UI flows (list, events, read, handoff) in EN.
+  const enDirectListForm = en.host.find((n) => 'ldDirectListForm' in n.dataset);
+  enDirectListForm.find((n) => n.name === 'work').value = 'work-1';
+  await en.api.loadDirectList();
+  assert.equal(en.host.find((n) => 'ldDirectListStatus' in n.dataset).className, 'notice success');
+  assert.ok(en.host.find((n) => 'ldDirectListOutput' in n.dataset).textContent.includes('ev-direct-late-1'));
+
+  const enDirectEventsForm = en.host.find((n) => 'ldDirectEventsForm' in n.dataset);
+  enDirectEventsForm.find((n) => n.name === 'event_id').value = 'ev-direct-late-1';
+  await en.api.loadDirectEvents();
+  assert.equal(en.host.find((n) => 'ldDirectEventsStatus' in n.dataset).className, 'notice success');
+  const enDirectEventsOut = en.host.find((n) => 'ldDirectEventsOutput' in n.dataset);
+  assert.ok(enDirectEventsOut.textContent.includes('replay_refused'));
+  assert.ok(enDirectEventsOut.textContent.includes('payload_conflict'));
+
+  const enDirectReadForm = en.host.find((n) => 'ldDirectReadForm' in n.dataset);
+  enDirectReadForm.find((n) => n.name === 'event_id').value = 'ev-direct-late-1';
+  enDirectReadForm.find((n) => n.name === 'holder').value = 'deputy-planner';
+  enDirectReadForm.find((n) => n.name === 'generation').value = '2';
+  enDirectReadForm.find((n) => n.name === 'scope_revision').value = '1';
+  enDirectReadForm.find((n) => n.name === 'at').value = '2026-12-28T10:03:00Z';
+  await en.api.submitDirectRead();
+  assert.equal(en.host.find((n) => 'ldDirectReadStatus' in n.dataset).className, 'notice success');
+
+  const enDirectHandoffForm = en.host.find((n) => 'ldDirectHandoffForm' in n.dataset);
+  enDirectHandoffForm.find((n) => n.name === 'refusal_event_id').value = 'ev-direct-late-1';
+  enDirectHandoffForm.find((n) => n.name === 'handoff_event_id').value = 'ev-direct-ho-1';
+  enDirectHandoffForm.find((n) => n.name === 'expected_revision').value = '4';
+  enDirectHandoffForm.find((n) => n.name === 'holder').value = 'deputy-planner';
+  enDirectHandoffForm.find((n) => n.name === 'generation').value = '2';
+  enDirectHandoffForm.find((n) => n.name === 'scope_revision').value = '1';
+  enDirectHandoffForm.find((n) => n.name === 'at').value = '2026-12-28T10:03:05Z';
+  await en.api.submitDirectHandoff();
+  assert.equal(en.host.find((n) => 'ldDirectHandoffStatus' in n.dataset).className, 'notice success');
 
   assert.deepEqual(
     missingEnKeys,
