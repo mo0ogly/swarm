@@ -7,6 +7,10 @@
     },
     "items": [
       {
+        "fr": "Série SWL, premiers rattachements : l’écriture hors du projet et l’ordre dépassé passent de « candidat » à « rattaché » dans le catalogue, avec leurs codes de refus et une recette chacun (swl-gw-hors-projet, swl-h01-ordre-perime). Les tests partent du lancement réel du moteur, avec un fournisseur factice et sans modèle. Aucun comportement d’exécution ne change.",
+        "en": "SWL series, first attachments: writes outside the project and superseded orders move from “candidate” to “attached” in the catalogue, with their refusal codes and one recipe each (swl-gw-hors-projet, swl-h01-ordre-perime). The tests start from the engine’s real launch path, with a fixture provider and no model. No execution behaviour changes."
+      },
+      {
         "fr": "Série SWL, socle : catalogue embarqué des scénarios Swarm-Lite portés dans Swarm (swl-catalogue.json, swl_catalogue.rs) et commande en lecture seule `swarm-rust swl list|show|check`. Sept modules déclarés candidats ; aucun contrôle n’est encore rattaché et aucun comportement d’exécution ne change. Un module obligatoire ne peut pas avoir de réglage, et une campagne non finie n’affiche aucun résultat.",
         "en": "SWL series, base: embedded catalogue of the Swarm-Lite scenarios carried over to Swarm (swl-catalogue.json, swl_catalogue.rs) and read-only command `swarm-rust swl list|show|check`. Seven modules declared as candidates; no control is attached yet and no execution behaviour changes. A mandatory module cannot have a setting, and an unfinished campaign shows no result."
       },

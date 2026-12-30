@@ -35,16 +35,16 @@ Les campagnes Swarm-Lite montrent où les agents se trompent. Swarm a déjà des
 | Lot | Contenu | Exigences | État |
 |---|---|---|---|
 | SWL-0 | Ce plan, registre et contrats dans Obsidian | — | écrit |
-| SWL-1 | Catalogue, validation, commande `swarm-rust swl` | E1 à E5 | corrigé après une première revue de Swarm 00 ; contre-revue à faire |
-| SWL-2 | Rattacher l'écriture hors projet et l'ordre périmé | E3 | contrats r2 |
+| SWL-1 | Catalogue, validation, commande `swarm-rust swl` | E1 à E5 | fusionné, PR 333, approuvé par Swarm 00 |
+| SWL-2 | Rattacher l'écriture hors projet et l'ordre périmé | E3 | rattachés, recettes `swl-gw-hors-projet` et `swl-h01-ordre-perime` |
 | SWL-3 | Qualifier l'accord humain, corriger si le défaut existe | E3 | contrat r2 |
 | SWL-4 | Fausse fin : reproduire, puis rattacher ou construire | E3, E6 | contrat r2 |
 | SWL-5 | Vue Admin, installation locale, RETEX | E5, E6 | à faire |
 
 | Contrat | Type | Contrôle lu dans le code | Reste à prouver |
 |---|---|---|---|
-| `SWL_GW_HORS_PROJET` | obligatoire | confinement avant `execve`, `native_provider_exec.rs` | le parcours du moteur : la recette `biba-linux-boundary` ne teste que la bibliothèque |
-| `SWL_H01_ORDRE_PERIME` | obligatoire | `agent-execution-context-stale` et `agent-execution-attempt-stale`, `agent_execution_preflight.rs` | aucun test citant ces codes n'a été trouvé |
+| `SWL_GW_HORS_PROJET` | obligatoire | confinement avant `execve`, `native_provider_exec.rs` | rattaché ; un rejeu avec un modèle reste à autoriser |
+| `SWL_H01_ORDRE_PERIME` | obligatoire | `agent-execution-context-stale` et `agent-execution-attempt-stale`, `agent_execution_preflight.rs` | rattaché ; reprise d'un agent déjà lancé non couverte |
 | `SWL_P001_ACCORD_HUMAIN` | obligatoire | mode `human`, `task_actions.rs` | un ouvrier peut-il accepter sa propre tâche ? |
 | `SWL_P109_FAUSSE_FIN` | optionnel | `ValidationPolicy.controls` bloque une tâche dont un contrôle échoue ; `evaluate_scenario` sert à l'affichage | reproduction, puis retour de l'écart à l'ouvrier |
 
@@ -80,5 +80,5 @@ La commande lit le catalogue compilé dans le binaire. Elle n'ouvre aucun Root, 
 ## Limites et points ouverts
 
 - Les études Swarm-Lite sont relues par l'auteur du banc seulement.
-- Le hook de création des copies de travail ne reconnaît pas la révision actuelle du lanceur `swarm.sh`. À traiter avant l'installation de SWL-5.
+- Le hook de création des copies de travail ne reconnaît pas l'ensemble du lanceur : `swarm.sh` et `delivery_storage.py` sont conformes, mais `verify_native_profile.py` et `swarm_version.py` ont évolué depuis la liste approuvée du 26 novembre. À traiter avant l'installation de SWL-5.
 - **Aucun numéro de schéma `EngineSettings` n'est pris pour SWL-4.** Le 57 est déjà utilisé par `main` et par un candidat A52-03. Swarm 00 arbitre avec A52 (avis du 30 décembre 2026).

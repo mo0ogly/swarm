@@ -97,7 +97,8 @@ fn swl_leaves_the_current_root_untouched() {
 /// whatever the order of the arguments.
 #[test]
 fn help_is_specific_and_still_refuses_unused_options() {
-    for (args, words) in [(&["--help"][..], "aucune recette"), (&["-h", "--lang", "en"], "no recipe"), (&["list", "--help"], "aucune recette")] {
+    for (args, words) in [(&["--help", "--lang", "fr"][..], "aucune recette"), (&["-h", "--lang", "en"], "no recipe"),
+        (&["list", "--help", "--lang", "fr"], "aucune recette")] {
         let help = swl(args);
         assert!(help.status.success(), "{args:?}: {}", text(&help.stderr));
         let shown = text(&help.stdout);
