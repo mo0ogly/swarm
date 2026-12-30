@@ -53,7 +53,7 @@ fn one(f: Frame, root: Option<&Path>) -> Result<serde_json::Value, Cause> {
     };
     db.busy_timeout(std::time::Duration::ZERO)?;
     if root.is_none() {
-        db.execute_batch("PRAGMA user_version=37;CREATE TABLE works(id TEXT PRIMARY KEY,revision INTEGER,body BLOB);CREATE TABLE events(id TEXT PRIMARY KEY,work_id TEXT,kind TEXT,request BLOB);CREATE TABLE agents(work_id TEXT,task_id TEXT,status TEXT);CREATE TABLE cockpit_controls(work_id TEXT,paused);CREATE TABLE preparation_launch_locks(work_id TEXT,task_id TEXT,released INTEGER)")?;
+        db.execute_batch("PRAGMA user_version=38;CREATE TABLE works(id TEXT PRIMARY KEY,revision INTEGER,body BLOB);CREATE TABLE events(id TEXT PRIMARY KEY,work_id TEXT,kind TEXT,request BLOB);CREATE TABLE agents(work_id TEXT,task_id TEXT,status TEXT);CREATE TABLE cockpit_controls(work_id TEXT,paused);CREATE TABLE preparation_launch_locks(work_id TEXT,task_id TEXT,released INTEGER)")?;
     }
     let mut contract = String::new();
     if !f.body.is_empty() {

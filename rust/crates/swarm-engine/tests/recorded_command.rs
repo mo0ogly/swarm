@@ -7,7 +7,7 @@ use swarm_engine::{
 fn fixture() -> Connection {
     let db = Connection::open_in_memory().unwrap();
     db.busy_timeout(std::time::Duration::ZERO).unwrap();
-    db.execute_batch("CREATE TABLE works(id TEXT PRIMARY KEY,revision INTEGER,body BLOB); CREATE TABLE events(id,work_id,kind,request); PRAGMA user_version=37;").unwrap();
+    db.execute_batch("CREATE TABLE works(id TEXT PRIMARY KEY,revision INTEGER,body BLOB); CREATE TABLE events(id,work_id,kind,request); PRAGMA user_version=38;").unwrap();
     db.execute("INSERT INTO works VALUES('work',2,?)",[b"{\"schema_version\":1,\"id\":\"work\",\"revision\":2,\"title\":\"current\",\"tasks\":[]}".as_slice()]).unwrap();
     db
 }
@@ -183,7 +183,7 @@ fn disk_fixture() -> (std::path::PathBuf, Connection, Connection) {
     let path = folder.join("state.db");
     let a = Connection::open(&path).unwrap();
     a.busy_timeout(std::time::Duration::ZERO).unwrap();
-    a.execute_batch("PRAGMA journal_mode=WAL;PRAGMA user_version=37;CREATE TABLE works(id,revision,body);CREATE TABLE events(id,work_id,kind,request)").unwrap();
+    a.execute_batch("PRAGMA journal_mode=WAL;PRAGMA user_version=38;CREATE TABLE works(id,revision,body);CREATE TABLE events(id,work_id,kind,request)").unwrap();
     let b = Connection::open(&path).unwrap();
     b.busy_timeout(std::time::Duration::ZERO).unwrap();
     (path, a, b)

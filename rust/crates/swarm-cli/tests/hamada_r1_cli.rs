@@ -886,3 +886,212 @@ fn hamada_cli_refuses_symlink_relay_path_without_following() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("late-decision-relay-path-invalid"));
     assert!(!outside_target.exists(), "symlink target must never be created");
 }
+
+#[test]
+fn hamada_cli_direct_list_events_read_and_non_closing_handoff() {
+    let dir = fixture_dir();
+    let mut store = RootStore::initialize(dir.path(), &mut SystemEnvironment).unwrap();
+    let created = store
+        .execute_external(
+            "",
+            "work.create",
+            br#"{"schema_version":1,"event_id":"ev-create-d2","expected_revision":0,"title":"LD12 CLI","objective":"Direct refusal CLI","scope":"Root","criteria":["PQ"]}"#,
+            &mut SystemEnvironment,
+        )
+        .unwrap()
+        .result
+        .work;
+    let enabled = store
+        .execute_external(
+            &created.id,
+            "planning.enable",
+            &encode_planning_request(&PlanningRequest {
+                schema_version: 1,
+                event_id: "ev-enable-d2".into(),
+                expected_revision: created.revision,
+                max_tasks: 8,
+                max_activations: 8,
+                max_decisions: 8,
+                ..Default::default()
+            })
+            .unwrap(),
+            &mut SystemEnvironment,
+        )
+        .unwrap()
+        .result
+        .work;
+    let inbox_id = enabled.planning.as_ref().unwrap().inbox.as_ref().unwrap()[0].id.clone();
+
+    let mut past = FixedClockEnv {
+        now: (OffsetDateTime::now_utc() - Duration::minutes(10))
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap(),
+        counter: 0,
+    };
+    let w1 = store
+        .execute_external(
+            &created.id,
+            "planning.claim",
+            &encode_planning_request(&PlanningRequest {
+                schema_version: 1,
+                event_id: "ev-claim-old-d2".into(),
+                expected_revision: enabled.revision,
+                scope: "root".into(),
+                scope_revision: 1,
+                holder: "holder-old".into(),
+                lease_seconds: 60,
+                ..Default::default()
+            })
+            .unwrap(),
+            &mut past,
+        )
+        .unwrap()
+        .result
+        .work;
+    let w2 = store
+        .execute_external(
+            &created.id,
+            "planning.claim",
+            &encode_planning_request(&PlanningRequest {
+                schema_version: 1,
+                event_id: "ev-claim-deputy-d2".into(),
+                expected_revision: w1.revision,
+                scope: "root".into(),
+                scope_revision: 1,
+                holder: "deputy-new".into(),
+                lease_seconds: 300,
+                ..Default::default()
+            })
+            .unwrap(),
+            &mut SystemEnvironment,
+        )
+        .unwrap()
+        .result
+        .work;
+
+    let late_req = PlanningRequest {
+        schema_version: 1,
+        event_id: "ev-direct-cli-1".into(),
+        expected_revision: w2.revision,
+        scope: "root".into(),
+        scope_revision: 1,
+        holder: "holder-old".into(),
+        generation: 1,
+        input_events: Some(vec![inbox_id]),
+        operations: Some(vec![]),
+        reason: "Late direct CLI proposal".into(),
+        ..Default::default()
+    };
+    let late_raw = encode_planning_request(&late_req).unwrap();
+    assert_eq!(
+        store
+            .execute_external(&created.id, "planning.decide", &late_raw, &mut SystemEnvironment)
+            .err()
+            .unwrap()
+            .code(),
+        "stale_lease"
+    );
+    // Repeat once to produce replay_refused audit entry.
+    assert_eq!(
+        store
+            .execute_external(&created.id, "planning.decide", &late_raw, &mut SystemEnvironment)
+            .err()
+            .unwrap()
+            .code(),
+        "stale_lease"
+    );
+    store.close().unwrap();
+
+    // 1. direct-list returns metadata only.
+    let list_out = call_cli(
+        dir.path(),
+        &["late-decision", "direct-list", &created.id, "--json"],
+    );
+    assert!(list_out.status.success(), "{}", String::from_utf8_lossy(&list_out.stderr));
+    let list_json: Value = serde_json::from_slice(&list_out.stdout).unwrap();
+    assert_eq!(list_json["items"].as_array().unwrap().len(), 1);
+    assert_eq!(list_json["items"][0]["event_id"], "ev-direct-cli-1");
+    assert_eq!(list_json["items"][0]["replay_count"], 1);
+    assert!(list_json["items"][0].get("diagnostic_json").is_none());
+
+    // 2. direct-events returns [recorded, replay_refused].
+    let ev_out = call_cli(
+        dir.path(),
+        &["late-decision", "direct-events", "ev-direct-cli-1", "--json"],
+    );
+    assert!(ev_out.status.success(), "{}", String::from_utf8_lossy(&ev_out.stderr));
+    let ev_json: Value = serde_json::from_slice(&ev_out.stdout).unwrap();
+    let evs = ev_json["events"].as_array().unwrap();
+    assert_eq!(evs.len(), 2);
+    assert_eq!(evs[0]["disposition"], "recorded");
+    assert_eq!(evs[1]["disposition"], "replay_refused");
+
+    let now_rfc3339 = OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap();
+
+    // 3. direct-read refused for superseded old holder.
+    let stale_read_req = write_json(
+        dir.path(),
+        "direct-read-stale.json",
+        &json!({
+            "schema_version": 1,
+            "event_id": "ev-direct-cli-1",
+            "holder": "holder-old",
+            "generation": 1,
+            "scope_revision": 1,
+            "at": now_rfc3339
+        }),
+    );
+    let stale_out = call_cli(
+        dir.path(),
+        &["late-decision", "direct-read", "--input", stale_read_req.to_str().unwrap(), "--json"],
+    );
+    assert!(!stale_out.status.success());
+    assert!(String::from_utf8_lossy(&stale_out.stderr).contains("stale_lease"));
+
+    // 4. direct-read succeeds for active deputy.
+    let deputy_read_req = write_json(
+        dir.path(),
+        "direct-read-deputy.json",
+        &json!({
+            "schema_version": 1,
+            "event_id": "ev-direct-cli-1",
+            "holder": "deputy-new",
+            "generation": 2,
+            "scope_revision": 1,
+            "at": now_rfc3339
+        }),
+    );
+    let read_out = call_cli(
+        dir.path(),
+        &["late-decision", "direct-read", "--input", deputy_read_req.to_str().unwrap(), "--json"],
+    );
+    assert!(read_out.status.success(), "{}", String::from_utf8_lossy(&read_out.stderr));
+    let read_json: Value = serde_json::from_slice(&read_out.stdout).unwrap();
+    assert_eq!(read_json["evidence"]["event_id"], "ev-direct-cli-1");
+
+    // 5. direct-handoff succeeds without closing scope.
+    let ho_req = write_json(
+        dir.path(),
+        "direct-ho.json",
+        &json!({
+            "schema_version": 1,
+            "refusal_event_id": "ev-direct-cli-1",
+            "handoff_event_id": "ev-ho-cli-1",
+            "expected_revision": w2.revision,
+            "holder": "deputy-new",
+            "generation": 2,
+            "scope_revision": 1,
+            "at": now_rfc3339
+        }),
+    );
+    let ho_out = call_cli(
+        dir.path(),
+        &["late-decision", "direct-handoff", "--input", ho_req.to_str().unwrap(), "--json"],
+    );
+    assert!(ho_out.status.success(), "{}", String::from_utf8_lossy(&ho_out.stderr));
+    let ho_json: Value = serde_json::from_slice(&ho_out.stdout).unwrap();
+    assert_eq!(ho_json["closure_applied"], false);
+    assert_eq!(ho_json["work_revision"], w2.revision + 1);
+}
