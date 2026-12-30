@@ -40,15 +40,32 @@ fn describe(m: &SwlModule, language: &str) -> Result<String, CliError> {
     Ok(text)
 }
 
+const HELP_FR: &str = "swarm-rust swl — scénarios Swarm-Lite portés dans Swarm, lecture seule\n  swarm-rust swl list [--json]\n  swarm-rust swl show ID [--json]\n  swarm-rust swl check [--json]\nLe catalogue est celui de ce binaire. Aucun projet n'est ouvert et aucune recette n'est lancée.\n";
+const HELP_EN: &str = "swarm-rust swl — Swarm-Lite scenarios carried over to Swarm, read only\n  swarm-rust swl list [--json]\n  swarm-rust swl show ID [--json]\n  swarm-rust swl check [--json]\nThe catalogue is the one of this binary. No project is opened and no recipe is run.\n";
+
+/// Whether every option given to `swl` is one it uses, each at most once. Works on
+/// option names in their order, never on values: a default value is refused too.
+pub(crate) fn closed_options(flags: &[String]) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    flags.iter().all(|flag| {
+        let name = if flag == "-h" { "--help" } else { flag.as_str() };
+        matches!(name, "--json" | "--lang" | "--help") && seen.insert(name)
+    })
+}
+
 /// Dispatch `swl list|check` and `swl show ID`, with `--json` and `--lang`.
 ///
 /// Reads only the embedded catalogue: no Root is opened, nothing is written and
 /// no module is activated. `check` confirms that the declarations are coherent;
 /// it runs no recipe and says so. Any other argument is a usage error; an unknown
 /// module refuses `swl-module-unknown`. Options this command does not use are
-/// refused by `parse`, before any effect. A refusal is reported to the system
+/// refused by `parse`, before any effect; help prints the usage of `swl` alone. A refusal is reported to the system
 /// journal by the shared caller, like that of any other command.
 pub(crate) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
+    if a.help {
+        write_output(out, if a.language == "en" { HELP_EN } else { HELP_FR }.as_bytes())?;
+        return Ok(0);
+    }
     let words: Vec<&str> = a.pos.iter().skip(1).map(String::as_str).collect();
     let refused = |e| CliError::Swl(Box::new(e));
     let catalogue = swl_catalogue().map_err(refused)?;

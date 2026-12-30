@@ -708,6 +708,9 @@ fn parse(args: &[String], environment_language: &str) -> Result<Arguments, CliEr
             "--version" => result.pos.push("version".into()),
             "--help" | "-h" => {
                 result.help = true;
+                // `swl` has its own help: keep reading, so that its unused
+                // options are refused whatever the order of the arguments.
+                if result.pos.first().is_some_and(|p| p == "swl") { continue; }
                 return Ok(result);
             }
             "--root" | "--input" | "--output" | "--task" | "--phase" | "--server" => {
@@ -736,9 +739,7 @@ fn parse(args: &[String], environment_language: &str) -> Result<Arguments, CliEr
     }
     // `swl` reads only the embedded catalogue: refuse any other option by its
     // presence, since a value equal to the default would otherwise pass unseen.
-    if result.pos.first().is_some_and(|p| p == "swl")
-        && (!closed_identity_options(&identity_flags) || identity_flags.iter().any(|f| f == "--input"))
-    {
+    if result.pos.first().is_some_and(|p| p == "swl") && !swl::closed_options(&identity_flags) {
         return Err(CliError::Usage);
     }
     Ok(result)
@@ -833,9 +834,9 @@ fn execute(
 ) -> Result<u8, CliError> {
     #[cfg(not(target_os = "linux"))]
     let _ = journal;
-    // Embedded catalogue only: dispatched before the Root settings below are
-    // read, so this command creates no directory and depends on no Root.
-    if !a.help && a.pos.first().is_some_and(|op| op == "swl") {
+    // Embedded catalogue only: dispatched, help included, before the Root settings
+    // below are read, so this command creates no directory and depends on no Root.
+    if a.pos.first().is_some_and(|op| op == "swl") {
         return swl::execute(a, out);
     }
     // Saved v51 temporary directory: exported as TMPDIR before any thread or

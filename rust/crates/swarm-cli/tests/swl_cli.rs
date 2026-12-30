@@ -79,7 +79,8 @@ fn swl_leaves_the_current_root_untouched() {
     if temporary.exists() {
         std::fs::remove_dir(&temporary).unwrap();
     }
-    for args in [&["swl", "list"][..], &["swl", "check", "--json"], &["swl", "show", "SWL_X_ABSENT"], &["swl", "enable"]] {
+    for args in [&["swl", "list"][..], &["swl", "check", "--json"], &["swl", "show", "SWL_X_ABSENT"], &["swl", "enable"],
+        &["swl", "--help"], &["swl", "-h"], &["swl", "list", "--help"], &["swl", "--help", "--root", "."], &["swl", "--root", ".", "-h"]] {
         run(args);
         assert!(!temporary.exists(), "{args:?} created the temporary directory");
     }
@@ -87,5 +88,25 @@ fn swl_leaves_the_current_root_untouched() {
     assert!(temporary.is_dir(), "control: another command applies the setting");
     std::fs::write(root.path().join(".swarm/engine-settings.json"), b"{").unwrap();
     assert!(!run(&["version", "--json"]).status.success(), "control: a broken setting refuses another command");
-    assert!(run(&["swl", "check"]).status.success(), "swl does not depend on the Root settings");
+    for args in [&["swl", "check"][..], &["swl", "--help"], &["swl", "-h"]] {
+        assert!(run(args).status.success(), "{args:?} depends on the Root settings");
+    }
+}
+
+/// Help describes `swl` itself, in both languages, and hides no refused option
+/// whatever the order of the arguments.
+#[test]
+fn help_is_specific_and_still_refuses_unused_options() {
+    for (args, words) in [(&["--help"][..], "aucune recette"), (&["-h", "--lang", "en"], "no recipe"), (&["list", "--help"], "aucune recette")] {
+        let help = swl(args);
+        assert!(help.status.success(), "{args:?}: {}", text(&help.stderr));
+        let shown = text(&help.stdout);
+        assert!(shown.contains("swl show ID") && shown.contains(words), "{args:?}: {shown}");
+        assert!(!shown.contains("lifecycle list"), "{args:?} shows the general help");
+    }
+    for args in [&["--help", "--root", "."][..], &["--root", ".", "--help"], &["-h", "--phase", "delivery"], &["--help", "--help"]] {
+        let refused = swl(args);
+        assert!(!refused.status.success(), "{args:?} accepted");
+        assert!(refused.stdout.is_empty(), "{args:?}: {}", text(&refused.stdout));
+    }
 }

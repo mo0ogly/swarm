@@ -68,7 +68,7 @@ swarm-rust swl show SWL_GW_HORS_PROJET --lang en
 swarm-rust swl check --json
 ```
 
-The command reads the catalogue compiled into the binary. It opens no Root, does not read its settings, creates no file and runs no recipe. Any option other than `--json` and `--lang` is refused. A refusal is reported to the system journal, as for the other commands.
+The command reads the catalogue compiled into the binary. It opens no Root, does not read its settings, creates no file and runs no recipe. Any option other than `--json`, `--lang` and `--help` is refused. `swl --help` prints its own help without reading the project. A refusal is reported to the system journal, as for the other commands.
 
 ## Rules
 

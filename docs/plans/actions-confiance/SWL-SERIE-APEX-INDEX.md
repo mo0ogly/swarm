@@ -68,7 +68,7 @@ swarm-rust swl show SWL_GW_HORS_PROJET
 swarm-rust swl check --json
 ```
 
-La commande lit le catalogue compilé dans le binaire. Elle n'ouvre aucun Root, ne lit pas ses réglages, ne crée aucun fichier et ne lance aucune recette. Toute option autre que `--json` et `--lang` est refusée. Un refus est signalé au journal système, comme pour les autres commandes.
+La commande lit le catalogue compilé dans le binaire. Elle n'ouvre aucun Root, ne lit pas ses réglages, ne crée aucun fichier et ne lance aucune recette. Toute option autre que `--json`, `--lang` et `--help` est refusée. `swl --help` affiche sa propre aide, sans lire le projet. Un refus est signalé au journal système, comme pour les autres commandes.
 
 ## Règles
 
