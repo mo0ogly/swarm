@@ -46,7 +46,7 @@ fn faults(name: &str) -> Result<&'static str, Cause> {
  _=>return Err("unknown fixture fault".into())})
 }
 fn initialize(db: &Connection, f: &Frame) -> Result<(), Cause> {
-    db.execute_batch("PRAGMA user_version=37;CREATE TABLE works(id TEXT PRIMARY KEY,revision INTEGER NOT NULL,body BLOB NOT NULL);CREATE TABLE events(id TEXT PRIMARY KEY,work_id TEXT NOT NULL REFERENCES works(id),revision INTEGER NOT NULL,kind TEXT NOT NULL,at TEXT NOT NULL,payload BLOB NOT NULL,request BLOB NOT NULL,UNIQUE(work_id,revision))")?;
+    db.execute_batch("PRAGMA user_version=38;CREATE TABLE works(id TEXT PRIMARY KEY,revision INTEGER NOT NULL,body BLOB NOT NULL);CREATE TABLE events(id TEXT PRIMARY KEY,work_id TEXT NOT NULL REFERENCES works(id),revision INTEGER NOT NULL,kind TEXT NOT NULL,at TEXT NOT NULL,payload BLOB NOT NULL,request BLOB NOT NULL,UNIQUE(work_id,revision))")?;
     if !f.existing.is_empty() {
         let w = swarm_engine::decode_work(&unhex(&f.existing)?)?;
         let raw = swarm_engine::encode_model(&w)?;

@@ -275,7 +275,7 @@ fn reserved_event_refuses_absent_versus_clear_intent_then_new_revision_recovers(
         RecordedChange, RecordedChangeOutcome,
     };
     let mut db = rusqlite::Connection::open_in_memory().unwrap();
-    db.execute_batch("PRAGMA user_version=37;CREATE TABLE works(id TEXT PRIMARY KEY,revision INTEGER,body BLOB);CREATE TABLE events(id TEXT PRIMARY KEY,work_id TEXT,revision INTEGER,kind TEXT,at TEXT,payload BLOB,request BLOB)").unwrap();
+    db.execute_batch("PRAGMA user_version=38;CREATE TABLE works(id TEXT PRIMARY KEY,revision INTEGER,body BLOB);CREATE TABLE events(id TEXT PRIMARY KEY,work_id TEXT,revision INTEGER,kind TEXT,at TEXT,payload BLOB,request BLOB)").unwrap();
     let mut w = work();
     w.criteria = Some(vec!["A".into(), "B".into()]);
     w.requirement_prerequisites = Some(BTreeMap::from([(

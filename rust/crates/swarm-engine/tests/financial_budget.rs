@@ -183,7 +183,7 @@ impl swarm_engine::WorkEnvironment for Environment {
 /// provider or live root. Missing schema must fail rather than be bypassed.
 fn engine_fixture() -> Connection {
     let mut db = fixture();
-    db.execute_batch("PRAGMA user_version=37;CREATE TABLE works(id TEXT PRIMARY KEY,revision INTEGER NOT NULL,body BLOB NOT NULL);CREATE TABLE events(id TEXT PRIMARY KEY,work_id TEXT NOT NULL,revision INTEGER NOT NULL,kind TEXT NOT NULL,at TEXT NOT NULL,payload BLOB NOT NULL,request BLOB NOT NULL,UNIQUE(work_id,revision));CREATE TABLE agents(work_id TEXT,task_id TEXT,status TEXT);CREATE TABLE cockpit_controls(work_id TEXT,paused);CREATE TABLE preparation_launch_locks(work_id TEXT,task_id TEXT,released INTEGER);CREATE TABLE cockpit_events(work_id TEXT,at TEXT,kind TEXT,message TEXT);").unwrap();
+    db.execute_batch("PRAGMA user_version=38;CREATE TABLE works(id TEXT PRIMARY KEY,revision INTEGER NOT NULL,body BLOB NOT NULL);CREATE TABLE events(id TEXT PRIMARY KEY,work_id TEXT NOT NULL,revision INTEGER NOT NULL,kind TEXT NOT NULL,at TEXT NOT NULL,payload BLOB NOT NULL,request BLOB NOT NULL,UNIQUE(work_id,revision));CREATE TABLE agents(work_id TEXT,task_id TEXT,status TEXT);CREATE TABLE cockpit_controls(work_id TEXT,paused);CREATE TABLE preparation_launch_locks(work_id TEXT,task_id TEXT,released INTEGER);CREATE TABLE cockpit_events(work_id TEXT,at TEXT,kind TEXT,message TEXT);").unwrap();
     engine(&mut db,&mut Environment::default(),"work.create",serde_json::json!({"schema_version":1,"event_id":"create","expected_revision":0,"title":"Budget fixture","objective":"Proof","scope":"Fixture","criteria":["Proof"]})).unwrap();
     db
 }
