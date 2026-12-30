@@ -1038,11 +1038,41 @@ fn git_call_http_consumes_exact_transfer_once() {
     );
     assert!(reply.failure.is_none());
     let body: Value = serde_json::from_slice(reply.response.body()).unwrap();
+    assert_eq!(body["schema_version"], 2);
     assert_eq!(body["event"], "paea-git-call-result");
     assert_eq!(body["call"], "transfer");
     assert_eq!(body["outcome"], "prepared");
+    assert!(body.get("pack_sha256").is_none());
     assert!(body["pack_bytes"].as_u64().unwrap() > 0);
-    assert_eq!(body["pack_sha256"].as_str().unwrap().len(), 64);
+    let decoded = swarm_engine::decode_paea_git_transfer_receipt(reply.response.body()).unwrap();
+    assert_eq!(decoded.schema_version, 2);
+    assert_eq!(
+        decoded.surface,
+        swarm_engine::PaeaGitTransferReceiptSurface::Http
+    );
+    let raw_pack =
+        fs::read(owned.service_path.join(".swarm/transfer-pack/candidate.pack")).unwrap();
+    assert!(raw_pack.starts_with(b"PACK"));
+    assert_eq!(decoded.pack_bytes, raw_pack.len() as u64);
+    assert_eq!(
+        decoded.pack_digest,
+        swarm_engine::PackContentDigest::digest_bytes(&raw_pack)
+    );
+    assert_eq!(decoded.pack_digest.hex().len(), 128);
+    if let Some(observe_dir) = std::env::var_os("SWARM_PQ07_OBSERVE_PACK_DIR") {
+        let dir = PathBuf::from(observe_dir);
+        fs::write(dir.join("http.receipt.json"), reply.response.body()).unwrap();
+        fs::write(dir.join("http.candidate.pack"), &raw_pack).unwrap();
+    }
+    let refs = Command::new(git_executable())
+        .args(["--git-dir", ".", "for-each-ref"])
+        .current_dir(owned.service_path.join(".swarm/bare"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .output()
+        .unwrap();
+    assert!(refs.status.success());
+    assert!(refs.stdout.is_empty());
     // A second exact call must refuse: the one-shot call is consumed.
     let reply = post(&listener, &s, "/api/v1/paea/git-call?call=transfer", exact, Some(good));
     assert!(
@@ -1350,9 +1380,24 @@ fn git_call_http_consumes_with_captured_agreement() {
     );
     assert!(reply.failure.is_none());
     let body: Value = serde_json::from_slice(reply.response.body()).unwrap();
+    assert_eq!(body["schema_version"], 2);
     assert_eq!(body["event"], "paea-git-call-result");
     assert_eq!(body["outcome"], "prepared");
+    assert!(body.get("pack_sha256").is_none());
     assert!(body["pack_bytes"].as_u64().unwrap() > 0);
+    let decoded = swarm_engine::decode_paea_git_transfer_receipt(reply.response.body()).unwrap();
+    assert_eq!(decoded.schema_version, 2);
+    assert_eq!(
+        decoded.surface,
+        swarm_engine::PaeaGitTransferReceiptSurface::Http
+    );
+    let raw_pack =
+        fs::read(owned.service_path.join(".swarm/transfer-pack/candidate.pack")).unwrap();
+    assert_eq!(decoded.pack_bytes, raw_pack.len() as u64);
+    assert_eq!(
+        decoded.pack_digest,
+        swarm_engine::PackContentDigest::digest_bytes(&raw_pack)
+    );
     // The one-shot call is consumed; a second identical request refuses.
     let reply = post(
         &listener,

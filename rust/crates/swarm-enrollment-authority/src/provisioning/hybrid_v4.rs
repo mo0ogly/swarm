@@ -1,11 +1,11 @@
-//! Closed v4 hybrid provisioning producer, service-only handoff artifact and
+//! Closed v5 hybrid provisioning producer, service-only handoff artifact and
 //! staging declaration rebaser. Strictly separate from classical v3
 //! (`provisioning::prepare` / `ServiceArtifact`): no classical personal fallback,
 //! no file/journal/service/account creation and no PRE-02 operational approval.
 use super::{encode_request, project, validate, Error, Request};
 use crate::personal;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use ed25519_dalek::SigningKey as EdSigningKey;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fmt, path::Path};
@@ -21,20 +21,20 @@ use swarm_identity_contract::{digest, text};
 use swarm_wire_json as wire;
 use zeroize::Zeroizing;
 
-/// Closed operator-private package header for v4 hybrid provisioning.
-/// Four raw 32-byte secrets (business Ed25519 seed, personal Ed25519 seed,
+/// Closed operator-private package header for v5 hybrid provisioning.
+/// Four raw 32-byte secrets (business seed for both components, personal Ed25519 seed,
 /// personal ML-DSA-65 seed, installation proof) followed by canonical `HybridRequest`.
-const PRIVATE_HEADER: &[u8] = b"swarm-initial-provisioning-v4\n";
+const PRIVATE_HEADER: &[u8] = b"swarm-initial-provisioning-v5\n";
 const PRIVATE_SECRET_BYTES: usize = 4 * 32;
 
-/// Closed service-only handoff header for v4 hybrid provisioning.
+/// Closed service-only handoff header for v5 hybrid provisioning.
 /// Contains ONLY the two 32-byte hybrid personal seeds plus length-prefixed
-/// `[v4_declaration, business_initial, personal_initial]`. Never exports the
+/// `[v5_declaration, business_initial, personal_initial]`. Never exports the
 /// operator business key or installation proof.
-const SERVICE_HEADER: &[u8] = b"swarm-service-handoff-v4\n";
+const SERVICE_HEADER: &[u8] = b"swarm-service-handoff-v5\n";
 const SERVICE_SEED_BYTES: usize = 2 * 32;
 
-/// Explicit operator decision for v4 hybrid provisioning. Extends the validated
+/// Explicit operator decision for v5 hybrid provisioning. Extends the validated
 /// v1 `Request` with independently pinned enrollment-parent metadata and an
 /// independently pinned detached C07 hybrid issuer key (never generated here).
 #[derive(Clone, Serialize, Deserialize)]
@@ -57,9 +57,11 @@ impl fmt::Debug for HybridRequest {
     }
 }
 
-/// Validate a closed v4 provisioning request before any entropy draw or signing.
-/// Returns the validated hybrid issuer pin and decoded 32-byte enrollment-parent Ed25519 key.
-fn validate_hybrid_request(r: &HybridRequest) -> Result<(AuthorityPin, [u8; 32]), Error> {
+/// Validate a closed v5 provisioning request before any entropy draw or signing.
+/// Returns the validated hybrid issuer pin and complete enrollment-parent key.
+fn validate_hybrid_request(
+    r: &HybridRequest,
+) -> Result<(AuthorityPin, [u8; swarm_hybrid_signature::PUBLIC_KEY_BYTES]), Error> {
     validate(&r.base)?;
     if r.schema_version != 2
         || !digest(r.enrollment_parent_project_context_digest.as_bytes())
@@ -75,16 +77,16 @@ fn validate_hybrid_request(r: &HybridRequest) -> Result<(AuthorityPin, [u8; 32])
     {
         return Err(Error::Request);
     }
-    // Validate 32-byte canonical Ed25519 enrollment parent public key.
+    // Validate canonical Ed25519 + ML-DSA-65 enrollment parent public key.
     let parent_pins = Pins {
         installation_digest: r.base.installation_digest.clone(),
         public_key: r.enrollment_parent_public_key.clone(),
         principal: r.base.grant.principal.clone(),
     };
     parent_pins
-        .validate()
+        .validate_paired()
         .map_err(|e| Error::Declaration(bootstrap::Error::Binding(e)))?;
-    let parent_ed: [u8; 32] = URL_SAFE_NO_PAD
+    let parent_ed: [u8; swarm_hybrid_signature::PUBLIC_KEY_BYTES] = URL_SAFE_NO_PAD
         .decode(&r.enrollment_parent_public_key)
         .map_err(|_| Error::Request)?
         .try_into()
@@ -94,8 +96,8 @@ fn validate_hybrid_request(r: &HybridRequest) -> Result<(AuthorityPin, [u8; 32])
     let issuer_pin = AuthorityPin::parse(&r.issuer_public_key)
         .map_err(|e| Error::Declaration(bootstrap::Error::HybridPin(e)))?;
     let i_bytes = issuer_pin.public_bytes();
-    let (i_ed, _) = i_bytes.split_at(ED25519_PUBLIC_BYTES);
-    if i_ed == parent_ed {
+    let (i_ed, i_ml) = i_bytes.split_at(ED25519_PUBLIC_BYTES);
+    if i_ed == &parent_ed[..ED25519_PUBLIC_BYTES] || i_ml == &parent_ed[ED25519_PUBLIC_BYTES..] {
         return Err(Error::Request);
     }
     Ok((issuer_pin, parent_ed))
@@ -118,12 +120,13 @@ pub fn decode_hybrid_request(raw: &[u8]) -> Result<HybridRequest, Error> {
     Ok(r)
 }
 
-/// Owned initial operator-private material for v4 hybrid provisioning.
+/// Owned initial operator-private material for v5 hybrid provisioning.
 /// Non-Clone and non-Serialize; dropping zeroizes all seed and proof buffers.
 /// Never place this operator package in agent or personal-service storage.
 pub struct PreparedHybrid {
     request: HybridRequest,
-    business_key: EdSigningKey,
+    business_key: HybridSigningKey,
+    business_seed: Zeroizing<[u8; 32]>,
     personal_ed_seed: Zeroizing<[u8; 32]>,
     personal_ml_seed: Zeroizing<[u8; 32]>,
     personal_authority: current::Authority,
@@ -141,7 +144,7 @@ impl fmt::Debug for PreparedHybrid {
 }
 
 /// Validate `request`, draw 128 bytes of OS entropy once without retry or
-/// fallback, and build deterministic v4 business + hybrid personal proposals.
+/// fallback, and build deterministic v5 business + hybrid personal proposals.
 pub fn prepare_hybrid(request: &HybridRequest) -> Result<PreparedHybrid, Error> {
     prepare_hybrid_with_entropy(request, |bytes| {
         getrandom::fill(bytes).map_err(Error::Entropy)
@@ -159,7 +162,7 @@ fn prepare_hybrid_with_entropy(
     from_material(request, &raw)
 }
 
-/// Deterministically reconstruct v4 material from validated request + 128-byte
+/// Deterministically reconstruct v5 material from validated request + 128-byte
 /// protected secret buffer. No IO, entropy or head discovery.
 fn from_material(
     request: &HybridRequest,
@@ -182,9 +185,11 @@ fn from_material(
         return Err(Error::Request);
     }
 
-    let business_key = EdSigningKey::from_bytes(biz_seed);
+    let business_key = HybridSigningKey::from_legacy_ed25519_seed(biz_seed);
     let biz_ed = business_key.verifying_key().to_bytes();
-    if biz_ed == parent_ed {
+    let (be, bm) = biz_ed.split_at(ED25519_PUBLIC_BYTES);
+    let (pe, pm) = parent_ed.split_at(ED25519_PUBLIC_BYTES);
+    if be == pe || bm == pm {
         return Err(Error::Request);
     }
 
@@ -202,10 +207,14 @@ fn from_material(
     let (i_ed, i_ml) = i_bytes.split_at(ED25519_PUBLIC_BYTES);
     if p_ed == i_ed
         || p_ml == i_ml
-        || p_ed == biz_ed
-        || i_ed == biz_ed
-        || p_ed == parent_ed
-        || i_ed == parent_ed
+        || p_ed == be
+        || p_ml == bm
+        || i_ed == be
+        || i_ml == bm
+        || p_ed == pe
+        || p_ml == pm
+        || i_ed == pe
+        || i_ml == pm
     {
         return Err(Error::Request);
     }
@@ -213,7 +222,7 @@ fn from_material(
     let personal_authority = current::Authority::new(&personal_pin)
         .map_err(|e| Error::Personal(personal::Error::State(state::Error::CurrentWire(e))))?;
 
-    let business_initial = crate::sign_enrollment(
+    let business_initial = crate::sign_enrollment_paired(
         &business_key,
         project(&request.base.grant.project_digest)?,
         &Head::default(),
@@ -256,6 +265,7 @@ fn from_material(
     let prepared = PreparedHybrid {
         request: request.clone(),
         business_key,
+        business_seed: Zeroizing::new(*biz_seed),
         personal_ed_seed,
         personal_ml_seed,
         personal_authority,
@@ -294,14 +304,14 @@ impl PreparedHybrid {
         &self.personal_initial_head
     }
 
-    /// Build the canonical v4 `HybridAuthenticatedDocument` with the closed
+    /// Build the canonical v5 `HybridAuthenticatedDocument` with the closed
     /// six-root layout under `request.base.root_directory`. Pure: no IO.
     pub fn declaration(&self) -> Result<HybridAuthenticatedDocument, Error> {
         let r = &self.request;
         let b = &r.base;
         let path = |p: &str| format!("{}/{}", b.root_directory, p);
         let d = HybridAuthenticatedDocument {
-            schema_version: 4,
+            schema_version: 5,
             control: ControlDocument {
                 schema_version: 2,
                 installation: bootstrap::Document {
@@ -366,7 +376,7 @@ impl PreparedHybrid {
         let mut raw = Zeroizing::new(Vec::new());
         raw.try_reserve_exact(size).map_err(Error::Allocation)?;
         raw.extend_from_slice(PRIVATE_HEADER);
-        let business = Zeroizing::new(self.business_key.to_bytes());
+        let business = Zeroizing::new(*self.business_seed);
         raw.extend_from_slice(&*business);
         raw.extend_from_slice(&*self.personal_ed_seed);
         raw.extend_from_slice(&*self.personal_ml_seed);
@@ -375,7 +385,7 @@ impl PreparedHybrid {
         Ok(raw)
     }
 
-    /// Decode an operator-private v4 package with exact framing and canonical
+    /// Decode an operator-private v5 package with exact framing and canonical
     /// `HybridRequest`. Caller must independently pin and protect these bytes.
     pub fn decode_private(raw: &[u8]) -> Result<Self, Error> {
         let offset = PRIVATE_HEADER.len() + PRIVATE_SECRET_BYTES;
@@ -389,7 +399,7 @@ impl PreparedHybrid {
     }
 }
 
-/// Rebase ONLY the six protected storage paths of a validated v4 declaration
+/// Rebase ONLY the six protected storage paths of a validated v5 declaration
 /// onto `stage_root` for prepublication staging. Keys, digests, projects,
 /// grants, generations, UIDs and heads remain byte-for-byte identical.
 pub fn stage_declaration(
@@ -410,7 +420,7 @@ pub fn stage_declaration(
     Ok(staged)
 }
 
-/// Verify the six canonical child paths of a v4 declaration and return its root.
+/// Verify the six canonical child paths of a v5 declaration and return its root.
 fn canonical_root(doc: &HybridAuthenticatedDocument) -> Result<String, Error> {
     bootstrap::encode_hybrid_authenticated(doc).map_err(Error::Declaration)?;
     let c = &doc.control;
@@ -433,8 +443,8 @@ fn canonical_root(doc: &HybridAuthenticatedDocument) -> Result<String, Error> {
     Ok(root.into())
 }
 
-/// Service-only v4 handoff artifact. Contains ONLY the two 32-byte hybrid
-/// personal seeds, the canonical v4 declaration and the two initial frames.
+/// Service-only v5 handoff artifact. Contains ONLY the two 32-byte hybrid
+/// personal seeds, the canonical v5 declaration and the two initial frames.
 /// Never carries the operator business signing key or installation proof.
 pub struct HybridServiceArtifact {
     root_directory: String,
@@ -468,7 +478,7 @@ fn take_piece<'a>(raw: &'a [u8], offset: &mut usize) -> Result<&'a [u8], Error> 
     take(raw, offset, len)
 }
 
-/// Verify that the two seeds, v4 declaration and two initial frames agree
+/// Verify that the two seeds, v5 declaration and two initial frames agree
 /// cryptographically (full hybrid public key, v1 business SHA-256 head and v2
 /// hybrid SHA3-512 personal bootstrap head).
 fn verify_service_binding(
@@ -551,7 +561,7 @@ impl HybridServiceArtifact {
         &self.root_directory
     }
 
-    /// Borrow the validated v4 `HybridAuthenticatedDocument`.
+    /// Borrow the validated v5 `HybridAuthenticatedDocument`.
     pub fn document(&self) -> &HybridAuthenticatedDocument {
         &self.document
     }
@@ -616,7 +626,7 @@ impl HybridServiceArtifact {
     }
 
     /// Decode ONLY under an independently supplied canonical SHA-256 pin before
-    /// parsing any byte. Verifies header, two distinct seeds, canonical v4
+    /// parsing any byte. Verifies header, two distinct seeds, canonical v5
     /// declaration, full hybrid public key, business SHA-256 head, personal
     /// hybrid v2 signature/SHA3-512 head and exact EOF.
     pub fn decode_private(raw: &[u8], expected_pin: &str) -> Result<Self, Error> {
@@ -679,13 +689,14 @@ mod tests {
     }
 
     fn valid_request(uid: u32) -> HybridRequest {
-        let parent_key = EdSigningKey::from_bytes(&[0x71u8; 32]);
+        let parent_key =
+            swarm_hybrid_signature::SigningKey::from_legacy_ed25519_seed(&[0x71u8; 32]);
         let issuer_key = HybridSigningKey::from_seeds(&[0x81u8; 32], &[0x82u8; 32]);
         let mut base: Request = serde_json::from_str(include_str!(
             "../../../../../tests/fixtures/paea_provisioning_request.json"
         ))
         .unwrap();
-        base.root_directory = "/var/lib/swarm-hybrid-v4".into();
+        base.root_directory = "/var/lib/swarm-hybrid-v5".into();
         base.service_uid = uid;
         base.controller_uid = uid.saturating_add(1);
         HybridRequest {
@@ -705,18 +716,18 @@ mod tests {
     }
 
     #[test]
-    fn v4_provisioning_produces_verified_service_artifact_stages_and_loads_into_hybrid_startup() {
+    fn v5_provisioning_produces_verified_service_artifact_stages_and_loads_into_hybrid_startup() {
         let uid = rustix::process::geteuid().as_raw();
         let req = valid_request(uid);
 
         // 1. Valid control: prepare with real OS entropy, roundtrip private package & service artifact.
         let prepared = prepare_hybrid(&req).unwrap();
         let doc = prepared.declaration().unwrap();
-        assert_eq!(doc.schema_version, 4);
+        assert_eq!(doc.schema_version, 5);
         assert_eq!(doc.personal.bootstrap_head.sequence, 1);
         assert_eq!(doc.personal.bootstrap_head.digest.len(), 128);
         assert!(!format!("{req:?}").contains("synthetic-human"));
-        assert!(!format!("{prepared:?}").contains("swarm-hybrid-v4"));
+        assert!(!format!("{prepared:?}").contains("swarm-hybrid-v5"));
 
         let private_bytes = prepared.encode_private().unwrap();
         let reopened_private = PreparedHybrid::decode_private(&private_bytes).unwrap();
@@ -724,20 +735,23 @@ mod tests {
         assert_eq!(reopened_private.personal_initial(), prepared.personal_initial());
 
         let artifact = HybridServiceArtifact::from_prepared(&prepared).unwrap();
-        assert!(!format!("{artifact:?}").contains("swarm-hybrid-v4"));
+        assert!(!format!("{artifact:?}").contains("swarm-hybrid-v5"));
         let service_bytes = artifact.encode_private().unwrap();
         let service_pin = sha256_hex(&service_bytes);
         // Operator business key and installation proof must NEVER appear in service handoff.
-        let biz_seed = prepared.business_key.to_bytes();
+        let biz_seed = *prepared.business_seed;
         assert!(!service_bytes.windows(32).any(|w| w == biz_seed));
         assert!(!service_bytes.windows(32).any(|w| w == *prepared.proof));
 
         let decoded_artifact =
             HybridServiceArtifact::decode_private(&service_bytes, &service_pin).unwrap();
         assert_eq!(decoded_artifact.document(), &doc);
-        assert_eq!(decoded_artifact.root_directory(), "/var/lib/swarm-hybrid-v4");
+        assert_eq!(
+            decoded_artifact.root_directory(),
+            "/var/lib/swarm-hybrid-v5"
+        );
 
-        // 2. Stage v4 declaration to a real 0700 tree and load via load_hybrid_startup!
+        // 2. Stage v5 declaration to a real 0700 tree and load via load_hybrid_startup!
         let tmp = tempfile::tempdir().unwrap();
         std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
         let stage_root = mkdir_0700(tmp.path(), "stage");
@@ -762,7 +776,7 @@ mod tests {
         let staged_doc = stage_declaration(decoded_artifact.document(), &stage_root).unwrap();
         let staged_raw = bootstrap::encode_hybrid_authenticated(&staged_doc).unwrap();
         let staged_pin = sha256_hex(&staged_raw);
-        let staged_path = decl_dir.join("hybrid-v4.json");
+        let staged_path = decl_dir.join("hybrid-v5.json");
         write_0600(&staged_path, &staged_raw);
 
         let startup =
@@ -780,7 +794,7 @@ mod tests {
         // 3. Refusals without mutation.
         // 3a. Classical 32-byte key as issuer_public_key refuses HybridPin(Length).
         let mut classical_issuer = req.clone();
-        classical_issuer.issuer_public_key = req.enrollment_parent_public_key.clone();
+        classical_issuer.issuer_public_key = URL_SAFE_NO_PAD.encode([9; 32]);
         assert!(matches!(
             prepare_hybrid(&classical_issuer),
             Err(Error::Declaration(bootstrap::Error::HybridPin(

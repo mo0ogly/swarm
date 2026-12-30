@@ -146,12 +146,13 @@ Les contrôles composants et la recette native restent des preuves distinctes.
 
 ## Bail d’admission de la promotion Git — candidat source
 
-Le match d’accord expose désormais `expires_at`, optionnel, en RFC3339 : il
-provient du mandat actif persisté de l’action approuvée, lu sous la même
-réservation partagée. Il ne vient ni du navigateur ni d’un champ proposé par
-l’agent. Sans mandat, cette métadonnée vaut null et l’expiration signée de
-l’identité reste la borne. La chaîne de délégation validée impose déjà au
-fils une expiration au plus tard à celle du parent.
+La promotion exige le mandat actif nommé dans la commande d’approbation
+conservée. L’identifiant de l’action doit désigner ce même mandat. Un champ
+absent, nul, vide, de type incorrect ou remplacé interdit la publication.
+Chaque accord retenu fournit l’échéance RFC3339 du mandat sous la réservation
+partagée. La représentation optionnelle reste compatible avec les lecteurs
+existants. Le moteur refuse un accord sans échéance avant de réserver l’intention.
+La chaîne de délégation borne la durée de chaque enfant à celle du parent.
 
 Commit retient ce match, puis construit une échéance monotone fixe à partir
 de la plus proche expiration signée/mandat. Le monotone est échantillonné avant
@@ -189,8 +190,14 @@ selon les preuves, sans nouvelle autorité. Aucun PA/H2/PV2 global ne découle d
 ces gardes. Les horloges injectées et dépôts Git isolés testent des composants ;
 le parcours signé natif, le retrait concurrent et le profil livré restent distincts.
 
+La qualification de la chaîne signée exige Ed25519 **et** ML-DSA-65 sur les
+mêmes octets et dans le même domaine, sans repli. Elle inclut le journal
+parent et la révocation au dernier usage. Les essais isolés du mandat et
+du journal des effets ne vérifient pas cette chaîne.
+
 Recette permanente : `tools/verification/recipes/paea-git-promote-lease-rust.json`.
-Elle déclare douze contrôles composants nommés, le typage des consommateurs et
+Le témoin du délai opérateur vérifie les deux ordres et les trois combinaisons avec délai absent.
+Elle déclare les contrôles de bail, mandat, intention et lecture, le typage des consommateurs et
 la compilation Rustdoc. Son inventaire est déclaratif, pas le graphe natif qualifié.
 Pour une cible Cargo externe, utiliser le contexte d’admission/maintien de montage
 existant avant de lancer Cargo ; la recette n’accorde aucun droit et n’admet pas

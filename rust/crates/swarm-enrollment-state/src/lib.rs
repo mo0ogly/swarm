@@ -281,21 +281,21 @@ impl Change {
         Ok(output)
     }
 }
-/// Sign a proposal only; no storage acceptance or private-key provisioning.
-pub fn sign_change(
-    key: &SigningKey,
+/// Build the canonical unsigned change. No journal read or authorization.
+fn proposal(
+    public: &[u8],
     project: [u8; 32],
     base: &Head,
     operation: &str,
     id: &str,
     body: &[u8],
-) -> Result<Vec<u8>, Error> {
+) -> Result<Change, Error> {
     if !base.valid() || base.sequence == i64::MAX {
         return Err(Error::Change);
     }
-    let mut c = Change {
+    let c = Change {
         protocol: PROTOCOL.into(),
-        authority_key_id: hash(&key.verifying_key().to_bytes()),
+        authority_key_id: hash(public),
         project_digest: hex(&project),
         sequence: base.sequence + 1,
         previous: base.digest.clone(),
@@ -307,14 +307,59 @@ pub fn sign_change(
     if !c.valid() {
         return Err(Error::Change);
     }
+    Ok(c)
+}
+/// Sign a proposal only; no storage acceptance or private-key provisioning.
+pub fn sign_change(
+    key: &SigningKey,
+    project: [u8; 32],
+    base: &Head,
+    operation: &str,
+    id: &str,
+    body: &[u8],
+) -> Result<Vec<u8>, Error> {
+    let mut c = proposal(
+        &key.verifying_key().to_bytes(),
+        project,
+        base,
+        operation,
+        id,
+        body,
+    )?;
     c.signature = URL_SAFE_NO_PAD.encode(key.sign(&c.signed_bytes()?).to_bytes());
+    wire::encode(&c).map_err(|_| Error::Change)
+}
+const PAIR_DOMAIN: &[u8] = b"swarm-c07-parent-ed25519-ml-dsa-65-v1\0";
+/// Sign a C07 parent or business proposal only. The journal checks the pin,
+/// sequence and project separately before applying it.
+pub fn sign_change_paired(
+    key: &swarm_hybrid_signature::SigningKey,
+    project: [u8; 32],
+    base: &Head,
+    operation: &str,
+    id: &str,
+    body: &[u8],
+) -> Result<Vec<u8>, Error> {
+    let mut c = proposal(
+        &key.verifying_key().to_bytes(),
+        project,
+        base,
+        operation,
+        id,
+        body,
+    )?;
+    c.signature = URL_SAFE_NO_PAD.encode(
+        key.sign(PAIR_DOMAIN, &c.signed_bytes()?)
+            .map_err(|_| Error::Change)?
+            .to_bytes(),
+    );
     wire::encode(&c).map_err(|_| Error::Change)
 }
 /// Connections are operation-local; no process mutex serializes SQLite writers.
 /// close waits for active operations and rejects new ones, as a closed Go DB does.
 pub struct Journal {
     path: PathBuf,
-    key: [u8; 32],
+    key: Vec<u8>,
     key_id: String,
     project: String,
     closed: RwLock<bool>,
@@ -326,7 +371,28 @@ impl Journal {
         key: &[u8],
         project: [u8; 32],
     ) -> Result<Self, Error> {
-        if key.len() != 32 || path.as_ref().as_os_str().is_empty() {
+        if key.len() != 32 {
+            return Err(Error::Context);
+        }
+        Self::open_inner(ctx, path, key, project)
+    }
+    /// Require a full Ed25519 + ML-DSA-65 key before any journal IO. No negotiation.
+    pub fn open_paired(
+        ctx: &Context,
+        path: impl AsRef<Path>,
+        key: &[u8],
+        project: [u8; 32],
+    ) -> Result<Self, Error> {
+        swarm_hybrid_signature::VerifyingKey::from_bytes(key).map_err(|_| Error::Context)?;
+        Self::open_inner(ctx, path, key, project)
+    }
+    fn open_inner(
+        ctx: &Context,
+        path: impl AsRef<Path>,
+        key: &[u8],
+        project: [u8; 32],
+    ) -> Result<Self, Error> {
+        if path.as_ref().as_os_str().is_empty() {
             return Err(Error::Context);
         }
         ctx.check()?;
@@ -337,7 +403,7 @@ impl Journal {
         };
         let j = Self {
             path,
-            key: key.try_into().map_err(|_| Error::Context)?,
+            key: key.to_vec(),
             key_id: hash(key),
             project: hex(&project),
             closed: RwLock::new(false),
@@ -418,8 +484,18 @@ impl Journal {
             return Err(Error::Context);
         }
         let sig = decode_body(&c.signature)?;
+        if self.key.len() == swarm_hybrid_signature::PUBLIC_KEY_BYTES {
+            use swarm_hybrid_signature as pq;
+            let signature = pq::Signature::from_bytes(&sig).map_err(|_| Error::Change)?;
+            let key = pq::VerifyingKey::from_bytes(&self.key).map_err(|_| Error::Change)?;
+            key.verify(PAIR_DOMAIN, &c.signed_bytes()?, &signature)
+                .map_err(|_| Error::Change)?;
+            return Ok(c);
+        }
         let sig = Signature::from_slice(&sig).map_err(|_| Error::Change)?;
-        let key = VerifyingKey::from_bytes(&self.key).map_err(|_| Error::Change)?;
+        let key =
+            VerifyingKey::from_bytes(self.key.as_slice().try_into().map_err(|_| Error::Context)?)
+                .map_err(|_| Error::Change)?;
         key.verify(&c.signed_bytes()?, &sig)
             .map_err(|_| Error::Change)?;
         Ok(c)
@@ -660,7 +736,9 @@ impl Journal {
         request: Request,
         key: &SigningKey,
     ) -> Result<Vec<u8>, Error> {
-        if key.verifying_key().to_bytes() != self.key || request.project_digest != self.project {
+        if key.verifying_key().to_bytes().as_slice() != self.key.as_slice()
+            || request.project_digest != self.project
+        {
             return Err(Error::Context);
         }
         self.with_active(ctx, expected, id, |record| {
@@ -859,6 +937,55 @@ mod tests {
 
     use super::*;
     #[test]
+    fn paired_parent_requires_both_signatures_on_one_change() {
+        use swarm_hybrid_signature::{SigningKey as Pair, ED25519_SIGNATURE_BYTES as CUT};
+        let dir = tempfile::tempdir_in(area()).unwrap();
+        let ctx = Context::new();
+        let path = dir.path().join("paired.sqlite");
+        let key = Pair::from_seeds(&[3; 32], &[4; 32]);
+        let public = key.verifying_key().to_bytes();
+        let project = [5; 32];
+        let base = Head::default();
+        let journal = Journal::open_paired(&ctx, &path, &public, project).unwrap();
+        let first = sign_change_paired(&key, project, &base, "enroll", "parent", b"grant").unwrap();
+        let live = journal.apply(&ctx, &base, &first).unwrap();
+        let revoke = sign_change_paired(&key, project, &live, "revoke", "parent", b"").unwrap();
+        let mut change: Change = wire::decode(&revoke).unwrap();
+        let sig = decode_body(&change.signature).unwrap();
+        let control: Change = wire::decode(&first).unwrap();
+        let other = decode_body(&control.signature).unwrap();
+        let bound = BoundJournal::open_paired(&ctx, &path, &public, project).unwrap();
+        assert!(BoundJournal::open_paired(&ctx, &path, &public[..32], project).is_err());
+        assert!(BoundJournal::open_paired(&ctx, &path, &public[32..], project).is_err());
+        for invalid in [
+            sig[..CUT].to_vec(),
+            sig[CUT..].to_vec(),
+            [&sig[..CUT], &other[CUT..]].concat(),
+            [&other[..CUT], &sig[CUT..]].concat(),
+        ] {
+            change.signature = URL_SAFE_NO_PAD.encode(invalid);
+            let bad = wire::encode(&change).unwrap();
+            assert!(matches!(
+                journal.apply(&ctx, &live, &bad),
+                Err(Error::Change)
+            ));
+            assert_eq!(journal.snapshot(&ctx).unwrap().0, live);
+        }
+        bound
+            .with_active(&ctx, &live, "parent", |_| Ok(()))
+            .unwrap();
+        let next = journal.apply(&ctx, &live, &revoke).unwrap();
+        assert!(matches!(
+            bound.with_active(&ctx, &next, "parent", |_| -> Result<(), Error> {
+                panic!("revoked parent reached callback")
+            }),
+            Err(Error::Revoked)
+        ));
+        assert_eq!(journal.snapshot(&ctx).unwrap().0, next);
+        bound.close().unwrap();
+        journal.close().unwrap();
+    }
+    #[test]
     fn every_connection_has_full_sync_no_busy_timeout_and_sql_cancellation_recovers() {
         let dir = tempfile::tempdir_in(area()).unwrap();
         let key = SigningKey::from_bytes(&[7; 32]);
@@ -923,7 +1050,7 @@ mod journal_cause_retention {
         let key = [7u8; 32];
         Journal {
             path: PathBuf::new(),
-            key,
+            key: key.to_vec(),
             key_id: hash(&key),
             project: hex(&key),
             closed: RwLock::new(false),
@@ -1352,7 +1479,7 @@ mod journal_cause_retention_carrier {
         let key = [7u8; 32];
         let j = Journal {
             path: PathBuf::new(),
-            key,
+            key: key.to_vec(),
             key_id: hash(&key),
             project: hex(&key),
             closed: RwLock::new(false),

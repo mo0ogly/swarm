@@ -1401,7 +1401,7 @@ pub struct TrustPostRemoteRecoveryPreflight {
     pub mandate_unavailable_reason: Option<String>,
 }
 
-/// Typed pre-socket business/policy refusal produced by [`preflight_effect_bridge`].
+/// Typed pre-socket business/policy refusal produced by `preflight_effect_bridge`.
 /// Never embeds credentials, raw payloads, or localized UI guesswork.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrustBridgePreflightRefusal {

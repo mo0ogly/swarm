@@ -21,7 +21,7 @@
   "environment": {},
   "steps": [
     {
-      "id": "hybrid-v4-cli-install-resume-recover",
+      "id": "hybrid-v5-cli-install-resume-recover",
       "command": [
         "python3",
         "-B",
@@ -36,7 +36,7 @@
         "-p",
         "swarm-cli",
         "--lib",
-        "identity_hybrid::tests::hybrid_v4_cli_installs_reconciles_resumes_from_h0_and_recovers_without_v3_fallback",
+        "identity_hybrid::tests::hybrid_v5_cli_installs_reconciles_resumes_from_h0_and_recovers_without_v3_fallback",
         "--",
         "--exact",
         "--nocapture"
@@ -44,13 +44,13 @@
       "expected_exit": 0,
       "required_stdout": [
         "running 1 test",
-        "test identity_hybrid::tests::hybrid_v4_cli_installs_reconciles_resumes_from_h0_and_recovers_without_v3_fallback ... ok",
+        "test identity_hybrid::tests::hybrid_v5_cli_installs_reconciles_resumes_from_h0_and_recovers_without_v3_fallback ... ok",
         "1 passed; 0 failed; 0 ignored"
       ],
       "required_stderr": []
     },
     {
-      "id": "hybrid-v4-cli-enroll-and-observe",
+      "id": "hybrid-v5-cli-enroll-and-observe",
       "command": [
         "python3",
         "-B",
@@ -65,7 +65,7 @@
         "-p",
         "swarm-cli",
         "--lib",
-        "identity_hybrid::tests::hybrid_v4_cli_enrolls_and_verifies_one_shot_observer_receipt",
+        "identity_hybrid::tests::hybrid_v5_cli_enrolls_and_verifies_one_shot_observer_receipt",
         "--",
         "--exact",
         "--nocapture"
@@ -73,7 +73,7 @@
       "expected_exit": 0,
       "required_stdout": [
         "running 1 test",
-        "test identity_hybrid::tests::hybrid_v4_cli_enrolls_and_verifies_one_shot_observer_receipt ... ok",
+        "test identity_hybrid::tests::hybrid_v5_cli_enrolls_and_verifies_one_shot_observer_receipt ... ok",
         "1 passed; 0 failed; 0 ignored"
       ],
       "required_stderr": []

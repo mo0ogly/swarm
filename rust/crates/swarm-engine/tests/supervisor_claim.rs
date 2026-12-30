@@ -162,7 +162,7 @@ fn supervisor_claim_refuses_inconsistent_registration_without_mutation() {
         assert_eq!(state(&db), state(&witness));
         claim_agent_supervisor(&mut witness, "session").unwrap();
         if fault == "epoch" {
-            db.execute_batch("PRAGMA user_version=38;").unwrap();
+            db.execute_batch("PRAGMA user_version=39;").unwrap();
         } else if fault == "json" {
             db.execute("UPDATE agents SET body=?", [b"{PRIVATE".as_slice()])
                 .unwrap();

@@ -22,12 +22,9 @@ use time::OffsetDateTime;
 /// Trust configuration revision the approval was captured under, which the
 /// same locked read confirms is still current: a configuration change voids
 /// the agreement until a fresh approval is captured under the new revision.
-/// `expires_at` is optional mandate expiry metadata captured in the SAME
-/// shared-locked read: the persisted RFC3339 `expires_at` of the chosen
-/// approved action's validated active mandate, taken from the existing
-/// persisted Trust state — never from a client field and never a default. It
-/// is `None` only for the preexisting valid no-mandate branch, where the
-/// signed identity expiry alone bounds any later admission lease. The leaf
+/// Every match carries the active mandate's persisted RFC3339 expiry.
+/// The optional wire field remains for compatibility. Missing or substituted
+/// mandates never match, even with an unexpired signed identity. The leaf
 /// mandate's own expiry is already the delegation-chain minimum because the
 /// established `delegation_narrows` invariant requires every child lifetime
 /// to stay inside its parent's; no new policy knob is introduced. The value
@@ -36,10 +33,8 @@ use time::OffsetDateTime;
 /// substitutes authority, plan, witness or policy checks nor establishes
 /// human presence.
 ///
-/// FR : `expires_at` est la métadonnée d'expiration optionnelle du mandat
-/// validé de l'action approuvée, lue et validée dans la même observation
-/// verrouillée depuis l'état persisté ; aucune approbation sans mandat n'en
-/// porte, et l'expiration signée de l'identité reste seule borne dans ce cas.
+/// FR : tout accord exige le mandat actif de l’approbation originale et
+/// son échéance. Le champ reste optionnel pour la compatibilité des lecteurs.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct PaeaGitAgreementMatch {
     pub action_id: String,
@@ -163,9 +158,9 @@ impl RootStore {
     /// connector); and its recorded policy revision equals the state revision
     /// in the same locked read, so the freshness check is atomic with the
     /// match. The newest matching evidence (highest sequence) wins;
-    /// superseded approvals never resurface. The match carries optional
-    /// validated mandate expiry (`expires_at`) from this same locked read;
-    /// absence of a mandate leaves the signed identity expiry as the bound.
+    /// superseded approvals never resurface. The retained approval must
+    /// name the same nonempty mandate as the action. Its validated expiry
+    /// comes from the same locked read. A malformed original is an error.
     /// Limits: this is a root-state
     /// observation, not an authentication of the approver's live consent —
     /// the recorded identity context of the approval remains the only
@@ -239,26 +234,41 @@ impl RootStore {
                     .get("mandate_id")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                // Parse a present leaf before active(), whose older Trust
-                // contract maps timestamp errors to a fixed validation reason.
-                // An absent mandate still follows its established refusal.
-                let mandate_expires_at = if mandate_id.is_empty() {
-                    None
-                } else if let Some(mandate) = state.mandates.get(mandate_id) {
-                    let raw = mandate.get("expires_at").and_then(Value::as_str)
-                        .ok_or(R::Refused("paea-git-agreement-mandate-expiry-missing"))?;
-                    go_rfc3339::parse(raw).map_err(|cause| {
-                        R::Launch(Box::new(crate::AgentLaunchError::caused(
-                            "paea-git-agreement-mandate-expiry", cause,
-                        )))
-                    })?;
-                    Some(raw.to_owned())
-                } else { None };
-                let mandate_active = mandate_id.is_empty()
-                    || crate::trust::operations::active(
-                        &state, mandate_id, OffsetDateTime::now_utc(),
-                    ).map_err(failure)?.is_empty();
-                if !mandate_active { continue; }
+                if mandate_id.is_empty() {
+                    continue;
+                }
+                let approval = crate::trust::command::decode(&original).map_err(failure)?;
+                let approved_id = if approval.action_id.is_empty() {
+                    &approval.resource
+                } else {
+                    &approval.action_id
+                };
+                if approval.mandate_id != mandate_id
+                    || approved_id != &evidence.object_id
+                    || approval.content_digest != evidence.content_digest
+                {
+                    continue;
+                }
+                let Some(mandate) = state.mandates.get(mandate_id) else {
+                    continue;
+                };
+                // Preserve malformed timestamps as typed failures before
+                // active() checks revocation, policy and the delegation chain.
+                let raw = mandate.get("expires_at").and_then(Value::as_str)
+                    .ok_or(R::Refused("paea-git-agreement-mandate-expiry-missing"))?;
+                go_rfc3339::parse(raw).map_err(|cause| {
+                    R::Launch(Box::new(crate::AgentLaunchError::caused(
+                        "paea-git-agreement-mandate-expiry", cause,
+                    )))
+                })?;
+                if !crate::trust::operations::active(&state, mandate_id, OffsetDateTime::now_utc())
+                    .map_err(failure)?.is_empty()
+                {
+                    continue;
+                }
+                // Recompute the action and mandate bindings from the locked
+                // state. An unchanged claimed digest alone proves no scope.
+                crate::trust::operations::bound_action(&state, action).map_err(failure)?;
                 // P1: the approval command's retained original bytes are the
                 // exact canonical action bytes.
                 let exact_command = original == action_bytes;
@@ -288,7 +298,7 @@ impl RootStore {
                             approver: approver.to_owned(),
                             content_digest: evidence.content_digest.clone(),
                             revision: state.revision,
-                            expires_at: mandate_expires_at,
+                            expires_at: Some(raw.to_owned()),
                         },
                     ));
                 }
@@ -900,6 +910,46 @@ mod tests {
         assert!(root.paea_git_agreement_match(&bytes).unwrap().is_some());
         root.close().unwrap();
     }
+    /// Alter only the approved action in this disposable root. Every case
+    /// starts with an admissible control and restores its exact bytes before
+    /// checking that neither an absent nor a substituted mandate grants use.
+    #[test]
+    fn agreement_requires_the_original_active_mandate() {
+        let f = Fixture::new();
+        let candidate = "f".repeat(40);
+        let approved = approve_candidate(&f, "original", &candidate);
+        assert_eq!(approved["state"], "approved");
+        let id = approved["id"].as_str().unwrap();
+        // Another active grant cannot replace the one named by the approval.
+        let other = "e".repeat(40);
+        assert_eq!(approve_candidate(&f, "other", &other)["state"], "approved");
+        let bytes = git_action_bytes(&candidate);
+        let root = RootStore::open(&f.0, false).unwrap();
+        let path = f.0.join(".swarm/trust-actions.json");
+        let original = std::fs::read(&path).unwrap();
+        for replacement in [Some(json!("")), None, Some(Value::Null), Some(json!(7)),
+                            Some(json!("missing")), Some(json!("mandate-other"))] {
+            let control = root.paea_git_agreement_match(&bytes).unwrap().unwrap();
+            assert_eq!(control.action_id, id);
+            let mut state: Value = serde_json::from_slice(&original).unwrap();
+            let action = state["actions"][id].as_object_mut().unwrap();
+            if let Some(value) = replacement {
+                action.insert("mandate_id".into(), value);
+            } else {
+                action.remove("mandate_id");
+            }
+            let altered = serde_json::to_vec(&state).unwrap();
+            std::fs::write(&path, &altered).unwrap();
+            let result = root.paea_git_agreement_match(&bytes);
+            let after = std::fs::read(&path).unwrap();
+            std::fs::write(&path, &original).unwrap();
+            assert_eq!(after, altered);
+            assert_eq!(result.unwrap(), None);
+        }
+        assert_eq!(root.paea_git_agreement_match(&bytes).unwrap().unwrap().action_id, id);
+        root.close().unwrap();
+    }
+
     /// A public approved control exposes persisted expiry; corrupt only the
     /// owned fixture timestamp, require its typed cause, then restore bytes.
     #[test]

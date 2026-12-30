@@ -1,7 +1,7 @@
 //! Go `memory_usage_decision.go`: the pure M25+IA2.2 usage verdict.
 //!
 //! Chains the pure identity kernel ([`crate::agent_identity_kernel`]) onto the
-//! M25 proposal binding ([`crate::memory_usage_binding`]): the requester needs
+//! M25 proposal binding (`crate::memory_usage_binding`): the requester needs
 //! its read/summarize/transmit requests evaluated; the recipient needs one
 //! independent read per transmitted source, under the receive event domain
 //! `swarm-memory-receive-event-v1`. Aggregate expiry is the earliest decision

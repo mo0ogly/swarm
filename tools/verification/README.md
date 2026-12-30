@@ -5856,3 +5856,74 @@ not an execution/retention policy. Original CI geometry failure is retained, and
 a fresh normal served candidate must exercise both this recipe and operator
 corrections before another CI push. / La hauteur du rapport et la visibilité du
 contrôle restent exigées, sans abaisser les assertions pour obtenir un succès.
+
+PQ 07 r9 — PAEA Git pack content digest (SHA3-512 v2) / Empreinte des paquets Git PAEA (SHA3-512 v2) :
+the recipe `tools/verification/recipes/pq07-git-pack-receipt-sha3-rust.json` (12 steps:
+30 named Rust tests across `swarm-engine`, `swarm-cli`, and `swarm-web`, including the
+CLI close-failure-after-transfer witness, plus the independent verifier
+`tests/pq07_pack_receipt_independent.py` wired to `tools/verification/recipe.py` via
+`--observe-dir-env SWARM_PQ07_OBSERVE_PACK_DIR --output-env SWARM_PQ07_INDEPENDENT_OUT`
+and the 9-case storage-guard, Git-`fchdir`, TOCTOU, zero-`rmdir` preservation, real
+`main()` `os.statvfs` + `os.close(vfd)` `OSError`, and `_open_verified_dir_chain`
+single-owner descriptor handoff witness suite
+`tests/test_pq07_pack_receipt_independent.py`, both run under `python3 -O` with zero
+disableable `assert`s and zero `rmdir`/`rmtree` calls) qualifies the versioned streaming
+SHA3-512 pack content digest (`SWARM-PAEA-GIT-PACK-V2\0` + 20-digit ASCII length + `\n`
++ raw pack bytes) across `swarm-engine`, `swarm-cli` (`paea-transfer-result`,
+`schema_version: 2`), and `swarm-web` (`paea-git-call-result`, `call: "transfer"`,
+`outcome: "prepared"`, `schema_version: 2`). The independent report records
+`verifier_version`, `verifier_sha256`, `verified_git_commit`, and `verified_git_tree`
+rather than a hardcoded revision string. Output creation, private `0700` witness
+sandboxes (retained under `TMPDIR` on `SWARM2` with zero name-based `rmdir`/`rmtree`
+deletions, preserving any replacement directory unconditionally), optional witness
+reports, and all Git child processes (`git init`, `pack-objects`, `index-pack`, etc.)
+remain bound to already-admitted `SWARM2` directory descriptors (`mkdirat(parent_fd)`,
+`write_admitted_external_file`, and `os.fchdir(repo_fd)` without reconstructed `cwd`
+paths), with descriptors held open through fsync, readback, and reserve checks; every
+error-path close (`_open_admitted_volume`, `_open_verified_dir_chain`,
+`_verify_path_still_bound_to_fd`, `run_verification`, and witness `main()`) uses
+`_close_fds_safely` and `run_entrypoint` with single-owner descriptor handoff (each owned
+descriptor is closed at most once with zero retry on failed `close(cur_fd)` and zero leak
+of `next_fd`) so both primary `VerificationError`/`OSError`
+and every retained secondary close error appear visibly on `stderr` with exit code 2 and
+zero PASS output. Historical `schema_version: 1` (`pack_sha256`) receipts remain readable
+as `LegacySha256` via `decode_paea_git_transfer_receipt` with zero fallback, Git
+`sha1`/`sha256` OID formats remain untouched, and preparation mutates zero Git
+references. All builds, fixtures, and outputs must run on admitted external storage (no
+local `.cache` target directory); qualification on isolated fixtures does not claim live
+service installation or external acceptance.
+
+La recette `tools/verification/recipes/pq07-git-pack-receipt-sha3-rust.json` (12 étapes :
+30 tests Rust nommés dans `swarm-engine`, `swarm-cli` et `swarm-web`, incluant le témoin
+de fermeture CLI en échec après transfert réussi, le vérifieur indépendant
+`tests/pq07_pack_receipt_independent.py` raccordé à `tools/verification/recipe.py` via
+`--observe-dir-env SWARM_PQ07_OBSERVE_PACK_DIR --output-env SWARM_PQ07_INDEPENDENT_OUT`
+et la suite de 9 témoins garde-stockage/Git-`fchdir`/TOCTOU/zéro-`rmdir`/erreurs
+combinées `os.statvfs` + `os.close(vfd)` sur les deux vrais `main()` et transfert de
+propriété unique des descripteurs dans `_open_verified_dir_chain`
+`tests/test_pq07_pack_receipt_independent.py`, tous deux exécutés sous `python3 -O` sans
+aucun `assert` désactivable ni aucun appel `rmdir`/`rmtree`) qualifie l'empreinte de
+contenu SHA3-512 v2 en flux (`SWARM-PAEA-GIT-PACK-V2\0` + longueur ASCII 20 chiffres
++ `\n` + octets bruts du pack) dans `swarm-engine`, `swarm-cli` (`paea-transfer-result`,
+`schema_version: 2`) et `swarm-web` (`paea-git-call-result`, `call: "transfer"`,
+`outcome: "prepared"`, `schema_version: 2`). Le rapport indépendant consigne
+`verifier_version`, `verifier_sha256`, `verified_git_commit` et `verified_git_tree` au
+lieu d'une révision codée en dur. La création de sortie, le dossier de travail privé
+`0700` du témoin (conservé sous `TMPDIR` sur `SWARM2` sans aucune suppression par nom
+`rmdir`/`rmtree`, préservant inconditionnellement tout dossier de remplacement), le
+rapport optionnel et tous les processus enfants Git (`git init`, `pack-objects`,
+`index-pack`, etc.) restent liés aux descripteurs de répertoires admis sur `SWARM2`
+(`mkdirat(parent_fd)`, `write_admitted_external_file` et `os.fchdir(repo_fd)` sans `cwd`
+reconstruit par nom), avec descripteurs tenus ouverts jusqu'au fsync, à la relecture et
+au contrôle des réserves ; chaque fermeture sur chemin d'erreur (`_open_admitted_volume`,
+`_open_verified_dir_chain`, `_verify_path_still_bound_to_fd`, `run_verification` et
+`main()` du témoin) utilise `_close_fds_safely` et `run_entrypoint` avec transfert de
+propriété unique (fermeture unique de chaque descripteur détenu, sans retentative sur
+`close(cur_fd)` en échec ni fuite de `next_fd`) afin que la cause
+primaire `VerificationError`/`OSError` et chaque erreur secondaire de fermeture soient
+visibles sur `stderr` avec code `2` et sans `PASS`. Les reçus historiques
+`schema_version: 1` (`pack_sha256`) restent lisibles en `LegacySha256` sans repli, les
+formats d'OID Git `sha1`/`sha256` demeurent inchangés et la préparation ne modifie aucune
+référence Git. Les compilations, fixtures et sorties s'exécutent exclusivement sur le
+stockage externe admis (aucun `.cache` local) ; la qualification sur fixture isolée ne
+vaut ni installation ni acceptation en exploitation.

@@ -811,7 +811,7 @@ mod tests {
         let key = crate::SigningKey::from_bytes(&[0x73; 32]);
         let public = key.verifying_key().to_bytes();
         let journal = Journal {
-            path: std::path::PathBuf::new(), key: public,
+            path: std::path::PathBuf::new(), key: public.to_vec(),
             key_id: crate::hash(&public), project: crate::hex(&PROJECT),
             closed: std::sync::RwLock::new(false),
         };

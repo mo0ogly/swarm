@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "id": "swl-catalogue",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/*/Cargo.toml",
+    "rust/crates/*/src/**/*",
+    "rust/crates/swarm-engine/config/*.json",
+    "rust/crates/swarm-cli/tests/swl_cli.rs",
+    "docs/plans/actions-confiance/SWL-SERIE-APEX-INDEX.md",
+    "docs/en/plans/actions-confiance/SWL-SERIES-APEX-INDEX.md",
+    "version_history.json",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tools/verification/recipe.py",
+    "tools/verification/recipes/swl-catalogue.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "swl-catalogue-engine",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "swl_catalogue::"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test swl_catalogue::tests::embedded_catalogue_is_valid_and_exposes_every_module ... ok",
+        "test swl_catalogue::tests::each_rule_refuses_its_own_defect_against_a_valid_witness ... ok",
+        "test swl_catalogue::tests::document_shape_is_closed ... ok",
+        "test swl_catalogue::tests::embedded_locators_exist_in_the_repository ... ok",
+        "4 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "swl-catalogue-cli",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-cli",
+        "--test",
+        "swl_cli"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test list_show_and_check_describe_the_same_embedded_catalogue ... ok",
+        "test an_unfinished_campaign_shows_no_result_in_either_language ... ok",
+        "test unknown_module_and_unused_options_are_refused_without_output ... ok",
+        "test unused_options_are_refused_even_with_their_default_value ... ok",
+        "test swl_leaves_the_current_root_untouched ... ok",
+        "test help_is_specific_and_still_refuses_unused_options ... ok",
+        "6 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

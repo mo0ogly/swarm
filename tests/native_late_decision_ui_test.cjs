@@ -476,6 +476,9 @@ function mountPanel(transport, translate) {
   assert.equal(enListStatus.className, 'notice success', enListStatus.textContent);
   assert.ok(enListOut.textContent.includes('Timestamp'), 'Horodatage must translate to Timestamp');
   assert.ok(enListOut.textContent.includes('claim-late-1'));
+  const tableWrap = enListOut.find((n) => n.tagName === 'DIV' && n.className === 'engine-settings-table-wrap');
+  assert.ok(tableWrap, 'superseded metadata table must be wrapped in .engine-settings-table-wrap for mobile 390px');
+  assert.ok(tableWrap.find((n) => n.tagName === 'TABLE'), '.engine-settings-table-wrap must wrap the metadata table');
 
   const enReadForm = en.host.find((n) => 'ldReadForm' in n.dataset);
   enReadForm.find((n) => n.name === 'claim_id').value = 'claim-late-1';

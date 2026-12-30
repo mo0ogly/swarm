@@ -98,7 +98,7 @@ fn field(hash: &mut Sha512, bytes: &[u8]) {
 /// Equal pins identify interchangeable signature domains, even on different paths.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct JournalPin {
-    pub(super) key: [u8; 32],
+    pub(super) key: [u8; swarm_hybrid_signature::PUBLIC_KEY_BYTES],
     pub(super) project: [u8; 32],
 }
 
@@ -121,7 +121,7 @@ impl EnrollmentParent {
         if enrollment == business || trust == Some(enrollment) {
             return Err(state::Error::Context);
         }
-        state::BoundJournal::open(ctx, path, &enrollment.key, enrollment.project).map(Self)
+        state::BoundJournal::open_paired(ctx, path, &enrollment.key, enrollment.project).map(Self)
     }
 
     /// Close the retained connection explicitly and preserve a close failure.
@@ -579,18 +579,31 @@ mod tests {
         let ctx = state::Context::new();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("parent.sqlite");
-        let owner = ed25519_dalek::SigningKey::from_bytes(&[33; 32]);
-        let public = owner.verifying_key().to_bytes();
+        let owner = swarm_hybrid_signature::SigningKey::from_legacy_ed25519_seed(&[33; 32]);
+        let public: [u8; swarm_hybrid_signature::PUBLIC_KEY_BYTES] =
+            owner.verifying_key().to_bytes().try_into().unwrap();
         let realm = [22; 32];
-        let writer = state::Journal::open(&ctx, &path, &public, realm).unwrap();
+        let writer = state::Journal::open_paired(&ctx, &path, &public, realm).unwrap();
         let zero = state::Head::default();
-        let grant = state::sign_change(&owner, realm, &zero, "enroll", batch.grant, &digest).unwrap();
+        let grant = state::sign_change_paired(&owner, realm, &zero, "enroll", batch.grant, &digest)
+            .unwrap();
         let live = writer.apply(&ctx, &zero, &grant).unwrap();
-        let withdrawal = state::sign_change(&owner, realm, &live, "revoke", batch.grant, b"").unwrap();
-        let enrollment = JournalPin { key: public, project: realm };
-        let business = JournalPin { key: public, project: [23; 32] };
-        let trust = JournalPin { key: public, project: [24; 32] };
-        let journal = EnrollmentParent::open(&ctx, &path, enrollment, business, Some(trust)).unwrap();
+        let withdrawal =
+            state::sign_change_paired(&owner, realm, &live, "revoke", batch.grant, b"").unwrap();
+        let enrollment = JournalPin {
+            key: public,
+            project: realm,
+        };
+        let business = JournalPin {
+            key: public,
+            project: [23; 32],
+        };
+        let trust = JournalPin {
+            key: public,
+            project: [24; 32],
+        };
+        let journal =
+            EnrollmentParent::open(&ctx, &path, enrollment, business, Some(trust)).unwrap();
         // Keep the valid path and signed inputs fixed, varying only the role pins.
         assert!(matches!(
             EnrollmentParent::open(&ctx, &path, enrollment, enrollment, Some(trust)),
@@ -983,8 +996,9 @@ mod tests {
             let other_digest = wrong_batch.commit(&body).unwrap();
             let other_approval = signer.sign(DOMAIN, &other_digest).unwrap().to_bytes();
             let other_path = dir.path().join("other-parent.sqlite");
-            let other_writer = state::Journal::open(&ctx, &other_path, &public, realm).unwrap();
-            let alternate = state::sign_change(
+            let other_writer =
+                state::Journal::open_paired(&ctx, &other_path, &public, realm).unwrap();
+            let alternate = state::sign_change_paired(
                 &owner, realm, &zero, "enroll", batch.grant, &other_digest,
             ).unwrap();
             let other_live = other_writer.apply(&ctx, &zero, &alternate).unwrap();
