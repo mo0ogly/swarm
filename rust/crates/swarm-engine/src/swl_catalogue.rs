@@ -214,7 +214,7 @@ fn check(m: &SwlModule) -> Result<(), &'static str> {
     )?;
     if let Some(control) = &m.control {
         need(
-            locator(&control.source) && !control.refusals.is_empty() && control.refusals.iter().all(|c| word(c, '-')),
+            locator(&control.source) && !control.refusals.is_empty() && control.refusals.iter().all(|c| word(c, '-') || word(c, '_')),
             "swl-module-control-invalid",
         )?;
     }
@@ -346,6 +346,7 @@ mod tests {
             (vec![("/lite/report", none.clone())], "swl-module-lite-evidence-invalid"),
             (vec![("/lite/report", json!("../a.md"))], "swl-module-lite-evidence-invalid"),
             (vec![("/control/refusals", json!([]))], "swl-module-control-invalid"),
+            (vec![("/control/refusals", json!(["a_b-c"]))], "swl-module-control-invalid"),
             (vec![("/control/source", json!("/etc/a"))], "swl-module-control-invalid"),
             (vec![("/recipe", json!("a//b"))], "swl-module-recipe-invalid"),
             (vec![("/setting", json!("A-mode"))], "swl-module-setting-invalid"),
@@ -364,6 +365,7 @@ mod tests {
         // receipt, a candidate that is only declared.
         assert_eq!(changed(&[("/kind", json!("undecided")), ("/stage", json!("candidate")), ("/lite", json!({"state":"listed","report":null,"result":null})),
             ("/control", none.clone()), ("/setting", none.clone()), ("/recipe", none.clone()), ("/swarm/state", json!("none"))]), "ok");
+        assert_eq!(changed(&[("/control/refusals", json!(["a_refused", "a-refused"]))]), "ok");
         assert_eq!(changed(&[("/kind", json!("mandatory")), ("/setting", none)]), "ok");
         assert_eq!(changed(&[("/stage", json!("replayed")), ("/swarm", json!({"state":"replayed","receipt":"b".repeat(64)}))]), "ok");
     }

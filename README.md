@@ -103,7 +103,7 @@ conserve les critères encore ouverts.
 Chaque scénario étudié dans [Swarm-Lite](https://github.com/mo0ogly/swarm-lite) a son entrée dans le catalogue SWL de Swarm.
 
 <!-- swl:start -->
-**111 scénarios** repris de Swarm-Lite : 94 cas et variantes, 14 pièges MAST, 2 études de facturation et 1 étude de gardes. 6 sont rattachés à un contrôle de Swarm testé sans modèle ; 105 sont candidats, sans effet. [Inventaire complet](docs/plans/actions-confiance/SWL-INVENTAIRE.md).
+**111 scénarios** repris de Swarm-Lite : 94 cas et variantes, 14 pièges MAST, 2 études de facturation et 1 étude de gardes. 15 sont rattachés à un contrôle de Swarm testé sans modèle ; 96 sont candidats, sans effet. [Inventaire complet](docs/plans/actions-confiance/SWL-INVENTAIRE.md).
 <!-- swl:end -->
 
 ## Architecture

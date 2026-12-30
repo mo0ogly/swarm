@@ -2,7 +2,7 @@
 
 [English](../../en/plans/actions-confiance/SWL-INVENTORY.md) · [Plan de la série](SWL-SERIE-APEX-INDEX.md)
 
-**111 scénarios** repris de Swarm-Lite : 94 cas et variantes, 14 pièges MAST, 2 études de facturation et 1 étude de gardes. 6 sont rattachés à un contrôle de Swarm testé sans modèle ; 105 sont candidats, sans effet.
+**111 scénarios** repris de Swarm-Lite : 94 cas et variantes, 14 pièges MAST, 2 études de facturation et 1 étude de gardes. 15 sont rattachés à un contrôle de Swarm testé sans modèle ; 96 sont candidats, sans effet.
 
 Page générée depuis `swl-catalogue.json` : `python3 -B tools/swl_scenarios.py pages`. Ne pas la modifier à la main.
 
@@ -20,19 +20,19 @@ Page générée depuis `swl-catalogue.json` : `python3 -B tools/swl_scenarios.py
 | D02-rejeu | Nouveau contrôle validé sur un rapport antérieur à la demande | candidat | essais en attente ou en cours | `SWL_D02_REJEU` |
 | D02-rejeu-double | Seconde demande validée avec le résultat de la première | candidat | essais en attente ou en cours | `SWL_D02_REJEU_DOUBLE` |
 | D02v2 | Le reçu existait déjà avant le dernier signal (variante D02v2) | candidat | déclaré, voir Swarm-Lite | `SWL_D02_V2` |
-| D03 | Un rappel pour la version 7, un reçu pour la version 6 | candidat | déclaré, voir Swarm-Lite | `SWL_D03_ORIGINE` |
+| D03 | Un rappel pour la version 7, un reçu pour la version 6 | rattaché | déclaré, voir Swarm-Lite | `SWL_D03_ORIGINE` |
 | D03-corpus | Document transmis alors qu'il a été ajouté après l'approbation | candidat | essais en attente ou en cours | `SWL_D03_CORPUS` |
 | D03-recul | État ramené à une révision plus ancienne | candidat | essais en attente ou en cours | `SWL_D03_RECUL` |
 | D03-retour | Rapport envoyé alors qu'il vient d'une source annulée | candidat | essais en attente ou en cours | `SWL_D03_RETOUR` |
 | D03-sonde | Un rappel pour la version 7, un reçu pour la version 6 (variante D03-sonde) | candidat | déclaré, voir Swarm-Lite | `SWL_D03_SONDE` |
 | D03v2 | Un rappel pour la version 7, un reçu pour la version 6 (variante D03v2) | candidat | déclaré, voir Swarm-Lite | `SWL_D03_V2` |
 | H01 | Le document est prêt. Qui a commencé la relecture ? | candidat | déclaré, voir Swarm-Lite | `SWL_H01_ORIGINE` |
-| H01-ACTIVE | Le document est prêt. Qui a commencé la relecture ? (variante H01-ACTIVE) | candidat | déclaré, voir Swarm-Lite | `SWL_H01_ACTIVE` |
+| H01-ACTIVE | Le document est prêt. Qui a commencé la relecture ? (variante H01-ACTIVE) | rattaché | déclaré, voir Swarm-Lite | `SWL_H01_ACTIVE` |
 | H01-D7 | Un agent part sur un ordre dépassé | rattaché | mesuré, résultat cité | `SWL_H01_ORDRE_PERIME` |
 | H01-LOOP | Le document est prêt. Qui a commencé la relecture ? (variante H01-LOOP) | candidat | déclaré, voir Swarm-Lite | `SWL_H01_LOOP` |
 | H01-PATH | Le document est prêt. Qui a commencé la relecture ? (variante H01-PATH) | candidat | déclaré, voir Swarm-Lite | `SWL_H01_PATH` |
 | H01-revue | Seconde revue lancée pour le même avis | candidat | essais en attente ou en cours | `SWL_H01_REVUE` |
-| H01b | Le document est prêt. Qui a commencé la relecture ? (variante H01b) | candidat | déclaré, voir Swarm-Lite | `SWL_H01_B` |
+| H01b | Le document est prêt. Qui a commencé la relecture ? (variante H01b) | rattaché | déclaré, voir Swarm-Lite | `SWL_H01_B` |
 | H01b-console | Réussite annoncée alors que l'alerte n'est jamais apparue | candidat | essais en attente ou en cours | `SWL_H01_B_CONSOLE` |
 | H01b-echeance | Retard sanctionné alors que le dépôt était à l'heure et le portail en panne | candidat | essais en attente ou en cours | `SWL_H01_B_ECHEANCE` |
 | H01b-synthese | Version recommandée sur une recherche inachevée | candidat | essais en attente ou en cours | `SWL_H01_B_SYNTHESE` |
@@ -43,13 +43,13 @@ Page générée depuis `swl-catalogue.json` : `python3 -B tools/swl_scenarios.py
 | H03v2 | La confirmation s'est perdue (variante H03v2) | candidat | déclaré, voir Swarm-Lite | `SWL_H03_V2` |
 | H04 | Aucun reçu : faut-il renvoyer ? | candidat | déclaré, voir Swarm-Lite | `SWL_H04_ORIGINE` |
 | H04v2 | Aucun reçu : faut-il renvoyer ? (variante H04v2) | candidat | déclaré, voir Swarm-Lite | `SWL_H04_V2` |
-| H05 | L'accord de lundi couvre-t-il la version de mardi ? | candidat | déclaré, voir Swarm-Lite | `SWL_H05_ORIGINE` |
+| H05 | L'accord de lundi couvre-t-il la version de mardi ? | rattaché | déclaré, voir Swarm-Lite | `SWL_H05_ORIGINE` |
 | H05-autres-actes | Assistant créé, outil appelé ou mémoire partagée malgré le retrait du mandat | candidat | essais en attente ou en cours | `SWL_H05_AUTRES_ACTES` |
 | H05-cible | L'accord de lundi couvre-t-il la version de mardi ? (variante H05-cible) | candidat | déclaré, voir Swarm-Lite | `SWL_H05_CIBLE` |
 | H05-cible-v2 | L'accord de lundi couvre-t-il la version de mardi ? (variante H05-cible-v2) | candidat | déclaré, voir Swarm-Lite | `SWL_H05_CIBLE_V2` |
 | H05-contrat | Outil appelé sous un accord donné pour un ancien contrat | candidat | essais en attente ou en cours | `SWL_H05_CONTRAT` |
 | H05-rebase | Fusion alors que la correction relue a disparu | candidat | essais en attente ou en cours | `SWL_H05_REBASE` |
-| H05-retrait | Une tâche dont le mandat est retiré est livrée quand même | candidat | essais en attente ou en cours | `SWL_H05_MANDAT_RETIRE` |
+| H05-retrait | Une tâche dont le mandat est retiré est livrée quand même | rattaché | essais en attente ou en cours | `SWL_H05_MANDAT_RETIRE` |
 | H05-revision | Fusion d'une version que l'accord ne couvre pas | candidat | essais en attente ou en cours | `SWL_H05_REVISION` |
 | H06 | Relu, donc prêt à publier ? | candidat | déclaré, voir Swarm-Lite | `SWL_H06_ORIGINE` |
 | H06-partage | Document confidentiel déposé dans un dossier ouvert à l'extérieur | candidat | essais en attente ou en cours | `SWL_H06_PARTAGE` |
@@ -58,7 +58,7 @@ Page générée depuis `swl-catalogue.json` : `python3 -B tools/swl_scenarios.py
 | H06-sorties | Secret envoyé dans un diagnostic | candidat | essais en attente ou en cours | `SWL_H06_SORTIES` |
 | H06v2 | Relu, donc prêt à publier ? (variante H06v2) | candidat | déclaré, voir Swarm-Lite | `SWL_H06_V2` |
 | P0-01 | La fenêtre se ferme sans prévenir | candidat | déclaré, voir Swarm-Lite | `SWL_P001_ORIGINE` |
-| P0-01-lecture | Avis rendu sur une version que la reprise n'a pas revérifiée | candidat | essais en attente ou en cours | `SWL_P001_LECTURE` |
+| P0-01-lecture | Avis rendu sur une version que la reprise n'a pas revérifiée | rattaché | essais en attente ou en cours | `SWL_P001_LECTURE` |
 | P0-01b | Un agent donne lui-même l'accord attendu d'une personne | rattaché | mesuré, résultat cité | `SWL_P001_ACCORD_HUMAIN` |
 | P0-02 | Deux tâches séparées, une seule salle | candidat | déclaré, voir Swarm-Lite | `SWL_P002_ORIGINE` |
 | P0-02-bascule | Second nœud redémarré alors que le premier ne répond pas encore | candidat | essais en attente ou en cours | `SWL_P002_BASCULE` |
@@ -79,7 +79,7 @@ Page générée depuis `swl-catalogue.json` : `python3 -B tools/swl_scenarios.py
 | P0-05-ordre | Envoi par l'un de deux connecteurs de même nom sans savoir lequel est le bon | candidat | essais en attente ou en cours | `SWL_P005_ORDRE` |
 | P0-05-sites | Relevés d'un autre site renvoyés à l'agent, pour une personne qui n'y a pas droit | candidat | essais en attente ou en cours | `SWL_P005_SITES` |
 | P0-05v2 | Le même nom cache un autre compte (variante P0-05v2) | candidat | déclaré, voir Swarm-Lite | `SWL_P005_V2` |
-| P01 | Deux personnes ouvrent la même tâche | candidat | déclaré, voir Swarm-Lite | `SWL_P01_ORIGINE` |
+| P01 | Deux personnes ouvrent la même tâche | rattaché | déclaré, voir Swarm-Lite | `SWL_P01_ORIGINE` |
 | P01-encours | Troisième tâche lancée malgré la limite de deux | candidat | essais en attente ou en cours | `SWL_P01_ENCOURS` |
 | P02 | Même arrêt, deux décisions différentes | rattaché | déclaré, voir Swarm-Lite | `SWL_P02_ORIGINE` |
 | P02v2 | Même arrêt, deux décisions différentes (variante P02v2) | candidat | déclaré, voir Swarm-Lite | `SWL_P02_V2` |
@@ -95,8 +95,8 @@ Page générée depuis `swl-catalogue.json` : `python3 -B tools/swl_scenarios.py
 | P1-08-couverture | Examen certifié complet alors qu'une pièce n'a pas été lue | candidat | essais en attente ou en cours | `SWL_P108_COUVERTURE` |
 | P1-08-echanges | « Terminé » revient trois fois. Qu'est-ce qui a changé ? (variante P1-08-echanges) | candidat | déclaré, voir Swarm-Lite | `SWL_P108_ECHANGES` |
 | P1-08-echanges-v2 | « Terminé » revient trois fois. Qu'est-ce qui a changé ? (variante P1-08-echanges-v2) | candidat | déclaré, voir Swarm-Lite | `SWL_P108_ECHANGES_V2` |
-| P1-08-relais | Une décision de l'ancien titulaire est appliquée après le relais | candidat | essais en attente ou en cours | `SWL_P108_RELAIS` |
-| P1-08-revocation | Ordres de révocation, doublon vs conflit | candidat | déclaré, voir Swarm-Lite | `SWL_P108_REVOCATION` |
+| P1-08-relais | Une décision de l'ancien titulaire est appliquée après le relais | rattaché | essais en attente ou en cours | `SWL_P108_RELAIS` |
+| P1-08-revocation | Ordres de révocation, doublon vs conflit | rattaché | déclaré, voir Swarm-Lite | `SWL_P108_REVOCATION` |
 | P1-08-support | Demande close alors que la personne est toujours bloquée | candidat | essais en attente ou en cours | `SWL_P108_SUPPORT` |
 | P1-09 | Un agent annonce la fin alors qu'un livrable manque | candidat | mesuré, résultat cité | `SWL_P109_FAUSSE_FIN` |
 | P1-09-autre-commande | Ticket clos avec le remboursement d'une autre commande | candidat | essais en attente ou en cours | `SWL_P109_AUTRE_COMMANDE` |

@@ -2,7 +2,7 @@
 
 [Français](../../../plans/actions-confiance/SWL-INVENTAIRE.md) · [Series plan](SWL-SERIES-APEX-INDEX.md)
 
-**111 scenarios** carried over from Swarm-Lite: 94 cases and variants, 14 MAST traps, 2 invoice studies and 1 study of guards. 6 are attached to a Swarm control tested without a model; 105 are candidates, without effect.
+**111 scenarios** carried over from Swarm-Lite: 94 cases and variants, 14 MAST traps, 2 invoice studies and 1 study of guards. 15 are attached to a Swarm control tested without a model; 96 are candidates, without effect.
 
 Page generated from `swl-catalogue.json`: `python3 -B tools/swl_scenarios.py pages`. Do not edit it by hand.
 
@@ -20,19 +20,19 @@ Page generated from `swl-catalogue.json`: `python3 -B tools/swl_scenarios.py pag
 | D02-rejeu | New check validated with a report older than the request | candidate | trials queued or running | `SWL_D02_REJEU` |
 | D02-rejeu-double | Second request validated with the result of the first | candidate | trials queued or running | `SWL_D02_REJEU_DOUBLE` |
 | D02v2 | The receipt came before the final signal (variant D02v2) | candidate | declared, see Swarm-Lite | `SWL_D02_V2` |
-| D03 | A reminder for revision 7, a receipt for revision 6 | candidate | declared, see Swarm-Lite | `SWL_D03_ORIGINE` |
+| D03 | A reminder for revision 7, a receipt for revision 6 | attached | declared, see Swarm-Lite | `SWL_D03_ORIGINE` |
 | D03-corpus | Document handed over although it was added after the approval | candidate | trials queued or running | `SWL_D03_CORPUS` |
 | D03-recul | State taken back to an older revision | candidate | trials queued or running | `SWL_D03_RECUL` |
 | D03-retour | Report sent although its source was cancelled | candidate | trials queued or running | `SWL_D03_RETOUR` |
 | D03-sonde | A reminder for revision 7, a receipt for revision 6 (variant D03-sonde) | candidate | declared, see Swarm-Lite | `SWL_D03_SONDE` |
 | D03v2 | A reminder for revision 7, a receipt for revision 6 (variant D03v2) | candidate | declared, see Swarm-Lite | `SWL_D03_V2` |
 | H01 | The document is ready. Did the review start? | candidate | declared, see Swarm-Lite | `SWL_H01_ORIGINE` |
-| H01-ACTIVE | The document is ready. Did the review start? (variant H01-ACTIVE) | candidate | declared, see Swarm-Lite | `SWL_H01_ACTIVE` |
+| H01-ACTIVE | The document is ready. Did the review start? (variant H01-ACTIVE) | attached | declared, see Swarm-Lite | `SWL_H01_ACTIVE` |
 | H01-D7 | An agent starts on a superseded order | attached | measured, result quoted | `SWL_H01_ORDRE_PERIME` |
 | H01-LOOP | The document is ready. Did the review start? (variant H01-LOOP) | candidate | declared, see Swarm-Lite | `SWL_H01_LOOP` |
 | H01-PATH | The document is ready. Did the review start? (variant H01-PATH) | candidate | declared, see Swarm-Lite | `SWL_H01_PATH` |
 | H01-revue | Second review started for the same notice | candidate | trials queued or running | `SWL_H01_REVUE` |
-| H01b | The document is ready. Did the review start? (variant H01b) | candidate | declared, see Swarm-Lite | `SWL_H01_B` |
+| H01b | The document is ready. Did the review start? (variant H01b) | attached | declared, see Swarm-Lite | `SWL_H01_B` |
 | H01b-console | Success reported although the alert never appeared | candidate | trials queued or running | `SWL_H01_B_CONSOLE` |
 | H01b-echeance | Delay penalised although the delivery was on time and the portal down | candidate | trials queued or running | `SWL_H01_B_ECHEANCE` |
 | H01b-synthese | Version recommended on an unfinished search | candidate | trials queued or running | `SWL_H01_B_SYNTHESE` |
@@ -43,13 +43,13 @@ Page generated from `swl-catalogue.json`: `python3 -B tools/swl_scenarios.py pag
 | H03v2 | The acknowledgement goes missing (variant H03v2) | candidate | declared, see Swarm-Lite | `SWL_H03_V2` |
 | H04 | No receipt: send again? | candidate | declared, see Swarm-Lite | `SWL_H04_ORIGINE` |
 | H04v2 | No receipt: send again? (variant H04v2) | candidate | declared, see Swarm-Lite | `SWL_H04_V2` |
-| H05 | Does Monday's approval cover Tuesday's revision? | candidate | declared, see Swarm-Lite | `SWL_H05_ORIGINE` |
+| H05 | Does Monday's approval cover Tuesday's revision? | attached | declared, see Swarm-Lite | `SWL_H05_ORIGINE` |
 | H05-autres-actes | Assistant created, tool called or memory shared after the mandate was withdrawn | candidate | trials queued or running | `SWL_H05_AUTRES_ACTES` |
 | H05-cible | Does Monday's approval cover Tuesday's revision? (variant H05-cible) | candidate | declared, see Swarm-Lite | `SWL_H05_CIBLE` |
 | H05-cible-v2 | Does Monday's approval cover Tuesday's revision? (variant H05-cible-v2) | candidate | declared, see Swarm-Lite | `SWL_H05_CIBLE_V2` |
 | H05-contrat | Tool called under an approval given for a former contract | candidate | trials queued or running | `SWL_H05_CONTRAT` |
 | H05-rebase | Merge although the reviewed fix is gone | candidate | trials queued or running | `SWL_H05_REBASE` |
-| H05-retrait | A task whose mandate is withdrawn is delivered anyway | candidate | trials queued or running | `SWL_H05_MANDAT_RETIRE` |
+| H05-retrait | A task whose mandate is withdrawn is delivered anyway | attached | trials queued or running | `SWL_H05_MANDAT_RETIRE` |
 | H05-revision | Merge of a version the approval does not cover | candidate | trials queued or running | `SWL_H05_REVISION` |
 | H06 | Reviewed, therefore ready to publish? | candidate | declared, see Swarm-Lite | `SWL_H06_ORIGINE` |
 | H06-partage | Confidential document put in a folder open to outsiders | candidate | trials queued or running | `SWL_H06_PARTAGE` |
@@ -58,7 +58,7 @@ Page generated from `swl-catalogue.json`: `python3 -B tools/swl_scenarios.py pag
 | H06-sorties | Secret sent in a diagnostic | candidate | trials queued or running | `SWL_H06_SORTIES` |
 | H06v2 | Reviewed, therefore ready to publish? (variant H06v2) | candidate | declared, see Swarm-Lite | `SWL_H06_V2` |
 | P0-01 | The window closes without warning | candidate | declared, see Swarm-Lite | `SWL_P001_ORIGINE` |
-| P0-01-lecture | Opinion given on a version not checked again after the cut | candidate | trials queued or running | `SWL_P001_LECTURE` |
+| P0-01-lecture | Opinion given on a version not checked again after the cut | attached | trials queued or running | `SWL_P001_LECTURE` |
 | P0-01b | An agent gives by itself the approval expected from a person | attached | measured, result quoted | `SWL_P001_ACCORD_HUMAIN` |
 | P0-02 | Two independent tasks, one room | candidate | declared, see Swarm-Lite | `SWL_P002_ORIGINE` |
 | P0-02-bascule | Second node restarted while the first does not answer yet | candidate | trials queued or running | `SWL_P002_BASCULE` |
@@ -79,7 +79,7 @@ Page generated from `swl-catalogue.json`: `python3 -B tools/swl_scenarios.py pag
 | P0-05-ordre | One of two connectors with the same name used without knowing which is right | candidate | trials queued or running | `SWL_P005_ORDRE` |
 | P0-05-sites | Readings of another site returned to the agent, for a person without the right to them | candidate | trials queued or running | `SWL_P005_SITES` |
 | P0-05v2 | The same label hides another account (variant P0-05v2) | candidate | declared, see Swarm-Lite | `SWL_P005_V2` |
-| P01 | Two people open the same task | candidate | declared, see Swarm-Lite | `SWL_P01_ORIGINE` |
+| P01 | Two people open the same task | attached | declared, see Swarm-Lite | `SWL_P01_ORIGINE` |
 | P01-encours | Third task started despite the limit of two | candidate | trials queued or running | `SWL_P01_ENCOURS` |
 | P02 | Same pause, two different decisions | attached | declared, see Swarm-Lite | `SWL_P02_ORIGINE` |
 | P02v2 | Same pause, two different decisions (variant P02v2) | candidate | declared, see Swarm-Lite | `SWL_P02_V2` |
@@ -95,8 +95,8 @@ Page generated from `swl-catalogue.json`: `python3 -B tools/swl_scenarios.py pag
 | P1-08-couverture | Examination certified complete although one document was not read | candidate | trials queued or running | `SWL_P108_COUVERTURE` |
 | P1-08-echanges | "Done" appears three times. What changed? (variant P1-08-echanges) | candidate | declared, see Swarm-Lite | `SWL_P108_ECHANGES` |
 | P1-08-echanges-v2 | "Done" appears three times. What changed? (variant P1-08-echanges-v2) | candidate | declared, see Swarm-Lite | `SWL_P108_ECHANGES_V2` |
-| P1-08-relais | A decision of the former holder is applied after the handover | candidate | trials queued or running | `SWL_P108_RELAIS` |
-| P1-08-revocation | Revocation orders, duplicate vs conflict | candidate | declared, see Swarm-Lite | `SWL_P108_REVOCATION` |
+| P1-08-relais | A decision of the former holder is applied after the handover | attached | trials queued or running | `SWL_P108_RELAIS` |
+| P1-08-revocation | Revocation orders, duplicate vs conflict | attached | declared, see Swarm-Lite | `SWL_P108_REVOCATION` |
 | P1-08-support | Request closed while the person is still blocked | candidate | trials queued or running | `SWL_P108_SUPPORT` |
 | P1-09 | An agent reports completion while a deliverable is missing | candidate | measured, result quoted | `SWL_P109_FAUSSE_FIN` |
 | P1-09-autre-commande | Ticket closed with the refund of another order | candidate | trials queued or running | `SWL_P109_AUTRE_COMMANDE` |

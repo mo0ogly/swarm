@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "id": "swl-h01-depart-premature",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/*/Cargo.toml",
+    "rust/crates/*/src/**/*",
+    "rust/crates/swarm-engine/config/*.json",
+    "docs/plans/actions-confiance/SWL-SERIE-APEX-INDEX.md",
+    "docs/en/plans/actions-confiance/SWL-SERIES-APEX-INDEX.md",
+    "version_history.json",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tools/verification/recipe.py",
+    "rust/crates/swarm-engine/tests/root_lifecycle.rs",
+    "tools/verification/recipes/swl-h01-depart-premature.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "swl-h01-depart-premature-root-lifecycle",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-engine",
+        "--test",
+        "root_lifecycle",
+        "--",
+        "--exact",
+        "root_manual_lifecycle_persists_acceptance_and_blocks_stale_dependency_without_new_attempt"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test root_manual_lifecycle_persists_acceptance_and_blocks_stale_dependency_without_new_attempt ... ok",
+        "1 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "id": "swl-p01-prise-unique",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/*/Cargo.toml",
+    "rust/crates/*/src/**/*",
+    "rust/crates/swarm-engine/config/*.json",
+    "docs/plans/actions-confiance/SWL-SERIE-APEX-INDEX.md",
+    "docs/en/plans/actions-confiance/SWL-SERIES-APEX-INDEX.md",
+    "version_history.json",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tools/verification/recipe.py",
+    "rust/crates/swarm-engine/tests/agent_launch.rs",
+    "rust/crates/test_support/manual_launch_team.rs",
+    "tools/verification/recipes/swl-p01-prise-unique.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "swl-p01-prise-unique-agent-launch",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-engine",
+        "--test",
+        "agent_launch",
+        "--",
+        "--exact",
+        "manual_launch_concurrent_same_intention_records_once",
+        "manual_launch_retained_guards_refuse_without_consumption_and_recover",
+        "second_intention_on_a_taken_task_is_refused_from_any_workspace"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test manual_launch_concurrent_same_intention_records_once ... ok",
+        "test manual_launch_retained_guards_refuse_without_consumption_and_recover ... ok",
+        "test second_intention_on_a_taken_task_is_refused_from_any_workspace ... ok",
+        "3 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

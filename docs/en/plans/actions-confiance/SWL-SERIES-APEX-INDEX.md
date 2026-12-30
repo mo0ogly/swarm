@@ -50,6 +50,8 @@ The Swarm-Lite campaigns show where agents go wrong. Swarm already has controls 
 
 Three other modules are attached to tests that already existed: `SWL_FAC_FACTURE_DOUBLE`, `SWL_H03_ORIGINE` and `SWL_P02_ORIGINE`.
 
+The second wave attaches nine: single taking, premature start, signal during work, review of another version, review after a cut, withdrawn approval, approval of another version, answer of a former holder and revocation orders.
+
 Every other scenario is a candidate, without contract or effect: [full inventory](SWL-INVENTORY.md). `tools/swl_scenarios.py` adds those Swarm-Lite declares and refuses to drop one silently.
 
 ## Stages of a module

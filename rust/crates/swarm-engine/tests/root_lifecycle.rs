@@ -86,18 +86,24 @@ fn root_manual_lifecycle_persists_acceptance_and_blocks_stale_dependency_without
     );
     let before = w.clone();
     let count = store.events(&w.id).unwrap().len();
-    assert!(store
+    let refused = store
         .execute_external(
             &w.id,
             "task.update",
             &request(
                 "premature",
                 w.revision,
-                serde_json::json!({"id":"second","status":"running"})
+                serde_json::json!({"id":"second","status":"running"}),
             ),
-            &mut NoObservations
+            &mut NoObservations,
         )
-        .is_err());
+        .err()
+        .expect("a task started before its dependency was accepted");
+    assert!(
+        matches!(&refused, swarm_engine::RootStoreError::Mutation(swarm_engine::WorkEngineError::Lifecycle(e))
+            if e.reason() == "task-dependency-not-accepted"),
+        "{refused}"
+    );
     assert_eq!(store.read_work(&w.id).unwrap(), before);
     assert_eq!(store.events(&w.id).unwrap().len(), count);
     w = apply(

@@ -50,6 +50,8 @@ Les campagnes Swarm-Lite montrent où les agents se trompent. Swarm a déjà des
 
 Trois autres modules sont rattachés à des tests déjà présents : `SWL_FAC_FACTURE_DOUBLE`, `SWL_H03_ORIGINE` et `SWL_P02_ORIGINE`.
 
+La deuxième vague en rattache neuf : prise unique, départ prématuré, signal pendant le travail, avis d'une autre version, avis après une coupure, accord retiré, accord d'une autre version, réponse d'un ancien titulaire et ordres de révocation.
+
 Tous les autres scénarios sont candidats, sans contrat ni effet : [inventaire complet](SWL-INVENTAIRE.md). `tools/swl_scenarios.py` y ajoute ceux que Swarm-Lite déclare et refuse d'en retirer un en silence.
 
 ## Étapes d'un module
