@@ -232,16 +232,29 @@ impl Case {
             response
         };
         stop.send(()).unwrap();
-        handle.join().unwrap().unwrap();
+        let report = handle.join().unwrap().unwrap();
         let (head, raw) = response.split_once("\r\n\r\n").unwrap();
         let status = head.split_whitespace().nth(1).unwrap();
-        let reply: Value = serde_json::from_str(raw).unwrap();
-        let code = reply["failure"]["code"].as_str().unwrap_or("no-code");
+        // A refusal before admission is plain text holding only its code. Any
+        // other body keeps its form, so the durable state is compared first.
+        let plain = head
+            .to_ascii_lowercase()
+            .contains("content-type: text/plain");
+        let reply: Value = serde_json::from_str(raw).unwrap_or(Value::Null);
+        let code = match reply["failure"]["code"].as_str() {
+            Some(code) => code,
+            None if plain => raw.trim(),
+            None => "no-code",
+        };
         self.check(&before, &format!("http/{status}/{code}"), !confined);
         if confined {
             assert!(denied, "private database denial not observed");
             assert_eq!(status, "403");
-            assert_eq!(code, "web-session-required");
+            // The client only learns a redacted code. The exact cause stays in
+            // the server report.
+            assert_eq!(code, "web-access-refused");
+            let cause = report.first_request_failure.unwrap();
+            assert_eq!(cause.code(), "web-session-required");
         } else {
             assert_eq!(status, "200");
             assert_eq!(reply["tasks"][0]["status"], "accepted");

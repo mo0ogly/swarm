@@ -72,7 +72,7 @@
         "test swl_p001::swl_p001_automatic_policy_owner_acceptance ... ok",
         "5 passed; 0 failed",
         "cli/Some(2)/local-storage",
-        "http/403/web-session-required",
+        "http/403/web-access-refused",
         "P001 code=active_agent",
         "status=submitted->accepted",
         "proof_equal=true gate_equal=true"
