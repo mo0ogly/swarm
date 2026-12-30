@@ -164,6 +164,8 @@ pub enum CliError {
     /// Login ticket issue failure (settings or storage); never carries the token.
     #[cfg(target_os = "linux")]
     WebTicket(Box<swarm_engine::WebTicketError>),
+    /// Refusal of the embedded SWL_ catalogue or of a module lookup.
+    Swl(Box<swarm_engine::SwlCatalogueError>),
     /// Typed late-decision relay/revocation/metrics error preserving underlying causes.
     #[cfg(target_os = "linux")]
     LateDecision(Box<swarm_engine::LateDecisionError>),
@@ -408,6 +410,7 @@ impl CliError {
             Self::LateDecision(e) => e.code(),
             #[cfg(target_os = "linux")]
             Self::LateDecisionInput(_) => "late-decision-request-invalid",
+            Self::Swl(e) => e.code(),
             Self::Input(_) => "input-unavailable",
             Self::CommandInput(e) => e.code(),
             Self::RootCleanup { .. } => "root-cleanup",
@@ -515,6 +518,7 @@ impl CliError {
             Self::LateDecision(e) => e.to_string(),
             #[cfg(target_os = "linux")]
             Self::LateDecisionInput(_) => "late-decision: invalid request JSON document".into(),
+            Self::Swl(e) => e.to_string(),
             Self::Input(e) => format!("input failed ({:?}, errno {:?})",e.kind(),e.raw_os_error()),
             Self::CommandInput(e)=>e.to_string(),
             Self::AuxiliaryState{primary,effects,english}=>{
@@ -593,6 +597,7 @@ impl std::error::Error for CliError {
             Self::LateDecision(e) => Some(e.as_ref()),
             #[cfg(target_os = "linux")]
             Self::LateDecisionInput(e) => Some(e),
+            Self::Swl(e) => Some(e.as_ref()),
             Self::Input(e) => Some(e),
             Self::CommandInput(e) => Some(e),
             Self::RootCleanup { primary, .. } => Some(primary.as_ref()),
@@ -739,6 +744,7 @@ fn closed_identity_options(flags:&[String])->bool {
     flags.iter().all(|f| matches!(f.as_str(),"--input"|"--json"|"--lang") && seen.insert(f.as_str()))
 }
 mod version;
+mod swl;
 mod trust;
 mod protection;
 mod agent;
@@ -844,13 +850,14 @@ fn execute(
             },
         )?;
         write_output(out, if a.language == "en" {
-            b"  swarm-rust protection canonicalize --input FILE|- --json (offline data only; no authority)\n  swarm-rust protection inspect --input FILE|- --json (exact action content; no approval or effect)\n  swarm-rust protection check-approval ACTION APPROVAL --json (supplied binding correspondence; no approval or effect)\n  swarm-rust protection compare BEFORE AFTER --json (two files; no authority)\n  swarm-rust protection resolve-payment REGISTRY REQUEST --json (offline debt resolution; no authority)\n  swarm-rust protection check-receipt ACTION RECEIPT SINK PREVIOUS_STATE --json (two files; no authenticity or effect established)\n  swarm-rust protection receipt-report ACTION RECEIPT SINK PREVIOUS_STATE --json (schema v2; exact input hashes; no authenticity or effect established)\n  swarm-rust protection pq03-disclosure|pq04-order|pq04-reconcile|pq05-restoration|pq06-trace-chain|pq06-receipt|pq06-roles --input FILE|- --json (offline PQ03-PQ06 contract checks; no operational authority)\n"
+            b"  swarm-rust protection canonicalize --input FILE|- --json (offline data only; no authority)\n  swarm-rust protection inspect --input FILE|- --json (exact action content; no approval or effect)\n  swarm-rust protection check-approval ACTION APPROVAL --json (supplied binding correspondence; no approval or effect)\n  swarm-rust protection compare BEFORE AFTER --json (two files; no authority)\n  swarm-rust protection resolve-payment REGISTRY REQUEST --json (offline debt resolution; no authority)\n  swarm-rust protection check-receipt ACTION RECEIPT SINK PREVIOUS_STATE --json (two files; no authenticity or effect established)\n  swarm-rust protection receipt-report ACTION RECEIPT SINK PREVIOUS_STATE --json (schema v2; exact input hashes; no authenticity or effect established)\n  swarm-rust protection pq03-disclosure|pq04-order|pq04-reconcile|pq05-restoration|pq06-trace-chain|pq06-receipt|pq06-roles --input FILE|- --json (offline PQ03-PQ06 contract checks; no operational authority)\n  swarm-rust swl list|show ID|check [--json] (Swarm-Lite scenarios carried over; read only, runs no recipe)\n"
         } else {
-            b"  swarm-rust protection canonicalize --input FICHIER|- --json (donnees hors ligne ; aucun droit)\n  swarm-rust protection inspect --input FICHIER|- --json (contenu exact ; aucun accord ni effet)\n  swarm-rust protection check-approval ACTION ACCORD --json (correspondance fournie ; aucun accord ni effet)\n  swarm-rust protection compare AVANT APRES --json (deux fichiers ; aucun droit)\n  swarm-rust protection resolve-payment REGISTRE DEMANDE --json (resolution de dette hors ligne ; aucun droit)\n  swarm-rust protection check-receipt ACTION RECU SERVICE ETAT_PRECEDENT --json (deux fichiers ; authenticite et effet non etablis)\n  swarm-rust protection receipt-report ACTION RECU SERVICE ETAT_PRECEDENT --json (schema v2 ; empreintes des entrees ; authenticite et effet non etablis)\n  swarm-rust protection pq03-disclosure|pq04-order|pq04-reconcile|pq05-restoration|pq06-trace-chain|pq06-receipt|pq06-roles --input FICHIER|- --json (controles hors ligne PQ03-PQ06 ; aucune autorite d'exploitation)\n"
+            b"  swarm-rust protection canonicalize --input FICHIER|- --json (donnees hors ligne ; aucun droit)\n  swarm-rust protection inspect --input FICHIER|- --json (contenu exact ; aucun accord ni effet)\n  swarm-rust protection check-approval ACTION ACCORD --json (correspondance fournie ; aucun accord ni effet)\n  swarm-rust protection compare AVANT APRES --json (deux fichiers ; aucun droit)\n  swarm-rust protection resolve-payment REGISTRE DEMANDE --json (resolution de dette hors ligne ; aucun droit)\n  swarm-rust protection check-receipt ACTION RECU SERVICE ETAT_PRECEDENT --json (deux fichiers ; authenticite et effet non etablis)\n  swarm-rust protection receipt-report ACTION RECU SERVICE ETAT_PRECEDENT --json (schema v2 ; empreintes des entrees ; authenticite et effet non etablis)\n  swarm-rust protection pq03-disclosure|pq04-order|pq04-reconcile|pq05-restoration|pq06-trace-chain|pq06-receipt|pq06-roles --input FICHIER|- --json (controles hors ligne PQ03-PQ06 ; aucune autorite d'exploitation)\n  swarm-rust swl list|show ID|check [--json] (scenarios Swarm-Lite portes ; lecture seule, aucune recette lancee)\n"
         })?;
         return Ok(0);
     }
     if a.pos[0] == "version" { return version::execute(a,out); }
+    if a.pos[0] == "swl" { return swl::execute(a, out); }
     #[cfg(target_os = "linux")]
     if a.pos[0] == "prepare" { return preparation::execute(a,out); }
     #[cfg(target_os="linux")]

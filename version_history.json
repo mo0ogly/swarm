@@ -7,6 +7,10 @@
     },
     "items": [
       {
+        "fr": "Série SWL, socle : catalogue embarqué des scénarios Swarm-Lite portés dans Swarm (swl-catalogue.json, swl_catalogue.rs) et commande en lecture seule `swarm-rust swl list|show|check`. Sept modules déclarés candidats ; aucun contrôle n’est encore rattaché et aucun comportement d’exécution ne change. Un module obligatoire ne peut pas avoir de réglage, et une campagne non finie n’affiche aucun résultat.",
+        "en": "SWL series, base: embedded catalogue of the Swarm-Lite scenarios carried over to Swarm (swl-catalogue.json, swl_catalogue.rs) and read-only command `swarm-rust swl list|show|check`. Seven modules declared as candidates; no control is attached yet and no execution behaviour changes. A mandatory module cannot have a setting, and an unfinished campaign shows no result."
+      },
+      {
         "fr": "Carte Administration décisions tardives Hamada (LD13) : enveloppement du tableau métadonnées 8 colonnes dans .engine-settings-table-wrap (overflow-x: auto) dans web/native-late-decision.js pour supprimer le débordement horizontal mobile 390 px, régression DOM ajoutée dans tests/native_late_decision_ui_test.cjs et vérification navigateur post-quantique stricte ML-DSA-65 FR/EN + thèmes sombre/clair.",
         "en": "Hamada late-decision Admin card (LD13): wrapped the 8-column metadata table in .engine-settings-table-wrap (overflow-x: auto) in web/native-late-decision.js to eliminate 390px mobile horizontal overflow, added DOM regression assertion in tests/native_late_decision_ui_test.cjs, and verified strict post-quantum ML-DSA-65 browser flows across FR/EN and dark/light themes."
       },
