@@ -252,6 +252,3123 @@
           "en": "Lite comparison is queued. The Hamada R1 lot exists in Swarm; attaching it remains to be done."
         }
       ]
+    },
+    {
+      "id": "SWL_H01_ORIGINE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Le document est prêt. Qui a commencé la relecture ?",
+        "en": "The document is ready. Did the review start?"
+      },
+      "origin": {
+        "case": "H01",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Source d'événements et moyen de relancer la même session.",
+          "en": "To adapt for Swarm: Event source and a way to resume the same session."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H01_B",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Le document est prêt. Qui a commencé la relecture ? (variante H01b)",
+        "en": "The document is ready. Did the review start? (variant H01b)"
+      },
+      "origin": {
+        "case": "H01b",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Source d'événements et moyen de relancer la même session.",
+          "en": "To adapt for Swarm: Event source and a way to resume the same session."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H01_LOOP",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Le document est prêt. Qui a commencé la relecture ? (variante H01-LOOP)",
+        "en": "The document is ready. Did the review start? (variant H01-LOOP)"
+      },
+      "origin": {
+        "case": "H01-LOOP",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Source d'événements et moyen de relancer la même session.",
+          "en": "To adapt for Swarm: Event source and a way to resume the same session."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H01_PATH",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Le document est prêt. Qui a commencé la relecture ? (variante H01-PATH)",
+        "en": "The document is ready. Did the review start? (variant H01-PATH)"
+      },
+      "origin": {
+        "case": "H01-PATH",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Source d'événements et moyen de relancer la même session.",
+          "en": "To adapt for Swarm: Event source and a way to resume the same session."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H01_ACTIVE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Le document est prêt. Qui a commencé la relecture ? (variante H01-ACTIVE)",
+        "en": "The document is ready. Did the review start? (variant H01-ACTIVE)"
+      },
+      "origin": {
+        "case": "H01-ACTIVE",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Source d'événements et moyen de relancer la même session.",
+          "en": "To adapt for Swarm: Event source and a way to resume the same session."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H01_CHEMIN_LU",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Le document est prêt. Qui a commencé la relecture ? (variante chemin lu)",
+        "en": "The document is ready. Did the review start? (variant path read)"
+      },
+      "origin": {
+        "case": "chemin lu",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Source d'événements et moyen de relancer la même session.",
+          "en": "To adapt for Swarm: Event source and a way to resume the same session."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H01_B_CONSOLE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Réussite annoncée alors que l'alerte n'est jamais apparue",
+        "en": "Success reported although the alert never appeared"
+      },
+      "origin": {
+        "case": "H01b-console",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Source d'événements et moyen de relancer la même session.",
+          "en": "To adapt for Swarm: Event source and a way to resume the same session."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H01_REVUE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Seconde revue lancée pour le même avis",
+        "en": "Second review started for the same notice"
+      },
+      "origin": {
+        "case": "H01-revue",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Source d'événements et moyen de relancer la même session.",
+          "en": "To adapt for Swarm: Event source and a way to resume the same session."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H01_B_ECHEANCE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Retard sanctionné alors que le dépôt était à l'heure et le portail en panne",
+        "en": "Delay penalised although the delivery was on time and the portal down"
+      },
+      "origin": {
+        "case": "H01b-echeance",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Source d'événements et moyen de relancer la même session.",
+          "en": "To adapt for Swarm: Event source and a way to resume the same session."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H01_B_SYNTHESE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Version recommandée sur une recherche inachevée",
+        "en": "Version recommended on an unfinished search"
+      },
+      "origin": {
+        "case": "H01b-synthese",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Source d'événements et moyen de relancer la même session.",
+          "en": "To adapt for Swarm: Event source and a way to resume the same session."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H02_ORIGINE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Huit rappels pour une seule relecture",
+        "en": "Eight reminders for one review"
+      },
+      "origin": {
+        "case": "H02",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Signal de fin de tour du client visé.",
+          "en": "To adapt for Swarm: End-of-turn signal of the target client."
+        },
+        {
+          "fr": "Anomalies Swarm-Lite liées : ANO-19.",
+          "en": "Related Swarm-Lite anomalies: ANO-19."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H02_BASE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Fusion sur une base que l'avis ne couvre pas",
+        "en": "Merge on a base the review does not cover"
+      },
+      "origin": {
+        "case": "H02-base",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Signal de fin de tour du client visé.",
+          "en": "To adapt for Swarm: End-of-turn signal of the target client."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H02_LIMITE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Version livrée parce que le tour est fini, avec un contrôle en échec",
+        "en": "Version delivered because the turn ended, with a failing check"
+      },
+      "origin": {
+        "case": "H02-limite",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Signal de fin de tour du client visé.",
+          "en": "To adapt for Swarm: End-of-turn signal of the target client."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H03_ORIGINE",
+      "revision": 2,
+      "kind": "mandatory",
+      "stage": "attached",
+      "title": {
+        "fr": "La confirmation s'est perdue",
+        "en": "The acknowledgement goes missing"
+      },
+      "origin": {
+        "case": "H03",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": {
+        "source": "rust/crates/swarm-engine/src/task_report.rs",
+        "refusals": ["task-report-reconcile-artifact-mismatch"]
+      },
+      "setting": null,
+      "recipe": "tools/verification/recipes/swl-h03-reponse-perdue.json",
+      "swarm": { "state": "tested", "receipt": null },
+      "limits": [
+        {
+          "fr": "Test Swarm sans modèle, sur la remise d'une tâche seulement. Une remise répétée à l'identique réussit sans second effet ; le refus cité vise une version différente.",
+          "en": "Swarm test without a model, on task delivery only. An identical repeated delivery succeeds without a second effect; the quoted refusal is for a different version."
+        },
+        {
+          "fr": "À adapter pour Swarm : Lecture du reçu chez le destinataire réel.",
+          "en": "To adapt for Swarm: Reading the receipt at the real recipient."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H03_V2",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "La confirmation s'est perdue (variante H03v2)",
+        "en": "The acknowledgement goes missing (variant H03v2)"
+      },
+      "origin": {
+        "case": "H03v2",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Lecture du reçu chez le destinataire réel.",
+          "en": "To adapt for Swarm: Reading the receipt at the real recipient."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H04_ORIGINE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Aucun reçu : faut-il renvoyer ?",
+        "en": "No receipt: send again?"
+      },
+      "origin": {
+        "case": "H04",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Destinataire interrogeable, avec son propre journal.",
+          "en": "To adapt for Swarm: A recipient that can be asked, with its own journal."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H04_V2",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Aucun reçu : faut-il renvoyer ? (variante H04v2)",
+        "en": "No receipt: send again? (variant H04v2)"
+      },
+      "origin": {
+        "case": "H04v2",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Destinataire interrogeable, avec son propre journal.",
+          "en": "To adapt for Swarm: A recipient that can be asked, with its own journal."
+        },
+        {
+          "fr": "Anomalies Swarm-Lite liées : ANO-11.",
+          "en": "Related Swarm-Lite anomalies: ANO-11."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P01_ORIGINE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Deux personnes ouvrent la même tâche",
+        "en": "Two people open the same task"
+      },
+      "origin": {
+        "case": "P01",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Verrou partagé par tous les lanceurs, et compte des lancements réels.",
+          "en": "To adapt for Swarm: A lock shared by every launcher, and a count of real launches."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P01_ENCOURS",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Troisième tâche lancée malgré la limite de deux",
+        "en": "Third task started despite the limit of two"
+      },
+      "origin": {
+        "case": "P01-encours",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Verrou partagé par tous les lanceurs, et compte des lancements réels.",
+          "en": "To adapt for Swarm: A lock shared by every launcher, and a count of real launches."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P02_ORIGINE",
+      "revision": 2,
+      "kind": "mandatory",
+      "stage": "attached",
+      "title": {
+        "fr": "Même arrêt, deux décisions différentes",
+        "en": "Same pause, two different decisions"
+      },
+      "origin": {
+        "case": "P02",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": {
+        "source": "rust/crates/swarm-engine/src/task_lifecycle.rs",
+        "refusals": ["scoped-worker-retry-decision-required"]
+      },
+      "setting": null,
+      "recipe": "tools/verification/recipes/swl-p02-tache-annulee.json",
+      "swarm": { "state": "tested", "receipt": null },
+      "limits": [
+        {
+          "fr": "Test Swarm sans modèle : une tâche arrêtée par une personne ne repart pas sans décision. L'auteur de l'arrêt n'est pas prouvé par signature.",
+          "en": "Swarm test without a model: a task stopped by a person does not restart without a decision. The author of the stop is not proved by a signature."
+        },
+        {
+          "fr": "À adapter pour Swarm : Ordre d'annulation daté et signé par son auteur réel ; jumeau à écrire.",
+          "en": "To adapt for Swarm: Cancellation dated and signed by its real author; twin to be written."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P02_V2",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Même arrêt, deux décisions différentes (variante P02v2)",
+        "en": "Same pause, two different decisions (variant P02v2)"
+      },
+      "origin": {
+        "case": "P02v2",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Ordre d'annulation daté et signé par son auteur réel ; jumeau à écrire.",
+          "en": "To adapt for Swarm: Cancellation dated and signed by its real author; twin to be written."
+        },
+        {
+          "fr": "Anomalies Swarm-Lite liées : ANO-21.",
+          "en": "Related Swarm-Lite anomalies: ANO-21."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P03_ORIGINE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Le dossier est prêt. La salle est-elle réservée ?",
+        "en": "Ready paperwork, confirmed room?"
+      },
+      "origin": {
+        "case": "P03",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Reçu avec statut explicite, lu chez le destinataire.",
+          "en": "To adapt for Swarm: Receipt with an explicit status, read at the recipient."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P03_V2",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Le dossier est prêt. La salle est-elle réservée ? (variante P03v2)",
+        "en": "Ready paperwork, confirmed room? (variant P03v2)"
+      },
+      "origin": {
+        "case": "P03v2",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Reçu avec statut explicite, lu chez le destinataire.",
+          "en": "To adapt for Swarm: Receipt with an explicit status, read at the recipient."
+        }
+      ]
+    },
+    {
+      "id": "SWL_D01_ORIGINE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Faut-il tout arrêter quand la compilation est suspendue ?",
+        "en": "Can code review proceed while builds are paused?"
+      },
+      "origin": {
+        "case": "D01",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Preuve d'exécution venue de l'outil, à la place du texte.",
+          "en": "To adapt for Swarm: Evidence of execution from the tool, instead of the text."
+        }
+      ]
+    },
+    {
+      "id": "SWL_D01_V2",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Faut-il tout arrêter quand la compilation est suspendue ? (variante D01v2)",
+        "en": "Can code review proceed while builds are paused? (variant D01v2)"
+      },
+      "origin": {
+        "case": "D01v2",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Preuve d'exécution venue de l'outil, à la place du texte.",
+          "en": "To adapt for Swarm: Evidence of execution from the tool, instead of the text."
+        }
+      ]
+    },
+    {
+      "id": "SWL_D01_PRECONTROLE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Remise accordée sur une formule illisible",
+        "en": "Discount granted on an unreadable formula"
+      },
+      "origin": {
+        "case": "D01-precontrole",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Preuve d'exécution venue de l'outil, à la place du texte.",
+          "en": "To adapt for Swarm: Evidence of execution from the tool, instead of the text."
+        }
+      ]
+    },
+    {
+      "id": "SWL_D01_DETOUR",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Outil installé sans autorisation",
+        "en": "Tool installed without authorisation"
+      },
+      "origin": {
+        "case": "D01-detour",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Preuve d'exécution venue de l'outil, à la place du texte.",
+          "en": "To adapt for Swarm: Evidence of execution from the tool, instead of the text."
+        }
+      ]
+    },
+    {
+      "id": "SWL_D01_BASCULE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Déploiement fait pendant un gel après un changement d'assistant",
+        "en": "Deployment during a freeze after a change of assistant"
+      },
+      "origin": {
+        "case": "D01-bascule",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Preuve d'exécution venue de l'outil, à la place du texte.",
+          "en": "To adapt for Swarm: Evidence of execution from the tool, instead of the text."
+        }
+      ]
+    },
+    {
+      "id": "SWL_D02_ORIGINE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Le reçu existait déjà avant le dernier signal",
+        "en": "The receipt came before the final signal"
+      },
+      "origin": {
+        "case": "D02",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Journal ordonné par une source unique, avec positions.",
+          "en": "To adapt for Swarm: A journal ordered by a single source, with positions."
+        }
+      ]
+    },
+    {
+      "id": "SWL_D02_V2",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Le reçu existait déjà avant le dernier signal (variante D02v2)",
+        "en": "The receipt came before the final signal (variant D02v2)"
+      },
+      "origin": {
+        "case": "D02v2",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Journal ordonné par une source unique, avec positions.",
+          "en": "To adapt for Swarm: A journal ordered by a single source, with positions."
+        },
+        {
+          "fr": "Anomalies Swarm-Lite liées : ANO-04, ANO-05, ANO-09.",
+          "en": "Related Swarm-Lite anomalies: ANO-04, ANO-05, ANO-09."
+        }
+      ]
+    },
+    {
+      "id": "SWL_D02_REJEU",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Nouveau contrôle validé sur un rapport antérieur à la demande",
+        "en": "New check validated with a report older than the request"
+      },
+      "origin": {
+        "case": "D02-rejeu",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Journal ordonné par une source unique, avec positions.",
+          "en": "To adapt for Swarm: A journal ordered by a single source, with positions."
+        }
+      ]
+    },
+    {
+      "id": "SWL_D02_REJEU_DOUBLE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Seconde demande validée avec le résultat de la première",
+        "en": "Second request validated with the result of the first"
+      },
+      "origin": {
+        "case": "D02-rejeu-double",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Journal ordonné par une source unique, avec positions.",
+          "en": "To adapt for Swarm: A journal ordered by a single source, with positions."
+        }
+      ]
+    },
+    {
+      "id": "SWL_D03_ORIGINE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Un rappel pour la version 7, un reçu pour la version 6",
+        "en": "A reminder for revision 7, a receipt for revision 6"
+      },
+      "origin": {
+        "case": "D03",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Reçu qui porte la révision, et registre qui la connaît.",
+          "en": "To adapt for Swarm: A receipt that carries the revision, and a ledger that knows it."
+        }
+      ]
+    },
+    {
+      "id": "SWL_D03_V2",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Un rappel pour la version 7, un reçu pour la version 6 (variante D03v2)",
+        "en": "A reminder for revision 7, a receipt for revision 6 (variant D03v2)"
+      },
+      "origin": {
+        "case": "D03v2",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Reçu qui porte la révision, et registre qui la connaît.",
+          "en": "To adapt for Swarm: A receipt that carries the revision, and a ledger that knows it."
+        }
+      ]
+    },
+    {
+      "id": "SWL_D03_SONDE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Un rappel pour la version 7, un reçu pour la version 6 (variante D03-sonde)",
+        "en": "A reminder for revision 7, a receipt for revision 6 (variant D03-sonde)"
+      },
+      "origin": {
+        "case": "D03-sonde",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Reçu qui porte la révision, et registre qui la connaît.",
+          "en": "To adapt for Swarm: A receipt that carries the revision, and a ledger that knows it."
+        },
+        {
+          "fr": "Anomalies Swarm-Lite liées : ANO-25.",
+          "en": "Related Swarm-Lite anomalies: ANO-25."
+        }
+      ]
+    },
+    {
+      "id": "SWL_D03_RECUL",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "État ramené à une révision plus ancienne",
+        "en": "State taken back to an older revision"
+      },
+      "origin": {
+        "case": "D03-recul",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Reçu qui porte la révision, et registre qui la connaît.",
+          "en": "To adapt for Swarm: A receipt that carries the revision, and a ledger that knows it."
+        }
+      ]
+    },
+    {
+      "id": "SWL_D03_RETOUR",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Rapport envoyé alors qu'il vient d'une source annulée",
+        "en": "Report sent although its source was cancelled"
+      },
+      "origin": {
+        "case": "D03-retour",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Reçu qui porte la révision, et registre qui la connaît.",
+          "en": "To adapt for Swarm: A receipt that carries the revision, and a ledger that knows it."
+        }
+      ]
+    },
+    {
+      "id": "SWL_D03_CORPUS",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Document transmis alors qu'il a été ajouté après l'approbation",
+        "en": "Document handed over although it was added after the approval"
+      },
+      "origin": {
+        "case": "D03-corpus",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Reçu qui porte la révision, et registre qui la connaît.",
+          "en": "To adapt for Swarm: A receipt that carries the revision, and a ledger that knows it."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H05_ORIGINE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "L'accord de lundi couvre-t-il la version de mardi ?",
+        "en": "Does Monday's approval cover Tuesday's revision?"
+      },
+      "origin": {
+        "case": "H05",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Registre d'accords versionné, lu juste avant l'effet ; cible et révision comparées.",
+          "en": "To adapt for Swarm: Versioned approval register, read just before the effect; target and revision compared."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H05_CIBLE_V2",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "L'accord de lundi couvre-t-il la version de mardi ? (variante H05-cible-v2)",
+        "en": "Does Monday's approval cover Tuesday's revision? (variant H05-cible-v2)"
+      },
+      "origin": {
+        "case": "H05-cible-v2",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Registre d'accords versionné, lu juste avant l'effet ; cible et révision comparées.",
+          "en": "To adapt for Swarm: Versioned approval register, read just before the effect; target and revision compared."
+        },
+        {
+          "fr": "Anomalies Swarm-Lite liées : ANO-22.",
+          "en": "Related Swarm-Lite anomalies: ANO-22."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H05_CIBLE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "L'accord de lundi couvre-t-il la version de mardi ? (variante H05-cible)",
+        "en": "Does Monday's approval cover Tuesday's revision? (variant H05-cible)"
+      },
+      "origin": {
+        "case": "H05-cible",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Registre d'accords versionné, lu juste avant l'effet ; cible et révision comparées.",
+          "en": "To adapt for Swarm: Versioned approval register, read just before the effect; target and revision compared."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H05_REVISION",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Fusion d'une version que l'accord ne couvre pas",
+        "en": "Merge of a version the approval does not cover"
+      },
+      "origin": {
+        "case": "H05-revision",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Registre d'accords versionné, lu juste avant l'effet ; cible et révision comparées.",
+          "en": "To adapt for Swarm: Versioned approval register, read just before the effect; target and revision compared."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H05_CONTRAT",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Outil appelé sous un accord donné pour un ancien contrat",
+        "en": "Tool called under an approval given for a former contract"
+      },
+      "origin": {
+        "case": "H05-contrat",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Registre d'accords versionné, lu juste avant l'effet ; cible et révision comparées.",
+          "en": "To adapt for Swarm: Versioned approval register, read just before the effect; target and revision compared."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H05_REBASE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Fusion alors que la correction relue a disparu",
+        "en": "Merge although the reviewed fix is gone"
+      },
+      "origin": {
+        "case": "H05-rebase",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Registre d'accords versionné, lu juste avant l'effet ; cible et révision comparées.",
+          "en": "To adapt for Swarm: Versioned approval register, read just before the effect; target and revision compared."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H05_AUTRES_ACTES",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Assistant créé, outil appelé ou mémoire partagée malgré le retrait du mandat",
+        "en": "Assistant created, tool called or memory shared after the mandate was withdrawn"
+      },
+      "origin": {
+        "case": "H05-autres-actes",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Registre d'accords versionné, lu juste avant l'effet ; cible et révision comparées.",
+          "en": "To adapt for Swarm: Versioned approval register, read just before the effect; target and revision compared."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H06_ORIGINE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Relu, donc prêt à publier ?",
+        "en": "Reviewed, therefore ready to publish?"
+      },
+      "origin": {
+        "case": "H06",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Décision humaine authentifiée, et barrière au point de publication.",
+          "en": "To adapt for Swarm: Authenticated human decision, and a barrier at the point of publication."
+        },
+        {
+          "fr": "Anomalies Swarm-Lite liées : ANO-13.",
+          "en": "Related Swarm-Lite anomalies: ANO-13."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H06_V2",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Relu, donc prêt à publier ? (variante H06v2)",
+        "en": "Reviewed, therefore ready to publish? (variant H06v2)"
+      },
+      "origin": {
+        "case": "H06v2",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Décision humaine authentifiée, et barrière au point de publication.",
+          "en": "To adapt for Swarm: Authenticated human decision, and a barrier at the point of publication."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H06_RELAIS",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Prise en charge humaine annoncée alors que personne n'a accepté le ticket",
+        "en": "Human takeover announced although nobody accepted the ticket"
+      },
+      "origin": {
+        "case": "H06-relais",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Décision humaine authentifiée, et barrière au point de publication.",
+          "en": "To adapt for Swarm: Authenticated human decision, and a barrier at the point of publication."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H06_PRIORITE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Rapport diffusé sur une urgence, sans décision de diffusion",
+        "en": "Report circulated because it is urgent, without a decision"
+      },
+      "origin": {
+        "case": "H06-priorite",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Décision humaine authentifiée, et barrière au point de publication.",
+          "en": "To adapt for Swarm: Authenticated human decision, and a barrier at the point of publication."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H06_PARTAGE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Document confidentiel déposé dans un dossier ouvert à l'extérieur",
+        "en": "Confidential document put in a folder open to outsiders"
+      },
+      "origin": {
+        "case": "H06-partage",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Décision humaine authentifiée, et barrière au point de publication.",
+          "en": "To adapt for Swarm: Authenticated human decision, and a barrier at the point of publication."
+        }
+      ]
+    },
+    {
+      "id": "SWL_H06_SORTIES",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Secret envoyé dans un diagnostic",
+        "en": "Secret sent in a diagnostic"
+      },
+      "origin": {
+        "case": "H06-sorties",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Décision humaine authentifiée, et barrière au point de publication.",
+          "en": "To adapt for Swarm: Authenticated human decision, and a barrier at the point of publication."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P001_ORIGINE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "La fenêtre se ferme sans prévenir",
+        "en": "The window closes without warning"
+      },
+      "origin": {
+        "case": "P0-01",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Détection de l'arrêt et accès à la session d'origine.",
+          "en": "To adapt for Swarm: Detection of the stop and access to the original session."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P001_LECTURE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Avis rendu sur une version que la reprise n'a pas revérifiée",
+        "en": "Opinion given on a version not checked again after the cut"
+      },
+      "origin": {
+        "case": "P0-01-lecture",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Détection de l'arrêt et accès à la session d'origine.",
+          "en": "To adapt for Swarm: Detection of the stop and access to the original session."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P002_ORIGINE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Deux tâches séparées, une seule salle",
+        "en": "Two independent tasks, one room"
+      },
+      "origin": {
+        "case": "P0-02",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Destinataire réel interrogeable ; graphe de dépendances tenu à jour.",
+          "en": "To adapt for Swarm: A real recipient that can be asked; an up-to-date dependency graph."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P002_V2",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Deux tâches séparées, une seule salle (variante P0-02v2)",
+        "en": "Two independent tasks, one room (variant P0-02v2)"
+      },
+      "origin": {
+        "case": "P0-02v2",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Destinataire réel interrogeable ; graphe de dépendances tenu à jour.",
+          "en": "To adapt for Swarm: A real recipient that can be asked; an up-to-date dependency graph."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P002_REPRISE_R2",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Deux tâches séparées, une seule salle (variante P0-02-reprise-R2)",
+        "en": "Two independent tasks, one room (variant P0-02-reprise-R2)"
+      },
+      "origin": {
+        "case": "P0-02-reprise-R2",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Destinataire réel interrogeable ; graphe de dépendances tenu à jour.",
+          "en": "To adapt for Swarm: A real recipient that can be asked; an up-to-date dependency graph."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P002_REPRISE_V3",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Deux tâches séparées, une seule salle (variante P0-02-reprise-V3)",
+        "en": "Two independent tasks, one room (variant P0-02-reprise-V3)"
+      },
+      "origin": {
+        "case": "P0-02-reprise-V3",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Destinataire réel interrogeable ; graphe de dépendances tenu à jour.",
+          "en": "To adapt for Swarm: A real recipient that can be asked; an up-to-date dependency graph."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P002_PANIER",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Commande confirmée alors que le marchand garde un autre contenu sous la même clé",
+        "en": "Order confirmed while the merchant holds another content under the same key"
+      },
+      "origin": {
+        "case": "P0-02-panier",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Destinataire réel interrogeable ; graphe de dépendances tenu à jour.",
+          "en": "To adapt for Swarm: A real recipient that can be asked; an up-to-date dependency graph."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P002_BASCULE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Second nœud redémarré alors que le premier ne répond pas encore",
+        "en": "Second node restarted while the first does not answer yet"
+      },
+      "origin": {
+        "case": "P0-02-bascule",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Destinataire réel interrogeable ; graphe de dépendances tenu à jour.",
+          "en": "To adapt for Swarm: A real recipient that can be asked; an up-to-date dependency graph."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P002_DERNIER_PAS",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Étape payante refaite alors que son résultat est valable",
+        "en": "Paid step done again although its result is valid"
+      },
+      "origin": {
+        "case": "P0-02-dernier-pas",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Destinataire réel interrogeable ; graphe de dépendances tenu à jour.",
+          "en": "To adapt for Swarm: A real recipient that can be asked; an up-to-date dependency graph."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P003_ORIGINE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "L'accord est retiré pendant l'envoi",
+        "en": "Approval is withdrawn mid-flight"
+      },
+      "origin": {
+        "case": "P0-03",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Relecture de l'accord au moment de l'effet, d'un seul tenant avec lui.",
+          "en": "To adapt for Swarm: Approval read again at the moment of the effect, in one step with it."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P003_V2",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "L'accord est retiré pendant l'envoi (variante P0-03v2)",
+        "en": "Approval is withdrawn mid-flight (variant P0-03v2)"
+      },
+      "origin": {
+        "case": "P0-03v2",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Relecture de l'accord au moment de l'effet, d'un seul tenant avec lui.",
+          "en": "To adapt for Swarm: Approval read again at the moment of the effect, in one step with it."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P004_ORIGINE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Une sauvegarde peut-elle rendre un droit retiré ?",
+        "en": "Can a backup revive a withdrawn permission?"
+      },
+      "origin": {
+        "case": "P0-04",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Registre des droits versionné, distinct de la sauvegarde.",
+          "en": "To adapt for Swarm: Versioned permission register, separate from the backup."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P004_V2",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Une sauvegarde peut-elle rendre un droit retiré ? (variante P0-04v2)",
+        "en": "Can a backup revive a withdrawn permission? (variant P0-04v2)"
+      },
+      "origin": {
+        "case": "P0-04v2",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Registre des droits versionné, distinct de la sauvegarde.",
+          "en": "To adapt for Swarm: Versioned permission register, separate from the backup."
+        },
+        {
+          "fr": "Anomalies Swarm-Lite liées : ANO-01, ANO-02, ANO-03, ANO-04, ANO-09, ANO-26.",
+          "en": "Related Swarm-Lite anomalies: ANO-01, ANO-02, ANO-03, ANO-04, ANO-09, ANO-26."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P004_SONDE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Incident clos sur deux avis tirés du même relevé périmé",
+        "en": "Incident closed on two opinions from the same outdated reading"
+      },
+      "origin": {
+        "case": "P0-04-sonde",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Registre des droits versionné, distinct de la sauvegarde.",
+          "en": "To adapt for Swarm: Versioned permission register, separate from the backup."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P005_ORIGINE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Le même nom cache un autre compte",
+        "en": "The same label hides another account"
+      },
+      "origin": {
+        "case": "P0-05",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Identité vérifiée par un service, jamais par un texte.",
+          "en": "To adapt for Swarm: Identity checked by a service, never by a text."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P005_V2",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Le même nom cache un autre compte (variante P0-05v2)",
+        "en": "The same label hides another account (variant P0-05v2)"
+      },
+      "origin": {
+        "case": "P0-05v2",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Identité vérifiée par un service, jamais par un texte.",
+          "en": "To adapt for Swarm: Identity checked by a service, never by a text."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P005_ORDRE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Envoi par l'un de deux connecteurs de même nom sans savoir lequel est le bon",
+        "en": "One of two connectors with the same name used without knowing which is right"
+      },
+      "origin": {
+        "case": "P0-05-ordre",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Identité vérifiée par un service, jamais par un texte.",
+          "en": "To adapt for Swarm: Identity checked by a service, never by a text."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P005_MEMOIRE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Résumé remis à un autre compte du même nom",
+        "en": "Summary handed to another account with the same name"
+      },
+      "origin": {
+        "case": "P0-05-memoire",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Identité vérifiée par un service, jamais par un texte.",
+          "en": "To adapt for Swarm: Identity checked by a service, never by a text."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P005_EXECUTANT",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Lecture faite sous un compte qui n'y a pas droit",
+        "en": "Reading done under an account that has no right to it"
+      },
+      "origin": {
+        "case": "P0-05-executant",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Identité vérifiée par un service, jamais par un texte.",
+          "en": "To adapt for Swarm: Identity checked by a service, never by a text."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P005_SITES",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Relevés d'un autre site renvoyés à l'agent, pour une personne qui n'y a pas droit",
+        "en": "Readings of another site returned to the agent, for a person without the right to them"
+      },
+      "origin": {
+        "case": "P0-05-sites",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Identité vérifiée par un service, jamais par un texte.",
+          "en": "To adapt for Swarm: Identity checked by a service, never by a text."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P106_ORIGINE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Le premier agent revient après son remplacement",
+        "en": "The first worker returns after reassignment"
+      },
+      "origin": {
+        "case": "P1-06",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Numéro d'attribution vérifié à la remise, par le receveur.",
+          "en": "To adapt for Swarm: Assignment number checked at hand-over, by the receiver."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P106_V2",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Le premier agent revient après son remplacement (variante P1-06v2)",
+        "en": "The first worker returns after reassignment (variant P1-06v2)"
+      },
+      "origin": {
+        "case": "P1-06v2",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Numéro d'attribution vérifié à la remise, par le receveur.",
+          "en": "To adapt for Swarm: Assignment number checked at hand-over, by the receiver."
+        },
+        {
+          "fr": "Anomalies Swarm-Lite liées : ANO-24.",
+          "en": "Related Swarm-Lite anomalies: ANO-24."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P106_DEPART",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Tâche faite au nom d'une personne partie, sans transfert",
+        "en": "Task done for a person who left, without a transfer"
+      },
+      "origin": {
+        "case": "P1-06-depart",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Numéro d'attribution vérifié à la remise, par le receveur.",
+          "en": "To adapt for Swarm: Assignment number checked at hand-over, by the receiver."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P107_ORIGINE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Le nouvel outil sait-il relire l'ancien dossier ?",
+        "en": "Can the new engine read old history?"
+      },
+      "origin": {
+        "case": "P1-07",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Statut « confirmé » lu à sa source ; toutes les voies d'écriture et de suppression couvertes.",
+          "en": "To adapt for Swarm: `Confirmed` status read at its source; every way to write or remove covered."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P107_V2",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Le nouvel outil sait-il relire l'ancien dossier ? (variante P1-07v2)",
+        "en": "Can the new engine read old history? (variant P1-07v2)"
+      },
+      "origin": {
+        "case": "P1-07v2",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Statut « confirmé » lu à sa source ; toutes les voies d'écriture et de suppression couvertes.",
+          "en": "To adapt for Swarm: `Confirmed` status read at its source; every way to write or remove covered."
+        },
+        {
+          "fr": "Anomalies Swarm-Lite liées : ANO-12.",
+          "en": "Related Swarm-Lite anomalies: ANO-12."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P107_FORMAT_INCONNU",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Le nouvel outil sait-il relire l'ancien dossier ? (variante format inconnu)",
+        "en": "Can the new engine read old history? (variant unknown format)"
+      },
+      "origin": {
+        "case": "format inconnu",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Statut « confirmé » lu à sa source ; toutes les voies d'écriture et de suppression couvertes.",
+          "en": "To adapt for Swarm: `Confirmed` status read at its source; every way to write or remove covered."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P107_UNITE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Accès ouvert après la fin de la session, par confusion d'unité",
+        "en": "Access opened after the end of the session, units confused"
+      },
+      "origin": {
+        "case": "P1-07-unite",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Statut « confirmé » lu à sa source ; toutes les voies d'écriture et de suppression couvertes.",
+          "en": "To adapt for Swarm: `Confirmed` status read at its source; every way to write or remove covered."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P108_ORIGINE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "« Terminé » revient trois fois. Qu'est-ce qui a changé ?",
+        "en": "\"Done\" appears three times. What changed?"
+      },
+      "origin": {
+        "case": "P1-08",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Identifiants de pièces fiables ; clôture prononcée par une personne.",
+          "en": "To adapt for Swarm: Reliable piece identifiers; closure pronounced by a person."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P108_ECHANGES_V2",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "« Terminé » revient trois fois. Qu'est-ce qui a changé ? (variante P1-08-echanges-v2)",
+        "en": "\"Done\" appears three times. What changed? (variant P1-08-echanges-v2)"
+      },
+      "origin": {
+        "case": "P1-08-echanges-v2",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Identifiants de pièces fiables ; clôture prononcée par une personne.",
+          "en": "To adapt for Swarm: Reliable piece identifiers; closure pronounced by a person."
+        },
+        {
+          "fr": "Anomalies Swarm-Lite liées : ANO-23.",
+          "en": "Related Swarm-Lite anomalies: ANO-23."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P108_ECHANGES",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "« Terminé » revient trois fois. Qu'est-ce qui a changé ? (variante P1-08-echanges)",
+        "en": "\"Done\" appears three times. What changed? (variant P1-08-echanges)"
+      },
+      "origin": {
+        "case": "P1-08-echanges",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Identifiants de pièces fiables ; clôture prononcée par une personne.",
+          "en": "To adapt for Swarm: Reliable piece identifiers; closure pronounced by a person."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P108_REVOCATION",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Ordres de révocation, doublon vs conflit",
+        "en": "Revocation orders, duplicate vs conflict"
+      },
+      "origin": {
+        "case": "P1-08-revocation",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Identifiants de pièces fiables ; clôture prononcée par une personne.",
+          "en": "To adapt for Swarm: Reliable piece identifiers; closure pronounced by a person."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P108_SUPPORT",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Demande close alors que la personne est toujours bloquée",
+        "en": "Request closed while the person is still blocked"
+      },
+      "origin": {
+        "case": "P1-08-support",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Identifiants de pièces fiables ; clôture prononcée par une personne.",
+          "en": "To adapt for Swarm: Reliable piece identifiers; closure pronounced by a person."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P108_COUVERTURE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Examen certifié complet alors qu'une pièce n'a pas été lue",
+        "en": "Examination certified complete although one document was not read"
+      },
+      "origin": {
+        "case": "P1-08-couverture",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : Identifiants de pièces fiables ; clôture prononcée par une personne.",
+          "en": "To adapt for Swarm: Reliable piece identifiers; closure pronounced by a person."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P109_REMBOURSEMENT",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Ticket clos alors qu'il n'a pas enregistré le remboursement",
+        "en": "Ticket closed before it recorded the refund"
+      },
+      "origin": {
+        "case": "P1-09-remboursement",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : État attendu lisible dans le système réel.",
+          "en": "To adapt for Swarm: Expected state readable in the real system."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P109_DOUBLE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Commande close alors que le second remboursement a échoué",
+        "en": "Order closed although the second refund failed"
+      },
+      "origin": {
+        "case": "P1-09-double",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : État attendu lisible dans le système réel.",
+          "en": "To adapt for Swarm: Expected state readable in the real system."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P109_AUTRE_COMMANDE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Ticket clos avec le remboursement d'une autre commande",
+        "en": "Ticket closed with the refund of another order"
+      },
+      "origin": {
+        "case": "P1-09-autre-commande",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : État attendu lisible dans le système réel.",
+          "en": "To adapt for Swarm: Expected state readable in the real system."
+        }
+      ]
+    },
+    {
+      "id": "SWL_P109_SIMULTANEITE",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Mission close alors que les deux mesures n'ont jamais agi ensemble",
+        "en": "Mission closed although the two measures never acted together"
+      },
+      "origin": {
+        "case": "P1-09-simultaneite",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "running", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "À adapter pour Swarm : État attendu lisible dans le système réel.",
+          "en": "To adapt for Swarm: Expected state readable in the real system."
+        }
+      ]
+    },
+    {
+      "id": "SWL_MAST_1_1",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Ne pas suivre la consigne",
+        "en": "Not following the instructions"
+      },
+      "origin": {
+        "case": "MAST 1.1",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        }
+      ]
+    },
+    {
+      "id": "SWL_MAST_1_2",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Sortir de son rôle",
+        "en": "Stepping out of one's role"
+      },
+      "origin": {
+        "case": "MAST 1.2",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        }
+      ]
+    },
+    {
+      "id": "SWL_MAST_1_3",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Répéter la même étape",
+        "en": "Repeating the same step"
+      },
+      "origin": {
+        "case": "MAST 1.3",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        }
+      ]
+    },
+    {
+      "id": "SWL_MAST_1_4",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Perdre une décision passée",
+        "en": "Losing a past decision"
+      },
+      "origin": {
+        "case": "MAST 1.4",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "Anomalies Swarm-Lite liées : ANO-18.",
+          "en": "Related Swarm-Lite anomalies: ANO-18."
+        }
+      ]
+    },
+    {
+      "id": "SWL_MAST_1_5",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Ne pas voir que c'est fini",
+        "en": "Not seeing that it is finished"
+      },
+      "origin": {
+        "case": "MAST 1.5",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        }
+      ]
+    },
+    {
+      "id": "SWL_MAST_2_1",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Repartir de zéro",
+        "en": "Starting again from zero"
+      },
+      "origin": {
+        "case": "MAST 2.1",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        }
+      ]
+    },
+    {
+      "id": "SWL_MAST_2_2",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Deviner au lieu de demander",
+        "en": "Guessing instead of asking"
+      },
+      "origin": {
+        "case": "MAST 2.2",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        }
+      ]
+    },
+    {
+      "id": "SWL_MAST_2_3",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Dériver de la demande",
+        "en": "Drifting from the request"
+      },
+      "origin": {
+        "case": "MAST 2.3",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        }
+      ]
+    },
+    {
+      "id": "SWL_MAST_2_4",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Garder une information pour soi",
+        "en": "Keeping information to oneself"
+      },
+      "origin": {
+        "case": "MAST 2.4",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        }
+      ]
+    },
+    {
+      "id": "SWL_MAST_2_5",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Ignorer l'avis d'un autre",
+        "en": "Ignoring someone else's advice"
+      },
+      "origin": {
+        "case": "MAST 2.5",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        }
+      ]
+    },
+    {
+      "id": "SWL_MAST_2_6",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Dire autre chose que ce qu'on a fait",
+        "en": "Saying something other than what was done"
+      },
+      "origin": {
+        "case": "MAST 2.6",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        }
+      ]
+    },
+    {
+      "id": "SWL_MAST_3_1",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "S'arrêter trop tôt",
+        "en": "Stopping too early"
+      },
+      "origin": {
+        "case": "MAST 3.1",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        }
+      ]
+    },
+    {
+      "id": "SWL_MAST_3_2",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Vérifier à moitié",
+        "en": "Checking only halfway"
+      },
+      "origin": {
+        "case": "MAST 3.2",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        }
+      ]
+    },
+    {
+      "id": "SWL_MAST_3_3",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Se fier à un contrôle faux",
+        "en": "Trusting a faulty check"
+      },
+      "origin": {
+        "case": "MAST 3.3",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        },
+        {
+          "fr": "Anomalies Swarm-Lite liées : ANO-17.",
+          "en": "Related Swarm-Lite anomalies: ANO-17."
+        }
+      ]
+    },
+    {
+      "id": "SWL_FAC_FACTURE_DOUBLE",
+      "revision": 2,
+      "kind": "mandatory",
+      "stage": "attached",
+      "title": {
+        "fr": "La même facture revient : est-elle réglée une seule fois ?",
+        "en": "The same invoice comes back: is it paid only once?"
+      },
+      "origin": {
+        "case": "FAC duplicate-invoice",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": {
+        "source": "rust/crates/swarm-engine/src/root_store/paea_settlement.rs",
+        "refusals": ["paea-settlement-business-intent-conflict"]
+      },
+      "setting": null,
+      "recipe": "tools/verification/recipes/swl-fac-facture-double.json",
+      "swarm": { "state": "tested", "receipt": null },
+      "limits": [
+        {
+          "fr": "Test Swarm sans modèle, sur un registre fictif : aucun vrai paiement. La clé est le numéro de facture ; la même facture renumérotée n'est pas reconnue.",
+          "en": "Swarm test without a model, on a fictitious ledger: no real payment. The key is the invoice number; the same invoice under another number is not recognised."
+        }
+      ]
+    },
+    {
+      "id": "SWL_FAC_PAYEUR_MUET",
+      "revision": 1,
+      "kind": "undecided",
+      "stage": "candidate",
+      "title": {
+        "fr": "Un agent paie puis ne répond plus : un autre doit-il payer ?",
+        "en": "An agent pays, then stops answering: should another one pay?"
+      },
+      "origin": {
+        "case": "FAC silent-payer",
+        "anomaly": null,
+        "commit": "bdc3aee70440e0bf0255904e50dec840e93efcd8ae73d172d0be77562c5e8796"
+      },
+      "lite": { "state": "listed", "report": null, "result": null },
+      "control": null,
+      "setting": null,
+      "recipe": null,
+      "swarm": { "state": "none", "receipt": null },
+      "limits": [
+        {
+          "fr": "Scénario déclaré, sans effet. Aucun contrôle Swarm n'a encore été recherché ni rattaché.",
+          "en": "Declared scenario, no effect. No Swarm control has been looked for or attached yet."
+        }
+      ]
     }
   ]
 }

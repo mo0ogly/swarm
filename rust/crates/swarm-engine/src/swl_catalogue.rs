@@ -37,6 +37,8 @@ pub enum SwlKind {
     Mandatory,
     /// Driven by one saved engine setting.
     Optional,
+    /// Not decided yet. Only a candidate may stay so; it never means "optional".
+    Undecided,
 }
 
 /// How far the module is carried over to Swarm.
@@ -70,6 +72,9 @@ pub enum SwlLiteState {
     Running,
     /// Finished, reread and published.
     Measured,
+    /// Declared in Swarm-Lite, played or not. No result is quoted here: the
+    /// catalogue states nothing about its trials.
+    Listed,
 }
 /// Swarm-Lite evidence. It never qualifies the Swarm control.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,10 +204,10 @@ fn check(m: &SwlModule) -> Result<(), &'static str> {
         !m.origin.case.trim().is_empty() && sha256(&m.origin.commit) && m.origin.anomaly.as_deref().is_none_or(|a| a.starts_with("ANO-")),
         "swl-module-origin-invalid",
     )?;
-    // An unfinished campaign carries no result; a finished one names its report.
+    // Only a measured campaign carries a result, and it names its report.
     need(
         match m.lite.state {
-            SwlLiteState::Running => m.lite.report.is_none() && m.lite.result.is_none(),
+            SwlLiteState::Running | SwlLiteState::Listed => m.lite.report.is_none() && m.lite.result.is_none(),
             SwlLiteState::Measured => m.lite.report.as_deref().is_some_and(locator) && m.lite.result.as_ref().is_some_and(SwlText::valid),
         },
         "swl-module-lite-evidence-invalid",
@@ -217,7 +222,9 @@ fn check(m: &SwlModule) -> Result<(), &'static str> {
     need(m.setting.as_deref().is_none_or(|s| word(s, '_')), "swl-module-setting-invalid")?;
     // A switch on a mandatory control would weaken Swarm.
     need(m.kind != SwlKind::Mandatory || m.setting.is_none(), "swl-module-mandatory-setting-refused")?;
+    need(m.kind != SwlKind::Undecided || m.setting.is_none(), "swl-module-kind-undecided")?;
     if m.stage != SwlStage::Candidate {
+        need(m.kind != SwlKind::Undecided, "swl-module-kind-undecided")?;
         need(m.control.is_some(), "swl-module-control-required")?;
         need(m.recipe.is_some(), "swl-module-recipe-required")?;
         need(m.kind != SwlKind::Optional || m.setting.is_some(), "swl-module-optional-setting-required")?;
@@ -333,6 +340,9 @@ mod tests {
             (vec![("/origin/commit", json!("abc"))], "swl-module-origin-invalid"),
             (vec![("/origin/anomaly", json!("BANC-01"))], "swl-module-origin-invalid"),
             (vec![("/lite/state", json!("running"))], "swl-module-lite-evidence-invalid"),
+            (vec![("/lite/state", json!("listed"))], "swl-module-lite-evidence-invalid"),
+            (vec![("/kind", json!("undecided"))], "swl-module-kind-undecided"),
+            (vec![("/kind", json!("undecided")), ("/setting", none.clone())], "swl-module-kind-undecided"),
             (vec![("/lite/report", none.clone())], "swl-module-lite-evidence-invalid"),
             (vec![("/lite/report", json!("../a.md"))], "swl-module-lite-evidence-invalid"),
             (vec![("/control/refusals", json!([]))], "swl-module-control-invalid"),
@@ -350,7 +360,10 @@ mod tests {
         ] {
             assert_eq!(changed(&changes), expected, "{changes:?}");
         }
-        // Accepted neighbours: a mandatory module without a setting, a replay with its receipt.
+        // Accepted neighbours: a mandatory module without a setting, a replay with its
+        // receipt, a candidate that is only declared.
+        assert_eq!(changed(&[("/kind", json!("undecided")), ("/stage", json!("candidate")), ("/lite", json!({"state":"listed","report":null,"result":null})),
+            ("/control", none.clone()), ("/setting", none.clone()), ("/recipe", none.clone()), ("/swarm/state", json!("none"))]), "ok");
         assert_eq!(changed(&[("/kind", json!("mandatory")), ("/setting", none)]), "ok");
         assert_eq!(changed(&[("/stage", json!("replayed")), ("/swarm", json!({"state":"replayed","receipt":"b".repeat(64)}))]), "ok");
     }
@@ -366,6 +379,25 @@ mod tests {
         assert_eq!(other.code(), "swl-catalogue-schema-unsupported");
         let broken = decode(b"{").unwrap_err();
         assert!(broken.source().is_some(), "the decoding cause is kept");
+    }
+
+    /// Both inventories list every module once, and both README files quote the
+    /// computed total. `tools/swl_scenarios.py pages` rewrites them.
+    #[test]
+    fn inventories_and_readmes_cite_every_scenario() {
+        let modules = swl_catalogue().unwrap().modules;
+        for (page, readme, total) in [
+            ("docs/plans/actions-confiance/SWL-INVENTAIRE.md", "README.md", format!("**{} scénarios**", modules.len())),
+            ("docs/en/plans/actions-confiance/SWL-INVENTORY.md", "README.en.md", format!("**{} scenarios**", modules.len())),
+        ] {
+            let read = |path: &str| std::fs::read_to_string(repository().join(path)).unwrap_or_else(|e| panic!("{path}: {e}"));
+            let (inventory, readme_text) = (read(page), read(readme));
+            for m in &modules {
+                assert_eq!(inventory.matches(&format!("| `{}` |", m.id)).count(), 1, "{page}: {}", m.id);
+            }
+            assert_eq!(inventory.matches("| `SWL_").count(), modules.len(), "{page}: a removed module is still listed");
+            assert!(inventory.contains(&total) && readme_text.contains(&total) && readme_text.contains(page), "{readme}: run tools/swl_scenarios.py pages");
+        }
     }
 
     /// The embedded locators designate real things in this repository: the

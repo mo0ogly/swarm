@@ -17,6 +17,7 @@ fn describe(m: &SwlModule, language: &str) -> Result<String, CliError> {
     let none = say("aucun", "none").to_owned();
     let lite = match (m.lite.state, &m.lite.result) {
         (SwlLiteState::Measured, Some(result)) => format!("{} ({})", result.get(language), m.lite.report.as_deref().unwrap_or_default()),
+        (SwlLiteState::Listed, _) => say("déclaré ; résultats éventuels à lire dans Swarm-Lite", "declared; read any result in Swarm-Lite").into(),
         _ => say("campagne non finie, aucun résultat à citer", "campaign unfinished, no result to quote").into(),
     };
     let swarm = match m.swarm.state {

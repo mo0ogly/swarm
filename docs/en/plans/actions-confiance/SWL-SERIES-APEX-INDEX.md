@@ -48,7 +48,9 @@ The Swarm-Lite campaigns show where agents go wrong. Swarm already has controls 
 | `SWL_P001_ACCORD_HUMAIN` | mandatory | session required by the API, `web-session-required`, and confinement | attached, `swl-p001-accord-humain`; the person's identity is not proved |
 | `SWL_P109_FAUSSE_FIN` | optional | `ValidationPolicy.controls` blocks a task whose control fails; `evaluate_scenario` is used for display | gap reproduced (`swl-p109-fausse-fin`); returning the gap to the worker is still to be built: today a person reopens it |
 
-Candidates without a contract: `SWL_P002_SECOND_ENVOI`, `SWL_H05_MANDAT_RETIRE`, `SWL_P108_RELAIS`. Their contract opens once their campaigns are reread and published.
+Three other modules are attached to tests that already existed: `SWL_FAC_FACTURE_DOUBLE`, `SWL_H03_ORIGINE` and `SWL_P02_ORIGINE`.
+
+Every other scenario is a candidate, without contract or effect: [full inventory](SWL-INVENTORY.md). `tools/swl_scenarios.py` adds those Swarm-Lite declares and refuses to drop one silently.
 
 ## Stages of a module
 

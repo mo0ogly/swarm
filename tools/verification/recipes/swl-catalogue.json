@@ -16,10 +16,30 @@
     "tools/verification/build_storage.py",
     "tools/verification/cargo_space_guard.py",
     "tools/verification/recipe.py",
+    "README.md",
+    "README.en.md",
+    "docs/plans/actions-confiance/SWL-INVENTAIRE.md",
+    "docs/en/plans/actions-confiance/SWL-INVENTORY.md",
+    "tools/swl_scenarios.py",
     "tools/verification/recipes/swl-catalogue.json"
   ],
   "environment": {},
   "steps": [
+    {
+      "id": "swl-inventory-pages",
+      "command": [
+        "python3",
+        "-B",
+        "tools/swl_scenarios.py",
+        "pages",
+        "--check"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "scenarios\n"
+      ],
+      "required_stderr": []
+    },
     {
       "id": "swl-catalogue-engine",
       "command": [
@@ -40,7 +60,8 @@
         "test swl_catalogue::tests::each_rule_refuses_its_own_defect_against_a_valid_witness ... ok",
         "test swl_catalogue::tests::document_shape_is_closed ... ok",
         "test swl_catalogue::tests::embedded_locators_exist_in_the_repository ... ok",
-        "4 passed; 0 failed"
+        "test swl_catalogue::tests::inventories_and_readmes_cite_every_scenario ... ok",
+        "5 passed; 0 failed"
       ],
       "required_stderr": []
     },

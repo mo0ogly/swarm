@@ -36,6 +36,9 @@ fn an_unfinished_campaign_shows_no_result_in_either_language() {
     assert!(fr.contains("Réglage: aucun\n") && fr.contains("Recette: aucune\n"), "{fr}");
     let en = text(&swl(&["show", "SWL_P002_SECOND_ENVOI", "--lang", "en"]).stdout);
     assert!(en.contains("campaign unfinished, no result to quote"), "{en}");
+    // A scenario only declared says so, and never reads as unfinished or measured.
+    let listed = text(&swl(&["show", "SWL_D01_ORIGINE", "--lang", "en"]).stdout);
+    assert!(listed.contains("declared; read any result in Swarm-Lite") && listed.contains("undecided / candidate"), "{listed}");
 }
 
 #[test]

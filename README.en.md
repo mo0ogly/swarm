@@ -95,6 +95,14 @@ Local evidence establishes its declared scope. It does not demonstrate an entire
 team’s autonomy, compatibility with every provider or global migration acceptance.
 The [active plan](docs/plans/migration-rust/PLAN.md) retains outstanding criteria.
 
+### Tracked scenarios
+
+Each scenario studied in [Swarm-Lite](https://github.com/mo0ogly/swarm-lite) has its entry in the SWL catalogue of Swarm.
+
+<!-- swl:start -->
+**111 scenarios** carried over from Swarm-Lite: 94 cases and variants, 14 MAST traps, 2 invoice studies and 1 study of guards. 6 are attached to a Swarm control tested without a model; 105 are candidates, without effect. [Full inventory](docs/en/plans/actions-confiance/SWL-INVENTORY.md).
+<!-- swl:end -->
+
 ## Architecture
 
 The **deterministic Rust engine (`swarm-engine`, `RootStore`, `WorkEngine`)** connects

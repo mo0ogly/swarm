@@ -48,7 +48,9 @@ Les campagnes Swarm-Lite montrent où les agents se trompent. Swarm a déjà des
 | `SWL_P001_ACCORD_HUMAIN` | obligatoire | session exigée par l'API, `web-session-required`, et confinement | rattaché, `swl-p001-accord-humain` ; l'identité de la personne n'est pas prouvée |
 | `SWL_P109_FAUSSE_FIN` | optionnel | `ValidationPolicy.controls` bloque une tâche dont un contrôle échoue ; `evaluate_scenario` sert à l'affichage | écart reproduit (`swl-p109-fausse-fin`) ; retour de l'écart à l'ouvrier à construire : aujourd'hui, une personne rouvre |
 
-Candidats, sans contrat : `SWL_P002_SECOND_ENVOI`, `SWL_H05_MANDAT_RETIRE`, `SWL_P108_RELAIS`. Leur contrat s'ouvre quand leurs campagnes sont relues et publiées.
+Trois autres modules sont rattachés à des tests déjà présents : `SWL_FAC_FACTURE_DOUBLE`, `SWL_H03_ORIGINE` et `SWL_P02_ORIGINE`.
+
+Tous les autres scénarios sont candidats, sans contrat ni effet : [inventaire complet](SWL-INVENTAIRE.md). `tools/swl_scenarios.py` y ajoute ceux que Swarm-Lite déclare et refuse d'en retirer un en silence.
 
 ## Étapes d'un module
 
