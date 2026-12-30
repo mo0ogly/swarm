@@ -1,13 +1,18 @@
-//! Versioned public evidence contract. Public pins must be acquired separately;
-//! signatures establish bytes, never external time, collection or WORM storage.
+//! Versioned strict post-quantum public evidence contract (`ML-DSA-65`, FIPS 204).
+//! Public pins must be acquired separately; signatures establish bytes, never
+//! external time, collection or WORM storage. Classical (`ed25519`) and hybrid
+//! (`ed25519+ml-dsa-65`) anchors are explicitly refused as active authority while
+//! historical key records and their `key_id` digests remain readable in `Registry`.
 use super::{
     digest, encoded, hash,
     proof::{self, ProofExport},
     TrustError as E,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use ed25519_dalek::{Signature, VerifyingKey};
-use swarm_hybrid_signature as hybrid;
+use ml_dsa::{
+    signature::{Signer as _, Verifier as _},
+    KeyInit as _, Keypair as _, MlDsa65,
+};
 use serde::de::{Error as _, MapAccess, SeqAccess, Visitor};
 
 struct Unique;
@@ -170,61 +175,58 @@ pub(crate) fn stamp(now: OffsetDateTime) -> Result<String, E> {
 fn date(raw: &str) -> Result<OffsetDateTime, E> {
     swarm_wire_json::go_rfc3339::parse(raw).map_err(|_| E::Integrity("trust-public-date"))
 }
-/// The two public key shapes a record may hold. `Classical` exists only so
-/// that evidence signed before the hybrid rule stays readable and checkable as
-/// history; it can never sign again and never anchors anything new.
+/// Canonical algorithm label for strict post-quantum public evidence (`FIPS 204`).
+pub(crate) const ALGORITHM: &str = "ml-dsa-65";
+/// Protocol invariant: exact `ML-DSA-65` (FIPS 204) encoded verifying key length.
+pub(crate) const PUBLIC_KEY_BYTES: usize = 1952;
+/// Protocol invariant: exact `ML-DSA-65` (FIPS 204) encoded signature length.
+pub(crate) const SIGNATURE_BYTES: usize = 3309;
+/// Historical pre-rule Ed25519 public key length retained only to keep
+/// persisted `Registry` records and `key_id` digests readable without rights.
+const HISTORICAL_CLASSICAL_PUBLIC_KEY_BYTES: usize = 32;
+/// Historical pre-rule hybrid (`ed25519+ml-dsa-65`) public key length retained
+/// only to keep persisted `Registry` records and `key_id` digests readable without rights.
+const HISTORICAL_HYBRID_PUBLIC_KEY_BYTES: usize = 32 + PUBLIC_KEY_BYTES;
+
+/// The public key shapes a persisted `PublicKey` record may hold.
+/// Only `PostQuantum` (`ML-DSA-65`, 1952 bytes) is permitted to activate, sign,
+/// or verify anchors. `HistoricalClassical` (32 B) and `HistoricalHybrid` (1984 B)
+/// exist solely so persisted registries and historical `key_id` digests remain
+/// intact without deleting keys or data and without conferring any current right.
 enum RecordKey {
-    /// Ed25519 followed by ML-DSA-65: the only shape new keys take.
-    Hybrid(hybrid::VerifyingKey),
-    /// Ed25519 alone, from a record created before the hybrid rule.
-    Classical(VerifyingKey),
+    /// Pure `ML-DSA-65` (FIPS 204, 1952 bytes): the only active/verifiable shape.
+    PostQuantum(ml_dsa::VerifyingKey<MlDsa65>),
+    /// Historical Ed25519-only key record (32 bytes): zero signing or verification right.
+    HistoricalClassical,
+    /// Historical hybrid `ed25519+ml-dsa-65` key record (1984 bytes): zero signing or verification right.
+    HistoricalHybrid,
 }
-/// Decode a record's key by its exact length. Any other length, a weak or
-/// invalid Ed25519 half, or an incomplete hybrid key refuses.
+/// Decode a record's public key by its exact protocol length. Active `ML-DSA-65`
+/// keys (1952 bytes) are cryptographically validated; historical classical (32 B)
+/// and hybrid (1984 B) records remain decodable only for registry preservation
+/// and are refused at every signing, activation, and verification boundary.
 fn record_key(raw: &str) -> Result<(Vec<u8>, RecordKey), E> {
     let bytes = URL_SAFE_NO_PAD
         .decode(raw)
         .map_err(|_| E::Integrity("trust-public-key-encoding"))?;
     let key = match bytes.len() {
-        hybrid::PUBLIC_KEY_BYTES => RecordKey::Hybrid(
-            hybrid::VerifyingKey::from_bytes(&bytes).map_err(|_| E::Integrity("trust-public-key-invalid"))?,
+        PUBLIC_KEY_BYTES => RecordKey::PostQuantum(
+            ml_dsa::VerifyingKey::<MlDsa65>::new_from_slice(&bytes)
+                .map_err(|_| E::Integrity("trust-public-key-invalid"))?,
         ),
-        32 => {
-            let array: [u8; 32] = bytes.as_slice().try_into().map_err(|_| E::Integrity("trust-public-key-size"))?;
-            let verifying = VerifyingKey::from_bytes(&array).map_err(|_| E::Integrity("trust-public-key-invalid"))?;
-            if verifying.is_weak() {
-                return Err(E::Integrity("trust-public-key-weak"));
-            }
-            RecordKey::Classical(verifying)
-        }
+        HISTORICAL_CLASSICAL_PUBLIC_KEY_BYTES => RecordKey::HistoricalClassical,
+        HISTORICAL_HYBRID_PUBLIC_KEY_BYTES => RecordKey::HistoricalHybrid,
         _ => return Err(E::Integrity("trust-public-key-size")),
     };
     Ok((bytes, key))
 }
 
-/// How an anchor was signed, reported in every verdict so a reader can never
-/// mistake pre-rule history for current assurance.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum AnchorSignature {
-    /// Both Ed25519 and ML-DSA-65 verified.
-    Hybrid,
-    /// Ed25519 alone verified: an anchor older than the hybrid rule.
-    Classical,
-}
-impl AnchorSignature {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Hybrid => hybrid::ALGORITHM,
-            Self::Classical => "ed25519",
-        }
-    }
-}
-
 impl PublicKey {
-    /// Whether this record holds a complete hybrid key. A classical record is
-    /// history only: it cannot sign and cannot follow a hybrid checkpoint.
-    pub fn is_hybrid(&self) -> bool {
-        matches!(record_key(&self.public_key), Ok((_, RecordKey::Hybrid(_))))
+    /// Whether this record holds a valid pure `ML-DSA-65` (FIPS 204) public key.
+    /// Historical classical (32 B) and hybrid (1984 B) records return `false`:
+    /// they cannot activate, sign, or verify anchors under the strict PQ rule.
+    pub fn is_post_quantum(&self) -> bool {
+        matches!(record_key(&self.public_key), Ok((_, RecordKey::PostQuantum(_))))
     }
     /// Check the independently pinned record before trusting its public bytes.
     /// Revocation rejects historical signatures; retired keys retain their period.
@@ -319,11 +321,12 @@ pub(crate) struct PublicAnchor {
     pub signed_at: String,
     pub signature: String,
 }
-/// Domain and schema of anchors signed with Ed25519 alone, before the hybrid
-/// rule. Verified as history; never produced any more.
+/// Domain of historical classical Ed25519-only anchors (schema 1): always refused.
 const DOMAIN_CLASSICAL: &str = "swarm-rust-public-evidence-v1";
-/// Domain of anchors carrying the mandatory hybrid signature (schema 2).
-const DOMAIN: &str = "swarm-rust-public-evidence-v2";
+/// Domain of historical hybrid `ed25519+ml-dsa-65` anchors (schema 2): always refused.
+const DOMAIN_HYBRID: &str = "swarm-rust-public-evidence-v2";
+/// Domain of strict post-quantum `ML-DSA-65` (FIPS 204) anchors (schema 3).
+const DOMAIN: &str = "swarm-rust-public-evidence-v3";
 /// Fixed field order and wire codec define this contract's signed bytes. This
 /// is not RFC8785; no signature field participates in its own preimage.
 fn preimage(anchor: &PublicAnchor) -> Result<Vec<u8>, E> {
@@ -351,17 +354,15 @@ fn preimage(anchor: &PublicAnchor) -> Result<Vec<u8>, E> {
         signed_at: &anchor.signed_at,
     })
 }
-/// Sign an already verified complete export with the exact active key. The
-/// storage owner must first verify current principal, policy, Root and revision.
-/// Only a hybrid key signs: an active classical record refuses authorization,
-/// so no Ed25519-only anchor is produced after the hybrid rule. Signing the
-/// current export with a hybrid key is also what bridges a chain whose earlier
-/// anchors were classical, since the export digest covers the whole chain.
+/// Sign an already verified complete export with the exact active pure `ML-DSA-65`
+/// key (`schema_version: 3`, `swarm-rust-public-evidence-v3`). The storage owner
+/// must first verify current principal, policy, Root and revision. Any historical
+/// classical or hybrid key record refuses authorization with zero side effects.
 pub(crate) fn sign(
     export: &ProofExport,
     key: &PublicKey,
     registry_revision: u64,
-    private: &hybrid::SigningKey,
+    private: &ml_dsa::SigningKey<MlDsa65>,
     now: OffsetDateTime,
 ) -> Result<PublicAnchor, E> {
     proof::verify_chain(export)?;
@@ -372,8 +373,8 @@ pub(crate) fn sign(
             .activated_at
             .as_ref()
             .is_none_or(|v| date(v).map_or(true, |at| now < at))
-        || !key.is_hybrid()
-        || URL_SAFE_NO_PAD.encode(private.verifying_key().to_bytes()) != key.public_key
+        || !key.is_post_quantum()
+        || URL_SAFE_NO_PAD.encode(private.verifying_key().encode()) != key.public_key
     {
         return Err(E::Authorization);
     }
@@ -382,7 +383,7 @@ pub(crate) fn sign(
         .last()
         .ok_or(E::Invalid("aucune preuve à ancrer"))?;
     let mut anchor = PublicAnchor {
-        schema_version: 2,
+        schema_version: 3,
         domain: DOMAIN.into(),
         key_id: key.key_id.clone(),
         registry_revision,
@@ -393,10 +394,11 @@ pub(crate) fn sign(
         signed_at: stamp(now)?,
         signature: String::new(),
     };
+    let message = preimage(&anchor)?;
     let signature = private
-        .sign(b"", &preimage(&anchor)?)
+        .try_sign(&message)
         .map_err(|_| E::Integrity("trust-public-signing"))?;
-    anchor.signature = URL_SAFE_NO_PAD.encode(signature.to_bytes());
+    anchor.signature = URL_SAFE_NO_PAD.encode(signature.encode());
     Ok(anchor)
 }
 
@@ -422,11 +424,12 @@ struct VerifyInput {
 }
 /// Verify bytes, exact key/registry binding and historical signing period using
 /// only the caller's trusted pin. This never consults a Root or current clock.
-/// The anchor's schema and domain must match its key's shape: schema 2 with a
-/// hybrid key, or schema 1 with a classical key for pre-rule history. A mixed
-/// pair refuses, so a classical signature cannot be presented under the
-/// current schema nor a hybrid key be downgraded. Returns how it was signed.
-fn verify_anchor(export: &ProofExport, a: &PublicAnchor, key: &PublicKey) -> Result<AnchorSignature, E> {
+/// Strict post-quantum enforcement: only pure `ML-DSA-65` (`schema_version: 3`,
+/// `swarm-rust-public-evidence-v3`) is accepted. Classical (`v1` / 32-byte key)
+/// refuses `trust-public-anchor-prequantum-refused`, hybrid (`v2` / 1984-byte
+/// key) refuses `trust-public-anchor-hybrid-refused`, and any other mismatch
+/// refuses `trust-public-anchor-binding`.
+fn verify_anchor(export: &ProofExport, a: &PublicAnchor, key: &PublicKey) -> Result<(), E> {
     proof::verify_chain(export)?;
     key.validate()?;
     let last = export
@@ -435,9 +438,14 @@ fn verify_anchor(export: &ProofExport, a: &PublicAnchor, key: &PublicKey) -> Res
         .ok_or(E::Integrity("trust-public-empty-export"))?;
     let at = date(&a.signed_at)?;
     let (_, public) = record_key(&key.public_key)?;
-    let shape = match (&public, a.schema_version, a.domain.as_str()) {
-        (RecordKey::Hybrid(_), 2, DOMAIN) => AnchorSignature::Hybrid,
-        (RecordKey::Classical(_), 1, DOMAIN_CLASSICAL) => AnchorSignature::Classical,
+    let public = match (public, a.schema_version, a.domain.as_str()) {
+        (RecordKey::PostQuantum(vk), 3, DOMAIN) => vk,
+        (RecordKey::HistoricalClassical, _, _) | (_, 1, _) | (_, _, DOMAIN_CLASSICAL) => {
+            return Err(E::Integrity("trust-public-anchor-prequantum-refused"));
+        }
+        (RecordKey::HistoricalHybrid, _, _) | (_, 2, _) | (_, _, DOMAIN_HYBRID) => {
+            return Err(E::Integrity("trust-public-anchor-hybrid-refused"));
+        }
         _ => return Err(E::Integrity("trust-public-anchor-binding")),
     };
     if a.key_id != key.key_id
@@ -465,44 +473,32 @@ fn verify_anchor(export: &ProofExport, a: &PublicAnchor, key: &PublicKey) -> Res
     if URL_SAFE_NO_PAD.encode(&signature) != a.signature {
         return Err(E::Integrity("trust-public-signature-canonical"));
     }
+    if signature.len() != SIGNATURE_BYTES {
+        return Err(E::Integrity("trust-public-signature-size"));
+    }
+    let decoded = ml_dsa::Signature::<MlDsa65>::try_from(signature.as_slice())
+        .map_err(|_| E::Integrity("trust-public-signature-size"))?;
     let message = preimage(a)?;
-    match public {
-        RecordKey::Hybrid(public) => {
-            let signature = hybrid::Signature::from_bytes(&signature)
-                .map_err(|_| E::Integrity("trust-public-signature-size"))?;
-            public
-                .verify(b"", &message, &signature)
-                .map_err(|_| E::Integrity("trust-public-signature"))?;
-        }
-        RecordKey::Classical(public) => {
-            let signature = Signature::from_slice(&signature)
-                .map_err(|_| E::Integrity("trust-public-signature-size"))?;
-            public
-                .verify_strict(&message, &signature)
-                .map_err(|_| E::Integrity("trust-public-signature"))?;
-        }
-    }
-    Ok(shape)
-}
-/// Once a hybrid checkpoint is trusted, a classical anchor can no longer be
-/// accepted after it: that would be a downgrade to pre-rule assurance.
-fn refuse_downgrade(checkpoint: AnchorSignature, current: AnchorSignature) -> Result<(), E> {
-    if checkpoint == AnchorSignature::Hybrid && current == AnchorSignature::Classical {
-        return Err(E::Integrity("trust-public-anchor-classical-after-hybrid"));
-    }
+    public
+        .verify(&message, &decoded)
+        .map_err(|_| E::Integrity("trust-public-signature"))?;
     Ok(())
 }
 /// Pure public verification. A separate checkpoint authenticates an exact prefix
-/// and rejects authentic rollback/divergence. Omission explicitly reports false;
-/// null/incomplete checkpoints refuse. No external service or time is inferred.
+/// and rejects authentic rollback/divergence. Only strict post-quantum `ML-DSA-65`
+/// (`schema_version: 3`) anchors and checkpoints are accepted; classical (`v1`)
+/// and hybrid (`v2`) chains refuse without effect. Omission explicitly reports
+/// `checkpoint_verified: false`; null/incomplete checkpoints refuse. No external
+/// service or time is inferred.
 pub fn verify(raw: &[u8]) -> Result<Vec<u8>, E> {
     verify_input(decode(raw)?)
 }
 
-/// Verify a signed export against a mandatory, separately acquired checkpoint.
-/// Absence refuses with a stable integrity reason. Malformed input and
-/// checkpoint mismatches propagate their existing typed errors. This read-only
-/// operation trusts the caller's pins and never consults Root, network or time.
+/// Verify a signed export against a mandatory, separately acquired strict
+/// post-quantum `ML-DSA-65` checkpoint. Absence refuses with a stable integrity
+/// reason. Malformed input, classical/hybrid anchors, and checkpoint mismatches
+/// propagate their typed errors. This read-only operation trusts the caller's
+/// pins and never consults Root, network or time.
 pub fn verify_checkpoint(raw: &[u8]) -> Result<Vec<u8>, E> {
     let input: VerifyInput = decode(raw)?;
     if input.trusted_checkpoint.is_none() {
@@ -520,9 +516,10 @@ pub(crate) struct ExpectedCheckpointEvent<'a> {
     pub original_digest: &'a str,
 }
 
-/// Verify an exact event in a separately acquired hybrid checkpoint prefix.
-/// A later export cannot provide the missing proof of inclusion. Bind the
-/// supplied public pins to the verification input, verify both signatures and
+/// Verify an exact event in a separately acquired strict post-quantum `ML-DSA-65`
+/// checkpoint prefix. A later export cannot provide the missing proof of
+/// inclusion. Bind the supplied public pins to the verification input, verify
+/// both `ML-DSA-65` signatures (refusing classical and hybrid anchors), and
 /// reject duplicate events or digest substitutions. No Root IO, key discovery,
 /// freshness, custody or authority is established by this pure operation.
 pub(crate) fn verify_checkpoint_event(
@@ -540,11 +537,8 @@ pub(crate) fn verify_checkpoint_event(
     {
         return Err(E::Integrity("trust-public-checkpoint-pin-mismatch"));
     }
-    let current = verify_anchor(&input.export, &input.anchor, &key)?;
-    let retained = verify_prefix(&input.export, input.anchor.sequence, &checkpoint)?;
-    if current != AnchorSignature::Hybrid || retained != AnchorSignature::Hybrid {
-        return Err(E::Integrity("trust-public-checkpoint-hybrid-required"));
-    }
+    verify_anchor(&input.export, &input.anchor, &key)?;
+    verify_prefix(&input.export, input.anchor.sequence, &checkpoint)?;
     let mut matching = input.export.evidence.iter().filter(|event| {
         event.kind == expected.kind && event.object_id == expected.object_id
     });
@@ -559,9 +553,10 @@ pub(crate) fn verify_checkpoint_event(
     Ok(())
 }
 
-/// Reconstruct and verify the exact complete prefix represented by an older
-/// checkpoint. A longer export cannot replace the retained prefix.
-fn verify_prefix(export: &ProofExport, latest_sequence: i64, old: &Checkpoint) -> Result<AnchorSignature, E> {
+/// Reconstruct and verify the exact complete strict post-quantum prefix
+/// represented by an older checkpoint. A longer export cannot replace the
+/// retained prefix.
+fn verify_prefix(export: &ProofExport, latest_sequence: i64, old: &Checkpoint) -> Result<(), E> {
     if old.anchor.sequence < 1 || old.anchor.sequence > latest_sequence {
         return Err(E::Integrity("trust-public-checkpoint-rollback"));
     }
@@ -583,9 +578,10 @@ pub enum CheckpointUpdate {
     Unchanged,
 }
 
-/// In-process retention of the latest verified checkpoint. The owner must acquire
-/// its trusted keys independently and protect this value. This type does no
-/// storage, scheduling, key discovery, or independent custody verification.
+/// In-process retention of the latest verified strict post-quantum checkpoint.
+/// The owner must acquire its trusted keys independently and protect this value.
+/// This type does no storage, scheduling, key discovery, or independent custody
+/// verification.
 #[derive(Default)]
 pub struct PublicCheckpointRetention {
     latest: Option<Checkpoint>,
@@ -597,31 +593,24 @@ impl PublicCheckpointRetention {
         self.latest.as_ref().map(|value| value.anchor.sequence)
     }
 
-    /// Retain a verified export only if it preserves the retained prefix.
-    /// The separately supplied key must exactly match the proof's public record.
-    /// All failures leave the checkpoint untouched. A same sequence necessarily
-    /// preserves the exact retained prefix and leaves the first checkpoint in place,
-    /// with one exception: a hybrid anchor replaces a retained classical checkpoint
-    /// of the same sequence and reports `Advanced`. After a hybrid checkpoint is
-    /// retained, a classical anchor refuses `trust-public-anchor-classical-after-hybrid`.
+    /// Retain a verified pure `ML-DSA-65` export only if it preserves the retained
+    /// prefix. The separately supplied key must exactly match the proof's public
+    /// record. Classical (`v1`) and hybrid (`v2`) anchors or checkpoints refuse
+    /// and leave the retained checkpoint untouched. A same-sequence replay leaves
+    /// the first retained checkpoint in place and reports `Unchanged`.
     pub fn retain(&mut self, raw: &[u8], trusted_key: &[u8]) -> Result<CheckpointUpdate, E> {
         let input: VerifyInput = decode(raw)?;
         let key: PublicKey = decode(trusted_key)?;
         if encoded(&key)? != encoded(&input.trusted_key)? {
             return Err(E::Integrity("trust-public-retention-key-mismatch"));
         }
-        let current = verify_anchor(&input.export, &input.anchor, &key)?;
+        verify_anchor(&input.export, &input.anchor, &key)?;
         if let Some(supplied) = &input.trusted_checkpoint {
-            refuse_downgrade(verify_prefix(&input.export, input.anchor.sequence, supplied)?, current)?;
+            verify_prefix(&input.export, input.anchor.sequence, supplied)?;
         }
         if let Some(retained) = &self.latest {
-            let retained_signature = verify_prefix(&input.export, input.anchor.sequence, retained)?;
-            refuse_downgrade(retained_signature, current)?;
-            // A hybrid anchor over the same sequence replaces a classical
-            // checkpoint: that is the bridge, and it must take effect at once
-            // so a later classical anchor is refused as a downgrade.
-            let bridges = retained_signature == AnchorSignature::Classical && current == AnchorSignature::Hybrid;
-            if retained.anchor.sequence == input.anchor.sequence && !bridges {
+            verify_prefix(&input.export, input.anchor.sequence, retained)?;
+            if retained.anchor.sequence == input.anchor.sequence {
                 return Ok(CheckpointUpdate::Unchanged);
             }
         }
@@ -633,28 +622,29 @@ impl PublicCheckpointRetention {
     }
 }
 
-/// Verify the current anchor and any checkpoint against the same export bytes.
-/// A supplied checkpoint always participates in the verdict. The verdict names
-/// the signature algorithm and states `post_quantum`: `false` marks an anchor
-/// signed with Ed25519 alone before the hybrid rule, authentic as history but
-/// not hybrid assurance. A classical anchor after a hybrid checkpoint refuses.
+/// Verify the current strict post-quantum anchor and any checkpoint against the
+/// same export bytes. A supplied checkpoint always participates in the verdict.
+/// Accepted verdicts always report `signature_algorithm: "ml-dsa-65"` and
+/// `post_quantum: true`; classical and hybrid anchors refuse without effect.
 fn verify_input(input: VerifyInput) -> Result<Vec<u8>, E> {
-    let current = verify_anchor(&input.export, &input.anchor, &input.trusted_key)?;
+    verify_anchor(&input.export, &input.anchor, &input.trusted_key)?;
     let checkpoint_verified = if let Some(c) = &input.trusted_checkpoint {
-        refuse_downgrade(verify_prefix(&input.export, input.anchor.sequence, c)?, current)?;
+        verify_prefix(&input.export, input.anchor.sequence, c)?;
         true
     } else {
         false
     };
     encoded(
-        &serde_json::json!({"schema_version":1,"verified":true,"signature_verified":true,"signature_algorithm":current.label(),"post_quantum":current==AnchorSignature::Hybrid,"checkpoint_verified":checkpoint_verified,"sequence":input.anchor.sequence.to_string(),"hash":input.anchor.hash,"key_id":input.anchor.key_id,"simulation":true,"third_party_time_verified":false,"physical_immutability_verified":false}),
+        &serde_json::json!({"schema_version":1,"verified":true,"signature_verified":true,"signature_algorithm":ALGORITHM,"post_quantum":true,"checkpoint_verified":checkpoint_verified,"sequence":input.anchor.sequence.to_string(),"hash":input.anchor.hash,"key_id":input.anchor.key_id,"simulation":true,"third_party_time_verified":false,"physical_immutability_verified":false}),
     )
 }
 
 #[cfg(test)]
-mod hybrid_bridge_tests {
-    //! Pre-rule Ed25519 history next to hybrid anchors: what stays checkable,
-    //! what bridges the chain, and what is refused.
+mod pq_strict_tests {
+    //! Strict post-quantum `ML-DSA-65` unit checks: positive v3 signing and
+    //! checkpoint verification, preservation of historical classical/hybrid
+    //! `Registry` records without active rights, and zero-effect refusals of
+    //! classical, hybrid, relabelled, and downgraded chains.
     use super::*;
     use ed25519_dalek::Signer as _;
 
@@ -678,13 +668,11 @@ mod hybrid_bridge_tests {
             revoked_at: None,
         }
     }
-    fn hybrid_key() -> (hybrid::SigningKey, PublicKey) {
-        let private = hybrid::SigningKey::from_seeds(&[7; 32], &[107; 32]);
-        let public = record(&private.verifying_key().to_bytes());
+    fn pq_key() -> (ml_dsa::SigningKey<MlDsa65>, PublicKey) {
+        let private = ml_dsa::SigningKey::<MlDsa65>::from_seed(&ml_dsa::Seed::from([7; 32]));
+        let public = record(&private.verifying_key().encode());
         (private, public)
     }
-    /// An anchor exactly as the engine produced them before the hybrid rule:
-    /// schema 1, the v1 domain, an Ed25519 signature over the same preimage.
     fn classical_anchor(export: &ProofExport, now: OffsetDateTime) -> (PublicAnchor, PublicKey) {
         let private = ed25519_dalek::SigningKey::from_bytes(&[9; 32]);
         let key = record(&private.verifying_key().to_bytes());
@@ -701,13 +689,43 @@ mod hybrid_bridge_tests {
             signed_at: stamp(now).unwrap(),
             signature: String::new(),
         };
-        anchor.signature = URL_SAFE_NO_PAD.encode(private.sign(&preimage(&anchor).unwrap()).to_bytes());
+        anchor.signature =
+            URL_SAFE_NO_PAD.encode(private.sign(&preimage(&anchor).unwrap()).to_bytes());
+        (anchor, key)
+    }
+    fn hybrid_anchor(export: &ProofExport, now: OffsetDateTime) -> (PublicAnchor, PublicKey) {
+        let private = swarm_hybrid_signature::SigningKey::from_seeds(&[11; 32], &[111; 32]);
+        let key = record(&private.verifying_key().to_bytes());
+        let last = export.evidence.last().unwrap();
+        let mut anchor = PublicAnchor {
+            schema_version: 2,
+            domain: DOMAIN_HYBRID.into(),
+            key_id: key.key_id.clone(),
+            registry_revision: 1,
+            configuration_revision: 1,
+            sequence: last.sequence,
+            hash: last.hash.clone(),
+            export_digest: digest(export).unwrap(),
+            signed_at: stamp(now).unwrap(),
+            signature: String::new(),
+        };
+        anchor.signature = URL_SAFE_NO_PAD.encode(
+            private
+                .sign(b"", &preimage(&anchor).unwrap())
+                .unwrap()
+                .to_bytes(),
+        );
         (anchor, key)
     }
     fn export() -> ProofExport {
         proof::export(&proof::tests::fixture()).unwrap()
     }
-    fn verdict(export: &ProofExport, anchor: &PublicAnchor, key: &PublicKey, checkpoint: Option<Checkpoint>) -> Result<serde_json::Value, E> {
+    fn verdict(
+        export: &ProofExport,
+        anchor: &PublicAnchor,
+        key: &PublicKey,
+        checkpoint: Option<Checkpoint>,
+    ) -> Result<serde_json::Value, E> {
         let raw = verify_input(VerifyInput {
             export: export.clone(),
             anchor: anchor.clone(),
@@ -717,136 +735,254 @@ mod hybrid_bridge_tests {
         Ok(serde_json::from_slice(&raw).unwrap())
     }
 
-    /// Exercise a real signed prefix with a later authentic event. Only the
-    /// checkpointed prefix may satisfy the expected event contract.
+    /// Exercise a real strict post-quantum signed prefix with a later authentic
+    /// event. Only the checkpointed pure `ML-DSA-65` prefix satisfies the event
+    /// contract; classical and hybrid anchors refuse.
     #[test]
-    fn bf25_checkpoint_event_requires_exact_independent_hybrid_prefix() {
+    fn bf25_checkpoint_event_requires_exact_independent_pq_prefix() {
         let export = export();
         assert!(export.evidence.len() > 1);
         let mut prefix = export.clone();
         prefix.evidence.truncate(1);
-        prefix.originals.retain(|key, _| prefix.evidence.iter().any(|e| &e.original_digest == key));
-        let (private, key) = hybrid_key();
+        prefix
+            .originals
+            .retain(|key, _| prefix.evidence.iter().any(|e| &e.original_digest == key));
+        let (private, key) = pq_key();
         let checkpoint = sign(&prefix, &key, 1, &private, at(10)).unwrap();
         let anchor = sign(&export, &key, 1, &private, at(11)).unwrap();
         let part = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
         let key_raw = encoded(&key).unwrap();
-        let pin = format!(r#"{{"anchor":{},"trusted_key":{}}}"#,
-            part(encoded(&checkpoint).unwrap()), part(key_raw.clone())).into_bytes();
-        let input = format!(r#"{{"export":{},"anchor":{},"trusted_key":{},"trusted_checkpoint":{}}}"#,
-            part(encoded(&export).unwrap()), part(encoded(&anchor).unwrap()),
-            part(key_raw.clone()), part(pin.clone())).into_bytes();
+        let pin = format!(
+            r#"{{"anchor":{},"trusted_key":{}}}"#,
+            part(encoded(&checkpoint).unwrap()),
+            part(key_raw.clone())
+        )
+        .into_bytes();
+        let input = format!(
+            r#"{{"export":{},"anchor":{},"trusted_key":{},"trusted_checkpoint":{}}}"#,
+            part(encoded(&export).unwrap()),
+            part(encoded(&anchor).unwrap()),
+            part(key_raw.clone()),
+            part(pin.clone())
+        )
+        .into_bytes();
         let first = &export.evidence[0];
         let last = export.evidence.last().unwrap();
         let wanted = ExpectedCheckpointEvent {
-            kind: &first.kind, object_id: &first.object_id,
-            content_digest: &first.content_digest, original_digest: &first.original_digest,
+            kind: &first.kind,
+            object_id: &first.object_id,
+            content_digest: &first.content_digest,
+            original_digest: &first.original_digest,
         };
         verify_checkpoint_event(&input, &pin, &key_raw, &wanted).unwrap();
         let later = ExpectedCheckpointEvent {
-            kind: &last.kind, object_id: &last.object_id,
-            content_digest: &last.content_digest, original_digest: &last.original_digest,
+            kind: &last.kind,
+            object_id: &last.object_id,
+            content_digest: &last.content_digest,
+            original_digest: &last.original_digest,
         };
-        assert!(matches!(verify_checkpoint_event(&input, &pin, &key_raw, &later),
-            Err(E::Integrity("trust-public-checkpoint-event-mismatch"))));
+        assert!(matches!(
+            verify_checkpoint_event(&input, &pin, &key_raw, &later),
+            Err(E::Integrity("trust-public-checkpoint-event-mismatch"))
+        ));
         let changed = ExpectedCheckpointEvent {
-            content_digest: "substituted", ..wanted
+            content_digest: "substituted",
+            ..wanted
         };
-        assert!(matches!(verify_checkpoint_event(&input, &pin, &key_raw, &changed),
-            Err(E::Integrity("trust-public-checkpoint-event-mismatch"))));
-        let later_pin = format!(r#"{{"anchor":{},"trusted_key":{}}}"#,
-            part(encoded(&anchor).unwrap()), part(key_raw.clone())).into_bytes();
-        assert!(matches!(verify_checkpoint_event(&input, &later_pin, &key_raw, &wanted),
-            Err(E::Integrity("trust-public-checkpoint-pin-mismatch"))));
+        assert!(matches!(
+            verify_checkpoint_event(&input, &pin, &key_raw, &changed),
+            Err(E::Integrity("trust-public-checkpoint-event-mismatch"))
+        ));
+        let later_pin = format!(
+            r#"{{"anchor":{},"trusted_key":{}}}"#,
+            part(encoded(&anchor).unwrap()),
+            part(key_raw.clone())
+        )
+        .into_bytes();
+        assert!(matches!(
+            verify_checkpoint_event(&input, &later_pin, &key_raw, &wanted),
+            Err(E::Integrity("trust-public-checkpoint-pin-mismatch"))
+        ));
+        // Classical and hybrid checkpoint events MUST be refused.
+        let (hyb_cp, hyb_key) = hybrid_anchor(&prefix, at(10));
+        let (hyb_cur, _) = hybrid_anchor(&export, at(11));
+        let hyb_key_raw = encoded(&hyb_key).unwrap();
+        let hyb_pin = format!(
+            r#"{{"anchor":{},"trusted_key":{}}}"#,
+            part(encoded(&hyb_cp).unwrap()),
+            part(hyb_key_raw.clone())
+        )
+        .into_bytes();
+        let hyb_input = format!(
+            r#"{{"export":{},"anchor":{},"trusted_key":{},"trusted_checkpoint":{}}}"#,
+            part(encoded(&export).unwrap()),
+            part(encoded(&hyb_cur).unwrap()),
+            part(hyb_key_raw.clone()),
+            part(hyb_pin.clone())
+        )
+        .into_bytes();
+        assert!(matches!(
+            verify_checkpoint_event(&hyb_input, &hyb_pin, &hyb_key_raw, &wanted),
+            Err(E::Integrity("trust-public-anchor-hybrid-refused"))
+        ));
+        let (cls_cp, cls_key) = classical_anchor(&prefix, at(10));
+        let (cls_cur, _) = classical_anchor(&export, at(11));
+        let cls_key_raw = encoded(&cls_key).unwrap();
+        let cls_pin = format!(
+            r#"{{"anchor":{},"trusted_key":{}}}"#,
+            part(encoded(&cls_cp).unwrap()),
+            part(cls_key_raw.clone())
+        )
+        .into_bytes();
+        let cls_input = format!(
+            r#"{{"export":{},"anchor":{},"trusted_key":{},"trusted_checkpoint":{}}}"#,
+            part(encoded(&export).unwrap()),
+            part(encoded(&cls_cur).unwrap()),
+            part(cls_key_raw.clone()),
+            part(cls_pin.clone())
+        )
+        .into_bytes();
+        assert!(matches!(
+            verify_checkpoint_event(&cls_input, &cls_pin, &cls_key_raw, &wanted),
+            Err(E::Integrity("trust-public-anchor-prequantum-refused"))
+        ));
         verify_checkpoint_event(&input, &pin, &key_raw, &wanted).unwrap();
     }
 
     #[test]
-    fn new_anchors_are_hybrid_and_say_so() {
+    fn new_anchors_are_strict_ml_dsa_65_and_say_so() {
         let export = export();
-        let (private, key) = hybrid_key();
-        assert!(key.is_hybrid());
+        let (private, key) = pq_key();
+        assert!(key.is_post_quantum());
+        assert_eq!(
+            URL_SAFE_NO_PAD.decode(&key.public_key).unwrap().len(),
+            PUBLIC_KEY_BYTES
+        );
         let anchor = sign(&export, &key, 1, &private, at(10)).unwrap();
-        assert_eq!((anchor.schema_version, anchor.domain.as_str()), (2, DOMAIN));
-        assert_eq!(URL_SAFE_NO_PAD.decode(&anchor.signature).unwrap().len(), hybrid::SIGNATURE_BYTES);
+        assert_eq!((anchor.schema_version, anchor.domain.as_str()), (3, DOMAIN));
+        assert_eq!(
+            URL_SAFE_NO_PAD.decode(&anchor.signature).unwrap().len(),
+            SIGNATURE_BYTES
+        );
         let v = verdict(&export, &anchor, &key, None).unwrap();
-        assert_eq!((v["verified"].clone(), v["signature_algorithm"].clone(), v["post_quantum"].clone()), (true.into(), hybrid::ALGORITHM.into(), true.into()));
+        assert_eq!(
+            (
+                v["verified"].clone(),
+                v["signature_algorithm"].clone(),
+                v["post_quantum"].clone()
+            ),
+            (true.into(), ALGORITHM.into(), true.into())
+        );
     }
 
     #[test]
-    fn pre_rule_history_stays_checkable_and_is_labelled_classical() {
+    fn historical_classical_and_hybrid_records_stay_readable_in_registry_without_rights() {
         let export = export();
-        let (anchor, key) = classical_anchor(&export, at(10));
-        assert!(!key.is_hybrid());
-        key.validate().unwrap();
-        let v = verdict(&export, &anchor, &key, None).unwrap();
-        assert_eq!((v["verified"].clone(), v["signature_algorithm"].clone(), v["post_quantum"].clone()), (true.into(), "ed25519".into(), false.into()));
-        // History is still protected against tampering.
-        let mut altered = anchor.clone();
-        altered.sequence += 1;
-        assert!(verdict(&export, &altered, &key, None).is_err());
-    }
+        let (classical, mut classical_key) = classical_anchor(&export, at(10));
+        let (hybrid, mut hybrid_key) = hybrid_anchor(&export, at(10));
+        let (private, pq_record) = pq_key();
 
-    #[test]
-    fn a_classical_key_never_signs_again() {
-        let export = export();
-        let (_, classical) = classical_anchor(&export, at(10));
-        let (private, _) = hybrid_key();
-        assert!(matches!(sign(&export, &classical, 1, &private, at(10)), Err(E::Authorization)));
-    }
+        assert!(!classical_key.is_post_quantum());
+        assert!(!hybrid_key.is_post_quantum());
+        assert!(pq_record.is_post_quantum());
 
-    #[test]
-    fn schema_and_key_shape_cannot_be_mixed() {
-        let export = export();
-        let (private, hybrid_record) = hybrid_key();
-        let hybrid_anchor = sign(&export, &hybrid_record, 1, &private, at(10)).unwrap();
-        let (classical, classical_record) = classical_anchor(&export, at(10));
-        // A classical signature presented under the current schema and domain.
-        let mut relabelled = classical.clone();
-        relabelled.schema_version = 2;
-        relabelled.domain = DOMAIN.into();
-        // A hybrid anchor presented as pre-rule history.
-        let mut downgraded = hybrid_anchor.clone();
-        downgraded.schema_version = 1;
-        downgraded.domain = DOMAIN_CLASSICAL.into();
-        for (anchor, key) in [(&relabelled, &classical_record), (&downgraded, &hybrid_record), (&classical, &hybrid_record), (&hybrid_anchor, &classical_record)] {
-            assert!(verdict(&export, anchor, key, None).is_err());
-        }
-    }
+        // Neither historical classical nor historical hybrid can sign.
+        assert!(matches!(
+            sign(&export, &classical_key, 1, &private, at(10)),
+            Err(E::Authorization)
+        ));
+        assert!(matches!(
+            sign(&export, &hybrid_key, 1, &private, at(10)),
+            Err(E::Authorization)
+        ));
 
-    #[test]
-    fn a_hybrid_anchor_bridges_a_classical_checkpoint_and_closes_the_way_back() {
-        let export = export();
-        let (old_anchor, old_key) = classical_anchor(&export, at(10));
-        let (private, key) = hybrid_key();
-        let bridge = sign(&export, &key, 1, &private, at(20)).unwrap();
-        let classical_checkpoint = || Checkpoint { anchor: old_anchor.clone(), trusted_key: old_key.clone() };
-        let hybrid_checkpoint = || Checkpoint { anchor: bridge.clone(), trusted_key: key.clone() };
+        // Neither historical classical nor historical hybrid verifies as active authority.
+        assert!(matches!(
+            verdict(&export, &classical, &classical_key, None),
+            Err(E::Integrity("trust-public-anchor-prequantum-refused"))
+        ));
+        assert!(matches!(
+            verdict(&export, &hybrid, &hybrid_key, None),
+            Err(E::Integrity("trust-public-anchor-hybrid-refused"))
+        ));
 
-        // Bridge: the hybrid anchor is verified against the classical checkpoint.
-        let v = verdict(&export, &bridge, &key, Some(classical_checkpoint())).unwrap();
-        assert_eq!((v["checkpoint_verified"].clone(), v["post_quantum"].clone()), (true.into(), true.into()));
-        // Way back closed: a classical anchor after a hybrid checkpoint refuses.
-        let error = verdict(&export, &old_anchor, &old_key, Some(hybrid_checkpoint())).unwrap_err();
-        assert!(matches!(error, E::Integrity("trust-public-anchor-classical-after-hybrid")));
-
-        // Same rule through retention.
-        // Exact export bytes: passing them through a JSON value would reorder
-        // nested raw contexts and change what was signed.
-        let input = |anchor: &PublicAnchor, key: &PublicKey| {
-            let part = |bytes: Vec<u8>| String::from_utf8(bytes).unwrap();
-            format!(
-                "{{\"export\":{},\"anchor\":{},\"trusted_key\":{}}}",
-                part(encoded(&export).unwrap()), part(encoded(anchor).unwrap()), part(encoded(key).unwrap())
-            )
-            .into_bytes()
+        // Persisted Registry preserves retired historical records and their key_id digests.
+        classical_key.status = "retired".into();
+        classical_key.retired_at = Some(stamp(at(5)).unwrap());
+        hybrid_key.status = "retired".into();
+        hybrid_key.retired_at = Some(stamp(at(6)).unwrap());
+        let mut keys = BTreeMap::new();
+        keys.insert(classical_key.key_id.clone(), classical_key.clone());
+        keys.insert(hybrid_key.key_id.clone(), hybrid_key.clone());
+        keys.insert(pq_record.key_id.clone(), pq_record.clone());
+        let registry = Registry {
+            schema_version: 1,
+            revision: 3,
+            keys,
         };
-        let mut retention = PublicCheckpointRetention::default();
-        assert_eq!(retention.retain(&input(&old_anchor, &old_key), &encoded(&old_key).unwrap()).unwrap(), CheckpointUpdate::Advanced);
-        // Same sequence, yet the hybrid anchor replaces the classical checkpoint.
-        assert_eq!(retention.retain(&input(&bridge, &key), &encoded(&key).unwrap()).unwrap(), CheckpointUpdate::Advanced);
-        assert_eq!(retention.retain(&input(&bridge, &key), &encoded(&key).unwrap()).unwrap(), CheckpointUpdate::Unchanged);
-        let error = retention.retain(&input(&old_anchor, &old_key), &encoded(&old_key).unwrap()).unwrap_err();
-        assert!(matches!(error, E::Integrity("trust-public-anchor-classical-after-hybrid")));
+        registry.validate().unwrap();
+        assert_eq!(registry.keys.len(), 3);
+        assert!(registry.keys.contains_key(&classical_key.key_id));
+        assert!(registry.keys.contains_key(&hybrid_key.key_id));
+        assert!(registry.keys.contains_key(&pq_record.key_id));
+    }
+
+    #[test]
+    fn schema_and_key_shape_cannot_be_mixed_or_downgraded() {
+        let export = export();
+        let (private, pq_record) = pq_key();
+        let pq_anchor = sign(&export, &pq_record, 1, &private, at(10)).unwrap();
+        let (classical, classical_record) = classical_anchor(&export, at(10));
+        let (hybrid, hybrid_record) = hybrid_anchor(&export, at(10));
+
+        let mut classical_relabelled = classical.clone();
+        classical_relabelled.schema_version = 3;
+        classical_relabelled.domain = DOMAIN.into();
+        assert!(matches!(
+            verdict(&export, &classical_relabelled, &classical_record, None),
+            Err(E::Integrity("trust-public-anchor-prequantum-refused"))
+        ));
+
+        let mut hybrid_relabelled = hybrid.clone();
+        hybrid_relabelled.schema_version = 3;
+        hybrid_relabelled.domain = DOMAIN.into();
+        assert!(matches!(
+            verdict(&export, &hybrid_relabelled, &hybrid_record, None),
+            Err(E::Integrity("trust-public-anchor-hybrid-refused"))
+        ));
+
+        let mut downgraded_v2 = pq_anchor.clone();
+        downgraded_v2.schema_version = 2;
+        downgraded_v2.domain = DOMAIN_HYBRID.into();
+        assert!(matches!(
+            verdict(&export, &downgraded_v2, &pq_record, None),
+            Err(E::Integrity("trust-public-anchor-hybrid-refused"))
+        ));
+
+        let mut downgraded_v1 = pq_anchor.clone();
+        downgraded_v1.schema_version = 1;
+        downgraded_v1.domain = DOMAIN_CLASSICAL.into();
+        assert!(matches!(
+            verdict(&export, &downgraded_v1, &pq_record, None),
+            Err(E::Integrity("trust-public-anchor-prequantum-refused"))
+        ));
+
+        // Classical and hybrid checkpoints cannot bridge into a PQ anchor.
+        let classical_cp = Checkpoint {
+            anchor: classical,
+            trusted_key: classical_record,
+        };
+        let hybrid_cp = Checkpoint {
+            anchor: hybrid,
+            trusted_key: hybrid_record,
+        };
+        assert!(matches!(
+            verdict(&export, &pq_anchor, &pq_record, Some(classical_cp)),
+            Err(E::Integrity("trust-public-anchor-prequantum-refused"))
+        ));
+        assert!(matches!(
+            verdict(&export, &pq_anchor, &pq_record, Some(hybrid_cp)),
+            Err(E::Integrity("trust-public-anchor-hybrid-refused"))
+        ));
     }
 }
