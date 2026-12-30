@@ -187,7 +187,7 @@ fn agent_stop_is_idempotent_atomic_and_recovers_without_termination_claim() {
             .code(),
         "agent-clock-invalid"
     );
-    db.execute_batch("PRAGMA user_version=38;").unwrap();
+    db.execute_batch("PRAGMA user_version=39;").unwrap();
     assert_eq!(
         execute_agent_stop(&mut db, "mismatch", at)
             .unwrap_err()
