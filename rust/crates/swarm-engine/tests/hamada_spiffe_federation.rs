@@ -62,7 +62,7 @@ fn enabled_policy(domains: &[&str], audience: &str) -> SpiffeFederationPolicy {
 }
 
 // ---------------------------------------------------------------------------
-// Minimal deterministic DER X.509 v3 certificate builder (strict ML-DSA-65)
+// Minimal deterministic DER X.509 v3 certificate builder (mandatory hybrid Ed25519 + ML-DSA-65)
 // ---------------------------------------------------------------------------
 
 fn der_tlv(tag: u8, content: &[u8]) -> Vec<u8> {
@@ -419,7 +419,10 @@ fn hamada_spiffe_hybrid_x509_svid_mandate_refusal_and_post_expiry_audit() {
     }
     assert_eq!(recipient.closures, 0);
 
-    // 4. Classical ECDSA X.509-SVID AND single-algorithm ML-DSA-65 X.509-SVID MUST refuse with zero closure.
+    // 4. Classical ECDSA X.509-SVID, single-algorithm ML-DSA-65 X.509-SVID,
+    //    AND 1-bit corrupted Ed25519-only / ML-DSA-65-only halves on a valid
+    //    hybrid X.509-SVID leaf signature (and root CA self-signature) MUST
+    //    refuse with zero closure.
     let classical_fake_der = der_seq(&[
         der_seq(&[der_integer_u64(1)]),
         der_seq(&[der_oid(&[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02])]), // ecdsa-with-SHA256
@@ -430,9 +433,16 @@ fn hamada_spiffe_hybrid_x509_svid_mandate_refusal_and_post_expiry_audit() {
         der_seq(&[der_oid(&[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12])]), // id-ml-dsa-65 alone
         der_bit_string(&vec![0xab; 3309]),
     ]);
+    let mut leaf_ed_bad = holder_leaf_der.clone();
+    let leaf_sig_offset = leaf_ed_bad.len() - 3373;
+    leaf_ed_bad[leaf_sig_offset] ^= 0x01; // flip 1 bit in Ed25519 half only
+    let mut leaf_pq_bad = holder_leaf_der.clone();
+    leaf_pq_bad[leaf_sig_offset + 64] ^= 0x01; // flip 1 bit in ML-DSA-65 half only
     for (pid, fake_der) in [
         ("prop-classical-x509", classical_fake_der),
         ("prop-mldsa-only-x509", pq_only_fake_der),
+        ("prop-hybrid-x509-ed-bitflip", leaf_ed_bad),
+        ("prop-hybrid-x509-pq-bitflip", leaf_pq_bad),
     ] {
         let bad_svid = PresentedSvid::X509Svid {
             leaf_der_base64: base64::engine::general_purpose::STANDARD.encode(&fake_der),
@@ -458,6 +468,28 @@ fn hamada_spiffe_hybrid_x509_svid_mandate_refusal_and_post_expiry_audit() {
                 ..
             }
         ));
+    }
+    // Root CA self-signature corrupted in Ed25519 half alone or ML-DSA-65 half alone MUST fail bundle validation.
+    let root_sig_offset = root_ca_der.len() - 3373;
+    for flip_offset in [root_sig_offset, root_sig_offset + 64] {
+        let mut bad_root = root_ca_der.clone();
+        bad_root[flip_offset] ^= 0x01;
+        let bad_bundle = SpiffeTrustBundle {
+            trust_domain: "swarm.example.org".into(),
+            bundle_version: "bundle-bad-root".into(),
+            x509_root_authorities_der_base64: vec![
+                base64::engine::general_purpose::STANDARD.encode(&bad_root),
+            ],
+            jwt_signing_keys: Vec::new(),
+            revoked_x509_serials_hex: Vec::new(),
+            revoked_jwt_kids: Vec::new(),
+            issued_at: "2026-12-28T00:00:00Z".into(),
+            refresh_hint_seconds: None,
+        };
+        assert_eq!(
+            bad_bundle.validate().unwrap_err().code(),
+            "spiffe-bundle-root-signature-invalid"
+        );
     }
 
     // 5. Expired SVID, wrong SPIFFE ID, multi-URI SAN -> refused.

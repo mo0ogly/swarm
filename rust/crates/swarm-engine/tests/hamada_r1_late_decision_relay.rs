@@ -287,7 +287,7 @@ fn hamada_a1_local_identity_digest_signature_freshness_and_authority_separation(
     ));
     assert_eq!(recipient.closure_count("work-a1", "scope-1"), 0);
 
-    // 3. Valid strict ML-DSA-65 signature from known local principal WITHOUT authority -> refused
+    // 3. Valid mandatory hybrid Ed25519+ML-DSA-65 signature from known local principal WITHOUT authority -> refused
     //    (verified identity != business right to close).
     let p_unauthorized = make_proposal(
         "prop-a1-unauth",
@@ -1737,7 +1737,7 @@ fn hamada_r4_revocation_order_duplicate_policy_conflict_authority_and_late_propo
         assert_eq!(version, LATE_DECISION_STORE_SCHEMA_VERSION);
     }
 
-    // 1. Setup local strict ML-DSA-65 identities: old holder, deputy, outsider, and dedicated revocation authority.
+    // 1. Setup local mandatory hybrid Ed25519+ML-DSA-65 identities: old holder, deputy, outsider, and dedicated revocation authority.
     let (mut registry, old_key, deputy_key, outsider_key) = setup_registry();
     let authority_key = key(55);
     let second_deputy_key = key(66);

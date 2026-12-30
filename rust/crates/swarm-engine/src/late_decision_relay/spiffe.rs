@@ -518,8 +518,9 @@ pub struct VerifiedFederatedAuthorship {
     pub svid: VerifiedSvidClaims,
 }
 
-/// Caller-supplied registry of strict-PQ federated SPIFFE bindings, trust
-/// bundles, and optional legacy local registry (never accepted for federated ops).
+/// Caller-supplied registry of mandatory hybrid `Ed25519 + ML-DSA-65`
+/// federated SPIFFE bindings, trust bundles, and optional local hybrid registry
+/// (never accepted for federated ops).
 #[derive(Clone, Debug, Default)]
 pub struct FederatedIdentityRegistry {
     local: LocalIdentityRegistry,
@@ -547,7 +548,8 @@ impl FederatedIdentityRegistry {
         &self.local
     }
 
-    /// Register a validated strict-PQ [`SpiffeTrustBundle`] for its trust domain.
+    /// Register a validated mandatory hybrid `Ed25519 + ML-DSA-65`
+    /// [`SpiffeTrustBundle`] for its trust domain.
     pub fn register_bundle(&mut self, bundle: SpiffeTrustBundle) -> Result<(), LateDecisionError> {
         bundle.validate()?;
         if let Some(existing) = self.bundles.get(&bundle.trust_domain) {
@@ -560,7 +562,8 @@ impl FederatedIdentityRegistry {
         Ok(())
     }
 
-    /// Register a validated injective strict-PQ [`SpiffePrincipalBinding`].
+    /// Register a validated injective mandatory hybrid `Ed25519 + ML-DSA-65`
+    /// [`SpiffePrincipalBinding`].
     pub fn register_binding(
         &mut self,
         binding: SpiffePrincipalBinding,

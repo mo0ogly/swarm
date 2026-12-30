@@ -296,7 +296,7 @@ pub struct SpiffeTrustBundleRecord {
 }
 
 /// Persisted injective binding between a Swarm `principal_id`, a workload
-/// `spiffe_id`, and its strict `ML-DSA-65` key digest (`_LD 11`).
+/// `spiffe_id`, and its mandatory hybrid `Ed25519 + ML-DSA-65` key digest (`_LD 11`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SpiffePrincipalBindingRecord {
     /// Swarm principal identifier.
@@ -305,7 +305,8 @@ pub struct SpiffePrincipalBindingRecord {
     pub spiffe_id: String,
     /// Lowercase trust domain.
     pub trust_domain: String,
-    /// SHA3-512 hex digest of the pinned 1952-byte `ML-DSA-65` verifying key.
+    /// SHA3-512 hex digest of the pinned 1984-byte mandatory hybrid
+    /// `Ed25519 + ML-DSA-65` verifying key.
     pub pq_key_sha3_512: String,
     /// RFC 3339 timestamp when the binding was recorded.
     pub bound_at: String,
@@ -1748,8 +1749,9 @@ impl LateDecisionRelayStore {
     /// Authorize and perform a verified read of a preserved evidence piece (`HAMADA-A3`).
     ///
     /// # Access control
-    /// 1. Validates `request` structure and verifies its strict `ML-DSA-65`
-    ///    signature against `registry`. Unauthenticated, classical/hybrid, or
+    /// 1. Validates `request` structure and verifies its mandatory hybrid
+    ///    `Ed25519 + ML-DSA-65` signature against `registry`. Unauthenticated,
+    ///    single-algorithm (`Ed25519`-only or `ML-DSA-65`-only), or
     ///    bad-signature attempts targeting an existing piece are durably audited
     ///    as unauthorized before returning the error.
     /// 2. Checks that the verified reader is currently authorized on the piece's
@@ -2257,8 +2259,9 @@ impl LateDecisionRelayStore {
     /// Enforces cryptographic authority separation, single generation transition
     /// across duplicate deliveries, and explicit conflict detection when the same
     /// `order_id` is reused with a different `policy_version` or modified payload:
-    /// - Verifies the issuer's strict `ML-DSA-65` signature against `registry`
-    ///   (refusing classical/hybrid keys and signatures with zero effect) before
+    /// - Verifies the issuer's mandatory hybrid `Ed25519 + ML-DSA-65` signature
+    ///   against `registry` (refusing single-algorithm `Ed25519`-only and
+    ///   `ML-DSA-65`-only keys and signatures with zero effect) before
     ///   touching durable state; unpinned or invalidly signed orders fail with
     ///   zero state mutation and never reserve `order_id`.
     /// - If `order_id` was already applied:
@@ -3088,8 +3091,9 @@ impl LateDecisionRelayStore {
         )
     }
 
-    /// Persist an injective strict-PQ [`SpiffePrincipalBinding`] (`principal_id <-> spiffe_id`
-    /// plus `ML-DSA-65` key digest) (`_LD 11`).
+    /// Persist an injective mandatory hybrid `Ed25519 + ML-DSA-65`
+    /// [`SpiffePrincipalBinding`] (`principal_id <-> spiffe_id` plus hybrid key
+    /// digest) (`_LD 11`).
     ///
     /// Idempotent when the exact active binding already exists; refuses
     /// conflicting `spiffe_id`, conflicting PQ key digest, or silent
@@ -3232,8 +3236,9 @@ impl LateDecisionRelayStore {
         )
     }
 
-    /// List persisted strict-PQ federated provenance records for `record_id`
-    /// (`proposal_id`, `piece_id`, or `order_id`).
+    /// List persisted mandatory hybrid `Ed25519 + ML-DSA-65` federated
+    /// provenance records for `record_id` (`proposal_id`, `piece_id`, or
+    /// `order_id`).
     ///
     /// Returns an empty list on read-only v2 stores without failing `no such table`.
     pub fn list_federated_auth_provenance(
@@ -3274,10 +3279,11 @@ impl LateDecisionRelayStore {
         )
     }
 
-    /// Submit a strict-PQ (`ML-DSA-65`) federated proposal enforcing the
-    /// persisted [`crate::SpiffeFederationPolicy`], verified `ML-DSA-65` SVID,
-    /// persisted non-revoked binding, mandate checks, and provenance logging
-    /// inside a **single atomic SQLite `IMMEDIATE` transaction** (`_LD 11`).
+    /// Submit a mandatory hybrid (`Ed25519 + ML-DSA-65`) federated proposal
+    /// enforcing the persisted [`crate::SpiffeFederationPolicy`], verified
+    /// mandatory hybrid `Ed25519 + ML-DSA-65` SVID, persisted non-revoked
+    /// binding, mandate checks, and provenance logging inside a **single atomic
+    /// SQLite `IMMEDIATE` transaction** (`_LD 11`).
     #[allow(clippy::too_many_arguments)]
     pub fn submit_federated_proposal(
         &mut self,
@@ -3296,7 +3302,7 @@ impl LateDecisionRelayStore {
         let canonical_digest = proposal.canonical_request_digest(evidence_bytes)?;
         let env = &proposal.envelope;
 
-        // Enforce persisted policy & strict-PQ SVID + envelope signature before write tx.
+        // Enforce persisted policy & mandatory hybrid Ed25519+ML-DSA-65 SVID + envelope signature before write tx.
         let verified_auth = verify_federated_proposal(
             proposal,
             evidence_bytes,

@@ -610,11 +610,12 @@ impl PublicCheckpointRetention {
         self.latest.as_ref().map(|value| value.anchor.sequence)
     }
 
-    /// Retain a verified pure `ML-DSA-65` export only if it preserves the retained
-    /// prefix. The separately supplied key must exactly match the proof's public
-    /// record. Classical (`v1`) and hybrid (`v2`) anchors or checkpoints refuse
-    /// and leave the retained checkpoint untouched. A same-sequence replay leaves
-    /// the first retained checkpoint in place and reports `Unchanged`.
+    /// Retain a verified mandatory hybrid `Ed25519 + ML-DSA-65` (`v2`) export
+    /// only if it preserves the retained prefix. The separately supplied key
+    /// must exactly match the proof's public record. Classical (`v1`) and
+    /// `ML-DSA-65`-only (`v3`) anchors or checkpoints refuse and leave the
+    /// retained checkpoint untouched. A same-sequence replay leaves the first
+    /// retained checkpoint in place and reports `Unchanged`.
     pub fn retain(&mut self, raw: &[u8], trusted_key: &[u8]) -> Result<CheckpointUpdate, E> {
         let input: VerifyInput = decode(raw)?;
         let key: PublicKey = decode(trusted_key)?;

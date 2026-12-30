@@ -66,7 +66,7 @@ fn signing_config() -> Value {
         "schema_version": 1,
         "event_id": "pq-strict-signing-config",
         "expected_revision": 0,
-        "reason": "Isolated strict post-quantum public evidence regression",
+        "reason": "Isolated mandatory hybrid Ed25519+ML-DSA-65 public evidence regression",
         "policy": {
             "mandate_ttl_seconds": 3600,
             "unknown_reconcile_seconds": 0,
@@ -89,7 +89,7 @@ fn key_change(id: &str, revision: u64, key: &str) -> Value {
         "schema_version": 1,
         "event_id": id,
         "expected_registry_revision": revision,
-        "reason": "Isolated strict post-quantum key lifecycle",
+        "reason": "Isolated mandatory hybrid Ed25519+ML-DSA-65 key lifecycle",
         "key_id": key
     })
 }

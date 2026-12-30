@@ -394,7 +394,8 @@ impl SpiffeWorkloadApiClient {
 }
 
 /// Convert a fetched [`WorkloadX509Svid`] into a [`super::spiffe::PresentedSvid`]
-/// and [`super::spiffe::SpiffeTrustBundle`] for offline strict-PQ verification.
+/// and [`super::spiffe::SpiffeTrustBundle`] for offline mandatory hybrid
+/// `Ed25519 + ML-DSA-65` verification.
 pub fn workload_x509_to_presented_and_bundle(
     svid: &WorkloadX509Svid,
     bundle_version: &str,

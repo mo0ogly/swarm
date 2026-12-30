@@ -582,7 +582,8 @@ impl NativeHttpService {
     }
 
     /// `POST /api/v1/late-decision/revocation/apply` — apply a signed R4
-    /// revocation order under pinned local strict `ML-DSA-65` keys.
+    /// revocation order under pinned local mandatory hybrid
+    /// `Ed25519 + ML-DSA-65` keys.
     ///
     /// Returns `200 OK` on `Applied` or `Duplicate`, and `409 Conflict` with
     /// the complete structured JSON conflict document on `PolicyVersionConflict`

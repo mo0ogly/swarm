@@ -487,7 +487,7 @@ fn hamada_cli_r4_revocation_duplicate_policy_conflict_and_authority() {
     assert_eq!(pre_json["relay_initialized"], false);
     assert!(!relay_path.exists(), "read-only show must not create relay DB");
 
-    // Build strict post-quantum ML-DSA-65 signing key for rev-auth.
+    // Build mandatory hybrid Ed25519 + ML-DSA-65 signing key for rev-auth.
     let auth_key = HybridSigningKey::from_master_seed(&[11u8; 32]);
     let auth_id = LocalPrincipalIdentity::new("rev-auth", auth_key.verifying_key()).unwrap();
     let auth_wire = PinnedPrincipalKeyWire::from_identity(&auth_id);

@@ -931,7 +931,7 @@ fn hamada_http_a4_metrics_and_symlink_safety_status_500() {
             let rj: Value = serde_json::from_slice(reply.response.body()).unwrap();
             assert_eq!(
                 rj["error"], expected_code,
-                "expected strict PQ refusal code {expected_code} for {label}, got {rj}"
+                "expected mandatory hybrid refusal code {expected_code} for {label}, got {rj}"
             );
         }
     }
