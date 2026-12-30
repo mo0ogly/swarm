@@ -26,9 +26,10 @@ use super::{
     },
     spiffe::{
         verify_federated_proposal, verify_federated_read, verify_federated_receipt,
-        verify_federated_revocation, FederatedIdentityRegistry, PqSignedDecisionProposal,
-        PqSignedDeputyReceipt, PqSignedReadRequest, PqSignedRevocationOrder, PresentedSvid,
-        SpiffePrincipalBinding, SpiffeTrustBundle, VerifiedSvidClaims, AUTH_SCHEME_SPIFFE_PQ,
+        verify_federated_revocation, FederatedIdentityRegistry, HybridSignedDecisionProposal,
+        HybridSignedDeputyReceipt, HybridSignedReadRequest, HybridSignedRevocationOrder,
+        PresentedSvid, SpiffePrincipalBinding, SpiffeTrustBundle, VerifiedSvidClaims,
+        AUTH_SCHEME_SPIFFE_HYBRID,
     },
     LateDecisionError,
 };
@@ -323,7 +324,7 @@ pub struct FederatedAuthProvenanceRecord {
     pub record_id: String,
     /// Verified Swarm `principal_id`.
     pub principal_id: String,
-    /// Authentication scheme identifier (`spiffe-svid+ml-dsa-65-strict`).
+    /// Authentication scheme identifier (`spiffe-svid+ed25519-ml-dsa-65`).
     pub auth_scheme: String,
     /// Verified workload SPIFFE ID URI.
     pub spiffe_id: String,
@@ -585,12 +586,16 @@ pub enum RefusalReason {
     ScopeAlreadyClosed,
     /// Attached evidence bytes do not match `envelope.evidence_digest`.
     EvidenceDigestMismatch,
-    /// Classical (`Ed25519`) or hybrid (`ed25519+ml-dsa-65`) signature refused
-    /// under the strict post-quantum (`ML-DSA-65`) mandate.
-    PreQuantumOrHybridRefused,
+    /// Single-algorithm (`Ed25519`-only or `ML-DSA-65`-only) signature refused
+    /// under the mandatory hybrid `Ed25519 + ML-DSA-65` decision.
+    SingleAlgorithmRefused,
+    /// Historical refusal tag persisted under the superseded Dec 28 morning
+    /// strict-only rule; preserved read-only so existing SQLite rows remain
+    /// readable without conferring any current right.
+    HistoricalPreQuantumOrHybridRefused,
     /// Author principal is not pinned in the local identity registry.
     UnknownPrincipal,
-    /// Strict `ML-DSA-65` signature verification failed.
+    /// Mandatory hybrid `Ed25519 + ML-DSA-65` signature verification failed.
     SignatureInvalid,
     /// Presented SPIFFE SVID failed structural or cryptographic validation.
     SvidInvalid,
@@ -619,7 +624,8 @@ impl RefusalReason {
             Self::ProposalExpired => "proposal_expired",
             Self::ScopeAlreadyClosed => "scope_already_closed",
             Self::EvidenceDigestMismatch => "evidence_digest_mismatch",
-            Self::PreQuantumOrHybridRefused => "pre_quantum_or_hybrid_refused",
+            Self::SingleAlgorithmRefused => "single_algorithm_refused",
+            Self::HistoricalPreQuantumOrHybridRefused => "pre_quantum_or_hybrid_refused",
             Self::UnknownPrincipal => "unknown_principal",
             Self::SignatureInvalid => "signature_invalid",
             Self::SvidInvalid => "svid_invalid",
@@ -652,7 +658,8 @@ impl RefusalReason {
             "proposal_expired" => Ok(Self::ProposalExpired),
             "scope_already_closed" => Ok(Self::ScopeAlreadyClosed),
             "evidence_digest_mismatch" => Ok(Self::EvidenceDigestMismatch),
-            "pre_quantum_or_hybrid_refused" => Ok(Self::PreQuantumOrHybridRefused),
+            "single_algorithm_refused" => Ok(Self::SingleAlgorithmRefused),
+            "pre_quantum_or_hybrid_refused" => Ok(Self::HistoricalPreQuantumOrHybridRefused),
             "unknown_principal" => Ok(Self::UnknownPrincipal),
             "signature_invalid" => Ok(Self::SignatureInvalid),
             "svid_invalid" => Ok(Self::SvidInvalid),
@@ -1457,7 +1464,8 @@ impl LateDecisionRelayStore {
                 };
             }
 
-            // Step 2 (A1): Verify evidence content digest and pinned local strict ML-DSA-65 signature.
+            // Step 2 (A1): Verify evidence content digest and pinned local mandatory
+            // hybrid Ed25519 + ML-DSA-65 signature.
             // Content integrity and authorship NEVER establish closure authority.
             let mandate_opt = load_mandate_on(&tx, &env.work_id, &env.scope_id)?;
             let current_generation = mandate_opt.as_ref().map_or(0, |m| m.generation);
@@ -1468,25 +1476,7 @@ impl LateDecisionRelayStore {
             let auth = match proposal.verify_content_and_signature(evidence_bytes, registry) {
                 Ok(auth) => auth,
                 Err(failure) => {
-                    let reason = match failure {
-                        ProposalAuthFailure::EvidenceDigestMismatch => {
-                            RefusalReason::EvidenceDigestMismatch
-                        }
-                        ProposalAuthFailure::PreQuantumOrHybridRefused => {
-                            RefusalReason::PreQuantumOrHybridRefused
-                        }
-                        ProposalAuthFailure::UnknownPrincipal => RefusalReason::UnknownPrincipal,
-                        ProposalAuthFailure::SignatureInvalid => RefusalReason::SignatureInvalid,
-                        ProposalAuthFailure::SvidInvalid => RefusalReason::SvidInvalid,
-                        ProposalAuthFailure::SvidExpired => RefusalReason::SvidExpired,
-                        ProposalAuthFailure::SvidRevoked => RefusalReason::SvidRevoked,
-                        ProposalAuthFailure::SvidTrustDomainUnknown => {
-                            RefusalReason::SvidTrustDomainUnknown
-                        }
-                        ProposalAuthFailure::SvidIdentityMismatch => {
-                            RefusalReason::SvidIdentityMismatch
-                        }
-                    };
+                    let reason = map_proposal_auth_failure(failure);
                     return persist_refusal_on(
                         &tx,
                         env,
@@ -3291,7 +3281,7 @@ impl LateDecisionRelayStore {
     #[allow(clippy::too_many_arguments)]
     pub fn submit_federated_proposal(
         &mut self,
-        proposal: &PqSignedDecisionProposal,
+        proposal: &HybridSignedDecisionProposal,
         evidence_bytes: &[u8],
         presented_svid: &PresentedSvid,
         evaluated_at: &str,
@@ -3636,12 +3626,12 @@ impl LateDecisionRelayStore {
         }
     }
 
-    /// Apply a strict-PQ (`ML-DSA-65`) federated revocation order atomically
-    /// inside a single `IMMEDIATE` transaction, enforcing `policy` and persisted
-    /// binding status (`_LD 11`).
+    /// Apply a mandatory hybrid (`Ed25519 + ML-DSA-65`) federated revocation order
+    /// atomically inside a single `IMMEDIATE` transaction, enforcing `policy` and
+    /// persisted binding status (`_LD 11`).
     pub fn apply_federated_revocation_order(
         &mut self,
-        order: &PqSignedRevocationOrder,
+        order: &HybridSignedRevocationOrder,
         presented_svid: &PresentedSvid,
         received_at: &str,
         policy: &crate::SpiffeFederationPolicy,
@@ -3957,11 +3947,11 @@ impl LateDecisionRelayStore {
         finish_tx(tx, result)
     }
 
-    /// Read a preserved evidence piece with strict-PQ (`ML-DSA-65`) federated
-    /// authentication, recording audit and provenance atomically (`_LD 11`).
+    /// Read a preserved evidence piece with mandatory hybrid (`Ed25519 + ML-DSA-65`)
+    /// federated authentication, recording audit and provenance atomically (`_LD 11`).
     pub fn read_federated_evidence_piece(
         &mut self,
-        request: &PqSignedReadRequest,
+        request: &HybridSignedReadRequest,
         presented_svid: &PresentedSvid,
         policy: &crate::SpiffeFederationPolicy,
         registry: &FederatedIdentityRegistry,
@@ -4056,11 +4046,11 @@ impl LateDecisionRelayStore {
         }
     }
 
-    /// Confirm a deputy handover receipt with strict-PQ (`ML-DSA-65`) federated
-    /// authentication, persisting receipt and provenance atomically (`_LD 11`).
+    /// Confirm a deputy handover receipt with mandatory hybrid (`Ed25519 + ML-DSA-65`)
+    /// federated authentication, persisting receipt and provenance atomically (`_LD 11`).
     pub fn confirm_federated_deputy_receipt(
         &mut self,
-        receipt: &PqSignedDeputyReceipt,
+        receipt: &HybridSignedDeputyReceipt,
         presented_svid: &PresentedSvid,
         policy: &crate::SpiffeFederationPolicy,
         registry: &FederatedIdentityRegistry,
@@ -4160,7 +4150,7 @@ fn store_user_version_on(conn: &Connection) -> Result<i64, LateDecisionError> {
 fn map_proposal_auth_failure(failure: ProposalAuthFailure) -> RefusalReason {
     match failure {
         ProposalAuthFailure::EvidenceDigestMismatch => RefusalReason::EvidenceDigestMismatch,
-        ProposalAuthFailure::PreQuantumOrHybridRefused => RefusalReason::PreQuantumOrHybridRefused,
+        ProposalAuthFailure::SingleAlgorithmRefused => RefusalReason::SingleAlgorithmRefused,
         ProposalAuthFailure::UnknownPrincipal => RefusalReason::UnknownPrincipal,
         ProposalAuthFailure::SignatureInvalid => RefusalReason::SignatureInvalid,
         ProposalAuthFailure::SvidInvalid => RefusalReason::SvidInvalid,
@@ -4223,7 +4213,7 @@ fn insert_federated_provenance_on(
                 operation_kind,
                 record_id,
                 principal_id,
-                AUTH_SCHEME_SPIFFE_PQ,
+                AUTH_SCHEME_SPIFFE_HYBRID,
                 &svid.spiffe_id,
                 &svid.trust_domain,
                 svid.svid_kind.as_str(),

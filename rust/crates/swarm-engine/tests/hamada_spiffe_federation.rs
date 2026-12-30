@@ -1,8 +1,10 @@
 //! Integration tests for `_LD 11 · APEX · Hamada · SPIFFE & identité fédérée`
-//! under Swarm Rust's strict post-quantum mandate (`AGENTS.md`, 28 Dec 2026):
-//! - Strict `ML-DSA-65` (FIPS 204) X.509-SVID & JWT-SVID end-to-end verification
-//! - Zero-effect refusals of classical (ECDSA/Ed25519), hybrid (`ed25519+ml-dsa-65`),
-//!   and downgraded chains
+//! under Swarm Rust's corrected mandatory hybrid decision (`AGENTS.md`, 28 Dec 2026):
+//! - Mandatory hybrid `Ed25519 + ML-DSA-65` (FIPS 204) X.509-SVID & JWT-SVID
+//!   end-to-end verification (both signatures mandatory over the exact same
+//!   domain-separated bytes)
+//! - Zero-effect refusals of classical-only (`ECDSA`/`Ed25519`), `ML-DSA-65`-only,
+//!   corrupted-half, cross-payload spliced, and downgraded chains
 //! - Persisted `EngineSettings` v57 `SpiffeFederationPolicy` runtime enforcement
 //! - Additive SQLite v2 → v3 migration + read-only v2 compatibility (`spiffe-status`)
 //! - Native HTTP/2 gRPC SPIFFE Workload API client over UDS with true open
@@ -18,13 +20,14 @@ use swarm_engine::late_decision_relay::spiffe_workload_api::{
 };
 use swarm_engine::late_decision_relay::{
     sha3_512_hex, BusinessRecipient, DecisionProposalEnvelope, DeputyReceiptEnvelope,
-    EvidenceReadEnvelope, FederatedIdentityRegistry, JwtSvidAlgorithm,
-    LateDecisionRelayStore, PqSignedDecisionProposal, PqSignedDeputyReceipt, PqSignedReadRequest,
-    PqSignedRevocationOrder, PqSigningKey, PqVerifyingKey, PresentedSvid, ProposalAction,
-    ProposalOutcome, RefusalReason, RevocationOrderEnvelope, RevocationOutcome, SpiffeJwkKey,
-    SpiffePrincipalBinding, SpiffeTrustBundle, SpiffeWorkloadApiClient, SvidKind,
+    EvidenceReadEnvelope, FederatedIdentityRegistry, HybridSignedDecisionProposal,
+    HybridSignedDeputyReceipt, HybridSignedReadRequest, HybridSignedRevocationOrder,
+    HybridSigningKey, HybridVerifyingKey, JwtSvidAlgorithm, LateDecisionRelayStore, PresentedSvid,
+    ProposalAction, ProposalOutcome, RefusalReason, RevocationOrderEnvelope, RevocationOutcome,
+    SpiffeJwkKey, SpiffePrincipalBinding, SpiffeTrustBundle, SpiffeWorkloadApiClient, SvidKind,
     WorkloadApiConfig, WorkloadJwtSvid, WorkloadX509Svid, WorkloadX509SvidResponse,
-    AUTH_SCHEME_SPIFFE_PQ, LATE_DECISION_STORE_SCHEMA_VERSION, OID_ML_DSA_65,
+    AUTH_SCHEME_SPIFFE_HYBRID, LATE_DECISION_STORE_SCHEMA_VERSION, OID_HYBRID_ED25519_ML_DSA_65,
+    SPIFFE_JWT_SVID_SIGNATURE_DOMAIN, SPIFFE_X509_SVID_SIGNATURE_DOMAIN,
 };
 use swarm_engine::SpiffeFederationPolicy;
 use tempfile::tempdir;
@@ -113,36 +116,36 @@ fn der_cn_name(cn: &str) -> Vec<u8> {
     der_seq(&[der_tlv(0x31, &atv)])
 }
 
-fn der_ml_dsa_65_alg() -> Vec<u8> {
-    der_seq(&[der_oid(OID_ML_DSA_65)])
+fn der_hybrid_alg() -> Vec<u8> {
+    der_seq(&[der_oid(OID_HYBRID_ED25519_ML_DSA_65)])
 }
 
-fn der_ml_dsa_65_spki(pub_key: &PqVerifyingKey) -> Vec<u8> {
-    der_seq(&[der_ml_dsa_65_alg(), der_bit_string(&pub_key.to_bytes())])
+fn der_hybrid_spki(pub_key: &HybridVerifyingKey) -> Vec<u8> {
+    der_seq(&[der_hybrid_alg(), der_bit_string(&pub_key.to_bytes())])
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_pq_x509_cert(
+fn build_hybrid_x509_cert(
     serial: u64,
     issuer_cn: &str,
     subject_cn: &str,
     not_before_utc: &str,
     not_after_utc: &str,
-    subject_pub: &PqVerifyingKey,
+    subject_pub: &HybridVerifyingKey,
     is_ca: bool,
     uri_sans: &[&str],
-    signer: &PqSigningKey,
+    signer: &HybridSigningKey,
 ) -> Vec<u8> {
     let version = der_tlv(0xa0, &der_integer_u64(2));
     let serial_der = der_integer_u64(serial);
-    let sig_alg = der_ml_dsa_65_alg();
+    let sig_alg = der_hybrid_alg();
     let issuer = der_cn_name(issuer_cn);
     let validity = der_seq(&[
         der_tlv(0x17, not_before_utc.as_bytes()),
         der_tlv(0x17, not_after_utc.as_bytes()),
     ]);
     let subject = der_cn_name(subject_cn);
-    let spki = der_ml_dsa_65_spki(subject_pub);
+    let spki = der_hybrid_spki(subject_pub);
 
     let mut exts = Vec::new();
     let bc_val = if is_ca {
@@ -179,96 +182,100 @@ fn build_pq_x509_cert(
         spki,
         exts_wrapped,
     ]);
-    let sig = signer.sign_raw(&tbs).expect("sign ml-dsa-65 tbs");
+    let sig = signer
+        .sign(SPIFFE_X509_SVID_SIGNATURE_DOMAIN, &tbs)
+        .expect("sign hybrid ed25519+ml-dsa-65 tbs");
     der_seq(&[tbs, sig_alg, der_bit_string(&sig)])
 }
 
-fn make_pq_jwt(kid: &str, claims: &serde_json::Value, signer: &PqSigningKey) -> String {
-    let header = serde_json::json!({ "alg": "ML-DSA-65", "kid": kid, "typ": "JWT" });
+fn make_hybrid_jwt(kid: &str, claims: &serde_json::Value, signer: &HybridSigningKey) -> String {
+    let header = serde_json::json!({ "alg": "Ed25519+ML-DSA-65", "kid": kid, "typ": "JWT" });
     let h = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .encode(serde_json::to_vec(&header).unwrap());
     let p = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .encode(serde_json::to_vec(claims).unwrap());
     let signing_input = format!("{h}.{p}");
-    let sig = signer.sign_raw(signing_input.as_bytes()).unwrap();
+    let sig = signer
+        .sign(SPIFFE_JWT_SVID_SIGNATURE_DOMAIN, signing_input.as_bytes())
+        .unwrap();
     let s = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&sig);
     format!("{signing_input}.{s}")
 }
 
 #[test]
-fn hamada_spiffe_strict_pq_x509_svid_mandate_refusal_and_post_expiry_audit() {
+fn hamada_spiffe_hybrid_x509_svid_mandate_refusal_and_post_expiry_audit() {
     let dir = tempdir().unwrap();
-    let db_path = dir.path().join("relay-pq.sqlite3");
+    let db_path = dir.path().join("relay-hybrid.sqlite3");
     let mut store = LateDecisionRelayStore::open(&db_path).unwrap();
 
-    // 0. Strict PQ key guards: classical Ed25519 (32 B) and hybrid ed25519+ml-dsa-65 (1984 B) MUST be refused.
+    // 0. Mandatory hybrid key guards: single-algorithm Ed25519 (32 B) AND ML-DSA-65-only (1952 B) MUST be refused.
     assert_eq!(
-        PqVerifyingKey::from_bytes(&[0x42; 32]).unwrap_err().code(),
-        "spiffe-pq-hybrid-or-classical-refused"
+        HybridVerifyingKey::from_bytes(&[0x42; 32]).unwrap_err().code(),
+        "spiffe-hybrid-single-algorithm-refused"
     );
     assert_eq!(
-        PqVerifyingKey::from_bytes(&[0x99; 1984])
+        HybridVerifyingKey::from_bytes(&[0x99; 1952])
             .unwrap_err()
             .code(),
-        "spiffe-pq-hybrid-or-classical-refused"
+        "spiffe-hybrid-single-algorithm-refused"
     );
 
-    // 1. Build strict ML-DSA-65 Root CA + leaf X.509-SVIDs.
-    let ca_pq = PqSigningKey::from_seed(&[0x01; 32]);
-    let holder_pq = PqSigningKey::from_seed(&[0x11; 32]);
-    let deputy_pq = PqSigningKey::from_seed(&[0x22; 32]);
+    // 1. Build mandatory hybrid Ed25519 + ML-DSA-65 Root CA + leaf X.509-SVIDs.
+    let ca_key = HybridSigningKey::from_master_seed(&[0x01; 32]);
+    let holder_key = HybridSigningKey::from_master_seed(&[0x11; 32]);
+    let deputy_key = HybridSigningKey::from_master_seed(&[0x22; 32]);
 
-    let root_ca_der = build_pq_x509_cert(
+    let root_ca_der = build_hybrid_x509_cert(
         1,
-        "swarm-pq-root-ca",
-        "swarm-pq-root-ca",
+        "swarm-hybrid-root-ca",
+        "swarm-hybrid-root-ca",
         "260101000000Z",
         "271231235959Z",
-        &ca_pq.verifying_key(),
+        &ca_key.verifying_key(),
         true,
         &[],
-        &ca_pq,
+        &ca_key,
     );
     let holder_spiffe = "spiffe://swarm.example.org/workload/holder-old";
     let deputy_spiffe = "spiffe://swarm.example.org/workload/deputy-new";
 
-    let holder_leaf_der = build_pq_x509_cert(
+    let holder_leaf_der = build_hybrid_x509_cert(
         0x101,
-        "swarm-pq-root-ca",
+        "swarm-hybrid-root-ca",
         "holder-old",
         "261228000000Z",
         "261228120000Z",
-        &holder_pq.verifying_key(),
+        &holder_key.verifying_key(),
         false,
         &[holder_spiffe],
-        &ca_pq,
+        &ca_key,
     );
-    let deputy_leaf_der = build_pq_x509_cert(
+    let deputy_leaf_der = build_hybrid_x509_cert(
         0x102,
-        "swarm-pq-root-ca",
+        "swarm-hybrid-root-ca",
         "deputy-new",
         "261228000000Z",
         "261228120000Z",
-        &deputy_pq.verifying_key(),
+        &deputy_key.verifying_key(),
         false,
         &[deputy_spiffe],
-        &ca_pq,
+        &ca_key,
     );
-    let multi_san_leaf_der = build_pq_x509_cert(
+    let multi_san_leaf_der = build_hybrid_x509_cert(
         0x103,
-        "swarm-pq-root-ca",
+        "swarm-hybrid-root-ca",
         "holder-old",
         "261228000000Z",
         "261228120000Z",
-        &holder_pq.verifying_key(),
+        &holder_key.verifying_key(),
         false,
         &[holder_spiffe, deputy_spiffe],
-        &ca_pq,
+        &ca_key,
     );
 
     let bundle = SpiffeTrustBundle {
         trust_domain: "swarm.example.org".into(),
-        bundle_version: "pq-bundle-v1".into(),
+        bundle_version: "hybrid-bundle-v1".into(),
         x509_root_authorities_der_base64: vec![
             base64::engine::general_purpose::STANDARD.encode(&root_ca_der),
         ],
@@ -280,10 +287,10 @@ fn hamada_spiffe_strict_pq_x509_svid_mandate_refusal_and_post_expiry_audit() {
     };
 
     let holder_binding =
-        SpiffePrincipalBinding::new("holder-old", holder_spiffe, holder_pq.verifying_key())
+        SpiffePrincipalBinding::new("holder-old", holder_spiffe, holder_key.verifying_key())
             .unwrap();
     let deputy_binding =
-        SpiffePrincipalBinding::new("deputy-new", deputy_spiffe, deputy_pq.verifying_key())
+        SpiffePrincipalBinding::new("deputy-new", deputy_spiffe, deputy_key.verifying_key())
             .unwrap();
 
     store
@@ -314,14 +321,14 @@ fn hamada_spiffe_strict_pq_x509_svid_mandate_refusal_and_post_expiry_audit() {
         leaf_der_base64: base64::engine::general_purpose::STANDARD.encode(&deputy_leaf_der),
         intermediates_der_base64: Vec::new(),
     };
-    let evidence = b"strict-pq-federated-evidence";
+    let evidence = b"mandatory-hybrid-federated-evidence";
 
     // 2. Policy enforcement: disabled EngineSettings v57 policy refuses with zero mutation.
     let disabled_policy = SpiffeFederationPolicy {
         enabled: false,
         ..policy.clone()
     };
-    let prop_disabled = PqSignedDecisionProposal::sign(
+    let prop_disabled = HybridSignedDecisionProposal::sign(
         DecisionProposalEnvelope {
             schema_version: 1,
             proposal_id: "prop-policy-off".into(),
@@ -335,7 +342,7 @@ fn hamada_spiffe_strict_pq_x509_svid_mandate_refusal_and_post_expiry_audit() {
             expires_at: "2026-12-28T11:30:00Z".into(),
             reason: "must fail when v57 policy is disabled".into(),
         },
-        &holder_pq,
+        &holder_key,
     )
     .unwrap();
     let mut recipient = CountingRecipient { closures: 0 };
@@ -356,66 +363,108 @@ fn hamada_spiffe_strict_pq_x509_svid_mandate_refusal_and_post_expiry_audit() {
     );
     assert_eq!(recipient.closures, 0);
 
-    // 3. Hybrid ed25519+ml-dsa-65 signature (3373 B) MUST be refused with zero closure.
-    let mut hybrid_downgrade = prop_disabled.clone();
-    hybrid_downgrade.envelope.proposal_id = "prop-hybrid-refused".into();
-    hybrid_downgrade.signature_bytes = vec![0xaa; 3373];
-    let out_hyb = store
-        .submit_federated_proposal(
-            &hybrid_downgrade,
-            evidence,
-            &holder_svid,
-            "2026-12-28T10:00:00Z",
-            &policy,
-            &registry,
-            &mut recipient,
-        )
-        .unwrap();
-    assert!(matches!(
-        out_hyb,
-        ProposalOutcome::Refused {
-            reason: RefusalReason::PreQuantumOrHybridRefused,
-            ..
-        }
-    ));
+    // 3. Single-algorithm (Ed25519 64 B, ML-DSA-65 3309 B), corrupted Ed25519 half alone,
+    //    corrupted ML-DSA-65 half alone, and cross-payload splice MUST all refuse with zero closure.
+    let valid_ed_flip = HybridSignedDecisionProposal::sign(
+        DecisionProposalEnvelope {
+            proposal_id: "prop-ed-flip".into(),
+            ..prop_disabled.envelope.clone()
+        },
+        &holder_key,
+    )
+    .unwrap();
+    let mut sig_ed_flip = valid_ed_flip.signature_bytes.clone();
+    sig_ed_flip[0] ^= 0x01;
+
+    let valid_pq_flip = HybridSignedDecisionProposal::sign(
+        DecisionProposalEnvelope {
+            proposal_id: "prop-pq-flip".into(),
+            ..prop_disabled.envelope.clone()
+        },
+        &holder_key,
+    )
+    .unwrap();
+    let mut sig_pq_flip = valid_pq_flip.signature_bytes.clone();
+    sig_pq_flip[64] ^= 0x01;
+
+    let mut sig_spliced = Vec::with_capacity(3373);
+    sig_spliced.extend_from_slice(&valid_ed_flip.signature_bytes[..64]);
+    sig_spliced.extend_from_slice(&valid_pq_flip.signature_bytes[64..]);
+
+    for (pid, bad_sig, expected_reason) in [
+        ("prop-ed-only-refused", vec![0xaa; 64], RefusalReason::SingleAlgorithmRefused),
+        ("prop-mldsa-only-refused", vec![0xbb; 3309], RefusalReason::SingleAlgorithmRefused),
+        ("prop-ed-flip", sig_ed_flip, RefusalReason::SignatureInvalid),
+        ("prop-pq-flip", sig_pq_flip, RefusalReason::SignatureInvalid),
+        ("prop-spliced", sig_spliced, RefusalReason::SignatureInvalid),
+    ] {
+        let mut bad_prop = prop_disabled.clone();
+        bad_prop.envelope.proposal_id = pid.into();
+        bad_prop.signature_bytes = bad_sig;
+        let out_bad = store
+            .submit_federated_proposal(
+                &bad_prop,
+                evidence,
+                &holder_svid,
+                "2026-12-28T10:00:00Z",
+                &policy,
+                &registry,
+                &mut recipient,
+            )
+            .unwrap();
+        assert!(
+            matches!(out_bad, ProposalOutcome::Refused { reason, .. } if reason == expected_reason),
+            "pid={pid}: got {out_bad:?}"
+        );
+    }
     assert_eq!(recipient.closures, 0);
 
-    // 4. Classical ECDSA X.509-SVID (non-ML-DSA-65 OID) MUST be refused with zero closure.
+    // 4. Classical ECDSA X.509-SVID AND single-algorithm ML-DSA-65 X.509-SVID MUST refuse with zero closure.
     let classical_fake_der = der_seq(&[
         der_seq(&[der_integer_u64(1)]),
         der_seq(&[der_oid(&[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02])]), // ecdsa-with-SHA256
         der_bit_string(&[0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01]),
     ]);
-    let classical_svid = PresentedSvid::X509Svid {
-        leaf_der_base64: base64::engine::general_purpose::STANDARD.encode(&classical_fake_der),
-        intermediates_der_base64: Vec::new(),
-    };
-    let mut classical_prop = prop_disabled.clone();
-    classical_prop.envelope.proposal_id = "prop-classical-x509".into();
-    let out_cls = store
-        .submit_federated_proposal(
-            &classical_prop,
-            evidence,
-            &classical_svid,
-            "2026-12-28T10:00:00Z",
-            &policy,
-            &registry,
-            &mut recipient,
-        )
-        .unwrap();
-    assert!(matches!(
-        out_cls,
-        ProposalOutcome::Refused {
-            reason: RefusalReason::SvidInvalid,
-            ..
-        }
-    ));
+    let pq_only_fake_der = der_seq(&[
+        der_seq(&[der_integer_u64(1)]),
+        der_seq(&[der_oid(&[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12])]), // id-ml-dsa-65 alone
+        der_bit_string(&vec![0xab; 3309]),
+    ]);
+    for (pid, fake_der) in [
+        ("prop-classical-x509", classical_fake_der),
+        ("prop-mldsa-only-x509", pq_only_fake_der),
+    ] {
+        let bad_svid = PresentedSvid::X509Svid {
+            leaf_der_base64: base64::engine::general_purpose::STANDARD.encode(&fake_der),
+            intermediates_der_base64: Vec::new(),
+        };
+        let mut bad_prop = prop_disabled.clone();
+        bad_prop.envelope.proposal_id = pid.into();
+        let out_bad = store
+            .submit_federated_proposal(
+                &bad_prop,
+                evidence,
+                &bad_svid,
+                "2026-12-28T10:00:00Z",
+                &policy,
+                &registry,
+                &mut recipient,
+            )
+            .unwrap();
+        assert!(matches!(
+            out_bad,
+            ProposalOutcome::Refused {
+                reason: RefusalReason::SvidInvalid,
+                ..
+            }
+        ));
+    }
 
     // 5. Expired SVID, wrong SPIFFE ID, multi-URI SAN -> refused.
     let mut exp_prop = prop_disabled.clone();
     exp_prop.envelope.proposal_id = "prop-expired".into();
     exp_prop.envelope.expires_at = "2026-12-28T20:00:00Z".into();
-    let exp_prop = PqSignedDecisionProposal::sign(exp_prop.envelope, &holder_pq).unwrap();
+    let exp_prop = HybridSignedDecisionProposal::sign(exp_prop.envelope, &holder_key).unwrap();
     assert!(matches!(
         store
             .submit_federated_proposal(
@@ -440,7 +489,7 @@ fn hamada_spiffe_strict_pq_x509_svid_mandate_refusal_and_post_expiry_audit() {
     };
     let mut multi_prop = prop_disabled.clone();
     multi_prop.envelope.proposal_id = "prop-multi-san".into();
-    let multi_prop = PqSignedDecisionProposal::sign(multi_prop.envelope, &holder_pq).unwrap();
+    let multi_prop = HybridSignedDecisionProposal::sign(multi_prop.envelope, &holder_key).unwrap();
     assert!(matches!(
         store
             .submit_federated_proposal(
@@ -459,7 +508,7 @@ fn hamada_spiffe_strict_pq_x509_svid_mandate_refusal_and_post_expiry_audit() {
         }
     ));
 
-    // 6. Positive post-relay strict-PQ flow: stale proposal -> preserved piece -> deputy federated read & receipt.
+    // 6. Positive post-relay mandatory-hybrid flow: stale proposal -> preserved piece -> deputy federated read & receipt.
     store
         .relay_scope_mandate(
             "work-1",
@@ -470,10 +519,10 @@ fn hamada_spiffe_strict_pq_x509_svid_mandate_refusal_and_post_expiry_audit() {
             &[],
         )
         .unwrap();
-    let stale_prop = PqSignedDecisionProposal::sign(
+    let stale_prop = HybridSignedDecisionProposal::sign(
         DecisionProposalEnvelope {
             schema_version: 1,
-            proposal_id: "prop-stale-pq".into(),
+            proposal_id: "prop-stale-hybrid".into(),
             work_id: "work-1".into(),
             scope_id: "scope-1".into(),
             author_principal_id: "holder-old".into(),
@@ -484,7 +533,7 @@ fn hamada_spiffe_strict_pq_x509_svid_mandate_refusal_and_post_expiry_audit() {
             expires_at: "2026-12-28T11:30:00Z".into(),
             reason: "late closure after relay".into(),
         },
-        &holder_pq,
+        &holder_key,
     )
     .unwrap();
     let piece_id = match store
@@ -508,7 +557,7 @@ fn hamada_spiffe_strict_pq_x509_svid_mandate_refusal_and_post_expiry_audit() {
     };
     assert_eq!(recipient.closures, 0);
 
-    let read_req = PqSignedReadRequest::sign(
+    let read_req = HybridSignedReadRequest::sign(
         EvidenceReadEnvelope {
             piece_id: piece_id.clone(),
             work_id: "work-1".into(),
@@ -516,7 +565,7 @@ fn hamada_spiffe_strict_pq_x509_svid_mandate_refusal_and_post_expiry_audit() {
             reader_principal_id: "deputy-new".into(),
             requested_at: "2026-12-28T10:12:00Z".into(),
         },
-        &deputy_pq,
+        &deputy_key,
     )
     .unwrap();
     let read = store
@@ -527,9 +576,9 @@ fn hamada_spiffe_strict_pq_x509_svid_mandate_refusal_and_post_expiry_audit() {
     store
         .begin_handover_delivery(&piece_id, "deputy-new", "2026-12-28T10:13:00Z")
         .unwrap();
-    let receipt = PqSignedDeputyReceipt::sign(
+    let receipt = HybridSignedDeputyReceipt::sign(
         DeputyReceiptEnvelope {
-            receipt_id: "rcpt-pq-1".into(),
+            receipt_id: "rcpt-hybrid-1".into(),
             piece_id: piece_id.clone(),
             work_id: "work-1".into(),
             scope_id: "scope-1".into(),
@@ -538,7 +587,7 @@ fn hamada_spiffe_strict_pq_x509_svid_mandate_refusal_and_post_expiry_audit() {
             deputy_principal_id: "deputy-new".into(),
             received_at: "2026-12-28T10:14:00Z".into(),
         },
-        &deputy_pq,
+        &deputy_key,
     )
     .unwrap();
     store
@@ -547,9 +596,9 @@ fn hamada_spiffe_strict_pq_x509_svid_mandate_refusal_and_post_expiry_audit() {
 
     store.close().unwrap();
     let reopened = LateDecisionRelayStore::open_readonly(&db_path).unwrap();
-    let prop_prov = reopened.list_federated_auth_provenance("prop-stale-pq").unwrap();
+    let prop_prov = reopened.list_federated_auth_provenance("prop-stale-hybrid").unwrap();
     assert_eq!(prop_prov.len(), 1);
-    assert_eq!(prop_prov[0].auth_scheme, AUTH_SCHEME_SPIFFE_PQ);
+    assert_eq!(prop_prov[0].auth_scheme, AUTH_SCHEME_SPIFFE_HYBRID);
     assert_eq!(prop_prov[0].spiffe_id, holder_spiffe);
     assert_eq!(prop_prov[0].svid_kind, SvidKind::X509Svid.as_str());
     let piece_prov = reopened.list_federated_auth_provenance(&piece_id).unwrap();
@@ -558,32 +607,32 @@ fn hamada_spiffe_strict_pq_x509_svid_mandate_refusal_and_post_expiry_audit() {
 }
 
 #[test]
-fn hamada_spiffe_strict_pq_jwt_svid_and_r4_revocation_order() {
+fn hamada_spiffe_hybrid_jwt_svid_and_r4_revocation_order() {
     let dir = tempdir().unwrap();
-    let db_path = dir.path().join("relay-jwt-pq.sqlite3");
+    let db_path = dir.path().join("relay-jwt-hybrid.sqlite3");
     let mut store = LateDecisionRelayStore::open(&db_path).unwrap();
 
-    let jwt_issuer_pq = PqSigningKey::from_seed(&[0x55; 32]);
-    let auth_pq = PqSigningKey::from_seed(&[0x33; 32]);
+    let jwt_issuer_key = HybridSigningKey::from_master_seed(&[0x55; 32]);
+    let auth_key = HybridSigningKey::from_master_seed(&[0x33; 32]);
     let auth_spiffe = "spiffe://corp.example.org/authority/revoker-1";
 
     let bundle = SpiffeTrustBundle {
         trust_domain: "corp.example.org".into(),
-        bundle_version: "jwt-pq-v1".into(),
+        bundle_version: "jwt-hybrid-v1".into(),
         x509_root_authorities_der_base64: Vec::new(),
         jwt_signing_keys: vec![SpiffeJwkKey {
-            kid: "pq-key-2026-01".into(),
-            alg: JwtSvidAlgorithm::MlDsa65,
+            kid: "hyb-key-2026-01".into(),
+            alg: JwtSvidAlgorithm::Ed25519MlDsa65,
             public_key_base64: base64::engine::general_purpose::STANDARD
-                .encode(jwt_issuer_pq.verifying_key().to_bytes()),
+                .encode(jwt_issuer_key.verifying_key().to_bytes()),
         }],
         revoked_x509_serials_hex: Vec::new(),
-        revoked_jwt_kids: vec!["pq-key-revoked".into()],
+        revoked_jwt_kids: vec!["hyb-key-revoked".into()],
         issued_at: "2026-12-28T00:00:00Z".into(),
         refresh_hint_seconds: Some(60),
     };
     let auth_binding =
-        SpiffePrincipalBinding::new("rev-auth-1", auth_spiffe, auth_pq.verifying_key()).unwrap();
+        SpiffePrincipalBinding::new("rev-auth-1", auth_spiffe, auth_key.verifying_key()).unwrap();
     store
         .record_spiffe_principal_binding(&auth_binding, "2026-12-28T09:00:00Z")
         .unwrap();
@@ -600,10 +649,10 @@ fn hamada_spiffe_strict_pq_jwt_svid_and_r4_revocation_order() {
         .grant_revocation_authority("work-r4", "scope-r4", "rev-auth-1", "2026-12-28T09:05:00Z")
         .unwrap();
 
-    let order = PqSignedRevocationOrder::sign(
+    let order = HybridSignedRevocationOrder::sign(
         RevocationOrderEnvelope {
             schema_version: 1,
-            order_id: "rev-pq-1".into(),
+            order_id: "rev-hyb-1".into(),
             work_id: "work-r4".into(),
             scope_id: "scope-r4".into(),
             authority_principal_id: "rev-auth-1".into(),
@@ -614,14 +663,14 @@ fn hamada_spiffe_strict_pq_jwt_svid_and_r4_revocation_order() {
             extra_authorized_readers: Vec::new(),
             issued_at: "2026-12-28T10:00:00Z".into(),
         },
-        &auth_pq,
+        &auth_key,
     )
     .unwrap();
 
-    // Classical/hybrid/downgraded JWT algs + crit header MUST all be refused with zero effect.
-    for bad_alg in ["ES256", "EdDSA", "RS256", "none", "ed25519+ml-dsa-65"] {
+    // Classical/single-algorithm/downgraded JWT algs (including ML-DSA-65 alone!) + crit header MUST refuse.
+    for bad_alg in ["ES256", "EdDSA", "RS256", "none", "ML-DSA-65"] {
         let h = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
-            serde_json::to_vec(&serde_json::json!({"alg": bad_alg, "kid": "pq-key-2026-01"}))
+            serde_json::to_vec(&serde_json::json!({"alg": bad_alg, "kid": "hyb-key-2026-01"}))
                 .unwrap(),
         );
         let p = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
@@ -643,13 +692,13 @@ fn hamada_spiffe_strict_pq_jwt_svid_and_r4_revocation_order() {
                 )
                 .unwrap_err()
                 .code(),
-            "spiffe-jwt-non-pq-alg-refused",
+            "spiffe-jwt-non-hybrid-alg-refused",
             "alg={bad_alg}"
         );
     }
 
     let crit_h = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
-        serde_json::to_vec(&serde_json::json!({"alg": "ML-DSA-65", "kid": "pq-key-2026-01", "crit": ["exp"]}))
+        serde_json::to_vec(&serde_json::json!({"alg": "Ed25519+ML-DSA-65", "kid": "hyb-key-2026-01", "crit": ["exp"]}))
             .unwrap(),
     );
     let crit_jwt = PresentedSvid::JwtSvid {
@@ -670,17 +719,49 @@ fn hamada_spiffe_strict_pq_jwt_svid_and_r4_revocation_order() {
         "spiffe-jwt-crit-unsupported"
     );
 
-    // Valid strict ML-DSA-65 JWT-SVID + ML-DSA-65 revocation order -> Applied + Duplicate + Revoked binding.
-    let valid_jwt = make_pq_jwt(
-        "pq-key-2026-01",
+    // Valid mandatory hybrid Ed25519 + ML-DSA-65 JWT-SVID + corrupted half refusals.
+    let valid_jwt = make_hybrid_jwt(
+        "hyb-key-2026-01",
         &serde_json::json!({
             "sub": auth_spiffe,
             "aud": ["swarm-late-decision"],
             "exp": 1798459200i64,
             "iat": 1798440000i64
         }),
-        &jwt_issuer_pq,
+        &jwt_issuer_key,
     );
+    // Flip 1 bit in Ed25519 half and 1 bit in ML-DSA-65 half of JWT signature -> refused.
+    let jwt_parts: Vec<&str> = valid_jwt.split('.').collect();
+    let jwt_sig_raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(jwt_parts[2])
+        .unwrap();
+    for flip_idx in [0usize, 64usize] {
+        let mut flipped = jwt_sig_raw.clone();
+        flipped[flip_idx] ^= 0x01;
+        let bad_jwt = PresentedSvid::JwtSvid {
+            token: format!(
+                "{}.{}.{}",
+                jwt_parts[0],
+                jwt_parts[1],
+                base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&flipped)
+            ),
+            expected_audience: "swarm-late-decision".into(),
+        };
+        assert_eq!(
+            store
+                .apply_federated_revocation_order(
+                    &order,
+                    &bad_jwt,
+                    "2026-12-28T10:01:30Z",
+                    &policy,
+                    &registry,
+                )
+                .unwrap_err()
+                .code(),
+            "spiffe-jwt-signature-invalid"
+        );
+    }
+
     let presented_jwt = PresentedSvid::JwtSvid {
         token: valid_jwt,
         expected_audience: "swarm-late-decision".into(),
@@ -708,30 +789,30 @@ fn hamada_spiffe_strict_pq_jwt_svid_and_r4_revocation_order() {
 
     // Unauthorized federated principal reusing an existing order_id with conflicting policy_version
     // MUST be refused with UnauthorizedRevocation WITHOUT polluting revocation_conflicts.
-    let rogue_pq = PqSigningKey::from_seed(&[0x77; 32]);
+    let rogue_key = HybridSigningKey::from_master_seed(&[0x77; 32]);
     let rogue_spiffe = "spiffe://corp.example.org/authority/rogue-1";
     let rogue_binding =
-        SpiffePrincipalBinding::new("rogue-auth", rogue_spiffe, rogue_pq.verifying_key()).unwrap();
+        SpiffePrincipalBinding::new("rogue-auth", rogue_spiffe, rogue_key.verifying_key()).unwrap();
     store
         .record_spiffe_principal_binding(&rogue_binding, "2026-12-28T10:03:30Z")
         .unwrap();
     registry.register_binding(rogue_binding).unwrap();
     let rogue_jwt = PresentedSvid::JwtSvid {
-        token: make_pq_jwt(
-            "pq-key-2026-01",
+        token: make_hybrid_jwt(
+            "hyb-key-2026-01",
             &serde_json::json!({
                 "sub": rogue_spiffe,
                 "aud": ["swarm-late-decision"],
                 "exp": 1798459200i64
             }),
-            &jwt_issuer_pq,
+            &jwt_issuer_key,
         ),
         expected_audience: "swarm-late-decision".into(),
     };
-    let rogue_conflict = PqSignedRevocationOrder::sign(
+    let rogue_conflict = HybridSignedRevocationOrder::sign(
         RevocationOrderEnvelope {
             schema_version: 1,
-            order_id: "rev-pq-1".into(),
+            order_id: "rev-hyb-1".into(),
             work_id: "work-r4".into(),
             scope_id: "scope-r4".into(),
             authority_principal_id: "rogue-auth".into(),
@@ -742,7 +823,7 @@ fn hamada_spiffe_strict_pq_jwt_svid_and_r4_revocation_order() {
             extra_authorized_readers: Vec::new(),
             issued_at: "2026-12-28T10:03:40Z".into(),
         },
-        &rogue_pq,
+        &rogue_key,
     )
     .unwrap();
     assert_eq!(
@@ -758,16 +839,16 @@ fn hamada_spiffe_strict_pq_jwt_svid_and_r4_revocation_order() {
             .code(),
         "revocation-authority-not-granted"
     );
-    assert!(store.revocation_conflicts("rev-pq-1").unwrap().is_empty());
+    assert!(store.revocation_conflicts("rev-hyb-1").unwrap().is_empty());
 
     // Revoking persisted binding atomically blocks subsequent federated orders.
     assert!(store
         .revoke_spiffe_principal_binding("rev-auth-1", "2026-12-28T10:04:00Z")
         .unwrap());
-    let order2 = PqSignedRevocationOrder::sign(
+    let order2 = HybridSignedRevocationOrder::sign(
         RevocationOrderEnvelope {
             schema_version: 1,
-            order_id: "rev-pq-2".into(),
+            order_id: "rev-hyb-2".into(),
             work_id: "work-r4".into(),
             scope_id: "scope-r4".into(),
             authority_principal_id: "rev-auth-1".into(),
@@ -778,7 +859,7 @@ fn hamada_spiffe_strict_pq_jwt_svid_and_r4_revocation_order() {
             extra_authorized_readers: Vec::new(),
             issued_at: "2026-12-28T10:05:00Z".into(),
         },
-        &auth_pq,
+        &auth_key,
     )
     .unwrap();
     assert_eq!(
@@ -850,31 +931,31 @@ fn hamada_spiffe_workload_api_grpc_uds_streaming_and_security_guards() {
     let regular_file = dir.path().join("not-a-socket");
     std::fs::write(&regular_file, b"hello").unwrap();
 
-    let ca_pq = PqSigningKey::from_seed(&[0x61; 32]);
-    let agent_pq = PqSigningKey::from_seed(&[0x62; 32]);
+    let ca_key = HybridSigningKey::from_master_seed(&[0x61; 32]);
+    let agent_key = HybridSigningKey::from_master_seed(&[0x62; 32]);
     let workload_spiffe = "spiffe://uds.example.org/workload/agent-1";
 
-    let root_ca_der = build_pq_x509_cert(
+    let root_ca_der = build_hybrid_x509_cert(
         1,
-        "uds-pq-root-ca",
-        "uds-pq-root-ca",
+        "uds-hybrid-root-ca",
+        "uds-hybrid-root-ca",
         "260101000000Z",
         "271231235959Z",
-        &ca_pq.verifying_key(),
+        &ca_key.verifying_key(),
         true,
         &[],
-        &ca_pq,
+        &ca_key,
     );
-    let leaf_der = build_pq_x509_cert(
+    let leaf_der = build_hybrid_x509_cert(
         0x42,
-        "uds-pq-root-ca",
+        "uds-hybrid-root-ca",
         "agent-1",
         "261228000000Z",
         "261228120000Z",
-        &agent_pq.verifying_key(),
+        &agent_key.verifying_key(),
         false,
         &[workload_spiffe],
-        &ca_pq,
+        &ca_key,
     );
     let x509_resp = WorkloadX509SvidResponse {
         svids: vec![WorkloadX509Svid {
@@ -895,14 +976,14 @@ fn hamada_spiffe_workload_api_grpc_uds_streaming_and_security_guards() {
     assert!(!json_str.contains("x509_svid_key_der"));
 
     let x509_frame = encode_grpc_frame(&encode_x509_svid_response(&x509_resp)).unwrap();
-    let jwt_token = make_pq_jwt(
-        "uds-pq-kid-1",
+    let jwt_token = make_hybrid_jwt(
+        "uds-hyb-kid-1",
         &serde_json::json!({
             "sub": workload_spiffe,
             "aud": ["swarm-uds"],
             "exp": 1798459200i64
         }),
-        &ca_pq,
+        &ca_key,
     );
     let jwt_frame = encode_grpc_frame(&encode_jwt_svid_response(&[WorkloadJwtSvid {
         spiffe_id: workload_spiffe.into(),
@@ -1027,13 +1108,13 @@ fn hamada_spiffe_workload_api_grpc_uds_streaming_and_security_guards() {
         .unwrap();
 
         let binding =
-            SpiffePrincipalBinding::new("agent-1", workload_spiffe, agent_pq.verifying_key())
+            SpiffePrincipalBinding::new("agent-1", workload_spiffe, agent_key.verifying_key())
                 .unwrap();
         let mut registry = FederatedIdentityRegistry::new();
         registry.register_bundle(bundle).unwrap();
         registry.register_binding(binding.clone()).unwrap();
 
-        let db_path = dir.path().join("uds-pq-relay.sqlite3");
+        let db_path = dir.path().join("uds-hybrid-relay.sqlite3");
         let mut store = LateDecisionRelayStore::open(&db_path).unwrap();
         store
             .record_spiffe_principal_binding(&binding, "2026-12-28T09:50:00Z")
@@ -1041,11 +1122,11 @@ fn hamada_spiffe_workload_api_grpc_uds_streaming_and_security_guards() {
         store
             .register_scope("work-uds", "scope-uds", "agent-1", 1, 1, true)
             .unwrap();
-        let evidence = b"uds-fetched-pq-evidence";
-        let proposal = PqSignedDecisionProposal::sign(
+        let evidence = b"uds-fetched-hybrid-evidence";
+        let proposal = HybridSignedDecisionProposal::sign(
             DecisionProposalEnvelope {
                 schema_version: 1,
-                proposal_id: "prop-uds-pq-1".into(),
+                proposal_id: "prop-uds-hyb-1".into(),
                 work_id: "work-uds".into(),
                 scope_id: "scope-uds".into(),
                 author_principal_id: "agent-1".into(),
@@ -1054,9 +1135,9 @@ fn hamada_spiffe_workload_api_grpc_uds_streaming_and_security_guards() {
                 action: ProposalAction::CloseScope,
                 evidence_digest: sha3_512_hex(evidence),
                 expires_at: "2026-12-28T11:30:00Z".into(),
-                reason: "uds-sourced strict ML-DSA-65 x509 svid".into(),
+                reason: "uds-sourced mandatory hybrid Ed25519+ML-DSA-65 x509 svid".into(),
             },
-            &agent_pq,
+            &agent_key,
         )
         .unwrap();
         let mut recipient = CountingRecipient { closures: 0 };

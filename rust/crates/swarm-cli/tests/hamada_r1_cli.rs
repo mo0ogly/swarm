@@ -16,7 +16,7 @@ use std::{
 };
 use swarm_engine::{
     encode_planning_request, encode_request,
-    late_decision_relay::{PqSigningKey, REVOCATION_ORDER_SCHEMA_VERSION},
+    late_decision_relay::{HybridSigningKey, REVOCATION_ORDER_SCHEMA_VERSION},
     LocalPrincipalIdentity, PinnedPrincipalKeyWire, PlanningRequest, Request,
     RevocationOrderEnvelope, RootStore, SignedRevocationOrder, SignedRevocationOrderWire,
     SupervisorIdentity, SystemEnvironment, Work, WorkEnvironment,
@@ -488,7 +488,7 @@ fn hamada_cli_r4_revocation_duplicate_policy_conflict_and_authority() {
     assert!(!relay_path.exists(), "read-only show must not create relay DB");
 
     // Build strict post-quantum ML-DSA-65 signing key for rev-auth.
-    let auth_key = PqSigningKey::from_seed(&[11u8; 32]);
+    let auth_key = HybridSigningKey::from_master_seed(&[11u8; 32]);
     let auth_id = LocalPrincipalIdentity::new("rev-auth", auth_key.verifying_key()).unwrap();
     let auth_wire = PinnedPrincipalKeyWire::from_identity(&auth_id);
 
@@ -765,27 +765,30 @@ fn hamada_cli_a4_metrics_uninitialized_undefined_ratio_and_inverted_window() {
     assert!(m_out.status.success());
     let jm: Value = serde_json::from_slice(&m_out.stdout).unwrap();
     assert_eq!(jm["relay_initialized"], true);
-    assert_eq!(jm["authority"], "local-ml-dsa-65-strict");
+    assert_eq!(jm["authority"], "local-hybrid-ed25519-ml-dsa-65");
     assert_eq!(jm["metrics"]["stale_proposals"]["distinct_evaluated"], 0);
     assert!(jm["metrics"]["stale_proposals"]["stale_ratio"].is_null());
 
-    // Strict PQ guard on CLI revocation-apply: classical (32B/64B), hybrid (1984B/3373B),
-    // and degraded (1000B/256B) wire keys/signatures MUST be refused with zero state change,
-    // including a valid 1952B ML-DSA-65 key paired with classical/hybrid/degraded signatures.
+    // Mandatory hybrid guard on CLI revocation-apply: classical Ed25519-only (32B/64B),
+    // ML-DSA-65-only (1952B/3309B), and degraded (1000B/256B) wire keys/signatures MUST
+    // be refused with zero state change, including a valid 1984B hybrid key paired with
+    // single-algorithm or degraded signatures.
     let b64 = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
-    let valid_pq_key_b64 = b64(&PqSigningKey::from_seed(&[41u8; 32]).verifying_key().to_bytes());
+    let valid_hybrid_key_b64 = b64(&HybridSigningKey::from_master_seed(&[41u8; 32])
+        .verifying_key()
+        .to_bytes());
     for (name, key_b64, sig_b64, expected_code) in [
         (
             "classical-ed25519-key",
             b64(&[0x11u8; 32]),
             b64(&[0x44u8; 64]),
-            "local-pq-hybrid-or-classical-refused",
+            "local-hybrid-single-algorithm-refused",
         ),
         (
-            "hybrid-ed25519-mldsa65-key",
-            b64(&[0x22u8; 1984]),
-            b64(&[0x55u8; 3373]),
-            "local-pq-hybrid-or-classical-refused",
+            "mldsa65-only-key",
+            b64(&[0x22u8; 1952]),
+            b64(&[0x55u8; 3309]),
+            "local-hybrid-single-algorithm-refused",
         ),
         (
             "degraded-truncated-key",
@@ -794,20 +797,20 @@ fn hamada_cli_a4_metrics_uninitialized_undefined_ratio_and_inverted_window() {
             "identity-key-invalid",
         ),
         (
-            "valid-pq-key-classical-sig",
-            valid_pq_key_b64.clone(),
+            "valid-hybrid-key-classical-sig",
+            valid_hybrid_key_b64.clone(),
             b64(&[0x44u8; 64]),
-            "local-pq-hybrid-or-classical-refused",
+            "local-hybrid-single-algorithm-refused",
         ),
         (
-            "valid-pq-key-hybrid-sig",
-            valid_pq_key_b64.clone(),
-            b64(&[0x55u8; 3373]),
-            "local-pq-hybrid-or-classical-refused",
+            "valid-hybrid-key-mldsa65-only-sig",
+            valid_hybrid_key_b64.clone(),
+            b64(&[0x55u8; 3309]),
+            "local-hybrid-single-algorithm-refused",
         ),
         (
-            "valid-pq-key-degraded-sig",
-            valid_pq_key_b64,
+            "valid-hybrid-key-degraded-sig",
+            valid_hybrid_key_b64,
             b64(&[0x66u8; 256]),
             "revocation-signature-length-invalid",
         ),

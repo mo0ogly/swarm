@@ -1,20 +1,18 @@
-//! Strict post-quantum public evidence regression checks (`SWARM-TRUST-PQ-STRICT-R1`).
+//! Mandatory hybrid post-quantum public evidence regression checks
+//! (`Ed25519 + ML-DSA-65`, FIPS 204 — corrected decision of 28 Dec 2026).
 //!
 //! Covers the end-to-end `RootStore` + `verify_public_trust` /
 //! `verify_public_trust_checkpoint` / `PublicCheckpointRetention` contract:
-//! - Positive pure `ML-DSA-65` (FIPS 204) issuance (`schema_version: 3`,
-//!   `swarm-rust-public-evidence-v3`, 1952-byte public key, 3309-byte signature)
+//! - Positive mandatory hybrid `Ed25519 + ML-DSA-65` issuance (`schema_version: 2`,
+//!   `swarm-rust-public-evidence-v2`, 1984-byte public key, 3373-byte signature)
 //!   and independent checkpoint verification;
-//! - Zero-effect refusal of classical (`ed25519`, schema 1), hybrid
-//!   (`ed25519+ml-dsa-65`, schema 2), downgraded, relabelled, and tampered
-//!   anchors and checkpoints.
-//!
-//! Classical (`ed25519_dalek`) and hybrid (`swarm_hybrid_signature`) signers are
-//! used ONLY inside this negative-test harness to craft rejected attacker/legacy
-//! payloads; production public-evidence code never imports or invokes them.
+//! - Zero-effect refusal of classical (`ed25519`, schema 1), `ML-DSA-65`-only
+//!   (schema 3), corrupted Ed25519 half alone, corrupted ML-DSA-65 half alone,
+//!   cross-anchor spliced halves, downgraded, and relabelled anchors and checkpoints.
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use ed25519_dalek::Signer as _;
+use ml_dsa::{signature::Signer as _, Keypair as _, MlDsa65};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -22,10 +20,11 @@ use swarm_engine::{
     CheckpointUpdate, PublicCheckpointRetention, RootStore, SystemEnvironment,
 };
 
-const ML_DSA_65_PUBLIC_KEY_BYTES: usize = 1952;
-const ML_DSA_65_SIGNATURE_BYTES: usize = 3309;
-const DOMAIN_PQ_STRICT: &str = "swarm-rust-public-evidence-v3";
-const DOMAIN_HYBRID_LEGACY: &str = "swarm-rust-public-evidence-v2";
+const HYBRID_PUBLIC_KEY_BYTES: usize = 1984;
+const HYBRID_SIGNATURE_BYTES: usize = 3373;
+const ED25519_SIGNATURE_BYTES: usize = 64;
+const DOMAIN_HYBRID_ACTIVE: &str = "swarm-rust-public-evidence-v2";
+const DOMAIN_PQ_ONLY_LEGACY: &str = "swarm-rust-public-evidence-v3";
 const DOMAIN_CLASSICAL_LEGACY: &str = "swarm-rust-public-evidence-v1";
 
 struct Fixture(std::path::PathBuf);
@@ -181,19 +180,19 @@ fn forge_legacy_classical(base: &ProofFixture) -> ProofFixture {
     }
 }
 
-fn forge_legacy_hybrid(base: &ProofFixture) -> ProofFixture {
-    let private = swarm_hybrid_signature::SigningKey::from_seeds(&[0x31; 32], &[0x73; 32]);
-    let pub_bytes = private.verifying_key().to_bytes();
+fn forge_legacy_pq_only(base: &ProofFixture) -> ProofFixture {
+    let private = ml_dsa::SigningKey::<MlDsa65>::from_seed(&ml_dsa::Seed::from([0x73; 32]));
+    let pub_bytes = private.verifying_key().encode();
     let key_id = sha256_hex(&pub_bytes);
     let mut trusted_key = base.trusted_key.clone();
     trusted_key["key_id"] = key_id.clone().into();
     trusted_key["public_key"] = URL_SAFE_NO_PAD.encode(&pub_bytes).into();
     let mut anchor = base.anchor.clone();
-    anchor["schema_version"] = 2.into();
-    anchor["domain"] = DOMAIN_HYBRID_LEGACY.into();
+    anchor["schema_version"] = 3.into();
+    anchor["domain"] = DOMAIN_PQ_ONLY_LEGACY.into();
     anchor["key_id"] = key_id.into();
     let msg = preimage_bytes(&anchor);
-    let sig = private.sign(b"", &msg).unwrap().to_bytes();
+    let sig = private.try_sign(&msg).unwrap().encode();
     anchor["signature"] = URL_SAFE_NO_PAD.encode(&sig).into();
     ProofFixture {
         export: base.export.clone(),
@@ -204,12 +203,12 @@ fn forge_legacy_hybrid(base: &ProofFixture) -> ProofFixture {
 }
 
 #[test]
-fn pq_strict_r1_01_public_anchor_is_pure_ml_dsa_65_v3_and_verifies_positive_and_tampered() {
+fn hybrid_r1_01_public_anchor_is_mandatory_ed25519_ml_dsa_65_v2_and_verifies_positive_and_tampered() {
     let f = Fixture::new();
     f.call("config-apply", &signing_config(), "");
     let prepared = f.call(
         "evidence-key-prepare",
-        &key_change("pq-prepare", 0, ""),
+        &key_change("hyb-prepare", 0, ""),
         "fixture-admin-token",
     );
     let id = prepared["key_id"].as_str().unwrap();
@@ -218,28 +217,28 @@ fn pq_strict_r1_01_public_anchor_is_pure_ml_dsa_65_v3_and_verifies_positive_and_
         .unwrap();
     assert_eq!(
         pub_raw.len(),
-        ML_DSA_65_PUBLIC_KEY_BYTES,
-        "prepared public key must be pure ML-DSA-65 (1952 bytes), never classical (32) or hybrid (1984)"
+        HYBRID_PUBLIC_KEY_BYTES,
+        "prepared public key must be mandatory hybrid Ed25519+ML-DSA-65 (1984 bytes)"
     );
 
     let activated = f.call(
         "evidence-key-activate",
-        &key_change("pq-activate", 1, id),
+        &key_change("hyb-activate", 1, id),
         "fixture-second-admin-token",
     );
     let pin = activated["registry"]["keys"][id].clone();
     let bundle = f.call("public-anchor", &json!({}), "fixture-admin-token");
     let valid = proof_bundle(&bundle, &pin);
 
-    assert_eq!(valid.anchor["schema_version"], 3);
-    assert_eq!(valid.anchor["domain"], DOMAIN_PQ_STRICT);
+    assert_eq!(valid.anchor["schema_version"], 2);
+    assert_eq!(valid.anchor["domain"], DOMAIN_HYBRID_ACTIVE);
     let sig_raw = URL_SAFE_NO_PAD
         .decode(valid.anchor["signature"].as_str().unwrap())
         .unwrap();
     assert_eq!(
         sig_raw.len(),
-        ML_DSA_65_SIGNATURE_BYTES,
-        "public anchor signature must be pure ML-DSA-65 (3309 bytes), never classical (64) or hybrid (3373)"
+        HYBRID_SIGNATURE_BYTES,
+        "public anchor signature must be mandatory hybrid Ed25519+ML-DSA-65 (3373 bytes)"
     );
 
     let verdict: Value = serde_json::from_slice(
@@ -248,20 +247,20 @@ fn pq_strict_r1_01_public_anchor_is_pure_ml_dsa_65_v3_and_verifies_positive_and_
     .unwrap();
     assert_eq!(verdict["verified"], true);
     assert_eq!(verdict["signature_verified"], true);
-    assert_eq!(verdict["signature_algorithm"], "ml-dsa-65");
+    assert_eq!(verdict["signature_algorithm"], "ed25519+ml-dsa-65");
     assert_eq!(verdict["post_quantum"], true);
     assert_eq!(verdict["checkpoint_verified"], false);
 
-    // Append another event and verify pure ML-DSA-65 v3 checkpoint extension.
+    // Append another event and verify mandatory hybrid v2 checkpoint extension.
     f.call(
         "mandate-create",
         &json!({
             "schema_version": 1,
-            "event_id": "pq-mandate-1",
-            "mandate_id": "m-pq-1",
+            "event_id": "hyb-mandate-1",
+            "mandate_id": "m-hyb-1",
             "subject": "requester",
             "actions": ["settle"],
-            "resource": "invoice/pq-1",
+            "resource": "invoice/hyb-1",
             "max_amount_minor": 1000,
             "currency": "EUR",
             "beneficiary": "supplier"
@@ -280,17 +279,35 @@ fn pq_strict_r1_01_public_anchor_is_pure_ml_dsa_65_v3_and_verifies_positive_and_
     )
     .unwrap();
     assert_eq!(cp_verdict["verified"], true);
-    assert_eq!(cp_verdict["signature_algorithm"], "ml-dsa-65");
+    assert_eq!(cp_verdict["signature_algorithm"], "ed25519+ml-dsa-65");
     assert_eq!(cp_verdict["post_quantum"], true);
     assert_eq!(cp_verdict["checkpoint_verified"], true);
 
-    // Single-bit flip in ML-DSA-65 signature must be refused cleanly.
-    let mut tampered = valid.clone();
-    let mut flipped = sig_raw;
-    flipped[0] ^= 0x01;
-    tampered.anchor["signature"] = URL_SAFE_NO_PAD.encode(&flipped).into();
+    // Single-bit flip in Ed25519 half alone AND in ML-DSA-65 half alone MUST refuse.
+    for flip_pos in [0usize, ED25519_SIGNATURE_BYTES] {
+        let mut tampered = valid.clone();
+        let mut flipped = sig_raw.clone();
+        flipped[flip_pos] ^= 0x01;
+        tampered.anchor["signature"] = URL_SAFE_NO_PAD.encode(&flipped).into();
+        assert_eq!(
+            swarm_engine::verify_public_trust(&serde_json::to_vec(&tampered).unwrap())
+                .unwrap_err()
+                .reason(),
+            "trust-public-signature"
+        );
+    }
+
+    // Cross-anchor splice (valid Ed25519 from anchor 1 + valid ML-DSA-65 from anchor 2) MUST refuse.
+    let sig_ext = URL_SAFE_NO_PAD
+        .decode(extended.anchor["signature"].as_str().unwrap())
+        .unwrap();
+    let mut spliced_sig = Vec::with_capacity(HYBRID_SIGNATURE_BYTES);
+    spliced_sig.extend_from_slice(&sig_raw[..ED25519_SIGNATURE_BYTES]);
+    spliced_sig.extend_from_slice(&sig_ext[ED25519_SIGNATURE_BYTES..]);
+    let mut spliced = valid.clone();
+    spliced.anchor["signature"] = URL_SAFE_NO_PAD.encode(&spliced_sig).into();
     assert_eq!(
-        swarm_engine::verify_public_trust(&serde_json::to_vec(&tampered).unwrap())
+        swarm_engine::verify_public_trust(&serde_json::to_vec(&spliced).unwrap())
             .unwrap_err()
             .reason(),
         "trust-public-signature"
@@ -298,28 +315,28 @@ fn pq_strict_r1_01_public_anchor_is_pure_ml_dsa_65_v3_and_verifies_positive_and_
 }
 
 #[test]
-fn pq_strict_r1_02_refuses_classical_hybrid_and_downgraded_chains_without_effect() {
+fn hybrid_r1_02_refuses_classical_pq_only_and_downgraded_chains_without_effect() {
     let f = Fixture::new();
     f.call("config-apply", &signing_config(), "");
     let prepared = f.call(
         "evidence-key-prepare",
-        &key_change("pq-prepare-neg", 0, ""),
+        &key_change("hyb-prepare-neg", 0, ""),
         "fixture-admin-token",
     );
     let id = prepared["key_id"].as_str().unwrap();
     let activated = f.call(
         "evidence-key-activate",
-        &key_change("pq-activate-neg", 1, id),
+        &key_change("hyb-activate-neg", 1, id),
         "fixture-second-admin-token",
     );
     let pin = activated["registry"]["keys"][id].clone();
     let bundle = f.call("public-anchor", &json!({}), "fixture-admin-token");
-    let pq_valid = proof_bundle(&bundle, &pin);
+    let hybrid_valid = proof_bundle(&bundle, &pin);
 
-    let classical = forge_legacy_classical(&pq_valid);
-    let hybrid = forge_legacy_hybrid(&pq_valid);
+    let classical = forge_legacy_classical(&hybrid_valid);
+    let pq_only = forge_legacy_pq_only(&hybrid_valid);
 
-    // 1. Direct verification MUST refuse classical (v1) and hybrid (v2).
+    // 1. Direct verification MUST refuse classical (v1) and ML-DSA-65-only (v3).
     assert_eq!(
         swarm_engine::verify_public_trust(&serde_json::to_vec(&classical).unwrap())
             .unwrap_err()
@@ -327,13 +344,13 @@ fn pq_strict_r1_02_refuses_classical_hybrid_and_downgraded_chains_without_effect
         "trust-public-anchor-prequantum-refused"
     );
     assert_eq!(
-        swarm_engine::verify_public_trust(&serde_json::to_vec(&hybrid).unwrap())
+        swarm_engine::verify_public_trust(&serde_json::to_vec(&pq_only).unwrap())
             .unwrap_err()
             .reason(),
-        "trust-public-anchor-hybrid-refused"
+        "trust-public-anchor-single-algorithm-refused"
     );
 
-    // 2. Retention MUST refuse classical and hybrid with ZERO state mutation (empty and populated).
+    // 2. Retention MUST refuse classical and ML-DSA-65-only with ZERO state mutation (empty and populated).
     let mut retention = PublicCheckpointRetention::default();
     assert_eq!(retention.sequence(), None);
     assert_eq!(
@@ -350,26 +367,26 @@ fn pq_strict_r1_02_refuses_classical_hybrid_and_downgraded_chains_without_effect
     assert_eq!(
         retention
             .retain(
-                &serde_json::to_vec(&hybrid).unwrap(),
-                &serde_json::to_vec(&hybrid.trusted_key).unwrap()
+                &serde_json::to_vec(&pq_only).unwrap(),
+                &serde_json::to_vec(&pq_only.trusted_key).unwrap()
             )
             .unwrap_err()
             .reason(),
-        "trust-public-anchor-hybrid-refused"
+        "trust-public-anchor-single-algorithm-refused"
     );
     assert_eq!(retention.sequence(), None);
 
-    // Retain a valid pure ML-DSA-65 checkpoint, then verify classical/hybrid cannot overwrite it.
+    // Retain a valid mandatory hybrid checkpoint, then verify single-algorithm anchors cannot overwrite it.
     assert_eq!(
         retention
             .retain(
-                &serde_json::to_vec(&pq_valid).unwrap(),
+                &serde_json::to_vec(&hybrid_valid).unwrap(),
                 &serde_json::to_vec(&pin).unwrap()
             )
             .unwrap(),
         CheckpointUpdate::Advanced
     );
-    let retained_seq = pq_valid.anchor["sequence"].as_i64();
+    let retained_seq = hybrid_valid.anchor["sequence"].as_i64();
     assert_eq!(retention.sequence(), retained_seq);
     assert_eq!(
         retention
@@ -384,48 +401,48 @@ fn pq_strict_r1_02_refuses_classical_hybrid_and_downgraded_chains_without_effect
     assert_eq!(
         retention
             .retain(
-                &serde_json::to_vec(&hybrid).unwrap(),
-                &serde_json::to_vec(&hybrid.trusted_key).unwrap()
+                &serde_json::to_vec(&pq_only).unwrap(),
+                &serde_json::to_vec(&pq_only.trusted_key).unwrap()
             )
             .unwrap_err()
             .reason(),
-        "trust-public-anchor-hybrid-refused"
+        "trust-public-anchor-single-algorithm-refused"
     );
     assert_eq!(retention.sequence(), retained_seq);
 
-    // 3. No bridge from classical or hybrid checkpoints to a pure PQ anchor.
-    let mut pq_with_classical_cp = pq_valid.clone();
-    pq_with_classical_cp.trusted_checkpoint = Some(json!({
+    // 3. No bridge from classical or ML-DSA-65-only checkpoints to a hybrid anchor.
+    let mut hyb_with_classical_cp = hybrid_valid.clone();
+    hyb_with_classical_cp.trusted_checkpoint = Some(json!({
         "anchor": classical.anchor,
         "trusted_key": classical.trusted_key
     }));
     assert_eq!(
         swarm_engine::verify_public_trust_checkpoint(
-            &serde_json::to_vec(&pq_with_classical_cp).unwrap()
+            &serde_json::to_vec(&hyb_with_classical_cp).unwrap()
         )
         .unwrap_err()
         .reason(),
         "trust-public-anchor-prequantum-refused"
     );
 
-    let mut pq_with_hybrid_cp = pq_valid.clone();
-    pq_with_hybrid_cp.trusted_checkpoint = Some(json!({
-        "anchor": hybrid.anchor,
-        "trusted_key": hybrid.trusted_key
+    let mut hyb_with_pq_only_cp = hybrid_valid.clone();
+    hyb_with_pq_only_cp.trusted_checkpoint = Some(json!({
+        "anchor": pq_only.anchor,
+        "trusted_key": pq_only.trusted_key
     }));
     assert_eq!(
         swarm_engine::verify_public_trust_checkpoint(
-            &serde_json::to_vec(&pq_with_hybrid_cp).unwrap()
+            &serde_json::to_vec(&hyb_with_pq_only_cp).unwrap()
         )
         .unwrap_err()
         .reason(),
-        "trust-public-anchor-hybrid-refused"
+        "trust-public-anchor-single-algorithm-refused"
     );
 
-    // 4. Relabelling classical/hybrid under schema 3 or downgrading a PQ key to schema 1/2 MUST refuse.
+    // 4. Relabelling classical/ML-DSA-only under schema 2 or downgrading a hybrid key to schema 1/3 MUST refuse.
     let mut classical_relabelled = classical.clone();
-    classical_relabelled.anchor["schema_version"] = 3.into();
-    classical_relabelled.anchor["domain"] = DOMAIN_PQ_STRICT.into();
+    classical_relabelled.anchor["schema_version"] = 2.into();
+    classical_relabelled.anchor["domain"] = DOMAIN_HYBRID_ACTIVE.into();
     assert_eq!(
         swarm_engine::verify_public_trust(&serde_json::to_vec(&classical_relabelled).unwrap())
             .unwrap_err()
@@ -433,31 +450,31 @@ fn pq_strict_r1_02_refuses_classical_hybrid_and_downgraded_chains_without_effect
         "trust-public-anchor-prequantum-refused"
     );
 
-    let mut hybrid_relabelled = hybrid.clone();
-    hybrid_relabelled.anchor["schema_version"] = 3.into();
-    hybrid_relabelled.anchor["domain"] = DOMAIN_PQ_STRICT.into();
+    let mut pq_only_relabelled = pq_only.clone();
+    pq_only_relabelled.anchor["schema_version"] = 2.into();
+    pq_only_relabelled.anchor["domain"] = DOMAIN_HYBRID_ACTIVE.into();
     assert_eq!(
-        swarm_engine::verify_public_trust(&serde_json::to_vec(&hybrid_relabelled).unwrap())
+        swarm_engine::verify_public_trust(&serde_json::to_vec(&pq_only_relabelled).unwrap())
             .unwrap_err()
             .reason(),
-        "trust-public-anchor-hybrid-refused"
+        "trust-public-anchor-single-algorithm-refused"
     );
 
-    let mut pq_downgraded_v2 = pq_valid.clone();
-    pq_downgraded_v2.anchor["schema_version"] = 2.into();
-    pq_downgraded_v2.anchor["domain"] = DOMAIN_HYBRID_LEGACY.into();
+    let mut hyb_downgraded_v3 = hybrid_valid.clone();
+    hyb_downgraded_v3.anchor["schema_version"] = 3.into();
+    hyb_downgraded_v3.anchor["domain"] = DOMAIN_PQ_ONLY_LEGACY.into();
     assert_eq!(
-        swarm_engine::verify_public_trust(&serde_json::to_vec(&pq_downgraded_v2).unwrap())
+        swarm_engine::verify_public_trust(&serde_json::to_vec(&hyb_downgraded_v3).unwrap())
             .unwrap_err()
             .reason(),
-        "trust-public-anchor-hybrid-refused"
+        "trust-public-anchor-single-algorithm-refused"
     );
 
-    let mut pq_downgraded_v1 = pq_valid.clone();
-    pq_downgraded_v1.anchor["schema_version"] = 1.into();
-    pq_downgraded_v1.anchor["domain"] = DOMAIN_CLASSICAL_LEGACY.into();
+    let mut hyb_downgraded_v1 = hybrid_valid.clone();
+    hyb_downgraded_v1.anchor["schema_version"] = 1.into();
+    hyb_downgraded_v1.anchor["domain"] = DOMAIN_CLASSICAL_LEGACY.into();
     assert_eq!(
-        swarm_engine::verify_public_trust(&serde_json::to_vec(&pq_downgraded_v1).unwrap())
+        swarm_engine::verify_public_trust(&serde_json::to_vec(&hyb_downgraded_v1).unwrap())
             .unwrap_err()
             .reason(),
         "trust-public-anchor-prequantum-refused"

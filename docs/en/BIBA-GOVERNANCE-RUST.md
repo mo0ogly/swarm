@@ -114,74 +114,74 @@ checkpoint fails with `trust-public-checkpoint-required`. Null and incomplete
 checkpoints fail with a format error. The existing operation keeps its optional
 checkpoint. Select strict mode outside the received document.
 
-The current strict post-quantum domain is `swarm-rust-public-evidence-v3`,
-schema 3. `ML-DSA-65` (FIPS 204) signs the shared Go-compatible codec's typed
-object in this order: `domain`, `schema_version`, `key_id`, `registry_revision`,
-`configuration_revision`, `sequence`, `hash`, `export_digest`, `signed_at`.
-Signature is excluded from its preimage. Export digest covers the complete typed
-v2 export and referenced originals. This is neither JCS nor the historical Go
-public-anchor contract. Strict decoding rejects duplicate JSON keys at every
-depth and invalid Unicode without historical Go replacement.
+The current mandatory hybrid domain is `swarm-rust-public-evidence-v2`,
+schema 2 (`Ed25519 + ML-DSA-65` over the exact same bytes with explicit domain
+separator `swarm-rust-public-evidence-v2\0`). Both algorithms sign the shared
+Go-compatible codec's typed object in this order: `domain`, `schema_version`,
+`key_id`, `registry_revision`, `configuration_revision`, `sequence`, `hash`,
+`export_digest`, `signed_at`. Signature is excluded from its preimage. Export
+digest covers the complete typed v2 export and referenced originals. This is
+neither JCS nor the historical Go public-anchor contract. Strict decoding
+rejects duplicate JSON keys at every depth and invalid Unicode without
+historical Go replacement.
 
-Pins must be coherent, strictly post-quantum (`ML-DSA-65`, 1952 bytes),
-activated and valid at signed time. Retired pure `ML-DSA-65` pins verify in
-their historical interval; revoked and non-PQ pins (32-byte classical or
-1984-byte hybrid) refuse. An old offline pin cannot learn later revocation. See
-[NIST FIPS 204 (ML-DSA)](https://csrc.nist.gov/pubs/fips/204/final).
+Pins must be coherent, complete mandatory hybrid (`Ed25519 + ML-DSA-65`, 1984
+bytes), activated and valid at signed time. Retired hybrid pins verify in their
+historical interval; revoked and single-algorithm pins (32-byte classical or
+1952-byte `ML-DSA-65`-only) refuse. An old offline pin cannot learn later
+revocation. See [NIST FIPS 204 (ML-DSA)](https://csrc.nist.gov/pubs/fips/204/final).
 
-### Strict post-quantum anchor signatures — since 28 December 2026 (`SWARM-TRUST-PQ-STRICT-R1`)
+### Mandatory hybrid anchor signatures — corrected decision of 28 December 2026
 
-Under the strict post-quantum decision of 28 December 2026 (which supersedes the
-earlier 8 December 2026 hybrid target), Trust public evidence anchors use neither
-Ed25519 alone nor the hybrid `ed25519+ml-dsa-65` combination:
+Under the corrected decision of 28 December 2026 (`AGENTS.md`), Trust public
+evidence anchors require **BOTH Ed25519 AND ML-DSA-65** over the same bytes
+with the same domain separation, with zero single-algorithm negotiation or
+fallback:
 
-- Current anchors carry `schema_version` **3**, the `swarm-rust-public-evidence-v3`
-  domain, a pure **1952-byte** `ML-DSA-65` (FIPS 204) public key, and a pure
-  **3309-byte** `ML-DSA-65` signature.
-- `evidence-key-prepare` draws a single 32-byte system entropy seed (`Zeroizing`)
-  in non-dumpable memory and has zero pre-quantum asymmetric crypto dependencies
-  (production code in `trust/public_evidence.rs` and
-  `root_store/trust_evidence_runtime.rs` imports neither `ed25519_dalek` nor
-  `swarm_hybrid_signature`).
+- Current anchors carry `schema_version` **2**, the `swarm-rust-public-evidence-v2`
+  domain, a complete **1984-byte** (`32 + 1952`) `ed25519+ml-dsa-65` public key,
+  and a **3373-byte** (`64 + 3309`) hybrid signature produced by
+  `swarm_hybrid_signature::SigningKey` over
+  `b"swarm-rust-public-evidence-v2\0" || preimage`.
+- `evidence-key-prepare` draws two independent 32-byte system entropy seeds
+  (`Zeroizing`) in non-dumpable memory for `Ed25519` and `ML-DSA-65`.
 - Accepted `public-verify` / `public-verify-checkpoint` verdicts always report
-  `signature_algorithm: "ml-dsa-65"` and `post_quantum: true`.
+  `signature_algorithm: "ed25519+ml-dsa-65"` and `post_quantum: true`.
 
-**Zero-effect refusal of classical, hybrid, or downgraded chains.**
+**Zero-effect refusal of single-algorithm, corrupted-half, or downgraded chains.**
 - Any classical anchor or `trusted_checkpoint` (`schema_version` 1, `…-v1` domain,
   or 32-byte key) refuses with `trust-public-anchor-prequantum-refused`.
-- Any hybrid anchor or `trusted_checkpoint` (`schema_version` 2, `…-v2` domain,
-  or 1984-byte key) refuses with `trust-public-anchor-hybrid-refused`.
-- No verification or retention bridge from a classical or hybrid checkpoint is
-  permitted; `PublicCheckpointRetention::retain` leaves retained state untouched
-  on every refusal.
-- Mixed or downgraded shapes (PQ key under schema 1/2, classical/hybrid signature
-  relabelled as schema 3) refuse cleanly.
+- Any `ML-DSA-65`-only anchor or `trusted_checkpoint` (`schema_version` 3,
+  `…-v3` domain, 1952-byte key, or 64/3309-byte signature) refuses with
+  `trust-public-anchor-single-algorithm-refused`.
+- Any corrupted `Ed25519` or `ML-DSA-65` half or cross-anchor spliced signature
+  refuses with `trust-public-signature`; `PublicCheckpointRetention::retain`
+  leaves retained state untouched on every refusal.
+- Mixed or downgraded shapes (hybrid key under schema 1/3, single-algorithm key
+  relabelled as schema 2) refuse cleanly.
 
 **Historical record preservation without active rights.**
 Previously persisted `PublicKey` records in `public_evidence_registry` (32-byte
-classical or 1984-byte hybrid) and their `key_id` digests remain readable and
-intact without deleting keys or data. They confer zero active rights:
-`evidence-key-activate`, `public-anchor`, and `sign` refuse `Authorization` on
-any non-PQ key, while `evidence-key-revoke` remains permitted and activating a
-fresh pure `ML-DSA-65` key cleanly rotates a legacy active key to `retired`.
+classical v1 or 1952-byte `ML-DSA-65`-only v3) and their `key_id` digests remain
+readable and intact without deleting keys or data. They confer zero active
+rights: `evidence-key-activate`, `public-anchor`, and `sign` refuse
+`Authorization` on any non-hybrid key, while `evidence-key-revoke` remains
+permitted and activating a fresh hybrid key cleanly rotates a legacy active key
+to `retired`.
 
-### Prior history (superseded 28 December 2026) — Schema 1 (Ed25519) and Schema 2 (Hybrid)
+### Prior history — Schema 1 (Ed25519 alone) and Schema 3 (temporary ML-DSA-65 alone)
 
 Prior to 8 December 2026, anchors used `schema_version` 1
-(`swarm-rust-public-evidence-v1`, Ed25519 alone, 32-byte public key). Between 8
-and 28 December 2026, anchors carried `schema_version` 2, the
-`swarm-rust-public-evidence-v2` domain, and a 3373-byte `ed25519+ml-dsa-65`
-hybrid signature (1984-byte public key) with a bridge from classical schema 1.
-Both earlier paths (classical and hybrid) are now closed.
+(`swarm-rust-public-evidence-v1`, Ed25519 alone, 32-byte public key). A
+temporary increment on 28 December morning introduced `schema_version` 3
+(`swarm-rust-public-evidence-v3`, `ML-DSA-65` alone, 1952-byte public key).
+Both single-algorithm paths are now closed in favour of mandatory hybrid `v2`.
 
 Limits: the `ml-dsa` (`=0.1.2`) library states it has never been independently
-audited; strict `ML-DSA-65` adoption implements the explicit 28 December 2026
-decision with zero pre-quantum fallback. Other crates/modules outside
-`trust/public_evidence.rs` and `root_store/trust_evidence_runtime.rs` that still
-import `ed25519-dalek` or `swarm-hybrid-signature` are migrated in separate
-bounded lots. Nothing was tried on the Root of a running mission.
-These primitives prove neither cryptographic certification, third-party time,
-physical immutability nor completeness of business collection.
+audited; requiring both `Ed25519` and `ML-DSA-65` bounds that risk while
+providing post-quantum resistance. Nothing was tried on the Root of a running
+mission. These primitives prove neither cryptographic certification, third-party
+time, physical immutability nor completeness of business collection.
 
 ## Architecture
 

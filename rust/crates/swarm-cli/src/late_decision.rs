@@ -26,7 +26,7 @@ use swarm_engine::{
     late_decision_relay::{validate_metrics_window, validate_rfc3339},
     LateDecisionError, LateDecisionRelayOpenMode, LateDecisionRelayStore, PinnedPrincipalKeyWire,
     RevocationOutcome, RootStore, SignedRevocationOrderWire, SpiffePrincipalBindingWire,
-    SpiffeTrustBundle, AUTH_SCHEME_LOCAL_PQ, AUTH_SCHEME_SPIFFE_PQ,
+    SpiffeTrustBundle, AUTH_SCHEME_LOCAL_HYBRID, AUTH_SCHEME_SPIFFE_HYBRID,
 };
 
 const REQUEST_SCHEMA_VERSION: u32 = 1;
@@ -362,7 +362,7 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
                 let mandate = close_relay(res, relay)?;
                 json_bytes(&serde_json::json!({
                     "schema_version": 1,
-                    "authority": AUTH_SCHEME_LOCAL_PQ,
+                    "authority": AUTH_SCHEME_LOCAL_HYBRID,
                     "mandate": mandate,
                 }))
                 .map_err(CliError::Output)
@@ -393,7 +393,7 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
                     None => json_bytes(&serde_json::json!({
                         "schema_version": 1,
                         "relay_initialized": false,
-                        "authority": AUTH_SCHEME_LOCAL_PQ,
+                        "authority": AUTH_SCHEME_LOCAL_HYBRID,
                         "work_id": req.work_id,
                         "scope_id": req.scope_id,
                         "mandate": serde_json::Value::Null,
@@ -414,7 +414,7 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
                         json_bytes(&serde_json::json!({
                             "schema_version": 1,
                             "relay_initialized": true,
-                            "authority": AUTH_SCHEME_LOCAL_PQ,
+                            "authority": AUTH_SCHEME_LOCAL_HYBRID,
                             "work_id": req.work_id,
                             "scope_id": req.scope_id,
                             "mandate": mandate,
@@ -481,7 +481,7 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
                     }
                     return json_bytes(&serde_json::json!({
                         "schema_version": 1,
-                        "authority": AUTH_SCHEME_LOCAL_PQ,
+                        "authority": AUTH_SCHEME_LOCAL_HYBRID,
                         "action": req.action,
                         "work_id": req.work_id,
                         "scope_id": req.scope_id,
@@ -513,7 +513,7 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
                 let (changed, authorities) = close_relay(op_res, relay)?;
                 json_bytes(&serde_json::json!({
                     "schema_version": 1,
-                    "authority": AUTH_SCHEME_LOCAL_PQ,
+                    "authority": AUTH_SCHEME_LOCAL_HYBRID,
                     "action": req.action,
                     "work_id": req.work_id,
                     "scope_id": req.scope_id,
@@ -565,7 +565,7 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
                 );
                 json_bytes(&serde_json::json!({
                     "schema_version": 1,
-                    "authority": AUTH_SCHEME_LOCAL_PQ,
+                    "authority": AUTH_SCHEME_LOCAL_HYBRID,
                     "conflict": conflict,
                     "result": outcome,
                 }))
@@ -595,7 +595,7 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
                     None => json_bytes(&serde_json::json!({
                         "schema_version": 1,
                         "relay_initialized": false,
-                        "authority": AUTH_SCHEME_LOCAL_PQ,
+                        "authority": AUTH_SCHEME_LOCAL_HYBRID,
                         "order_id": req.order_id,
                         "order": serde_json::Value::Null,
                         "acknowledgements": Vec::<serde_json::Value>::new(),
@@ -614,7 +614,7 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
                         json_bytes(&serde_json::json!({
                             "schema_version": 1,
                             "relay_initialized": true,
-                            "authority": AUTH_SCHEME_LOCAL_PQ,
+                            "authority": AUTH_SCHEME_LOCAL_HYBRID,
                             "order_id": req.order_id,
                             "order": order,
                             "acknowledgements": acknowledgements,
@@ -645,7 +645,7 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
                     None => json_bytes(&serde_json::json!({
                         "schema_version": 1,
                         "relay_initialized": false,
-                        "authority": AUTH_SCHEME_LOCAL_PQ,
+                        "authority": AUTH_SCHEME_LOCAL_HYBRID,
                         "window_start": req.window_start,
                         "window_end": req.window_end,
                         "metrics": serde_json::Value::Null,
@@ -658,7 +658,7 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
                         json_bytes(&serde_json::json!({
                             "schema_version": 1,
                             "relay_initialized": true,
-                            "authority": AUTH_SCHEME_LOCAL_PQ,
+                            "authority": AUTH_SCHEME_LOCAL_HYBRID,
                             "window_start": req.window_start,
                             "window_end": req.window_end,
                             "metrics": metrics,
@@ -689,7 +689,7 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
                     None => json_bytes(&serde_json::json!({
                         "schema_version": 1,
                         "relay_initialized": false,
-                        "authority": AUTH_SCHEME_SPIFFE_PQ,
+                        "authority": AUTH_SCHEME_SPIFFE_HYBRID,
                         "policy": policy,
                         "bundles": Vec::<serde_json::Value>::new(),
                         "bindings": Vec::<serde_json::Value>::new(),
@@ -705,7 +705,7 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
                         json_bytes(&serde_json::json!({
                             "schema_version": 1,
                             "relay_initialized": true,
-                            "authority": AUTH_SCHEME_SPIFFE_PQ,
+                            "authority": AUTH_SCHEME_SPIFFE_HYBRID,
                             "policy": policy,
                             "bundles": bundles,
                             "bindings": bindings,
@@ -751,7 +751,7 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
                 let saved = close_relay(op_res, relay)?;
                 json_bytes(&serde_json::json!({
                     "schema_version": 1,
-                    "authority": AUTH_SCHEME_SPIFFE_PQ,
+                    "authority": AUTH_SCHEME_SPIFFE_HYBRID,
                     "bundle": saved,
                 }))
                 .map_err(CliError::Output)
@@ -794,7 +794,7 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
                 let saved = close_relay(op_res, relay)?;
                 json_bytes(&serde_json::json!({
                     "schema_version": 1,
-                    "authority": AUTH_SCHEME_SPIFFE_PQ,
+                    "authority": AUTH_SCHEME_SPIFFE_HYBRID,
                     "binding": saved,
                 }))
                 .map_err(CliError::Output)
@@ -826,7 +826,7 @@ pub(super) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
                 let revoked = close_relay(op_res, relay)?;
                 json_bytes(&serde_json::json!({
                     "schema_version": 1,
-                    "authority": AUTH_SCHEME_SPIFFE_PQ,
+                    "authority": AUTH_SCHEME_SPIFFE_HYBRID,
                     "principal_id": req.principal_id,
                     "revoked": revoked,
                 }))

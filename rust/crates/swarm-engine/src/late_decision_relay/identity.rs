@@ -2,182 +2,171 @@
 //! proposals, deputy evidence reads, deputy handover receipts, and mandate
 //! revocation orders (`SWARM-APEX-HAMADA-R1` lot A1 and `P1-08-Hamada-R4`).
 //!
-//! # Security boundary (Swarm Rust strict post-quantum mandate, 28 Dec 2026)
-//! - **Strict post-quantum only — zero pre-quantum, zero hybrid**: every local
-//!   identity key and signature uses `ML-DSA-65` (FIPS 204, 1952-byte public key,
-//!   3309-byte signature). Classical (`Ed25519` 32 B / 64 B) and hybrid
-//!   (`ed25519+ml-dsa-65` 1984 B / 3373 B) keys and signatures are explicitly
-//!   refused with zero side effects.
+//! # Security boundary (Swarm Rust mandatory hybrid decision, 28 Dec 2026)
+//! - **Mandatory hybrid `Ed25519 + ML-DSA-65` only — zero single-algorithm
+//!   negotiation or fallback**: every local identity key and signature requires
+//!   BOTH `Ed25519` AND `ML-DSA-65` (FIPS 204) over the exact same domain-separated
+//!   bytes (`1984`-byte public key, `3373`-byte signature). Single-algorithm
+//!   classical (`Ed25519` `32 B` / `64 B`) and single-algorithm post-quantum
+//!   (`ML-DSA-65` `1952 B` / `3309 B`) keys and signatures, as well as any
+//!   missing, invalid, or cross-payload spliced half, are explicitly refused
+//!   with zero side effects.
 //! - A content digest (`SHA3-512`) identifies bytes only; it establishes neither
 //!   authorship nor authority.
-//! - A verified `ML-DSA-65` signature under a pinned local public key
-//!   authenticates authorship of those bytes only; it confers no business right
-//!   to close a scope, revoke a mandate, or read handover evidence.
+//! - A verified hybrid `Ed25519 + ML-DSA-65` signature under a pinned local
+//!   public key authenticates authorship of those bytes only; it confers no
+//!   business right to close a scope, revoke a mandate, or read handover evidence.
 
-use ml_dsa::{KeyInit as _, Keypair as _, MlDsa65};
 use serde::{Deserialize, Serialize};
 use sha3::{Digest, Sha3_512};
 use std::collections::BTreeMap;
+use swarm_hybrid_signature::{Signature, SigningKey, VerifyingKey};
 use swarm_identity_contract::Principal;
 
 use super::LateDecisionError;
 
-/// Fixed authentication scheme identifier for strict post-quantum local
-/// `ML-DSA-65` (FIPS 204) identities (zero Ed25519, zero hybrid).
-pub const AUTH_SCHEME_LOCAL_PQ: &str = "local-ml-dsa-65-strict";
+/// Fixed authentication scheme identifier for mandatory hybrid local
+/// `Ed25519 + ML-DSA-65` (FIPS 204) identities (zero single-algorithm fallback).
+pub const AUTH_SCHEME_LOCAL_HYBRID: &str = "local-hybrid-ed25519-ml-dsa-65";
 
-/// Exact `ML-DSA-65` (FIPS 204) public key length in bytes.
-pub const ML_DSA_65_PUBLIC_KEY_BYTES: usize = 1952;
+/// Exact mandatory hybrid `Ed25519 + ML-DSA-65` public key length in bytes (`32 + 1952`).
+pub const HYBRID_PUBLIC_KEY_BYTES: usize = swarm_hybrid_signature::PUBLIC_KEY_BYTES;
 
-/// Exact `ML-DSA-65` (FIPS 204) signature length in bytes.
-pub const ML_DSA_65_SIGNATURE_BYTES: usize = 3309;
+/// Exact mandatory hybrid `Ed25519 + ML-DSA-65` signature length in bytes (`64 + 3309`).
+pub const HYBRID_SIGNATURE_BYTES: usize = swarm_hybrid_signature::SIGNATURE_BYTES;
 
-/// Refused classical `Ed25519` public key length in bytes (protocol invariant
-/// for explicit pre-quantum downgrade rejection, zero `ed25519` dependency).
-const REFUSED_CLASSICAL_ED25519_PUBLIC_BYTES: usize = 32;
+/// Refused single-algorithm classical `Ed25519` public key length in bytes (`32`).
+const REFUSED_CLASSICAL_ED25519_PUBLIC_BYTES: usize =
+    swarm_hybrid_signature::ED25519_PUBLIC_BYTES;
 
-/// Refused hybrid `ed25519+ml-dsa-65` public key length in bytes (`32 + 1952`).
-const REFUSED_HYBRID_ED25519_ML_DSA_65_PUBLIC_BYTES: usize = 1984;
+/// Refused single-algorithm `ML-DSA-65` public key length in bytes (`1952`).
+const REFUSED_ML_DSA_ONLY_PUBLIC_BYTES: usize = swarm_hybrid_signature::ML_DSA_PUBLIC_BYTES;
 
-/// Refused classical `Ed25519` signature length in bytes.
-const REFUSED_CLASSICAL_ED25519_SIGNATURE_BYTES: usize = 64;
+/// Refused single-algorithm classical `Ed25519` signature length in bytes (`64`).
+const REFUSED_CLASSICAL_ED25519_SIGNATURE_BYTES: usize =
+    swarm_hybrid_signature::ED25519_SIGNATURE_BYTES;
 
-/// Refused hybrid `ed25519+ml-dsa-65` signature length in bytes (`64 + 3309`).
-const REFUSED_HYBRID_ED25519_ML_DSA_65_SIGNATURE_BYTES: usize = 3373;
+/// Refused single-algorithm `ML-DSA-65` signature length in bytes (`3309`).
+const REFUSED_ML_DSA_ONLY_SIGNATURE_BYTES: usize =
+    swarm_hybrid_signature::ML_DSA_SIGNATURE_BYTES;
 
-/// Strict post-quantum `ML-DSA-65` (FIPS 204) signing key shared by both local
-/// (`A1`/`R4`) and federated (`LD11` SPIFFE) Hamada workflows.
-/// `Debug` is intentionally omitted; underlying key material zeroizes on drop.
-pub struct PqSigningKey {
-    inner: ml_dsa::SigningKey<MlDsa65>,
+/// Mandatory hybrid `Ed25519 + ML-DSA-65` (FIPS 204) signing key shared by both
+/// local (`A1`/`R4`) and federated (`LD11` SPIFFE) Hamada workflows.
+/// `Debug` is intentionally omitted; both underlying keys zeroize on drop.
+pub struct HybridSigningKey {
+    inner: SigningKey,
 }
 
-impl PqSigningKey {
-    /// Derive a deterministic `ML-DSA-65` signing key from a 32-byte seed.
-    pub fn from_seed(seed: &[u8; 32]) -> Self {
+impl HybridSigningKey {
+    /// Derive both halves from two independent 32-byte secret seeds.
+    pub fn from_seeds(ed25519_seed: &[u8; 32], ml_dsa_seed: &[u8; 32]) -> Self {
         Self {
-            inner: ml_dsa::SigningKey::<MlDsa65>::from_seed(&ml_dsa::Seed::from(*seed)),
+            inner: SigningKey::from_seeds(ed25519_seed, ml_dsa_seed),
         }
     }
 
-    /// Return the corresponding `ML-DSA-65` verifying key.
-    pub fn verifying_key(&self) -> PqVerifyingKey {
-        PqVerifyingKey {
+    /// Derive both halves from a single 32-byte master seed with fixed domain separation.
+    pub fn from_master_seed(master_seed: &[u8; 32]) -> Self {
+        Self {
+            inner: SigningKey::from_master_seed(master_seed),
+        }
+    }
+
+    /// Return the corresponding mandatory hybrid `Ed25519 + ML-DSA-65` verifying key.
+    pub fn verifying_key(&self) -> HybridVerifyingKey {
+        HybridVerifyingKey {
             inner: self.inner.verifying_key(),
         }
     }
 
-    /// Sign `domain || message` using deterministic `ML-DSA-65` (empty context).
+    /// Sign `domain || message` with BOTH `Ed25519` AND deterministic `ML-DSA-65`
+    /// over the exact same bytes and domain separator.
     ///
-    /// Errors: returns [`LateDecisionError::Spiffe`] (`spiffe-pq-signing-failed`)
-    /// if the underlying FIPS 204 signer rejects the input.
+    /// Preconditions: `domain` must be a non-empty, fixed domain separator.
+    /// Errors: returns [`LateDecisionError::Spiffe`] (`spiffe-hybrid-domain-empty`
+    /// or `spiffe-hybrid-signing-failed`) if `domain` is empty or signing fails.
     pub fn sign(&self, domain: &[u8], message: &[u8]) -> Result<Vec<u8>, LateDecisionError> {
-        let mut bytes = Vec::with_capacity(domain.len() + message.len());
-        bytes.extend_from_slice(domain);
-        bytes.extend_from_slice(message);
-        self.sign_raw(&bytes)
-    }
-
-    /// Sign raw `bytes` using deterministic `ML-DSA-65` (for X.509 TBS / JWS input).
-    ///
-    /// Errors: returns [`LateDecisionError::Spiffe`] (`spiffe-pq-signing-failed`)
-    /// if the underlying FIPS 204 signer fails.
-    pub fn sign_raw(&self, bytes: &[u8]) -> Result<Vec<u8>, LateDecisionError> {
-        let sig = ml_dsa::signature::Signer::try_sign(&self.inner, bytes)
-            .map_err(|_| LateDecisionError::Spiffe("spiffe-pq-signing-failed"))?;
-        Ok(sig.encode().to_vec())
+        if domain.is_empty() {
+            return Err(LateDecisionError::Spiffe("spiffe-hybrid-domain-empty"));
+        }
+        let sig = self
+            .inner
+            .sign(domain, message)
+            .map_err(|_| LateDecisionError::Spiffe("spiffe-hybrid-signing-failed"))?;
+        Ok(sig.to_bytes())
     }
 }
 
-/// Strict post-quantum `ML-DSA-65` (FIPS 204) public verifying key.
+/// Mandatory hybrid `Ed25519 + ML-DSA-65` (FIPS 204) public verifying key.
 ///
-/// Refuses classical (`Ed25519` 32 B) and hybrid (`ed25519+ml-dsa-65` 1984 B)
-/// key encodings explicitly without any classical dependency or fallback.
+/// Refuses single-algorithm classical (`Ed25519` 32 B) and single-algorithm
+/// post-quantum (`ML-DSA-65` 1952 B) key encodings explicitly without fallback.
 #[derive(Clone, Debug, PartialEq)]
-pub struct PqVerifyingKey {
-    inner: ml_dsa::VerifyingKey<MlDsa65>,
+pub struct HybridVerifyingKey {
+    inner: VerifyingKey,
 }
 
-impl PqVerifyingKey {
-    /// Decode an exact 1952-byte `ML-DSA-65` public key.
+impl HybridVerifyingKey {
+    /// Decode an exact 1984-byte `Ed25519 + ML-DSA-65` hybrid public key.
     ///
     /// Errors: returns [`LateDecisionError::Spiffe`] with code
-    /// `spiffe-pq-hybrid-or-classical-refused` on classical (`32 B`) or hybrid
-    /// (`1984 B`) keys, or `spiffe-pq-key-invalid` on any other length or
-    /// malformed FIPS 204 encoding. Local wire wrappers remap these codes to
-    /// [`LateDecisionError::Signature`] / [`LateDecisionError::InvalidInput`].
+    /// `spiffe-hybrid-single-algorithm-refused` on classical (`32 B`) or
+    /// `ML-DSA-65`-only (`1952 B`) keys, or `spiffe-hybrid-key-invalid` on any
+    /// other length, weak Ed25519 point, or malformed FIPS 204 encoding.
     pub fn from_bytes(raw: &[u8]) -> Result<Self, LateDecisionError> {
-        if raw.len() == REFUSED_CLASSICAL_ED25519_PUBLIC_BYTES
-            || raw.len() == REFUSED_HYBRID_ED25519_ML_DSA_65_PUBLIC_BYTES
-        {
+        if is_refused_single_alg_key_len(raw.len()) {
             return Err(LateDecisionError::Spiffe(
-                "spiffe-pq-hybrid-or-classical-refused",
+                "spiffe-hybrid-single-algorithm-refused",
             ));
         }
-        if raw.len() != ML_DSA_65_PUBLIC_KEY_BYTES {
-            return Err(LateDecisionError::Spiffe("spiffe-pq-key-invalid"));
-        }
-        let inner = ml_dsa::VerifyingKey::<MlDsa65>::new_from_slice(raw)
-            .map_err(|_| LateDecisionError::Spiffe("spiffe-pq-key-invalid"))?;
+        let inner = VerifyingKey::from_bytes(raw)
+            .map_err(|_| LateDecisionError::Spiffe("spiffe-hybrid-key-invalid"))?;
         Ok(Self { inner })
     }
 
-    /// Encode this `ML-DSA-65` public key as 1952 raw bytes.
+    /// Encode this mandatory hybrid public key as 1984 raw bytes (`Ed25519 || ML-DSA-65`).
     pub fn to_bytes(&self) -> Vec<u8> {
-        self.inner.encode().to_vec()
+        self.inner.to_bytes()
     }
 
-    /// Verify a 3309-byte `ML-DSA-65` signature over `domain || message`.
+    /// Verify BOTH `Ed25519` (strict) AND `ML-DSA-65` over the exact same
+    /// `domain || message` bytes before succeeding.
     ///
     /// Errors: returns [`LateDecisionError::Spiffe`] with code
-    /// `spiffe-pq-hybrid-or-classical-refused` on classical (`64 B`) or hybrid
-    /// (`3373 B`) signatures, `spiffe-pq-signature-malformed` on any other
-    /// length/encoding error, or `spiffe-pq-signature-invalid` on cryptographic
-    /// verification failure. Local wrappers remap these codes to
-    /// [`LateDecisionError::Signature`].
+    /// `spiffe-hybrid-domain-empty` if `domain` is empty,
+    /// `spiffe-hybrid-single-algorithm-refused` on classical (`64 B`) or
+    /// `ML-DSA-65`-only (`3309 B`) signatures, `spiffe-hybrid-signature-malformed`
+    /// on any other length error, or `spiffe-hybrid-signature-invalid` if either
+    /// component fails or signed different bytes.
     pub fn verify(
         &self,
         domain: &[u8],
         message: &[u8],
         sig_bytes: &[u8],
     ) -> Result<(), LateDecisionError> {
-        let mut bytes = Vec::with_capacity(domain.len() + message.len());
-        bytes.extend_from_slice(domain);
-        bytes.extend_from_slice(message);
-        self.verify_raw(&bytes, sig_bytes)
-    }
-
-    /// Verify a 3309-byte `ML-DSA-65` signature over raw `bytes`.
-    ///
-    /// Errors: returns [`LateDecisionError::Spiffe`] with code
-    /// `spiffe-pq-hybrid-or-classical-refused`, `spiffe-pq-signature-malformed`,
-    /// or `spiffe-pq-signature-invalid`.
-    pub fn verify_raw(&self, bytes: &[u8], sig_bytes: &[u8]) -> Result<(), LateDecisionError> {
-        if sig_bytes.len() == REFUSED_CLASSICAL_ED25519_SIGNATURE_BYTES
-            || sig_bytes.len() == REFUSED_HYBRID_ED25519_ML_DSA_65_SIGNATURE_BYTES
-        {
+        if domain.is_empty() {
+            return Err(LateDecisionError::Spiffe("spiffe-hybrid-domain-empty"));
+        }
+        if is_refused_single_alg_sig_len(sig_bytes.len()) {
             return Err(LateDecisionError::Spiffe(
-                "spiffe-pq-hybrid-or-classical-refused",
+                "spiffe-hybrid-single-algorithm-refused",
             ));
         }
-        if sig_bytes.len() != ML_DSA_65_SIGNATURE_BYTES {
-            return Err(LateDecisionError::Spiffe("spiffe-pq-signature-malformed"));
-        }
-        let decoded = ml_dsa::Signature::<MlDsa65>::try_from(sig_bytes)
-            .map_err(|_| LateDecisionError::Spiffe("spiffe-pq-signature-malformed"))?;
-        ml_dsa::signature::Verifier::verify(&self.inner, bytes, &decoded)
-            .map_err(|_| LateDecisionError::Spiffe("spiffe-pq-signature-invalid"))
+        let decoded = Signature::from_bytes(sig_bytes)
+            .map_err(|_| LateDecisionError::Spiffe("spiffe-hybrid-signature-malformed"))?;
+        self.inner
+            .verify(domain, message, &decoded)
+            .map_err(|_| LateDecisionError::Spiffe("spiffe-hybrid-signature-invalid"))
     }
 }
 
-fn is_refused_legacy_key_len(len: usize) -> bool {
-    len == REFUSED_CLASSICAL_ED25519_PUBLIC_BYTES
-        || len == REFUSED_HYBRID_ED25519_ML_DSA_65_PUBLIC_BYTES
+fn is_refused_single_alg_key_len(len: usize) -> bool {
+    len == REFUSED_CLASSICAL_ED25519_PUBLIC_BYTES || len == REFUSED_ML_DSA_ONLY_PUBLIC_BYTES
 }
 
-fn is_refused_legacy_sig_len(len: usize) -> bool {
+fn is_refused_single_alg_sig_len(len: usize) -> bool {
     len == REFUSED_CLASSICAL_ED25519_SIGNATURE_BYTES
-        || len == REFUSED_HYBRID_ED25519_ML_DSA_65_SIGNATURE_BYTES
+        || len == REFUSED_ML_DSA_ONLY_SIGNATURE_BYTES
 }
 
 /// Protocol schema version for signed decision proposal envelopes.
@@ -231,26 +220,27 @@ pub fn is_valid_sha3_512_hex(raw: &str) -> bool {
 }
 
 /// A pinned local identity pairing a validated `swarm_identity_contract::Principal`
-/// (`principal_kind == "local"`) with its strict post-quantum `ML-DSA-65`
-/// ([`PqVerifyingKey`]) public verifying key.
+/// (`principal_kind == "local"`) with its mandatory hybrid `Ed25519 + ML-DSA-65`
+/// ([`HybridVerifyingKey`]) public verifying key.
 ///
 /// Holding a `LocalPrincipalIdentity` authenticates signatures only; it never
 /// grants scope closure, revocation, or evidence read rights by itself.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LocalPrincipalIdentity {
     principal: Principal,
-    verifying_key: PqVerifyingKey,
+    verifying_key: HybridVerifyingKey,
 }
 
 impl LocalPrincipalIdentity {
-    /// Construct a validated local identity pinned to a strict `ML-DSA-65` [`PqVerifyingKey`].
+    /// Construct a validated local identity pinned to a mandatory hybrid
+    /// `Ed25519 + ML-DSA-65` [`HybridVerifyingKey`].
     ///
     /// Preconditions: `principal_id` must satisfy `swarm_identity_contract::name`.
     /// Errors: returns [`LateDecisionError::InvalidInput`] if `principal_id` is invalid.
     /// Limits: pure in-memory binding; performs no OS account or SPIFFE lookup.
     pub fn new(
         principal_id: impl Into<String>,
-        verifying_key: PqVerifyingKey,
+        verifying_key: HybridVerifyingKey,
     ) -> Result<Self, LateDecisionError> {
         let id = principal_id.into();
         let principal = Principal {
@@ -273,8 +263,8 @@ impl LocalPrincipalIdentity {
         &self.principal
     }
 
-    /// Return the pinned strict post-quantum `ML-DSA-65` verifying key.
-    pub fn verifying_key(&self) -> &PqVerifyingKey {
+    /// Return the pinned mandatory hybrid `Ed25519 + ML-DSA-65` verifying key.
+    pub fn verifying_key(&self) -> &HybridVerifyingKey {
         &self.verifying_key
     }
 }
@@ -294,7 +284,8 @@ impl LocalIdentityRegistry {
         Self::default()
     }
 
-    /// Pin a local principal and its strict `ML-DSA-65` verifying key in the registry.
+    /// Pin a local principal and its mandatory hybrid `Ed25519 + ML-DSA-65`
+    /// verifying key in the registry.
     ///
     /// Idempotent when the exact same principal and key are re-registered.
     /// Errors: returns [`LateDecisionError::InvalidInput`] if the same `principal_id`
@@ -420,12 +411,12 @@ impl DecisionProposalEnvelope {
 }
 
 /// Signed decision proposal pairing a [`DecisionProposalEnvelope`] with a
-/// mandatory strict post-quantum `ML-DSA-65` (FIPS 204) signature.
+/// mandatory hybrid `Ed25519 + ML-DSA-65` (FIPS 204) signature.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignedDecisionProposal {
     /// Complete proposal metadata.
     pub envelope: DecisionProposalEnvelope,
-    /// Exact 3309-byte `ML-DSA-65` signature bytes ([`ML_DSA_65_SIGNATURE_BYTES`]).
+    /// Exact 3373-byte hybrid `Ed25519 + ML-DSA-65` signature bytes ([`HYBRID_SIGNATURE_BYTES`]).
     pub signature_bytes: Vec<u8>,
 }
 
@@ -437,7 +428,7 @@ impl SignedDecisionProposal {
     /// [`LateDecisionError::Encode`], or [`LateDecisionError::Signature`].
     pub fn sign(
         envelope: DecisionProposalEnvelope,
-        signing_key: &PqSigningKey,
+        signing_key: &HybridSigningKey,
     ) -> Result<Self, LateDecisionError> {
         envelope.validate_structure()?;
         let canonical = envelope.canonical_bytes()?;
@@ -477,12 +468,12 @@ impl SignedDecisionProposal {
         Ok(out)
     }
 
-    /// Verify both the attached evidence digest and the strict `ML-DSA-65`
-    /// signature against `registry`.
+    /// Verify both the attached evidence digest and the mandatory hybrid
+    /// `Ed25519 + ML-DSA-65` signature against `registry`.
     ///
-    /// Classical (`Ed25519` 64 B) and hybrid (`ed25519+ml-dsa-65` 3373 B)
-    /// signatures are explicitly refused with
-    /// [`ProposalAuthFailure::PreQuantumOrHybridRefused`].
+    /// Single-algorithm classical (`Ed25519` 64 B) and post-quantum
+    /// (`ML-DSA-65` 3309 B) signatures are explicitly refused with
+    /// [`ProposalAuthFailure::SingleAlgorithmRefused`].
     ///
     /// Returns the verified local principal ID on success. A successful return
     /// proves **content integrity and authorship only**; it establishes neither
@@ -496,8 +487,8 @@ impl SignedDecisionProposal {
         if observed_digest != self.envelope.evidence_digest {
             return Err(ProposalAuthFailure::EvidenceDigestMismatch);
         }
-        if is_refused_legacy_sig_len(self.signature_bytes.len()) {
-            return Err(ProposalAuthFailure::PreQuantumOrHybridRefused);
+        if is_refused_single_alg_sig_len(self.signature_bytes.len()) {
+            return Err(ProposalAuthFailure::SingleAlgorithmRefused);
         }
         let Some(identity) = registry.get(&self.envelope.author_principal_id) else {
             return Err(ProposalAuthFailure::UnknownPrincipal);
@@ -536,12 +527,12 @@ pub struct VerifiedAuthorship {
 pub enum ProposalAuthFailure {
     /// Attached evidence bytes do not match `envelope.evidence_digest`.
     EvidenceDigestMismatch,
-    /// Classical (`Ed25519`) or hybrid (`ed25519+ml-dsa-65`) signature refused
-    /// under the strict post-quantum (`ML-DSA-65`) mandate.
-    PreQuantumOrHybridRefused,
+    /// Single-algorithm (`Ed25519`-only or `ML-DSA-65`-only) signature refused
+    /// under the mandatory hybrid `Ed25519 + ML-DSA-65` decision.
+    SingleAlgorithmRefused,
     /// Declared `author_principal_id` is not pinned in the local identity registry.
     UnknownPrincipal,
-    /// Strict `ML-DSA-65` signature is missing, malformed, or invalid.
+    /// Mandatory hybrid `Ed25519 + ML-DSA-65` signature is missing, malformed, or invalid.
     SignatureInvalid,
     /// Presented SPIFFE SVID failed structural or cryptographic validation.
     SvidInvalid,
@@ -599,7 +590,7 @@ impl EvidenceReadEnvelope {
 pub struct SignedReadRequest {
     /// Complete read request metadata.
     pub envelope: EvidenceReadEnvelope,
-    /// Exact 3309-byte strict `ML-DSA-65` signature bytes.
+    /// Exact 3373-byte mandatory hybrid `Ed25519 + ML-DSA-65` signature bytes.
     pub signature_bytes: Vec<u8>,
 }
 
@@ -607,7 +598,7 @@ impl SignedReadRequest {
     /// Validate and sign `envelope` under [`READ_REQUEST_SIGNATURE_DOMAIN`].
     pub fn sign(
         envelope: EvidenceReadEnvelope,
-        signing_key: &PqSigningKey,
+        signing_key: &HybridSigningKey,
     ) -> Result<Self, LateDecisionError> {
         envelope.validate_structure()?;
         let canonical = envelope.canonical_bytes()?;
@@ -620,10 +611,11 @@ impl SignedReadRequest {
         })
     }
 
-    /// Verify the reader's pinned strict `ML-DSA-65` signature against `registry`.
+    /// Verify the reader's pinned mandatory hybrid `Ed25519 + ML-DSA-65`
+    /// signature against `registry`.
     ///
-    /// Refuses classical (`Ed25519`) and hybrid (`ed25519+ml-dsa-65`) signatures
-    /// explicitly with `local-pq-hybrid-or-classical-refused`.
+    /// Refuses single-algorithm (`Ed25519`-only or `ML-DSA-65`-only) signatures
+    /// explicitly with `local-hybrid-single-algorithm-refused`.
     /// Proves reader identity only; scope authorization is enforced separately
     /// by the store against the current persisted mandate.
     pub fn verify_identity(
@@ -631,15 +623,15 @@ impl SignedReadRequest {
         registry: &LocalIdentityRegistry,
     ) -> Result<String, LateDecisionError> {
         self.envelope.validate_structure()?;
-        if is_refused_legacy_sig_len(self.signature_bytes.len()) {
+        if is_refused_single_alg_sig_len(self.signature_bytes.len()) {
             return Err(LateDecisionError::Signature(
-                "local-pq-hybrid-or-classical-refused",
+                "local-hybrid-single-algorithm-refused",
             ));
         }
         let identity = registry
             .get(&self.envelope.reader_principal_id)
             .ok_or(LateDecisionError::UnauthorizedReader("reader-principal-unknown"))?;
-        if self.signature_bytes.len() != ML_DSA_65_SIGNATURE_BYTES {
+        if self.signature_bytes.len() != HYBRID_SIGNATURE_BYTES {
             return Err(LateDecisionError::Signature(
                 "read-request-signature-malformed",
             ));
@@ -711,16 +703,16 @@ impl DeputyReceiptEnvelope {
 pub struct SignedDeputyReceipt {
     /// Complete receipt metadata.
     pub envelope: DeputyReceiptEnvelope,
-    /// Exact 3309-byte strict `ML-DSA-65` signature bytes.
+    /// Exact 3373-byte mandatory hybrid `Ed25519 + ML-DSA-65` signature bytes.
     pub signature_bytes: Vec<u8>,
 }
 
 impl SignedDeputyReceipt {
-    /// Validate and sign `envelope` with the deputy's strict `ML-DSA-65` key
-    /// under [`RECEIPT_SIGNATURE_DOMAIN`].
+    /// Validate and sign `envelope` with the deputy's mandatory hybrid
+    /// `Ed25519 + ML-DSA-65` key under [`RECEIPT_SIGNATURE_DOMAIN`].
     pub fn sign(
         envelope: DeputyReceiptEnvelope,
-        signing_key: &PqSigningKey,
+        signing_key: &HybridSigningKey,
     ) -> Result<Self, LateDecisionError> {
         envelope.validate_structure()?;
         let canonical = envelope.canonical_bytes()?;
@@ -733,10 +725,11 @@ impl SignedDeputyReceipt {
         })
     }
 
-    /// Verify the deputy's pinned strict `ML-DSA-65` signature against `registry`.
+    /// Verify the deputy's pinned mandatory hybrid `Ed25519 + ML-DSA-65`
+    /// signature against `registry`.
     ///
-    /// Refuses classical (`Ed25519`) and hybrid (`ed25519+ml-dsa-65`) signatures
-    /// explicitly with `local-pq-hybrid-or-classical-refused`.
+    /// Refuses single-algorithm (`Ed25519`-only or `ML-DSA-65`-only) signatures
+    /// explicitly with `local-hybrid-single-algorithm-refused`.
     /// Proves cryptographic authorship of the receipt only; binding to the
     /// exact piece, digest, generation, and current deputy authority is checked
     /// by the store.
@@ -745,15 +738,15 @@ impl SignedDeputyReceipt {
         registry: &LocalIdentityRegistry,
     ) -> Result<String, LateDecisionError> {
         self.envelope.validate_structure()?;
-        if is_refused_legacy_sig_len(self.signature_bytes.len()) {
+        if is_refused_single_alg_sig_len(self.signature_bytes.len()) {
             return Err(LateDecisionError::Signature(
-                "local-pq-hybrid-or-classical-refused",
+                "local-hybrid-single-algorithm-refused",
             ));
         }
         let identity = registry
             .get(&self.envelope.deputy_principal_id)
             .ok_or(LateDecisionError::InvalidReceipt("receipt-deputy-unknown"))?;
-        if self.signature_bytes.len() != ML_DSA_65_SIGNATURE_BYTES {
+        if self.signature_bytes.len() != HYBRID_SIGNATURE_BYTES {
             return Err(LateDecisionError::Signature("receipt-signature-malformed"));
         }
         let canonical = self.envelope.canonical_bytes()?;
@@ -880,12 +873,12 @@ impl RevocationOrderEnvelope {
 }
 
 /// Signed mandate revocation order pairing a [`RevocationOrderEnvelope`] with a
-/// pinned local strict post-quantum `ML-DSA-65` signature (`P1-08-Hamada-R4`).
+/// pinned local mandatory hybrid `Ed25519 + ML-DSA-65` signature (`P1-08-Hamada-R4`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignedRevocationOrder {
     /// Complete revocation order payload.
     pub envelope: RevocationOrderEnvelope,
-    /// Exact 3309-byte strict `ML-DSA-65` signature bytes ([`ML_DSA_65_SIGNATURE_BYTES`]).
+    /// Exact 3373-byte mandatory hybrid `Ed25519 + ML-DSA-65` signature bytes ([`HYBRID_SIGNATURE_BYTES`]).
     pub signature_bytes: Vec<u8>,
 }
 
@@ -898,7 +891,7 @@ impl SignedRevocationOrder {
     /// [`LateDecisionError::Encode`], or [`LateDecisionError::Signature`].
     pub fn sign(
         envelope: RevocationOrderEnvelope,
-        signing_key: &PqSigningKey,
+        signing_key: &HybridSigningKey,
     ) -> Result<Self, LateDecisionError> {
         envelope.validate_structure()?;
         let canonical = envelope.canonical_bytes()?;
@@ -911,23 +904,24 @@ impl SignedRevocationOrder {
         })
     }
 
-    /// Verify the issuer's pinned strict `ML-DSA-65` signature against `registry`.
+    /// Verify the issuer's pinned mandatory hybrid `Ed25519 + ML-DSA-65`
+    /// signature against `registry`.
     ///
-    /// Refuses classical (`Ed25519`) and hybrid (`ed25519+ml-dsa-65`) signatures
-    /// explicitly with `local-pq-hybrid-or-classical-refused`.
+    /// Refuses single-algorithm (`Ed25519`-only or `ML-DSA-65`-only) signatures
+    /// explicitly with `local-hybrid-single-algorithm-refused`.
     /// Proves cryptographic authorship of the order only; scope-level revocation
     /// authority is checked separately by [`super::LateDecisionRelayStore::apply_revocation_order`].
     /// Errors: returns [`LateDecisionError::UnauthorizedRevocation`] if the issuer
     /// is not pinned in `registry`, or [`LateDecisionError::Signature`] if the
-    /// signature is classical/hybrid, malformed, or invalid.
+    /// signature is single-algorithm, malformed, or invalid.
     pub fn verify_identity(
         &self,
         registry: &LocalIdentityRegistry,
     ) -> Result<String, LateDecisionError> {
         self.envelope.validate_structure()?;
-        if is_refused_legacy_sig_len(self.signature_bytes.len()) {
+        if is_refused_single_alg_sig_len(self.signature_bytes.len()) {
             return Err(LateDecisionError::Signature(
-                "local-pq-hybrid-or-classical-refused",
+                "local-hybrid-single-algorithm-refused",
             ));
         }
         let identity = registry
@@ -935,7 +929,7 @@ impl SignedRevocationOrder {
             .ok_or(LateDecisionError::UnauthorizedRevocation(
                 "revocation-authority-unknown",
             ))?;
-        if self.signature_bytes.len() != ML_DSA_65_SIGNATURE_BYTES {
+        if self.signature_bytes.len() != HYBRID_SIGNATURE_BYTES {
             return Err(LateDecisionError::Signature(
                 "revocation-signature-malformed",
             ));
@@ -954,17 +948,18 @@ impl SignedRevocationOrder {
 }
 
 /// Wire JSON representation of a pinned local principal public key
-/// (strict `ML-DSA-65`, 1952 bytes, standard base64, zero private key material).
+/// (mandatory hybrid `Ed25519 + ML-DSA-65`, 1984 bytes, standard base64, zero
+/// private key material).
 ///
 /// Used by CLI and HTTP surfaces to construct a [`LocalIdentityRegistry`]
-/// without exposing or accepting private signing keys. Classical (`Ed25519`)
-/// and hybrid (`ed25519+ml-dsa-65`) keys are explicitly refused.
+/// without exposing or accepting private signing keys. Single-algorithm
+/// (`Ed25519`-only and `ML-DSA-65`-only) keys are explicitly refused.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PinnedPrincipalKeyWire {
     /// Local principal identifier (`swarm_identity_contract::name`).
     pub principal_id: String,
-    /// Standard base64 encoding of [`PqVerifyingKey::to_bytes`] (1952 bytes).
+    /// Standard base64 encoding of [`HybridVerifyingKey::to_bytes`] (1984 bytes).
     pub verifying_key_base64: String,
 }
 
@@ -979,23 +974,24 @@ impl PinnedPrincipalKeyWire {
         }
     }
 
-    /// Decode and validate a pinned local strict `ML-DSA-65` public key.
+    /// Decode and validate a pinned local mandatory hybrid `Ed25519 + ML-DSA-65`
+    /// public key.
     ///
     /// Errors: [`LateDecisionError::InvalidInput`] on invalid base64 or principal
     /// name; [`LateDecisionError::Signature`] with
-    /// `local-pq-hybrid-or-classical-refused` on classical/hybrid keys or
-    /// `identity-key-invalid` on any other malformed key bytes.
+    /// `local-hybrid-single-algorithm-refused` on single-algorithm keys or
+    /// `identity-key-invalid` on any other malformed/weak key bytes.
     pub fn to_identity(&self) -> Result<LocalPrincipalIdentity, LateDecisionError> {
         use base64::Engine as _;
         let raw = base64::engine::general_purpose::STANDARD
             .decode(self.verifying_key_base64.as_bytes())
             .map_err(|_| LateDecisionError::InvalidInput("identity-key-base64-invalid"))?;
-        if is_refused_legacy_key_len(raw.len()) {
+        if is_refused_single_alg_key_len(raw.len()) {
             return Err(LateDecisionError::Signature(
-                "local-pq-hybrid-or-classical-refused",
+                "local-hybrid-single-algorithm-refused",
             ));
         }
-        let key = PqVerifyingKey::from_bytes(&raw)
+        let key = HybridVerifyingKey::from_bytes(&raw)
             .map_err(|_| LateDecisionError::Signature("identity-key-invalid"))?;
         LocalPrincipalIdentity::new(&self.principal_id, key)
     }
@@ -1007,7 +1003,7 @@ impl PinnedPrincipalKeyWire {
 pub struct SignedRevocationOrderWire {
     /// Complete signed revocation order envelope.
     pub envelope: RevocationOrderEnvelope,
-    /// Standard base64 encoding of the strict `ML-DSA-65` signature bytes (3309 bytes).
+    /// Standard base64 encoding of the mandatory hybrid `Ed25519 + ML-DSA-65` signature bytes (3373 bytes).
     pub signature_base64: String,
 }
 
@@ -1025,8 +1021,8 @@ impl SignedRevocationOrderWire {
     /// Decode and structurally validate a wire revocation order before signature
     /// verification.
     ///
-    /// Errors: [`LateDecisionError::Signature`] (`local-pq-hybrid-or-classical-refused`)
-    /// on classical/hybrid signature lengths; [`LateDecisionError::InvalidInput`]
+    /// Errors: [`LateDecisionError::Signature`] (`local-hybrid-single-algorithm-refused`)
+    /// on single-algorithm signature lengths; [`LateDecisionError::InvalidInput`]
     /// or [`LateDecisionError::Timestamp`] on malformed base64, other invalid
     /// signature byte lengths, or invalid envelope fields.
     pub fn to_signed(&self) -> Result<SignedRevocationOrder, LateDecisionError> {
@@ -1035,12 +1031,12 @@ impl SignedRevocationOrderWire {
         let signature_bytes = base64::engine::general_purpose::STANDARD
             .decode(self.signature_base64.as_bytes())
             .map_err(|_| LateDecisionError::InvalidInput("revocation-signature-base64-invalid"))?;
-        if is_refused_legacy_sig_len(signature_bytes.len()) {
+        if is_refused_single_alg_sig_len(signature_bytes.len()) {
             return Err(LateDecisionError::Signature(
-                "local-pq-hybrid-or-classical-refused",
+                "local-hybrid-single-algorithm-refused",
             ));
         }
-        if signature_bytes.len() != ML_DSA_65_SIGNATURE_BYTES {
+        if signature_bytes.len() != HYBRID_SIGNATURE_BYTES {
             return Err(LateDecisionError::InvalidInput(
                 "revocation-signature-length-invalid",
             ));
@@ -1056,9 +1052,9 @@ impl SignedRevocationOrderWire {
 ///
 /// Refuses conflicting duplicate principal IDs (re-registering the exact same
 /// `principal_id` with identical verifying key bytes is idempotent), malformed
-/// base64, classical/hybrid keys, or invalid `ML-DSA-65` verifying keys. Passing
-/// an empty slice yields an empty registry (which will refuse any unknown
-/// principal on signature verification).
+/// base64, single-algorithm (`Ed25519`-only or `ML-DSA-65`-only) keys, or
+/// invalid hybrid verifying keys. Passing an empty slice yields an empty
+/// registry (which will refuse any unknown principal on signature verification).
 pub fn build_registry_from_wire(
     keys: &[PinnedPrincipalKeyWire],
 ) -> Result<LocalIdentityRegistry, LateDecisionError> {

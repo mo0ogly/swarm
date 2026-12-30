@@ -1,18 +1,21 @@
-//! Strict Post-Quantum (`ML-DSA-65`, FIPS 204) federated SPIFFE / SVID identity
-//! verification and envelope authentication (`_LD 11 · APEX · Hamada · SPIFFE &
-//! identité fédérée`).
+//! Mandatory Hybrid Post-Quantum (`Ed25519 + ML-DSA-65`, FIPS 204) federated
+//! SPIFFE / SVID identity verification and envelope authentication
+//! (`_LD 11 · APEX · Hamada · SPIFFE & identité fédérée`).
 //!
-//! # Security boundary (Swarm Rust strict post-quantum mandate, 28 Dec 2026)
-//! - **Strict PQ only — zero pre-quantum, zero hybrid**: every federated trust
-//!   anchor, X.509-SVID chain, JWT-SVID, and Hamada envelope signature MUST use
-//!   `ML-DSA-65` (FIPS 204, OID `2.16.840.1.101.3.4.3.18`, JWS `alg: "ML-DSA-65"`).
-//!   Classical algorithms (`Ed25519`, `ECDSA`, `RSA`, `ES256`, `ES384`, `RS256`,
-//!   `EdDSA`, `none`) AND hybrid combinations (`ed25519+ml-dsa-65`) are
-//!   explicitly refused with zero side effects.
+//! # Security boundary (Swarm Rust mandatory hybrid decision, 28 Dec 2026)
+//! - **Mandatory hybrid `Ed25519 + ML-DSA-65` only — zero single-algorithm
+//!   negotiation or fallback**: every federated trust anchor, X.509-SVID chain,
+//!   JWT-SVID, and Hamada envelope signature MUST carry BOTH `Ed25519` AND
+//!   `ML-DSA-65` (FIPS 204) over the exact same domain-separated bytes
+//!   (Swarm X.509 OID `1.3.6.1.4.1.59999.1.1`, JWS `alg: "Ed25519+ML-DSA-65"`).
+//!   Single-algorithm classical (`Ed25519`, `ECDSA`, `RSA`, `ES256`, `ES384`,
+//!   `RS256`, `EdDSA`, `none`) AND single-algorithm post-quantum (`ML-DSA-65`
+//!   alone) keys, SVIDs, and signatures — as well as any corrupted or
+//!   cross-payload spliced half — are explicitly refused with zero side effects.
 //! - **Identity != business authority**: a [`VerifiedFederatedAuthorship`]
-//!   establishes content integrity, workload SVID authenticity, and `ML-DSA-65`
-//!   authorship only; it confers zero scope-closure, evidence-read, or
-//!   revocation authority.
+//!   establishes content integrity, workload SVID authenticity, and mandatory
+//!   hybrid `Ed25519 + ML-DSA-65` authorship only; it confers zero
+//!   scope-closure, evidence-read, or revocation authority.
 //! - **Deterministic & offline**: all trust bundles, revocation lists,
 //!   audiences, `SpiffeFederationPolicy`, and `evaluated_at` timestamps are
 //!   supplied explicitly by the caller. Zero hidden clock, network call, or
@@ -25,7 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use swarm_identity_contract::{Principal, SpiffeId};
 
 pub use super::identity::{
-    PqSigningKey, PqVerifyingKey, ML_DSA_65_PUBLIC_KEY_BYTES, ML_DSA_65_SIGNATURE_BYTES,
+    HybridSigningKey, HybridVerifyingKey, HYBRID_PUBLIC_KEY_BYTES, HYBRID_SIGNATURE_BYTES,
 };
 use super::{
     identity::{
@@ -36,26 +39,41 @@ use super::{
 };
 
 /// Fixed authentication scheme identifier recorded in provenance rows for
-/// strict post-quantum SPIFFE + `ML-DSA-65` (FIPS 204) verification.
-pub const AUTH_SCHEME_SPIFFE_PQ: &str = "spiffe-svid+ml-dsa-65-strict";
+/// mandatory hybrid SPIFFE + `Ed25519 + ML-DSA-65` (FIPS 204) verification.
+pub const AUTH_SCHEME_SPIFFE_HYBRID: &str = "spiffe-svid+ed25519-ml-dsa-65";
 
-/// Official NIST / IETF OID bytes for `id-ml-dsa-65` (`2.16.840.1.101.3.4.3.18`).
-pub const OID_ML_DSA_65: &[u8] = &[0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12];
+/// Fixed domain separator prepended to `TBSCertificate` DER bytes for both
+/// `Ed25519` and `ML-DSA-65` X.509-SVID chain signatures.
+pub const SPIFFE_X509_SVID_SIGNATURE_DOMAIN: &[u8] = b"swarm-spiffe-x509-svid-hybrid-v1\0";
 
-/// Strict `ML-DSA-65` signed decision proposal for federated LD11 workflows.
+/// Fixed domain separator prepended to compact JWS signing input
+/// (`"{header_b64}.{payload_b64}"`) for both `Ed25519` and `ML-DSA-65` JWT-SVID
+/// signatures.
+pub const SPIFFE_JWT_SVID_SIGNATURE_DOMAIN: &[u8] = b"swarm-spiffe-jwt-svid-hybrid-v1\0";
+
+/// Swarm private enterprise DER OID bytes (`1.3.6.1.4.1.59999.1.1`) identifying
+/// mandatory hybrid `Ed25519 + ML-DSA-65` X.509-SVID keys and signatures.
+/// Single-algorithm OIDs (including `id-ml-dsa-65` `2.16.840.1.101.3.4.3.18`
+/// alone and `id-Ed25519` `1.3.101.112` alone) are explicitly refused.
+pub const OID_HYBRID_ED25519_ML_DSA_65: &[u8] = &[
+    0x2b, 0x06, 0x01, 0x04, 0x01, 0x83, 0xd4, 0x5f, 0x01, 0x01,
+];
+
+/// Mandatory hybrid `Ed25519 + ML-DSA-65` signed decision proposal for federated LD11 workflows.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PqSignedDecisionProposal {
+pub struct HybridSignedDecisionProposal {
     /// Complete proposal metadata.
     pub envelope: DecisionProposalEnvelope,
-    /// Exact 3309-byte `ML-DSA-65` signature bytes.
+    /// Exact 3373-byte hybrid `Ed25519 + ML-DSA-65` signature bytes.
     pub signature_bytes: Vec<u8>,
 }
 
-impl PqSignedDecisionProposal {
-    /// Validate and sign `envelope` with strict `ML-DSA-65` under [`super::PROPOSAL_SIGNATURE_DOMAIN`].
+impl HybridSignedDecisionProposal {
+    /// Validate and sign `envelope` with mandatory hybrid `Ed25519 + ML-DSA-65`
+    /// under [`super::PROPOSAL_SIGNATURE_DOMAIN`].
     pub fn sign(
         envelope: DecisionProposalEnvelope,
-        signing_key: &PqSigningKey,
+        signing_key: &HybridSigningKey,
     ) -> Result<Self, LateDecisionError> {
         envelope.validate_structure()?;
         let canonical = envelope.canonical_bytes()?;
@@ -67,11 +85,11 @@ impl PqSignedDecisionProposal {
     }
 
     /// Compute the canonical SHA3-512 request fingerprint binding envelope,
-    /// `ML-DSA-65` signature bytes, and evidence bytes.
+    /// hybrid signature bytes, and evidence bytes.
     pub fn canonical_request_digest(&self, evidence_bytes: &[u8]) -> Result<String, LateDecisionError> {
         let canonical_envelope = self.envelope.canonical_bytes()?;
         let mut hasher = Sha3_512::new();
-        hasher.update(b"swarm-hamada-pq-request-v1\0");
+        hasher.update(b"swarm-hamada-hybrid-request-v1\0");
         hasher.update((canonical_envelope.len() as u64).to_be_bytes());
         hasher.update(&canonical_envelope);
         hasher.update((self.signature_bytes.len() as u64).to_be_bytes());
@@ -88,20 +106,21 @@ impl PqSignedDecisionProposal {
     }
 }
 
-/// Strict `ML-DSA-65` signed evidence read request for federated LD11 workflows.
+/// Mandatory hybrid `Ed25519 + ML-DSA-65` signed evidence read request for federated LD11 workflows.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PqSignedReadRequest {
+pub struct HybridSignedReadRequest {
     /// Complete read request metadata.
     pub envelope: EvidenceReadEnvelope,
-    /// Exact 3309-byte `ML-DSA-65` signature bytes.
+    /// Exact 3373-byte hybrid `Ed25519 + ML-DSA-65` signature bytes.
     pub signature_bytes: Vec<u8>,
 }
 
-impl PqSignedReadRequest {
-    /// Validate and sign `envelope` with strict `ML-DSA-65` under [`super::READ_REQUEST_SIGNATURE_DOMAIN`].
+impl HybridSignedReadRequest {
+    /// Validate and sign `envelope` with mandatory hybrid `Ed25519 + ML-DSA-65`
+    /// under [`super::READ_REQUEST_SIGNATURE_DOMAIN`].
     pub fn sign(
         envelope: EvidenceReadEnvelope,
-        signing_key: &PqSigningKey,
+        signing_key: &HybridSigningKey,
     ) -> Result<Self, LateDecisionError> {
         envelope.validate_structure()?;
         let canonical = envelope.canonical_bytes()?;
@@ -113,20 +132,21 @@ impl PqSignedReadRequest {
     }
 }
 
-/// Strict `ML-DSA-65` signed deputy handover receipt for federated LD11 workflows.
+/// Mandatory hybrid `Ed25519 + ML-DSA-65` signed deputy handover receipt for federated LD11 workflows.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PqSignedDeputyReceipt {
+pub struct HybridSignedDeputyReceipt {
     /// Complete receipt metadata.
     pub envelope: DeputyReceiptEnvelope,
-    /// Exact 3309-byte `ML-DSA-65` signature bytes.
+    /// Exact 3373-byte hybrid `Ed25519 + ML-DSA-65` signature bytes.
     pub signature_bytes: Vec<u8>,
 }
 
-impl PqSignedDeputyReceipt {
-    /// Validate and sign `envelope` with strict `ML-DSA-65` under [`super::RECEIPT_SIGNATURE_DOMAIN`].
+impl HybridSignedDeputyReceipt {
+    /// Validate and sign `envelope` with mandatory hybrid `Ed25519 + ML-DSA-65`
+    /// under [`super::RECEIPT_SIGNATURE_DOMAIN`].
     pub fn sign(
         envelope: DeputyReceiptEnvelope,
-        signing_key: &PqSigningKey,
+        signing_key: &HybridSigningKey,
     ) -> Result<Self, LateDecisionError> {
         envelope.validate_structure()?;
         let canonical = envelope.canonical_bytes()?;
@@ -138,20 +158,21 @@ impl PqSignedDeputyReceipt {
     }
 }
 
-/// Strict `ML-DSA-65` signed revocation order for federated LD11 workflows.
+/// Mandatory hybrid `Ed25519 + ML-DSA-65` signed revocation order for federated LD11 workflows.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PqSignedRevocationOrder {
+pub struct HybridSignedRevocationOrder {
     /// Complete revocation order payload.
     pub envelope: RevocationOrderEnvelope,
-    /// Exact 3309-byte `ML-DSA-65` signature bytes.
+    /// Exact 3373-byte hybrid `Ed25519 + ML-DSA-65` signature bytes.
     pub signature_bytes: Vec<u8>,
 }
 
-impl PqSignedRevocationOrder {
-    /// Validate and sign `envelope` with strict `ML-DSA-65` under [`super::REVOCATION_ORDER_SIGNATURE_DOMAIN`].
+impl HybridSignedRevocationOrder {
+    /// Validate and sign `envelope` with mandatory hybrid `Ed25519 + ML-DSA-65`
+    /// under [`super::REVOCATION_ORDER_SIGNATURE_DOMAIN`].
     pub fn sign(
         envelope: RevocationOrderEnvelope,
-        signing_key: &PqSigningKey,
+        signing_key: &HybridSigningKey,
     ) -> Result<Self, LateDecisionError> {
         envelope.validate_structure()?;
         let canonical = envelope.canonical_bytes()?;
@@ -164,13 +185,13 @@ impl PqSignedRevocationOrder {
     }
 }
 
-/// Supported SVID document formats for offline strict-PQ federated verification.
+/// Supported SVID document formats for offline mandatory-hybrid federated verification.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SvidKind {
-    /// Strict `ML-DSA-65` X.509-SVID certificate chain carrying a single SPIFFE URI SAN.
+    /// Mandatory hybrid `Ed25519 + ML-DSA-65` X.509-SVID certificate chain carrying a single SPIFFE URI SAN.
     X509Svid,
-    /// Strict `ML-DSA-65` JWT-SVID compact JWS carrying `sub == spiffe_id`, `aud`, and `exp`.
+    /// Mandatory hybrid `Ed25519 + ML-DSA-65` JWT-SVID compact JWS carrying `sub == spiffe_id`, `aud`, and `exp`.
     JwtSvid,
 }
 
@@ -184,51 +205,52 @@ impl SvidKind {
     }
 }
 
-/// Allowed JWS algorithm for JWT-SVID verification (strict PQ only: `ML-DSA-65`).
+/// Allowed JWS algorithm for JWT-SVID verification (mandatory hybrid only: `Ed25519+ML-DSA-65`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum JwtSvidAlgorithm {
-    /// FIPS 204 `ML-DSA-65` post-quantum digital signature algorithm.
-    #[serde(rename = "ML-DSA-65")]
-    MlDsa65,
+    /// Mandatory hybrid `Ed25519 + ML-DSA-65` (FIPS 204) digital signature pair.
+    #[serde(rename = "Ed25519+ML-DSA-65")]
+    Ed25519MlDsa65,
 }
 
 impl JwtSvidAlgorithm {
     /// Stable JOSE `alg` header string.
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::MlDsa65 => "ML-DSA-65",
+            Self::Ed25519MlDsa65 => "Ed25519+ML-DSA-65",
         }
     }
 }
 
-/// Explicit public `ML-DSA-65` JWK verification key inside a [`SpiffeTrustBundle`].
+/// Explicit public mandatory hybrid `Ed25519 + ML-DSA-65` JWK verification key
+/// inside a [`SpiffeTrustBundle`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpiffeJwkKey {
     /// Key identifier matched against the JWT-SVID JOSE header `kid`.
     pub kid: String,
-    /// Strict post-quantum JWS verification algorithm (`ML-DSA-65` only).
+    /// Mandatory hybrid JWS verification algorithm (`Ed25519+ML-DSA-65` only).
     pub alg: JwtSvidAlgorithm,
-    /// Standard base64-encoded 1952-byte `ML-DSA-65` public key.
+    /// Standard base64-encoded 1984-byte `Ed25519 + ML-DSA-65` public key.
     pub public_key_base64: String,
 }
 
 impl SpiffeJwkKey {
-    /// Validate structural and strict-PQ invariants of this JWK key entry.
-    pub fn validate(&self) -> Result<PqVerifyingKey, LateDecisionError> {
+    /// Validate structural and mandatory-hybrid invariants of this JWK key entry.
+    pub fn validate(&self) -> Result<HybridVerifyingKey, LateDecisionError> {
         if !swarm_identity_contract::name(self.kid.as_bytes()) {
             return Err(LateDecisionError::Spiffe("spiffe-jwk-kid-invalid"));
         }
         let raw = base64::engine::general_purpose::STANDARD
             .decode(self.public_key_base64.as_bytes())
             .map_err(|_| LateDecisionError::Spiffe("spiffe-jwk-key-base64-invalid"))?;
-        PqVerifyingKey::from_bytes(&raw)
+        HybridVerifyingKey::from_bytes(&raw)
     }
 }
 
-/// Versioned trust domain bundle containing strict `ML-DSA-65` X.509 root CA
-/// certificates (DER), `ML-DSA-65` JWT-SVID public signing keys, and explicit
-/// revocation lists.
+/// Versioned trust domain bundle containing mandatory hybrid `Ed25519 + ML-DSA-65`
+/// X.509 root CA certificates (DER), hybrid JWT-SVID public signing keys, and
+/// explicit revocation lists.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpiffeTrustBundle {
@@ -236,10 +258,10 @@ pub struct SpiffeTrustBundle {
     pub trust_domain: String,
     /// Caller/operator-assigned monotonic bundle version identifier.
     pub bundle_version: String,
-    /// Standard base64-encoded DER `ML-DSA-65` X.509 trust anchor certificates.
+    /// Standard base64-encoded DER mandatory hybrid `Ed25519 + ML-DSA-65` X.509 trust anchor certificates.
     #[serde(default)]
     pub x509_root_authorities_der_base64: Vec<String>,
-    /// Public `ML-DSA-65` JWK signing keys for JWT-SVID verification.
+    /// Public mandatory hybrid `Ed25519 + ML-DSA-65` JWK signing keys for JWT-SVID verification.
     #[serde(default)]
     pub jwt_signing_keys: Vec<SpiffeJwkKey>,
     /// Explicit lowercase hexadecimal X.509 leaf certificate serial numbers
@@ -257,8 +279,8 @@ pub struct SpiffeTrustBundle {
 }
 
 impl SpiffeTrustBundle {
-    /// Validate structural and strict-PQ invariants of the trust bundle without
-    /// performing network IO or clock checks.
+    /// Validate structural and mandatory-hybrid invariants of the trust bundle
+    /// without performing network IO or clock checks.
     pub fn validate(&self) -> Result<(), LateDecisionError> {
         if !swarm_identity_contract::spiffe_trust_domain(self.trust_domain.as_bytes()) {
             return Err(LateDecisionError::Spiffe("spiffe-trust-domain-invalid"));
@@ -275,14 +297,18 @@ impl SpiffeTrustBundle {
             let der = base64::engine::general_purpose::STANDARD
                 .decode(root_b64.as_bytes())
                 .map_err(|_| LateDecisionError::Spiffe("spiffe-bundle-root-base64-invalid"))?;
-            let parsed = parse_pq_x509_cert(&der)?;
+            let parsed = parse_hybrid_x509_cert(&der)?;
             if !parsed.is_ca {
                 return Err(LateDecisionError::Spiffe("spiffe-bundle-root-not-ca"));
             }
-            // Root CA must be self-signed with strict ML-DSA-65.
+            // Root CA must be self-signed with mandatory hybrid Ed25519 + ML-DSA-65.
             parsed
                 .public_key
-                .verify_raw(&parsed.tbs_der, &parsed.signature_bytes)
+                .verify(
+                    SPIFFE_X509_SVID_SIGNATURE_DOMAIN,
+                    &parsed.tbs_der,
+                    &parsed.signature_bytes,
+                )
                 .map_err(|_| LateDecisionError::Spiffe("spiffe-bundle-root-signature-invalid"))?;
         }
         let mut seen_kids = BTreeSet::new();
@@ -323,13 +349,13 @@ impl SpiffeTrustBundle {
         Ok(out)
     }
 
-    fn decode_x509_roots(&self) -> Result<Vec<ParsedPqX509Cert>, LateDecisionError> {
+    fn decode_x509_roots(&self) -> Result<Vec<ParsedHybridX509Cert>, LateDecisionError> {
         let mut out = Vec::with_capacity(self.x509_root_authorities_der_base64.len());
         for root_b64 in &self.x509_root_authorities_der_base64 {
             let der = base64::engine::general_purpose::STANDARD
                 .decode(root_b64.as_bytes())
                 .map_err(|_| LateDecisionError::Spiffe("spiffe-bundle-root-base64-invalid"))?;
-            let parsed = parse_pq_x509_cert(&der)?;
+            let parsed = parse_hybrid_x509_cert(&der)?;
             if !parsed.is_ca {
                 return Err(LateDecisionError::Spiffe("spiffe-bundle-root-not-ca"));
             }
@@ -340,20 +366,21 @@ impl SpiffeTrustBundle {
 }
 
 /// Injective binding between a Swarm `principal_id` (`swarm_identity_contract::name`),
-/// a validated workload [`SpiffeId`], and its strict `ML-DSA-65` [`PqVerifyingKey`].
+/// a validated workload [`SpiffeId`], and its mandatory hybrid `Ed25519 + ML-DSA-65`
+/// [`HybridVerifyingKey`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpiffePrincipalBinding {
     principal: Principal,
     spiffe_id: SpiffeId,
-    verifying_key: PqVerifyingKey,
+    verifying_key: HybridVerifyingKey,
 }
 
 impl SpiffePrincipalBinding {
-    /// Construct a validated strict-PQ federated principal binding.
+    /// Construct a validated mandatory-hybrid federated principal binding.
     pub fn new(
         principal_id: impl Into<String>,
         spiffe_id_raw: &str,
-        verifying_key: PqVerifyingKey,
+        verifying_key: HybridVerifyingKey,
     ) -> Result<Self, LateDecisionError> {
         let spiffe_id = SpiffeId::parse(spiffe_id_raw)
             .ok_or(LateDecisionError::Spiffe("spiffe-id-invalid"))?;
@@ -386,18 +413,19 @@ impl SpiffePrincipalBinding {
         self.spiffe_id.trust_domain()
     }
 
-    /// Return the strict `ML-DSA-65` verifying key.
-    pub fn verifying_key(&self) -> &PqVerifyingKey {
+    /// Return the mandatory hybrid `Ed25519 + ML-DSA-65` verifying key.
+    pub fn verifying_key(&self) -> &HybridVerifyingKey {
         &self.verifying_key
     }
 
-    /// Return the SHA3-512 hex digest of the 1952-byte `ML-DSA-65` verifying key.
+    /// Return the SHA3-512 hex digest of the 1984-byte `Ed25519 + ML-DSA-65` verifying key.
     pub fn pq_key_sha3_512(&self) -> String {
         sha3_512_hex(&self.verifying_key.to_bytes())
     }
 }
 
-/// Wire JSON representation of a [`SpiffePrincipalBinding`] (strict `ML-DSA-65` public key).
+/// Wire JSON representation of a [`SpiffePrincipalBinding`] (mandatory hybrid
+/// `Ed25519 + ML-DSA-65` 1984-byte public key).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SpiffePrincipalBindingWire {
@@ -405,7 +433,7 @@ pub struct SpiffePrincipalBindingWire {
     pub principal_id: String,
     /// Workload SPIFFE ID URI (`spiffe://<trust-domain>/<path>`).
     pub spiffe_id: String,
-    /// Standard base64 encoding of the 1952-byte `ML-DSA-65` public key.
+    /// Standard base64 encoding of the 1984-byte `Ed25519 + ML-DSA-65` public key.
     pub verifying_key_base64: String,
 }
 
@@ -420,23 +448,24 @@ impl SpiffePrincipalBindingWire {
         }
     }
 
-    /// Decode and validate a strict-PQ wire federated principal binding.
+    /// Decode and validate a mandatory-hybrid wire federated principal binding.
     ///
-    /// Refuses classical (`Ed25519`) and hybrid (`ed25519+ml-dsa-65`) keys.
+    /// Refuses single-algorithm (`Ed25519`-only and `ML-DSA-65`-only) keys.
     pub fn to_binding(&self) -> Result<SpiffePrincipalBinding, LateDecisionError> {
         let raw = base64::engine::general_purpose::STANDARD
             .decode(self.verifying_key_base64.as_bytes())
             .map_err(|_| LateDecisionError::InvalidInput("identity-key-base64-invalid"))?;
-        let key = PqVerifyingKey::from_bytes(&raw)?;
+        let key = HybridVerifyingKey::from_bytes(&raw)?;
         SpiffePrincipalBinding::new(&self.principal_id, &self.spiffe_id, key)
     }
 }
 
-/// Caller-supplied SVID document presented alongside a strict `ML-DSA-65` Hamada envelope.
+/// Caller-supplied SVID document presented alongside a mandatory hybrid
+/// `Ed25519 + ML-DSA-65` Hamada envelope.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PresentedSvid {
-    /// Strict `ML-DSA-65` X.509-SVID leaf certificate plus optional intermediates (DER base64).
+    /// Mandatory hybrid `Ed25519 + ML-DSA-65` X.509-SVID leaf certificate plus optional intermediates (DER base64).
     X509Svid {
         /// Standard base64-encoded DER leaf X.509-SVID certificate.
         leaf_der_base64: String,
@@ -444,7 +473,7 @@ pub enum PresentedSvid {
         #[serde(default)]
         intermediates_der_base64: Vec<String>,
     },
-    /// Strict `ML-DSA-65` JWT-SVID compact JWS string plus required audience.
+    /// Mandatory hybrid `Ed25519 + ML-DSA-65` JWT-SVID compact JWS string plus required audience.
     JwtSvid {
         /// Compact JWS token (`header.payload.signature`).
         token: String,
@@ -453,8 +482,8 @@ pub enum PresentedSvid {
     },
 }
 
-/// Cryptographically verified strict-PQ SVID claims against a [`SpiffeTrustBundle`]
-/// at a caller-supplied `evaluated_at` instant.
+/// Cryptographically verified mandatory-hybrid SVID claims against a
+/// [`SpiffeTrustBundle`] at a caller-supplied `evaluated_at` instant.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VerifiedSvidClaims {
     /// Verified workload SPIFFE ID extracted from the SVID.
@@ -471,8 +500,9 @@ pub struct VerifiedSvidClaims {
     pub expires_at: String,
 }
 
-/// Complete strict-PQ federated authorship result combining verified `ML-DSA-65`
-/// SVID claims with verified `ML-DSA-65` envelope signature.
+/// Complete mandatory-hybrid federated authorship result combining verified
+/// `Ed25519 + ML-DSA-65` SVID claims with verified `Ed25519 + ML-DSA-65`
+/// envelope signature.
 ///
 /// Establishes content integrity and federated workload authorship only; never
 /// grants closure, read, or revocation authority.
@@ -480,11 +510,11 @@ pub struct VerifiedSvidClaims {
 pub struct VerifiedFederatedAuthorship {
     /// Verified Swarm `principal_id`.
     pub principal_id: String,
-    /// SHA3-512 hex digest of the bound `ML-DSA-65` verifying key.
+    /// SHA3-512 hex digest of the bound 1984-byte `Ed25519 + ML-DSA-65` verifying key.
     pub pq_key_sha3_512: String,
     /// Optional content digest (present for proposals/receipts).
     pub evidence_digest: Option<String>,
-    /// Verified strict-PQ SVID claims.
+    /// Verified mandatory-hybrid SVID claims.
     pub svid: VerifiedSvidClaims,
 }
 
@@ -598,12 +628,12 @@ impl FederatedIdentityRegistry {
     }
 }
 
-/// Verify a [`PqSignedDecisionProposal`] with strict end-to-end `ML-DSA-65`:
-/// (1) SHA3-512 evidence digest, (2) `SpiffeFederationPolicy` enforcement,
-/// (3) strict `ML-DSA-65` SVID verification at `evaluated_at`, and
-/// (4) strict `ML-DSA-65` envelope signature verification.
+/// Verify a [`HybridSignedDecisionProposal`] with mandatory end-to-end
+/// `Ed25519 + ML-DSA-65`: (1) SHA3-512 evidence digest, (2) `SpiffeFederationPolicy`
+/// enforcement, (3) mandatory hybrid SVID verification at `evaluated_at`, and
+/// (4) mandatory hybrid envelope signature verification.
 pub fn verify_federated_proposal(
-    proposal: &PqSignedDecisionProposal,
+    proposal: &HybridSignedDecisionProposal,
     evidence_bytes: &[u8],
     presented_svid: &PresentedSvid,
     evaluated_at: &str,
@@ -640,8 +670,8 @@ pub fn verify_federated_proposal(
         &proposal.signature_bytes,
     ) {
         return Err(match err {
-            LateDecisionError::Spiffe("spiffe-pq-hybrid-or-classical-refused") => {
-                ProposalAuthFailure::PreQuantumOrHybridRefused
+            LateDecisionError::Spiffe("spiffe-hybrid-single-algorithm-refused") => {
+                ProposalAuthFailure::SingleAlgorithmRefused
             }
             _ => ProposalAuthFailure::SignatureInvalid,
         });
@@ -654,9 +684,10 @@ pub fn verify_federated_proposal(
     })
 }
 
-/// Verify a [`PqSignedReadRequest`] with strict `ML-DSA-65` SVID + envelope proof.
+/// Verify a [`HybridSignedReadRequest`] with mandatory hybrid `Ed25519 + ML-DSA-65`
+/// SVID + envelope proof.
 pub fn verify_federated_read(
-    request: &PqSignedReadRequest,
+    request: &HybridSignedReadRequest,
     presented_svid: &PresentedSvid,
     evaluated_at: &str,
     policy: &crate::SpiffeFederationPolicy,
@@ -683,9 +714,10 @@ pub fn verify_federated_read(
     })
 }
 
-/// Verify a [`PqSignedDeputyReceipt`] with strict `ML-DSA-65` SVID + envelope proof.
+/// Verify a [`HybridSignedDeputyReceipt`] with mandatory hybrid `Ed25519 + ML-DSA-65`
+/// SVID + envelope proof.
 pub fn verify_federated_receipt(
-    receipt: &PqSignedDeputyReceipt,
+    receipt: &HybridSignedDeputyReceipt,
     presented_svid: &PresentedSvid,
     evaluated_at: &str,
     policy: &crate::SpiffeFederationPolicy,
@@ -712,9 +744,10 @@ pub fn verify_federated_receipt(
     })
 }
 
-/// Verify a [`PqSignedRevocationOrder`] with strict `ML-DSA-65` SVID + envelope proof.
+/// Verify a [`HybridSignedRevocationOrder`] with mandatory hybrid `Ed25519 + ML-DSA-65`
+/// SVID + envelope proof.
 pub fn verify_federated_revocation(
-    order: &PqSignedRevocationOrder,
+    order: &HybridSignedRevocationOrder,
     presented_svid: &PresentedSvid,
     evaluated_at: &str,
     policy: &crate::SpiffeFederationPolicy,
@@ -741,9 +774,9 @@ pub fn verify_federated_revocation(
     })
 }
 
-/// Offline strict-PQ (`ML-DSA-65`) cryptographic verification of a [`PresentedSvid`]
-/// against an explicit [`SpiffeTrustBundle`] and expected workload [`SpiffeId`]
-/// at `evaluated_at`.
+/// Offline mandatory hybrid (`Ed25519 + ML-DSA-65`) cryptographic verification
+/// of a [`PresentedSvid`] against an explicit [`SpiffeTrustBundle`] and
+/// expected workload [`SpiffeId`] at `evaluated_at`.
 pub fn verify_presented_svid(
     presented: &PresentedSvid,
     expected_spiffe_id: &SpiffeId,
@@ -764,7 +797,7 @@ pub fn verify_presented_svid(
         PresentedSvid::X509Svid {
             leaf_der_base64,
             intermediates_der_base64,
-        } => verify_pq_x509_svid(
+        } => verify_hybrid_x509_svid(
             leaf_der_base64,
             intermediates_der_base64,
             expected_spiffe_id,
@@ -774,7 +807,7 @@ pub fn verify_presented_svid(
         PresentedSvid::JwtSvid {
             token,
             expected_audience,
-        } => verify_pq_jwt_svid(
+        } => verify_hybrid_jwt_svid(
             token,
             expected_audience,
             expected_spiffe_id,
@@ -784,7 +817,7 @@ pub fn verify_presented_svid(
     }
 }
 
-fn verify_pq_x509_svid(
+fn verify_hybrid_x509_svid(
     leaf_der_base64: &str,
     intermediates_der_base64: &[String],
     expected_spiffe_id: &SpiffeId,
@@ -794,7 +827,7 @@ fn verify_pq_x509_svid(
     let leaf_der = base64::engine::general_purpose::STANDARD
         .decode(leaf_der_base64.as_bytes())
         .map_err(|_| LateDecisionError::Spiffe("spiffe-x509-leaf-base64-invalid"))?;
-    let leaf = parse_pq_x509_cert(&leaf_der)?;
+    let leaf = parse_hybrid_x509_cert(&leaf_der)?;
     if leaf.is_ca {
         return Err(LateDecisionError::Spiffe("spiffe-x509-leaf-must-not-be-ca"));
     }
@@ -820,7 +853,7 @@ fn verify_pq_x509_svid(
         let der = base64::engine::general_purpose::STANDARD
             .decode(inter_b64.as_bytes())
             .map_err(|_| LateDecisionError::Spiffe("spiffe-x509-intermediate-base64-invalid"))?;
-        let parsed = parse_pq_x509_cert(&der)?;
+        let parsed = parse_hybrid_x509_cert(&der)?;
         if !parsed.is_ca {
             return Err(LateDecisionError::Spiffe("spiffe-x509-intermediate-not-ca"));
         }
@@ -833,7 +866,7 @@ fn verify_pq_x509_svid(
         return Err(LateDecisionError::Spiffe("spiffe-bundle-no-x509-roots"));
     }
 
-    // Verify strict ML-DSA-65 chain: leaf -> intermediates[0] -> ... -> root in bundle.
+    // Verify mandatory hybrid Ed25519 + ML-DSA-65 chain: leaf -> intermediates -> root.
     let mut current = &leaf;
     for inter in &intermediates {
         if current.issuer_der != inter.subject_der {
@@ -841,7 +874,11 @@ fn verify_pq_x509_svid(
         }
         inter
             .public_key
-            .verify_raw(&current.tbs_der, &current.signature_bytes)
+            .verify(
+                SPIFFE_X509_SVID_SIGNATURE_DOMAIN,
+                &current.tbs_der,
+                &current.signature_bytes,
+            )
             .map_err(|_| LateDecisionError::Spiffe("spiffe-x509-chain-invalid"))?;
         current = inter;
     }
@@ -854,7 +891,11 @@ fn verify_pq_x509_svid(
         if current.issuer_der == root.subject_der
             && root
                 .public_key
-                .verify_raw(&current.tbs_der, &current.signature_bytes)
+                .verify(
+                    SPIFFE_X509_SVID_SIGNATURE_DOMAIN,
+                    &current.tbs_der,
+                    &current.signature_bytes,
+                )
                 .is_ok()
         {
             trusted = true;
@@ -875,7 +916,7 @@ fn verify_pq_x509_svid(
     })
 }
 
-fn check_cert_validity(cert: &ParsedPqX509Cert, eval_unix: i64) -> Result<(), LateDecisionError> {
+fn check_cert_validity(cert: &ParsedHybridX509Cert, eval_unix: i64) -> Result<(), LateDecisionError> {
     if eval_unix < cert.not_before_unix {
         return Err(LateDecisionError::Spiffe("spiffe-svid-not-yet-valid"));
     }
@@ -923,7 +964,7 @@ impl JwtAudience {
     }
 }
 
-fn verify_pq_jwt_svid(
+fn verify_hybrid_jwt_svid(
     token: &str,
     expected_audience: &str,
     expected_spiffe_id: &SpiffeId,
@@ -960,8 +1001,8 @@ fn verify_pq_jwt_svid(
             return Err(LateDecisionError::Spiffe("spiffe-jwt-typ-invalid"));
         }
     }
-    if header.alg != JwtSvidAlgorithm::MlDsa65.as_str() {
-        return Err(LateDecisionError::Spiffe("spiffe-jwt-non-pq-alg-refused"));
+    if header.alg != JwtSvidAlgorithm::Ed25519MlDsa65.as_str() {
+        return Err(LateDecisionError::Spiffe("spiffe-jwt-non-hybrid-alg-refused"));
     }
     let kid = header
         .kid
@@ -975,11 +1016,18 @@ fn verify_pq_jwt_svid(
         .iter()
         .find(|k| k.kid == kid)
         .ok_or(LateDecisionError::Spiffe("spiffe-jwt-kid-unknown"))?;
-    let pq_vk = jwk.validate()?;
+    let hybrid_vk = jwk.validate()?;
     let signing_input = format!("{}.{}", parts[0], parts[1]);
-    pq_vk
-        .verify_raw(signing_input.as_bytes(), &sig_bytes)
-        .map_err(|_| LateDecisionError::Spiffe("spiffe-jwt-signature-invalid"))?;
+    hybrid_vk
+        .verify(
+            SPIFFE_JWT_SVID_SIGNATURE_DOMAIN,
+            signing_input.as_bytes(),
+            &sig_bytes,
+        )
+        .map_err(|err| match err.code() {
+            "spiffe-hybrid-single-algorithm-refused" => err,
+            _ => LateDecisionError::Spiffe("spiffe-jwt-signature-invalid"),
+        })?;
 
     let claims: JwtClaims = serde_json::from_slice(&payload_bytes)
         .map_err(|_| LateDecisionError::Spiffe("spiffe-jwt-payload-json-invalid"))?;
@@ -1041,11 +1089,12 @@ fn is_valid_serial_hex(raw: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// Strict, bounds-checked ASN.1 DER X.509 ML-DSA-65 parser (zero unsafe, zero panic)
-// Refuses any non-ML-DSA-65 signatureAlgorithm or SubjectPublicKeyInfo OID.
+// Strict, bounds-checked ASN.1 DER X.509 hybrid Ed25519 + ML-DSA-65 parser
+// (zero unsafe, zero panic). Refuses any single-algorithm signatureAlgorithm
+// or SubjectPublicKeyInfo OID (including Ed25519-only and ML-DSA-65-only).
 // ---------------------------------------------------------------------------
 
-struct ParsedPqX509Cert {
+struct ParsedHybridX509Cert {
     tbs_der: Vec<u8>,
     signature_bytes: Vec<u8>,
     serial_hex: String,
@@ -1054,7 +1103,7 @@ struct ParsedPqX509Cert {
     not_before_unix: i64,
     not_after_unix: i64,
     not_after_rfc3339: String,
-    public_key: PqVerifyingKey,
+    public_key: HybridVerifyingKey,
     is_ca: bool,
     uri_sans: Vec<String>,
 }
@@ -1090,18 +1139,18 @@ fn read_der_tlv<'a>(input: &'a [u8]) -> Result<(u8, &'a [u8], &'a [u8], &'a [u8]
     Ok((tag, &input[header_len..end], &input[..end], &input[end..]))
 }
 
-fn verify_alg_id_is_ml_dsa_65(alg_seq: &[u8]) -> Result<(), LateDecisionError> {
+fn verify_alg_id_is_hybrid(alg_seq: &[u8]) -> Result<(), LateDecisionError> {
     let (oid_tag, oid_bytes, _, rem) = read_der_tlv(alg_seq)?;
     if oid_tag != 0x06 || !rem.is_empty() {
-        return Err(LateDecisionError::Spiffe("spiffe-x509-non-pq-algorithm-refused"));
+        return Err(LateDecisionError::Spiffe("spiffe-x509-non-hybrid-algorithm-refused"));
     }
-    if oid_bytes != OID_ML_DSA_65 {
-        return Err(LateDecisionError::Spiffe("spiffe-x509-non-pq-algorithm-refused"));
+    if oid_bytes != OID_HYBRID_ED25519_ML_DSA_65 {
+        return Err(LateDecisionError::Spiffe("spiffe-x509-non-hybrid-algorithm-refused"));
     }
     Ok(())
 }
 
-fn parse_pq_x509_cert(der: &[u8]) -> Result<ParsedPqX509Cert, LateDecisionError> {
+fn parse_hybrid_x509_cert(der: &[u8]) -> Result<ParsedHybridX509Cert, LateDecisionError> {
     let (tag, cert_seq, _, rem) = read_der_tlv(der)?;
     if tag != 0x30 || !rem.is_empty() {
         return Err(LateDecisionError::Spiffe("spiffe-x509-leaf-malformed"));
@@ -1114,15 +1163,15 @@ fn parse_pq_x509_cert(der: &[u8]) -> Result<ParsedPqX509Cert, LateDecisionError>
     if outer_alg_tag != 0x30 {
         return Err(LateDecisionError::Spiffe("spiffe-x509-leaf-malformed"));
     }
-    verify_alg_id_is_ml_dsa_65(outer_alg_val)?;
+    verify_alg_id_is_hybrid(outer_alg_val)?;
 
     let (sig_tag, sig_bits, _, sig_rem) = read_der_tlv(after_alg)?;
     if sig_tag != 0x03 || !sig_rem.is_empty() || sig_bits.is_empty() || sig_bits[0] != 0x00 {
         return Err(LateDecisionError::Spiffe("spiffe-x509-signature-malformed"));
     }
     let signature_bytes = sig_bits[1..].to_vec();
-    if signature_bytes.len() != ML_DSA_65_SIGNATURE_BYTES {
-        return Err(LateDecisionError::Spiffe("spiffe-x509-non-pq-algorithm-refused"));
+    if signature_bytes.len() != HYBRID_SIGNATURE_BYTES {
+        return Err(LateDecisionError::Spiffe("spiffe-x509-non-hybrid-algorithm-refused"));
     }
 
     // Parse TBSCertificate
@@ -1152,7 +1201,7 @@ fn parse_pq_x509_cert(der: &[u8]) -> Result<ParsedPqX509Cert, LateDecisionError>
     if tbs_alg_tag != 0x30 {
         return Err(LateDecisionError::Spiffe("spiffe-x509-leaf-malformed"));
     }
-    verify_alg_id_is_ml_dsa_65(tbs_alg_val)?;
+    verify_alg_id_is_hybrid(tbs_alg_val)?;
 
     let (iss_tag, _, issuer_full, cur) = read_der_tlv(cur)?;
     if iss_tag != 0x30 {
@@ -1179,12 +1228,12 @@ fn parse_pq_x509_cert(der: &[u8]) -> Result<ParsedPqX509Cert, LateDecisionError>
     if spki_alg_tag != 0x30 {
         return Err(LateDecisionError::Spiffe("spiffe-x509-spki-malformed"));
     }
-    verify_alg_id_is_ml_dsa_65(spki_alg_val)?;
+    verify_alg_id_is_hybrid(spki_alg_val)?;
     let (pk_tag, pk_bits, _, pk_rem) = read_der_tlv(after_spki_alg)?;
     if pk_tag != 0x03 || !pk_rem.is_empty() || pk_bits.is_empty() || pk_bits[0] != 0x00 {
         return Err(LateDecisionError::Spiffe("spiffe-x509-spki-malformed"));
     }
-    let public_key = PqVerifyingKey::from_bytes(&pk_bits[1..])?;
+    let public_key = HybridVerifyingKey::from_bytes(&pk_bits[1..])?;
 
     let mut is_ca = false;
     let mut uri_sans = Vec::new();
@@ -1249,7 +1298,7 @@ fn parse_pq_x509_cert(der: &[u8]) -> Result<ParsedPqX509Cert, LateDecisionError>
         }
     }
 
-    Ok(ParsedPqX509Cert {
+    Ok(ParsedHybridX509Cert {
         tbs_der: tbs_full.to_vec(),
         signature_bytes,
         serial_hex,

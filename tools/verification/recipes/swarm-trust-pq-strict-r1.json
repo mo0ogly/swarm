@@ -41,8 +41,8 @@
       ],
       "expected_exit": 0,
       "required_stdout": [
-        "test pq_strict_r1_01_public_anchor_is_pure_ml_dsa_65_v3_and_verifies_positive_and_tampered ... ok",
-        "test pq_strict_r1_02_refuses_classical_hybrid_and_downgraded_chains_without_effect ... ok",
+        "test hybrid_r1_01_public_anchor_is_mandatory_ed25519_ml_dsa_65_v2_and_verifies_positive_and_tampered ... ok",
+        "test hybrid_r1_02_refuses_classical_pq_only_and_downgraded_chains_without_effect ... ok",
         "2 passed; 0 failed"
       ],
       "required_stderr": []
@@ -83,16 +83,16 @@
         "-p",
         "swarm-engine",
         "--lib",
-        "trust::public_evidence::pq_strict_tests",
+        "trust::public_evidence::hybrid_mandatory_tests",
         "--",
         "--nocapture"
       ],
       "expected_exit": 0,
       "required_stdout": [
-        "test trust::public_evidence::pq_strict_tests::bf25_checkpoint_event_requires_exact_independent_pq_prefix ... ok",
-        "test trust::public_evidence::pq_strict_tests::historical_classical_and_hybrid_records_stay_readable_in_registry_without_rights ... ok",
-        "test trust::public_evidence::pq_strict_tests::new_anchors_are_strict_ml_dsa_65_and_say_so ... ok",
-        "test trust::public_evidence::pq_strict_tests::schema_and_key_shape_cannot_be_mixed_or_downgraded ... ok",
+        "test trust::public_evidence::hybrid_mandatory_tests::bf25_checkpoint_event_requires_exact_independent_hybrid_prefix ... ok",
+        "test trust::public_evidence::hybrid_mandatory_tests::historical_classical_and_pq_only_records_stay_readable_in_registry_without_rights ... ok",
+        "test trust::public_evidence::hybrid_mandatory_tests::new_anchors_are_mandatory_hybrid_ed25519_ml_dsa_65_and_refuse_corrupted_or_spliced_halves ... ok",
+        "test trust::public_evidence::hybrid_mandatory_tests::schema_and_key_shape_cannot_be_mixed_or_downgraded ... ok",
         "4 passed; 0 failed"
       ],
       "required_stderr": []
@@ -115,7 +115,7 @@
       ],
       "expected_exit": 0,
       "required_stdout": [
-        "test root_store::trust_evidence_runtime::tests::pq_strict_runtime_preserves_historical_records_refuses_rights_and_rotates_to_ml_dsa_65 ... ok",
+        "test root_store::trust_evidence_runtime::tests::hybrid_runtime_preserves_historical_records_refuses_rights_and_rotates_to_hybrid ... ok",
         "1 passed; 0 failed"
       ],
       "required_stderr": []
