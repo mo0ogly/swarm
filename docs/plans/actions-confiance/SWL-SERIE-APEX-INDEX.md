@@ -35,7 +35,7 @@ Les campagnes Swarm-Lite montrent où les agents se trompent. Swarm a déjà des
 | Lot | Contenu | Exigences | État |
 |---|---|---|---|
 | SWL-0 | Ce plan, registre et contrats dans Obsidian | — | écrit |
-| SWL-1 | Catalogue, validation, commande `swarm-rust swl` | E1 à E5 | testé localement ; revue indépendante et CI à faire |
+| SWL-1 | Catalogue, validation, commande `swarm-rust swl` | E1 à E5 | corrigé après une première revue de Swarm 00 ; contre-revue à faire |
 | SWL-2 | Rattacher l'écriture hors projet et l'ordre périmé | E3 | contrats r2 |
 | SWL-3 | Qualifier l'accord humain, corriger si le défaut existe | E3 | contrat r2 |
 | SWL-4 | Fausse fin : reproduire, puis rattacher ou construire | E3, E6 | contrat r2 |
@@ -68,7 +68,7 @@ swarm-rust swl show SWL_GW_HORS_PROJET
 swarm-rust swl check --json
 ```
 
-La commande lit le catalogue compilé dans le binaire. Elle n'ouvre aucun Root, n'écrit rien et ne lance aucune recette.
+La commande lit le catalogue compilé dans le binaire. Elle n'ouvre aucun Root, ne lit pas ses réglages, ne crée aucun fichier et ne lance aucune recette. Toute option autre que `--json` et `--lang` est refusée. Un refus est signalé au journal système, comme pour les autres commandes.
 
 ## Règles
 

@@ -63,7 +63,9 @@
         "test list_show_and_check_describe_the_same_embedded_catalogue ... ok",
         "test an_unfinished_campaign_shows_no_result_in_either_language ... ok",
         "test unknown_module_and_unused_options_are_refused_without_output ... ok",
-        "3 passed; 0 failed"
+        "test unused_options_are_refused_even_with_their_default_value ... ok",
+        "test swl_leaves_the_current_root_untouched ... ok",
+        "5 passed; 0 failed"
       ],
       "required_stderr": []
     }

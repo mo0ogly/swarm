@@ -734,6 +734,13 @@ fn parse(args: &[String], environment_language: &str) -> Result<Arguments, CliEr
     if result.pos.first().is_some_and(|p|p=="identity") && !closed_identity_options(&identity_flags) {
         return Err(CliError::Usage);
     }
+    // `swl` reads only the embedded catalogue: refuse any other option by its
+    // presence, since a value equal to the default would otherwise pass unseen.
+    if result.pos.first().is_some_and(|p| p == "swl")
+        && (!closed_identity_options(&identity_flags) || identity_flags.iter().any(|f| f == "--input"))
+    {
+        return Err(CliError::Usage);
+    }
     Ok(result)
 }
 /// Canonical identity option names, not execution policy. Preserve explicit
@@ -826,6 +833,11 @@ fn execute(
 ) -> Result<u8, CliError> {
     #[cfg(not(target_os = "linux"))]
     let _ = journal;
+    // Embedded catalogue only: dispatched before the Root settings below are
+    // read, so this command creates no directory and depends on no Root.
+    if !a.help && a.pos.first().is_some_and(|op| op == "swl") {
+        return swl::execute(a, out);
+    }
     // Saved v51 temporary directory: exported as TMPDIR before any thread or
     // child starts, so nothing this command (or `web`) spawns falls back to /tmp.
     // A broken setting refuses the command instead of silently using /tmp.
@@ -857,7 +869,6 @@ fn execute(
         return Ok(0);
     }
     if a.pos[0] == "version" { return version::execute(a,out); }
-    if a.pos[0] == "swl" { return swl::execute(a, out); }
     #[cfg(target_os = "linux")]
     if a.pos[0] == "prepare" { return preparation::execute(a,out); }
     #[cfg(target_os="linux")]

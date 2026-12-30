@@ -49,3 +49,43 @@ fn unknown_module_and_unused_options_are_refused_without_output() {
         assert!(refused.stdout.is_empty(), "{args:?}: {}", text(&refused.stdout));
     }
 }
+
+/// Every option the command does not use is refused by its presence, even when
+/// its value equals the default. `--json` and `--lang` stay accepted, once.
+#[test]
+fn unused_options_are_refused_even_with_their_default_value() {
+    assert!(swl(&["check", "--json", "--lang", "en"]).status.success());
+    for args in [&["check", "--root", "."][..], &["check", "--phase", "delivery"], &["check", "--input", ""], &["check", "--output", ""],
+        &["check", "--task", ""], &["check", "--json", "--json"]] {
+        let refused = swl(args);
+        assert!(!refused.status.success(), "{args:?} accepted");
+        assert!(refused.stdout.is_empty(), "{args:?}: {}", text(&refused.stdout));
+    }
+}
+
+/// Run from an initialized Root whose saved temporary directory is missing:
+/// `swl` must not create it, nor read a broken settings file. The control is
+/// `version`, which does apply that setting in the same Root.
+#[cfg(target_os = "linux")]
+#[test]
+fn swl_leaves_the_current_root_untouched() {
+    use swarm_engine::{RootStore, SystemEnvironment};
+    let root = tempfile::tempdir_in(swarm_engine::fixture_area()).unwrap();
+    let store = RootStore::initialize(root.path(), &mut SystemEnvironment).unwrap();
+    let temporary = store.settings().unwrap().values.runtime_temporary_path(root.path()).unwrap();
+    store.close().unwrap();
+    assert!(temporary.starts_with(root.path()), "the fixture must own {}", temporary.display());
+    let run = |args: &[&str]| Command::new(env!("CARGO_BIN_EXE_swarm-rust")).args(args).current_dir(root.path()).output().unwrap();
+    if temporary.exists() {
+        std::fs::remove_dir(&temporary).unwrap();
+    }
+    for args in [&["swl", "list"][..], &["swl", "check", "--json"], &["swl", "show", "SWL_X_ABSENT"], &["swl", "enable"]] {
+        run(args);
+        assert!(!temporary.exists(), "{args:?} created the temporary directory");
+    }
+    run(&["version", "--json"]);
+    assert!(temporary.is_dir(), "control: another command applies the setting");
+    std::fs::write(root.path().join(".swarm/engine-settings.json"), b"{").unwrap();
+    assert!(!run(&["version", "--json"]).status.success(), "control: a broken setting refuses another command");
+    assert!(run(&["swl", "check"]).status.success(), "swl does not depend on the Root settings");
+}

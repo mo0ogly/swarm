@@ -44,12 +44,11 @@ fn describe(m: &SwlModule, language: &str) -> Result<String, CliError> {
 ///
 /// Reads only the embedded catalogue: no Root is opened, nothing is written and
 /// no module is activated. `check` confirms that the declarations are coherent;
-/// it runs no recipe and says so. Any other argument or an option this command
-/// does not use is a usage error; an unknown module refuses `swl-module-unknown`.
+/// it runs no recipe and says so. Any other argument is a usage error; an unknown
+/// module refuses `swl-module-unknown`. Options this command does not use are
+/// refused by `parse`, before any effect. A refusal is reported to the system
+/// journal by the shared caller, like that of any other command.
 pub(crate) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
-    if !a.input.is_empty() || !a.output.is_empty() || !a.task.is_empty() || a.root != "." || a.phase != "delivery" || a.server {
-        return Err(CliError::Usage);
-    }
     let words: Vec<&str> = a.pos.iter().skip(1).map(String::as_str).collect();
     let refused = |e| CliError::Swl(Box::new(e));
     let catalogue = swl_catalogue().map_err(refused)?;
