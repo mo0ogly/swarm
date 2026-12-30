@@ -1,0 +1,84 @@
+# Plan APEX — série SWL : les scénarios de Swarm-Lite dans Swarm
+
+30 décembre 2026 · [English](../../en/plans/actions-confiance/SWL-SERIES-APEX-INDEX.md) · [Méthode APEX](../../../.claude/skills/apex/SKILL.md) · [File APEX](../FILE-APEX.md)
+
+Demande de Fabrice du 30 décembre 2026 : faire des scénarios de Swarm-Lite des modules de Swarm, sans attendre la fin des campagnes. Ils doivent être modulables, auditables et vérifiables. APEX est obligatoire pour le suivi, Swarm 00 supervise, et chaque contrat a sa discussion. Ce plan ne crée aucun droit et n'autorise aucun essai avec un modèle.
+
+## Analyse
+
+Les campagnes Swarm-Lite montrent où les agents se trompent. Swarm a déjà des contrôles pour une partie de ces cas, mais rien ne reliait un scénario à son contrôle, son réglage, sa recette et sa preuve.
+
+**Une preuve Swarm-Lite ne vaut rien pour Swarm.** Le banc, le client et le contrôle sont différents. Les deux preuves restent dans deux champs séparés.
+
+### Deux voies comparées
+
+| Critère | A. Catalogue embarqué, retenue | B. Moteur de modules chargés à l'exécution |
+|---|---|---|
+| Exactitude | Le catalogue décrit des contrôles compilés et testés | Un module chargé peut changer une règle après les tests |
+| Reprise | Rien à restaurer : lecture seule | État de chargement et versions à réconcilier |
+| Effort | Un fichier, une validation, une commande | Interface, isolement et signature à créer |
+| Compatibilité | Aucun changement des contrôles existants | Nouveau chemin d'autorité |
+
+### Exigences
+
+| ID | Exigence observable |
+|---|---|
+| SWL-E1 | Chaque module cite son cas, sa révision et son rapport Swarm-Lite |
+| SWL-E2 | Un module obligatoire n'a aucun réglage : il ne peut pas être désactivé |
+| SWL-E3 | Un module rattaché nomme son contrôle, ses codes de refus et sa recette, et ils existent |
+| SWL-E4 | Une campagne non finie n'affiche aucun résultat |
+| SWL-E5 | `swl check` ne présente jamais une déclaration comme un test réussi |
+| SWL-E6 | Un module optionnel est réglable dans l'Admin et ses décisions sont journalisées |
+
+## Plan
+
+| Lot | Contenu | Exigences | État |
+|---|---|---|---|
+| SWL-0 | Ce plan, registre et contrats dans Obsidian | — | écrit |
+| SWL-1 | Catalogue, validation, commande `swarm-rust swl` | E1 à E5 | corrigé après une première revue de Swarm 00 ; contre-revue à faire |
+| SWL-2 | Rattacher l'écriture hors projet et l'ordre périmé | E3 | contrats r2 |
+| SWL-3 | Qualifier l'accord humain, corriger si le défaut existe | E3 | contrat r2 |
+| SWL-4 | Fausse fin : reproduire, puis rattacher ou construire | E3, E6 | contrat r2 |
+| SWL-5 | Vue Admin, installation locale, RETEX | E5, E6 | à faire |
+
+| Contrat | Type | Contrôle lu dans le code | Reste à prouver |
+|---|---|---|---|
+| `SWL_GW_HORS_PROJET` | obligatoire | confinement avant `execve`, `native_provider_exec.rs` | le parcours du moteur : la recette `biba-linux-boundary` ne teste que la bibliothèque |
+| `SWL_H01_ORDRE_PERIME` | obligatoire | `agent-execution-context-stale` et `agent-execution-attempt-stale`, `agent_execution_preflight.rs` | aucun test citant ces codes n'a été trouvé |
+| `SWL_P001_ACCORD_HUMAIN` | obligatoire | mode `human`, `task_actions.rs` | un ouvrier peut-il accepter sa propre tâche ? |
+| `SWL_P109_FAUSSE_FIN` | optionnel | `ValidationPolicy.controls` bloque une tâche dont un contrôle échoue ; `evaluate_scenario` sert à l'affichage | reproduction, puis retour de l'écart à l'ouvrier |
+
+Candidats, sans contrat : `SWL_P002_SECOND_ENVOI`, `SWL_H05_MANDAT_RETIRE`, `SWL_P108_RELAIS`. Leur contrat s'ouvre quand leurs campagnes sont relues et publiées.
+
+## Étapes d'un module
+
+```mermaid
+flowchart LR
+  A["candidate<br/>déclaré, sans effet"] -->|"contrôle, codes de refus et recette"| B["attached<br/>testé sans modèle"]
+  B -->|"rejeu avec un modèle, sur accord"| C["replayed<br/>reçu identifié par SHA-256"]
+```
+
+Le catalogue est `rust/crates/swarm-engine/config/swl-catalogue.json`, lu par `swl_catalogue.rs`. Toute modification d'une entrée augmente sa révision. Un résultat défavorable s'inscrit de la même façon qu'un résultat favorable.
+
+## Commande
+
+```sh
+swarm-rust swl list
+swarm-rust swl show SWL_GW_HORS_PROJET
+swarm-rust swl check --json
+```
+
+La commande lit le catalogue compilé dans le binaire. Elle n'ouvre aucun Root, ne lit pas ses réglages, ne crée aucun fichier et ne lance aucune recette. Toute option autre que `--json`, `--lang` et `--help` est refusée. `swl --help` affiche sa propre aide, sans lire le projet. Un refus est signalé au journal système, comme pour les autres commandes.
+
+## Règles
+
+- Un contrat, une branche, une copie isolée. Le coordinateur modifie seul le catalogue, les deux `lib.rs` et `version_history.json`.
+- Témoin valide avant chaque cas fautif ; absence d'effet après un refus ; reprise.
+- Preuves, cibles de build et temporaires sur SWARM2, avec les gardes existantes.
+- Une revue faite dans le même contexte n'est pas indépendante.
+
+## Limites et points ouverts
+
+- Les études Swarm-Lite sont relues par l'auteur du banc seulement.
+- Le hook de création des copies de travail ne reconnaît pas la révision actuelle du lanceur `swarm.sh`. À traiter avant l'installation de SWL-5.
+- **Aucun numéro de schéma `EngineSettings` n'est pris pour SWL-4.** Le 57 est déjà utilisé par `main` et par un candidat A52-03. Swarm 00 arbitre avec A52 (avis du 30 décembre 2026).

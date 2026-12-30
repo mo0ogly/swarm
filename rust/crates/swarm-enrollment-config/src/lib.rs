@@ -217,6 +217,17 @@ pub struct Pins {
     pub principal: Principal,
 }
 impl Pins {
+    /// Validate a C07 pin without admitting any legacy control key.
+    pub fn validate_paired(&self) -> Result<(), Error> {
+        AuthorityPin::parse(&self.public_key).map_err(|_| Error::Pins)?;
+        if !digest(self.installation_digest.as_bytes())
+            || !self.principal.valid()
+            || self.principal.kind != "human"
+        {
+            return Err(Error::Pins);
+        }
+        Ok(())
+    }
     pub fn validate(&self) -> Result<(), Error> {
         let key = URL_SAFE_NO_PAD
             .decode(&self.public_key)

@@ -230,6 +230,11 @@ mod agent_transcript;
 pub use agent_transcript::{typed_transcript, Transcript, TranscriptEntry};
 mod attempt_evaluations;
 pub use attempt_evaluations::{evaluate_attempt, evaluation_sampled, AttemptEvaluation, EvaluationPolicy};
+mod swl_catalogue;
+pub use swl_catalogue::{
+    swl_catalogue, swl_catalogue_sha256, SwlCatalogue, SwlCatalogueError, SwlControl, SwlKind, SwlLiteEvidence, SwlLiteState,
+    SwlModule, SwlOrigin, SwlStage, SwlSwarmEvidence, SwlSwarmState, SwlText,
+};
 mod task_scenarios;
 pub use task_scenarios::{evaluate_scenario, validate_scenario, Expectation, ExpectationResult, ScenarioSpec};
 mod failure_groups;
@@ -345,6 +350,15 @@ pub use validation_run::{
 mod git_pack;
 #[cfg(target_os = "linux")]
 pub use git_pack::{run_git_pack, GitPackError, GitPackOperation, GitPackRun, GitPackOutput, GitPackSyncError};
+mod paea_pack_digest;
+pub use paea_pack_digest::{
+    decode_paea_git_transfer_receipt, is_valid_git_oid_hex, DecodedPaeaGitTransferReceipt,
+    PackContentDigest, PackContentDigestAlgorithm, PackReceiptDecodeError,
+    PaeaGitTransferReceiptSurface, PAEA_GIT_PACK_DIGEST_V1_ALGORITHM,
+    PAEA_GIT_PACK_DIGEST_V1_VERSION, PAEA_GIT_PACK_DIGEST_V2_ALGORITHM,
+    PAEA_GIT_PACK_DIGEST_V2_DOMAIN, PAEA_GIT_PACK_DIGEST_V2_VERSION,
+    PAEA_GIT_TRANSFER_RECEIPT_SCHEMA_V1, PAEA_GIT_TRANSFER_RECEIPT_SCHEMA_V2,
+};
 #[cfg(target_os = "linux")]
 mod git_reference_transaction;
 #[cfg(target_os = "linux")]

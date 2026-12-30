@@ -200,19 +200,57 @@ fn run(a: &Arguments, out: &mut dyn Write, input: &mut dyn Read, raw: &[u8]) -> 
         Ok(result) => result,
         Err(primary) => return Err(failed(Ok(()), Ok(()), primary, closes)),
     };
+    finish_transfer_output(out, &result, closes)
+}
+
+/// Emit and flush the public v2 `paea-transfer-result` line, then decide the
+/// final CLI outcome without ever dropping close failures.
+///
+/// Preconditions: `result` is the completed transfer receipt and `closes` holds
+/// every independent authority/prepared/root close failure observed after the
+/// transfer call.
+/// Outputs: `Ok(0)` only when BOTH receipt publication/flush AND every close
+/// succeeded.
+/// Errors:
+/// - If writing/flushing the receipt fails, returns `Err` with
+///   `paea-transfer-call-output` as primary cause and every close error chained
+///   under `CliError::RootCleanup`.
+/// - If writing/flushing the receipt succeeds (leaving `paea-transfer-result`
+///   visible and flushed on `out`) AND `closes` is non-empty, returns `Err`
+///   (non-zero CLI exit code) with the first close failure as primary
+///   `CliError::Root` and any additional close failures chained under
+///   `CliError::RootCleanup`. A transfer receipt plus close failure never exits
+///   `0`, and the already-emitted receipt stays visible on stdout.
+fn finish_transfer_output(
+    out: &mut dyn Write,
+    result: &swarm_engine::PaeaGitTransferReceipt,
+    closes: Vec<swarm_engine::RootStoreError>,
+) -> Result<u8, CliError> {
+    let root = |e| CliError::Root(Box::new(e));
     let written = line(
         out,
         &serde_json::json!({
-            "schema_version":1,
-            "event":"paea-transfer-result",
-            "candidate":result.candidate,
-            "pack_bytes":result.pack_bytes,
-            "pack_sha256":result.pack_sha256
+            "schema_version": result.schema_version,
+            "event": "paea-transfer-result",
+            "candidate": result.candidate,
+            "pack_bytes": result.pack_bytes,
+            "pack_digest": result.pack_digest
         }),
     )
     .map_err(root);
     match written {
-        Ok(()) => Ok(0),
+        Ok(()) => {
+            let mut iter = closes.into_iter();
+            match iter.next() {
+                None => Ok(0),
+                Some(first) => Err(failed(
+                    Ok(()),
+                    Ok(()),
+                    CliError::Root(Box::new(first)),
+                    iter.collect(),
+                )),
+            }
+        }
         Err(primary) => Err(failed(Ok(()), Ok(()), primary, closes)),
     }
 }
@@ -244,4 +282,160 @@ fn failed(
         };
     }
     tail
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct FailingWriter {
+        fail_on_write: bool,
+        fail_on_flush: bool,
+    }
+
+    impl Write for FailingWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if self.fail_on_write {
+                Err(io::Error::new(io::ErrorKind::BrokenPipe, "synthetic-write-fail"))
+            } else {
+                Ok(buf.len())
+            }
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            if self.fail_on_flush {
+                Err(io::Error::new(io::ErrorKind::BrokenPipe, "synthetic-flush-fail"))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    fn sample_receipt() -> swarm_engine::PaeaGitTransferReceipt {
+        swarm_engine::PaeaGitTransferReceipt {
+            schema_version: swarm_engine::PAEA_GIT_TRANSFER_RECEIPT_SCHEMA_V2,
+            candidate: "a".repeat(40),
+            pack_bytes: 13,
+            pack_digest: swarm_engine::PackContentDigest::digest_bytes(b"PACK-cli-unit"),
+        }
+    }
+
+    /// Serialized v2 `paea-transfer-result` round-trips through the strict engine
+    /// decoder; write/flush failures surface `paea-transfer-call-output` and keep
+    /// independent close causes via `failed`.
+    #[test]
+    fn transfer_result_wire_roundtrips_and_output_failures_preserve_close_causes() {
+        let receipt = sample_receipt();
+        let mut buf = Vec::new();
+        let code = finish_transfer_output(&mut buf, &receipt, Vec::new()).unwrap();
+        assert_eq!(code, 0);
+        assert!(buf.ends_with(b"\n"));
+        let decoded = swarm_engine::decode_paea_git_transfer_receipt(buf.trim_ascii()).unwrap();
+        assert_eq!(decoded.schema_version, 2);
+        assert_eq!(decoded.surface, swarm_engine::PaeaGitTransferReceiptSurface::Cli);
+        assert_eq!(decoded.candidate, receipt.candidate);
+        assert_eq!(decoded.pack_bytes, 13);
+        assert_eq!(decoded.pack_digest, receipt.pack_digest);
+
+        let mut fail_write = FailingWriter {
+            fail_on_write: true,
+            fail_on_flush: false,
+        };
+        let err_write = finish_transfer_output(&mut fail_write, &receipt, Vec::new()).unwrap_err();
+        assert!(matches!(
+            err_write,
+            CliError::Root(ref e) if matches!(e.as_ref(), swarm_engine::RootStoreError::Refused("paea-transfer-call-output"))
+        ));
+
+        let mut fail_flush = FailingWriter {
+            fail_on_write: false,
+            fail_on_flush: true,
+        };
+        let err_flush = finish_transfer_output(
+            &mut fail_flush,
+            &receipt,
+            vec![swarm_engine::RootStoreError::Refused(
+                "paea-transfer-call-authority-close",
+            )],
+        )
+        .unwrap_err();
+        assert!(matches!(err_flush, CliError::RootCleanup { .. }));
+        let mut stderr = Vec::new();
+        let rendered = super::super::report(err_flush, true, true, &mut stderr);
+        assert_ne!(rendered.code, 0);
+        let diag = String::from_utf8_lossy(&stderr);
+        assert!(diag.contains("paea-transfer-call-output"), "stderr: {diag}");
+        assert!(
+            diag.contains("paea-transfer-call-authority-close"),
+            "stderr: {diag}"
+        );
+    }
+
+    /// Witness for Astra r1 finding: when transfer succeeds and stdout receipt
+    /// write/flush succeeds, any close failure MUST keep the visible v2 receipt
+    /// on stdout AND return a non-zero CLI exit code with every close cause
+    /// retained on stderr (never silently returning exit code 0).
+    #[test]
+    fn transfer_success_followed_by_close_failure_emits_receipt_and_exits_nonzero() {
+        let receipt = sample_receipt();
+
+        // Case 1: single authority close failure after successful transfer + stdout flush
+        let mut stdout_one = Vec::new();
+        let err_one = finish_transfer_output(
+            &mut stdout_one,
+            &receipt,
+            vec![swarm_engine::RootStoreError::Refused(
+                "paea-transfer-call-authority-close",
+            )],
+        )
+        .unwrap_err();
+        let decoded_one =
+            swarm_engine::decode_paea_git_transfer_receipt(stdout_one.trim_ascii()).unwrap();
+        assert_eq!(decoded_one.schema_version, 2);
+        assert_eq!(
+            decoded_one.surface,
+            swarm_engine::PaeaGitTransferReceiptSurface::Cli
+        );
+        assert_eq!(decoded_one.pack_digest, receipt.pack_digest);
+        let mut stderr_one = Vec::new();
+        let outcome_one = super::super::report(err_one, true, true, &mut stderr_one);
+        assert_ne!(outcome_one.code, 0);
+        let diag_one = String::from_utf8_lossy(&stderr_one);
+        assert!(
+            diag_one.contains("paea-transfer-call-authority-close"),
+            "stderr: {diag_one}"
+        );
+
+        // Case 2: multiple close failures (authority + service + project) after receipt flush
+        let mut stdout_multi = Vec::new();
+        let err_multi = finish_transfer_output(
+            &mut stdout_multi,
+            &receipt,
+            vec![
+                swarm_engine::RootStoreError::Refused("paea-transfer-call-authority-close"),
+                swarm_engine::RootStoreError::Refused("project-close-fault"),
+                swarm_engine::RootStoreError::Refused("service-close-fault"),
+            ],
+        )
+        .unwrap_err();
+        assert!(matches!(err_multi, CliError::RootCleanup { .. }));
+        let decoded_multi =
+            swarm_engine::decode_paea_git_transfer_receipt(stdout_multi.trim_ascii()).unwrap();
+        assert_eq!(decoded_multi.pack_digest, receipt.pack_digest);
+        let mut stderr_multi = Vec::new();
+        let outcome_multi = super::super::report(err_multi, true, true, &mut stderr_multi);
+        assert_ne!(outcome_multi.code, 0);
+        let diag_multi = String::from_utf8_lossy(&stderr_multi);
+        assert!(
+            diag_multi.contains("paea-transfer-call-authority-close"),
+            "stderr: {diag_multi}"
+        );
+        assert!(
+            diag_multi.contains("project-close-fault"),
+            "stderr: {diag_multi}"
+        );
+        assert!(
+            diag_multi.contains("service-close-fault"),
+            "stderr: {diag_multi}"
+        );
+    }
 }

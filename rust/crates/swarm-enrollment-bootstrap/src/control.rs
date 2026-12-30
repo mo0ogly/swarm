@@ -38,7 +38,17 @@ impl ControlDocument {
 /// Configuration, witness and journal roots must be logically distinct; the
 /// Linux loader additionally checks actual ownership, modes and physical roots.
 pub fn encode_control(d: &ControlDocument) -> Result<Vec<u8>, Error> {
-    encode(&d.installation)?;
+    encode_control_checked(d, super::encode)
+}
+/// Validate the strict C07 control path without falling back to legacy pins.
+pub fn encode_control_paired(d: &ControlDocument) -> Result<Vec<u8>, Error> {
+    encode_control_checked(d, super::encode_paired)
+}
+fn encode_control_checked(
+    d: &ControlDocument,
+    check: fn(&super::Document) -> Result<Vec<u8>, Error>,
+) -> Result<Vec<u8>, Error> {
+    check(&d.installation)?;
     if d.schema_version != 2
         || !clean_path(&d.journal_path)
         || !digest(d.project_context_digest.as_bytes())

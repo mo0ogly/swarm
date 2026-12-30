@@ -351,9 +351,29 @@ fn transfer_call_current_authority_prepares_once_and_reports_receipt() {
     let _serial = RETAINED_PROJECT.lock().unwrap_or_else(|e| e.into_inner());
     let owned = owned();
     let receipt = invoke(&owned).unwrap();
+    assert_eq!(receipt.schema_version, swarm_engine::PAEA_GIT_TRANSFER_RECEIPT_SCHEMA_V2);
     assert_eq!(receipt.candidate.len(), 40);
     assert!(receipt.pack_bytes > 0);
-    assert_eq!(receipt.pack_sha256.len(), 64);
+    assert_eq!(
+        receipt.pack_digest.version(),
+        swarm_engine::PAEA_GIT_PACK_DIGEST_V2_VERSION
+    );
+    assert_eq!(
+        receipt.pack_digest.algorithm(),
+        swarm_engine::PackContentDigestAlgorithm::Sha3_512
+    );
+    assert_eq!(
+        receipt.pack_digest.domain(),
+        Some(swarm_engine::PAEA_GIT_PACK_DIGEST_V2_DOMAIN)
+    );
+    assert_eq!(receipt.pack_digest.hex().len(), 128);
+    let raw_pack =
+        fs::read(owned._service_dir.path().join(".swarm/transfer-pack/candidate.pack")).unwrap();
+    assert_eq!(receipt.pack_bytes, raw_pack.len() as u64);
+    assert_eq!(
+        receipt.pack_digest,
+        swarm_engine::PackContentDigest::digest_bytes(&raw_pack)
+    );
     let permission = owned.prepared.request().permission();
     assert_eq!(permission.operation, "effect.execute");
     assert!(permission.resource.starts_with("paea-action-v1/"));

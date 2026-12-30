@@ -104,7 +104,7 @@ fn not_ready() -> PostDelivery {
 
 /// Build the Go `acceptanceSource` dialogue reference for one task.
 ///
-/// Binds Work id, task id, the [`review_contract`] digest and the task's
+/// Binds Work id, task id, the [`review_contract()`] digest and the task's
 /// native `gate`, `independent_review` and `automatic_validation` values
 /// under the exact capital keys `Work Task Contract Gate Review Automatic`,
 /// encoded with `encode_model` (Go field order, HTML escaping, nulls
@@ -116,7 +116,7 @@ fn not_ready() -> PostDelivery {
 ///
 /// # Errors
 ///
-/// [`PostDeliveryError::Encode`] if [`review_contract`] or `encode_model`
+/// [`PostDeliveryError::Encode`] if [`review_contract()`] or `encode_model`
 /// fail.
 pub(crate) fn acceptance_source(
     work: &Work,

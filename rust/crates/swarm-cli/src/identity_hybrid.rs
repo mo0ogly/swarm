@@ -1,4 +1,4 @@
-//! Explicit v4 hybrid lifecycle and service-installation CLI adapter.
+//! Explicit v5 hybrid lifecycle and service-installation CLI adapter.
 //!
 //! Strictly separate from classical v1/v3 (`identity_personal`, `identity_service`):
 //! never falls back to v3, never reads or writes v3 files, never creates an OS
@@ -46,7 +46,7 @@ use zeroize::Zeroizing;
 /// Representation transport bound only, never an operator business policy.
 const MAX_WITNESS_HEX_BYTES: usize = 16_384;
 
-/// Closed v4 hybrid CLI command vocabulary; never implies execution rights.
+/// Closed v5 hybrid CLI command vocabulary; never implies execution rights.
 #[derive(Clone, Copy)]
 enum Action {
     ServiceInstall,
@@ -204,8 +204,8 @@ pub enum OutputPhase {
 /// Redacted in `Debug`.
 #[derive(Clone, Serialize)]
 struct HybridStartupReceipt {
-    bootstrap_v4_path: String,
-    bootstrap_v4_pin: String,
+    bootstrap_v5_path: String,
+    bootstrap_v5_pin: String,
     control_v2_path: String,
     control_v2_pin: String,
     personal_ed_seed_path: String,
@@ -294,7 +294,7 @@ impl fmt::Debug for Report {
     }
 }
 
-/// Typed v4 CLI error preserving operation, close and output causes separately.
+/// Typed v5 CLI error preserving operation, close and output causes separately.
 pub enum Error {
     Input(InputFailure),
     Install(core_install::Failure),
@@ -361,8 +361,8 @@ impl Error {
     pub fn observation(&self) -> &'static str {
         match self {
             Self::Input(_) => "private input read/decode refused",
-            Self::Install(_) => "hybrid v4 service installation phases retained",
-            Self::Startup(_) => "v4 hybrid startup declaration/seed binding refused",
+            Self::Install(_) => "hybrid v5 service installation phases retained",
+            Self::Startup(_) => "v5 hybrid startup declaration/seed binding refused",
             Self::Open(_) => "hybrid coordinator open refused with explicit cleanup",
             Self::Enroll { close, .. } => {
                 if close.is_some() {
@@ -579,7 +579,7 @@ fn coord_journal(j: &JournalOutcome) -> (&'static str, Option<i64>) {
     }
 }
 
-/// Load a `0600` private v4 service artifact under its independent SHA-256 pin
+/// Load a `0600` private v5 service artifact under its independent SHA-256 pin
 /// through `Documents` (`0700` parent, current euid, `O_NOFOLLOW`, `fsync`).
 fn load_artifact(path: &Path, pin: &str) -> Result<HybridServiceArtifact, InputFailure> {
     let fail = |cause| InputFailure {
@@ -870,8 +870,8 @@ fn run_service(
     match install_result {
         Ok(installed) => {
             let report = ServiceReport {
-                schema_version: 4,
-                protocol: "swarm-hybrid-service-installation-cli-v4",
+                schema_version: 5,
+                protocol: "swarm-hybrid-service-installation-cli-v5",
                 operation: action.name(),
                 operation_result: "completed",
                 stage: publication(installed.progress.stage),
@@ -880,8 +880,8 @@ fn run_service(
                 personal_journal: install_journal(installed.progress.personal),
                 publication: publication(installed.progress.published),
                 startup: Some(HybridStartupReceipt {
-                    bootstrap_v4_path: installed.bootstrap_v4_path,
-                    bootstrap_v4_pin: installed.bootstrap_v4_pin,
+                    bootstrap_v5_path: installed.bootstrap_v5_path,
+                    bootstrap_v5_pin: installed.bootstrap_v5_pin,
                     control_v2_path: installed.control_v2_path,
                     control_v2_pin: installed.control_v2_pin,
                     personal_ed_seed_path: installed.personal_ed_seed_path,
@@ -896,8 +896,8 @@ fn run_service(
         }
         Err(failure) => {
             let report = ServiceReport {
-                schema_version: 4,
-                protocol: "swarm-hybrid-service-installation-cli-v4",
+                schema_version: 5,
+                protocol: "swarm-hybrid-service-installation-cli-v5",
                 operation: action.name(),
                 operation_result: "failed",
                 stage: publication(failure.progress.stage),
@@ -967,8 +967,8 @@ fn run_personal(
                     let (j_label, seq) = coord_journal(&receipt.progress.journal);
                     (
                         PersonalReport {
-                            schema_version: 4,
-                            protocol: "swarm-hybrid-personal-lifecycle-cli-v4",
+                            schema_version: 5,
+                            protocol: "swarm-hybrid-personal-lifecycle-cli-v5",
                             operation: action.name(),
                             operation_result: "completed",
                             intent_publication: publication(receipt.progress.intent),
@@ -986,8 +986,8 @@ fn run_personal(
                     let (j_label, seq) = coord_journal(&receipt.progress.journal);
                     (
                         PersonalReport {
-                            schema_version: 4,
-                            protocol: "swarm-hybrid-personal-lifecycle-cli-v4",
+                            schema_version: 5,
+                            protocol: "swarm-hybrid-personal-lifecycle-cli-v5",
                             operation: action.name(),
                             operation_result: "completed",
                             intent_publication: publication(receipt.progress.intent),
@@ -1006,8 +1006,8 @@ fn run_personal(
                     let (j_label, seq) = coord_journal(&p.journal);
                     (
                         PersonalReport {
-                            schema_version: 4,
-                            protocol: "swarm-hybrid-personal-lifecycle-cli-v4",
+                            schema_version: 5,
+                            protocol: "swarm-hybrid-personal-lifecycle-cli-v5",
                             operation: action.name(),
                             operation_result: "failed",
                             intent_publication: publication(p.intent),
@@ -1036,8 +1036,8 @@ fn run_personal(
                     let close_res = coord.close();
                     let close_label = if close_res.is_ok() { "ok" } else { "failed" };
                     let report = PersonalReport {
-                        schema_version: 4,
-                        protocol: "swarm-hybrid-personal-lifecycle-cli-v4",
+                        schema_version: 5,
+                        protocol: "swarm-hybrid-personal-lifecycle-cli-v5",
                         operation: action.name(),
                         operation_result: "failed",
                         intent_publication: "not_reported",
@@ -1059,8 +1059,8 @@ fn run_personal(
                 }
             };
             let challenge_report = ObserverChallengeReport {
-                schema_version: 4,
-                protocol: "swarm-hybrid-personal-observer-challenge-v4",
+                schema_version: 5,
+                protocol: "swarm-hybrid-personal-observer-challenge-v5",
                 operation: action.name(),
                 challenge_hex: hex_lower(&nonce),
                 human_presence_verified: false,
@@ -1095,8 +1095,8 @@ fn run_personal(
                     let close_res = coord.close();
                     let close_label = if close_res.is_ok() { "ok" } else { "failed" };
                     let report = PersonalReport {
-                        schema_version: 4,
-                        protocol: "swarm-hybrid-personal-lifecycle-cli-v4",
+                        schema_version: 5,
+                        protocol: "swarm-hybrid-personal-lifecycle-cli-v5",
                         operation: action.name(),
                         operation_result: "failed",
                         intent_publication: "durable",
@@ -1131,8 +1131,8 @@ fn run_personal(
             let (report, err) = match (verified, close_res) {
                 (Ok(head), Ok(())) => (
                     PersonalReport {
-                        schema_version: 4,
-                        protocol: "swarm-hybrid-personal-lifecycle-cli-v4",
+                        schema_version: 5,
+                        protocol: "swarm-hybrid-personal-lifecycle-cli-v5",
                         operation: action.name(),
                         operation_result: "completed",
                         intent_publication: "durable",
@@ -1147,8 +1147,8 @@ fn run_personal(
                 ),
                 (Ok(head), Err(close_err)) => (
                     PersonalReport {
-                        schema_version: 4,
-                        protocol: "swarm-hybrid-personal-lifecycle-cli-v4",
+                        schema_version: 5,
+                        protocol: "swarm-hybrid-personal-lifecycle-cli-v5",
                         operation: action.name(),
                         operation_result: "completed",
                         intent_publication: "durable",
@@ -1163,8 +1163,8 @@ fn run_personal(
                 ),
                 (Err(obs_err), close_r) => (
                     PersonalReport {
-                        schema_version: 4,
-                        protocol: "swarm-hybrid-personal-lifecycle-cli-v4",
+                        schema_version: 5,
+                        protocol: "swarm-hybrid-personal-lifecycle-cli-v5",
                         operation: action.name(),
                         operation_result: "failed",
                         intent_publication: "durable",
@@ -1190,8 +1190,8 @@ fn run_personal(
             let (report, err) = match (outcome, close_res) {
                 (Ok(head), Ok(())) => (
                     PersonalReport {
-                        schema_version: 4,
-                        protocol: "swarm-hybrid-personal-lifecycle-cli-v4",
+                        schema_version: 5,
+                        protocol: "swarm-hybrid-personal-lifecycle-cli-v5",
                         operation: action.name(),
                         operation_result: "completed",
                         intent_publication: "durable",
@@ -1206,8 +1206,8 @@ fn run_personal(
                 ),
                 (Ok(head), Err(close_err)) => (
                     PersonalReport {
-                        schema_version: 4,
-                        protocol: "swarm-hybrid-personal-lifecycle-cli-v4",
+                        schema_version: 5,
+                        protocol: "swarm-hybrid-personal-lifecycle-cli-v5",
                         operation: action.name(),
                         operation_result: "completed",
                         intent_publication: "durable",
@@ -1222,8 +1222,8 @@ fn run_personal(
                 ),
                 (Err(rec_err), close_r) => (
                     PersonalReport {
-                        schema_version: 4,
-                        protocol: "swarm-hybrid-personal-lifecycle-cli-v4",
+                        schema_version: 5,
+                        protocol: "swarm-hybrid-personal-lifecycle-cli-v5",
                         operation: action.name(),
                         operation_result: "failed",
                         intent_publication: "not_reported",
@@ -1251,8 +1251,8 @@ fn run_personal(
                     let (j_label, seq) = coord_journal(&receipt.progress.journal);
                     (
                         PersonalReport {
-                            schema_version: 4,
-                            protocol: "swarm-hybrid-personal-lifecycle-cli-v4",
+                            schema_version: 5,
+                            protocol: "swarm-hybrid-personal-lifecycle-cli-v5",
                             operation: action.name(),
                             operation_result: "completed",
                             intent_publication: publication(receipt.progress.intent),
@@ -1270,8 +1270,8 @@ fn run_personal(
                     let (j_label, seq) = coord_journal(&receipt.progress.journal);
                     (
                         PersonalReport {
-                            schema_version: 4,
-                            protocol: "swarm-hybrid-personal-lifecycle-cli-v4",
+                            schema_version: 5,
+                            protocol: "swarm-hybrid-personal-lifecycle-cli-v5",
                             operation: action.name(),
                             operation_result: "completed",
                             intent_publication: publication(receipt.progress.intent),
@@ -1290,8 +1290,8 @@ fn run_personal(
                     let (j_label, seq) = coord_journal(&p.journal);
                     (
                         PersonalReport {
-                            schema_version: 4,
-                            protocol: "swarm-hybrid-personal-lifecycle-cli-v4",
+                            schema_version: 5,
+                            protocol: "swarm-hybrid-personal-lifecycle-cli-v5",
                             operation: action.name(),
                             operation_result: "failed",
                             intent_publication: publication(p.intent),
@@ -1315,7 +1315,7 @@ fn run_personal(
     }
 }
 
-/// Dispatch one explicit v4 hybrid CLI command with an injected stdin stream
+/// Dispatch one explicit v5 hybrid CLI command with an injected stdin stream
 /// (used by tests for deterministic one-shot observer handshakes).
 pub(crate) fn execute_with_reader(
     a: &Arguments,
@@ -1333,7 +1333,7 @@ pub(crate) fn execute_with_reader(
     })
 }
 
-/// Dispatch one explicit v4 hybrid CLI command without classical v3 fallback.
+/// Dispatch one explicit v5 hybrid CLI command without classical v3 fallback.
 pub(crate) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError> {
     let stdin = io::stdin();
     let mut lock = stdin.lock();
@@ -1345,7 +1345,7 @@ mod tests {
     use super::*;
     use crate::run;
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-    use ed25519_dalek::SigningKey as EdSigningKey;
+
     use sha2::{Digest, Sha256};
     use std::{
         os::unix::fs::{OpenOptionsExt, PermissionsExt},
@@ -1403,7 +1403,7 @@ mod tests {
             base,
             enrollment_parent_public_key: parent_pub.into(),
             enrollment_parent_project_context_digest: "2".repeat(64),
-            enrollment_grant_id: "enroll-grant-cli-v4".into(),
+            enrollment_grant_id: "enroll-grant-cli-v5".into(),
             enrollment_grant_generation: 1,
             enrollment_parent_expected_head: parent_head,
             issuer_public_key: issuer_pub.into(),
@@ -1411,23 +1411,41 @@ mod tests {
     }
 
     #[test]
-    fn hybrid_v4_cli_installs_reconciles_resumes_from_h0_and_recovers_without_v3_fallback() {
+    fn hybrid_v5_cli_help_matches_observer_in_both_languages() {
+        for (language, description) in [
+            ("fr", "Défi observateur hybride v5 à usage unique"),
+            ("en", "One-shot v5 hybrid observer verification"),
+        ] {
+            let mut out = Vec::new();
+            let mut err = Vec::new();
+            assert_eq!(run(&["--help".into()], language, &mut out, &mut err), 0);
+            assert!(err.is_empty());
+            let text = String::from_utf8(out).unwrap();
+            let help = text.split_once("identity hybrid-personal-observe ").unwrap().1;
+            assert!(help.lines().next().unwrap().contains("BOOTSTRAP_V5"));
+            assert!(help.lines().nth(1).unwrap().trim_start().starts_with(description));
+        }
+    }
+
+    #[test]
+    fn hybrid_v5_cli_installs_reconciles_resumes_from_h0_and_recovers_without_v3_fallback() {
         let uid = rustix::process::geteuid().as_raw();
         let area = private_tempdir();
         let handoff_dir = area.path().join("handoff");
         std::fs::create_dir(&handoff_dir).unwrap();
         std::fs::set_permissions(&handoff_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
 
-        let service_root = area.path().join("cli-service-v4");
-        let parent_key = EdSigningKey::from_bytes(&[0x71u8; 32]);
+        let service_root = area.path().join("cli-service-v5");
+        let parent_key =
+            swarm_hybrid_signature::SigningKey::from_legacy_ed25519_seed(&[0x71u8; 32]);
         let parent_pub_bytes = parent_key.verifying_key().to_bytes();
-        let parent_pub = URL_SAFE_NO_PAD.encode(parent_pub_bytes);
+        let parent_pub = URL_SAFE_NO_PAD.encode(&parent_pub_bytes);
         let parent_project = project32(&"2".repeat(64));
 
         let issuer_key = HybridSigningKey::from_seeds(&[0x81u8; 32], &[0x82u8; 32]);
         let issuer_pub = URL_SAFE_NO_PAD.encode(issuer_key.verifying_key().to_bytes());
 
-        let lot = "lot-cli-v4";
+        let lot = "lot-cli-v5";
         let tmp_req = build_request(
             &service_root,
             uid,
@@ -1486,7 +1504,7 @@ mod tests {
         };
         let commitment_c = batch.commit(&account_body).unwrap();
         let approval = issuer_key.sign(DOMAIN, &commitment_c).unwrap().to_bytes();
-        let parent_grant_frame = swarm_enrollment_state::sign_change(
+        let parent_grant_frame = swarm_enrollment_state::sign_change_paired(
             &parent_key,
             parent_project,
             &Head::default(),
@@ -1502,7 +1520,7 @@ mod tests {
 
         let final_req = build_request(&service_root, uid, &parent_pub, &issuer_pub, parent_live.clone());
         let final_req_bytes = hybrid_v4::encode_hybrid_request(&final_req).unwrap();
-        let hdr_len = b"swarm-initial-provisioning-v4\n".len() + 4 * 32;
+        let hdr_len = b"swarm-initial-provisioning-v5\n".len() + 4 * 32;
         let mut final_pkg = Vec::new();
         final_pkg.extend_from_slice(&raw_pkg[..hdr_len]);
         final_pkg.extend_from_slice(&final_req_bytes);
@@ -1511,7 +1529,7 @@ mod tests {
         let artifact_bytes = artifact.encode_private().unwrap();
         let artifact_pin = artifact.pin().unwrap();
 
-        let artifact_path = handoff_dir.join("service-v4.artifact");
+        let artifact_path = handoff_dir.join("service-v5.artifact");
         std::fs::write(&artifact_path, artifact_bytes.as_slice()).unwrap();
         std::fs::set_permissions(&artifact_path, std::fs::Permissions::from_mode(0o600)).unwrap();
 
@@ -1536,7 +1554,7 @@ mod tests {
         assert_ne!(code_bad, 0);
         assert!(!service_root.exists());
         let err_bad_str = String::from_utf8_lossy(&err_bad);
-        assert!(!err_bad_str.contains("cli-service-v4"));
+        assert!(!err_bad_str.contains("cli-service-v5"));
         assert!(!err_bad_str.contains(&artifact_pin));
 
         // 2. Valid `hybrid-service-install` through real CLI dispatcher.
@@ -1550,14 +1568,17 @@ mod tests {
         ]);
         assert_eq!(code_inst, 0);
         let v_inst: serde_json::Value = serde_json::from_slice(&out_inst).unwrap();
-        assert_eq!(v_inst["protocol"], "swarm-hybrid-service-installation-cli-v4");
+        assert_eq!(
+            v_inst["protocol"],
+            "swarm-hybrid-service-installation-cli-v5"
+        );
         assert_eq!(v_inst["operation"], "hybrid-service-install");
         assert_eq!(v_inst["operation_result"], "completed");
         assert_eq!(v_inst["publication"], "durable");
         assert_eq!(v_inst["human_presence_verified"], false);
         assert_eq!(v_inst["service_started"], false);
-        let boot_v4_path = v_inst["startup"]["bootstrap_v4_path"].as_str().unwrap().to_owned();
-        let boot_v4_pin = v_inst["startup"]["bootstrap_v4_pin"].as_str().unwrap().to_owned();
+        let boot_v5_path = v_inst["startup"]["bootstrap_v5_path"].as_str().unwrap().to_owned();
+        let boot_v5_pin = v_inst["startup"]["bootstrap_v5_pin"].as_str().unwrap().to_owned();
         let ed_path = v_inst["startup"]["personal_ed_seed_path"].as_str().unwrap().to_owned();
         let ml_path = v_inst["startup"]["personal_ml_seed_path"].as_str().unwrap().to_owned();
         let parent_path = PathBuf::from(
@@ -1592,7 +1613,8 @@ mod tests {
             .unwrap();
         drop(pf);
         let parent_writer =
-            Journal::open(&state_ctx, &parent_path, &parent_pub_bytes, parent_project).unwrap();
+            Journal::open_paired(&state_ctx, &parent_path, &parent_pub_bytes, parent_project)
+                .unwrap();
         assert_eq!(
             parent_writer
                 .apply(&state_ctx, &Head::default(), &parent_grant_frame)
@@ -1601,7 +1623,7 @@ mod tests {
         );
 
         let startup_loaded =
-            load_hybrid_startup(&boot_v4_path, &boot_v4_pin, Path::new(&ed_path), Path::new(&ml_path))
+            load_hybrid_startup(&boot_v5_path, &boot_v5_pin, Path::new(&ed_path), Path::new(&ml_path))
                 .unwrap();
         let child_db = startup_loaded.inputs().personal_journal_path().to_path_buf();
         let coord = HybridEnrollmentCoordinator::open(&state_ctx, startup_loaded, None).unwrap();
@@ -1624,7 +1646,7 @@ mod tests {
         coord.close().unwrap();
 
         // Save canonical bootstrap file `0600` inside handoff_dir for CLI input.
-        let boot_file = handoff_dir.join("bootstrap-v4.json");
+        let boot_file = handoff_dir.join("bootstrap-v5.json");
         std::fs::write(&boot_file, personal::encode_bootstrap(&actual_bootstrap).unwrap()).unwrap();
         std::fs::set_permissions(&boot_file, std::fs::Permissions::from_mode(0o600)).unwrap();
 
@@ -1632,18 +1654,18 @@ mod tests {
         let (code_res, out_res, _err_res) = run_cli(&[
             "identity",
             "hybrid-personal-resume",
-            &boot_v4_pin,
+            &boot_v5_pin,
             &ed_path,
             &ml_path,
             boot_file.to_str().unwrap(),
             lot,
             "--input",
-            &boot_v4_path,
+            &boot_v5_path,
             "--json",
         ]);
         assert_eq!(code_res, 0);
         let v_res: serde_json::Value = serde_json::from_slice(&out_res).unwrap();
-        assert_eq!(v_res["protocol"], "swarm-hybrid-personal-lifecycle-cli-v4");
+        assert_eq!(v_res["protocol"], "swarm-hybrid-personal-lifecycle-cli-v5");
         assert_eq!(v_res["operation"], "hybrid-personal-resume");
         assert_eq!(v_res["operation_result"], "completed");
         assert_eq!(v_res["intent_publication"], "durable");
@@ -1655,13 +1677,13 @@ mod tests {
         let (code_prec, out_prec, _err_prec) = run_cli(&[
             "identity",
             "hybrid-personal-recover",
-            &boot_v4_pin,
+            &boot_v5_pin,
             &ed_path,
             &ml_path,
             boot_file.to_str().unwrap(),
             lot,
             "--input",
-            &boot_v4_path,
+            &boot_v5_path,
             "--json",
         ]);
         assert_eq!(code_prec, 0);
@@ -1672,7 +1694,7 @@ mod tests {
         assert_eq!(v_prec["sequence"], 3);
         assert_eq!(v_prec["close"], "ok");
 
-        // 7. Strict v3/v4 cross-rejection: classical control-v2 file passed as --input refuses.
+        // 7. Strict v3/v5 cross-rejection: classical control-v2 file passed as --input refuses.
         let ctrl_path = v_inst["startup"]["control_v2_path"].as_str().unwrap();
         let ctrl_pin = v_inst["startup"]["control_v2_pin"].as_str().unwrap();
         let (code_v3, _out_v3, err_v3) = run_cli(&[
@@ -1692,8 +1714,8 @@ mod tests {
 
         parent_writer.close().unwrap();
 
-        // 8. `hybrid-service-resume` completes an existing `.paea-stage-v4` root via CLI.
-        let resume_root = area.path().join("cli-service-v4-resume");
+        // 8. `hybrid-service-resume` completes an existing `.paea-stage-v5` root via CLI.
+        let resume_root = area.path().join("cli-service-v5-resume");
         let req_res = build_request(
             &resume_root,
             uid,
@@ -1708,10 +1730,10 @@ mod tests {
         let art_res = HybridServiceArtifact::from_prepared(&prep_res).unwrap();
         let art_res_bytes = art_res.encode_private().unwrap();
         let art_res_pin = art_res.pin().unwrap();
-        let art_res_path = handoff_dir.join("service-v4-resume.artifact");
+        let art_res_path = handoff_dir.join("service-v5-resume.artifact");
         std::fs::write(&art_res_path, art_res_bytes.as_slice()).unwrap();
         std::fs::set_permissions(&art_res_path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        let stage_dir = area.path().join("cli-service-v4-resume.paea-stage-v4");
+        let stage_dir = area.path().join("cli-service-v5-resume.paea-stage-v5");
         std::fs::create_dir(&stage_dir).unwrap();
         std::fs::set_permissions(&stage_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         let (code_sres, out_sres, _err_sres) = run_cli(&[
@@ -1797,7 +1819,7 @@ mod tests {
     }
 
     #[test]
-    fn hybrid_v4_cli_enrolls_and_verifies_one_shot_observer_receipt() {
+    fn hybrid_v5_cli_enrolls_and_verifies_one_shot_observer_receipt() {
         use std::{cell::RefCell, collections::VecDeque, rc::Rc};
         use swarm_enrollment_authority::authenticated_startup::hybrid::commitment::{
             observation, RECEIPT_DOMAIN,
@@ -1809,10 +1831,11 @@ mod tests {
         std::fs::create_dir(&handoff_dir).unwrap();
         std::fs::set_permissions(&handoff_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
 
-        let service_root = area.path().join("cli-personal-v4");
-        let parent_key = EdSigningKey::from_bytes(&[0x51u8; 32]);
+        let service_root = area.path().join("cli-personal-v5");
+        let parent_key =
+            swarm_hybrid_signature::SigningKey::from_legacy_ed25519_seed(&[0x51u8; 32]);
         let parent_pub_bytes = parent_key.verifying_key().to_bytes();
-        let parent_pub = URL_SAFE_NO_PAD.encode(parent_pub_bytes);
+        let parent_pub = URL_SAFE_NO_PAD.encode(&parent_pub_bytes);
         let parent_project = project32(&"2".repeat(64));
 
         let issuer_key = HybridSigningKey::from_seeds(&[0x61u8; 32], &[0x62u8; 32]);
@@ -1887,7 +1910,7 @@ mod tests {
             .unwrap()
             .to_bytes()
             .to_vec();
-        let parent_grant_frame = swarm_enrollment_state::sign_change(
+        let parent_grant_frame = swarm_enrollment_state::sign_change_paired(
             &parent_key,
             parent_project,
             &Head::default(),
@@ -1903,7 +1926,7 @@ mod tests {
 
         let final_req = build_request(&service_root, uid, &parent_pub, &issuer_pub, parent_live.clone());
         let final_req_bytes = hybrid_v4::encode_hybrid_request(&final_req).unwrap();
-        let hdr_len = b"swarm-initial-provisioning-v4\n".len() + 4 * 32;
+        let hdr_len = b"swarm-initial-provisioning-v5\n".len() + 4 * 32;
         let mut final_pkg = Vec::new();
         final_pkg.extend_from_slice(&raw_pkg[..hdr_len]);
         final_pkg.extend_from_slice(&final_req_bytes);
@@ -1912,7 +1935,7 @@ mod tests {
         let artifact_bytes = artifact.encode_private().unwrap();
         let artifact_pin = artifact.pin().unwrap();
 
-        let artifact_path = handoff_dir.join("service-v4.artifact");
+        let artifact_path = handoff_dir.join("service-v5.artifact");
         std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -1922,7 +1945,7 @@ mod tests {
             .write_all(&artifact_bytes)
             .unwrap();
 
-        // 1. Install v4 service root cleanly via CLI.
+        // 1. Install v5 service root cleanly via CLI.
         let mut out_inst = Vec::new();
         let mut err_inst = Vec::new();
         let inst_args = [
@@ -1937,8 +1960,11 @@ mod tests {
         assert_eq!(run(&inst_args, "en", &mut out_inst, &mut err_inst), 0);
         let inst_json: serde_json::Value = serde_json::from_slice(&out_inst).unwrap();
         let startup_obj = &inst_json["startup"];
-        let bootstrap_v4_path = startup_obj["bootstrap_v4_path"].as_str().unwrap().to_owned();
-        let bootstrap_v4_pin = startup_obj["bootstrap_v4_pin"].as_str().unwrap().to_owned();
+        let bootstrap_v5_path = startup_obj["bootstrap_v5_path"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let bootstrap_v5_pin = startup_obj["bootstrap_v5_pin"].as_str().unwrap().to_owned();
         let ed_seed_path = startup_obj["personal_ed_seed_path"].as_str().unwrap().to_owned();
         let ml_seed_path = startup_obj["personal_ml_seed_path"].as_str().unwrap().to_owned();
         let parent_path = PathBuf::from(
@@ -1956,7 +1982,8 @@ mod tests {
             .unwrap();
         drop(pf);
         let parent_writer =
-            Journal::open(&state_ctx, &parent_path, &parent_pub_bytes, parent_project).unwrap();
+            Journal::open_paired(&state_ctx, &parent_path, &parent_pub_bytes, parent_project)
+                .unwrap();
         assert_eq!(
             parent_writer
                 .apply(&state_ctx, &Head::default(), &parent_grant_frame)
@@ -2014,7 +2041,7 @@ mod tests {
         let bad_enroll_args = [
             "identity",
             "hybrid-personal-enroll",
-            &bootstrap_v4_pin,
+            &bootstrap_v5_pin,
             &ed_seed_path,
             &ml_seed_path,
             bootstrap_file.to_str().unwrap(),
@@ -2022,7 +2049,7 @@ mod tests {
             account_file.to_str().unwrap(),
             bad_approval_file.to_str().unwrap(),
             "--input",
-            &bootstrap_v4_path,
+            &bootstrap_v5_path,
             "--json",
         ]
         .map(str::to_owned);
@@ -2040,7 +2067,7 @@ mod tests {
         let enroll_args = [
             "identity",
             "hybrid-personal-enroll",
-            &bootstrap_v4_pin,
+            &bootstrap_v5_pin,
             &ed_seed_path,
             &ml_seed_path,
             bootstrap_file.to_str().unwrap(),
@@ -2048,7 +2075,7 @@ mod tests {
             account_file.to_str().unwrap(),
             approval_file.to_str().unwrap(),
             "--input",
-            &bootstrap_v4_path,
+            &bootstrap_v5_path,
             "--json",
         ]
         .map(str::to_owned);
@@ -2081,14 +2108,14 @@ mod tests {
             &[
                 "identity",
                 "hybrid-personal-observe",
-                &bootstrap_v4_pin,
+                &bootstrap_v5_pin,
                 &ed_seed_path,
                 &ml_seed_path,
                 bootstrap_file.to_str().unwrap(),
                 lot,
-                &parent_pub,
+                &URL_SAFE_NO_PAD.encode([9; 32]),
                 "--input",
-                &bootstrap_v4_path,
+                &bootstrap_v5_path,
                 "--json",
             ]
             .map(str::to_owned),
@@ -2108,14 +2135,14 @@ mod tests {
             &[
                 "identity",
                 "hybrid-personal-observe",
-                &bootstrap_v4_pin,
+                &bootstrap_v5_pin,
                 &ed_seed_path,
                 &ml_seed_path,
                 bootstrap_file.to_str().unwrap(),
                 lot,
                 &issuer_pub,
                 "--input",
-                &bootstrap_v4_path,
+                &bootstrap_v5_path,
                 "--json",
             ]
             .map(str::to_owned),
@@ -2130,8 +2157,8 @@ mod tests {
 
         // 6. Real hybrid-personal-observe: forged witness refuses, then independent observer succeeds.
         let startup_ro = load_hybrid_startup(
-            &bootstrap_v4_path,
-            &bootstrap_v4_pin,
+            &bootstrap_v5_path,
+            &bootstrap_v5_pin,
             Path::new(&ed_seed_path),
             Path::new(&ml_seed_path),
         )
@@ -2147,14 +2174,14 @@ mod tests {
             &[
                 "identity",
                 "hybrid-personal-observe",
-                &bootstrap_v4_pin,
+                &bootstrap_v5_pin,
                 &ed_seed_path,
                 &ml_seed_path,
                 bootstrap_file.to_str().unwrap(),
                 lot,
                 &observer_pub,
                 "--input",
-                &bootstrap_v4_path,
+                &bootstrap_v5_path,
                 "--json",
             ]
             .map(str::to_owned),
@@ -2258,7 +2285,10 @@ mod tests {
             serde_json::from_slice(&w_ok.captured[..w_ok.challenge_end]).unwrap();
         let rep: serde_json::Value =
             serde_json::from_slice(&w_ok.captured[w_ok.challenge_end..]).unwrap();
-        assert_eq!(ch["protocol"], "swarm-hybrid-personal-observer-challenge-v4");
+        assert_eq!(
+            ch["protocol"],
+            "swarm-hybrid-personal-observer-challenge-v5"
+        );
         assert_eq!(rep["operation"], "hybrid-personal-observe");
         assert_eq!(rep["operation_result"], "completed");
         assert_eq!(rep["intent_publication"], "durable");

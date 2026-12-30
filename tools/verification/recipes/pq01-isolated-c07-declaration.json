@@ -21,7 +21,7 @@
   "environment": {},
   "steps": [
     {
-      "id": "hybrid-v4-declaration-and-startup",
+      "id": "hybrid-v5-declaration-and-startup",
       "command": [
         "python3",
         "-B",
@@ -36,14 +36,14 @@
         "-p",
         "swarm-enrollment-authority",
         "--lib",
-        "authenticated_startup::hybrid::declaration::tests::v4_hybrid_declaration_strict_separation_and_startup_binding",
+        "authenticated_startup::hybrid::declaration::tests::v5_hybrid_declaration_strict_separation_and_startup_binding",
         "--",
         "--exact"
       ],
       "expected_exit": 0,
       "required_stdout": [
         "running 1 test",
-        "test authenticated_startup::hybrid::declaration::tests::v4_hybrid_declaration_strict_separation_and_startup_binding ... ok",
+        "test authenticated_startup::hybrid::declaration::tests::v5_hybrid_declaration_strict_separation_and_startup_binding ... ok",
         "1 passed; 0 failed; 0 ignored"
       ],
       "required_stderr": []

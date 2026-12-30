@@ -679,7 +679,7 @@ impl TrustLoopbackEffectBridge {
     /// Last-use authority guard: authenticates the native web session through
     /// `GET /api/v1/trust-actions` (`verify_native_session`), then executes
     /// `POST /effects` strictly inside
-    /// [`crate::NativeHttpService::with_trust_effect_bridge_commit`], holding
+    /// `crate::NativeHttpService::with_trust_effect_bridge_commit`, holding
     /// Trust's shared reservation (`reserve_trust(false)`) across BOTH full
     /// last-use revalidation (`effect_token` authentication + `effect` Biba
     /// `I2` invoke before optional `expected_revision`, proof chain,
@@ -1044,7 +1044,7 @@ impl TrustLoopbackEffectBridge {
     /// Security contract: authenticates `session_token` (plus Host/Cookie)
     /// through `NativeHttpService::handle` (`verify_native_session`), then runs
     /// `GET /receipts/{key}` strictly inside
-    /// [`crate::NativeHttpService::with_trust_effect_bridge_reconcile`], holding
+    /// `crate::NativeHttpService::with_trust_effect_bridge_reconcile`, holding
     /// Trust's shared reservation (`reserve_trust(false)`) across BOTH full
     /// last-use `"reconcile"` revalidation (`effect_token` authority + Biba `I2`,
     /// unused `event_id`, `state == "unknown"`, matching Trust connector receipt,

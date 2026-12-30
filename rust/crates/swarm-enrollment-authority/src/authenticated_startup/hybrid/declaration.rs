@@ -1,4 +1,4 @@
-//! Explicit v4 hybrid authenticated startup declaration parsing and guarded
+//! Explicit v5 hybrid authenticated startup declaration parsing and guarded
 //! hybrid signer loading. Strictly distinct from v3 (`open_lifecycle`): no
 //! classical 32-byte personal fallback, no journal/service open, no operational
 //! PRE-02 governance claim.
@@ -28,8 +28,8 @@ fn hex32(value: &str) -> Result<[u8; 32], Error> {
     Ok(out)
 }
 
-/// Decode a canonical 32-byte Ed25519 base64url pin into raw bytes.
-fn ed25519_key(value: &str) -> Result<[u8; 32], Error> {
+/// Decode a canonical Ed25519 + ML-DSA-65 base64url pin into raw bytes.
+fn paired_key(value: &str) -> Result<[u8; swarm_hybrid_signature::PUBLIC_KEY_BYTES], Error> {
     URL_SAFE_NO_PAD
         .decode(value)
         .map_err(Error::Key)?
@@ -37,7 +37,7 @@ fn ed25519_key(value: &str) -> Result<[u8; 32], Error> {
         .map_err(|_| Error::Binding)
 }
 
-/// Independently validated startup inputs parsed from a closed v4 hybrid
+/// Independently validated startup inputs parsed from a closed v5 hybrid
 /// declaration. Private fields prevent unchecked mutation; Debug redacts all
 /// keys, digests, paths and identity material. Never implies live authority.
 pub struct HybridStartupInputs {
@@ -46,12 +46,12 @@ pub struct HybridStartupInputs {
     issuer_authority: current::Authority,
     personal_project: [u8; 32],
     bootstrap_head: current::Head,
-    parent_key: [u8; 32],
+    parent_key: [u8; swarm_hybrid_signature::PUBLIC_KEY_BYTES],
     parent_project: [u8; 32],
     parent_head: Head,
     grant_id: String,
     grant_generation: i64,
-    business_key: [u8; 32],
+    business_key: [u8; swarm_hybrid_signature::PUBLIC_KEY_BYTES],
     business_project: [u8; 32],
     business_head: Head,
     service_uid: u32,
@@ -69,8 +69,8 @@ impl fmt::Debug for HybridStartupInputs {
 }
 
 impl HybridStartupInputs {
-    /// Validate and resolve a closed v4 declaration into typed startup inputs.
-    /// Re-runs canonical v4 validation first so unvalidated in-memory structs
+    /// Validate and resolve a closed v5 declaration into typed startup inputs.
+    /// Re-runs canonical v5 validation first so unvalidated in-memory structs
     /// receive the same strict refusals (including typed `HybridPin` causes).
     /// Pure: no IO, no key loading, no journal open, no classical v3 fallback.
     pub fn from_document(d: &HybridAuthenticatedDocument) -> Result<Self, Error> {
@@ -102,9 +102,14 @@ impl HybridStartupInputs {
             return Err(Error::Binding);
         }
 
-        let parent_key = ed25519_key(&d.enrollment_parent.authority_public_key)?;
-        let business_key = ed25519_key(&d.control.installation.pins.public_key)?;
-        if p_ed == parent_key || p_ed == business_key || i_ed == parent_key || i_ed == business_key
+        let parent_key = paired_key(&d.enrollment_parent.authority_public_key)?;
+        let business_key = paired_key(&d.control.installation.pins.public_key)?;
+        let (be, bm) = business_key.split_at(swarm_hybrid_signature::ED25519_PUBLIC_BYTES);
+        let (pe, pm) = parent_key.split_at(swarm_hybrid_signature::ED25519_PUBLIC_BYTES);
+        if be == pe
+            || bm == pm
+            || [be, pe].iter().any(|&k| k == p_ed || k == i_ed)
+            || [bm, pm].iter().any(|&k| k == p_ml || k == i_ml)
         {
             return Err(Error::Binding);
         }
@@ -142,7 +147,7 @@ impl HybridStartupInputs {
         })
     }
 
-    /// Expected personal bootstrap identity from the pinned v4 installation.
+    /// Expected personal bootstrap identity from the pinned v5 installation.
     pub fn expected(&self) -> &personal::Expected {
         &self.expected
     }
@@ -167,8 +172,8 @@ impl HybridStartupInputs {
         &self.bootstrap_head
     }
 
-    /// Dedicated enrollment-parent classical 32-byte public key.
-    pub fn parent_key(&self) -> [u8; 32] {
+    /// Dedicated enrollment-parent paired public key.
+    pub fn parent_key(&self) -> [u8; swarm_hybrid_signature::PUBLIC_KEY_BYTES] {
         self.parent_key
     }
 
@@ -192,8 +197,8 @@ impl HybridStartupInputs {
         self.grant_generation
     }
 
-    /// Business journal 32-byte public key (for role separation verification).
-    pub fn business_key(&self) -> [u8; 32] {
+    /// Business journal paired public key (for role separation verification).
+    pub fn business_key(&self) -> [u8; swarm_hybrid_signature::PUBLIC_KEY_BYTES] {
         self.business_key
     }
 
@@ -233,7 +238,7 @@ impl HybridStartupInputs {
     }
 }
 
-/// Owned v4 startup inputs paired with a verified hybrid signing snapshot.
+/// Owned v5 startup inputs paired with a verified hybrid signing snapshot.
 /// Non-Clone and non-Serialize; dropping zeroizes the private signing seeds.
 /// Does not open SQLite journals, acquire locks, start a service or grant rights.
 pub struct PreparedHybridStartup {
@@ -249,7 +254,7 @@ impl fmt::Debug for PreparedHybridStartup {
 }
 
 impl PreparedHybridStartup {
-    /// Borrow the validated v4 declaration inputs.
+    /// Borrow the validated v5 declaration inputs.
     pub fn inputs(&self) -> &HybridStartupInputs {
         &self.inputs
     }
@@ -260,7 +265,7 @@ impl PreparedHybridStartup {
     }
 }
 
-/// Explicitly load a pinned v4 hybrid declaration (`schema_version = 4`),
+/// Explicitly load a pinned v5 hybrid declaration (`schema_version = 5`),
 /// verify all six non-overlapping private storage roots and three journal files
 /// without opening SQLite, then load and pin-bind the two distinct protected
 /// hybrid seed files (`ed_seed_path`, `ml_seed_path`) against the declared full
@@ -364,8 +369,8 @@ mod tests {
         let personal_pub = URL_SAFE_NO_PAD.encode(personal_key.verifying_key().to_bytes());
         let issuer_pub = URL_SAFE_NO_PAD.encode(issuer_key.verifying_key().to_bytes());
 
-        let biz_ed = ed25519_dalek::SigningKey::from_bytes(&[0x66u8; 32]);
-        let parent_ed = ed25519_dalek::SigningKey::from_bytes(&[0x77u8; 32]);
+        let biz_ed = swarm_hybrid_signature::SigningKey::from_legacy_ed25519_seed(&[0x66u8; 32]);
+        let parent_ed = swarm_hybrid_signature::SigningKey::from_legacy_ed25519_seed(&[0x77u8; 32]);
         let biz_pub = URL_SAFE_NO_PAD.encode(biz_ed.verifying_key().to_bytes());
         let parent_pub = URL_SAFE_NO_PAD.encode(parent_ed.verifying_key().to_bytes());
 
@@ -405,7 +410,7 @@ mod tests {
             trust_configuration_revision: 1,
         };
         let doc = HybridAuthenticatedDocument {
-            schema_version: 4,
+            schema_version: 5,
             control: control.clone(),
             enrollment_parent: EnrollmentParentDeclaration {
                 authority_public_key: parent_pub.clone(),
@@ -431,6 +436,10 @@ mod tests {
                 },
             },
         };
+        let mut control = control;
+        control.installation.pins.public_key =
+            URL_SAFE_NO_PAD.encode(&biz_ed.verifying_key().to_bytes()[..32]);
+        let parent_pub = URL_SAFE_NO_PAD.encode(&parent_ed.verifying_key().to_bytes()[..32]);
         let v3_doc = AuthenticatedDocument {
             schema_version: 3,
             control,
@@ -447,7 +456,7 @@ mod tests {
             },
         };
 
-        let decl_path = decl_dir.join("hybrid-v4.json");
+        let decl_path = decl_dir.join("hybrid-v5.json");
         Fixture {
             _root: root,
             uid,
@@ -461,17 +470,17 @@ mod tests {
     }
 
     #[test]
-    fn v4_hybrid_declaration_strict_separation_and_startup_binding() {
+    fn v5_hybrid_declaration_strict_separation_and_startup_binding() {
         let fx = setup();
-        let raw_v4 = encode_hybrid_authenticated(&fx.doc).unwrap();
+        let raw_v5 = encode_hybrid_authenticated(&fx.doc).unwrap();
         let raw_v3 = encode_authenticated(&fx.v3_doc).unwrap();
-        let pin_v4 = sha256_hex(&raw_v4);
-        write_0600(&fx.decl_path, &raw_v4);
+        let pin_v5 = sha256_hex(&raw_v5);
+        write_0600(&fx.decl_path, &raw_v5);
 
-        // 1. Valid control: v4 loads, checks all 6 roots + 3 journals, and binds hybrid signer.
+        // 1. Valid control: v5 loads, checks all 6 roots + 3 journals, and binds hybrid signer.
         let prepared = load_hybrid_startup(
             fx.decl_path.to_str().unwrap(),
-            &pin_v4,
+            &pin_v5,
             &fx.ed_seed_path,
             &fx.ml_seed_path,
         )
@@ -495,9 +504,9 @@ mod tests {
         let control_key_id = prepared.inputs().personal_authority().key_id().to_owned();
         drop(prepared);
 
-        // 2. Strict v3/v4 cross-rejection: v3 stays intact for v3, refuses v4; v4 refuses v3.
+        // 2. Strict v3/v5 cross-rejection: v3 stays intact for v3, refuses v5; v5 refuses v3.
         assert_eq!(decode_authenticated(&raw_v3).unwrap(), fx.v3_doc);
-        assert!(decode_authenticated(&raw_v4).is_err());
+        assert!(decode_authenticated(&raw_v5).is_err());
         assert!(decode_hybrid_authenticated(&raw_v3).is_err());
 
         let v3_path = fx.decl_path.with_file_name("classical-v3.json");
@@ -516,8 +525,7 @@ mod tests {
         // 3. Classical 32-byte key in personal.authority_public_key refuses HybridPin(Length)
         //    and preserves the nested pin code through `Error::contains_code`.
         let mut classical_key_doc = fx.doc.clone();
-        classical_key_doc.personal.authority_public_key =
-            fx.doc.enrollment_parent.authority_public_key.clone();
+        classical_key_doc.personal.authority_public_key = URL_SAFE_NO_PAD.encode([9; 32]);
         let pin_err = encode_hybrid_authenticated(&classical_key_doc).unwrap_err();
         assert!(matches!(
             pin_err,
@@ -526,6 +534,17 @@ mod tests {
         assert!(pin_err.contains_code("document"));
         assert!(pin_err.contains_code("authority-pin-length"));
 
+        let mut previous = fx.doc.clone();
+        previous.schema_version = 4;
+        assert!(encode_hybrid_authenticated(&previous).is_err());
+        for half in [&[7u8; 32][..], &[8u8; 1952][..]] {
+            let mut bad = fx.doc.clone();
+            bad.enrollment_parent.authority_public_key = URL_SAFE_NO_PAD.encode(half);
+            assert!(HybridStartupInputs::from_document(&bad).is_err());
+            bad = fx.doc.clone();
+            bad.control.installation.pins.public_key = URL_SAFE_NO_PAD.encode(half);
+            assert!(HybridStartupInputs::from_document(&bad).is_err());
+        }
         // 3b. Partial Ed25519 or ML-DSA-65 half overlap between personal and issuer refuses
         //     at both bootstrap encode and HybridStartupInputs::from_document.
         let shared_ed_issuer = HybridSigningKey::from_seeds(&[0x11u8; 32], &[0x91u8; 32]);
@@ -620,7 +639,7 @@ mod tests {
         ));
 
         // 8. Unknown field & non-canonical whitespace refuse.
-        let mut non_canon = raw_v4.clone();
+        let mut non_canon = raw_v5.clone();
         non_canon.push(b' ');
         assert!(matches!(
             decode_hybrid_authenticated(&non_canon),
@@ -628,7 +647,7 @@ mod tests {
         ));
         let with_extra = format!(
             r#"{},"extra":1}}"#,
-            std::str::from_utf8(&raw_v4[..raw_v4.len() - 1]).unwrap()
+            std::str::from_utf8(&raw_v5[..raw_v5.len() - 1]).unwrap()
         );
         assert!(matches!(
             decode_hybrid_authenticated(with_extra.as_bytes()),
@@ -651,7 +670,7 @@ mod tests {
         assert!(matches!(
             load_hybrid_startup(
                 fx.decl_path.to_str().unwrap(),
-                &pin_v4,
+                &pin_v5,
                 &fx.wrong_ed_path,
                 &fx.ml_seed_path,
             ),
@@ -660,7 +679,7 @@ mod tests {
         assert!(matches!(
             load_hybrid_startup(
                 fx.decl_path.to_str().unwrap(),
-                &pin_v4,
+                &pin_v5,
                 &fx.ed_seed_path,
                 &fx.ed_seed_path,
             ),
@@ -678,7 +697,7 @@ mod tests {
         alias_doc.personal.checkpoint_directory = alias_link.to_str().unwrap().into();
         let alias_raw = encode_hybrid_authenticated(&alias_doc).unwrap();
         let alias_pin = sha256_hex(&alias_raw);
-        let alias_decl = fx.decl_path.with_file_name("alias-v4.json");
+        let alias_decl = fx.decl_path.with_file_name("alias-v5.json");
         write_0600(&alias_decl, &alias_raw);
         assert!(matches!(
             load_hybrid_startup(
@@ -692,10 +711,10 @@ mod tests {
             ))
         ));
 
-        // 12. Recovery: valid v4 declaration + valid seed pair still succeeds cleanly.
+        // 12. Recovery: valid v5 declaration + valid seed pair still succeeds cleanly.
         let recovered = load_hybrid_startup(
             fx.decl_path.to_str().unwrap(),
-            &pin_v4,
+            &pin_v5,
             &fx.ed_seed_path,
             &fx.ml_seed_path,
         )

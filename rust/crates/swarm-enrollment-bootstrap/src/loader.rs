@@ -107,6 +107,24 @@ pub fn load_control(path: &str, expected_digest: &str) -> Result<ControlDocument
         control_roots,
     )
 }
+/// Verify the protected C07 control declaration against its independent digest.
+/// Reject classical control keys before resolving the storage roots.
+pub fn load_control_paired(path: &str, expected_digest: &str) -> Result<ControlDocument, Error> {
+    load_inner(
+        path,
+        expected_digest,
+        Hooks::default(),
+        |raw| {
+            let d: ControlDocument = wire::decode(raw).map_err(Error::Frame)?;
+            if super::encode_control_paired(&d)? != raw {
+                return Err(Error::Document);
+            }
+            Ok(d)
+        },
+        |d| &d.installation,
+        control_roots,
+    )
+}
 /// Fixture-only read/post-read/close failures, with actual descriptors still
 /// explicitly closed. Does not inject a signature, grant or production policy.
 #[cfg(feature = "test-fixtures")]
@@ -267,7 +285,7 @@ fn authenticated_roots(d: &AuthenticatedDocument) -> Result<Vec<StorageRoot<'_>>
     });
     Ok(roots)
 }
-/// V4 adds a dedicated enrollment-parent journal root plus the hybrid personal
+/// V5 retains the dedicated enrollment-parent root introduced in v4, the personal
 /// checkpoint directory and v2 WAL root. Complete logical checks run in the codec.
 fn hybrid_authenticated_roots(
     d: &HybridAuthenticatedDocument,
@@ -336,7 +354,7 @@ pub fn load_authenticated_with_faults(
         authenticated_roots,
     )
 }
-/// Read the independently pinned v4 hybrid declaration and inspect all six
+/// Read the independently pinned v5 dual-signature declaration and inspect all six
 /// private existing storage roots and all three journal files without opening
 /// SQLite or falling back to v3. Preserves exact owner/mode/link/close causes.
 pub fn load_hybrid_authenticated(
@@ -352,7 +370,7 @@ pub fn load_hybrid_authenticated(
         hybrid_authenticated_roots,
     )
 }
-/// Same actual v4 descriptor/cleanup path with isolated read/stat/close hooks,
+/// Same actual v5 descriptor/cleanup path with isolated read/stat/close hooks,
 /// absent in normal profile. No alias, fallback or authorization is injected.
 #[cfg(feature = "test-fixtures")]
 pub fn load_hybrid_authenticated_with_faults(

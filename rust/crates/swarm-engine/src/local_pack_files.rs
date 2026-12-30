@@ -1,7 +1,8 @@
 //! Owned private disk files for a future Git transfer job, not its process owner.
 use super::{File, LocalDirectory, LocalStorageError as E};
-use sha2::{Digest, Sha256};
+use crate::paea_pack_digest::PackContentDigest;
 use std::io::{self, Seek, SeekFrom, Write};
+use std::os::unix::fs::MetadataExt;
 /// Fixed protocol files. Their parent and every original descriptor remain owned
 /// across a caller's subprocess operation. The caller still owns source/dest and
 /// unresolved process lifetime; this object starts no process or business effect.
@@ -141,32 +142,49 @@ impl GitPackFiles {
             self.import_error.as_mut().ok_or_else(missing)?,
         ))
     }
-    /// Hash the retained exported pack incrementally after the exporter is reaped.
+    /// Hash the retained exported pack incrementally after the exporter is reaped,
+    /// returning its verified byte count and v2 domain-separated SHA3-512 content digest.
+    ///
+    /// Preconditions: `self.pack` is still open and points to a regular file whose exporter
+    /// has already exited and flushed/synced its stdout descriptor.
+    /// Outputs: exact streamed byte count and [`PackContentDigest`] (`v2`, `sha3-512`,
+    /// domain `SWARM-PAEA-GIT-PACK-V2`).
+    /// Errors: refuses closed handles, non-regular files, seek/read/metadata IO failures,
+    /// and concurrent length or `(dev, ino)` changes observed across the streaming pass.
     /// The fixed read chunk is a technical buffer, not a product size/volume cap.
-    pub(crate) fn pack_identity(&mut self) -> Result<(u64, String), E> {
-        use std::io::Read;
+    pub(crate) fn pack_identity(&mut self) -> Result<(u64, PackContentDigest), E> {
         let file = self.pack.as_mut().ok_or_else(missing)?;
+        let before = file
+            .metadata()
+            .map_err(|e| E::new(super::LocalStorageOperation::Metadata, e))?;
+        if !before.is_file() {
+            return Err(E::new(
+                super::LocalStorageOperation::Metadata,
+                io::Error::new(io::ErrorKind::InvalidData, "pack-not-regular-file"),
+            ));
+        }
+        let expected_len = before.len();
+        let identity_before = (before.dev(), before.ino());
         file.seek(SeekFrom::Start(0))
             .map_err(|e| E::new(super::LocalStorageOperation::Read, e))?;
-        let mut h = Sha256::new();
-        let mut bytes = 0u64;
-        let mut buffer = [0u8; 65536];
-        loop {
-            let n = file
-                .read(&mut buffer)
-                .map_err(|e| E::new(super::LocalStorageOperation::Read, e))?;
-            if n == 0 {
-                break;
-            }
-            bytes = bytes.checked_add(n as u64).ok_or_else(|| {
-                E::new(
-                    super::LocalStorageOperation::Read,
-                    io::Error::other("pack-length-representation"),
-                )
-            })?;
-            h.update(&buffer[..n]);
+        let (bytes, digest) = PackContentDigest::digest_stream(file, expected_len)
+            .map_err(|e| E::new(super::LocalStorageOperation::Read, e))?;
+        let after = file
+            .metadata()
+            .map_err(|e| E::new(super::LocalStorageOperation::Metadata, e))?;
+        if (after.dev(), after.ino()) != identity_before {
+            return Err(E::new(
+                super::LocalStorageOperation::Metadata,
+                io::Error::new(io::ErrorKind::InvalidData, "pack-identity-rebound"),
+            ));
         }
-        Ok((bytes, format!("{:x}", h.finalize())))
+        if after.len() != bytes {
+            return Err(E::new(
+                super::LocalStorageOperation::Read,
+                io::Error::new(io::ErrorKind::InvalidData, "pack-length-changed"),
+            ));
+        }
+        Ok((bytes, digest))
     }
     /// Checked-close every parent file before its directory, even after failures.
     /// This deletes no artifact and does not establish subprocess completion;
@@ -354,7 +372,14 @@ mod tests {
         let data = fs::read(temp.path().join("pack/candidate.pack")).unwrap();
         assert!(data.starts_with(b"PACK"));
         assert_eq!(data.len() as u64, bytes);
-        assert_eq!(format!("{:x}", Sha256::digest(&data)), digest);
+        assert_eq!(digest.version(), crate::PAEA_GIT_PACK_DIGEST_V2_VERSION);
+        assert_eq!(
+            digest.algorithm(),
+            crate::PackContentDigestAlgorithm::Sha3_512
+        );
+        assert_eq!(digest.domain(), Some(crate::PAEA_GIT_PACK_DIGEST_V2_DOMAIN));
+        assert_eq!(digest.hex().len(), 128);
+        assert_eq!(digest, PackContentDigest::digest_bytes(&data));
         fs::rename(temp.path().join("pack"), temp.path().join("held-pack")).unwrap();
         fs::create_dir(temp.path().join("pack")).unwrap();
         fs::set_permissions(temp.path().join("pack"), fs::Permissions::from_mode(0o700)).unwrap();
@@ -422,6 +447,133 @@ mod tests {
         fs::remove_file(&original).unwrap();
         fs::rename(&held, &original).unwrap();
         files.prepare_import().unwrap();
+        files.close().unwrap();
+        dir.close().unwrap();
+    }
+    /// Git SHA-256 object format (64-hex OID) stays completely distinct from the
+    /// v2 SHA3-512 pack content digest (128-hex). Empty pack matches the
+    /// independent KAT vector, 1-byte tampering changes the digest and causes
+    /// `git index-pack` refusal with zero ref mutation.
+    #[test]
+    fn pack_files_sha256_git_object_format_and_empty_and_tamper_detection() {
+        let (temp, dir) = parent();
+        // Empty pack matches independent Python SHA3-512 KAT vector
+        let mut empty_files = GitPackFiles::create(&dir, "empty-pack").unwrap();
+        let (empty_len, empty_digest) = empty_files.pack_identity().unwrap();
+        assert_eq!(empty_len, 0);
+        assert_eq!(
+            empty_digest.hex(),
+            "cd79716f8c7c5a76b27faeff763a28daed7afe464daa64644ab5b47f63ea4d37967b723bcc200ae872beb9e464ab170e87e7e8f05417bb0fc62ca75df13563fe"
+        );
+        empty_files.close().unwrap();
+
+        // Real Git SHA-256 object-format repo (64-hex OID)
+        let source = dir.create_private_child("source256").unwrap();
+        let destination = dir.create_private_child("dest256").unwrap();
+        for root in [&source, &destination] {
+            git(
+                &root.process_path(),
+                &["init", "--bare", "--object-format=sha256", "."],
+            );
+        }
+        let tree =
+            String::from_utf8(git(&source.process_path(), &["--git-dir", ".", "mktree"])).unwrap();
+        let oid = String::from_utf8(git(
+            &source.process_path(),
+            &[
+                "--git-dir",
+                ".",
+                "commit-tree",
+                tree.trim(),
+                "-m",
+                "fixture-sha256-oid",
+            ],
+        ))
+        .unwrap();
+        assert_eq!(oid.trim().len(), 64);
+        assert!(crate::is_valid_git_oid_hex(oid.trim()));
+
+        let settings = crate::EngineSettingsDocument::initial(
+            crate::EngineSettingsValues::installation_defaults().unwrap(),
+            "fixture".into(),
+            "2026-12-26T20:10:00Z".into(),
+        )
+        .unwrap();
+        let mut files = GitPackFiles::create(&dir, "pack256").unwrap();
+        files.write_revision(oid.as_bytes()).unwrap();
+        {
+            let (input, out, err) = files.export_streams().unwrap();
+            let result = crate::run_git_pack(
+                &source.process_path(),
+                crate::GitPackOperation::Export,
+                input.try_clone().unwrap(),
+                out,
+                err,
+                &settings,
+            )
+            .unwrap();
+            assert!(result.exit_status.success());
+        }
+        let (bytes, digest) = files.pack_identity().unwrap();
+        let raw = fs::read(temp.path().join("pack256/candidate.pack")).unwrap();
+        assert_eq!(bytes, raw.len() as u64);
+        assert_eq!(digest, PackContentDigest::digest_bytes(&raw));
+        assert_eq!(digest.hex().len(), 128);
+        assert_ne!(digest.hex(), oid.trim());
+
+        // Corrupt 1 byte of the pack on disk -> digest changes and index-pack refuses
+        let pack_path = temp.path().join("pack256/candidate.pack");
+        let mut damaged = raw.clone();
+        damaged[raw.len() - 1] ^= 0x01;
+        {
+            let pack_file = files.pack.as_mut().unwrap();
+            pack_file.seek(SeekFrom::Start(0)).unwrap();
+            pack_file.write_all(&damaged).unwrap();
+            pack_file.sync_all().unwrap();
+        }
+        let (damaged_bytes, damaged_digest) = files.pack_identity().unwrap();
+        assert_eq!(damaged_bytes, bytes);
+        assert_ne!(damaged_digest, digest);
+        files.prepare_import().unwrap();
+        {
+            let (input, out, err) = files.import_streams().unwrap();
+            let import_err = crate::run_git_pack(
+                &destination.process_path(),
+                crate::GitPackOperation::Import,
+                input.try_clone().unwrap(),
+                out,
+                err,
+                &settings,
+            )
+            .unwrap_err();
+            assert_eq!(import_err.code(), "git-pack-exit");
+        }
+        assert!(git(
+            &destination.process_path(),
+            &["--git-dir", ".", "for-each-ref"]
+        )
+        .is_empty());
+        assert_eq!(fs::read(&pack_path).unwrap(), damaged);
+        files.close().unwrap();
+        destination.close().unwrap();
+        source.close().unwrap();
+        dir.close().unwrap();
+    }
+    /// Missing/closed pack handle must return an explicit LocalStorageError,
+    /// never fabricate a zero-length or empty digest.
+    #[test]
+    fn pack_files_identity_refuses_closed_handle_and_preserves_error_cause() {
+        let (_temp, dir) = parent();
+        let mut files = GitPackFiles::create(&dir, "missing-pack").unwrap();
+        let handle = files.pack.take().unwrap();
+        LocalDirectory::close_stream(handle).unwrap();
+        let err = files.pack_identity().unwrap_err();
+        assert_eq!(err.operation, super::super::LocalStorageOperation::OpenFile);
+        assert_eq!(err.code(), "local-storage");
+        assert_eq!(
+            std::error::Error::source(&err).unwrap().to_string(),
+            "pack-files-not-open"
+        );
         files.close().unwrap();
         dir.close().unwrap();
     }

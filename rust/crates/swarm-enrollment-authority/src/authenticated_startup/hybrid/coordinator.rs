@@ -1,4 +1,4 @@
-//! Isolated C07 hybrid enrollment coordinator composing v4 startup inputs,
+//! Isolated C07 hybrid enrollment coordinator composing v5 startup inputs,
 //! dedicated `EnrollmentParent`, protected `Documents` (`personal-pending-v2.bin`)
 //! and `CurrentJournal` v2 WAL. No production CLI, `PersonalLifecycle` cutover,
 //! external freshness witness or PRE-02 operational authority is implied.
@@ -262,7 +262,7 @@ impl fmt::Debug for ObserverChallenge<'_> {
 
 /// Owned isolated C07 hybrid enrollment coordinator.
 ///
-/// Holds the validated v4 `PreparedHybridStartup` (inputs + zeroizing hybrid
+/// Holds the validated v5 `PreparedHybridStartup` (inputs + zeroizing hybrid
 /// signing snapshot), the dedicated `EnrollmentParent` journal handle, the
 /// protected `Documents` directory for `personal-pending-v2.bin` and the
 /// existing v2 `CurrentJournal` WAL handle. Never holds the `Documents` lock
@@ -291,7 +291,7 @@ impl HybridEnrollmentCoordinator {
     pub fn open(
         ctx: &state::Context,
         startup: PreparedHybridStartup,
-        trust_pin: Option<([u8; 32], [u8; 32])>,
+        trust_pin: Option<([u8; swarm_hybrid_signature::PUBLIC_KEY_BYTES], [u8; 32])>,
     ) -> Result<Self, OpenError> {
         let inputs = startup.inputs();
         let enrollment_pin = JournalPin {
@@ -355,12 +355,12 @@ impl HybridEnrollmentCoordinator {
         })
     }
 
-    /// Borrow the independently validated v4 startup inputs.
+    /// Borrow the independently validated v5 startup inputs.
     pub fn inputs(&self) -> &HybridStartupInputs {
         self.startup.inputs()
     }
 
-    /// Verify bootstrap identity against pinned v4 startup expectations and
+    /// Verify bootstrap identity against pinned v5 startup expectations and
     /// construct the C07 `Batch` context. Pure: no IO or mutation.
     fn batch<'a>(
         &'a self,
@@ -388,7 +388,7 @@ impl HybridEnrollmentCoordinator {
 
     /// Perform one C07 hybrid enrollment:
     /// 1) verify `bootstrap`, canonical `account_body` and detached hybrid
-    ///    `detached_approval` against pinned v4 inputs before signing or IO;
+    ///    `detached_approval` against pinned v5 inputs before signing or IO;
     /// 2) sign the ordered `[revoke, enroll]` v2 frames once and verify them;
     /// 3) atomically publish `personal-pending-v2.bin` (`NOREPLACE`, `0600`,
     ///    file+dir `fsync`) and finish the directory lock BEFORE touching SQLite;
@@ -597,7 +597,7 @@ impl HybridEnrollmentCoordinator {
     /// Never runs automatically, never re-signs, and never rewrites
     /// `personal-pending-v2.bin`. Durably reads the saved intent into zeroizing
     /// memory, releases the `Documents` lock BEFORE touching SQLite, re-verifies
-    /// both original frames and the detached hybrid approval against v4 pins,
+    /// both original frames and the detached hybrid approval against v5 pins,
     /// confirms whether the WAL is already at exact `H2` (returning idempotently
     /// with zero writes if so), and otherwise applies the exact saved original
     /// pair under the live `EnrollmentParent` reservation. Refuses revoked or
@@ -667,7 +667,7 @@ impl HybridEnrollmentCoordinator {
 
     /// Durably read `personal-pending-v2.bin`, finish the file reservation
     /// before opening the read-only SQLite WAL snapshot, re-verify the pair
-    /// and detached approval against v4 pins and confirm exact `H2`.
+    /// and detached approval against v5 pins and confirm exact `H2`.
     /// Never signs, appends or retries. Returns only local WAL observation of
     /// `H2`, never external freshness or PRE-02 operational rights.
     pub fn recover_committed(
@@ -714,6 +714,17 @@ impl HybridEnrollmentCoordinator {
             cleanup: None,
         })?;
         let inputs = self.startup.inputs();
+        let public = observer.public_bytes();
+        let (ed, ml) = public.split_at(swarm_hybrid_signature::ED25519_PUBLIC_BYTES);
+        for key in [inputs.parent_key(), inputs.business_key()] {
+            let (other_ed, other_ml) = key.split_at(swarm_hybrid_signature::ED25519_PUBLIC_BYTES);
+            if ed == other_ed || ml == other_ml {
+                return Err(RecoverError {
+                    cause: commitment::Error::Context,
+                    cleanup: None,
+                });
+            }
+        }
         let (request, nonce) = batch
             .issue_observed_intent(
                 files_ctx,
@@ -880,7 +891,7 @@ mod tests {
         ml_seed_path: PathBuf,
         pending_dir: PathBuf,
         parent_writer: Journal,
-        parent_owner: ed25519_dalek::SigningKey,
+        parent_owner: swarm_hybrid_signature::SigningKey,
         parent_project: [u8; 32],
         parent_live: Head,
         bootstrap: personal::Bootstrap,
@@ -975,25 +986,33 @@ mod tests {
         let digest = batch.commit(&account_body).unwrap();
         let approval = issuer_key.sign(DOMAIN, &digest).unwrap().to_bytes();
 
-        let parent_owner = ed25519_dalek::SigningKey::from_bytes(&[0x77u8; 32]);
+        let parent_owner =
+            swarm_hybrid_signature::SigningKey::from_legacy_ed25519_seed(&[0x77u8; 32]);
         let parent_pub_bytes = parent_owner.verifying_key().to_bytes();
-        let parent_pub = B64.encode(parent_pub_bytes);
+        let parent_pub = B64.encode(&parent_pub_bytes);
         let parent_journal = parent_dir.join("parent.sqlite");
-        let parent_writer = Journal::open(ctx, &parent_journal, &parent_pub_bytes, parent_project).unwrap();
+        let parent_writer =
+            Journal::open_paired(ctx, &parent_journal, &parent_pub_bytes, parent_project).unwrap();
         let zero = Head::default();
-        let grant_frame =
-            state::sign_change(&parent_owner, parent_project, &zero, "enroll", grant_id, &digest)
-                .unwrap();
+        let grant_frame = state::sign_change_paired(
+            &parent_owner,
+            parent_project,
+            &zero,
+            "enroll",
+            grant_id,
+            &digest,
+        )
+        .unwrap();
         let parent_live = parent_writer.apply(ctx, &zero, &grant_frame).unwrap();
         std::fs::set_permissions(&parent_journal, std::fs::Permissions::from_mode(0o600)).unwrap();
 
-        let biz_owner = ed25519_dalek::SigningKey::from_bytes(&[0x66u8; 32]);
+        let biz_owner = swarm_hybrid_signature::SigningKey::from_legacy_ed25519_seed(&[0x66u8; 32]);
         let biz_pub = B64.encode(biz_owner.verifying_key().to_bytes());
         let biz_journal = biz_dir.join("business.sqlite");
         write_0600(&biz_journal, b"biz-placeholder");
 
         let doc = HybridAuthenticatedDocument {
-            schema_version: 4,
+            schema_version: 5,
             control: ControlDocument {
                 schema_version: 2,
                 installation: Document {
@@ -1046,7 +1065,7 @@ mod tests {
         };
         let raw = encode_hybrid_authenticated(&doc).unwrap();
         let decl_pin = sha256_hex(&raw);
-        let decl_path = decl_dir.join("hybrid-v4.json");
+        let decl_path = decl_dir.join("hybrid-v5.json");
         write_0600(&decl_path, &raw);
 
         Bench {
@@ -1085,7 +1104,7 @@ mod tests {
         let ctx = state::Context::new();
         let files_ctx = store::Context::new();
 
-        // 1. Valid end-to-end control: v4 load -> open -> enroll_once -> H2 -> reopen -> recover.
+        // 1. Valid end-to-end control: v5 load -> open -> enroll_once -> H2 -> reopen -> recover.
         let b1 = build_bench(&ctx, "valid");
         let startup = load_hybrid_startup(
             b1.decl_path.to_str().unwrap(),
@@ -1140,7 +1159,7 @@ mod tests {
         assert!(!format!("{second}").contains("personal-pending-v2.bin"));
         coord.close().unwrap();
 
-        // Reopen fresh coordinator from v4 declaration and recover H2 twice without writing.
+        // Reopen fresh coordinator from v5 declaration and recover H2 twice without writing.
         let startup2 = load_hybrid_startup(
             b1.decl_path.to_str().unwrap(),
             &b1.decl_pin,
@@ -1184,7 +1203,7 @@ mod tests {
         // 3. Revoked parent grant BEFORE enroll_once: intent persists Durable, parent refuses
         //    before child write (journal == NotAttempted), recover_committed refuses Head.
         let b3 = build_bench(&ctx, "revoked-parent");
-        let revoke_grant = state::sign_change(
+        let revoke_grant = state::sign_change_paired(
             &b3.parent_owner,
             b3.parent_project,
             &b3.parent_live,
@@ -1313,7 +1332,7 @@ mod tests {
             .unwrap();
         coord.close().unwrap();
 
-        // Reopen fresh coordinator from v4 declaration.
+        // Reopen fresh coordinator from v5 declaration.
         let startup2 = load_hybrid_startup(
             b1.decl_path.to_str().unwrap(),
             &b1.decl_pin,
@@ -1428,6 +1447,8 @@ mod tests {
 
         // 5. Observer sharing Ed25519 or ML-DSA-65 half with personal journal or issuer refuses Context.
         let shared_cases = [
+            HybridSigningKey::from_seeds(&[0x77u8; 32], &[0x97u8; 32]), // parent
+            HybridSigningKey::from_seeds(&[0x66u8; 32], &[0x97u8; 32]), // business
             HybridSigningKey::from_seeds(&[0x11u8; 32], &[0x99u8; 32]), // shares personal Ed25519
             HybridSigningKey::from_seeds(&[0x98u8; 32], &[0x22u8; 32]), // shares personal ML-DSA-65
             HybridSigningKey::from_seeds(&[0x44u8; 32], &[0x97u8; 32]), // shares issuer Ed25519
@@ -1464,7 +1485,7 @@ mod tests {
 
         // 7. Bench still at H0 (revoked parent before apply): issue_observation refuses Head.
         let b2 = build_bench(&ctx, "observer-at-h0");
-        let revoke_grant = state::sign_change(
+        let revoke_grant = state::sign_change_paired(
             &b2.parent_owner,
             b2.parent_project,
             &b2.parent_live,
@@ -1551,7 +1572,7 @@ mod tests {
 
         // 4. Second resume_pending observes already-committed H2 idempotently without writing
         //    (even if parent grant is subsequently revoked!).
-        let revoke_after = state::sign_change(
+        let revoke_after = state::sign_change_paired(
             &b1.parent_owner,
             b1.parent_project,
             &b1.parent_live,
@@ -1594,7 +1615,7 @@ mod tests {
         coord2.fixture_document_faults(&[]);
 
         // Revoke parent grant while WAL is still at H0.
-        let revoke_before = state::sign_change(
+        let revoke_before = state::sign_change_paired(
             &b2.parent_owner,
             b2.parent_project,
             &b2.parent_live,

@@ -621,7 +621,7 @@ impl RootStore {
     /// Returns None for explicitly paused/unconfigured planning or no new task;
     /// an existing same-attempt result is not automatically retried or declared
     /// fresh. A retained running review requires explicit reconciliation, except
-    /// in the one locally proven case of [`Self::ready_departed_review`], which is
+    /// in the one locally proven case of `Self::ready_departed_review`, which is
     /// passed over without touching it so that a later task can be examined.
     /// Either decision about a retained running review is recorded once in its
     /// producer's mission journal (`selector-pass` Info, `selector-hold` Warn);
