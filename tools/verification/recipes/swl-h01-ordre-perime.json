@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "id": "swl-h01-ordre-perime",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/*/Cargo.toml",
+    "rust/crates/*/src/**/*",
+    "rust/crates/swarm-engine/config/*.json",
+    "docs/plans/actions-confiance/SWL-SERIE-APEX-INDEX.md",
+    "docs/en/plans/actions-confiance/SWL-SERIES-APEX-INDEX.md",
+    "version_history.json",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tools/verification/recipe.py",
+    "tools/verification/recipes/swl-catalogue.json",
+    "tools/verification/recipes/swl-h01-ordre-perime.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "swl-h01-ordre-perime-engine",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-engine",
+        "--lib",
+        "swl_h01_"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test agent_execution_preflight::tests::swl_h01_revision_advanced ... ok",
+        "test agent_execution_preflight::tests::swl_h01_attempt_replaced ... ok",
+        "2 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}
