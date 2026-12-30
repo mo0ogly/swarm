@@ -1,0 +1,63 @@
+# APEX plan — observer: "Why is this blocked?"
+
+30 December 2026 · [Français](../../../plans/actions-confiance/OBSERVATEUR-APEX.md) · [APEX method](../../../../.claude/skills/apex/SKILL.md) · [SWL series](SWL-SERIES-APEX-INDEX.md)
+
+Fabrice's request of 30 December 2026: an optional observer, opened on demand, that explains a blockage, says whether it is normal or a defect, and helps the analyst. It must know the Rust mechanisms and every Swarm-Lite scenario, dynamically, and also handle agent blockages and agent logs. Plan approved the same day. This document authorizes no trial with a real model.
+
+## Analysis
+
+| Finding (`80a667a6`) | Consequence |
+|---|---|
+| 5,834 stable words in the sources, refusal codes included | Extracted at build time, never copied by hand |
+| `mission_status_insights.rs` gives situation, actor and next step | Reused; it does not name the mechanism |
+| `AttemptDiagnostic` classifies an agent's errors | Reused for agents |
+| The former Go engine's `/api/v1/assist/*` routes are missing | Only their sourced-answer contract is taken over |
+
+### Routes compared
+
+| Criterion | A. Computed sheet, then optional AI — chosen | B. Free AI kiosk |
+|---|---|---|
+| Correctness | Verdict from recorded states | A cause may be invented |
+| AI outage | The sheet stays complete | Nothing left |
+| Effort | Rules and families to write | Low |
+| Compatibility | Read only, separate library | Read only |
+
+### Requirements
+
+| ID | Observable requirement |
+|---|---|
+| OBS-E1 | Every extracted code has a mechanism; an unknown code is reported as not catalogued |
+| OBS-E2 | A new code appears without manual registration |
+| OBS-E3 | The number of scenarios is read, never written; an import needs no build |
+| OBS-E4 | A diagnosis changes neither the mission nor the database |
+| OBS-E5 | "Probable defect" is never presented as a confirmed defect |
+| OBS-E6 | A blocked agent is explained by its state, errors and logs |
+| OBS-E7 | The AI is off by default, has no tools and cannot change the verdict |
+| OBS-E8 | A Swarm-Lite result is never presented as evidence for Swarm |
+
+## Plan
+
+| Lot | Content | Requirements | State |
+|---|---|---|---|
+| 0 | This plan and the Obsidian record | — | in progress |
+| 1 | `swarm-observer` library, mechanism catalogue | E1, E2 | library tested; command to do |
+| 2 | Scenario export and import | E3, E8 | to do |
+| 3a | Blockage sheet of a mission and a task | E4, E5 | to do |
+| 3b | Blockage sheet of an agent and analysis of its logs | E4, E6 | to do |
+| 4 | Cockpit panel, local installation | E4 to E6 | to do |
+| 5 | AI on demand | E7 | to do |
+| 6 | Final recipe, real trial on agreement, RETEX | all | to do |
+
+## Rules
+
+- **Separate library.** The extractor lives in `swarm-observer`: inside `swarm-engine`, every CLI edit would rebuild the engine.
+- **Family of a code.** The longest prefix wins; otherwise the source file decides. The test `every_extracted_code_has_a_family` refuses a code without a family.
+- **Verdict.** Recorded state first, then the words of the code, then the usual meaning of the mechanism. The sheet always says what it rests on.
+- **Logs.** Their text comes from an agent: it is data to quote, never an instruction to follow.
+- **SWL catalogue.** It is read, never changed here. The SWL series still owns it.
+
+## Limits
+
+- A code assembled at run time is not extracted.
+- A family explains a role; it does not prove that a refusal is right.
+- The Git hook that creates working copies does not recognize the current version of `swarm.sh` (defect already recorded by the SWL series). To be handled before the lot 4 installation.

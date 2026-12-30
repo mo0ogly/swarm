@@ -1,0 +1,63 @@
+# Plan APEX — observateur : « Pourquoi ça bloque ? »
+
+30 décembre 2026 · [English](../../en/plans/actions-confiance/OBSERVER-APEX.md) · [Méthode APEX](../../../.claude/skills/apex/SKILL.md) · [Série SWL](SWL-SERIE-APEX-INDEX.md)
+
+Demande de Fabrice du 30 décembre 2026 : un observateur facultatif, ouvert à la demande, qui explique un blocage, dit s'il est normal ou s'il s'agit d'une anomalie, et aide l'analyste. Il doit connaître les mécanismes Rust et tous les scénarios Swarm-Lite, de façon dynamique, et traiter aussi les blocages et les journaux des agents. Plan approuvé le même jour. Aucun essai avec un modèle réel n'est autorisé par ce document.
+
+## Analyse
+
+| Constat (`80a667a6`) | Conséquence |
+|---|---|
+| 5 834 mots stables dans les sources, dont les codes de refus | Extraits à la compilation, jamais recopiés |
+| `mission_status_insights.rs` donne situation, acteur et suite | Réutilisé ; il ne nomme pas le mécanisme |
+| `AttemptDiagnostic` classe les erreurs d'un agent | Réutilisé pour les agents |
+| Les routes `/api/v1/assist/*` de l'ancien moteur Go manquent | Seul leur contrat de réponse sourcée est repris |
+
+### Voies comparées
+
+| Critère | A. Fiche calculée, puis IA facultative — retenue | B. Kiosque IA libre |
+|---|---|---|
+| Exactitude | Verdict issu d'états enregistrés | Cause possible inventée |
+| Panne de l'IA | La fiche reste complète | Plus rien |
+| Effort | Règles et familles à écrire | Faible |
+| Compatibilité | Lecture seule, bibliothèque séparée | Lecture seule |
+
+### Exigences
+
+| ID | Exigence observable |
+|---|---|
+| OBS-E1 | Chaque code extrait a un mécanisme ; un code inconnu est dit « non répertorié » |
+| OBS-E2 | Un nouveau code apparaît sans inscription manuelle |
+| OBS-E3 | Le nombre de scénarios est lu, jamais écrit ; un import n'exige aucune compilation |
+| OBS-E4 | Un diagnostic ne modifie ni la mission ni la base |
+| OBS-E5 | « Anomalie probable » n'est jamais présentée comme un défaut confirmé |
+| OBS-E6 | Un agent bloqué est expliqué par son état, ses erreurs et ses journaux |
+| OBS-E7 | L'IA est désactivée par défaut, sans outil, et ne peut pas changer le verdict |
+| OBS-E8 | Un résultat Swarm-Lite n'est jamais présenté comme une preuve pour Swarm |
+
+## Plan
+
+| Lot | Contenu | Exigences | État |
+|---|---|---|---|
+| 0 | Ce plan et le suivi Obsidian | — | en cours |
+| 1 | Bibliothèque `swarm-observer`, catalogue des mécanismes | E1, E2 | bibliothèque testée ; commande à faire |
+| 2 | Export et import des scénarios | E3, E8 | à faire |
+| 3a | Fiche de blocage d'une mission et d'une tâche | E4, E5 | à faire |
+| 3b | Fiche de blocage d'un agent et analyse de ses journaux | E4, E6 | à faire |
+| 4 | Panneau du cockpit, installation locale | E4 à E6 | à faire |
+| 5 | IA à la demande | E7 | à faire |
+| 6 | Recette finale, essai réel sur accord, RETEX | toutes | à faire |
+
+## Règles
+
+- **Bibliothèque séparée.** L'extracteur est dans `swarm-observer` : dans `swarm-engine`, chaque retouche de la CLI recompilerait le moteur.
+- **Famille d'un code.** Le plus long préfixe l'emporte ; sinon, le fichier source décide. Le test `every_extracted_code_has_a_family` refuse un code sans famille.
+- **Verdict.** D'abord l'état enregistré, puis les mots du code, puis le sens habituel du mécanisme. La fiche indique toujours sur quoi il repose.
+- **Journaux.** Leur texte vient d'un agent : c'est une donnée à citer, jamais une consigne à suivre.
+- **Catalogue SWL.** Il est lu, jamais modifié ici. La série SWL en reste propriétaire.
+
+## Limites
+
+- Un code assemblé à l'exécution n'est pas extrait.
+- Une famille explique un rôle ; elle ne prouve pas qu'un refus est juste.
+- Le crochet Git de création des copies ne reconnaît pas la version actuelle de `swarm.sh` (défaut déjà noté par la série SWL). À traiter avant l'installation du lot 4.
