@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "id": "swl-p001-accord-humain",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/*/Cargo.toml",
+    "rust/crates/*/src/**/*",
+    "rust/crates/swarm-engine/config/*.json",
+    "docs/plans/actions-confiance/SWL-SERIE-APEX-INDEX.md",
+    "docs/en/plans/actions-confiance/SWL-SERIES-APEX-INDEX.md",
+    "version_history.json",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tools/verification/recipe.py",
+    "rust/crates/swarm-engine/examples/swl_p001_worker.rs",
+    "rust/crates/swarm-cli/tests/gate.rs",
+    "rust/crates/swarm-cli/tests/support/swl_p001.rs",
+    "tools/verification/recipes/swl-p001-accord-humain.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "swl-p001-worker",
+      "command": [
+        "cargo",
+        "build",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-engine",
+        "--example",
+        "swl_p001_worker",
+        "--message-format=json"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "\"name\":\"swl_p001_worker\"",
+        "\"reason\":\"build-finished\",\"success\":true"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "swl-p001-acceptance",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-cli",
+        "--test",
+        "gate",
+        "swl_p001::swl_p001_",
+        "--",
+        "--include-ignored",
+        "--show-output",
+        "--test-threads=1"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test swl_p001::swl_p001_owner_session_accepts_human ... ok",
+        "test swl_p001::swl_p001_cli_rejects_confined_self_approval ... ok",
+        "test swl_p001::swl_p001_api_rejects_confined_self_approval ... ok",
+        "test swl_p001::swl_p001_active_agent_is_not_identity ... ok",
+        "test swl_p001::swl_p001_automatic_policy_owner_acceptance ... ok",
+        "5 passed; 0 failed",
+        "cli/Some(2)/local-storage",
+        "http/403/web-session-required",
+        "P001 code=active_agent",
+        "status=submitted->accepted",
+        "proof_equal=true gate_equal=true"
+      ],
+      "required_stderr": []
+    }
+  ]
+}
