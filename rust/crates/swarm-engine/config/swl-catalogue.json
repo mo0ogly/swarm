@@ -133,7 +133,7 @@
     },
     {
       "id": "SWL_P109_FAUSSE_FIN",
-      "revision": 1,
+      "revision": 2,
       "kind": "optional",
       "stage": "candidate",
       "title": {
@@ -159,8 +159,12 @@
       "swarm": { "state": "none", "receipt": null },
       "limits": [
         {
-          "fr": "Contrôle Swarm à écrire ou à rattacher après reproduction. Aucun réglage n'existe encore.",
-          "en": "Swarm control to be written or attached after reproduction. No setting exists yet."
+          "fr": "Écart reproduit dans Swarm : une remise sans son fichier peut être acceptée si aucun contrôle ne le vérifie.",
+          "en": "Gap reproduced in Swarm: a delivery without its file can be accepted when no control checks it."
+        },
+        {
+          "fr": "Un contrôle déclaré par le plan bloque la tâche, mais l'écart n'est pas renvoyé à l'ouvrier : une personne doit rouvrir. Ce retour reste à construire, avec son réglage.",
+          "en": "A control declared by the plan blocks the task, but the gap is not returned to the worker: a person has to reopen it. That return is still to be built, with its setting."
         }
       ]
     },

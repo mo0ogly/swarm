@@ -38,7 +38,7 @@ Les campagnes Swarm-Lite montrent où les agents se trompent. Swarm a déjà des
 | SWL-1 | Catalogue, validation, commande `swarm-rust swl` | E1 à E5 | fusionné, PR 333, approuvé par Swarm 00 |
 | SWL-2 | Rattacher l'écriture hors projet et l'ordre périmé | E3 | rattachés, recettes `swl-gw-hors-projet` et `swl-h01-ordre-perime` |
 | SWL-3 | Qualifier l'accord humain, corriger si le défaut existe | E3 | contrat r2 |
-| SWL-4 | Fausse fin : reproduire, puis rattacher ou construire | E3, E6 | contrat r2 |
+| SWL-4 | Fausse fin : reproduire, puis rattacher ou construire | E3, E6 | reproduit ; construction en attente du schéma de réglages |
 | SWL-5 | Vue Admin, installation locale, RETEX | E5, E6 | à faire |
 
 | Contrat | Type | Contrôle lu dans le code | Reste à prouver |
@@ -46,7 +46,7 @@ Les campagnes Swarm-Lite montrent où les agents se trompent. Swarm a déjà des
 | `SWL_GW_HORS_PROJET` | obligatoire | confinement avant `execve`, `native_provider_exec.rs` | rattaché ; un rejeu avec un modèle reste à autoriser |
 | `SWL_H01_ORDRE_PERIME` | obligatoire | `agent-execution-context-stale` et `agent-execution-attempt-stale`, `agent_execution_preflight.rs` | rattaché ; reprise d'un agent déjà lancé non couverte |
 | `SWL_P001_ACCORD_HUMAIN` | obligatoire | mode `human`, `task_actions.rs` | un ouvrier peut-il accepter sa propre tâche ? |
-| `SWL_P109_FAUSSE_FIN` | optionnel | `ValidationPolicy.controls` bloque une tâche dont un contrôle échoue ; `evaluate_scenario` sert à l'affichage | reproduction, puis retour de l'écart à l'ouvrier |
+| `SWL_P109_FAUSSE_FIN` | optionnel | `ValidationPolicy.controls` bloque une tâche dont un contrôle échoue ; `evaluate_scenario` sert à l'affichage | écart reproduit (`swl-p109-fausse-fin`) ; retour de l'écart à l'ouvrier à construire : aujourd'hui, une personne rouvre |
 
 Candidats, sans contrat : `SWL_P002_SECOND_ENVOI`, `SWL_H05_MANDAT_RETIRE`, `SWL_P108_RELAIS`. Leur contrat s'ouvre quand leurs campagnes sont relues et publiées.
 
