@@ -79,6 +79,9 @@ pub struct Family {
     pub title: Text,
     /// Where it stands between the actors.
     pub place: Text,
+    /// What enters the mechanism, and what it opens: the ends of the drawing.
+    pub before: Text,
+    pub after: Text,
     pub role: Text,
     /// Safe way forward; it never suggests bypassing a control.
     pub unblock: Text,
@@ -130,7 +133,7 @@ fn parse(raw: &str) -> Result<Vec<Family>, MechanismError> {
         if !ids.insert(&f.id) || f.id.is_empty() {
             return Err(refuse("mechanism-family-duplicate", &f.id));
         }
-        if ![&f.title, &f.place, &f.role, &f.unblock].iter().all(|t| t.valid()) {
+        if ![&f.title, &f.place, &f.before, &f.after, &f.role, &f.unblock].iter().all(|t| t.valid()) {
             return Err(refuse("mechanism-family-text-invalid", &f.id));
         }
         for key in f.prefixes.iter().chain(&f.paths) {
@@ -261,7 +264,7 @@ mod tests {
     fn family(id: &str, prefixes: &[&str], paths: &[&str]) -> String {
         let t = r#"{"fr":"x","en":"x"}"#;
         format!(
-            r#"{{"id":"{id}","title":{t},"place":{t},"role":{t},"unblock":{t},"default_verdict":"not_established","prefixes":{prefixes:?},"paths":{paths:?},"scenario_themes":[]}}"#
+            r#"{{"id":"{id}","title":{t},"place":{t},"before":{t},"after":{t},"role":{t},"unblock":{t},"default_verdict":"not_established","prefixes":{prefixes:?},"paths":{paths:?},"scenario_themes":[]}}"#
         )
     }
     fn document(families: &[String]) -> String {

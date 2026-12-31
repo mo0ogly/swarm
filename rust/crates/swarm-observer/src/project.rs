@@ -7,7 +7,7 @@ use crate::{
     diagnosis::{
         diagnose, AgentFacts, DiagnosticFact, MissionFacts, ModuleLink, Observation, Report, Subject, TaskFacts, WaitFact,
     },
-    knowledge::{Change, Feedback, Knowledge, KnowledgeError, NewFeedback, Rating, Situation},
+    knowledge::{Change, Feedback, Knowledge, KnowledgeError, LearningCounts, NewFeedback, Rating, Situation},
     logs::{read_logs, LogLine},
     mechanisms::{codes_in, MechanismError},
     scenarios::{ScenarioError, ScenarioRegistry, ScenarioSummary},
@@ -23,6 +23,8 @@ pub enum ObserverError {
     Mechanisms(&'static MechanismError),
     Modules(Box<swarm_engine::SwlCatalogueError>),
     Knowledge(KnowledgeError),
+    /// The connection to reserve cannot be used.
+    Connection(Box<RootStoreError>),
     /// The subject of a request has no sheet in this Work.
     UnknownSubject,
     /// The request does not follow its contract.
@@ -32,7 +34,7 @@ impl ObserverError {
     /// Stable code, safe to display.
     pub fn code(&self) -> &'static str {
         match self {
-            Self::Root(e) => e.code(),
+            Self::Root(e) | Self::Connection(e) => e.code(),
             Self::Scenarios(e) => e.code(),
             Self::Mechanisms(e) => e.code(),
             Self::Modules(e) => e.code(),
@@ -45,7 +47,7 @@ impl ObserverError {
 impl fmt::Display for ObserverError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Root(e) => e.fmt(f),
+            Self::Root(e) | Self::Connection(e) => e.fmt(f),
             Self::Scenarios(e) => e.fmt(f),
             Self::Mechanisms(e) => e.fmt(f),
             Self::Modules(e) => e.fmt(f),
@@ -57,7 +59,7 @@ impl fmt::Display for ObserverError {
 impl Error for ObserverError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         Some(match self {
-            Self::Root(e) => e.as_ref(),
+            Self::Root(e) | Self::Connection(e) => e.as_ref(),
             Self::Scenarios(e) => e,
             Self::Mechanisms(e) => *e,
             Self::Modules(e) => e.as_ref(),
@@ -100,6 +102,8 @@ pub fn report(store: &RootStore, work: &str, with_logs: bool) -> Result<Report, 
     let imported = scenarios(store)?;
     let mut report = diagnose(&observation, imported.as_ref().map(|(r, raw)| (r, raw.as_slice())), &modules).map_err(ObserverError::Mechanisms)?;
     let learned = knowledge(store)?;
+    let insights = learned.insights();
+    report.learning = LearningCounts { pending: insights.pending, accepted: insights.accepted };
     for sheet in &mut report.sheets {
         sheet.lessons = learned.lessons(sheet);
     }
@@ -158,7 +162,7 @@ pub fn record_feedback(store: &RootStore, request: FeedbackRequest, with_logs: b
 /// must name an active connection. A refusal leaves the document unchanged.
 pub fn change_knowledge(store: &RootStore, change: Change, by: &str, at: &str) -> Result<Knowledge, ObserverError> {
     if let Change::SetModel { model: Some(m), .. } = &change {
-        store.observer_connection(&m.connection).map_err(root)?;
+        store.observer_connection(&m.connection).map_err(|e| ObserverError::Connection(Box::new(e)))?;
     }
     update(store, |k| k.apply(change, by, at))
 }

@@ -2,7 +2,8 @@
 """Observer recipe: real binary and web server, owned project, loopback AI double.
 
 Checks the sheets, the log right boundary, the exact-preview rule, the budget
-reservation and the refusal of bad AI answers. No account is contacted. Agent
+reservation, the refusal of bad AI answers, the model reserved for the kiosk and
+the learning loop: rated, accepted, used, withdrawn. No account is contacted. Agent
 rows are seeded in the owned database because no provider runs here; a real
 stopped agent stays to be observed separately. With --node, a browser script
 also checks the panel. Evidence stays in --output, which must be fresh.
@@ -50,10 +51,10 @@ def run(binary, output, node):
     retained.publish(scenarios, {'schema': 'swarm-scenarios', 'schema_version': 1, 'source': 'fixture', 'revision': 'a' * 64, 'scenarios': [
         one('H01', 'Continuité, tâches indépendantes, relances et remplacement'), one('Z99', 'Autre thème')]})
     f.ok(['observer', 'scenarios', 'import', '--input', str(scenarios)])
-    before, received, checks, mode = mission_rows(f.root), [], [], ['ok']
-    # One accepted answer, four refused ones, and one per browser profile.
+    before, received, models, checks, mode = mission_rows(f.root), [], [], [], ['ok']
+    # Two accepted answers, four refused ones, and one per browser profile.
     browser = 2 if node else 0
-    budget = 5 + browser
+    budget = 6 + browser
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -63,6 +64,7 @@ def run(binary, output, node):
             payload = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             assert set(payload) == {'model', 'messages', 'stream'}, 'the model receives no tool'
             received.append(payload['messages'][0]['content'])
+            models.append(payload['model'])
             answer = {'version': 1, 'verdict': 'intended_protection', 'explanation': [{'text': 'Ordre périmé.', 'sources': [CODE]}],
                       'way_forward': [{'text': 'Relire la tâche.', 'sources': ['f1']}], 'missing': []}
             if mode[0] == 'verdict':
@@ -118,7 +120,7 @@ def run(binary, output, node):
         checks.append('queries-are-closed')
         # Off until an operator sets the advice budget; then a connection is needed.
         ask = '/api/v1/logs/observer/advice'
-        assert call(ask) == {'schema_version': 1, 'available': False, 'reason': 'observer-advice-budget-not-configured', 'providers': []}
+        assert call(ask) == {'schema_version': 1, 'available': False, 'reason': 'observer-advice-budget-not-configured', 'providers': [], 'dedicated': False}
         change = {'schema_version': 1, 'event_id': 'advice', 'expected_revision': '0', 'reason': 'Owned fixture', 'policy': {
             'limit_micro_usd': str(10000 * budget), 'reserve_per_call_micro_usd': '10000', 'estimate_source': 'Owned fixture'}, 'preview_token': ''}
         shown = call('/api/v1/admin-advice-budget/preview', change)
@@ -132,14 +134,14 @@ def run(binary, output, node):
         checks.append('ai-is-off-by-default')
         used = lambda: int(call('/api/v1/admin-advice-budget')['reserved_estimate_micro_usd'])
         question = {'schema_version': 1, 'event_id': 'q1', 'work': f.work, 'kind': 'agent', 'subject': 'ag1', 'language': 'fr',
-                    'question': '', 'provider': 'api-double', 'prompt_sha256': ''}
+                    'question': '', 'provider': 'api-double', 'model': '', 'prompt_sha256': ''}
         view = call(ask, question)
         assert not received and used() == 0 and view['scenarios_named'] == 2 and view['reserved_estimate_micro_usd'] == 10000
         assert all(x in view['prompt'] for x in (CODE, 'Titre H01', 'Règle H01', 'Titre Z99')) and 'Règle Z99' not in view['prompt']
-        call(ask, {**question, 'prompt_sha256': '0' * 64}, 400)
+        call(ask, {**question, 'model': view['model'], 'prompt_sha256': '0' * 64}, 400)
         assert not received and used() == 0
         checks.append('preview-and-changed-request-contact-nobody')
-        sent = {**question, 'prompt_sha256': view['prompt_sha256']}
+        sent = {**question, 'model': view['model'], 'prompt_sha256': view['prompt_sha256']}
         reply = call(ask, sent)
         assert reply['ok'] and reply['advice']['explanation'][0]['sources'] == [CODE] and received == [view['prompt']] and used() == 10000
         call(ask, sent, 400)
@@ -150,6 +152,9 @@ def run(binary, output, node):
             subprocess.run([node, str(Path(__file__).with_name('rust_observer_ui.cjs'))], check=True, env=environment)
             assert mission_rows(f.root) == before
             checks.append('browser-panel')
+            # The lesson accepted in the browser changes the request: the old preview is stale.
+            call(ask, {**sent, 'event_id': 'stale'}, 400)
+            sent['prompt_sha256'] = call(ask, question)['prompt_sha256']
         for i, (kind, error) in enumerate((('verdict', 'observer-answer-changes-verdict'), ('source', 'observer-answer-source-unknown'),
                                            ('prose', 'observer-answer-invalid'), ('echo', 'observer-answer-invalid'))):
             mode[0] = kind
@@ -157,11 +162,46 @@ def run(binary, output, node):
             assert (reply['ok'], reply['advice'], reply['error']) == (False, None, error), reply
         checks.append('bad-answers-are-refused-whole')
         mode[0] = 'ok'
-        call(ask, {**sent, 'event_id': 'over'}, 400)
+        # A rated sheet teaches nothing until an administrator accepts the lesson.
+        learn, lesson = '/api/v1/observer/knowledge', 'Relire la tâche puis relancer.'
+        rating = {'schema_version': 1, 'event_id': 'rate', 'work': f.work, 'kind': 'agent', 'subject': 'ag1', 'language': 'fr', 'rating': 'wrong',
+                  'model': None, 'question': '', 'answer': '', 'comment': 'Trop vague', 'lesson': lesson}
+        first = call('/api/v1/logs/observer/feedback', rating)
+        assert first['status'] == 'pending' and call('/api/v1/logs/observer/feedback', rating) == first
+        call('/api/v1/observer/feedback', {**rating, 'event_id': 'x', 'verdict': 'not_blocked'}, 400)
+        used_lessons = lambda: [x['text'] for x in call('/api/v1/logs/observer' + subject)['sheet']['lessons']]
+        assert lesson not in used_lessons()
+        state = call(learn)
+        entry = next(x for x in state['knowledge']['feedback'] if x['id'] == first['id'])
+        assert entry['situation']['codes'] == [CODE] and state['insights']['pending'] == 1
+        change = lambda **more: {'schema_version': 1, 'expected_revision': call(learn)['knowledge']['revision'], **more}
+        decide = lambda status: change(action='decide', id=first['id'], status=status, lesson=lesson, reason='Vérifié')
+        call(learn, {**decide('accepted'), 'expected_revision': 0}, 400)
+        call(learn, decide('accepted'))
+        assert lesson in used_lessons()
+        checks.append('lesson-used-only-once-accepted')
+        # The reserved model replaces the choice and never follows the missions.
+        call(learn, change(action='set_model', model={'connection': 'api-absent', 'model': None}), 409)
+        call(learn, change(action='set_model', model={'connection': 'api-double', 'model': 'kiosk-model'}))
+        assert (lambda a: (a['dedicated'], a['providers']))(call(ask)) == (True, [{'name': 'api-double', 'model': 'kiosk-model'}])
+        view = call(ask, question)
+        assert view['model'] == 'kiosk-model' and lesson in view['prompt']
+        call(ask, {**question, 'event_id': 'old', 'model': 'fixture', 'prompt_sha256': view['prompt_sha256']}, 400)
+        assert call(ask, {**question, 'event_id': 'q2', 'model': 'kiosk-model', 'prompt_sha256': view['prompt_sha256']})['ok'] and models[-1] == 'kiosk-model'
+        assert set(models[:-1]) == {'fixture'}
+        call(learn, change(action='set_model', model=None))
+        call(learn, decide('withdrawn'))
+        assert lesson not in used_lessons() and call(ask)['dedicated'] is False
+        checks.append('reserved-model-answers-alone')
+        sent['prompt_sha256'] = call(ask, question)['prompt_sha256']
+        call(ask, {**sent, 'event_id': 'over'}, 409)
         assert len(received) == budget and used() == 10000 * budget
         checks.append('budget-limit-stops-the-next-call')
         assert mission_rows(f.root) == before
         checks.append('mission-rows-unchanged')
+        # A refused answer is found again by its code in the web outcomes.
+        assert 'observer-answer-source-unknown' in (output / 'stream.jsonl').read_text()
+        checks.append('refused-answer-is-journalled')
     finally:
         try:
             if server is not None:

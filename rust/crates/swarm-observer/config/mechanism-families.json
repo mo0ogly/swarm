@@ -11,6 +11,14 @@
     "fr": "Entre la mission autorisée et le départ des agents",
     "en": "Between the authorized mission and the start of agents"
    },
+   "before": {
+    "fr": "Mission autorisée",
+    "en": "Authorized mission"
+   },
+   "after": {
+    "fr": "Départ des agents",
+    "en": "Start of agents"
+   },
    "role": {
     "fr": "Décide si la prochaine tâche peut partir : pause, autorisation, file, créneaux et reprise.",
     "en": "Decides whether the next task may start: pause, authorization, queue, slots and recovery."
@@ -50,6 +58,14 @@
    "place": {
     "fr": "Entre le responsable (superviseur) et le plan de tâches",
     "en": "Between the supervisor and the task plan"
+   },
+   "before": {
+    "fr": "Superviseur",
+    "en": "Supervisor"
+   },
+   "after": {
+    "fr": "Plan de tâches",
+    "en": "Task plan"
    },
    "role": {
     "fr": "Contrôle les décisions du responsable avant de modifier le plan.",
@@ -91,6 +107,14 @@
    "place": {
     "fr": "Entre une demande et l'état enregistré du travail",
     "en": "Between a request and the recorded state of the work"
+   },
+   "before": {
+    "fr": "Demande",
+    "en": "Request"
+   },
+   "after": {
+    "fr": "État enregistré du travail",
+    "en": "Recorded state of the work"
    },
    "role": {
     "fr": "Vérifie qu'une tâche peut changer d'état : prérequis, tentative, révision et preuves.",
@@ -144,6 +168,14 @@
     "fr": "Entre le conducteur et le processus de l'agent",
     "en": "Between the conductor and the agent process"
    },
+   "before": {
+    "fr": "Conducteur",
+    "en": "Conductor"
+   },
+   "after": {
+    "fr": "Processus de l'agent",
+    "en": "Agent process"
+   },
    "role": {
     "fr": "Prépare, lance, observe et arrête un agent, puis enregistre son résultat.",
     "en": "Prepares, starts, observes and stops an agent, then records its result."
@@ -191,6 +223,14 @@
     "fr": "Entre le résultat d'un agent et son acceptation",
     "en": "Between an agent's result and its acceptance"
    },
+   "before": {
+    "fr": "Résultat d'un agent",
+    "en": "Agent's result"
+   },
+   "after": {
+    "fr": "Acceptation",
+    "en": "Acceptance"
+   },
    "role": {
     "fr": "Fait relire le résultat par un autre rôle et vérifie que ses citations existent.",
     "en": "Has another role reread the result and checks that its citations exist."
@@ -227,6 +267,14 @@
    "place": {
     "fr": "Entre la remise d'une tâche et sa validation",
     "en": "Between the delivery of a task and its validation"
+   },
+   "before": {
+    "fr": "Remise d'une tâche",
+    "en": "Task delivery"
+   },
+   "after": {
+    "fr": "Validation",
+    "en": "Validation"
    },
    "role": {
     "fr": "Exécute les contrôles demandés et compare les preuves à la version livrée.",
@@ -277,6 +325,14 @@
     "fr": "Entre la copie de travail d'un agent et le dépôt du projet",
     "en": "Between an agent's working copy and the project repository"
    },
+   "before": {
+    "fr": "Copie de travail de l'agent",
+    "en": "Agent's working copy"
+   },
+   "after": {
+    "fr": "Dépôt du projet",
+    "en": "Project repository"
+   },
    "role": {
     "fr": "Prépare les copies isolées, contrôle le candidat et publie une révision acceptée.",
     "en": "Prepares isolated copies, checks the candidate and publishes an accepted revision."
@@ -314,6 +370,14 @@
     "fr": "Entre Swarm et le modèle choisi",
     "en": "Between Swarm and the chosen model"
    },
+   "before": {
+    "fr": "Swarm",
+    "en": "Swarm"
+   },
+   "after": {
+    "fr": "Modèle choisi",
+    "en": "Chosen model"
+   },
    "role": {
     "fr": "Choisit la connexion et le modèle, puis contrôle la réponse reçue.",
     "en": "Selects the connection and model, then checks the reply."
@@ -347,6 +411,14 @@
    "place": {
     "fr": "Entre une demande de départ et la dépense autorisée",
     "en": "Between a start request and the authorized spending"
+   },
+   "before": {
+    "fr": "Demande de départ",
+    "en": "Start request"
+   },
+   "after": {
+    "fr": "Dépense autorisée",
+    "en": "Authorized spending"
    },
    "role": {
     "fr": "Réserve un montant estimé et refuse un départ au-delà du plafond.",
@@ -391,6 +463,14 @@
     "fr": "Entre l'Admin et tous les mécanismes",
     "en": "Between Admin and every mechanism"
    },
+   "before": {
+    "fr": "Administration",
+    "en": "Administration"
+   },
+   "after": {
+    "fr": "Tous les mécanismes",
+    "en": "Every mechanism"
+   },
    "role": {
     "fr": "Valide et enregistre les réglages utilisés par le moteur.",
     "en": "Validates and saves the settings used by the engine."
@@ -428,6 +508,14 @@
    "place": {
     "fr": "Sous le moteur : fichiers, base de données et disque",
     "en": "Below the engine: files, database and disk"
+   },
+   "before": {
+    "fr": "Moteur",
+    "en": "Engine"
+   },
+   "after": {
+    "fr": "Fichiers, base et disque",
+    "en": "Files, database and disk"
    },
    "role": {
     "fr": "Lit et enregistre l'état, vérifie l'espace libre et l'identité du projet ouvert.",
@@ -472,6 +560,14 @@
    "place": {
     "fr": "Entre une personne ou un service et les droits de Swarm",
     "en": "Between a person or service and Swarm rights"
+   },
+   "before": {
+    "fr": "Personne ou service",
+    "en": "Person or service"
+   },
+   "after": {
+    "fr": "Droits dans Swarm",
+    "en": "Rights in Swarm"
    },
    "role": {
     "fr": "Vérifie qui demande, avec quelle clé et quel droit.",
@@ -532,6 +628,14 @@
     "fr": "Entre une action sensible et son effet réel",
     "en": "Between a sensitive action and its real effect"
    },
+   "before": {
+    "fr": "Action sensible",
+    "en": "Sensitive action"
+   },
+   "after": {
+    "fr": "Effet réel",
+    "en": "Real effect"
+   },
    "role": {
     "fr": "Applique la confidentialité (BLP), l'intégrité (Biba), les mandats et les accords avant un effet.",
     "en": "Applies confidentiality (BLP), integrity (Biba), mandates and approvals before an effect."
@@ -590,6 +694,14 @@
     "fr": "Entre les documents du projet et la consigne d'un agent",
     "en": "Between the project documents and an agent's instructions"
    },
+   "before": {
+    "fr": "Documents du projet",
+    "en": "Project documents"
+   },
+   "after": {
+    "fr": "Consigne de l'agent",
+    "en": "Agent's instructions"
+   },
    "role": {
     "fr": "Choisit et contrôle les textes transmis à un agent.",
     "en": "Selects and checks the texts given to an agent."
@@ -629,6 +741,14 @@
     "fr": "Entre votre besoin et la mission créée",
     "en": "Between your need and the created mission"
    },
+   "before": {
+    "fr": "Votre besoin",
+    "en": "Your need"
+   },
+   "after": {
+    "fr": "Mission créée",
+    "en": "Created mission"
+   },
    "role": {
     "fr": "Conserve le dialogue de préparation, contrôle le brief et le convertit en tâches.",
     "en": "Keeps the preparation dialogue, checks the brief and converts it into tasks."
@@ -660,6 +780,14 @@
     "fr": "Entre le moteur et votre écran",
     "en": "Between the engine and your screen"
    },
+   "before": {
+    "fr": "Moteur",
+    "en": "Engine"
+   },
+   "after": {
+    "fr": "Votre écran",
+    "en": "Your screen"
+   },
    "role": {
     "fr": "Sert le cockpit, les journaux, la télémétrie et l'historique des versions.",
     "en": "Serves the cockpit, logs, telemetry and version history."
@@ -683,7 +811,8 @@
     "version",
     "build",
     "input",
-    "output"
+    "output",
+    "observer"
    ],
    "paths": [
     "swarm-engine/src/activity_",

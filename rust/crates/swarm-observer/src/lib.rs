@@ -18,7 +18,7 @@ pub use diagnosis::{
     ScenarioRelation, Sheet, Subject, TaskFacts, WaitFact,
 };
 pub use knowledge::{
-    Change, DedicatedModel, Feedback, Insight, Insights, Knowledge, KnowledgeError, Lesson, LessonStatus, NewFeedback, Rating,
+    Change, DedicatedModel, Feedback, Insight, Insights, Knowledge, KnowledgeError, LearningCounts, Lesson, LessonStatus, NewFeedback, Rating,
     Situation,
 };
 pub use logs::{read_logs, LogFindings, LogLine, RepeatedMessage};

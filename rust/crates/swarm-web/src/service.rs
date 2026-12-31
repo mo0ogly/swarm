@@ -482,6 +482,7 @@ impl HttpServiceError {
                 // failures keep their server-error default, and a refusal for the
                 // managed canonical guide source is the typed caller refusal
                 // project-source-memory-managed (also 400 here).
+                _ if observer::caller_status(operation,cause.as_ref()).is_some()=>observer::caller_status(operation,cause.as_ref()).unwrap(),
                 _ if project_profile::caller_invalid(operation,cause.as_ref())=>StatusCode::BAD_REQUEST,
                 // MemoryError family through Mutation(WorkEngineError::Memory(e)):
                 // caller states only; SQL/row/identity corruption stays server error.

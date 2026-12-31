@@ -2,7 +2,7 @@
 
 30 décembre 2026 · [English](../../en/plans/actions-confiance/OBSERVER-APEX.md) · [Méthode APEX](../../../.claude/skills/apex/SKILL.md) · [Série SWL](SWL-SERIE-APEX-INDEX.md)
 
-Demande de Fabrice du 30 décembre 2026 : un observateur facultatif, ouvert à la demande, qui explique un blocage, dit s'il est normal ou s'il s'agit d'une anomalie, et aide l'analyste. Il doit connaître les mécanismes Rust et tous les scénarios Swarm-Lite, de façon dynamique, et traiter aussi les blocages et les journaux des agents. Plan approuvé le même jour. Aucun essai avec un modèle réel n'est autorisé par ce document.
+Demande de Fabrice du 30 décembre 2026 : un observateur facultatif, ouvert à la demande, qui explique un blocage, dit s'il est normal ou s'il s'agit d'une anomalie, et aide l'analyste. Il doit connaître les mécanismes Rust et tous les scénarios Swarm-Lite, de façon dynamique, et traiter aussi les blocages et les journaux des agents. Plan approuvé le même jour. Le 31 décembre, Fabrice a demandé un modèle propre au kiosque, une interface aussi soignée que celle de LIMIER, un apprentissage avec validation par l'administrateur, et des améliorations par vagues. Il valide lui-même la fusion et l'installation. Aucun essai avec un modèle réel n'est autorisé par ce document.
 
 ## Analyse
 
@@ -34,7 +34,11 @@ Demande de Fabrice du 30 décembre 2026 : un observateur facultatif, ouvert à l
 | OBS-E6 | Un agent bloqué est expliqué par son état, ses erreurs et ses journaux |
 | OBS-E7 | L'IA est désactivée par défaut, sans outil, et ne peut pas changer le verdict |
 | OBS-E9 | L'analyse d'un journal demande le même droit que sa lecture |
-| OBS-E10 | Le texte envoyé à l'IA est celui qui a été montré ; un geste donne un appel au plus |
+| OBS-E10 | Le texte envoyé à l'IA est celui qui a été préparé, montré avant l'envoi sauf si le lecteur y renonce, et toujours consultable ; un geste donne un appel au plus |
+| OBS-E11 | Le modèle du kiosque se choisit sans toucher aux IA des missions ; indisponible, il n'est pas remplacé |
+| OBS-E12 | Une leçon ne sert qu'après l'accord d'un administrateur, et cesse de servir une fois retirée ou périmée |
+| OBS-E13 | Un avis ne modifie ni la mission ni un verdict ; ses faits sont relus par le moteur |
+| OBS-E14 | Le kiosque est utilisable en français et en anglais, dans les deux thèmes, au clavier et sur mobile |
 | OBS-E8 | Un résultat Swarm-Lite n'est jamais présenté comme une preuve pour Swarm |
 
 ## Plan
@@ -60,6 +64,8 @@ Demande de Fabrice du 30 décembre 2026 : un observateur facultatif, ouvert à l
 - **Activation de l'IA.** Elle dépend du budget « conseil » déjà présent dans l'Admin. Aucun champ ni numéro de schéma `EngineSettings` n'est ajouté, car le 57 est disputé (avis de Swarm 00 du 30 décembre 2026).
 - **Appel à l'IA.** Il reprend le client réseau du test de connexion (`call_text`), sans relance ni outil. La réponse n'est pas conservée.
 - **Travail sous politique de confidentialité.** L'envoi est refusé : l'observateur n'a pas de transport classifié.
+- **Apprentissage.** Comme dans LIMIER, un lecteur propose et un administrateur tranche. Le document `.swarm/observer-knowledge.json` est remplacé en entier, sous verrou et sous révision attendue ; le moteur ne l'interprète pas.
+- **Droits.** Donner un avis relève de `missions.write` ; décider d'une leçon ou réserver un modèle relève de `settings.write`.
 - **Catalogue SWL.** Il est lu, jamais modifié ici. La série SWL en reste propriétaire.
 
 ## Limites

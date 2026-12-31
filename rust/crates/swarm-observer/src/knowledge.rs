@@ -134,6 +134,13 @@ pub struct Lesson {
     pub build: String,
 }
 
+/// Two counts any reader may see; the texts stay behind the settings right.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct LearningCounts {
+    pub pending: usize,
+    pub accepted: usize,
+}
+
 /// Counts for the administrator, computed from the entries.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Insight {

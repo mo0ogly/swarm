@@ -2,7 +2,7 @@
 
 30 December 2026 · [Français](../../../plans/actions-confiance/OBSERVATEUR-APEX.md) · [APEX method](../../../../.claude/skills/apex/SKILL.md) · [SWL series](SWL-SERIES-APEX-INDEX.md)
 
-Fabrice's request of 30 December 2026: an optional observer, opened on demand, that explains a blockage, says whether it is normal or a defect, and helps the analyst. It must know the Rust mechanisms and every Swarm-Lite scenario, dynamically, and also handle agent blockages and agent logs. Plan approved the same day. This document authorizes no trial with a real model.
+Fabrice's request of 30 December 2026: an optional observer, opened on demand, that explains a blockage, says whether it is normal or a defect, and helps the analyst. It must know the Rust mechanisms and every Swarm-Lite scenario, dynamically, and also handle agent blockages and agent logs. Plan approved the same day. On 31 December, Fabrice asked for a model of the kiosk's own, an interface as careful as LIMIER's, learning validated by the administrator, and improvements in waves. Fabrice validates the merge and the installation. This document authorizes no trial with a real model.
 
 ## Analysis
 
@@ -34,7 +34,11 @@ Fabrice's request of 30 December 2026: an optional observer, opened on demand, t
 | OBS-E6 | A blocked agent is explained by its state, errors and logs |
 | OBS-E7 | The AI is off by default, has no tools and cannot change the verdict |
 | OBS-E9 | Analysing a log needs the same right as reading it |
-| OBS-E10 | The text sent to the AI is the one that was shown; one gesture makes at most one call |
+| OBS-E10 | The text sent to the AI is the one that was prepared, shown before sending unless the reader waives it, and always readable; one gesture makes at most one call |
+| OBS-E11 | The kiosk model is chosen without touching the AIs of missions; when unavailable, it is not replaced |
+| OBS-E12 | A lesson is used only after an administrator agrees, and stops being used once withdrawn or outdated |
+| OBS-E13 | A rating changes neither the mission nor a verdict; its facts are read again by the engine |
+| OBS-E14 | The kiosk works in French and English, in both themes, with the keyboard and on mobile |
 | OBS-E8 | A Swarm-Lite result is never presented as evidence for Swarm |
 
 ## Plan
@@ -60,6 +64,8 @@ Fabrice's request of 30 December 2026: an optional observer, opened on demand, t
 - **Turning the AI on.** It depends on the "advice" budget already in Admin. No `EngineSettings` field or schema number is added, because 57 is contested (Swarm 00's notice of 30 December 2026).
 - **AI call.** It reuses the network client of the connection test (`call_text`), without retry or tool. The answer is not kept.
 - **Work under a confidentiality policy.** Sending is refused: the observer has no classified transport.
+- **Learning.** As in LIMIER, a reader proposes and an administrator decides. The document `.swarm/observer-knowledge.json` is replaced as a whole, under a lock and an expected revision; the engine does not interpret it.
+- **Rights.** Rating belongs to `missions.write`; deciding on a lesson or reserving a model belongs to `settings.write`.
 - **SWL catalogue.** It is read, never changed here. The SWL series still owns it.
 
 ## Limits

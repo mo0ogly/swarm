@@ -4,7 +4,7 @@
 //! The recorded state decides first; a refusal code refines a blockage; the
 //! usual meaning of a mechanism comes last. Every sheet says what it rests on.
 use crate::{
-    knowledge::Lesson,
+    knowledge::{LearningCounts, Lesson},
     logs::{short, LogFindings},
     mechanisms::{codes_in, explain_code, Basis, CodeExplanation, Family, MechanismError, Text, Verdict},
     scenarios::{Scenario, ScenarioRegistry, ScenarioSummary, SourceText},
@@ -177,6 +177,8 @@ pub struct Report {
     pub catalogue_sha256: &'static str,
     /// Absent when no scenario document was imported.
     pub scenarios: Option<ScenarioSummary>,
+    /// What readers taught the observer in this project.
+    pub learning: LearningCounts,
     /// Mission first, then tasks and agents, blocked ones before the others.
     pub sheets: Vec<Sheet>,
 }
@@ -359,8 +361,13 @@ fn agent_finding(agent: &AgentFacts) -> Finding {
         return make(Verdict::HumanDecision, or(&agent.limit_reason, t("La limite d’erreurs réglée est atteinte.", "The configured error limit is reached.")),
             YOU, t("Lire les erreurs, corriger la cause, puis décider d’une reprise.", "Read the errors, fix the cause, then decide on a resume."), "agent");
     }
+    // The log is read last: a code quoted there is better than "no cause".
+    let silent = match agent.logs.as_ref().and_then(|l| l.codes.iter().max_by_key(|(_, seq)| *seq)) {
+        Some((code, _)) => t(format!("La tentative s’est arrêtée. Son journal cite « {code} »."), format!("The attempt stopped. Its log quotes \"{code}\".")),
+        None => t("La tentative s’est arrêtée sans cause enregistrée.", "The attempt stopped without a recorded cause."),
+    };
     make(Verdict::NotEstablished,
-        or(&agent.error, or(&agent.activity, t("La tentative s’est arrêtée sans cause enregistrée.", "The attempt stopped without a recorded cause."))),
+        or(&agent.error, or(&agent.activity, silent)),
         YOU, look(), "agent")
 }
 
@@ -503,7 +510,7 @@ pub fn diagnose(o: &Observation, registry: Option<(&ScenarioRegistry, &[u8])>, m
     sheets.extend(others);
     Ok(Report {
         schema_version: 1, work_id: o.work.clone(), revision: o.revision, build: o.build.clone(), catalogue_sha256: crate::catalogue_sha256(),
-        scenarios: registry.map(|(r, raw)| r.summary(raw)), sheets,
+        scenarios: registry.map(|(r, raw)| r.summary(raw)), learning: LearningCounts::default(), sheets,
     })
 }
 
@@ -675,6 +682,7 @@ mod tests {
         let r = diagnose(&observe(vec![], vec![a]), None, &[]).unwrap();
         let s = find(&r, "a");
         assert_eq!((s.verdict, s.basis), (Verdict::NormalWait, Basis::CodeWording));
+        assert!(s.what.fr.contains("agent-storage-busy") && s.what.en.contains("agent-storage-busy"));
         assert!(s.facts.iter().any(|f| f.source == "log/a" && f.value.contains("agent-storage-busy")));
     }
 

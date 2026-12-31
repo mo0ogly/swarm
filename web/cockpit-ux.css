@@ -105,21 +105,3 @@ dialog::backdrop{background:color-mix(in srgb,var(--wattson-fond) 78%,transparen
 #prepared-launch-summary p{overflow-wrap:anywhere;white-space:pre-wrap}
 
 .brand-logo{display:block;width:64px;height:64px;object-fit:contain;margin-bottom:8px;padding:4px;border-radius:10px;background:var(--wattson-carte-appuyee);filter:drop-shadow(0 0 1px var(--wattson-texte))}
-
-/* Observer sheets: answers first, evidence folded; tokens only, both themes. */
-.observer-dialog{width:min(860px,calc(100vw - 24px))}
-.observer-status:empty{display:none}
-.observer-body{display:grid;gap:8px}
-.observer-sheet{display:grid;gap:10px;padding:10px 0;overflow-wrap:anywhere}
-.observer-sheet>*,.observer-pairs dd{margin:0}
-.observer-pairs{display:grid;grid-template-columns:minmax(9em,auto) 1fr;gap:6px 14px;margin:0}
-.observer-pairs dt{color:var(--wattson-texte-discret,inherit);font-weight:600}
-.observer-actions{display:flex;flex-wrap:wrap;gap:8px}
-.observer-limit,.observer-places{font-size:.9em}
-.native-graph-editor .observer-code{max-height:none;gap:8px}
-.observer-code button{align-self:flex-start}
-@media (max-width:600px){.observer-pairs{grid-template-columns:1fr;gap:2px}.observer-pairs dd{margin-bottom:8px}}
-.observer-ask{flex-basis:100%;display:grid;gap:10px;padding:10px;border:1px solid var(--wattson-bordure);border-radius:8px}
-.observer-ask>*{margin:0}
-.observer-ask pre{max-height:16em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
-.observer-ask button{justify-self:start}

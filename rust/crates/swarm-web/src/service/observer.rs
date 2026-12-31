@@ -3,9 +3,9 @@
 //! `feedback` records a reader's rating and `knowledge` lets an administrator
 //! decide which lessons are used and which model answers.
 use super::{close, reader_bearer_token, root, Attributed, HttpServiceError as E, NativeHttpService, RouteBody};
-use http::{Method, Request};
+use http::{Method, Request, StatusCode};
 use sha2::{Digest, Sha256};
-use swarm_engine::{RootStore, SystemEnvironment, WorkEnvironment};
+use swarm_engine::{RootStore, RootStoreError, SystemEnvironment, WorkEnvironment};
 use swarm_observer::{
     advice_request, change_knowledge, dossier, explain_code, knowledge, read_advice, record_feedback, report, scenarios, AdviceRequest, Change,
     FeedbackRequest, Knowledge, ObserverError, ScenarioRegistry, Sheet, Subject,
@@ -58,7 +58,22 @@ fn query(raw: Option<&str>) -> Result<Ask, E> {
 fn refused(cause: ObserverError) -> E {
     match cause {
         ObserverError::Root(e) => root("observer-read", *e),
+        ObserverError::Connection(e) => root("observer-connection", *e),
         other => E::Refused(other.code()),
+    }
+}
+
+/// HTTP status of an expected refusal: a missing right, or a state the reader or
+/// an administrator can change. Anything else stays a server failure.
+pub(super) fn caller_status(operation: &str, cause: &RootStoreError) -> Option<StatusCode> {
+    let RootStoreError::Refused(code) = cause else { return None };
+    match *code {
+        _ if !operation.starts_with("observer-") => None,
+        "blp-preparation-quarantined" | "observer-advice-disabled-by-deployment" => Some(StatusCode::FORBIDDEN),
+        reader if reader.starts_with("work-reader-") => Some(StatusCode::FORBIDDEN),
+        "preparation-provider-not-configured" | "preparation-root-instance-changed" | "admin-budget-not-configured" | "admin-budget-exhausted"
+        | "admin-budget-revision-conflict" | "admin-budget-reservation-conflict" => Some(StatusCode::CONFLICT),
+        _ => None,
     }
 }
 
@@ -216,7 +231,7 @@ impl NativeHttpService {
         let bytes = serde_json::to_vec(&value).map_err(|e| E::ProviderProbe { primary: Box::new(E::Json(e)), receipt: std::sync::Arc::clone(&receipt) })?;
         let mut body = RouteBody::plain(bytes);
         // A refused or missing answer reaches the application journal by its code.
-        body.observation_causes.extend(answer.err().map(swarm_engine::RootStoreError::Refused));
+        body.observation_causes.extend(answer.err().map(RootStoreError::Refused));
         body.provider_probe = Some(receipt);
         Ok(body)
     }
@@ -235,7 +250,7 @@ impl NativeHttpService {
         if dedicated.as_ref().is_some_and(|d| d.connection != q.provider) {
             return Err(E::Refused("observer-advice-connection-not-dedicated"));
         }
-        let mut connection = store.observer_connection(&q.provider).map_err(|e| root("observer-advice-connection", e))?;
+        let mut connection = store.observer_connection(&q.provider).map_err(|e| root("observer-connection", e))?;
         if let Some(model) = dedicated.and_then(|d| d.model) {
             connection.model = model;
         }
@@ -264,7 +279,7 @@ impl NativeHttpService {
     /// Signed-in account when the authority relays the request, else the local
     /// operator; with the current time.
     fn observer_author(request: &Request<Vec<u8>>) -> Result<(String, String), E> {
-        let failed = |e| root("observer-author", swarm_engine::RootStoreError::Runtime(e));
+        let failed = |e| root("observer-author", RootStoreError::Runtime(e));
         let mut system = SystemEnvironment;
         let by = match request.extensions().get::<Attributed>() {
             Some(account) => account.subject.clone(),
@@ -323,8 +338,10 @@ impl NativeHttpService {
             Ok(all) => (all.providers.into_iter().filter(|p| p.levels.is_none()).map(|p| serde_json::json!({"name": p.name, "model": p.model})).collect(), None),
             Err(e) => (Vec::new(), Some(e.code())),
         };
+        let families = swarm_observer::families().map_err(|e| E::Refused(e.code()))?;
+        let titles: std::collections::BTreeMap<_, _> = families.iter().map(|f| (f.id.as_str(), &f.title)).collect();
         serde_json::to_vec(&serde_json::json!({"schema_version": 1, "knowledge": learned, "insights": learned.insights(),
-            "connections": connections, "connections_reason": reason}))
+            "connections": connections, "connections_reason": reason, "mechanisms": titles}))
             .map(RouteBody::plain).map_err(E::ResponseJson)
     }
 }
@@ -354,6 +371,18 @@ mod tests {
             "work=w&kind=other&subject=T", "work=w&kind=task&subject=T&lang=de", "work=w&root=x", "code=%0a"] {
             assert!(matches!(query(Some(raw)), Err(E::Refused("observer-query-invalid"))), "{raw}");
         }
+    }
+
+    /// Expected refusals are not server failures; unknown ones still are.
+    #[test]
+    fn expected_refusals_have_a_client_status() {
+        let status = |operation, code| caller_status(operation, &RootStoreError::Refused(code));
+        assert_eq!(status("observer-connection", "preparation-provider-not-configured"), Some(StatusCode::CONFLICT));
+        assert_eq!(status("observer-advice-budget", "admin-budget-exhausted"), Some(StatusCode::CONFLICT));
+        assert_eq!(status("observer-reader", "work-reader-access-denied"), Some(StatusCode::FORBIDDEN));
+        assert_eq!(status("observer-advice", "blp-preparation-quarantined"), Some(StatusCode::FORBIDDEN));
+        assert_eq!(status("observer-advice-budget", "admin-budget-history-checksum-invalid"), None);
+        assert_eq!(status("preparation-call", "admin-budget-exhausted"), None);
     }
 
     #[test]

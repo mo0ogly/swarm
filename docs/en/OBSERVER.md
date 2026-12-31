@@ -56,9 +56,52 @@ A refused file leaves the previous one in place. "Same control" means that the S
 
 The AI is **off by default**. An administrator turns it on by setting the "advice" budget in Administration; an active API connection is also needed.
 
-1. **Show what will be sent** displays the exact text, the model and the reserved amount. Nothing leaves.
-2. **Send to the AI** sends that text once. If the facts changed, sending is refused and the preview must be made again.
+1. Pick a suggested question or write your own. The exact text, the model and the reserved amount are shown. Nothing is sent.
+2. **Send to the AI** sends that text once. If the facts or the model changed, sending is refused and the question must be asked again.
 
-The question holds the sheet, the mechanism, the imported scenarios and, if you analysed it, excerpts of the log. It holds neither the agent's instructions, nor its command, nor its workspace. Reread the excerpts: an agent may have written sensitive data there.
+**Send directly** skips step 1 until the window is closed. The text sent stays readable. Each question goes alone, without the previous ones.
 
-The answer is refused whole if it changes the verdict, cites an absent source or contains markup. It is not kept. The reserved amount stays counted even after a failure, because the provider may have worked. A Work under a confidentiality policy, or a quarantined AI preparation, forbids sending.
+The question contains the sheet, the mechanism, the accepted lessons, the imported scenarios and, if you analysed it, log excerpts. It contains neither the agent's instructions, nor its command, nor its workspace. Read the excerpts: an agent may have written sensitive data there.
+
+The answer is refused whole if it changes the verdict, cites an absent source or contains markup. A chip under each sentence leads to the cited fact. The reserved amount stays counted even after a failure, because the provider may have worked. A Work under a confidentiality policy, or a quarantined AI preparation, forbids sending.
+
+### Model reserved for the kiosk
+
+In the **Learning** tab, an administrator can reserve a connection and, if needed, another model on it. This choice is independent from the AIs used by missions. The reserved model answers alone: if it is no longer available, the kiosk says so and takes no other one. Without a reserved model, the reader chooses the connection for each question.
+
+## Learning
+
+```mermaid
+flowchart LR
+  R["Reader<br/>Useful, or Wrong"] -->|"proposed lesson"| A["Administrator<br/>accepts, corrects, refuses"]
+  A -->|"accepted"| S["Similar sheets"]
+  A -->|"accepted"| Q["Question to the AI"]
+  A -->|"withdrawn"| H["History"]
+```
+
+- **Reader.** Every sheet and every AI answer can be rated. "Wrong" asks what is wrong and, if possible, the right explanation. A good answer can become a lesson. The right to drive missions is needed.
+- **Administrator.** They accept, correct, refuse or withdraw, with a reason. The right to change settings is needed. Nothing is accepted automatically.
+- **Use.** A lesson appears when the same refusal code comes back. Without a code, the mechanism and the verdict must both match. It never changes a verdict.
+- **Ageing.** If the codes of a lesson disappear from Swarm, it becomes "to review" and is no longer used.
+- **Figures.** Useful and wrong ratings are counted by mechanism and by model.
+
+A rating keeps the mechanism, codes and verdict read again by the engine, and the rated answer as the browser sent it. A lesson serves every mission of the project: write no secret or personal data in it. A Work with authorized readers refuses ratings.
+
+```sh
+swarm-rust observer feedback --input rating.json --root /path/project
+swarm-rust observer knowledge show --root /path/project
+swarm-rust observer knowledge apply --input decision.json --root /path/project
+```
+
+Decision on a lesson, then choice of the model (`null` removes it):
+
+```json
+{"action":"decide","schema_version":1,"expected_revision":4,"id":"L2","status":"accepted","lesson":"Read the task again, then retry.","reason":"Checked"}
+{"action":"set_model","schema_version":1,"expected_revision":5,"model":{"connection":"api-kiosk","model":null}}
+```
+
+`expected_revision` comes from `knowledge show`. A stale revision is refused and changes nothing. Everything is saved in `.swarm/observer-knowledge.json`.
+
+## Observer records
+
+A refusal, a failure or a discarded AI answer reaches the [application journal](ADMIN-DEBUG.md) with its code, without question, answer or identifier. A success is in the server's `web-outcome` events; spending is in the "advice" budget.
