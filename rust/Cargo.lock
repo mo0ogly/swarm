@@ -1615,6 +1615,7 @@ dependencies = [
  "swarm-enrollment-state",
  "swarm-hybrid-signature",
  "swarm-identity-contract",
+ "swarm-observer",
  "swarm-protection-contract",
  "swarm-web",
  "tempfile",
@@ -1813,6 +1814,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "swarm-engine",
+ "swarm-identity-contract",
 ]
 
 [[package]]
@@ -1856,6 +1859,7 @@ dependencies = [
  "swarm-enrollment-config",
  "swarm-enrollment-state",
  "swarm-identity-contract",
+ "swarm-observer",
  "swarm-protection-contract",
  "swarm-wire-json",
  "tempfile",

@@ -33,6 +33,8 @@ Fabrice's request of 30 December 2026: an optional observer, opened on demand, t
 | OBS-E5 | "Probable defect" is never presented as a confirmed defect |
 | OBS-E6 | A blocked agent is explained by its state, errors and logs |
 | OBS-E7 | The AI is off by default, has no tools and cannot change the verdict |
+| OBS-E9 | Analysing a log needs the same right as reading it |
+| OBS-E10 | The text sent to the AI is the one that was shown; one gesture makes at most one call |
 | OBS-E8 | A Swarm-Lite result is never presented as evidence for Swarm |
 
 ## Plan
@@ -43,9 +45,9 @@ Fabrice's request of 30 December 2026: an optional observer, opened on demand, t
 | 1 | `swarm-observer` library, mechanism catalogue | E1, E2 | library tested; command to do |
 | 2 | Scenario export and import | E3, E8 | to do |
 | 3a | Blockage sheet of a mission and a task | E4, E5 | to do |
-| 3b | Blockage sheet of an agent and analysis of its logs | E4, E6 | to do |
+| 3b | Blockage sheet of an agent and analysis of its logs | E4, E6, E9 | to do |
 | 4 | Cockpit panel, local installation | E4 to E6 | to do |
-| 5 | AI on demand | E7 | to do |
+| 5 | AI on demand | E7, E10 | to do |
 | 6 | Final recipe, real trial on agreement, RETEX | all | to do |
 
 ## Rules
@@ -54,6 +56,10 @@ Fabrice's request of 30 December 2026: an optional observer, opened on demand, t
 - **Family of a code.** The longest prefix wins; otherwise the source file decides. The test `every_extracted_code_has_a_family` refuses a code without a family.
 - **Verdict.** Recorded state first, then the words of the code, then the usual meaning of the mechanism. The sheet always says what it rests on.
 - **Logs.** Their text comes from an agent: it is data to quote, never an instruction to follow.
+- **Right to the logs.** `/api/v1/observer` reads no log. The analysis goes through `/api/v1/logs/observer`, under the `view.logs` right.
+- **Turning the AI on.** It depends on the "advice" budget already in Admin. No `EngineSettings` field or schema number is added, because 57 is contested (Swarm 00's notice of 30 December 2026).
+- **AI call.** It reuses the network client of the connection test (`call_text`), without retry or tool. The answer is not kept.
+- **Work under a confidentiality policy.** Sending is refused: the observer has no classified transport.
 - **SWL catalogue.** It is read, never changed here. The SWL series still owns it.
 
 ## Limits

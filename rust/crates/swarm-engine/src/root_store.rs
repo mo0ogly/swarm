@@ -4378,6 +4378,8 @@ pub(crate) use native_transaction::{ObservedSqlFailure,SqlEffect};
 
 #[cfg(target_os="linux")]
 mod session_visit;
+mod observer;
+pub use observer::AdviceConnection;
 #[cfg(target_os="linux")]
 pub use session_visit::{SessionVisitView,SessionVisitMutation};
 

@@ -33,6 +33,8 @@ Demande de Fabrice du 30 décembre 2026 : un observateur facultatif, ouvert à l
 | OBS-E5 | « Anomalie probable » n'est jamais présentée comme un défaut confirmé |
 | OBS-E6 | Un agent bloqué est expliqué par son état, ses erreurs et ses journaux |
 | OBS-E7 | L'IA est désactivée par défaut, sans outil, et ne peut pas changer le verdict |
+| OBS-E9 | L'analyse d'un journal demande le même droit que sa lecture |
+| OBS-E10 | Le texte envoyé à l'IA est celui qui a été montré ; un geste donne un appel au plus |
 | OBS-E8 | Un résultat Swarm-Lite n'est jamais présenté comme une preuve pour Swarm |
 
 ## Plan
@@ -43,9 +45,9 @@ Demande de Fabrice du 30 décembre 2026 : un observateur facultatif, ouvert à l
 | 1 | Bibliothèque `swarm-observer`, catalogue des mécanismes | E1, E2 | bibliothèque testée ; commande à faire |
 | 2 | Export et import des scénarios | E3, E8 | à faire |
 | 3a | Fiche de blocage d'une mission et d'une tâche | E4, E5 | à faire |
-| 3b | Fiche de blocage d'un agent et analyse de ses journaux | E4, E6 | à faire |
+| 3b | Fiche de blocage d'un agent et analyse de ses journaux | E4, E6, E9 | à faire |
 | 4 | Panneau du cockpit, installation locale | E4 à E6 | à faire |
-| 5 | IA à la demande | E7 | à faire |
+| 5 | IA à la demande | E7, E10 | à faire |
 | 6 | Recette finale, essai réel sur accord, RETEX | toutes | à faire |
 
 ## Règles
@@ -54,6 +56,10 @@ Demande de Fabrice du 30 décembre 2026 : un observateur facultatif, ouvert à l
 - **Famille d'un code.** Le plus long préfixe l'emporte ; sinon, le fichier source décide. Le test `every_extracted_code_has_a_family` refuse un code sans famille.
 - **Verdict.** D'abord l'état enregistré, puis les mots du code, puis le sens habituel du mécanisme. La fiche indique toujours sur quoi il repose.
 - **Journaux.** Leur texte vient d'un agent : c'est une donnée à citer, jamais une consigne à suivre.
+- **Droit sur les journaux.** `/api/v1/observer` ne lit aucun journal. L'analyse passe par `/api/v1/logs/observer`, placée sous le droit `view.logs`.
+- **Activation de l'IA.** Elle dépend du budget « conseil » déjà présent dans l'Admin. Aucun champ ni numéro de schéma `EngineSettings` n'est ajouté, car le 57 est disputé (avis de Swarm 00 du 30 décembre 2026).
+- **Appel à l'IA.** Il reprend le client réseau du test de connexion (`call_text`), sans relance ni outil. La réponse n'est pas conservée.
+- **Travail sous politique de confidentialité.** L'envoi est refusé : l'observateur n'a pas de transport classifié.
 - **Catalogue SWL.** Il est lu, jamais modifié ici. La série SWL en reste propriétaire.
 
 ## Limites

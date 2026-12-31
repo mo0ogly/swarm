@@ -527,6 +527,12 @@ impl LocalDirectory {
     /// Caller checks close; no retry, deadline, row default or data permission.
     #[cfg(target_os="linux")]
     pub(crate) fn reserve_log_read_policy(&self)->Result<LocalReservation,LocalStorageError>{self.reserve_configuration("log-read-policy.lock")}
+    /// Reserve the observer documents under owned nonblocking custody, so two
+    /// replacements cannot lose each other. Caller checks close; no retry.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn reserve_observer(&self) -> Result<LocalReservation, LocalStorageError> {
+        self.reserve_configuration("observer.lock")
+    }
     /// Shared checked flat-name configuration lock. Only crate-owned fixed
     /// protocol names are passed; no external path/authority, truncation or wait.
     /// Caller must explicitly close the returned owned reservation.

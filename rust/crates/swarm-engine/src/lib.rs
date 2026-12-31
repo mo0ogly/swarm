@@ -165,6 +165,7 @@ pub use root_store::{
 };
 #[cfg(unix)]
 pub use root_store::HistoricalAgentLog;
+pub use root_store::AdviceConnection;
 mod agent_heartbeat;
 pub use agent_heartbeat::{observe_agent_heartbeat, AgentHeartbeatObservation};
 mod agent_terminal_text;

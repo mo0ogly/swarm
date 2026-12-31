@@ -7,6 +7,10 @@
     },
     "items": [
       {
+        "fr": "Observateur « Pourquoi ça bloque ? » : fiches en lecture seule de la mission, des tâches et des agents, dans le cockpit et avec `swarm-rust observer`. Chaque fiche donne le mécanisme, un verdict, qui agit et comment avancer. Les codes de refus sont extraits du code Rust à chaque compilation ; les scénarios Swarm-Lite viennent d’un fichier importé. L’analyse d’un journal demande le droit « Journaux ». Un dossier d’analyse peut être copié. L’explication par une IA est désactivée par défaut : elle demande le budget « conseil », montre le texte exact avant l’envoi et ne peut pas changer le verdict.",
+        "en": "Observer \"Why is this blocked?\": read-only sheets of the mission, tasks and agents, in the cockpit and with `swarm-rust observer`. Each sheet gives the mechanism, a verdict, who acts and how to move forward. Refusal codes are extracted from the Rust sources at every build; Swarm-Lite scenarios come from an imported file. Analysing a log needs the \"Logs\" right. An analysis file can be copied. The explanation by an AI is off by default: it needs the \"advice\" budget, shows the exact text before sending and cannot change the verdict."
+      },
+      {
         "fr": "Série SWL, socle : catalogue embarqué des scénarios Swarm-Lite portés dans Swarm (swl-catalogue.json, swl_catalogue.rs) et commande en lecture seule `swarm-rust swl list|show|check`. Sept modules déclarés candidats ; aucun contrôle n’est encore rattaché et aucun comportement d’exécution ne change. Un module obligatoire ne peut pas avoir de réglage, et une campagne non finie n’affiche aucun résultat.",
         "en": "SWL series, base: embedded catalogue of the Swarm-Lite scenarios carried over to Swarm (swl-catalogue.json, swl_catalogue.rs) and read-only command `swarm-rust swl list|show|check`. Seven modules declared as candidates; no control is attached yet and no execution behaviour changes. A mandatory module cannot have a setting, and an unfinished campaign shows no result."
       },

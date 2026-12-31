@@ -14,6 +14,7 @@ subtle = "=2.6.1"
 swarm-identity-contract = { path = "../swarm-identity-contract" }
 swarm-protection-contract = { path = "../swarm-protection-contract" }
 swarm-engine = { path = "../swarm-engine" }
+swarm-observer = { path = "../swarm-observer" }
 swarm-api-client = { path = "../swarm-api-client" }
 swarm-wire-json = { path = "../swarm-wire-json" }
 serde = { version = "=1.0.228", features = ["derive"] }
