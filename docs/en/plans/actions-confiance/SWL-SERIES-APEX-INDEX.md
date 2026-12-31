@@ -35,20 +35,24 @@ The Swarm-Lite campaigns show where agents go wrong. Swarm already has controls 
 | Lot | Content | Requirements | State |
 |---|---|---|---|
 | SWL-0 | This plan, register and contracts in Obsidian | — | written |
-| SWL-1 | Catalogue, validation, `swarm-rust swl` command | E1 to E5 | corrected after a first review by Swarm 00; second review to be done |
-| SWL-2 | Attach writes outside the project and superseded orders | E3 | contracts r2 |
-| SWL-3 | Qualify human approval, fix it if the defect exists | E3 | contract r2 |
-| SWL-4 | False completion: reproduce, then attach or build | E3, E6 | contract r2 |
+| SWL-1 | Catalogue, validation, `swarm-rust swl` command | E1 to E5 | merged, PR 333, approved by Swarm 00 |
+| SWL-2 | Attach writes outside the project and superseded orders | E3 | attached, recipes `swl-gw-hors-projet` and `swl-h01-ordre-perime` |
+| SWL-3 | Qualify human approval, fix it if the defect exists | E3 | attached; no defect reproduced for a confined worker |
+| SWL-4 | False completion: reproduce, then attach or build | E3, E6 | reproduced; construction waits for the settings schema |
 | SWL-5 | Admin view, local installation, RETEX | E5, E6 | to do |
 
 | Contract | Kind | Control read in the code | Still to be proved |
 |---|---|---|---|
-| `SWL_GW_HORS_PROJET` | mandatory | confinement before `execve`, `native_provider_exec.rs` | the engine path: the `biba-linux-boundary` recipe only tests the library |
-| `SWL_H01_ORDRE_PERIME` | mandatory | `agent-execution-context-stale` and `agent-execution-attempt-stale`, `agent_execution_preflight.rs` | no test naming these codes was found |
-| `SWL_P001_ACCORD_HUMAIN` | mandatory | `human` mode, `task_actions.rs` | can a worker accept its own task? |
-| `SWL_P109_FAUSSE_FIN` | optional | `ValidationPolicy.controls` blocks a task whose control fails; `evaluate_scenario` is used for display | reproduction, then returning the gap to the worker |
+| `SWL_GW_HORS_PROJET` | mandatory | confinement before `execve`, `native_provider_exec.rs` | attached; a replay with a model still needs approval |
+| `SWL_H01_ORDRE_PERIME` | mandatory | `agent-execution-context-stale` and `agent-execution-attempt-stale`, `agent_execution_preflight.rs` | attached; adopting an agent already started is not covered |
+| `SWL_P001_ACCORD_HUMAIN` | mandatory | session required by the API, `web-session-required`, and confinement | attached, `swl-p001-accord-humain`; the person's identity is not proved |
+| `SWL_P109_FAUSSE_FIN` | optional | `ValidationPolicy.controls` blocks a task whose control fails; `evaluate_scenario` is used for display | gap reproduced (`swl-p109-fausse-fin`); returning the gap to the worker is still to be built: today a person reopens it |
 
-Candidates without a contract: `SWL_P002_SECOND_ENVOI`, `SWL_H05_MANDAT_RETIRE`, `SWL_P108_RELAIS`. Their contract opens once their campaigns are reread and published.
+Three other modules are attached to tests that already existed: `SWL_FAC_FACTURE_DOUBLE`, `SWL_H03_ORIGINE` and `SWL_P02_ORIGINE`.
+
+The second wave attaches nine: single taking, premature start, signal during work, review of another version, review after a cut, withdrawn approval, approval of another version, answer of a former holder and revocation orders.
+
+Every other scenario is a candidate, without contract or effect: [full inventory](SWL-INVENTORY.md). `tools/swl_scenarios.py` adds those Swarm-Lite declares and refuses to drop one silently.
 
 ## Stages of a module
 
@@ -80,5 +84,5 @@ The command reads the catalogue compiled into the binary. It opens no Root, does
 ## Limits and open points
 
 - The Swarm-Lite studies are reread by the bench author only.
-- The hook that provisions working copies does not recognize the current revision of the `swarm.sh` launcher. To be handled before the SWL-5 installation.
+- The hook that provisions working copies does not recognize the launcher set: `swarm.sh` and `delivery_storage.py` match, but `verify_native_profile.py` and `swarm_version.py` changed after the list approved on 26 November. To be handled before the SWL-5 installation.
 - **No `EngineSettings` schema number is taken for SWL-4.** Number 57 is already used by `main` and by an A52-03 candidate. Swarm 00 arbitrates with A52 (opinion of 30 December 2026).

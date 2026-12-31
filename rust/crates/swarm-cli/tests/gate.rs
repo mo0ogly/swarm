@@ -240,3 +240,6 @@ fn public_gate_uses_saved_quality_and_refuses_caller_policy() {
         false
     );
 }
+
+#[path = "support/swl_p001.rs"]
+mod swl_p001;

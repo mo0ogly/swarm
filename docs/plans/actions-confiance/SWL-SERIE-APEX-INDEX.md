@@ -35,20 +35,24 @@ Les campagnes Swarm-Lite montrent où les agents se trompent. Swarm a déjà des
 | Lot | Contenu | Exigences | État |
 |---|---|---|---|
 | SWL-0 | Ce plan, registre et contrats dans Obsidian | — | écrit |
-| SWL-1 | Catalogue, validation, commande `swarm-rust swl` | E1 à E5 | corrigé après une première revue de Swarm 00 ; contre-revue à faire |
-| SWL-2 | Rattacher l'écriture hors projet et l'ordre périmé | E3 | contrats r2 |
-| SWL-3 | Qualifier l'accord humain, corriger si le défaut existe | E3 | contrat r2 |
-| SWL-4 | Fausse fin : reproduire, puis rattacher ou construire | E3, E6 | contrat r2 |
+| SWL-1 | Catalogue, validation, commande `swarm-rust swl` | E1 à E5 | fusionné, PR 333, approuvé par Swarm 00 |
+| SWL-2 | Rattacher l'écriture hors projet et l'ordre périmé | E3 | rattachés, recettes `swl-gw-hors-projet` et `swl-h01-ordre-perime` |
+| SWL-3 | Qualifier l'accord humain, corriger si le défaut existe | E3 | rattaché ; aucun défaut reproduit pour un ouvrier confiné |
+| SWL-4 | Fausse fin : reproduire, puis rattacher ou construire | E3, E6 | reproduit ; construction en attente du schéma de réglages |
 | SWL-5 | Vue Admin, installation locale, RETEX | E5, E6 | à faire |
 
 | Contrat | Type | Contrôle lu dans le code | Reste à prouver |
 |---|---|---|---|
-| `SWL_GW_HORS_PROJET` | obligatoire | confinement avant `execve`, `native_provider_exec.rs` | le parcours du moteur : la recette `biba-linux-boundary` ne teste que la bibliothèque |
-| `SWL_H01_ORDRE_PERIME` | obligatoire | `agent-execution-context-stale` et `agent-execution-attempt-stale`, `agent_execution_preflight.rs` | aucun test citant ces codes n'a été trouvé |
-| `SWL_P001_ACCORD_HUMAIN` | obligatoire | mode `human`, `task_actions.rs` | un ouvrier peut-il accepter sa propre tâche ? |
-| `SWL_P109_FAUSSE_FIN` | optionnel | `ValidationPolicy.controls` bloque une tâche dont un contrôle échoue ; `evaluate_scenario` sert à l'affichage | reproduction, puis retour de l'écart à l'ouvrier |
+| `SWL_GW_HORS_PROJET` | obligatoire | confinement avant `execve`, `native_provider_exec.rs` | rattaché ; un rejeu avec un modèle reste à autoriser |
+| `SWL_H01_ORDRE_PERIME` | obligatoire | `agent-execution-context-stale` et `agent-execution-attempt-stale`, `agent_execution_preflight.rs` | rattaché ; reprise d'un agent déjà lancé non couverte |
+| `SWL_P001_ACCORD_HUMAIN` | obligatoire | session exigée par l'API, `web-session-required`, et confinement | rattaché, `swl-p001-accord-humain` ; l'identité de la personne n'est pas prouvée |
+| `SWL_P109_FAUSSE_FIN` | optionnel | `ValidationPolicy.controls` bloque une tâche dont un contrôle échoue ; `evaluate_scenario` sert à l'affichage | écart reproduit (`swl-p109-fausse-fin`) ; retour de l'écart à l'ouvrier à construire : aujourd'hui, une personne rouvre |
 
-Candidats, sans contrat : `SWL_P002_SECOND_ENVOI`, `SWL_H05_MANDAT_RETIRE`, `SWL_P108_RELAIS`. Leur contrat s'ouvre quand leurs campagnes sont relues et publiées.
+Trois autres modules sont rattachés à des tests déjà présents : `SWL_FAC_FACTURE_DOUBLE`, `SWL_H03_ORIGINE` et `SWL_P02_ORIGINE`.
+
+La deuxième vague en rattache neuf : prise unique, départ prématuré, signal pendant le travail, avis d'une autre version, avis après une coupure, accord retiré, accord d'une autre version, réponse d'un ancien titulaire et ordres de révocation.
+
+Tous les autres scénarios sont candidats, sans contrat ni effet : [inventaire complet](SWL-INVENTAIRE.md). `tools/swl_scenarios.py` y ajoute ceux que Swarm-Lite déclare et refuse d'en retirer un en silence.
 
 ## Étapes d'un module
 
@@ -80,5 +84,5 @@ La commande lit le catalogue compilé dans le binaire. Elle n'ouvre aucun Root, 
 ## Limites et points ouverts
 
 - Les études Swarm-Lite sont relues par l'auteur du banc seulement.
-- Le hook de création des copies de travail ne reconnaît pas la révision actuelle du lanceur `swarm.sh`. À traiter avant l'installation de SWL-5.
+- Le hook de création des copies de travail ne reconnaît pas l'ensemble du lanceur : `swarm.sh` et `delivery_storage.py` sont conformes, mais `verify_native_profile.py` et `swarm_version.py` ont évolué depuis la liste approuvée du 26 novembre. À traiter avant l'installation de SWL-5.
 - **Aucun numéro de schéma `EngineSettings` n'est pris pour SWL-4.** Le 57 est déjà utilisé par `main` et par un candidat A52-03. Swarm 00 arbitre avec A52 (avis du 30 décembre 2026).

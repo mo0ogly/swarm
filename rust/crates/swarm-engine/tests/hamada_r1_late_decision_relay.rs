@@ -584,6 +584,7 @@ fn hamada_a2_valid_control_accepted_replay_durable_refusal_replay_and_conflicts(
             } => {
                 assert_eq!(proposal_id, "prop-late-1");
                 assert_eq!(reason, RefusalReason::StaleGeneration);
+                assert_eq!(reason.as_str(), "stale_generation");
                 assert_eq!(observed_generation, 1);
                 assert_eq!(current_generation, 2);
                 evidence_piece_id.expect("evidence piece preserved on first late refusal")
@@ -1977,6 +1978,7 @@ fn hamada_r4_revocation_order_duplicate_policy_conflict_authority_and_late_propo
             ..
         } => {
             assert_eq!(reason, RefusalReason::StaleGeneration);
+            assert_eq!(reason.as_str(), "stale_generation");
             assert_eq!(observed_generation, 1);
             assert_eq!(current_generation, 2);
             evidence_piece_id.expect("evidence piece preserved for deputy")
@@ -2223,12 +2225,14 @@ fn hamada_r4_revocation_order_duplicate_policy_conflict_authority_and_late_propo
         conflicts[0].conflict_kind,
         RevocationConflictKind::PolicyVersionConflict
     );
+    assert_eq!(RevocationConflictKind::PolicyVersionConflict.as_str(), "policy_version_conflict");
     assert_eq!(conflicts[0].recorded_policy_version, "policy-v1");
     assert_eq!(conflicts[0].incoming_policy_version, "policy-v2");
     assert_eq!(
         conflicts[1].conflict_kind,
         RevocationConflictKind::PayloadConflict
     );
+    assert_eq!(RevocationConflictKind::PayloadConflict.as_str(), "payload_conflict");
     assert_eq!(recipient.closure_count("work-r4", "scope-r4"), 0);
 }
 
