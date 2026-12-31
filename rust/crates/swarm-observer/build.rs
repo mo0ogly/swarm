@@ -1,9 +1,11 @@
 //! Extract the stable refusal codes written in the workspace sources.
 //!
-//! Output: `$OUT_DIR/refusal-codes.tsv`, one `code<TAB>path:line[ path:line…]`
-//! line per code, sorted. Paths are relative to `rust/crates`. The table is
-//! rebuilt whenever a scanned source changes, so a new refusal needs no manual
-//! registration. It lives in its own crate: scanning from `swarm-engine` would
+//! Output: compiler variables `SWARM_REFUSAL_CODES_0`, `_1`…, whose texts joined
+//! in order give `path path…|code n:line…|code n:line…`, `n` being the rank of a
+//! path. Paths are relative to `rust/crates`. No file is generated: the qualified
+//! delivery build only admits source files bound before compilation, and it sees
+//! each scanned file as an input. The table is rebuilt whenever one of them
+//! changes, so a new refusal needs no manual registration. It lives in its own crate: scanning from `swarm-engine` would
 //! rebuild the engine after every CLI edit.
 //!
 //! Recognized: a kebab-case literal that is the first argument of one of
@@ -22,31 +24,56 @@ const CALLS: [&str; 18] = [
     "Integrity", "Spiffe", "CorruptedState", "other", "root", "root_error", "identity_error", "Err",
 ];
 
+/// Linux passes at most 128 KiB per environment entry and 2 MiB in all. The
+/// reader in `mechanisms.rs` names the same number of variables.
+const PART_BYTES: usize = 100_000;
+const PARTS: usize = 12;
+
 fn main() -> io::Result<()> {
-    let crates = PathBuf::from(env::var("CARGO_MANIFEST_DIR").map_err(io::Error::other)?).join("..");
+    let crates = PathBuf::from(env::var("CARGO_MANIFEST_DIR").map_err(io::Error::other)?).join("..").canonicalize()?;
+    // The workspace manifest changes with a new crate; `mod` lines with a new file.
+    println!("cargo:rerun-if-changed={}", crates.join("../Cargo.toml").canonicalize()?.display());
     let mut files = Vec::new();
     for entry in fs::read_dir(&crates)? {
         let source = entry?.path().join("src");
         if source.is_dir() {
-            println!("cargo:rerun-if-changed={}", source.display());
             rust_files(&source, &mut files)?;
         }
     }
-    let mut codes: BTreeMap<String, BTreeSet<(String, usize)>> = BTreeMap::new();
+    files.sort();
+    let mut paths = Vec::new();
+    let mut codes: BTreeMap<String, BTreeSet<(usize, usize)>> = BTreeMap::new();
     for file in files {
+        println!("cargo:rerun-if-changed={}", file.display());
         let name = file.strip_prefix(&crates).map_err(io::Error::other)?.to_string_lossy().replace('\\', "/");
         let text = production_text(&fs::read_to_string(&file)?);
-        for (code, line) in scan(&text) {
-            codes.entry(code).or_default().insert((name.clone(), line));
+        let found = scan(&text);
+        if found.is_empty() {
+            continue;
+        }
+        if name.contains([' ', '|', ':']) || !name.is_ascii() {
+            return Err(io::Error::other(format!("unsupported source name {name}")));
+        }
+        for (code, line) in found {
+            codes.entry(code).or_default().insert((paths.len(), line));
+        }
+        paths.push(name);
+    }
+    let mut table = paths.join(" ");
+    for (code, places) in &codes {
+        table += &format!("|{code}");
+        for (path, line) in places {
+            table += &format!(" {path}:{line}");
         }
     }
-    let mut table = String::new();
-    for (code, places) in &codes {
-        let places: Vec<_> = places.iter().map(|(path, line)| format!("{path}:{line}")).collect();
-        table += &format!("{code}\t{}\n", places.join(" "));
+    let parts: Vec<_> = table.as_bytes().chunks(PART_BYTES).collect();
+    if parts.len() > PARTS {
+        return Err(io::Error::other(format!("{} bytes of refusal codes exceed {PARTS} variables", table.len())));
     }
-    let out = PathBuf::from(env::var("OUT_DIR").map_err(io::Error::other)?);
-    fs::write(out.join("refusal-codes.tsv"), table)
+    for (index, part) in parts.iter().enumerate() {
+        println!("cargo:rustc-env=SWARM_REFUSAL_CODES_{index}={}", std::str::from_utf8(part).map_err(io::Error::other)?);
+    }
+    Ok(())
 }
 
 /// Collect production `.rs` files; test-only files and folders are left out.

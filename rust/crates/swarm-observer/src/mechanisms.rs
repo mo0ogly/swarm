@@ -8,7 +8,18 @@ use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, collections::BTreeSet, error::Error, fmt, sync::OnceLock};
 
 const FAMILIES: &str = include_str!("../config/mechanism-families.json");
-const CODES: &str = include_str!(concat!(env!("OUT_DIR"), "/refusal-codes.tsv"));
+/// Table written by `build.rs`, in parts; unused parts are absent.
+const CODES: [Option<&str>; 12] = [
+    option_env!("SWARM_REFUSAL_CODES_0"), option_env!("SWARM_REFUSAL_CODES_1"), option_env!("SWARM_REFUSAL_CODES_2"),
+    option_env!("SWARM_REFUSAL_CODES_3"), option_env!("SWARM_REFUSAL_CODES_4"), option_env!("SWARM_REFUSAL_CODES_5"),
+    option_env!("SWARM_REFUSAL_CODES_6"), option_env!("SWARM_REFUSAL_CODES_7"), option_env!("SWARM_REFUSAL_CODES_8"),
+    option_env!("SWARM_REFUSAL_CODES_9"), option_env!("SWARM_REFUSAL_CODES_10"), option_env!("SWARM_REFUSAL_CODES_11"),
+];
+/// The whole table; built once and kept for the life of the process.
+fn table() -> &'static str {
+    static TABLE: OnceLock<String> = OnceLock::new();
+    TABLE.get_or_init(|| CODES.into_iter().flatten().collect())
+}
 
 /// One text in both product languages.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -155,7 +166,14 @@ pub fn families() -> Result<&'static [Family], &'static MechanismError> {
 pub fn known_codes() -> &'static BTreeMap<&'static str, Vec<&'static str>> {
     static TABLE: OnceLock<BTreeMap<&'static str, Vec<&'static str>>> = OnceLock::new();
     TABLE.get_or_init(|| {
-        CODES.lines().filter_map(|l| l.split_once('\t')).map(|(code, places)| (code, places.split(' ').collect())).collect()
+        let mut entries = table().split('|');
+        let paths: Vec<_> = entries.next().unwrap_or_default().split(' ').collect();
+        // Kept for the process, like the table: `path:line` is not stored as such.
+        let place = |p: &str| -> Option<&'static str> {
+            let (path, line) = p.split_once(':')?;
+            Some(String::leak(format!("{}:{line}", paths.get(path.parse::<usize>().ok()?)?)))
+        };
+        entries.filter_map(|e| e.split_once(' ')).map(|(code, places)| (code, places.split(' ').filter_map(place).collect())).collect()
     })
 }
 
@@ -176,7 +194,7 @@ pub fn codes_in(text: &str) -> Vec<&'static str> {
 /// SHA-256 of the families and codes compiled into this binary.
 pub fn catalogue_sha256() -> &'static str {
     static HASH: OnceLock<String> = OnceLock::new();
-    HASH.get_or_init(|| format!("{:x}", Sha256::new().chain_update(FAMILIES).chain_update([0]).chain_update(CODES).finalize()))
+    HASH.get_or_init(|| format!("{:x}", Sha256::new().chain_update(FAMILIES).chain_update([0]).chain_update(table()).finalize()))
 }
 
 /// Whether `code` begins with the whole words of `prefix`.
@@ -276,6 +294,7 @@ mod tests {
     fn every_extracted_code_has_a_family() {
         let families = families().unwrap();
         assert!(known_codes().len() > 1000, "extraction collected {}", known_codes().len());
+        assert!(known_codes().values().all(|places| !places.is_empty()), "every code keeps its place");
         let missing: Vec<_> = known_codes()
             .iter()
             .filter(|(code, places)| family_of(families, code, places).is_none())
