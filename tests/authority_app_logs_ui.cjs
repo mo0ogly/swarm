@@ -277,6 +277,65 @@ if (requestedOutput) fs.mkdirSync(output, {mode: 0o700});
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('dialog[open]'));
     console.log('PASS Admin log shortcut: obstructed pointer refusal and recovered trusted click');
+
+    // A hidden shortcut and a click that never reaches it stay refusals.
+    await page.$eval(control('jump'), button => { button.style.display = 'none'; });
+    await assert.rejects(openAuthorityLogShortcut(page), /pointer is obstructed/);
+    await page.$eval(control('jump'), button => { button.style.display = ''; });
+    await page.evaluate(() => addEventListener('click', event => event.stopImmediatePropagation(), {capture: true, once: true}));
+    await assert.rejects(openAuthorityLogShortcut(page), /did not open dialog: \{"trusted":false,"opened":false,"moved":\{"x":0,"y":0\}\}/);
+    assert.equal(await page.$(control('dialog')), null, 'a refused activation is not retried');
+
+    // Reproduce the late engine settings read of the native page: the real
+    // panel above the shortcut grows when its reads finish. They finish when
+    // the pointer gesture starts, or after 30 frames when the helper waits.
+    // Scroll anchoring is off: it hides the shift in this short document, but
+    // not on the native page, where the growing panel is itself in view.
+    await page.addScriptTag({path: path.join(repo, 'frontend/engine-settings/admin.js')});
+    await page.evaluate(() => {
+      const names = ['task_a', 'quality_a', 'project_a', 'preparation_a', 'planning_a', 'agent_model_a', 'agent_a', 'storage_a', 'web_a'];
+      const values = Object.fromEntries(names.map(name => [name, '1']));
+      const catalog = {
+        schema_version: 1, document_schema_version: 1, supported_document_versions: [1], defaults: values,
+        fields: names.map(name => ({name, label: name, unit: 'count', introduced_schema_version: 1})),
+      };
+      const reads = new Promise(resolve => { window.finishSettingsReads = resolve; });
+      document.documentElement.style.overflowAnchor = 'none';
+      const host = document.createElement('div');
+      host.id = 'native-settings-admin';
+      document.body.prepend(host);
+      SwarmEngineSettingsAdmin.mount(host, {
+        describe: () => reads.then(() => catalog),
+        show: () => reads.then(() => ({schema_version: 1, revision: '1', values, history: []})),
+      }, {translate: text => text});
+      window.shortcutTop = () => document.querySelector('[data-authority-log-jump]').getBoundingClientRect().top + scrollY;
+      window.topBeforeReads = window.shortcutTop();
+      let frames = 0;
+      const wait = () => ++frames < 30 ? requestAnimationFrame(wait) : window.finishSettingsReads();
+      requestAnimationFrame(wait);
+    });
+    const click = page.mouse.click;
+    page.mouse.click = async function (...point) {
+      await page.evaluate(() => window.finishSettingsReads());
+      await page.waitForFunction(() => !document.querySelector('#native-settings-admin [data-action="reload"]').disabled);
+      return click.apply(this, point);
+    };
+    try {
+      await openAuthorityLogShortcut(page);
+    } finally {
+      page.mouse.click = click;
+    }
+    const growth = await page.evaluate(() => ({
+      moved: window.shortcutTop() - window.topBeforeReads,
+      height: document.querySelector('[data-authority-log-jump]').offsetHeight,
+      groups: document.querySelectorAll('#native-settings-admin [data-settings-summary-group]').length,
+    }));
+    assert.equal(growth.groups, 9, 'the real settings panel rendered its groups');
+    assert.ok(growth.moved > growth.height, 'the fixture moves the shortcut away from its first position: ' + JSON.stringify(growth));
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+    await page.$eval('#native-settings-admin', host => { host.remove(); document.documentElement.style.overflowAnchor = ''; });
+    console.log('PASS Admin log shortcut: late settings growth, hidden control and undelivered click');
     await page.setViewport({width: 390, height: 844});
     for (const lang of ['fr', 'en']) {
       await page.evaluate(async lang => {

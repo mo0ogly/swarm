@@ -337,10 +337,10 @@ runs Chromium with simulated responses. It covers the controls, keyboard,
 refusals, recovery, stale responses, both languages and both mobile themes.
 The retained-file HTTP checks use an isolated engine and daemon via
 `tests/authority_app_logs_http_ui.cjs ENGINE DAEMON FRESH_OUTPUT`.
-The fixture waits for protected native capabilities before opening the Admin UI. After audit navigation, the log check centers the shortcut, verifies the actual pointer target, and requires a trusted browser click and synchronous dialog opening. An obstruction is an explicit refusal without waiting indefinitely. The Chromium fixture covers obstruction and recovery.
+The fixture waits for protected native capabilities before opening the Admin UI. The engine settings panel sits above the log shortcut and grows when its reads finish, which moves the shortcut by several hundred pixels. After audit navigation, the log check therefore waits for the end of those reads, signalled by the panel's **Reload** buttons, then centers the shortcut and waits for the same position on two consecutive frames. It then verifies the actual pointer target and requires a trusted browser click and synchronous dialog opening. The click is never retried. A hidden or covered shortcut and a click that opens nothing are explicit refusals; the latter reports the observed displacement. Both waits follow the page timeout: the HTTP recipe sets none, so a read that never ends keeps waiting there. The Chromium fixture covers obstruction, a hidden shortcut, an undelivered click and a late read with the real settings panel.
 
 The GitHub Actions **Check authority log rotation and history through Admin** step
-runs targeted tests and the authenticated UI with the distribution engine and
+runs targeted tests, the Chromium fixture and the authenticated UI with the distribution engine and
 release authority daemon. It retains both binary digests and the assertion report.
 
 If the engine build fails before the recipe runs, the CI artifact
