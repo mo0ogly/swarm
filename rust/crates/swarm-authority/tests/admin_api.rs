@@ -639,3 +639,38 @@ fn cockpit_outage_preserves_view_and_reports_safe_diagnostics() {
     drop(daemon);
     fs::remove_dir_all(root).unwrap();
 }
+
+/// A signed-in viewer cannot read the diagnostic entry visible to an administrator.
+#[test]
+fn diagnostic_log_refuses_authenticated_viewer() {
+    let (root, _, _, c, daemon) = authority_fixture(env!("CARGO_BIN_EXE_swarm-authority"));
+    let admin = c.login("ana", "ana pass").cookie();
+    let account = json!({"subject":"reader","display_name":"Reader","roles":["viewer"],"integrity":3,"password":"reader pass"});
+    assert_eq!(c.post("/api/v1/authority/accounts", &admin, account).status, 200);
+    let viewer = c.login("reader", "reader pass").cookie();
+    let me = c.get("/api/v1/authority/me", &viewer);
+    assert_eq!(me.status, 200);
+    assert_eq!(me.json()["account"]["subject"], "reader");
+
+    // Generate one identifiable entry before either session reads the same URL.
+    assert_eq!(c.send("GET", "/api/v1/mission", None, None, false).status, 401);
+    let path = "/api/v1/authority/log?level=warn&q=identity";
+    let allowed = c.get(path, &admin);
+    assert_eq!(allowed.status, 200);
+    let log = allowed.json();
+    let entry = log["lines"].as_array().unwrap().iter()
+        .map(|line| serde_json::from_str::<Value>(line.as_str().unwrap()).unwrap())
+        .find(|row| row["operation"] == "mission" && row["phase"] == "identity" && row["status"] == 401)
+        .expect("fixture diagnostic entry");
+    let marker = entry["request_id"].as_str().expect("fixture request ID");
+    assert!(!marker.is_empty());
+
+    let denied = c.get(path, &viewer);
+    assert_eq!(denied.status, 403);
+    assert_eq!(error(&denied), "authority-policy-denied");
+    assert_eq!(denied.json()["reason"], "policy-no-grant");
+    assert!(!denied.body.contains(marker));
+    assert!(denied.headers.iter().all(|(_, value)| !value.contains(marker)));
+    drop(daemon);
+    fs::remove_dir_all(root).unwrap();
+}

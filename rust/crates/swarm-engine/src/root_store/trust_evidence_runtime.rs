@@ -1,6 +1,7 @@
-//! Process-owned strict post-quantum (`ML-DSA-65`, FIPS 204) signing material,
-//! bound to retained datastore descriptors. No private key file/import,
-//! pre-quantum/hybrid signer, provider call or fallback to the HMAC key.
+//! Process-owned mandatory hybrid (`Ed25519 + ML-DSA-65`, FIPS 204) signing
+//! material, bound to retained datastore descriptors. No private key
+//! file/import, single-algorithm signer, provider call or fallback to the HMAC
+//! key.
 use super::{finished, RootBinding, RootStore, RootStoreError as R};
 use crate::trust::{
     self,
@@ -9,19 +10,19 @@ use crate::trust::{
     TrustError as E,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use ml_dsa::{Keypair as _, MlDsa65, SigningKey};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
     collections::BTreeMap,
     sync::{Mutex, OnceLock},
 };
+use swarm_hybrid_signature::SigningKey;
 use time::OffsetDateTime;
 use zeroize::Zeroizing;
 
 struct RuntimeKey {
     binding: RootBinding,
-    key: SigningKey<MlDsa65>,
+    key: SigningKey,
     scope: super::RootInstanceIdentity,
 }
 static KEYS: OnceLock<Mutex<BTreeMap<String, RuntimeKey>>> = OnceLock::new();
@@ -86,7 +87,7 @@ fn prune(store: &RootStore, st: &State) -> Result<(), R> {
             let expires = swarm_wire_json::go_rfc3339::parse(&record.expires_at)
                 .map_err(|_| failure(E::Integrity("trust-key-expiration")))?;
             matches!(record.status.as_str(), "active" | "prepared")
-                && record.is_post_quantum()
+                && record.is_hybrid()
                 && record.configuration_revision == st.revision
                 && now < expires
         } else {
@@ -163,7 +164,7 @@ pub(super) fn change(
     if actor.integrity != 3 || !actor.roles.iter().any(|r| r == "admin") {
         return Err(failure(E::Authorization));
     }
-    let fingerprint=trust::digest(&json!({"domain":"trust-public-key-change-v1","operation":op,"command":c,"actor":actor.subject})).map_err(failure)?;
+    let fingerprint = trust::digest(&json!({"domain":"trust-public-key-change-v1","operation":op,"command":c,"actor":actor.subject})).map_err(failure)?;
     prune(store, st)?;
     if let Some(prior) = st.event_digests.get(&c.event_id) {
         if prior != &fingerprint {
@@ -225,7 +226,7 @@ pub(super) fn change(
             st, op, &cmd, &actor, &id, &content, &status, &c.reason, raw, now, None,
         )
         .map_err(failure)?;
-        let bytes=trust::encoded(&json!({"schema_version":1,"replayed":false,"key_id":id,"registry":st.public_evidence_registry,"runtime":view(store,st)?})).map_err(failure)?;
+        let bytes = trust::encoded(&json!({"schema_version":1,"replayed":false,"key_id":id,"registry":st.public_evidence_registry,"runtime":view(store,st)?})).map_err(failure)?;
         st.event_digests.insert(c.event_id.clone(), fingerprint);
         st.event_replies.insert(
             c.event_id,
@@ -274,19 +275,20 @@ fn prepare(
     })? {
         return Err(R::Refused("trust-signing-dumpable"));
     }
-    // Single 32-byte system entropy seed for pure ML-DSA-65 (FIPS 204),
-    // zeroized on drop (including the temporary Seed wrapper) and never persisted.
-    let mut seed = Zeroizing::new([0u8; 32]);
-    getrandom::getrandom(&mut *seed).map_err(|e| {
-        R::Launch(Box::new(crate::AgentLaunchError::caused(
-            "trust-signing-entropy",
-            e,
-        )))
-    })?;
-    let mut ml_seed = ml_dsa::Seed::from(*seed);
-    let key = SigningKey::<MlDsa65>::from_seed(&ml_seed);
-    zeroize::Zeroize::zeroize(ml_seed.as_mut_slice());
-    let public = key.verifying_key().encode();
+    // Two independent 32-byte system entropy seeds, one per half of the
+    // mandatory hybrid Ed25519 + ML-DSA-65 key; zeroized on drop and never
+    // persisted.
+    let mut seeds = Zeroizing::new([[0u8; 32]; 2]);
+    for seed in seeds.iter_mut() {
+        getrandom::getrandom(seed).map_err(|e| {
+            R::Launch(Box::new(crate::AgentLaunchError::caused(
+                "trust-signing-entropy",
+                e,
+            )))
+        })?;
+    }
+    let key = SigningKey::from_seeds(&seeds[0], &seeds[1]);
+    let public = key.verifying_key().to_bytes();
     let id = trust::hash(&public);
     if registry.keys.contains_key(&id) {
         return Err(failure(E::Conflict("trust-key-collision")));
@@ -296,7 +298,7 @@ fn prepare(
         .ok_or_else(|| failure(E::Invalid("trust-key-expiration")))?;
     let record = PublicKey {
         key_id: id.clone(),
-        public_key: URL_SAFE_NO_PAD.encode(public),
+        public_key: URL_SAFE_NO_PAD.encode(&public),
         status: "prepared".into(),
         prepared_by: actor.into(),
         prepared_at: public_evidence::stamp(now).map_err(failure)?,
@@ -330,8 +332,9 @@ fn prepare(
     Ok(id)
 }
 
-/// Activate an exact fresh candidate by a distinct current administrator. Rotate
-/// the prior active key to a historical record and drop its private capability.
+/// Activate an exact fresh mandatory hybrid candidate by a distinct current
+/// administrator. Rotate the prior active key to a historical record and drop
+/// its private capability.
 fn activate(
     store: &RootStore,
     st: &State,
@@ -345,7 +348,7 @@ fn activate(
         .get(&c.key_id)
         .ok_or_else(|| failure(E::Invalid("trust-key-absent")))?;
     if candidate.status != "prepared"
-        || !candidate.is_post_quantum()
+        || !candidate.is_hybrid()
         || candidate.configuration_revision != st.revision
         || candidate.prepared_by == actor
     {
@@ -411,7 +414,8 @@ fn activate(
     Ok(c.key_id.clone())
 }
 /// Sign the current full export only under fresh I3/admin, enabled policy, exact
-/// configuration and process-owned private material. Never persist the seed.
+/// configuration and process-owned mandatory hybrid private material. Never
+/// persist the seeds.
 pub(super) fn anchor(
     store: &RootStore,
     st: &State,
@@ -438,7 +442,7 @@ pub(super) fn anchor(
         .values()
         .find(|k| k.status == "active" && k.configuration_revision == st.revision)
         .ok_or(R::Refused("trust-signing-key-inactive"))?;
-    if !key.is_post_quantum() {
+    if !key.is_hybrid() {
         return Err(failure(E::Authorization));
     }
     let keys = keys()?;
@@ -485,9 +489,9 @@ mod tests {
         let store = RootStore::initialize(root, &mut SystemEnvironment).unwrap();
         let cfg = json!({
             "schema_version": 1,
-            "event_id": "rt-pq-config",
+            "event_id": "rt-hybrid-config",
             "expected_revision": 0,
-            "reason": "Strict post-quantum runtime historical preservation test",
+            "reason": "Mandatory hybrid runtime historical preservation test",
             "policy": {
                 "mandate_ttl_seconds": 3600,
                 "unknown_reconcile_seconds": 0,
@@ -511,23 +515,26 @@ mod tests {
         (store, st)
     }
 
-    /// Historical classical (32 B) and hybrid (1984 B) records remain preserved
-    /// in the persisted registry with their exact `key_id` digests, cannot be
+    /// Historical `ML-DSA-65`-only (1952 B, from the superseded morning 28 Dec
+    /// build) and classical `Ed25519`-only (32 B) records remain preserved in
+    /// the persisted registry with their exact `key_id` digests, cannot be
     /// activated or used to sign anchors, can be revoked cleanly, and can be
-    /// rotated out by preparing and activating a pure `ML-DSA-65` key.
+    /// rotated out by preparing and activating a mandatory hybrid
+    /// `Ed25519 + ML-DSA-65` key (1984 B).
     #[test]
-    fn pq_strict_runtime_preserves_historical_records_refuses_rights_and_rotates_to_ml_dsa_65() {
-        let root = crate::fixture_root("trust-pq-runtime-");
+    fn pq_hybrid_runtime_preserves_historical_records_refuses_rights_and_rotates_to_hybrid() {
+        let root = crate::fixture_root("trust-pq-hybrid-runtime-");
         let (store, mut st) = setup_state(&root);
         let now = OffsetDateTime::now_utc();
 
-        // 1. Historical hybrid prepared candidate: activate refuses Authorization
-        //    without mutating state; revoke succeeds and preserves record + key_id.
-        let legacy_hybrid_pub = vec![0x5a; 32 + public_evidence::PUBLIC_KEY_BYTES];
-        let legacy_hybrid = historical_record(&legacy_hybrid_pub, "prepared", now);
-        let legacy_hybrid_id = legacy_hybrid.key_id.clone();
+        // 1. Historical ML-DSA-65-only (1952 B) prepared candidate: activate
+        //    refuses Authorization without mutating state; revoke succeeds and
+        //    preserves record + key_id.
+        let legacy_mldsa_pub = vec![0x5a; swarm_hybrid_signature::ML_DSA_PUBLIC_BYTES];
+        let legacy_mldsa = historical_record(&legacy_mldsa_pub, "prepared", now);
+        let legacy_mldsa_id = legacy_mldsa.key_id.clone();
         let mut keys_map = BTreeMap::new();
-        keys_map.insert(legacy_hybrid_id.clone(), legacy_hybrid);
+        keys_map.insert(legacy_mldsa_id.clone(), legacy_mldsa);
         st.public_evidence_registry = Some(Registry {
             schema_version: 1,
             revision: 1,
@@ -536,10 +543,10 @@ mod tests {
         let before_registry = trust::encoded(&st.public_evidence_registry).unwrap();
         let act_cmd = serde_json::to_vec(&json!({
             "schema_version": 1,
-            "event_id": "try-activate-hybrid",
+            "event_id": "try-activate-mldsa-only",
             "expected_registry_revision": 1,
-            "reason": "Must refuse activating historical hybrid candidate",
-            "key_id": legacy_hybrid_id
+            "reason": "Must refuse activating historical ML-DSA-65-only candidate",
+            "key_id": legacy_mldsa_id
         }))
         .unwrap();
         let err = change(
@@ -559,10 +566,10 @@ mod tests {
 
         let rev_cmd = serde_json::to_vec(&json!({
             "schema_version": 1,
-            "event_id": "revoke-legacy-hybrid",
+            "event_id": "revoke-legacy-mldsa-only",
             "expected_registry_revision": 1,
-            "reason": "Revoke historical hybrid candidate without deleting record",
-            "key_id": legacy_hybrid_id
+            "reason": "Revoke historical ML-DSA-65-only candidate without deleting record",
+            "key_id": legacy_mldsa_id
         }))
         .unwrap();
         change(
@@ -575,13 +582,14 @@ mod tests {
         )
         .unwrap();
         let reg = st.public_evidence_registry.as_ref().unwrap();
-        assert_eq!(reg.keys[&legacy_hybrid_id].status, "revoked");
-        assert_eq!(reg.keys[&legacy_hybrid_id].key_id, legacy_hybrid_id);
+        assert_eq!(reg.keys[&legacy_mldsa_id].status, "revoked");
+        assert_eq!(reg.keys[&legacy_mldsa_id].key_id, legacy_mldsa_id);
 
-        // 2. Historical classical active record: anchor refuses Authorization;
-        //    prepare + activate of a pure ML-DSA-65 key rotates it to retired
-        //    while preserving BOTH historical records and their key_id digests.
-        let legacy_classical_pub = [0x3c; 32];
+        // 2. Historical classical active record (32 B): anchor refuses
+        //    Authorization; prepare + activate of a mandatory hybrid key
+        //    rotates it to retired while preserving BOTH historical records and
+        //    their key_id digests.
+        let legacy_classical_pub = [0x3c; swarm_hybrid_signature::ED25519_PUBLIC_BYTES];
         let legacy_classical = historical_record(&legacy_classical_pub, "active", now);
         let legacy_classical_id = legacy_classical.key_id.clone();
         st.public_evidence_registry
@@ -602,9 +610,9 @@ mod tests {
 
         let prep_cmd = serde_json::to_vec(&json!({
             "schema_version": 1,
-            "event_id": "prepare-pure-pq",
+            "event_id": "prepare-mandatory-hybrid",
             "expected_registry_revision": 2,
-            "reason": "Prepare strict post-quantum ML-DSA-65 key",
+            "reason": "Prepare mandatory hybrid Ed25519+ML-DSA-65 key",
             "key_id": ""
         }))
         .unwrap();
@@ -620,21 +628,21 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        let pq_id = prep_out["key_id"].as_str().unwrap().to_string();
+        let hybrid_id = prep_out["key_id"].as_str().unwrap().to_string();
 
-        let act_pq = serde_json::to_vec(&json!({
+        let act_hybrid = serde_json::to_vec(&json!({
             "schema_version": 1,
-            "event_id": "activate-pure-pq",
+            "event_id": "activate-mandatory-hybrid",
             "expected_registry_revision": 3,
-            "reason": "Activate strict post-quantum ML-DSA-65 key",
-            "key_id": pq_id
+            "reason": "Activate mandatory hybrid Ed25519+ML-DSA-65 key",
+            "key_id": hybrid_id
         }))
         .unwrap();
         change(
             &store,
             &mut st,
             "evidence-key-activate",
-            &act_pq,
+            &act_hybrid,
             crate::trust::authentication::Source::Local("fixture-second-admin-token"),
             now,
         )
@@ -642,10 +650,10 @@ mod tests {
 
         let reg = st.public_evidence_registry.as_ref().unwrap();
         assert_eq!(reg.keys.len(), 3);
-        assert_eq!(reg.keys[&legacy_hybrid_id].status, "revoked");
+        assert_eq!(reg.keys[&legacy_mldsa_id].status, "revoked");
         assert_eq!(reg.keys[&legacy_classical_id].status, "retired");
-        assert_eq!(reg.keys[&pq_id].status, "active");
-        assert!(reg.keys[&pq_id].is_post_quantum());
+        assert_eq!(reg.keys[&hybrid_id].status, "active");
+        assert!(reg.keys[&hybrid_id].is_hybrid());
 
         let bundle: serde_json::Value = serde_json::from_slice(
             &anchor(
@@ -658,11 +666,15 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        assert_eq!(bundle["anchor"]["schema_version"], 3);
-        assert_eq!(bundle["anchor"]["domain"], "swarm-rust-public-evidence-v3");
-        assert_eq!(bundle["anchor"]["key_id"], pq_id);
+        assert_eq!(bundle["anchor"]["schema_version"], 2);
+        assert_eq!(bundle["anchor"]["domain"], "swarm-rust-public-evidence-v2");
+        assert_eq!(bundle["anchor"]["key_id"], hybrid_id);
+        let sig_raw = URL_SAFE_NO_PAD
+            .decode(bundle["anchor"]["signature"].as_str().unwrap())
+            .unwrap();
+        assert_eq!(sig_raw.len(), public_evidence::SIGNATURE_BYTES);
 
-        remove(&store, &pq_id).unwrap();
+        remove(&store, &hybrid_id).unwrap();
         store.close().unwrap();
         let _ = std::fs::remove_dir_all(&root);
     }

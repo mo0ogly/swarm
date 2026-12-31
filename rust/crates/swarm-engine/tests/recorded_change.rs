@@ -9,7 +9,7 @@ fn work(revision: i64) -> swarm_engine::Work {
 fn fixture() -> Connection {
     let db = Connection::open_in_memory().unwrap();
     db.busy_timeout(std::time::Duration::ZERO).unwrap();
-    db.execute_batch("PRAGMA foreign_keys=ON;PRAGMA user_version=37;CREATE TABLE works(id TEXT PRIMARY KEY,revision INTEGER NOT NULL,body BLOB NOT NULL);CREATE TABLE events(id TEXT PRIMARY KEY,work_id TEXT NOT NULL REFERENCES works(id),revision INTEGER NOT NULL,kind TEXT NOT NULL,at TEXT NOT NULL,payload BLOB NOT NULL,request BLOB NOT NULL,UNIQUE(work_id,revision));CREATE TABLE owner_notes(note TEXT);CREATE TABLE sidecar(value TEXT);").unwrap();
+    db.execute_batch("PRAGMA foreign_keys=ON;PRAGMA user_version=38;CREATE TABLE works(id TEXT PRIMARY KEY,revision INTEGER NOT NULL,body BLOB NOT NULL);CREATE TABLE events(id TEXT PRIMARY KEY,work_id TEXT NOT NULL REFERENCES works(id),revision INTEGER NOT NULL,kind TEXT NOT NULL,at TEXT NOT NULL,payload BLOB NOT NULL,request BLOB NOT NULL,UNIQUE(work_id,revision));CREATE TABLE owner_notes(note TEXT);CREATE TABLE sidecar(value TEXT);").unwrap();
     db
 }
 fn change<'a>(

@@ -580,7 +580,8 @@ pub use recorded_change::{
     RecordedChangeOutcome,
 };
 pub use recorded_command::{
-    reserve_recorded_command, RecordedCommandError, RECORDED_COMMAND_SCHEMA_VERSION,
+    reserve_recorded_command, RecordedCommandError, LEGACY_RECORDED_COMMAND_SCHEMA_VERSION,
+    RECORDED_COMMAND_SCHEMA_VERSION,
 };
 pub use recorded_event::{
     encode_recorded_events, list_recorded_events, RecordedEvent, RecordedEventError,
@@ -992,6 +993,8 @@ mod anchored_artifact;
 
 #[cfg(target_os = "linux")]
 pub use root_store::{
+    DirectSupersededPlanningRefusalDisposition, DirectSupersededPlanningRefusalEvent,
+    DirectSupersededPlanningRefusalRead, DirectSupersededPlanningRefusalRecord,
     LateDecisionRelayOpenMode, MissionDiscoveryObservation, SupersededPlanningRefusalRead,
     SupersededPlanningRefusalRecord,
 };

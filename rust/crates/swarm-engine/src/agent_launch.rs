@@ -89,7 +89,7 @@ fn existing(
     raw: &[u8],
 ) -> Result<Option<Agent>, AgentLaunchError> {
     let epoch: i64 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    if epoch != 37 {
+    if epoch != crate::RECORDED_COMMAND_SCHEMA_VERSION {
         return Err(AgentLaunchError::Refused("agent-launch-storage-epoch"));
     }
     let recorded = recorded_request(db, &r.event_id)?;

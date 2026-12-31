@@ -416,6 +416,35 @@ fn manual_launch_concurrent_same_intention_records_once() {
     );
 }
 
+/// Two different intentions on one task: the first takes it, the second is
+/// refused without any change. The workspace guard answers first; once the
+/// first agent sits elsewhere, the task itself is still taken.
+#[test]
+fn second_intention_on_a_taken_task_is_refused_from_any_workspace() {
+    let f = Fixture::new();
+    assert!(f.run(false).unwrap().created);
+    let store = RootStore::open(&f.root, false).unwrap();
+    let mut second = f.request();
+    second.event_id = "second".into();
+    second.expected_revision = store.read_work(&f.work).unwrap().revision;
+    store.close().unwrap();
+    let db = f.db();
+    for (elsewhere, code) in [
+        (false, "agent-launch-workspace-busy"),
+        (true, "agent-launch-task-already-running"),
+    ] {
+        if elsewhere {
+            db.execute("UPDATE agents SET cwd='/owned-elsewhere' WHERE id='session'", []).unwrap();
+        }
+        let before = snapshot(&db);
+        for preview in [true, false] {
+            let refused = f.run_with(second.clone(), preview).err().expect("task taken twice");
+            assert_eq!(refused.code(), code);
+            assert_eq!(snapshot(&db), before);
+        }
+    }
+}
+
 /// A catalogue appearing during an engine callback changes the combined source
 /// fingerprint even when the new map is valid/empty. The earlier valid preview
 /// controls the refusal: no SQL mutation, then removing only that file recovers.
@@ -513,8 +542,11 @@ fn manual_launch_retained_guards_refuse_without_consumption_and_recover() {
         }
         let before = snapshot(&db);
         let result = f.run(false);
-        assert!(result.is_err(), "guard {case} accepted");
-        assert!(!format!("{:?}", result.err().unwrap()).contains("PRIVATE"));
+        let refused = result.err().unwrap_or_else(|| panic!("guard {case} accepted"));
+        if case == 2 {
+            assert_eq!(refused.code(), "agent-launch-workspace-busy");
+        }
+        assert!(!format!("{refused:?}").contains("PRIVATE"));
         assert_eq!(snapshot(&db), before);
         match case {
             0 => {
@@ -1253,12 +1285,12 @@ fn lifecycle_stop_checks_epoch_inside_its_transaction() {
     assert!(f.run(false).unwrap().created);
     let mut store = RootStore::open(&f.root, true).unwrap();
     let writer = f.db();
-    writer.pragma_update(None, "user_version", 38).unwrap();
+    writer.pragma_update(None, "user_version", 39).unwrap();
     let before = snapshot(&writer);
     let outcome = store.stop_agent("session", &mut SystemEnvironment);
     store.close().unwrap();
     let after = snapshot(&writer);
-    writer.pragma_update(None, "user_version", 37).unwrap();
+    writer.pragma_update(None, "user_version", 38).unwrap();
     writer.close().unwrap();
     assert!(outcome.is_err(), "unknown epoch accepted a durable stop");
     assert_eq!(outcome.err().unwrap().code(), "storage_version_conflict");

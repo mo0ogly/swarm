@@ -387,6 +387,10 @@ fn hamada_http_capabilities_auth_csrf_and_embedded_asset_identity() {
             "superseded-list",
             "superseded-read",
             "superseded-handoff",
+            "direct-list",
+            "direct-events",
+            "direct-read",
+            "direct-handoff",
             "scope-show",
             "metrics-show",
             "revocation-show",
@@ -949,6 +953,241 @@ fn hamada_http_a4_metrics_and_symlink_safety_status_500() {
         .unwrap();
     assert_eq!(sym.response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     assert!(!outside.exists());
+
+    service.close().unwrap();
+}
+
+#[test]
+fn hamada_http_direct_list_events_read_and_non_closing_handoff() {
+    let f = WebFixture::new("hamada-http-direct-");
+    let mut store = RootStore::open(&f.root, true).unwrap();
+    let created = store
+        .execute_external(
+            "",
+            "work.create",
+            br#"{"schema_version":1,"event_id":"ev-create-hd2","expected_revision":0,"title":"LD12 HTTP","objective":"Direct refusal HTTP","scope":"Root","criteria":["PQ"]}"#,
+            &mut SystemEnvironment,
+        )
+        .unwrap()
+        .result
+        .work;
+    let enabled = store
+        .execute_external(
+            &created.id,
+            "planning.enable",
+            &encode_planning_request(&PlanningRequest {
+                schema_version: 1,
+                event_id: "ev-enable-hd2".into(),
+                expected_revision: created.revision,
+                max_tasks: 8,
+                max_activations: 8,
+                max_decisions: 8,
+                ..Default::default()
+            })
+            .unwrap(),
+            &mut SystemEnvironment,
+        )
+        .unwrap()
+        .result
+        .work;
+    let inbox_id = enabled.planning.as_ref().unwrap().inbox.as_ref().unwrap()[0].id.clone();
+
+    let mut past = FixedClockEnv {
+        now: (OffsetDateTime::now_utc() - Duration::minutes(10))
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap(),
+        counter: 0,
+    };
+    let w1 = store
+        .execute_external(
+            &created.id,
+            "planning.claim",
+            &encode_planning_request(&PlanningRequest {
+                schema_version: 1,
+                event_id: "ev-claim-old-hd2".into(),
+                expected_revision: enabled.revision,
+                scope: "root".into(),
+                scope_revision: 1,
+                holder: "holder-old".into(),
+                lease_seconds: 60,
+                ..Default::default()
+            })
+            .unwrap(),
+            &mut past,
+        )
+        .unwrap()
+        .result
+        .work;
+    let w2 = store
+        .execute_external(
+            &created.id,
+            "planning.claim",
+            &encode_planning_request(&PlanningRequest {
+                schema_version: 1,
+                event_id: "ev-claim-deputy-hd2".into(),
+                expected_revision: w1.revision,
+                scope: "root".into(),
+                scope_revision: 1,
+                holder: "deputy-new".into(),
+                lease_seconds: 300,
+                ..Default::default()
+            })
+            .unwrap(),
+            &mut SystemEnvironment,
+        )
+        .unwrap()
+        .result
+        .work;
+    let late_req = PlanningRequest {
+        schema_version: 1,
+        event_id: "ev-direct-http-1".into(),
+        expected_revision: w2.revision,
+        scope: "root".into(),
+        scope_revision: 1,
+        holder: "holder-old".into(),
+        generation: 1,
+        input_events: Some(vec![inbox_id]),
+        operations: Some(vec![]),
+        reason: "Late direct HTTP proposal".into(),
+        ..Default::default()
+    };
+    let late_raw = encode_planning_request(&late_req).unwrap();
+    assert_eq!(
+        store
+            .execute_external(&created.id, "planning.decide", &late_raw, &mut SystemEnvironment)
+            .err()
+            .unwrap()
+            .code(),
+        "stale_lease"
+    );
+    let mut conflict_req = late_req.clone();
+    conflict_req.reason = "Conflicting payload".into();
+    assert_eq!(
+        store
+            .execute_external(
+                &created.id,
+                "planning.decide",
+                &encode_planning_request(&conflict_req).unwrap(),
+                &mut SystemEnvironment,
+            )
+            .err()
+            .unwrap()
+            .code(),
+        "stale_lease"
+    );
+    store.close().unwrap();
+
+    let service = NativeHttpService::open(&f.root, f.authority()).unwrap();
+
+    // 1. GET /api/v1/late-decision/direct?work=... -> 200 OK metadata only.
+    let list_reply = service
+        .handle(f.request(
+            "GET",
+            &format!("/api/v1/late-decision/direct?work={}", created.id),
+            vec![],
+        ))
+        .unwrap();
+    assert_eq!(list_reply.response.status(), StatusCode::OK);
+    let list_json: Value = serde_json::from_slice(list_reply.response.body()).unwrap();
+    assert_eq!(list_json["items"].as_array().unwrap().len(), 1);
+    assert_eq!(list_json["items"][0]["conflict_count"], 1);
+    assert!(list_json["items"][0].get("diagnostic_json").is_none());
+
+    // 2. GET /api/v1/late-decision/direct/events?event_id=... -> 200 OK [recorded, payload_conflict].
+    let ev_reply = service
+        .handle(f.request(
+            "GET",
+            "/api/v1/late-decision/direct/events?event_id=ev-direct-http-1",
+            vec![],
+        ))
+        .unwrap();
+    assert_eq!(ev_reply.response.status(), StatusCode::OK);
+    let ev_json: Value = serde_json::from_slice(ev_reply.response.body()).unwrap();
+    let evs = ev_json["events"].as_array().unwrap();
+    assert_eq!(evs.len(), 2);
+    assert_eq!(evs[0]["disposition"], "recorded");
+    assert_eq!(evs[1]["disposition"], "payload_conflict");
+
+    let now_rfc3339 = OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap();
+
+    // 3. POST /api/v1/late-decision/direct/read -> 409 for superseded holder, 404 for unknown event, 200 for active deputy.
+    let stale_reply = service
+        .handle(f.request(
+            "POST",
+            "/api/v1/late-decision/direct/read",
+            serde_json::to_vec(&json!({
+                "schema_version": 1,
+                "event_id": "ev-direct-http-1",
+                "holder": "holder-old",
+                "generation": 1,
+                "scope_revision": 1,
+                "at": now_rfc3339
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+    assert_eq!(stale_reply.response.status(), StatusCode::CONFLICT);
+
+    let missing_reply = service
+        .handle(f.request(
+            "POST",
+            "/api/v1/late-decision/direct/read",
+            serde_json::to_vec(&json!({
+                "schema_version": 1,
+                "event_id": "ev-does-not-exist",
+                "holder": "deputy-new",
+                "generation": 2,
+                "scope_revision": 1,
+                "at": now_rfc3339
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+    assert_eq!(missing_reply.response.status(), StatusCode::NOT_FOUND);
+
+    let ok_read = service
+        .handle(f.request(
+            "POST",
+            "/api/v1/late-decision/direct/read",
+            serde_json::to_vec(&json!({
+                "schema_version": 1,
+                "event_id": "ev-direct-http-1",
+                "holder": "deputy-new",
+                "generation": 2,
+                "scope_revision": 1,
+                "at": now_rfc3339
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+    assert_eq!(ok_read.response.status(), StatusCode::OK);
+    let ok_json: Value = serde_json::from_slice(ok_read.response.body()).unwrap();
+    assert_eq!(ok_json["evidence"]["event_id"], "ev-direct-http-1");
+
+    // 4. POST /api/v1/late-decision/direct/handoff -> 200 OK closure_applied=false.
+    let ho_reply = service
+        .handle(f.request(
+            "POST",
+            "/api/v1/late-decision/direct/handoff",
+            serde_json::to_vec(&json!({
+                "schema_version": 1,
+                "refusal_event_id": "ev-direct-http-1",
+                "handoff_event_id": "ev-ho-http-1",
+                "expected_revision": w2.revision,
+                "holder": "deputy-new",
+                "generation": 2,
+                "scope_revision": 1,
+                "at": now_rfc3339
+            }))
+            .unwrap(),
+        ))
+        .unwrap();
+    assert_eq!(ho_reply.response.status(), StatusCode::OK);
+    let ho_json: Value = serde_json::from_slice(ho_reply.response.body()).unwrap();
+    assert_eq!(ho_json["closure_applied"], false);
+    assert_eq!(ho_json["work_revision"], w2.revision + 1);
 
     service.close().unwrap();
 }

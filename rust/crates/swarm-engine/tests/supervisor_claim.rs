@@ -16,7 +16,7 @@ use swarm_engine::{
 /// This isolated memory database proves registration only, not launch admission.
 fn fixture() -> Connection {
     let db = Connection::open_in_memory().unwrap();
-    db.execute_batch("CREATE TABLE agents(id TEXT PRIMARY KEY,work_id TEXT NOT NULL,task_id TEXT NOT NULL,cwd TEXT NOT NULL,status TEXT NOT NULL,desired TEXT NOT NULL DEFAULT '',body BLOB NOT NULL,request BLOB NOT NULL); CREATE TABLE agent_logs(seq INTEGER PRIMARY KEY AUTOINCREMENT,agent_id TEXT NOT NULL,at TEXT NOT NULL,kind TEXT NOT NULL,message TEXT NOT NULL); CREATE TABLE reservations(agent_id TEXT PRIMARY KEY,amount REAL,state TEXT NOT NULL); PRAGMA user_version=37;").unwrap();
+    db.execute_batch("CREATE TABLE agents(id TEXT PRIMARY KEY,work_id TEXT NOT NULL,task_id TEXT NOT NULL,cwd TEXT NOT NULL,status TEXT NOT NULL,desired TEXT NOT NULL DEFAULT '',body BLOB NOT NULL,request BLOB NOT NULL); CREATE TABLE agent_logs(seq INTEGER PRIMARY KEY AUTOINCREMENT,agent_id TEXT NOT NULL,at TEXT NOT NULL,kind TEXT NOT NULL,message TEXT NOT NULL); CREATE TABLE reservations(agent_id TEXT PRIMARY KEY,amount REAL,state TEXT NOT NULL); PRAGMA user_version=38;").unwrap();
     seed(&db);
     db.execute(
         "INSERT INTO reservations VALUES('session',9.0,'reserved')",
@@ -162,7 +162,7 @@ fn supervisor_claim_refuses_inconsistent_registration_without_mutation() {
         assert_eq!(state(&db), state(&witness));
         claim_agent_supervisor(&mut witness, "session").unwrap();
         if fault == "epoch" {
-            db.execute_batch("PRAGMA user_version=38;").unwrap();
+            db.execute_batch("PRAGMA user_version=39;").unwrap();
         } else if fault == "json" {
             db.execute("UPDATE agents SET body=?", [b"{PRIVATE".as_slice()])
                 .unwrap();

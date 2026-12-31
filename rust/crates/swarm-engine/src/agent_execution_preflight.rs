@@ -604,6 +604,133 @@ mod tests {
         }
         snapshot
     }
+
+    /// Advance only the saved Work revision after admission. The queued order
+    /// must fail before provider execution, then a fresh admission must pass.
+    #[test]
+    fn swl_h01_revision_advanced() {
+        check_superseded_order("agent-execution-context-stale", |work| work.revision += 1);
+    }
+
+    /// Replace only the latest attempt ID, leaving the revision guard satisfied.
+    #[test]
+    fn swl_h01_attempt_replaced() {
+        check_superseded_order("agent-execution-attempt-stale", |work| {
+            let task = work
+                .tasks
+                .as_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|t| t.id == "task")
+                .unwrap();
+            let attempt = task.attempts.as_mut().unwrap().last_mut().unwrap();
+            assert_ne!(attempt.id, "replacement");
+            attempt.id = "replacement".into();
+        });
+    }
+
+    /// Exercise one fault in a private, already admitted fixture. Fail on any
+    /// unexpected diagnostic, committed database change or provider marker.
+    /// Recovery uses a second authorized task on the same Work, never a retry
+    /// of the cancelled task without a decision. No model or live Root is used.
+    fn check_superseded_order(expected: &str, inject: impl FnOnce(&mut crate::Work)) {
+        use std::os::unix::fs::PermissionsExt;
+        let root = crate::fixture_root("swl-h01-");
+        let mut env = crate::SystemEnvironment;
+        let mut store = crate::RootStore::initialize(&root, &mut env).unwrap();
+        let work = store.execute_external("", "work.create", br#"{"schema_version":1,"event_id":"create","expected_revision":0,"title":"Title","objective":"Goal","scope":"Fixture","criteria":["Proof"]}"#, &mut env).unwrap().result.work.id;
+        store.execute_external(&work, "task.add", br#"{"schema_version":1,"event_id":"add","expected_revision":1,"id":"task","title":"Task","deliverable":"Report","criteria":["Proof"]}"#, &mut env).unwrap();
+
+        let provider = root.join("fixture-provider");
+        let marker = root.join("fixture-provider.started");
+        std::fs::write(&provider, b"#!/bin/sh\necho started >> \"$0.started\"\n").unwrap();
+        std::fs::set_permissions(&provider, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // Prove the marker works with this executable before testing its absence.
+        assert!(std::process::Command::new(&provider)
+            .env_clear()
+            .status()
+            .unwrap()
+            .success());
+        assert_eq!(std::fs::read(&marker).unwrap(), b"started\n");
+        std::fs::remove_file(&marker).unwrap();
+        let dir = LocalDirectory::open(&root.join(".swarm")).unwrap();
+        let catalogue = serde_json::json!({
+            "schema_version": 1, "providers": {"fixture": {"command": provider, "args": []}}
+        });
+        dir.publish("providers.json", &serde_json::to_vec(&catalogue).unwrap())
+            .unwrap();
+        let revision = attach_fixture_team(&root, &mut store, &work, true);
+        let db = rusqlite::Connection::open(root.join(".swarm/state.db")).unwrap();
+        // The works update trigger calls this function; a raw connection lacks it.
+        crate::register_identity_plan_projection(&db).unwrap();
+        let admit = |store: &mut crate::RootStore, id: &str, task: &str, rev: i64| {
+            let request = fixture_launch(id, task, rev);
+            let result = store
+                .prepare_agent_launch(&work, &request, false, &mut crate::SystemEnvironment)
+                .unwrap();
+            assert!(result.created);
+            assert_eq!(result.agent.status, "queued");
+            let tx = db.unchecked_transaction().unwrap();
+            let prepared = inspect(
+                &tx,
+                &root,
+                &dir,
+                &store.settings().unwrap(),
+                id,
+                ExecutionStage::Queued,
+            )
+            .unwrap();
+            assert_eq!(prepared.work.revision, rev + 1);
+            assert_eq!(prepared.agent.task_id, task);
+            tx.rollback().unwrap();
+        };
+        admit(&mut store, "session", "task", revision);
+        let mut changed = store.read_work(&work).unwrap();
+        inject(&mut changed);
+        // Keep the SQL header and wire body consistent so decoding cannot mask the guard.
+        assert_eq!(
+            db.execute(
+                "UPDATE works SET revision=?1,body=?2 WHERE id=?3 AND revision=?4",
+                rusqlite::params![
+                    changed.revision,
+                    crate::encode_model(&changed).unwrap(),
+                    &work,
+                    revision + 1
+                ],
+            )
+            .unwrap(),
+            1
+        );
+        let before = admission_snapshot(&db);
+        // Same observer connection detects commits by run_agent even outside
+        // the five tables and selected columns of admission_snapshot.
+        let version = || {
+            db.query_row("PRAGMA main.data_version", [], |row| row.get::<_, i64>(0))
+                .unwrap()
+        };
+        let prior = version();
+        assert!(!marker.try_exists().unwrap());
+        let error = store
+            .run_agent("session")
+            .err()
+            .expect("obsolete order accepted");
+        assert_eq!(error.code(), expected, "{error}");
+        assert!(!marker.try_exists().unwrap());
+        assert_eq!(version(), prior);
+        assert_eq!(admission_snapshot(&db), before);
+
+        let cancelled = store.cancel_queued_agent("session", &mut env).unwrap();
+        assert_eq!(cancelled.status, "interrupted");
+        let current = store.read_work(&work).unwrap().revision;
+        assert!(current >= changed.revision);
+        admit(&mut store, "readmit", "second", current);
+        assert!(!marker.try_exists().unwrap());
+        db.close().unwrap();
+        dir.close().unwrap();
+        store.close().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     /// The actual full queued preflight passes before each injection. Supplying
     /// output observations before permission refuses without mutation; restoring
     /// only the isolated fixture bytes permits the same intention to recover.

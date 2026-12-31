@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "id": "swarm-apex-hamada-direct-decide",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/swarm-identity-contract/**/*",
+    "rust/crates/swarm-wire-json/**/*",
+    "rust/crates/swarm-engine/Cargo.toml",
+    "rust/crates/swarm-engine/src/lib.rs",
+    "rust/crates/swarm-engine/src/recorded_command.rs",
+    "rust/crates/swarm-engine/src/root_schema.rs",
+    "rust/crates/swarm-engine/src/initial_schema_37.sql",
+    "rust/crates/swarm-engine/src/initial_schema_38.sql",
+    "rust/crates/swarm-engine/src/upgrade_37_to_38.sql",
+    "rust/crates/swarm-engine/src/root_store.rs",
+    "rust/crates/swarm-engine/src/root_store/planning_direct_refusal.rs",
+    "rust/crates/swarm-engine/src/planning_decision.rs",
+    "rust/crates/swarm-engine/src/planning_report.rs",
+    "rust/crates/swarm-engine/src/late_decision_relay/**/*",
+    "rust/crates/swarm-engine/tests/hamada_direct_planning_decide.rs",
+    "docs/plans/actions-confiance/SWARM-APEX-HAMADA-R1.md",
+    "docs/en/plans/actions-confiance/SWARM-APEX-HAMADA-R1.md",
+    "tests/fixture_area.py",
+    "tools/verification/recipe.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tools/verification/recipes/swarm-apex-hamada-direct-decide.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "hamada-direct-planning-decide",
+      "command": [
+        "python3",
+        "-B",
+        "tools/verification/build_storage.py",
+        "external-run",
+        "--",
+        "test",
+        "--offline",
+        "--locked",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "-p",
+        "swarm-engine",
+        "--test",
+        "hamada_direct_planning_decide",
+        "--",
+        "--nocapture"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "ld12_schema_37_to_38_readonly_compat_and_atomic_writable_upgrade",
+        "ld12_direct_planning_decide_post_relay_stale_lease_and_revision_conflict_conserved_without_work_mutation",
+        "ld12_direct_planning_decide_non_post_relay_refusals_excluded",
+        "ld12_direct_superseded_refusal_access_control_and_tamper_fence_before_disk",
+        "ld12_direct_superseded_refusal_handoff_idempotent_and_zero_closure",
+        "ld12_direct_superseded_refusal_bridges_to_relay_strict_ml_dsa_65",
+        "ld12_review_regressions_concurrent_v37_upgrade_handoff_conflict_and_report_limit_cleanup",
+        "7 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

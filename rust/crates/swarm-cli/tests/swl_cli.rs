@@ -31,11 +31,14 @@ fn list_show_and_check_describe_the_same_embedded_catalogue() {
 
 #[test]
 fn an_unfinished_campaign_shows_no_result_in_either_language() {
-    let fr = text(&swl(&["show", "SWL_P002_SECOND_ENVOI", "--lang", "fr"]).stdout);
+    let fr = text(&swl(&["show", "SWL_H02_BASE", "--lang", "fr"]).stdout);
     assert!(fr.contains("campagne non finie, aucun résultat à citer"), "{fr}");
     assert!(fr.contains("Réglage: aucun\n") && fr.contains("Recette: aucune\n"), "{fr}");
-    let en = text(&swl(&["show", "SWL_P002_SECOND_ENVOI", "--lang", "en"]).stdout);
+    let en = text(&swl(&["show", "SWL_H02_BASE", "--lang", "en"]).stdout);
     assert!(en.contains("campaign unfinished, no result to quote"), "{en}");
+    // A scenario only declared says so, and never reads as unfinished or measured.
+    let listed = text(&swl(&["show", "SWL_D01_ORIGINE", "--lang", "en"]).stdout);
+    assert!(listed.contains("declared; read any result in Swarm-Lite") && listed.contains("undecided / candidate"), "{listed}");
 }
 
 #[test]
@@ -97,7 +100,8 @@ fn swl_leaves_the_current_root_untouched() {
 /// whatever the order of the arguments.
 #[test]
 fn help_is_specific_and_still_refuses_unused_options() {
-    for (args, words) in [(&["--help"][..], "aucune recette"), (&["-h", "--lang", "en"], "no recipe"), (&["list", "--help"], "aucune recette")] {
+    for (args, words) in [(&["--help", "--lang", "fr"][..], "aucune recette"), (&["-h", "--lang", "en"], "no recipe"),
+        (&["list", "--help", "--lang", "fr"], "aucune recette")] {
         let help = swl(args);
         assert!(help.status.success(), "{args:?}: {}", text(&help.stderr));
         let shown = text(&help.stdout);
