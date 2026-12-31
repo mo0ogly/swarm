@@ -42,13 +42,13 @@
    const tab=button(label,()=>show(i));tab.id='observer-tab-'+i;panel.id='observer-panel-'+i;tab.setAttribute('role','tab');tab.setAttribute('aria-controls',panel.id);panel.setAttribute('role','tabpanel');panel.setAttribute('aria-labelledby',tab.id);
    tab.addEventListener('keydown',event=>{if(['ArrowLeft','ArrowRight'].includes(event.key)){event.preventDefault();show(1-i);panels[1-i].tab.focus()}});tabs.append(tab);return {tab,panel}});
   panels[1].tab.append(pending);
-  function show(index){panels.forEach(({tab,panel},i)=>{tab.setAttribute('aria-selected',String(i===index));tab.tabIndex=i===index?0:-1;panel.hidden=i!==index});refresh.hidden=index===1;if(index===1)admin.load();else if(state.stale)load(true);else status.textContent=''}
+  function show(index){panels.forEach(({tab,panel},i)=>{tab.setAttribute('aria-selected',String(i===index));tab.tabIndex=i===index?0:-1;panel.hidden=i!==index});refresh.hidden=index===1||!work;if(index===1)admin.load();else if(state.stale&&work)load(true);else status.textContent=''}
   show(0);
   dialog.addEventListener('close',()=>{dialog.remove();opener?.focus?.()});
   // "/" reaches the search from anywhere except a text being written.
   dialog.addEventListener('keydown',event=>{if(event.key==='/'&&!/^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)){const box=aside.querySelector('input');if(box?.checkVisibility()){event.preventDefault();box.focus()}}});
   dialog.showModal();title.focus();
-  if(work)load(false);else{status.textContent=tr('Aucune mission sélectionnée.');main.append(codeForm())}
+  if(work)load(false);else{status.textContent=tr('Aucune mission sélectionnée.');aside.hidden=true;refresh.hidden=true;kiosk.dataset.view='detail';main.append(codeForm())}
 
   /** Read again on demand and say which verdicts changed since the last read. */
   async function load(again){

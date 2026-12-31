@@ -28,6 +28,7 @@
   'observer-decision-reason-required':'Indiquez le motif de la décision.',
   'observer-lesson-required':'Écrivez la leçon avant de l’accepter.',
   'preparation-provider-not-configured':'Cette connexion IA n’est plus active.',
+  'preparation-provider-unavailable':'Cette connexion IA n’est plus active.',
   'admin-budget-exhausted':'Le budget « conseil » est épuisé. Un administrateur peut l’augmenter.',
   'observer-advice-disabled-by-deployment':'Les appels à l’IA sont coupés sur cette installation.',
   'blp-preparation-quarantined':'Ce travail est protégé : son contenu ne peut pas sortir vers une IA ou une leçon.',

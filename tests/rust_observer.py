@@ -192,6 +192,15 @@ def run(binary, output, node):
         call(learn, change(action='set_model', model=None))
         call(learn, decide('withdrawn'))
         assert lesson not in used_lessons() and call(ask)['dedicated'] is False
+        # A connection disabled meanwhile is a refusal before sending, not a failure.
+        off = {**link, 'expected_digest': call('/api/v1/providers/connections')['digest'], 'replace_key': False,
+               'connection': {**link['connection'], 'key': '', 'disabled': True}}
+        token = call('/api/v1/providers/connections', off)['preview_token']
+        call('/api/v1/providers/connections', {**off, 'preview': False, 'preview_token': token})
+        call(ask, question, 409)
+        on = {**off, 'expected_digest': call('/api/v1/providers/connections')['digest'], 'connection': {**off['connection'], 'disabled': False}}
+        token = call('/api/v1/providers/connections', on)['preview_token']
+        call('/api/v1/providers/connections', {**on, 'preview': False, 'preview_token': token})
         checks.append('reserved-model-answers-alone')
         sent['prompt_sha256'] = call(ask, question)['prompt_sha256']
         call(ask, {**sent, 'event_id': 'over'}, 409)

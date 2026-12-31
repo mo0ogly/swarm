@@ -45,14 +45,15 @@ Fabrice's request of 30 December 2026: an optional observer, opened on demand, t
 
 | Lot | Content | Requirements | State |
 |---|---|---|---|
-| 0 | This plan and the Obsidian record | — | in progress |
-| 1 | `swarm-observer` library, mechanism catalogue | E1, E2 | library tested; command to do |
-| 2 | Scenario export and import | E3, E8 | to do |
-| 3a | Blockage sheet of a mission and a task | E4, E5 | to do |
-| 3b | Blockage sheet of an agent and analysis of its logs | E4, E6, E9 | to do |
-| 4 | Cockpit panel, local installation | E4 to E6 | to do |
-| 5 | AI on demand | E7, E10 | to do |
-| 6 | Final recipe, real trial on agreement, RETEX | all | to do |
+| 0 | This plan and the Obsidian record | — | done |
+| 1 | `swarm-observer` library, mechanism catalogue, `explain` command | E1, E2 | verified |
+| 2 | Scenario export and import | E3, E8 | verified |
+| 3a | Blockage sheet of a mission and a task | E4, E5 | verified on a test project |
+| 3b | Blockage sheet of an agent and analysis of its logs | E4, E6, E9 | verified on a test project |
+| 4 | Cockpit kiosk: two panes, mechanism drawing, search, keyboard, mobile | E4 to E6, E14 | verified in the browser; not installed |
+| 5 | AI on demand and reserved model | E7, E10, E11 | verified with a local AI double |
+| 5b | Ratings, lessons and administrator screen | E12, E13 | verified |
+| 6 | Installation, real trial on agreement, RETEX | all | waits for Fabrice's validation |
 
 ## Rules
 

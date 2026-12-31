@@ -35,7 +35,7 @@ pub struct LogFindings {
     /// Engine codes quoted in the rows, with the sequence of the latest one.
     pub codes: Vec<(&'static str, i64)>,
     pub repeated: Vec<RepeatedMessage>,
-    /// Latest rows and rows carrying a code, in order.
+    /// Latest rows, and the latest row quoting each code, in order.
     pub excerpts: Vec<LogLine>,
 }
 
@@ -80,18 +80,17 @@ pub fn read_logs(rows: &[LogLine]) -> LogFindings {
     findings.last_at = last.at.clone();
     let mut codes: BTreeMap<&'static str, i64> = BTreeMap::new();
     let mut shapes: BTreeMap<(String, String), (usize, &LogLine)> = BTreeMap::new();
-    for (index, row) in rows.iter().enumerate() {
+    for row in rows {
         *findings.by_kind.entry(row.kind.clone()).or_default() += 1;
-        let quoted = codes_in(&row.message);
-        for code in &quoted {
+        for code in codes_in(&row.message) {
             codes.insert(code, row.seq);
         }
         let seen = shapes.entry((row.kind.clone(), shape(&row.message))).or_insert((0, row));
         *seen = (seen.0 + 1, row);
-        if !quoted.is_empty() || index + LAST_ROWS >= rows.len() {
-            findings.excerpts.push(LogLine { message: short(&row.message, EXCERPT_CHARS), ..row.clone() });
-        }
     }
+    // A looping agent repeats one refusal: its latest row is enough.
+    let kept = rows.iter().enumerate().filter(|(index, row)| index + LAST_ROWS >= rows.len() || codes.values().any(|seq| *seq == row.seq));
+    findings.excerpts = kept.map(|(_, row)| LogLine { message: short(&row.message, EXCERPT_CHARS), ..row.clone() }).collect();
     findings.codes = codes.into_iter().collect();
     findings.codes.sort_by_key(|(_, seq)| std::cmp::Reverse(*seq));
     let mut repeated: Vec<_> = shapes
@@ -124,6 +123,16 @@ mod tests {
         assert_eq!(f.repeated.len(), 1);
         // The row with a code is kept although it is not among the latest.
         assert_eq!(f.excerpts.iter().map(|r| r.seq).collect::<Vec<_>>(), [100, 6, 7, 8, 9, 101]);
+    }
+
+    /// A refusal repeated all over the page keeps one excerpt, not the page.
+    #[test]
+    fn a_looping_refusal_keeps_a_short_sheet() {
+        let mut rows: Vec<_> = (1..=2000).map(|seq| row(seq, "lifecycle", "refused: agent-storage-busy")).collect();
+        rows.extend((2001..=2010).map(|seq| row(seq, "output", "x")));
+        let found = read_logs(&rows);
+        assert_eq!(found.excerpts.iter().map(|l| l.seq).collect::<Vec<_>>(), [2000, 2006, 2007, 2008, 2009, 2010]);
+        assert_eq!(found.repeated[0].count, 2000);
     }
 
     #[test]

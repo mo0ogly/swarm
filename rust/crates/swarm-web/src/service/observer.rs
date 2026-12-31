@@ -71,7 +71,7 @@ pub(super) fn caller_status(operation: &str, cause: &RootStoreError) -> Option<S
         _ if !operation.starts_with("observer-") => None,
         "blp-preparation-quarantined" | "observer-advice-disabled-by-deployment" => Some(StatusCode::FORBIDDEN),
         reader if reader.starts_with("work-reader-") => Some(StatusCode::FORBIDDEN),
-        "preparation-provider-not-configured" | "preparation-root-instance-changed" | "admin-budget-not-configured" | "admin-budget-exhausted"
+        "preparation-provider-not-configured" | "preparation-provider-unavailable" | "preparation-provider-adapter-unported" | "preparation-root-instance-changed" | "admin-budget-not-configured" | "admin-budget-exhausted"
         | "admin-budget-revision-conflict" | "admin-budget-reservation-conflict" => Some(StatusCode::CONFLICT),
         _ => None,
     }
@@ -378,6 +378,7 @@ mod tests {
     fn expected_refusals_have_a_client_status() {
         let status = |operation, code| caller_status(operation, &RootStoreError::Refused(code));
         assert_eq!(status("observer-connection", "preparation-provider-not-configured"), Some(StatusCode::CONFLICT));
+        assert_eq!(status("observer-connection", "preparation-provider-unavailable"), Some(StatusCode::CONFLICT));
         assert_eq!(status("observer-advice-budget", "admin-budget-exhausted"), Some(StatusCode::CONFLICT));
         assert_eq!(status("observer-reader", "work-reader-access-denied"), Some(StatusCode::FORBIDDEN));
         assert_eq!(status("observer-advice", "blp-preparation-quarantined"), Some(StatusCode::FORBIDDEN));

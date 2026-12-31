@@ -45,14 +45,15 @@ Demande de Fabrice du 30 décembre 2026 : un observateur facultatif, ouvert à l
 
 | Lot | Contenu | Exigences | État |
 |---|---|---|---|
-| 0 | Ce plan et le suivi Obsidian | — | en cours |
-| 1 | Bibliothèque `swarm-observer`, catalogue des mécanismes | E1, E2 | bibliothèque testée ; commande à faire |
-| 2 | Export et import des scénarios | E3, E8 | à faire |
-| 3a | Fiche de blocage d'une mission et d'une tâche | E4, E5 | à faire |
-| 3b | Fiche de blocage d'un agent et analyse de ses journaux | E4, E6, E9 | à faire |
-| 4 | Panneau du cockpit, installation locale | E4 à E6 | à faire |
-| 5 | IA à la demande | E7, E10 | à faire |
-| 6 | Recette finale, essai réel sur accord, RETEX | toutes | à faire |
+| 0 | Ce plan et le suivi Obsidian | — | fait |
+| 1 | Bibliothèque `swarm-observer`, catalogue des mécanismes, commande `explain` | E1, E2 | vérifié |
+| 2 | Export et import des scénarios | E3, E8 | vérifié |
+| 3a | Fiche de blocage d'une mission et d'une tâche | E4, E5 | vérifié sur projet d'essai |
+| 3b | Fiche de blocage d'un agent et analyse de ses journaux | E4, E6, E9 | vérifié sur projet d'essai |
+| 4 | Kiosque du cockpit : deux volets, schéma du mécanisme, recherche, clavier, mobile | E4 à E6, E14 | vérifié dans le navigateur ; non installé |
+| 5 | IA à la demande et modèle réservé | E7, E10, E11 | vérifié avec une IA factice locale |
+| 5b | Avis, leçons et écran administrateur | E12, E13 | vérifié |
+| 6 | Installation, essai réel sur accord, RETEX | toutes | attend la validation de Fabrice |
 
 ## Règles
 

@@ -16,6 +16,7 @@
 .observer-status:empty{visibility:hidden}
 .observer-kiosk,.observer-learning{grid-row:3;min-height:0}
 .observer-kiosk{display:grid;grid-template-columns:minmax(250px,320px) minmax(0,1fr)}
+.observer-kiosk:has(>.observer-list[hidden]){grid-template-columns:minmax(0,1fr)}
 .observer-list,.observer-detail,.observer-learning{overflow-y:auto;overflow-wrap:anywhere}
 .observer-list{display:flex;flex-direction:column;gap:12px;padding:16px;border-inline-end:1px solid var(--wattson-ligne);background:var(--wattson-carte-creuse)}
 .observer-subjects{display:grid;gap:8px}

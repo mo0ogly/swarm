@@ -59,6 +59,12 @@ const profiles=[
    }
    await page.keyboard.press('Escape');await page.waitForFunction(()=>!document.querySelector('#observer-dialog'));
    assert.equal(await page.evaluate(()=>document.activeElement.id),'observer-open','focus returns to the entry');
+   // Without a mission the kiosk still explains a code, and a round trip through Learning reads nothing.
+   await page.evaluate(()=>{const host=document.createElement('div');host.innerHTML='<span id=mission-read-mode></span>';document.getElementById('observer-open').remove();document.getElementById('mission-read-mode').remove();document.body.prepend(host);SwarmObserver.mount({selectedWork:()=>''}).click()});
+   await page.waitForFunction(()=>document.querySelector('#observer-dialog [name=code]')?.checkVisibility());
+   const reads=[];page.on('request',r=>{if(/observer\?work/.test(r.url()))reads.push(r.url())});
+   await page.click('#observer-tab-1');await page.waitForSelector('.observer-tiles');await page.click('.observer-form .primary');await page.waitForFunction(()=>/\S/.test(document.querySelector('.observer-status').textContent));await page.click('#observer-tab-0');
+   await page.type('#observer-dialog [name=code]','agent-storage-busy');await page.keyboard.press('Enter');await page.waitForSelector('#observer-dialog [data-source=agent-storage-busy]');await shot('7-no-mission');assert.deepEqual(reads,[]);
    assert.deepEqual(errors,[]);console.log('PASS '+p.name);await page.close();
   }
  }finally{await browser.close()}
