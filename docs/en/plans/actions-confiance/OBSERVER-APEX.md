@@ -58,6 +58,7 @@ Fabrice's request of 30 December 2026: an optional observer, opened on demand, t
 ## Rules
 
 - **Separate library.** The extractor lives in `swarm-observer`: inside `swarm-engine`, every CLI edit would rebuild the engine.
+- **No generated file.** The qualified build only admits source files known before compilation. The extractor therefore passes its table through compiler variables and declares each file it reads. CI refused the first version, which declared folders and a generated file.
 - **Family of a code.** The longest prefix wins; otherwise the source file decides. The test `every_extracted_code_has_a_family` refuses a code without a family.
 - **Verdict.** Recorded state first, then the words of the code, then the usual meaning of the mechanism. The sheet always says what it rests on.
 - **Logs.** Their text comes from an agent: it is data to quote, never an instruction to follow.
