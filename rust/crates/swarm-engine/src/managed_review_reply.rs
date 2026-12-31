@@ -543,6 +543,46 @@ mod tests {
         .is_err());
     }
     #[test]
+    fn managed_reply_preserves_decisive_counterexample_on_failed_criterion() {
+        let objection = concat!(
+            "O1 (open), C1/P1, fixture:revue-r7#observation-2: ",
+            "filters A and B share Sable; a Sable outage disables both."
+        );
+        let mut context = context(2);
+        let task = &mut context.tasks.as_mut().unwrap()[0];
+        task.criteria = Some(vec!["A and B tolerate a single dependency failure".into()]);
+        task.report = objection.into();
+        let catalog = catalog(&context);
+        let mut response = reply(&context, Some(&catalog), "pass");
+        response["tasks"][0]["criteria"][0] =
+            serde_json::json!({"index": 1, "verdict": "fail", "evidence": objection});
+
+        let parse = |response: &serde_json::Value| {
+            parse_managed_review_reply(
+                &crate::encode_model(response).unwrap(),
+                &context,
+                Some(&catalog),
+                limits(),
+                None,
+            )
+        };
+        let parsed = parse(&response).unwrap();
+        assert_eq!(parsed.state, ReviewReplyState::ChangesRequested);
+        let current = parsed.tasks.iter().find(|t| t.task == "current").unwrap();
+        let criteria = current.criteria.as_deref().unwrap();
+        assert_eq!(criteria.len(), 1);
+        assert_eq!(criteria[0].index, 1);
+        assert_eq!(criteria[0].verdict, "fail");
+        assert_eq!(criteria[0].evidence, objection);
+
+        response["tasks"][0]["criteria"][0] = serde_json::json!({"index": 1, "verdict": "fail"});
+        assert!(matches!(
+            parse(&response),
+            Err(E::Refused("managed-review-evidence-form-invalid"))
+        ));
+    }
+
+    #[test]
     fn managed_reply_unknown_remains_changes_and_contract_alone_cannot_prove_implementation() {
         let context = context(2);
         let catalog = catalog(&context);
