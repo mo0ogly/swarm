@@ -409,10 +409,10 @@ mod tests {
             let model = Some(DedicatedModel { connection: connection.into(), model: model.map(str::to_owned) });
             k.apply(Change::SetModel { schema_version: 1, expected_revision: k.revision, model }, "a", "t").map_err(|e| e.code())
         };
-        assert_eq!(set("api-local", Some("glm")), Ok(()));
+        assert_eq!(set("api-local", Some("kiosk-model")), Ok(()));
         assert_eq!(set("codex", None), Err("observer-model-invalid"));
         assert_eq!(set("api-local", Some("a b")), Err("observer-model-invalid"));
-        assert_eq!(k.model.as_ref().unwrap().model.as_deref(), Some("glm"));
+        assert_eq!(k.model.as_ref().unwrap().model.as_deref(), Some("kiosk-model"));
         k.apply(Change::SetModel { schema_version: 1, expected_revision: 1, model: None }, "a", "t").unwrap();
         assert_eq!(k.model, None);
         let decode = |raw: &str| serde_json::from_str::<Change>(raw);

@@ -2,7 +2,7 @@
 
 30 December 2026 · [Français](../../../plans/actions-confiance/OBSERVATEUR-APEX.md) · [APEX method](../../../../.claude/skills/apex/SKILL.md) · [SWL series](SWL-SERIES-APEX-INDEX.md)
 
-Fabrice's request of 30 December 2026: an optional observer, opened on demand, that explains a blockage, says whether it is normal or a defect, and helps the analyst. It must know the Rust mechanisms and every Swarm-Lite scenario, dynamically, and also handle agent blockages and agent logs. Plan approved the same day. On 31 December, Fabrice asked for a model of the kiosk's own, an interface as careful as LIMIER's, learning validated by the administrator, and improvements in waves. Fabrice validates the merge and the installation. This document authorizes no trial with a real model.
+Fabrice's request of 30 December 2026: an optional observer, opened on demand, that explains a blockage, says whether it is normal or a defect, and helps the analyst. It must know the Rust mechanisms and every Swarm-Lite scenario, dynamically, and also handle agent blockages and agent logs. Plan approved the same day. On 31 December, Fabrice asked for a model of the kiosk's own, a careful interface, learning validated by the administrator, and improvements in waves. Fabrice validates the merge and the installation. This document authorizes no trial with a real model.
 
 ## Analysis
 
@@ -65,7 +65,7 @@ Fabrice's request of 30 December 2026: an optional observer, opened on demand, t
 - **Turning the AI on.** It depends on the "advice" budget already in Admin. No `EngineSettings` field or schema number is added, because 57 is contested (Swarm 00's notice of 30 December 2026).
 - **AI call.** It reuses the network client of the connection test (`call_text`), without retry or tool. The answer is not kept.
 - **Work under a confidentiality policy.** Sending is refused: the observer has no classified transport.
-- **Learning.** As in LIMIER, a reader proposes and an administrator decides. The document `.swarm/observer-knowledge.json` is replaced as a whole, under a lock and an expected revision; the engine does not interpret it.
+- **Learning.** A reader proposes and an administrator decides. The document `.swarm/observer-knowledge.json` is replaced as a whole, under a lock and an expected revision; the engine does not interpret it.
 - **Rights.** Rating belongs to `missions.write`; deciding on a lesson or reserving a model belongs to `settings.write`.
 - **SWL catalogue.** It is read, never changed here. The SWL series still owns it.
 
