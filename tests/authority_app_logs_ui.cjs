@@ -115,7 +115,18 @@ if (requestedOutput) fs.mkdirSync(output, {mode: 0o700});
     });
 
     const control = name => '[data-authority-log-' + name + ']';
-    const values = () => page.$$eval(control('results') + ' tbody tr', rows => rows.map(row => row.cells[4].textContent));
+    // read() clears the table before awaiting the response. Wait for its
+    // completion signal on success or error, including valid empty pages.
+    const waitForResults = async () => {
+      const ready = await page.waitForFunction(
+        selector => document.querySelector(selector)?.getAttribute('aria-busy') === 'false',
+        {polling: 'mutation', timeout: 10000}, control('results'));
+      await ready.dispose();
+    };
+    const values = async () => {
+      await waitForResults();
+      return page.$$eval(control('results') + ' tbody tr', rows => rows.map(row => row.cells[4].textContent));
+    };
     const search = control('search');
     const level = control('level');
     const lastRequest = () => page.evaluate(() => window.logRequests.at(-1));
@@ -171,6 +182,7 @@ if (requestedOutput) fs.mkdirSync(output, {mode: 0o700});
     assert.equal((await lastRequest()).snapshot, 'test-snapshot');
     await page.evaluate(() => { window.staleLog = true; });
     await page.click(control('prev-page'));
+    await waitForResults();
     assert.match(await page.$eval(control('status'), e => e.textContent), /authority-log-snapshot-stale/);
     await page.evaluate(() => { window.staleLog = false; });
     await page.type(search, 'draft');
@@ -224,6 +236,7 @@ if (requestedOutput) fs.mkdirSync(output, {mode: 0o700});
 
     await page.evaluate(() => { window.refuseLog = true; });
     await page.$eval(control('refresh'), button => button.click());
+    await waitForResults();
     assert.match(await page.$eval(control('status'), e => e.textContent), /authority-diag-io/);
     assert.deepEqual(await values(), []);
     await page.evaluate(() => { window.refuseLog = false; });
@@ -256,6 +269,7 @@ if (requestedOutput) fs.mkdirSync(output, {mode: 0o700});
     assert.deepEqual(await criteria(), {q: '', level: ''});
     assert.equal(await page.$eval(search, field => field === document.activeElement), true);
     await page.$eval(search, field => { field.value = '<fixture>'; field.form.requestSubmit(); });
+    await waitForResults();
     assert.equal(await page.$$eval(control('results') + ' mark', marks => marks.length), 40);
     assert.equal(await page.$$eval(control('results') + ' fixture', elements => elements.length), 0);
     assert.deepEqual(errors, []);
@@ -350,6 +364,7 @@ if (requestedOutput) fs.mkdirSync(output, {mode: 0o700});
       assert.equal(await page.$eval(control('refresh'), b => b.textContent), lang === 'en' ? 'Refresh' : 'Actualiser');
       assert.equal(await page.$eval(rotationTab, b => b.textContent), lang === 'en' ? 'Rotation and retention' : 'Rotation et rétention');
       await page.$eval(search, field => { field.value = '<long-filter>'.repeat(12); field.form.requestSubmit(); });
+      await waitForResults();
       assert.match(await page.$eval(control('filter-q'), b => b.getAttribute('aria-label')),
         lang === 'en' ? /^Remove filter Search/ : /^Retirer le filtre Recherche/);
       assert.equal(await page.$eval(control('results'), e => e.textContent), lang === 'en' ? 'No matching lines.' : 'Aucune ligne correspondante.');
