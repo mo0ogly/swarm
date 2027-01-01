@@ -9,6 +9,7 @@ publish = false
 test-fixtures = []
 
 [dependencies]
+swarm-hybrid-signature = { path = "../swarm-hybrid-signature" }
 swarm-wire-json = { path = "../swarm-wire-json" }
 swarm-identity-contract = { path = "../swarm-identity-contract" }
 base64 = "=0.22.1"

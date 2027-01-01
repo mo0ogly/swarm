@@ -1,0 +1,184 @@
+{
+  "schema_version": 1,
+  "id": "pq-enrollment-proof-hybrid-v2",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    "rust/crates/swarm-hybrid-signature/Cargo.toml",
+    "rust/crates/swarm-hybrid-signature/src/**/*",
+    "rust/crates/swarm-wire-json/Cargo.toml",
+    "rust/crates/swarm-wire-json/src/**/*",
+    "rust/crates/swarm-identity-contract/Cargo.toml",
+    "rust/crates/swarm-identity-contract/src/**/*",
+    "rust/crates/swarm-linux-identity-channel/Cargo.toml",
+    "rust/crates/swarm-linux-identity-channel/src/**/*",
+    "rust/crates/swarm-enrollment-config/Cargo.toml",
+    "rust/crates/swarm-enrollment-config/src/**/*",
+    "rust/crates/swarm-enrollment-bootstrap/Cargo.toml",
+    "rust/crates/swarm-enrollment-bootstrap/src/**/*",
+    "rust/crates/swarm-enrollment-proof/Cargo.toml",
+    "rust/crates/swarm-enrollment-proof/src/**/*",
+    "rust/crates/swarm-enrollment-proof/tests/proof.rs",
+    "rust/crates/swarm-enrollment-proof/tests/proof_hybrid.rs",
+    "rust/crates/swarm-enrollment-state/Cargo.toml",
+    "rust/crates/swarm-enrollment-state/src/**/*",
+    "rust/crates/swarm-enrollment-state/tests/common/**/*",
+    "rust/crates/swarm-enrollment-state/tests/journal.rs",
+    "rust/crates/swarm-enrollment-state/tests/journal_hybrid_proof.rs",
+    "rust/crates/swarm-enrollment-authority/Cargo.toml",
+    "rust/crates/swarm-enrollment-authority/src/**/*",
+    "rust/crates/swarm-enrollment-authority/tests/common/**/*",
+    "rust/crates/swarm-enrollment-authority/tests/authority.rs",
+    "rust/crates/swarm-enrollment-authority/tests/publication.rs",
+    "rust/crates/swarm-enrollment-authority/tests/publication_hybrid.rs",
+    "tests/fixture_area.py",
+    "version_history.json",
+    "docs/plans/actions-confiance/SWARM-ENROLLMENT-PROOF-HYBRID-V2.md",
+    "docs/en/plans/actions-confiance/SWARM-ENROLLMENT-PROOF-HYBRID-V2.md",
+    "tools/verification/recipe.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "tools/verification/recipes/pq-enrollment-proof-hybrid-v2.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "proof-hybrid-v2",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-enrollment-proof",
+        "--test",
+        "proof_hybrid"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test hybrid_key_validation_rejects_classical_only_ml_dsa_only_and_malformed_keys ... ok",
+        "test hybrid_round_trip_owns_data_and_rejects_replay_and_wrong_owner ... ok",
+        "test hybrid_refuses_single_algorithm_bit_flips_and_mismatched_bytes_without_spending ... ok",
+        "test sign_response_hybrid_rejects_v1_wrong_key_and_bad_nonce ... ok",
+        "test hybrid_clones_share_consumption_with_exactly_one_concurrent_success ... ok",
+        "test result: ok. 5 passed; 0 failed; 0 ignored"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "journal-hybrid-proof",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-enrollment-state",
+        "--test",
+        "journal_hybrid_proof"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test paired_journal_signs_active_hybrid_response_and_refuses_downgrades_and_revocations ... ok",
+        "test result: ok. 1 passed; 0 failed; 0 ignored"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "publication-hybrid-e2e",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-enrollment-authority",
+        "--test",
+        "publication_hybrid"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test hybrid_publication_end_to_end_verifies_valid_pair_and_refuses_degraded_and_revoked ... ok",
+        "test result: ok. 1 passed; 0 failed; 0 ignored"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "legacy-proof-v1-regression",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-enrollment-proof",
+        "--test",
+        "proof"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test signature_round_trip_owns_payload_and_request_and_rejects_replay ... ok",
+        "test result: ok. 11 passed; 0 failed; 0 ignored"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "legacy-journal-sign-active-regression",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-enrollment-state",
+        "--test",
+        "journal",
+        "signed_active_empty_body_and_historical_signature",
+        "--",
+        "--exact"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test signed_active_empty_body_and_historical_signature ... ok",
+        "test result: ok. 1 passed; 0 failed; 0 ignored"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "legacy-authority-and-publication-regression",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-enrollment-authority",
+        "--test",
+        "authority",
+        "--test",
+        "publication"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test authenticated_consumer_requires_exact_document_and_explicit_session ... ok",
+        "test result: ok. 10 passed; 0 failed; 0 ignored",
+        "test result: ok. 8 passed; 0 failed; 0 ignored"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

@@ -50,7 +50,7 @@ pub mod startup;
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, fmt};
-use swarm_enrollment_proof::Statement;
+use swarm_enrollment_proof::{HybridStatement, Statement, PROTOCOL_HYBRID};
 use swarm_enrollment_state::{decode_active_reply, sign_change, Head};
 use swarm_identity_contract::{digest, text, Permission, Principal, Scope};
 use swarm_wire_json as wire;
@@ -200,7 +200,6 @@ pub fn sign_enrollment(
     let body = enrollment_body(project, base, document)?;
     sign_change(key, project, base, "enroll", &document.enrollment_id, &body).map_err(Error::State)
 }
-#[cfg(target_os = "linux")]
 /// Sign a strict business enrollment after validating its generation and project.
 pub fn sign_enrollment_paired(
     key: &swarm_hybrid_signature::SigningKey,
@@ -227,6 +226,39 @@ pub fn decode_active(
     expected: &Expected,
     at: OffsetDateTime,
 ) -> Result<Document, Error> {
+    let r = statement.request();
+    decode_active_inner(&r, &statement.payload(), expected, at)
+}
+
+/// Check bytes authenticated by a mandatory Ed25519 + ML-DSA-65
+/// [`HybridStatement`] (`swarm-enrollment-statement-v2`) against independent
+/// context and explicit observation time.
+///
+/// Preconditions: `statement` must come from `HybridVerifier::verify`;
+/// `statement.request().protocol` must equal `swarm-enrollment-statement-v2`.
+/// Errors: [`Error::Binding`], [`Error::DocumentFrame`], [`Error::Document`],
+/// or [`Error::Inactive`].
+/// Effects: pure validation; does not reread storage.
+/// Limits: an old verified statement and old expected head can still decode
+/// after a later revocation; final-use freshness belongs to the protected flow.
+pub fn decode_active_hybrid(
+    statement: &HybridStatement,
+    expected: &Expected,
+    at: OffsetDateTime,
+) -> Result<Document, Error> {
+    let r = statement.request();
+    if r.protocol != PROTOCOL_HYBRID {
+        return Err(Error::Binding);
+    }
+    decode_active_inner(&r, &statement.payload(), expected, at)
+}
+
+fn decode_active_inner(
+    r: &swarm_enrollment_proof::Request,
+    payload: &[u8],
+    expected: &Expected,
+    at: OffsetDateTime,
+) -> Result<Document, Error> {
     if expected.head.sequence <= 0
         || !digest(expected.head.digest.as_bytes())
         || !text(expected.enrollment_id.as_bytes())
@@ -241,11 +273,10 @@ pub fn decode_active(
     {
         return Err(Error::Binding);
     }
-    let r = statement.request();
     if r.project_digest != expected.project_digest || r.request_digest != expected.request_digest {
         return Err(Error::Binding);
     }
-    let active = decode_active_reply(&statement.payload()).map_err(Error::DocumentFrame)?;
+    let active = decode_active_reply(payload).map_err(Error::DocumentFrame)?;
     if active.head != expected.head
         || active.record.id != expected.enrollment_id
         || active.record.enrolled_sequence != expected.generation
