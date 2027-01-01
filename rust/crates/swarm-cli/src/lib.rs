@@ -166,6 +166,9 @@ pub enum CliError {
     WebTicket(Box<swarm_engine::WebTicketError>),
     /// Refusal of the embedded SWL_ catalogue or of a module lookup.
     Swl(Box<swarm_engine::SwlCatalogueError>),
+    /// Observer refusal; its original cause is retained.
+    #[cfg(target_os = "linux")]
+    Observer(Box<swarm_observer::ObserverError>),
     /// Typed late-decision relay/revocation/metrics error preserving underlying causes.
     #[cfg(target_os = "linux")]
     LateDecision(Box<swarm_engine::LateDecisionError>),
@@ -411,6 +414,8 @@ impl CliError {
             #[cfg(target_os = "linux")]
             Self::LateDecisionInput(_) => "late-decision-request-invalid",
             Self::Swl(e) => e.code(),
+            #[cfg(target_os = "linux")]
+            Self::Observer(e) => e.code(),
             Self::Input(_) => "input-unavailable",
             Self::CommandInput(e) => e.code(),
             Self::RootCleanup { .. } => "root-cleanup",
@@ -519,6 +524,8 @@ impl CliError {
             #[cfg(target_os = "linux")]
             Self::LateDecisionInput(_) => "late-decision: invalid request JSON document".into(),
             Self::Swl(e) => e.to_string(),
+            #[cfg(target_os = "linux")]
+            Self::Observer(e) => e.to_string(),
             Self::Input(e) => format!("input failed ({:?}, errno {:?})",e.kind(),e.raw_os_error()),
             Self::CommandInput(e)=>e.to_string(),
             Self::AuxiliaryState{primary,effects,english}=>{
@@ -598,6 +605,8 @@ impl std::error::Error for CliError {
             #[cfg(target_os = "linux")]
             Self::LateDecisionInput(e) => Some(e),
             Self::Swl(e) => Some(e.as_ref()),
+            #[cfg(target_os = "linux")]
+            Self::Observer(e) => Some(e.as_ref()),
             Self::Input(e) => Some(e),
             Self::CommandInput(e) => Some(e),
             Self::RootCleanup { primary, .. } => Some(primary.as_ref()),
@@ -710,7 +719,7 @@ fn parse(args: &[String], environment_language: &str) -> Result<Arguments, CliEr
                 result.help = true;
                 // `swl` has its own help: keep reading, so that its unused
                 // options are refused whatever the order of the arguments.
-                if result.pos.first().is_some_and(|p| p == "swl") { continue; }
+                if result.pos.first().is_some_and(|p| p == "swl" || p == "observer") { continue; }
                 return Ok(result);
             }
             "--root" | "--input" | "--output" | "--task" | "--phase" | "--server" => {
@@ -753,6 +762,8 @@ fn closed_identity_options(flags:&[String])->bool {
 }
 mod version;
 mod swl;
+#[cfg(target_os = "linux")]
+mod observer;
 mod trust;
 mod protection;
 mod agent;
@@ -838,6 +849,11 @@ fn execute(
     // below are read, so this command creates no directory and depends on no Root.
     if a.pos.first().is_some_and(|op| op == "swl") {
         return swl::execute(a, out);
+    }
+    // Compiled knowledge only, like `swl`: no Root is needed.
+    #[cfg(target_os = "linux")]
+    if a.pos.first().is_some_and(|op| op == "observer") && (a.help || a.pos.get(1).is_some_and(|op| op == "explain")) {
+        return observer::knowledge(a, out);
     }
     // Saved v51 temporary directory: exported as TMPDIR before any thread or
     // child starts, so nothing this command (or `web`) spawns falls back to /tmp.
@@ -948,6 +964,8 @@ fn execute(
             else if a.pos.get(1).is_some_and(|s|s=="approval-web") {paea_approval_web::execute(a,out)}
             else {paea::execute(a,out)};
     }
+    #[cfg(target_os = "linux")]
+    if a.pos[0] == "observer" {return observer::execute(a,out);}
     #[cfg(target_os = "linux")]
     if a.pos[0] == "logs" {return log_query::execute(a,out);}
     #[cfg(target_os="linux")]

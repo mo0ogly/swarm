@@ -371,6 +371,7 @@
   readModeButton.addEventListener('click',()=>{const u=new URL(location.href);u.searchParams.set('read',current?.readMode==='history'?'current':'history');history.replaceState(null,'',u);select(selected)});
   globalThis.SwarmWorkbench?.mount();
   instructions=document.createElement('div');instructions.id='native-instruction-history';$('conduite-plan').after(instructions);
+  SwarmObserver.mount({selectedWork:()=>selected});
   resumePanel=SwarmNativeResume.mount();
   logsPanel=SwarmNativeLogs.mount();
   SwarmNativePricing.enable();
