@@ -93,15 +93,16 @@ def discard_candidate(source, candidate):
 
 
 @contextlib.contextmanager
-def held(source, path):
+def held(source, path, *, writable=False):
     """Hold the admitted volume and one directory open; yield a recheck.
 
     The descriptors make an ordinary unmount fail while children run. The recheck
     admits the volume again and compares both directories with the held ones, so a
-    caller can refuse before publishing. This is no protection against a forced or
-    lazy unmount between two checks.
+    caller can refuse before publishing. `writable` also requires, each time, write
+    access and the free reserve; leave it off only to read retained receipts. This
+    is no protection against a forced or lazy unmount between two checks.
     """
-    mount, path = admitted_evidence(source, path)
+    mount, path = admitted_evidence(source, path, writable=writable)
     descriptors = []
     try:
         for folder in (mount, path):
@@ -109,7 +110,7 @@ def held(source, path):
 
         def check():
             """Refuse a volume or directory that changed since it was opened."""
-            admitted_evidence(source, path)
+            admitted_evidence(source, path, writable=writable)
             for folder, descriptor in descriptors:
                 if not os.path.samestat(os.fstat(descriptor), folder.stat()):
                     raise ValueError(f'delivery-evidence-changed: {folder}')
@@ -211,34 +212,88 @@ def protected_candidate(source, candidate):
     return False
 
 
-def retire_previous(source, binary, previous, current, publish):
-    """Retire only the preceding candidate owned by this format after commit.
+def staged_candidate(binary, path):
+    """Tell whether a path is a launcher candidate staged beside this binary."""
+    return (path != binary and path.parent == binary.parent
+            and re.fullmatch(re.escape(binary.name)+r'[.]candidate-[a-z0-9_]{8}', path.name) is not None)
 
-    Publish an external restoration receipt before unlinking. Keep legacy,
-    changed, protected or busy candidates. Caller holds the launcher lock.
-    A filesystem error after unlink is recorded as an uncertain retirement.
+
+def unretired(binary, record):
+    """List the staged candidates that a replaced record still answers for.
+
+    The new record carries this list, so a candidate refused after publication is
+    not forgotten: the next accepted delivery retires them all. Entries whose file
+    is gone are dropped, which bounds the list. Reads metadata, removes nothing.
     """
-    if not previous or previous.get('delivery_storage') != 'external-v1':
-        return
+    rows = {}
+    older = (record or {}).get('superseded')
+    for entry in [record, *(older if isinstance(older, list) else [])]:
+        artifact = entry.get('artifact') if isinstance(entry, dict) else None
+        if isinstance(artifact, str) and staged_candidate(binary, Path(artifact)) and os.path.lexists(artifact):
+            rows.setdefault(artifact, {key: entry[key] for key in (
+                'artifact', 'binary_sha256', 'evidence', 'build_result', 'delivery_storage') if key in entry})
+    return list(rows.values())
+
+
+def retire_previous(source, binary, previous, current, publish):
+    """Retire one superseded candidate that its frozen image can restore.
+
+    Call it once the successor is accepted, under the launcher lock. The image is
+    read from the external receipts, or from the checkout cache for a local one.
+    Keep any candidate that is changed, protected, busy or not restorable. For an
+    external successor its receipt directory stays open, and is checked again
+    before each write and before the removal; an unavailable volume keeps the
+    candidate and writes nothing. Return the outcome, or None when the file is
+    already gone: `status` says whether the file was removed, `reason` why not, and
+    `receipt_error` that only the final receipt is missing.
+    """
     path = Path(previous['artifact'])
-    if (path == Path(current['artifact']) or path == binary or path.parent != binary.parent
-            or not re.fullmatch(re.escape(binary.name)+r'[.]candidate-[a-z0-9_]{8}', path.name)):
-        return
-    receipt = Path(current['evidence'])/'superseded-prepared.json'
+    if path == Path(current['artifact']) or not staged_candidate(binary, path) or not os.path.lexists(path):
+        return None
+    receipts = Path(current['evidence'])
+    label = 'superseded-'+path.name.rpartition('-')[2]
     report = {'previous': previous, 'candidate': str(path), 'status': 'retained'}
+    hold = (held(source, receipts, writable=True) if current.get('delivery_storage') == 'external-v1'
+            else contextlib.nullcontext(lambda: None))
+    with contextlib.ExitStack() as stack:
+        try:
+            recheck = stack.enter_context(hold)
+        except (OSError, ValueError) as error:
+            report['reason'] = str(error)
+            return report
+        _retire(source, path, previous, current, publish, recheck, receipts/(label+'-prepared.json'), report)
+        try:
+            recheck()
+            publish(receipts/(label+'-outcome.json'), json.dumps(report, indent=2)+'\n')
+        except (OSError, ValueError) as error:
+            report['receipt_error'] = str(error)
+    return report
+
+
+def _retire(source, path, previous, current, publish, recheck, receipt, report):
+    """Verify, record and remove one candidate; describe the result in `report`.
+
+    An error after the removal is an uncertain durability, never a retention.
+    """
     removed = False
     try:
-        evidence = Path(previous['evidence']).resolve()
-        admitted_evidence(source, evidence)
-        step = previous.get('build_result', 'build')
-        if step not in ('build','corrected-number'):
-            raise ValueError('superseded-build-result-invalid')
         if not re.fullmatch('[0-9a-f]{64}', previous['binary_sha256']):
             raise ValueError('superseded-archive-hash-invalid')
-        frozen = evidence/step/'profile'/('swarm-rust-'+previous['binary_sha256'])
+        name = 'swarm-rust-'+previous['binary_sha256']
+        if previous.get('delivery_storage') == 'external-v1':
+            evidence = Path(previous['evidence']).resolve()
+            admitted_evidence(source, evidence)
+            step = previous.get('build_result', 'build')
+            if step not in ('build','corrected-number'):
+                raise ValueError('superseded-build-result-invalid')
+            frozen = evidence/step/'profile'/name
+            device = evidence.stat().st_dev
+        else:
+            frozen = source.resolve()/'.cache/rust-migration-binaries'/name
+            device = source.stat().st_dev
         with frozen.open('rb') as stream:
             digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-        if frozen.resolve() != frozen or frozen.stat().st_dev != evidence.stat().st_dev or digest != previous['binary_sha256']:
+        if frozen.resolve() != frozen or frozen.stat().st_dev != device or digest != previous['binary_sha256']:
             raise ValueError('superseded-archive-mismatch')
         report['restorable_from'] = str(frozen)
         s = path.lstat()
@@ -248,6 +303,7 @@ def retire_previous(source, binary, previous, current, publish):
         with path.open('rb') as stream:
             if hashlib.file_digest(stream, 'sha256').hexdigest() != digest:
                 raise ValueError('superseded-candidate-hash-mismatch')
+        recheck()
         publish(receipt, json.dumps({**report, 'status':'verified-before-removal'}, indent=2)+'\n')
         if protected_candidate(source, path):
             raise ValueError('superseded-candidate-referenced-by-worktree')
@@ -262,6 +318,7 @@ def retire_previous(source, binary, previous, current, publish):
             if (json.loads((source/'deploy/local-build.json').read_bytes()) != current
                     or broken or fcntl.fcntl(fd, fcntl.F_GETLEASE) != fcntl.F_WRLCK):
                 raise ValueError('superseded-candidate-still-in-use')
+            recheck()
             path.unlink()
             removed = True
             parent = os.open(path.parent, os.O_DIRECTORY)
@@ -273,4 +330,3 @@ def retire_previous(source, binary, previous, current, publish):
         report['status'] = 'retired'
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         report.update(status='retirement-durability-unknown' if removed else 'retained', reason=str(error))
-    publish(receipt.with_name('superseded-outcome.json'), json.dumps(report, indent=2)+'\n')

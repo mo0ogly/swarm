@@ -130,7 +130,7 @@ def main(argv=None):
     with refusal before any build or write, or .cache/local-delivery for a clone
     without a declared volume; that notice uses stderr, stdout stays JSON. The
     target and the preceding record are the ones swarm.sh uses; --target-dir wins.
-    The volume stays open until the output is published. Overlapping
+    The volume stays open, and is admitted again for writing before the output. Overlapping
     --output and --install-candidate paths are refused before building.
     Explicit qualification paths remain supported. Build failures precede output
     publication. Publication/chmod/durability errors may leave new output visible;
@@ -153,7 +153,7 @@ def main(argv=None):
         target=storage.selected_target(root,a.target_dir)
         if proof_dir is None and storage.external_required(root,target,storage.recorded_delivery(root)):
             evidence=storage.create_evidence(root,target);proof_dir=evidence/'build'
-            volume=storage.held(root,evidence)
+            volume=storage.held(root,evidence,writable=True)
         elif proof_dir is None:
             base=root/'.cache/local-delivery';base.mkdir(parents=True,exist_ok=True)
             proof_dir=Path(tempfile.mkdtemp(prefix='build-sh-',dir=base))/'build'

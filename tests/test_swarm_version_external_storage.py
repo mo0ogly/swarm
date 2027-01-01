@@ -64,6 +64,8 @@ class Launcher:
         self.builds = []
         self.probes = []
         self.late_change = False
+        self.writable = True
+        self.during_build = None
 
     def declare(self):
         """Declare the volume as the operator does; here it is not a mount point."""
@@ -97,6 +99,8 @@ class Launcher:
         built = {'status': 'VERIFIED_NATIVE_CANDIDATE', 'binary': str(frozen), 'sha256': digest,
                  'profile': str(profile / 'result.json'), 'metadata': metadata, 'metadata_sha256': digest}
         publish(out / 'result.json', json.dumps(built))
+        if self.during_build:
+            self.during_build(out.parent)
         return built
 
     def inputs(self):
@@ -136,6 +140,8 @@ class Launcher:
             path = self.volume / 'swarm-evidence' if path is None else Path(path)
             if not path.is_relative_to(self.volume):
                 raise ValueError(f'delivery-evidence-outside-external-volume: {path}')
+            if writable and not self.writable:
+                raise PermissionError(f'delivery-evidence-not-writable: {path}')
             return self.volume, path
 
         with contextlib.ExitStack() as stack:
@@ -166,7 +172,7 @@ class Launcher:
                               '--install-candidate', str(self.root / 'bin/built'), *extra])
         return out.getvalue(), err.getvalue()
 
-    def launch_build(self, drift=False):
+    def launch_build(self, drift=False, mounted=True):
         """Run the real `swarm.sh build` caller beside an inert owned server.
 
         Only process ownership and the version observations are doubled. `drift`
@@ -175,13 +181,17 @@ class Launcher:
         seen = ({'binary': {'version': 'v0.0.1-dev.1'}}, sha(self.binary))
         after = (seen[0], 'f' * 64) if drift else seen
         argv = ['swarm_local.py', 'build', '--root', str(self.home / 'project'), '--binary', str(self.binary)]
-        with self.doubles(mounted=True), contextlib.ExitStack() as stack:
+        with self.doubles(mounted), contextlib.ExitStack() as stack:
             stack.enter_context(patch.object(local, 'SOURCE', self.root))
             stack.enter_context(patch.object(local, 'owned', return_value=True))
             stack.enter_context(patch.object(local, 'owned_running_version', side_effect=[seen, after]))
             stack.enter_context(patch.object(local.os, 'umask'))
             stack.enter_context(patch.object(sys, 'argv', argv))
             return local.main()
+
+    def staged(self):
+        """List the local candidates waiting next to the installed image."""
+        return sorted(p for p in self.binary.parent.iterdir() if '.candidate-' in p.name)
 
     def record(self):
         """Read the published delivery record."""
@@ -409,8 +419,8 @@ class ExternalStorage(unittest.TestCase):
         self.assertEqual((first.read_bytes(), second.read_bytes()), (b'IMAGE-0', b'IMAGE-1'))
         fixture.revision = 2
         self.assertEqual(fixture.launch_build(), 0)
-        self.assertFalse(second.exists())
-        self.assertEqual(Path(fixture.record()['artifact']).read_bytes(), b'IMAGE-2')
+        self.assertEqual(fixture.staged(), [Path(fixture.record()['artifact'])])
+        self.assertEqual(fixture.staged()[0].read_bytes(), b'IMAGE-2')
         self.assertEqual(fixture.binary.read_bytes(), b'INSTALLED')
 
     def test_retirement_failure_does_not_fail_an_accepted_delivery(self):
@@ -436,9 +446,10 @@ class ExternalStorage(unittest.TestCase):
         image = Path(previous['evidence']) / 'build/profile' / ('swarm-rust-' + previous['binary_sha256'])
         image.write_bytes(b'ALTERED')
         with fixture.doubles(mounted=True):
-            version.retire_superseded(fixture.root, fixture.binary, previous, state)
+            outcome, = version.retire_superseded(fixture.root, fixture.binary, state)
         self.assertEqual(Path(previous['artifact']).read_bytes(), b'IMAGE-0')
-        outcome = json.loads((Path(fixture.record()['evidence']) / 'superseded-outcome.json').read_bytes())
+        written, = Path(state['evidence']).glob('superseded-*-outcome.json')
+        self.assertEqual(json.loads(written.read_bytes()), outcome)
         self.assertEqual((outcome['status'], outcome['reason']), ('retained', 'superseded-archive-mismatch'))
 
     def test_reference_check_resolves_links_and_refuses_a_malformed_neighbour(self):
@@ -536,6 +547,140 @@ class ExternalStorage(unittest.TestCase):
         fixture.target = fixture.volume / 'target'
         _, state = fixture.prepare(mounted=True)
         self.assertTrue(Path(state['evidence']).is_relative_to(fixture.volume))
+
+    def test_refused_candidates_are_all_retired_by_the_next_acceptance(self):
+        """Repeated late refusals cannot fill the local disk, in either mode."""
+        for mounted in (True, False):
+            with self.subTest(external=mounted), tempfile.TemporaryDirectory(dir=fixture_area()) as area:
+                fixture = Launcher(Path(area))
+                if mounted:
+                    fixture.declare()
+                else:
+                    fixture.target = fixture.root / '.cache/rust-build-local'
+                fixture.launch_build(mounted=mounted)
+                for fixture.revision in (1, 2, 3):
+                    with self.assertRaisesRegex(RuntimeError, 'Active engine image changed'):
+                        fixture.launch_build(drift=True, mounted=mounted)
+                self.assertEqual(len(fixture.staged()), 4)
+                # The refused image itself is accepted later, without a new build.
+                self.assertEqual(fixture.launch_build(mounted=mounted), 0)
+                self.assertEqual(len(fixture.builds), 4)
+                self.assertEqual([p.read_bytes() for p in fixture.staged()], [b'IMAGE-3'])
+
+    def test_volume_no_longer_writable_refuses_before_any_publication(self):
+        """Read-only or below its reserve at the end is a refusal on all three paths."""
+        fixture = self.fixture
+        fixture.declare()
+        _, state = fixture.prepare(mounted=True)
+        before = (fixture.root / 'deploy/local-build.json').read_bytes()
+        staged = fixture.staged()
+
+        def freeze(*_args, **_kwargs):
+            """Make the volume refuse writes from now on."""
+            fixture.writable = False
+
+        fixture.revision = 1
+        runs = {
+            'prepare': lambda: version.prepare(fixture.root, fixture.binary),
+            'prepared-build': lambda: version.prepare_recorded(fixture.root, fixture.binary, state['binary_sha256'])}
+        for name, run in runs.items():
+            fixture.writable = True
+            with self.subTest(path=name), fixture.doubles(mounted=True):
+                with patch.object(version, 'verify_candidate', side_effect=freeze):
+                    with self.assertRaisesRegex(PermissionError, 'delivery-evidence-not-writable'):
+                        run()
+                self.assertEqual(fixture.staged(), staged)
+                self.assertEqual((fixture.root / 'deploy/local-build.json').read_bytes(), before)
+        fixture.writable, fixture.during_build = True, freeze
+        with self.assertRaisesRegex(PermissionError, 'delivery-evidence-not-writable'):
+            fixture.build_sh(mounted=True)
+        self.assertFalse((fixture.root / 'bin/built').exists())
+        fixture.writable, fixture.during_build = True, None
+        fixture.build_sh(mounted=True)
+        self.assertEqual(fixture.prepare(mounted=True)[0].read_bytes(), b'IMAGE-1')
+
+    def test_build_sh_holds_the_same_volume_and_directory(self):
+        """A replaced receipt directory is refused, and both stay open meanwhile."""
+        fixture = self.fixture
+        fixture.declare()
+        held = set()
+
+        def observe(evidence):
+            """List this process's descriptors, then replace the directory by name."""
+            for name in os.listdir('/proc/self/fd'):
+                with contextlib.suppress(OSError):
+                    held.add(os.readlink('/proc/self/fd/' + name))
+            self.assertLessEqual({str(fixture.volume), str(evidence)}, held)
+            evidence.rename(evidence.with_name('moved'))
+            evidence.mkdir()
+
+        fixture.during_build = observe
+        with self.assertRaisesRegex(ValueError, 'delivery-evidence-changed'):
+            fixture.build_sh(mounted=True)
+        self.assertFalse((fixture.root / 'bin/built').exists())
+
+    def test_unknown_record_schema_keeps_the_external_requirement(self):
+        """Numbering may ignore a record; the storage rule may not."""
+        fixture = self.fixture
+        fixture.declare()
+        _, state = fixture.prepare(mounted=True)
+        publish(fixture.root / 'deploy/local-build.json', json.dumps({**state, 'schema_version': 3}))
+        fixture.policy.unlink()
+        fixture.target = fixture.root / '.cache/rust-build-local'
+        for run in (fixture.prepare, fixture.build_sh):
+            with self.subTest(run=run.__name__), self.assertRaises(FileNotFoundError):
+                run()
+        self.assertEqual(len(fixture.builds), 1)
+        self.assertFalse((fixture.root / '.cache').exists())
+
+    def test_receipts_are_read_only_below_swarm_evidence(self):
+        """Receipts moved elsewhere on the volume are not the recorded ones."""
+        fixture = self.fixture
+        fixture.declare()
+        _, state = fixture.prepare(mounted=True)
+        moved = fixture.volume / 'elsewhere'
+        Path(state['evidence']).rename(moved)
+        text = json.dumps(state).replace(state['evidence'], str(moved))
+        publish(fixture.root / 'deploy/local-build.json', text)
+        for path in (moved / 'build/result.json', moved / 'build/profile/result.json'):
+            publish(path, path.read_text().replace(state['evidence'], str(moved)))
+        with fixture.doubles(mounted=True):
+            with self.assertRaisesRegex(ValueError, 'prepared-build-evidence-outside-source'):
+                version._read_prepared(fixture.root, state['binary_sha256'])
+
+    def test_retirement_reports_what_really_happened(self):
+        """Volume gone: nothing written or removed. Last receipt lost: said as such."""
+        for case, kept, message in (
+                ('volume', True, 'Ancien candidat conservé'),
+                ('receipt', False, 'Ancien candidat retiré, reçu final non écrit'),
+                ('damaged', True, 'Retrait de l’ancien candidat interrompu')):
+            with self.subTest(case=case), tempfile.TemporaryDirectory(dir=fixture_area()) as area:
+                fixture = Launcher(Path(area))
+                fixture.declare()
+                first, _ = fixture.prepare(mounted=True)
+                fixture.revision = 1
+                _, state = fixture.prepare(mounted=True)
+                if case == 'damaged':
+                    state['superseded'] = [{'artifact': str(first)}]
+                    publish(fixture.root / 'deploy/local-build.json', json.dumps(state))
+
+                def failing(path, value):
+                    """Lose only the final retirement receipt."""
+                    if case == 'receipt' and Path(path).name.endswith('-outcome.json'):
+                        raise OSError('receipt write failed')
+                    publish(path, value)
+
+                errors = io.StringIO()
+                with fixture.doubles(mounted=True):
+                    fixture.writable = case != 'volume'
+                    profile = version.native_builder(fixture.root).profile
+                    with patch.object(profile, 'publish', failing), patch.object(local, 'SOURCE', fixture.root):
+                        with contextlib.redirect_stderr(errors):
+                            local.retire_accepted(fixture.binary, state)
+                self.assertEqual(first.exists(), kept)
+                self.assertIn(message, errors.getvalue())
+                receipts = list(Path(state['evidence']).glob('superseded-*'))
+                self.assertEqual(len(receipts), {'volume': 0, 'receipt': 1, 'damaged': 0}[case])
 
     def test_undeclared_volume_keeps_local_preparation_and_says_so(self):
         """A public clone without a declared volume still builds in its own cache."""

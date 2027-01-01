@@ -227,15 +227,11 @@ def main():
             return 0
         if args.prepared_build and not source_binary:parser.error("--prepared-build exige le chemin binaire source géré")
         prepared = None
-        superseded = None
         if args.action == "build" or source_binary and (args.action == "restart" or args.action == "start" and (not running or args.prepared_build)):
             (SOURCE / "deploy").mkdir(parents=True, exist_ok=True)
             build_lock = stack.enter_context((SOURCE / "deploy/.local-build.lock").open("a"))
             fcntl.flock(build_lock, fcntl.LOCK_EX)
             pre = pre_sha = None
-            if not args.prepared_build:
-                # Read under the build lock: the record this preparation may replace.
-                superseded = delivery_storage_module().recorded_delivery(SOURCE)
             if args.prepared_build:
                 prepared,selected = prepare_recorded(SOURCE,binary,args.prepared_build)
             elif running:
@@ -299,7 +295,7 @@ def main():
                 prepared.replace(binary)
             elif running:
                 print("Candidat prêt ; restart l’installera après arrêt du seul serveur géré.")
-            retire_accepted(binary, superseded, selected)
+            retire_accepted(binary, selected)
             return 0
         if args.action == "open" and not running:
             raise RuntimeError("Serveur absent : ./swarm.sh start")
@@ -356,8 +352,8 @@ def main():
             temporary = state_path.with_suffix(".tmp")
             temporary.write_text(json.dumps(state))
             temporary.replace(state_path)
-        if superseded is not None:
-            retire_accepted(binary, superseded, selected)
+        if prepared is not None:
+            retire_accepted(binary, selected)
         try:
             front = authority_front(binary, root)
         except RuntimeError as error:
@@ -375,16 +371,25 @@ def main():
     return 0
 
 
-def retire_accepted(binary, superseded, selected):
-    """Retire the superseded candidate after acceptance, never failing the delivery.
+def retire_accepted(binary, selected):
+    """Retire superseded candidates after acceptance, never failing the delivery.
 
-    The new candidate is already installed or ready at this point. A cleanup
-    error only leaves an extra local file, so it is reported on stderr.
+    The new candidate is already installed or ready at this point, and cleanup
+    only concerns extra local files. Whatever goes wrong is therefore reported on
+    stderr, with what really happened to the file, instead of being raised.
     """
     try:
-        retire_superseded(SOURCE, binary, superseded, selected)
-    except (OSError, ValueError) as error:
-        print("Avertissement : ancien candidat non retiré : " + str(error), file=sys.stderr)
+        outcomes = retire_superseded(SOURCE, binary, selected)
+    except Exception as error:
+        print(f"Avertissement : Retrait de l’ancien candidat interrompu ({type(error).__name__} : {error}).", file=sys.stderr)
+        return
+    for row in outcomes:
+        if row["status"] == "retained":
+            print(f"Avertissement : Ancien candidat conservé : {row['candidate']} ({row['reason']}).", file=sys.stderr)
+        elif row["status"] != "retired":
+            print(f"Avertissement : Ancien candidat retiré, durabilité non confirmée : {row['candidate']} ({row['reason']}).", file=sys.stderr)
+        if "receipt_error" in row and row["status"] != "retained":
+            print(f"Avertissement : Ancien candidat retiré, reçu final non écrit ({row['receipt_error']}).", file=sys.stderr)
 
 
 def authority_front(binary, root):

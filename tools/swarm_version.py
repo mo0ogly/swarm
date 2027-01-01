@@ -276,15 +276,17 @@ def prepare(source,binary,*,installed=None):
     with contextlib.ExitStack() as volume:return _prepare(source,binary,installed,volume)
 
 
-def retire_superseded(source,binary,previous,state):
-    """Retire the preceding external candidate once its successor is accepted.
+def retire_superseded(source,binary,state):
+    """Retire every candidate the accepted record supersedes; return the outcomes.
 
-    Call it after the last refusal, under the build lock. A local, missing or
-    unchanged predecessor is left alone; delivery_storage.retire_previous keeps
-    any candidate it cannot verify, and records why on the volume.
+    Call it after the last refusal, under the build lock. The list includes the
+    candidates of earlier refused deliveries. delivery_storage.retire_previous
+    keeps any candidate it cannot verify and says why.
     """
-    if previous and previous!=state and previous.get('delivery_storage')=='external-v1':
-        delivery_storage_module().retire_previous(source,binary,previous,state,native_builder(source).profile.publish)
+    entries=state.get('superseded') or []
+    if not entries:return []
+    storage=delivery_storage_module();publish=native_builder(source).profile.publish
+    return [row for row in (storage.retire_previous(source,binary,entry,state,publish) for entry in entries) if row is not None]
 
 
 def _prepare(source,binary,installed,volume):
@@ -330,7 +332,8 @@ def _prepare(source,binary,installed,volume):
     When delivery_storage.external_required says so, admission precedes any build
     and its refusal leaves no receipt, image or candidate in the checkout. The
     receipts, then the frozen image and the probe Root, go to the admitted volume,
-    which stays open and is checked again before the record names it. Only the
+    which stays open and is admitted again, for writing, before the record names
+    it. The record also lists the staged candidates it supersedes. Only the
     adjacent staged candidate is local. A failure removes that candidate unless
     the record already names it. An unchanged local record stays reusable after
     a volume is declared, since reuse writes nothing; the next build is external.
@@ -396,10 +399,13 @@ def _prepare(source,binary,installed,volume):
         raise ValueError('SWARM_VERSION equal to the observed installed version is only servable by reusing a qualified cached image whose binary_sha256 equals the observation; refusing to build an equal label for an unknown or different image')
     storage=delivery_storage_module()
     target=storage.selected_target(source)
-    external=storage.external_required(source,target,previous)
+    # The raw record decides: numbering may ignore an unknown or legacy schema,
+    # which must not turn an external delivery back into a local one.
+    recorded=storage.recorded_delivery(source)
+    external=storage.external_required(source,target,recorded)
     if external:
         evidence=storage.create_evidence(source,target)
-        recheck=volume.enter_context(storage.held(source,evidence))
+        recheck=volume.enter_context(storage.held(source,evidence,writable=True))
     else:
         evidence_base=source/'.cache/local-delivery';evidence_base.mkdir(parents=True,exist_ok=True)
         evidence=Path(tempfile.mkdtemp(prefix='rust-',dir=evidence_base))
@@ -443,6 +449,8 @@ def _prepare(source,binary,installed,volume):
         verify_candidate(candidate,version,notes,probe_area=evidence if external else None)
         state=dict(schema_version=2,engine='rust',version=version,source_digest=digest,candidate_digest=candidate_digest,effective_inputs=actual,inputs=inputs,binary_sha256=profile.digest(candidate),artifact=str(candidate),binary=built['metadata'],evidence=str(evidence),prepared_at=datetime.datetime.now(datetime.timezone.utc).isoformat())
         state['build_result']=build_result
+        superseded=storage.unretired(binary,recorded)
+        if superseded:state['superseded']=superseded
         if external:
             state.update(delivery_storage='external-v1',source=str(source.resolve()))
             recheck()
@@ -528,7 +536,8 @@ def prepare_recorded(source,binary,expected_sha):
     Missing/tampered evidence refuses, preserving the current binary and server.
     The returned adjacent temporary is replaced through the normal lifecycle path.
     Under an external delivery the probe Root uses the admitted writable volume;
-    its refusal precedes staging, and the volume stays open until the probe ends.
+    its refusal precedes staging. The volume stays open during the probe and is
+    admitted again before the selection is returned; a refusal removes this copy.
     """
     with contextlib.ExitStack() as volume:return _prepare_recorded(source,binary,expected_sha,volume)
 
@@ -536,17 +545,18 @@ def prepare_recorded(source,binary,expected_sha):
 def _prepare_recorded(source,binary,expected_sha,volume):
     """Stage and probe the selected image; see prepare_recorded for the contract."""
     state,builder,raw,notes,metadata,after=_read_prepared(source,expected_sha)
-    probe_area=None
+    probe_area=None;recheck=lambda:None
     storage=delivery_storage_module()
     if storage.external_required(source,previous=state):
         _,probe_area=storage.admitted_evidence(source,writable=True)
-        volume.enter_context(storage.held(source,probe_area))
+        recheck=volume.enter_context(storage.held(source,probe_area,writable=True))
     source=source.resolve();profile=builder.profile
     binary.parent.mkdir(parents=True,exist_ok=True)
     fd,name=tempfile.mkstemp(prefix=binary.name+'.candidate-',dir=binary.parent);os.close(fd);candidate=Path(name)
     try:
         profile.publish(candidate,raw);candidate.chmod(0o700)
         verify_candidate(candidate,state['version'],notes,metadata,probe_area=probe_area)
+        recheck()
         changed=sum(not (source/name).is_file() or profile.digest(source/name)!=sha for name,sha in after.items())
         print('Candidat Rust qualifié sélectionné : '+state['version']+' · SHA256 '+expected_sha,flush=True)
         print('Entrées compilées modifiées depuis ce candidat, non installées : '+str(changed),flush=True)
