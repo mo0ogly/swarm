@@ -93,11 +93,16 @@ impl AgentFacts {
         matches!(self.status.as_str(), "queued" | "starting" | "running" | "stopping")
     }
 }
-/// Recorded decisions about the next start, known even without a status.
+/// Evidence for explaining a pending task. These observations grant no rights.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct LaunchFacts {
-    pub paused: bool,
-    pub authorized: bool,
+pub enum LaunchFacts {
+    /// No observation supplied.
+    #[default]
+    Unknown,
+    /// Successful status or control read. An absent grant yields false.
+    Recorded { paused: bool, authorized: bool },
+    /// Control validation failed. A pause can still be known from the saved plan.
+    Unavailable { planning_paused: bool, code: &'static str },
 }
 /// Everything read about one mission.
 #[derive(Clone, Debug, Default)]
@@ -354,11 +359,15 @@ fn task_finding(task: &TaskFacts, agents: &[&AgentFacts], launch: LaunchFacts) -
             Verdict::HumanDecision, t("Le résultat est remis. Il attend une validation et aucun agent n’y travaille.", "The result is delivered. It awaits validation and no agent is working on it."),
             who(YOU), t("Ouvrir le résultat, puis lancer la revue ou décider.", "Open the result, then start the review or decide."),
         ),
-        "todo" if launch.paused => (
+        "todo" if matches!(launch, LaunchFacts::Recorded { paused: true, .. } | LaunchFacts::Unavailable { planning_paused: true, .. }) => (
             Verdict::HumanDecision, t("Aucun prérequis ne retient cette tâche, mais la mission est en pause.", "No prerequisite holds this task, but the mission is paused."),
             who(YOU), t("Reprendre la mission si vous voulez autoriser la suite.", "Resume the mission if you want to allow the next step."),
         ),
-        "todo" if !launch.authorized => (
+        "todo" if matches!(launch, LaunchFacts::Unavailable { .. }) => (
+            Verdict::NotEstablished, t("L’autorisation de la suite automatique est inconnue.", "Authorization for automatic progress is unknown."),
+            who(SUPERVISOR), t("Consulter le refus de lecture sur la fiche de la mission.", "Check the control read failure on the mission sheet."),
+        ),
+        "todo" if matches!(launch, LaunchFacts::Recorded { authorized: false, .. }) => (
             Verdict::HumanDecision, t("Aucun prérequis ne retient cette tâche, mais la suite automatique n’est pas autorisée.", "No prerequisite holds this task, but automatic progress is not authorized."),
             who(YOU), t("Lancer la tâche, ou autoriser la suite automatique.", "Start the task, or authorize automatic progress."),
         ),
@@ -493,6 +502,10 @@ pub fn diagnose(o: &Observation, registry: Option<(&ScenarioRegistry, &[u8])>, m
         facts.add("Suite annoncée", "Announced next step", &m.next_step, &source);
         facts.add("En pause", "Paused", if m.paused { "oui / yes" } else { "non / no" }, &source);
         facts.add("Suite automatique autorisée", "Automatic progress authorized", if m.authorized { "oui / yes" } else { "non / no" }, &source);
+    }
+    if let LaunchFacts::Unavailable { code, .. } = o.launch {
+        facts.add("Suite automatique", "Automatic progress", "inconnue / unknown", &source);
+        facts.add("Refus de lecture des décisions", "Control read failure", code, &source);
     }
     facts.add("Refus du calcul de statut", "Refusal of the status computation", refusal, &source);
     facts.add("Échec de planification", "Planning failure", &o.planning_failure, &format!("planning/{}", o.work));
@@ -740,10 +753,29 @@ mod tests {
         only(o, "T")
     }
 
+    /// A failed reading cannot justify a human decision. Independent records
+    /// on the same report still explain completed tasks and known pauses.
+    #[test]
+    fn unavailable_controls_keep_the_report_and_leave_ready_tasks_unexplained() {
+        let mut o = observe(vec![task("A", "accepted", ""), task("B", "todo", "")], vec![]);
+        o.mission = None;
+        o.status_refusal = Some("mission-status-planning-unported".into());
+        o.launch = LaunchFacts::Unavailable { planning_paused: false, code: "mission-controls-autonomy-invalid" };
+        let report = diagnose(&o, None, &[]).unwrap();
+        let facts = &report.sheets[0].facts;
+        assert!(facts.iter().any(|f| f.value == "mission-status-planning-unported"));
+        assert!(facts.iter().any(|f| f.value == "mission-controls-autonomy-invalid"));
+        assert_eq!(find(&report, "A").verdict, Verdict::NotBlocked);
+        assert_eq!(find(&report, "B").verdict, Verdict::NotEstablished);
+        assert!(find(&report, "B").what.en.contains("unknown"));
+        o.launch = LaunchFacts::Unavailable { planning_paused: true, code: "mission-controls-autonomy-invalid" };
+        assert_eq!(only(o, "B").0, Verdict::HumanDecision);
+    }
+
     /// Without an engine status, the recorded decisions say why nothing starts.
     #[test]
     fn a_ready_task_is_explained_by_the_pause_or_the_missing_authorization() {
-        let launch = |paused, authorized| LaunchFacts { paused, authorized };
+        let launch = |paused, authorized| LaunchFacts::Recorded { paused, authorized };
         for held in [launch(true, true), launch(true, false), launch(false, false)] {
             assert_eq!(recorded("todo", "", held), (Verdict::HumanDecision, Basis::ObservedState, is("task")), "{held:?}");
         }

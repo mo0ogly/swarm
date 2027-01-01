@@ -32,6 +32,8 @@ Quand le moteur ne sait pas calculer le statut d'une mission, la fiche utilise c
 | Revue non favorable, arrêt par la garde | Protection voulue |
 | Redémarrage de la machine, dépôt Git illisible, quota du fournisseur | Environnement ou réglage |
 
+Si le calcul du statut échoue et que le moteur ne peut pas valider les décisions enregistrées, la fiche indique que l’autorisation de la suite automatique est inconnue. Elle conserve les codes de refus, les faits lisibles et toute pause établie par le plan. Une tâche prête sans autre explication reste « non établi ». Si la lecture réussit et qu’aucune autorisation n’est enregistrée, la tâche attend une décision humaine. Une erreur d’accès ou de stockage reste bloquante.
+
 Seul le début d'une phrase écrite par le moteur compte. Une phrase inconnue, ou citée plus loin dans un texte, laisse la fiche « non établi ».
 
 ## Agents et journaux

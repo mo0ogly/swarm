@@ -32,6 +32,8 @@ When the engine cannot compute the status of a mission, the sheet uses what is r
 | Unfavourable review, stop by the guard | Intended protection |
 | Machine restart, unreadable Git repository, provider quota | Environment or setting |
 
+If status computation fails and the engine cannot validate the recorded decisions, the sheet marks authorization for automatic progress as unknown. It retains the refusal codes, readable facts and any pause established by the plan. A ready task with no other explanation remains "not established". A successful read with no recorded authorization indicates that a human decision is needed. Access and storage errors still stop the report.
+
 Only the start of a sentence written by the engine counts. An unknown sentence, or one quoted further on in a text, leaves the sheet "not established".
 
 ## Agents and logs
