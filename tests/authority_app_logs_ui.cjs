@@ -123,6 +123,17 @@ if (requestedOutput) fs.mkdirSync(output, {mode: 0o700});
         {polling: 'mutation', timeout: 10000}, control('results'));
       await ready.dispose();
     };
+    // During POST the preceding read can still look idle. Require a new log
+    // request and the end of the save handler, which awaits the refresh even
+    // on a read error. Missing refreshes time out without guessing the message.
+    const waitForSave = async previousReads => {
+      const ready = await page.waitForFunction(
+        (before, save, results) => window.logRequests.length > before &&
+          document.querySelector(save)?.disabled === false &&
+          document.querySelector(results)?.getAttribute('aria-busy') === 'false',
+        {polling: 'mutation', timeout: 10000}, previousReads, control('save'), control('results'));
+      await ready.dispose();
+    };
     const values = async () => {
       await waitForResults();
       return page.$$eval(control('results') + ' tbody tr', rows => rows.map(row => row.cells[4].textContent));
@@ -245,12 +256,16 @@ if (requestedOutput) fs.mkdirSync(output, {mode: 0o700});
 
     await page.click(rotationTab);
     await page.evaluate(() => { window.refuseLog = true; });
+    const beforeRefusal = await page.evaluate(() => window.logRequests.length);
     await page.click(control('save'));
+    await waitForSave(beforeRefusal);
     assert.equal(await page.$eval(control('status'), e => e.checkVisibility()), true);
     assert.match(await page.$eval(control('status'), e => e.textContent), /authority-diag-io/);
     await page.evaluate(() => { window.refuseLog = false; });
     assert.deepEqual(await criteria(), {q: 'archived', level: 'warn'});
+    const beforeRecovery = await page.evaluate(() => window.logRequests.length);
     await page.click(control('save'));
+    await waitForSave(beforeRecovery);
     assert.equal(await page.evaluate(() => window.configRequest.revision), 'fixture-revision-saved');
     await page.click(journalTab);
 
@@ -373,13 +388,17 @@ if (requestedOutput) fs.mkdirSync(output, {mode: 0o700});
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no viewport overflow');
         assert.ok(await page.$eval(control('filter-q'), b => b.scrollWidth <= b.clientWidth), 'long filter text wraps inside its button');
         await page.$eval(control('filter-q'), b => b.click());
+        await waitForResults();
         assert.ok(await page.$eval(control('results'), display => {
           const region = display.querySelector('[role="region"]');
           const heading = region.querySelector('th');
           return region.scrollWidth > region.clientWidth && getComputedStyle(heading).whiteSpace === 'nowrap';
         }), 'readable columns scroll inside their own region');
         await page.screenshot({path: path.join(output, `logs-${lang}-${theme}-mobile.png`)});
-        if (theme === 'etat') await page.$eval(search, field => { field.value = '<long-filter>'.repeat(12); field.form.requestSubmit(); });
+        if (theme === 'etat') {
+          await page.$eval(search, field => { field.value = '<long-filter>'.repeat(12); field.form.requestSubmit(); });
+          await waitForResults();
+        }
       }
       await page.keyboard.press('Escape');
     }
