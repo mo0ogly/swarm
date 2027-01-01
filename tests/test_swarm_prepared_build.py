@@ -92,14 +92,14 @@ class PreparedLifecycle(unittest.TestCase):
             evidence=source/'.cache/local-delivery/retained';profile=evidence/'build/profile';profile.mkdir(parents=True)
             for name in ['result.json','after.json','effective-sources.tar.gz']:shutil.copy2(old_profile/name,profile/name)
             frozen=source/'.cache/rust-migration-binaries/image';frozen.parent.mkdir(parents=True);shutil.copy2(built['binary'],frozen)
-            built.update(binary=str(frozen),profile=str(profile/'result.json'));state['evidence']=str(evidence);state.pop('delivery_storage',None);publish(evidence/'build/result.json',built);(source/'deploy').mkdir();publish(source/'deploy/local-build.json',state)
+            original=built['binary'];built.update(binary=str(frozen),profile=str(profile/'result.json'));state['evidence']=str(evidence);state.pop('delivery_storage',None);state.pop('source',None);publish(evidence/'build/result.json',built);(source/'deploy').mkdir();publish(source/'deploy/local-build.json',state)
             # Deliberately incomplete/hot source tree: selected artifact stays exact.
             (source/'version_history.json').write_text('{"pending":true}')
             with socket.socket() as sock:sock.bind(('127.0.0.1',0));address='127.0.0.1:'+str(sock.getsockname()[1])
             common=[sys.executable,str(source/'tools/swarm_local.py'),'--root',str(project),'--address',address,'--no-open']
             def call(action,expected=0,extra=()):
                 """Retain bounded safe launcher result; never disclose session tokens."""
-                run=subprocess.run([*common,action,*extra],capture_output=True,text=True)
+                run=subprocess.run([*common,action,*extra],capture_output=True,text=True,env={**os.environ,'HOME':str(root)})
                 self.assertEqual(run.returncode,expected,run.stdout+run.stderr);return run
             def observed():
                 """Read actual process SHA/metadata via the protected public status."""
@@ -111,7 +111,7 @@ class PreparedLifecycle(unittest.TestCase):
                 call('restart',expected=2,extra=['--prepared-build','0'*64]);self.assertEqual(observed()['pid'],before['pid'])
                 with frozen.open('ab') as stream:stream.write(b'TAMPER')
                 call('restart',expected=2,extra=['--prepared-build',state['binary_sha256']]);self.assertEqual(observed()['pid'],before['pid'])
-                shutil.copy2(json.loads((old_evidence/'build/result.json').read_bytes())['binary'],frozen)
+                shutil.copy2(original,frozen)
                 call('restart',extra=['--prepared-build',state['binary_sha256']]);after=observed();self.assertNotEqual(after['pid'],before['pid']);self.assertEqual(after['binary_sha256'],state['binary_sha256']);self.assertTrue((project/'.swarm/state.db').is_file())
             finally:call('stop')
             print('PREPARED_LIFECYCLE_VERIFIED',flush=True)

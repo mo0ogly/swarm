@@ -4,6 +4,7 @@
   "inputs": [
     "tools/swarm_local.py",
     "tools/swarm_version.py",
+    "tools/verification/delivery_storage.py",
     "tests/test_local_managed_version_gate.py",
     "tests/fixture_area.py",
     "docs/architecture/LOCAL-DELIVERY-CACHE-PROOF.md",

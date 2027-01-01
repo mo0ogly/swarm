@@ -1,4 +1,5 @@
 """Workstation storage for managed delivery receipts and superseded staging."""
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -11,20 +12,113 @@ import subprocess
 import tempfile
 
 
+def policy_declared():
+    """Tell whether the operator policy entry exists, without guessing.
+
+    Absence means that one component of the path is really missing. A closed
+    directory, a dangling or looping parent link or an I/O error is not an
+    absence: it raises `delivery-storage-policy-unreadable` with its cause. The
+    entry itself may be dangling or malformed; it still declares a volume.
+    """
+    home = Path.home()
+    policy = home/'.config/swarm/recipe-storage.json'
+    try:
+        for folder in (home, home/'.config', policy.parent):
+            try:
+                folder.lstat()
+            except FileNotFoundError:
+                return False
+            folder.stat()
+        try:
+            policy.lstat()
+        except FileNotFoundError:
+            return False
+        return True
+    except OSError as error:
+        raise ValueError(f'delivery-storage-policy-unreadable: {policy}') from error
+
+
 def external_required(source, target=None, previous=None):
     """Tell whether delivery outputs must stay on the operator's external volume.
 
     Shared by swarm.sh and build.sh. True as soon as one fact says so: the
-    operator policy entry exists (even a dangling link, unreadable or malformed
-    document), the Cargo target is outside this checkout, or the preceding
-    record was delivered externally. The caller then uses this guard, which
-    refuses an absent, changed or full volume; there is no local fallback. False
-    only keeps the historical in-checkout cache for a clone whose operator never
-    declared a volume. Reads metadata, writes nothing.
+    operator policy is declared, the Cargo target is outside this checkout, or
+    the preceding record was delivered externally. The caller then uses this
+    guard, which refuses an absent, changed or full volume; there is no local
+    fallback. False only keeps the historical in-checkout cache for a clone whose
+    operator never declared a volume. An unreadable policy location raises. Reads
+    metadata, writes nothing.
     """
-    return (os.path.lexists(Path.home()/'.config/swarm/recipe-storage.json')
+    return (policy_declared()
             or target is not None and not target.is_relative_to(source.resolve())
             or bool(previous) and previous.get('delivery_storage') == 'external-v1')
+
+
+def read_document(path):
+    """Read one JSON object, or None when the file is missing.
+
+    Other read errors propagate; a document that is not an object raises
+    `delivery-record-invalid` instead of passing for an absent one.
+    """
+    try:
+        document = json.loads(path.read_bytes())
+    except FileNotFoundError:
+        return None
+    if not isinstance(document, dict):
+        raise ValueError(f'delivery-record-invalid: {path}')
+    return document
+
+
+def recorded_delivery(source):
+    """Return the last delivery record of this checkout, or None."""
+    return read_document(source/'deploy/local-build.json')
+
+
+def selected_target(source, explicit=None):
+    """Resolve the Cargo target: explicit option, environment, setting, default."""
+    settings = read_document(source/'deploy/local-web.json') or {}
+    return Path(explicit or os.environ.get('SWARM_RUST_TARGET_DIR')
+                or settings.get('rust_target_dir') or source/'.cache/rust-build-local').resolve()
+
+
+def discard_candidate(source, candidate):
+    """Remove a staged candidate unless the delivery record names it.
+
+    An unreadable record raises and keeps the file: uncertainty never deletes
+    the image that the record may point to.
+    """
+    record = recorded_delivery(source)
+    if record is None or Path(record.get('artifact', '')) != candidate:
+        candidate.unlink(missing_ok=True)
+
+
+@contextlib.contextmanager
+def held(source, path):
+    """Hold the admitted volume and one directory open; yield a recheck.
+
+    The descriptors make an ordinary unmount fail while children run. The recheck
+    admits the volume again and compares both directories with the held ones, so a
+    caller can refuse before publishing. This is no protection against a forced or
+    lazy unmount between two checks.
+    """
+    mount, path = admitted_evidence(source, path)
+    descriptors = []
+    try:
+        for folder in (mount, path):
+            descriptors.append((folder, os.open(folder, os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)))
+
+        def check():
+            """Refuse a volume or directory that changed since it was opened."""
+            admitted_evidence(source, path)
+            for folder, descriptor in descriptors:
+                if not os.path.samestat(os.fstat(descriptor), folder.stat()):
+                    raise ValueError(f'delivery-evidence-changed: {folder}')
+
+        check()
+        yield check
+    finally:
+        for _, descriptor in descriptors:
+            os.close(descriptor)
 
 
 def admitted_evidence(source, path=None, *, writable=False):
@@ -110,12 +204,9 @@ def protected_candidate(source, candidate):
     roots = (Path(item[9:]) for item in listing.split(chr(0)) if item.startswith('worktree '))
     for root in roots:
         for name,key in (('local-web.json','binary'),('local-build.json','artifact')):
-            try:
-                document = json.loads((root/'deploy'/name).read_bytes())
-            except FileNotFoundError:
-                continue
-            text = document.get(key)
-            if isinstance(text,str) and text and (root/text).resolve() == candidate:
+            document = read_document(root/'deploy'/name)
+            text = document.get(key) if document else None
+            if isinstance(text,str) and text and (root/text).resolve() == candidate.resolve():
                 return True
     return False
 

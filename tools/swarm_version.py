@@ -5,6 +5,7 @@ candidate fingerprint only invalidates cache reuse; unused inputs do not advance
 the delivery number. No Go fallback, provider call or external publication.
 Caller holds the build lock and preserves source/target exclusivity.
 """
+import contextlib
 import datetime,hashlib,importlib.util,json,os,re,signal,subprocess,sys,tempfile
 from pathlib import Path
 import urllib.request
@@ -223,7 +224,8 @@ def verify_candidate(candidate,version,notes,metadata=None,*,probe_area=None):
     Optional metadata binds every declared binary field, not only its version.
     Callers under an external delivery supply their admitted probe_area; both
     temporaries stay there. Otherwise both use the qualification work area, so
-    neither can reach the system default temporary directory.
+    neither can reach the system default temporary directory. The candidate's
+    own TMPDIR, TMP and TEMP point there as well.
     No live datastore/provider is used. Initialization/bootstrap/HTTP/close errors
     refuse qualification, retain the previous server and preserve original causes.
     No global verification watchdog is invented. Per-request timeout only bounds
@@ -236,11 +238,12 @@ def verify_candidate(candidate,version,notes,metadata=None,*,probe_area=None):
     """
     print('Vérification isolée du serveur Rust et de sa version…',flush=True)
     area=probe_area if probe_area is not None else fixture_area()
+    environment={**os.environ,**dict.fromkeys(('TMPDIR','TMP','TEMP'),str(area))}
     with tempfile.TemporaryDirectory(prefix='swarm-native-delivery-', dir=area) as temporary:
         root=Path(temporary)
-        subprocess.run([str(candidate),'--root',str(root),'init'],check=True,stdout=subprocess.DEVNULL)
+        subprocess.run([str(candidate),'--root',str(root),'init'],check=True,stdout=subprocess.DEVNULL,env=environment)
         with tempfile.TemporaryFile(dir=area) as errors:
-            app=subprocess.Popen([str(candidate),'--root',str(root),'--json','web','127.0.0.1:0'],stdout=subprocess.PIPE,stderr=errors,text=True)
+            app=subprocess.Popen([str(candidate),'--root',str(root),'--json','web','127.0.0.1:0'],stdout=subprocess.PIPE,stderr=errors,text=True,env=environment)
             try:
                 first=app.stdout.readline()
                 if not first:raise RuntimeError('Native candidate exited before listener announcement')
@@ -264,6 +267,27 @@ def verify_candidate(candidate,version,notes,metadata=None,*,probe_area=None):
 
 
 def prepare(source,binary,*,installed=None):
+    """Prepare a qualified candidate while holding its external volume, if any.
+
+    See _prepare for the contract. Every descriptor is closed on success and on
+    refusal. The superseded candidate is not removed here: the caller decides,
+    then calls retire_superseded.
+    """
+    with contextlib.ExitStack() as volume:return _prepare(source,binary,installed,volume)
+
+
+def retire_superseded(source,binary,previous,state):
+    """Retire the preceding external candidate once its successor is accepted.
+
+    Call it after the last refusal, under the build lock. A local, missing or
+    unchanged predecessor is left alone; delivery_storage.retire_previous keeps
+    any candidate it cannot verify, and records why on the volume.
+    """
+    if previous and previous!=state and previous.get('delivery_storage')=='external-v1':
+        delivery_storage_module().retire_previous(source,binary,previous,state,native_builder(source).profile.publish)
+
+
+def _prepare(source,binary,installed,volume):
     """Build/freeze/probe Rust before a live stop; return a staged path and record.
 
     Caller owns the build lock and source/target exclusivity. The optional
@@ -303,12 +327,13 @@ def prepare(source,binary,*,installed=None):
     publish/durability error can have changed that record and proves no rollback.
     Retained evidence and both primary/cleanup causes describe those limits.
 
-    When delivery_storage.external_required says so, receipts, the frozen image and the
-    probe Root are created on the admitted volume before any build; refusal
-    writes nothing in the checkout. Only the adjacent staged candidate is local.
-    Once state publication starts, that candidate is never cleaned up, because
-    the record may already name it. The superseded external candidate is retired
-    only after its successor is published, from a verified restorable image.
+    When delivery_storage.external_required says so, admission precedes any build
+    and its refusal leaves no receipt, image or candidate in the checkout. The
+    receipts, then the frozen image and the probe Root, go to the admitted volume,
+    which stays open and is checked again before the record names it. Only the
+    adjacent staged candidate is local. A failure removes that candidate unless
+    the record already names it. An unchanged local record stays reusable after
+    a volume is declared, since reuse writes nothing; the next build is external.
     """
     manifest=json.loads((source/'version_history.json').read_text());notes=manifest.get('local_changes')
     valid=isinstance(notes,dict) and isinstance(notes.get('items'),list) and bool(notes['items'])
@@ -369,13 +394,12 @@ def prepare(source,binary,*,installed=None):
                 return artifact,previous
     if installed is not None and override is not None and _parse_canonical_dev(override)==_parse_canonical_dev(installed['version']):
         raise ValueError('SWARM_VERSION equal to the observed installed version is only servable by reusing a qualified cached image whose binary_sha256 equals the observation; refusing to build an equal label for an unknown or different image')
-    settings_path=source/'deploy/local-web.json'
-    settings=json.loads(settings_path.read_text()) if settings_path.exists() else {}
-    target=Path(os.environ.get('SWARM_RUST_TARGET_DIR',settings.get('rust_target_dir',str(source/'.cache/rust-build-local')))).resolve()
     storage=delivery_storage_module()
-    if not storage.external_required(source,target,previous):storage=None
-    if storage is not None:
+    target=storage.selected_target(source)
+    external=storage.external_required(source,target,previous)
+    if external:
         evidence=storage.create_evidence(source,target)
+        recheck=volume.enter_context(storage.held(source,evidence))
     else:
         evidence_base=source/'.cache/local-delivery';evidence_base.mkdir(parents=True,exist_ok=True)
         evidence=Path(tempfile.mkdtemp(prefix='rust-',dir=evidence_base))
@@ -414,22 +438,21 @@ def prepare(source,binary,*,installed=None):
         raise RuntimeError('Native inputs changed during build; previous server retained')
     frozen=Path(built['binary']);binary.parent.mkdir(parents=True,exist_ok=True)
     fd,name=tempfile.mkstemp(prefix=binary.name+'.candidate-',dir=binary.parent);os.close(fd);candidate=Path(name)
-    state_write_started=False
     try:
         profile.publish(candidate,frozen.read_bytes());candidate.chmod(0o700)
-        verify_candidate(candidate,version,notes,probe_area=evidence if storage is not None else None)
+        verify_candidate(candidate,version,notes,probe_area=evidence if external else None)
         state=dict(schema_version=2,engine='rust',version=version,source_digest=digest,candidate_digest=candidate_digest,effective_inputs=actual,inputs=inputs,binary_sha256=profile.digest(candidate),artifact=str(candidate),binary=built['metadata'],evidence=str(evidence),prepared_at=datetime.datetime.now(datetime.timezone.utc).isoformat())
         state['build_result']=build_result
-        if storage is not None:state['delivery_storage']='external-v1'
+        if external:
+            state.update(delivery_storage='external-v1',source=str(source.resolve()))
+            recheck()
         state_path.parent.mkdir(parents=True,exist_ok=True)
-        state_write_started=True
         profile.publish(state_path,json.dumps(state,indent=2)+'\n')
         print('Livraison Rust locale préparée : '+version,flush=True)
-        if storage is not None:storage.retire_previous(source,binary,previous,state,profile.publish)
         return candidate,state
     except BaseException as primary:
         try:
-            if not state_write_started:candidate.unlink(missing_ok=True)
+            storage.discard_candidate(source,candidate)
         except BaseException as cleanup:
             raise BaseExceptionGroup('Native preparation and candidate cleanup failed', [primary, cleanup])
         raise
@@ -441,8 +464,9 @@ def _read_prepared(source,expected_sha):
     Returns state, builder, image bytes, notes, metadata and effective inventory.
     Missing files propagate FileNotFoundError; incoherence/refusal propagates its
     original error. Caller owns lifecycle/build locks. No probe, provider or write.
-    An external record is read only from its admitted volume and its image only
-    beside its own profile; a local record keeps its two checkout directories.
+    An external record is read only from swarm-evidence on its admitted volume, by
+    the checkout it names (older records name none), and its image only beside its
+    own profile; a local record keeps its two checkout directories.
     """
     import tarfile
     source=source.resolve()
@@ -454,7 +478,10 @@ def _read_prepared(source,expected_sha):
     external=state.get('delivery_storage')=='external-v1'
     step=state.get('build_result','build')
     if step not in ('build','corrected-number'):raise ValueError('prepared-build-result-path-invalid')
-    if external:delivery_storage_module().admitted_evidence(source,evidence)
+    if external:
+        mount,_=delivery_storage_module().admitted_evidence(source,evidence)
+        if not evidence.is_relative_to(mount/'swarm-evidence') or state.get('source',str(source))!=str(source):
+            raise ValueError('prepared-build-evidence-outside-source')
     elif not evidence.is_relative_to(source/'.cache/local-delivery'):raise ValueError('prepared-build-evidence-outside-source')
     built=json.loads((evidence/step/'result.json').read_bytes())
     profile_path=Path(built['profile']).resolve()
@@ -501,13 +528,19 @@ def prepare_recorded(source,binary,expected_sha):
     Missing/tampered evidence refuses, preserving the current binary and server.
     The returned adjacent temporary is replaced through the normal lifecycle path.
     Under an external delivery the probe Root uses the admitted writable volume;
-    its refusal precedes staging.
+    its refusal precedes staging, and the volume stays open until the probe ends.
     """
+    with contextlib.ExitStack() as volume:return _prepare_recorded(source,binary,expected_sha,volume)
+
+
+def _prepare_recorded(source,binary,expected_sha,volume):
+    """Stage and probe the selected image; see prepare_recorded for the contract."""
     state,builder,raw,notes,metadata,after=_read_prepared(source,expected_sha)
     probe_area=None
     storage=delivery_storage_module()
     if storage.external_required(source,previous=state):
         _,probe_area=storage.admitted_evidence(source,writable=True)
+        volume.enter_context(storage.held(source,probe_area))
     source=source.resolve();profile=builder.profile
     binary.parent.mkdir(parents=True,exist_ok=True)
     fd,name=tempfile.mkstemp(prefix=binary.name+'.candidate-',dir=binary.parent);os.close(fd);candidate=Path(name)

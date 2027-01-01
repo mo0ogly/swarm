@@ -17,6 +17,7 @@ import time
 import urllib.error
 import urllib.request
 from swarm_version import prepare as prepare_versioned_build, prepare_recorded, require_prepared_not_older, session_request
+from swarm_version import delivery_storage_module, retire_superseded
 
 SOURCE = Path(__file__).resolve().parent.parent
 LOCAL_STARTUP_TIMEOUT = 30
@@ -226,11 +227,15 @@ def main():
             return 0
         if args.prepared_build and not source_binary:parser.error("--prepared-build exige le chemin binaire source géré")
         prepared = None
+        superseded = None
         if args.action == "build" or source_binary and (args.action == "restart" or args.action == "start" and (not running or args.prepared_build)):
             (SOURCE / "deploy").mkdir(parents=True, exist_ok=True)
             build_lock = stack.enter_context((SOURCE / "deploy/.local-build.lock").open("a"))
             fcntl.flock(build_lock, fcntl.LOCK_EX)
             pre = pre_sha = None
+            if not args.prepared_build:
+                # Read under the build lock: the record this preparation may replace.
+                superseded = delivery_storage_module().recorded_delivery(SOURCE)
             if args.prepared_build:
                 prepared,selected = prepare_recorded(SOURCE,binary,args.prepared_build)
             elif running:
@@ -253,7 +258,9 @@ def main():
                         prepared=None
             except BaseException as primary:
                 try:
-                    if prepared is not None and prepared != binary:prepared.unlink(missing_ok=True)
+                    # A published or reused candidate is named by the delivery
+                    # record: refusing to install it must not break that record.
+                    if prepared is not None and prepared != binary:delivery_storage_module().discard_candidate(SOURCE,prepared)
                 except BaseException as cleanup:raise BaseExceptionGroup('Managed candidate refusal and cleanup failed',[primary,cleanup])
                 raise
         # Pair guard: before stopping anything, refuse an engine replacement
@@ -292,6 +299,7 @@ def main():
                 prepared.replace(binary)
             elif running:
                 print("Candidat prêt ; restart l’installera après arrêt du seul serveur géré.")
+            retire_accepted(binary, superseded, selected)
             return 0
         if args.action == "open" and not running:
             raise RuntimeError("Serveur absent : ./swarm.sh start")
@@ -348,6 +356,8 @@ def main():
             temporary = state_path.with_suffix(".tmp")
             temporary.write_text(json.dumps(state))
             temporary.replace(state_path)
+        if superseded is not None:
+            retire_accepted(binary, superseded, selected)
         try:
             front = authority_front(binary, root)
         except RuntimeError as error:
@@ -363,6 +373,18 @@ def main():
             subprocess.run([opener, url], check=True,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return 0
+
+
+def retire_accepted(binary, superseded, selected):
+    """Retire the superseded candidate after acceptance, never failing the delivery.
+
+    The new candidate is already installed or ready at this point. A cleanup
+    error only leaves an extra local file, so it is reported on stderr.
+    """
+    try:
+        retire_superseded(SOURCE, binary, superseded, selected)
+    except (OSError, ValueError) as error:
+        print("Avertissement : ancien candidat non retiré : " + str(error), file=sys.stderr)
 
 
 def authority_front(binary, root):

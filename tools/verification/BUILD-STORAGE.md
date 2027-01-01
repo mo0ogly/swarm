@@ -100,10 +100,12 @@ Le collecteur de profil natif `verify_native_profile.py` exige, pour une cible e
 
 Le disque externe reçoit uniquement preuves, fixtures et caches/sorties temporaires
 de compilation. Le checkout, `.git`, configurations, données de missions, service
-et binaire installé restent locaux. `verify_native_profile.py` copie et vérifie
-toujours l’image gelée dans `.cache/rust-migration-binaries` locale ; le builder et
-le lanceur qualifient cette copie locale. Aucun service n’est installé depuis le
-cache externe.
+et binaire installé restent locaux. `verify_native_profile.py` place
+l’image gelée à côté de ses reçus : sur le volume pour une livraison externe, dans
+`.cache/rust-migration-binaries` pour des reçus locaux. Le lanceur en copie les
+octets vérifiés vers le candidat local. Aucun service n’est installé depuis le
+cache externe. `swarm.sh` et `build.sh` exigent en plus la
+[déclaration du volume](../../docs/architecture/LOCAL-DELIVERY-CACHE-PROOF.md#volume-externe-déclaré-par-lopérateur).
 
 Par défaut la cible reste dans le checkout. Une cible externe exacte doit être
 enregistrée localement dans `.cargo/external-targets.json` (fichier opérateur non

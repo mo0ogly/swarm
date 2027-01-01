@@ -8,7 +8,7 @@ Effective compiler inputs are independently archived by the
 native profile collector. No retry, network, global timeout, restart or publication.
 """
 from pathlib import Path
-import argparse,datetime,hashlib,importlib.util,json,os,re,subprocess,sys
+import argparse,contextlib,datetime,hashlib,importlib.util,json,os,re,subprocess,sys
 
 spec=importlib.util.spec_from_file_location('native_profile',Path(__file__).resolve().parents[1]/'verification/verify_native_profile.py')
 profile=importlib.util.module_from_spec(spec);spec.loader.exec_module(profile)
@@ -128,7 +128,9 @@ def main(argv=None):
     explicit choice. Otherwise they use a fresh private directory on the
     operator's external volume when delivery_storage.external_required says so,
     with refusal before any build or write, or .cache/local-delivery for a clone
-    without a declared volume; that notice uses stderr, stdout stays JSON. Overlapping
+    without a declared volume; that notice uses stderr, stdout stays JSON. The
+    target and the preceding record are the ones swarm.sh uses; --target-dir wins.
+    The volume stays open until the output is published. Overlapping
     --output and --install-candidate paths are refused before building.
     Explicit qualification paths remain supported. Build failures precede output
     publication. Publication/chmod/durability errors may leave new output visible;
@@ -147,16 +149,20 @@ def main(argv=None):
                 p.error('--output and --install-candidate must not overlap')
         else:
             proof_dir=None
-        target=(a.target_dir or Path(os.environ.get('SWARM_RUST_TARGET_DIR',str(root/'.cache/rust-build-local')))).resolve()
-        if proof_dir is None and profile.delivery_storage.external_required(root,target):
-            proof_dir=profile.delivery_storage.create_evidence(root,target)/'build'
+        storage=profile.delivery_storage;volume=contextlib.nullcontext(lambda:None)
+        target=storage.selected_target(root,a.target_dir)
+        if proof_dir is None and storage.external_required(root,target,storage.recorded_delivery(root)):
+            evidence=storage.create_evidence(root,target);proof_dir=evidence/'build'
+            volume=storage.held(root,evidence)
         elif proof_dir is None:
             base=root/'.cache/local-delivery';base.mkdir(parents=True,exist_ok=True)
             proof_dir=Path(tempfile.mkdtemp(prefix='build-sh-',dir=base))/'build'
             print('Aucun volume externe déclaré : preuves conservées dans '+str(base),file=sys.stderr,flush=True)
-        result=build(root,proof_dir,target,a.version or os.environ.get('SWARM_VERSION','devel'))
-        output.parent.mkdir(parents=True,exist_ok=True)
-        profile.publish(output,Path(result['binary']).read_bytes());output.chmod(0o700)
+        with volume as recheck:
+            result=build(root,proof_dir,target,a.version or os.environ.get('SWARM_VERSION','devel'))
+            recheck()
+            output.parent.mkdir(parents=True,exist_ok=True)
+            profile.publish(output,Path(result['binary']).read_bytes());output.chmod(0o700)
     else:
         if a.output is None or a.target_dir is None:p.error('--output and --target-dir required')
         result=build(root,a.output.resolve(),a.target_dir.resolve(),a.version or 'devel')

@@ -23,12 +23,11 @@ import unittest
 from unittest.mock import patch
 
 SOURCE = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(SOURCE / 'tools/verification'))
+sys.path[:0] = [str(SOURCE / 'tools'), str(SOURCE / 'tools/verification')]
 import delivery_storage
+import swarm_local as local
+import swarm_version as version
 
-SPEC = importlib.util.spec_from_file_location('external_version', SOURCE / 'tools/swarm_version.py')
-version = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(version)
 BUILDER_SPEC = importlib.util.spec_from_file_location('external_builder', SOURCE / 'tools/rust-migration/build_native.py')
 builder = importlib.util.module_from_spec(BUILDER_SPEC)
 BUILDER_SPEC.loader.exec_module(builder)
@@ -64,6 +63,7 @@ class Launcher:
         self.revision = 0
         self.builds = []
         self.probes = []
+        self.late_change = False
 
     def declare(self):
         """Declare the volume as the operator does; here it is not a mount point."""
@@ -77,6 +77,8 @@ class Launcher:
         profile = out / 'profile'
         profile.mkdir(parents=True)
         raw = f'IMAGE-{self.revision}'.encode()
+        if self.late_change:
+            raw += b' ' + label.encode()
         digest = hashlib.sha256(raw).hexdigest()
         frozen = delivery_storage.frozen_path(source, profile, digest)
         frozen.parent.mkdir(parents=True, exist_ok=True)
@@ -102,7 +104,13 @@ class Launcher:
         return {'version_history.json': sha(self.root / 'version_history.json')}
 
     def identity(self, _source, effective=None):
-        """Return a source identity that changes with the fixture revision."""
+        """Return a source identity that changes with the fixture revision.
+
+        With `late_change`, the new revision is only observed after a build, as
+        when the real dependency graph differs from the predicted one.
+        """
+        if self.late_change and effective and len(self.builds) == self.late_change:
+            return 'source-previous', self.inputs()
         return ('delivery' if effective == {} else f'source-{self.revision}'), self.inputs()
 
     def probe(self, candidate, _label, _notes, _metadata=None, *, probe_area=None):
@@ -110,12 +118,18 @@ class Launcher:
         self.probes.append(probe_area)
 
     @contextlib.contextmanager
-    def doubles(self, mounted=False):
-        """Install the doubles; `mounted` also replaces the volume observation."""
+    def doubles(self, mounted=False, saved_target=False):
+        """Install the doubles; `mounted` also replaces the volume observation.
+
+        `saved_target` removes the environment override, leaving only the
+        persisted launcher setting or the default target.
+        """
         profile = SimpleNamespace(digest=sha, publish=publish)
         builder = SimpleNamespace(profile=profile, build=self.build, release=lambda _label: True)
         environment = {k: v for k, v in os.environ.items() if k != 'SWARM_VERSION'}
         environment.update(HOME=str(self.home), SWARM_RUST_TARGET_DIR=str(self.target))
+        if saved_target:
+            del environment['SWARM_RUST_TARGET_DIR']
 
         def admitted(_source, path=None, *, writable=False):
             """Stand in for a healthy mounted volume; keep the real placement rule."""
@@ -141,15 +155,37 @@ class Launcher:
         with self.doubles(mounted):
             return version.prepare(self.root, self.binary)
 
-    def build_sh(self, *extra, mounted=False, target=None):
+    def build_sh(self, *extra, mounted=False, target=None, saved_target=False):
         """Run the `build.sh` entry point for one output path; return its channels."""
         target = self.target if target is None else target
+        explicit = [] if saved_target else ['--target-dir', str(target)]
         out, err = io.StringIO(), io.StringIO()
-        with self.doubles(mounted), patch.object(builder, 'build', side_effect=self.build):
+        with self.doubles(mounted, saved_target), patch.object(builder, 'build', side_effect=self.build):
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                builder.main(['--root', str(self.root), '--target-dir', str(target),
+                builder.main(['--root', str(self.root), *explicit,
                               '--install-candidate', str(self.root / 'bin/built'), *extra])
         return out.getvalue(), err.getvalue()
+
+    def launch_build(self, drift=False):
+        """Run the real `swarm.sh build` caller beside an inert owned server.
+
+        Only process ownership and the version observations are doubled. `drift`
+        changes the active image between both captures, which must refuse.
+        """
+        seen = ({'binary': {'version': 'v0.0.1-dev.1'}}, sha(self.binary))
+        after = (seen[0], 'f' * 64) if drift else seen
+        argv = ['swarm_local.py', 'build', '--root', str(self.home / 'project'), '--binary', str(self.binary)]
+        with self.doubles(mounted=True), contextlib.ExitStack() as stack:
+            stack.enter_context(patch.object(local, 'SOURCE', self.root))
+            stack.enter_context(patch.object(local, 'owned', return_value=True))
+            stack.enter_context(patch.object(local, 'owned_running_version', side_effect=[seen, after]))
+            stack.enter_context(patch.object(local.os, 'umask'))
+            stack.enter_context(patch.object(sys, 'argv', argv))
+            return local.main()
+
+    def record(self):
+        """Read the published delivery record."""
+        return json.loads((self.root / 'deploy/local-build.json').read_bytes())
 
     def untouched(self, test):
         """Require no build, no local receipt, no candidate and the same installed image."""
@@ -205,7 +241,7 @@ class ExternalStorage(unittest.TestCase):
             self.fixture.prepare()
         self.fixture.untouched(self)
 
-    def test_healthy_volume_receives_every_output_then_retires_the_predecessor(self):
+    def test_healthy_volume_receives_every_output(self):
         """Control: receipts, image and probe area are external; the checkout gets none."""
         fixture = self.fixture
         fixture.declare()
@@ -219,8 +255,7 @@ class ExternalStorage(unittest.TestCase):
             self.assertEqual(version._read_prepared(fixture.root, state['binary_sha256'])[2], b'IMAGE-0')
         fixture.revision = 1
         second, _ = fixture.prepare(mounted=True)
-        self.assertFalse(first.exists())
-        self.assertEqual(second.read_bytes(), b'IMAGE-1')
+        self.assertEqual((first.read_bytes(), second.read_bytes()), (b'IMAGE-0', b'IMAGE-1'))
         self.assertEqual((evidence / 'build/profile' / ('swarm-rust-' + state['binary_sha256'])).read_bytes(), b'IMAGE-0')
         self.assertEqual(fixture.binary.read_bytes(), b'INSTALLED')
 
@@ -284,15 +319,223 @@ class ExternalStorage(unittest.TestCase):
             version.prepare_recorded(fixture.root, fixture.binary, state['binary_sha256'])
         self.assertTrue(fixture.probes[-1].is_relative_to(fixture.volume))
 
-    def test_published_record_keeps_its_candidate_when_retirement_fails(self):
-        """A failure after publication cannot delete the image the record names."""
+    def test_inaccessible_declaration_refuses_for_both_launchers(self):
+        """A closed directory, a dangling or looping parent is not an absence."""
+        fixture = self.fixture
+        fixture.target = fixture.root / '.cache/rust-build-local'
+        folder = fixture.policy.parent
+
+        def refuse(case):
+            """Require both entry points to refuse without any effect."""
+            for run in (fixture.prepare, fixture.build_sh):
+                with self.subTest(case=case, run=run.__name__):
+                    with self.assertRaisesRegex(ValueError, 'delivery-storage-policy-unreadable'):
+                        run()
+                    fixture.untouched(self)
+
+        fixture.declare()
+        if os.getuid():
+            folder.chmod(0)
+            try:
+                refuse('closed directory')
+            finally:
+                folder.chmod(0o700)
+        fixture.policy.unlink()
+        folder.rmdir()
+        folder.symlink_to(fixture.home / 'unmounted/swarm')
+        refuse('dangling parent')
+        folder.unlink()
+        folder.symlink_to(folder.name)
+        refuse('looping parent')
+        folder.unlink()
+        fixture.prepare()
+        self.assertEqual(len(fixture.builds), 1)
+
+    def test_build_sh_reads_the_same_history_and_saved_target(self):
+        """Neither an external predecessor nor a saved target is ignored."""
+        fixture = self.fixture
+        settings = fixture.root / 'deploy/local-web.json'
+        publish(settings, json.dumps({'rust_target_dir': str(fixture.target)}))
+        with self.assertRaises(FileNotFoundError):
+            fixture.build_sh(saved_target=True)
+        fixture.untouched(self)
+        local_target = fixture.root / '.cache/rust-build-local'
+        fixture.build_sh(target=local_target)
+        self.assertEqual(len(fixture.builds), 1)
+        settings.unlink()
+        fixture.declare()
+        fixture.prepare(mounted=True)
+        fixture.policy.unlink()
+        with self.assertRaises(FileNotFoundError):
+            fixture.build_sh(saved_target=True)
+        self.assertEqual(len(fixture.builds), 2)
+
+    def test_failed_publication_removes_only_an_unrecorded_candidate(self):
+        """Disk-full before the rename leaves no orphan; afterwards the image stays."""
         fixture = self.fixture
         fixture.declare()
+        for visible in (False, True):
+            def failing(path, value):
+                """Fail only the record publication, before or after it is visible."""
+                if Path(path).name != 'local-build.json':
+                    return publish(path, value)
+                if visible:
+                    publish(path, value)
+                raise OSError('disk full')
+
+            with self.subTest(visible=visible), fixture.doubles(mounted=True):
+                builder_double = version.native_builder(fixture.root)
+                with patch.object(builder_double.profile, 'publish', failing):
+                    with self.assertRaisesRegex(OSError, 'disk full'):
+                        version.prepare(fixture.root, fixture.binary)
+                staged = [p for p in fixture.binary.parent.iterdir() if p != fixture.binary]
+                self.assertEqual(len(staged), int(visible))
+                if visible:
+                    self.assertEqual(fixture.record()['artifact'], str(staged[0]))
+
+    def test_late_refusal_keeps_the_recorded_candidate_and_its_predecessor(self):
+        """The caller decides first; only an accepted delivery retires anything."""
+        fixture = self.fixture
+        fixture.declare()
+        self.assertEqual(fixture.launch_build(), 0)
+        first = Path(fixture.record()['artifact'])
+        with self.assertRaisesRegex(RuntimeError, 'Active engine image changed'):
+            fixture.launch_build(drift=True)
+        self.assertEqual((len(fixture.builds), first.read_bytes()), (1, b'IMAGE-0'))
+        fixture.revision = 1
+        with self.assertRaisesRegex(RuntimeError, 'Active engine image changed'):
+            fixture.launch_build(drift=True)
+        second = Path(fixture.record()['artifact'])
+        self.assertEqual((first.read_bytes(), second.read_bytes()), (b'IMAGE-0', b'IMAGE-1'))
+        fixture.revision = 2
+        self.assertEqual(fixture.launch_build(), 0)
+        self.assertFalse(second.exists())
+        self.assertEqual(Path(fixture.record()['artifact']).read_bytes(), b'IMAGE-2')
+        self.assertEqual(fixture.binary.read_bytes(), b'INSTALLED')
+
+    def test_retirement_failure_does_not_fail_an_accepted_delivery(self):
+        """A cleanup problem is reported; the accepted candidate stays usable."""
+        fixture = self.fixture
+        fixture.declare()
+        fixture.launch_build()
+        fixture.revision = 1
+        errors = io.StringIO()
         with patch.object(delivery_storage, 'retire_previous', side_effect=OSError('receipt write failed')):
-            with self.assertRaisesRegex(OSError, 'receipt write failed'):
-                fixture.prepare(mounted=True)
-        state = json.loads((fixture.root / 'deploy/local-build.json').read_bytes())
-        self.assertEqual(Path(state['artifact']).read_bytes(), b'IMAGE-0')
+            with contextlib.redirect_stderr(errors):
+                self.assertEqual(fixture.launch_build(), 0)
+        self.assertIn('receipt write failed', errors.getvalue())
+        self.assertEqual(Path(fixture.record()['artifact']).read_bytes(), b'IMAGE-1')
+
+    def test_altered_external_image_protects_the_local_candidate(self):
+        """The local copy is kept when its external image no longer matches."""
+        fixture = self.fixture
+        fixture.declare()
+        _, previous = fixture.prepare(mounted=True)
+        fixture.revision = 1
+        _, state = fixture.prepare(mounted=True)
+        image = Path(previous['evidence']) / 'build/profile' / ('swarm-rust-' + previous['binary_sha256'])
+        image.write_bytes(b'ALTERED')
+        with fixture.doubles(mounted=True):
+            version.retire_superseded(fixture.root, fixture.binary, previous, state)
+        self.assertEqual(Path(previous['artifact']).read_bytes(), b'IMAGE-0')
+        outcome = json.loads((Path(fixture.record()['evidence']) / 'superseded-outcome.json').read_bytes())
+        self.assertEqual((outcome['status'], outcome['reason']), ('retained', 'superseded-archive-mismatch'))
+
+    def test_reference_check_resolves_links_and_refuses_a_malformed_neighbour(self):
+        """A linked bin directory hides nothing; an unreadable neighbour is not a no."""
+        fixture = self.fixture
+        candidate = fixture.binary.with_name('swarm-local.candidate-abcdefgh')
+        candidate.write_bytes(b'IMAGE')
+        linked = fixture.root / 'linked'
+        linked.symlink_to(candidate.parent)
+        record = fixture.root / 'deploy/local-build.json'
+        listing = f'worktree {fixture.root}\0'
+        with patch.object(delivery_storage.subprocess, 'check_output', return_value=listing):
+            self.assertFalse(delivery_storage.protected_candidate(fixture.root, candidate))
+            publish(record, json.dumps({'artifact': str(candidate)}))
+            self.assertTrue(delivery_storage.protected_candidate(fixture.root, linked / candidate.name))
+            publish(record, '[]')
+            with self.assertRaisesRegex(ValueError, 'delivery-record-invalid'):
+                delivery_storage.protected_candidate(fixture.root, candidate)
+
+    def test_corrected_number_build_is_the_one_read_back(self):
+        """A changed dependency graph needs a second build; its image is selected."""
+        fixture = self.fixture
+        fixture.declare()
+        fixture.prepare(mounted=True)
+        fixture.revision, fixture.late_change = 1, len(fixture.builds)
+        previous = fixture.record()
+        previous['source_digest'] = 'source-previous'
+        publish(fixture.root / 'deploy/local-build.json', json.dumps(previous))
+        _, state = fixture.prepare(mounted=True)
+        self.assertEqual((state['build_result'], len(fixture.builds)), ('corrected-number', 3))
+        with fixture.doubles(mounted=True):
+            image = version._read_prepared(fixture.root, state['binary_sha256'])[2]
+        self.assertEqual(image, b'IMAGE-1 ' + state['version'].encode())
+
+    def test_record_copied_to_another_checkout_refuses(self):
+        """An external record belongs to the checkout that produced it."""
+        fixture = self.fixture
+        fixture.declare()
+        _, state = fixture.prepare(mounted=True)
+        other = fixture.root.with_name('other')
+        (other / 'deploy').mkdir(parents=True)
+        publish(other / 'deploy/local-build.json', json.dumps(state))
+        with fixture.doubles(mounted=True):
+            with self.assertRaisesRegex(ValueError, 'prepared-build-evidence-outside-source'):
+                version._read_prepared(other, state['binary_sha256'])
+            legacy = {k: v for k, v in state.items() if k != 'source'}
+            publish(fixture.root / 'deploy/local-build.json', json.dumps(legacy))
+            version._read_prepared(fixture.root, state['binary_sha256'])
+
+    def test_volume_lost_during_the_probe_publishes_nothing(self):
+        """Receipts must still be there when the record starts naming them."""
+        fixture = self.fixture
+        fixture.declare()
+        with fixture.doubles(mounted=True):
+            def lose(*_args, **_kwargs):
+                """Make every later observation of the volume fail."""
+                delivery_storage.admitted_evidence.side_effect = FileNotFoundError('volume lost')
+
+            with patch.object(version, 'verify_candidate', side_effect=lose):
+                with self.assertRaisesRegex(FileNotFoundError, 'volume lost'):
+                    version.prepare(fixture.root, fixture.binary)
+        self.assertFalse((fixture.root / 'deploy/local-build.json').exists())
+        self.assertEqual(list(fixture.binary.parent.iterdir()), [fixture.binary])
+
+    def test_volume_stays_open_until_the_probe_has_finished(self):
+        """An ordinary unmount is refused while children still use the volume."""
+        fixture = self.fixture
+        fixture.declare()
+        held = []
+
+        def observe(*_args, probe_area, **_kwargs):
+            """List this process's descriptors inside the volume."""
+            for name in os.listdir('/proc/self/fd'):
+                with contextlib.suppress(OSError):
+                    held.append(os.readlink('/proc/self/fd/' + name))
+
+        with fixture.doubles(mounted=True), patch.object(version, 'verify_candidate', side_effect=observe):
+            _, state = version.prepare(fixture.root, fixture.binary)
+            self.assertLessEqual({str(fixture.volume), state['evidence']}, set(held))
+            held.clear()
+            version.prepare_recorded(fixture.root, fixture.binary, state['binary_sha256'])
+            self.assertIn(str(fixture.volume), held)
+
+    def test_declaring_a_volume_later_keeps_reuse_but_moves_new_outputs(self):
+        """Reusing an unchanged local build writes nothing; the next build is external."""
+        fixture = self.fixture
+        fixture.target = fixture.root / '.cache/rust-build-local'
+        first, state = fixture.prepare()
+        fixture.declare()
+        self.assertEqual(fixture.prepare(), (first, state))
+        self.assertEqual(len(fixture.builds), 1)
+        fixture.revision = 1
+        with self.assertRaises(FileNotFoundError):
+            fixture.prepare()
+        fixture.target = fixture.volume / 'target'
+        _, state = fixture.prepare(mounted=True)
+        self.assertTrue(Path(state['evidence']).is_relative_to(fixture.volume))
 
     def test_undeclared_volume_keeps_local_preparation_and_says_so(self):
         """A public clone without a declared volume still builds in its own cache."""
@@ -355,9 +598,10 @@ class ExternalStorage(unittest.TestCase):
             seen.append(kwargs.get('dir'))
             return real(*args, **kwargs)
 
-        def run(argv, **_kwargs):
-            """Record the disposable Root instead of starting the candidate."""
+        def run(argv, **kwargs):
+            """Record the disposable Root and the child's temporary directories."""
             seen.append(Path(argv[2]).parent)
+            seen.extend(Path(kwargs['env'][name]) for name in ('TMPDIR', 'TMP', 'TEMP'))
 
         for supplied, expected in ((area, area), (None, self.fixture.home)):
             seen.clear()
@@ -369,7 +613,7 @@ class ExternalStorage(unittest.TestCase):
                 stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
                 with self.assertRaisesRegex(OSError, 'not started'):
                     version.verify_candidate(Path('candidate'), 'v0.1.1-dev.1', NOTES, probe_area=supplied)
-            self.assertEqual(seen, [expected, expected])
+            self.assertEqual(seen, [expected] * 5)
 
 
 if __name__ == '__main__':

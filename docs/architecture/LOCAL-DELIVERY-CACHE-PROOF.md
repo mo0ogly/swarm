@@ -28,15 +28,19 @@ L’opérateur déclare son volume de preuves dans `~/.config/swarm/recipe-stora
 | Situation | Décision |
 | --- | --- |
 | Volume déclaré, monté, identifié, privé, avec sa réserve libre | Préparation sur ce volume |
-| Volume absent, remplacé, en lecture seule, non privé ou sous la réserve | Refus avant construction, rien dans le checkout |
-| Déclaration illisible, invalide ou lien pendant | Refus ; elle n’est jamais lue comme absente |
+| Volume absent, remplacé, en lecture seule, non privé ou sous la réserve | Refus avant construction : ni reçu, ni image, ni candidat dans le checkout |
+| Déclaration invalide, lien pendant, dossier fermé ou erreur de lecture | Refus ; seule une vraie absence compte comme absence |
 | Cible Cargo dans le checkout alors qu’un volume est déclaré | Refus `delivery-target-outside-external-volume` |
 | Aucune déclaration, mais cible Cargo hors du checkout ou livraison précédente externe | Refus, pas de retour au disque local |
 | Aucune déclaration, cible par défaut, pas de livraison externe antérieure | Cache local `.cache/local-delivery/`, annoncé à l’écran |
 
+Le lanceur ouvre ses verrous (`deploy/.local-build.lock` et ceux du projet) avant cette décision ; ils peuvent donc rester dans le checkout. `build.sh` lit la même cible et le même historique que `swarm.sh` : option explicite, puis `SWARM_RUST_TARGET_DIR`, puis `rust_target_dir` de `deploy/local-web.json`. Une préparation locale inchangée reste réutilisable après la déclaration d’un volume, car elle n’écrit rien ; la construction suivante va sur le volume.
+
+Le volume et le dossier de reçus restent ouverts pendant la construction et la sonde, puis sont revérifiés avant que l’état ou la sortie ne soit publié. Cela bloque un démontage ordinaire, pas un démontage forcé ou différé entre deux contrôles.
+
 La dernière ligne garde `./swarm.sh build`, `make build` et `./install.sh --mode native` utilisables dans un clone sans volume dédié. `build.sh` y annonce le cache local sur la sortie d’erreur ; sa sortie standard reste du JSON. Avec un volume déclaré, enregistrer la cible par `tools/verification/build_storage.py`, la désigner par `SWARM_RUST_TARGET_DIR` ou `rust_target_dir`, et fournir les variables externes exigées par le collecteur (`CARGO_HOME`, `TMPDIR`, `TMP`, `TEMP`, `SWARM_PROTECTED_FIXTURE_AREA`).
 
-L’état `deploy/local-build.json` porte alors `delivery_storage: "external-v1"` et `build_result`, l’étape retenue (`build` ou `corrected-number`). La relecture exige le même volume, et une image placée à côté de son propre profil. Après publication du nouvel état, l’ancien candidat local est retiré seulement si son image externe a la même empreinte et si aucun lecteur ni worktree ne l’utilise ; `superseded-outcome.json` conserve l’issue. Un échec survenu après le début de cette publication ne supprime plus le candidat que l’état peut déjà nommer.
+L’état `deploy/local-build.json` porte alors `delivery_storage: "external-v1"` et `build_result`, l’étape retenue (`build` ou `corrected-number`). Il nomme aussi son checkout dans `source`. La relecture exige le même volume, le même checkout (sauf ancien état sans ce champ) et une image placée à côté de son propre profil. Un refus ou un échec ne supprime jamais le candidat que l’état nomme ; un candidat non nommé est retiré. L’ancien candidat local est retiré seulement après l’acceptation finale du lanceur, si son image externe a la même empreinte et si aucun lecteur ni worktree ne l’utilise ; `superseded-outcome.json` conserve l’issue. Un problème de retrait est signalé sans faire échouer la livraison acceptée.
 
 Recette : `tools/verification/recipes/local-delivery-external-storage.json`. Ses refus passent par l’admission réelle ; compilateur, sonde et, pour les cas sains, montage sont des doubles. Elle ne prouve ni une compilation, ni l’identité d’un disque. Limite : `build_native.py --output` garde le dossier choisi explicitement par l’appelant, sans imposer le volume.
 
