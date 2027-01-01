@@ -7,8 +7,8 @@
  * disabled during a read and enabled after success or failure), center the
  * shortcut, then require the same position on two consecutive frames before
  * the click. Pages without this panel have nothing to wait for.
- * Both waits follow the caller's page timeout; with that timeout disabled, a
- * read that never ends or a page that never stops moving keeps waiting.
+ * Each wait has its own 10 s limit, even when the page timeout is disabled.
+ * On expiry the check fails before clicking. The page settings stay unchanged.
  * An obstructed or hidden shortcut, a missing reload control and a click that
  * does not open the dialog are terminal refusals: the click is never retried.
  * The dialog is created synchronously by the click handler. Diagnostics hold
@@ -21,7 +21,7 @@ async function openAuthorityLogShortcut(page) {
   if(!settings)return true;
   if(!settings.querySelector('[data-action="reload"]'))throw Error('Engine settings panel has no reload control to observe');
   return [...settings.querySelectorAll('[data-action="reload"],[data-budget-reload]')].every(control=>!control.disabled);
- },{polling:'raf'})).dispose();
+ },{polling:'raf',timeout:10000})).dispose();
  await page.$eval(selector,button=>{
   const probe={trusted:false};
   probe.listener=event=>{probe.trusted=event.isTrusted&&button.contains(event.target)};
@@ -39,7 +39,7 @@ async function openAuthorityLogShortcut(page) {
    const x=box.left+box.width/2, y=box.top+box.height/2;
    const hit=document.elementFromPoint(x,y);
    return {x,y,targeted:button.checkVisibility()&&!button.disabled&&button.contains(hit)};
-  },{polling:'raf'},selector);
+  },{polling:'raf',timeout:10000},selector);
   const pointer=await settled.jsonValue();
   if(!pointer.targeted)throw Error('Admin log shortcut pointer is obstructed: '+JSON.stringify(pointer));
   await page.mouse.click(pointer.x,pointer.y);
