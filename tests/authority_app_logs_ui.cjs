@@ -154,6 +154,9 @@ if (requestedOutput) fs.mkdirSync(output, {mode: 0o700});
     assert.match(await page.$eval(control('filter-source'), button => button.textContent), /Archives conservées/);
     await page.evaluate(() => { window.noArchives = true; });
     await page.click(control('refresh'));
+    await page.waitForFunction(
+      selector => document.querySelector(selector)?.textContent.includes('Aucune archive conservée'),
+      {timeout: 10000}, control('results'));
     assert.match(await page.$eval(control('results'), e => e.textContent), /Aucune archive conservée/);
     await page.evaluate(() => { window.noArchives = false; });
     await page.$eval(control('reset'), button => button.click());
