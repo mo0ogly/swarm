@@ -373,17 +373,30 @@ def main():
     return 0
 
 
+def refusal_text(error):
+    """Describe a refusal, or every cause of a grouped one, for the operator.
+
+    Never include a subprocess command line: an opener argument is a credential.
+    """
+    if isinstance(error, BaseExceptionGroup):
+        return " ; ".join(refusal_text(cause) for cause in error.exceptions)
+    if isinstance(error, subprocess.CalledProcessError):
+        return "commande externe en échec"
+    return str(error) or type(error).__name__
+
+
 def discard_on_refusal(prepared):
     """Build the exit handler that removes a temporary copy after a refusal.
 
     It covers every failure between the selection and the replacement: assertion
-    pair, stop, occupied port. The candidate named by the delivery record stays,
-    and after the replacement the staged path no longer exists. Both causes
-    survive when the cleanup fails as well.
+    pair, stop, occupied port. The candidate named by the delivery record stays.
+    After the replacement the staged path no longer exists: the handler then does
+    nothing, not even reading the record. Both causes survive when the cleanup
+    fails as well.
     """
     def handler(_kind, primary, _trace):
         """Run before the build lock is released; never hide the refusal."""
-        if primary is not None:
+        if primary is not None and os.path.lexists(prepared):
             try:
                 delivery_storage_module().discard_candidate(SOURCE, prepared)
             except BaseException as cleanup:
@@ -1079,7 +1092,6 @@ if __name__ == "__main__":
         if sys.argv[1:2] == ["authority"]:
             sys.exit(authority(sys.argv[2:]))
         sys.exit(main())
-    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
-        # Do not include subprocess command lines: an opener argument is a credential.
-        print("Opération refusée : " + (str(error) if not isinstance(error, subprocess.CalledProcessError) else "commande externe en échec"), file=sys.stderr)
+    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, BaseExceptionGroup) as error:
+        print("Opération refusée : " + refusal_text(error), file=sys.stderr)
         sys.exit(2)

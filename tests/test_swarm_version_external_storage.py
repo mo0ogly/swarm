@@ -177,7 +177,7 @@ class Launcher:
                               '--install-candidate', str(self.root / 'bin/built'), *extra])
         return out.getvalue(), err.getvalue()
 
-    def launch_build(self, drift=False, mounted=True, action=('build',)):
+    def launch_build(self, drift=False, mounted=True, action=('build',), refusal='pair'):
         """Run the real `swarm.sh build` caller beside an inert owned server.
 
         Only process ownership and the version observations are doubled. `drift`
@@ -190,7 +190,12 @@ class Launcher:
             stack.enter_context(patch.object(local, 'SOURCE', self.root))
             stack.enter_context(patch.object(local, 'owned', return_value=True))
             stack.enter_context(patch.object(local, 'owned_running_version', side_effect=[seen, after]))
-            stack.enter_context(patch.object(local, 'require_matching_assertion_pair', side_effect=RuntimeError('pair refused')))
+            stages = {'pair': 'require_matching_assertion_pair', 'stop': 'stop'}
+            for stage, name in stages.items():
+                error = RuntimeError(stage + ' refused') if stage == refusal else None
+                stack.enter_context(patch.object(local, name, side_effect=error))
+            port = stack.enter_context(patch.object(local.socket, 'socket'))
+            port.return_value.__enter__.return_value.connect_ex.return_value = 0
             stack.enter_context(patch.object(local.os, 'umask'))
             stack.enter_context(patch.object(sys, 'argv', argv))
             return local.main()
@@ -790,11 +795,63 @@ class ExternalStorage(unittest.TestCase):
         fixture.declare()
         _, state = fixture.prepare(mounted=True)
         staged = fixture.staged()
-        for _ in range(2):
-            with self.assertRaisesRegex(RuntimeError, 'pair refused'):
-                fixture.launch_build(action=('restart', '--prepared-build', state['binary_sha256']))
-            self.assertEqual(fixture.staged(), staged)
+        for refusal, message in (('pair', 'pair refused'), ('stop', 'stop refused'), ('port', 'Port occupé')):
+            with self.subTest(refusal=refusal):
+                with self.assertRaisesRegex(RuntimeError, message):
+                    fixture.launch_build(action=('restart', '--prepared-build', state['binary_sha256']), refusal=refusal)
+                self.assertEqual(fixture.staged(), staged)
         self.assertEqual(fixture.binary.read_bytes(), b'INSTALLED')
+
+    def test_deferred_retirement_ignores_files_already_gone(self):
+        """A normal reuse after declaring a volume prints no false retention."""
+        fixture = self.fixture
+        fixture.target = fixture.root / '.cache/rust-build-local'
+        fixture.launch_build(mounted=False)
+        fixture.revision = 1
+        fixture.launch_build(mounted=False)
+        self.assertEqual(len(fixture.staged()), 1)
+        fixture.declare()
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            self.assertEqual(fixture.launch_build(mounted=False), 0)
+        self.assertEqual(errors.getvalue(), '')
+
+    def test_error_after_removal_never_claims_a_retention(self):
+        """The file is gone: only its durability is uncertain."""
+        fixture = self.fixture
+        fixture.declare()
+        first, _ = fixture.prepare(mounted=True)
+        fixture.revision = 1
+        _, state = fixture.prepare(mounted=True)
+        errors = io.StringIO()
+        with fixture.doubles(mounted=True), patch.object(local, 'SOURCE', fixture.root):
+            with patch.object(delivery_storage.os, 'fsync', side_effect=OSError('sync failed')):
+                with contextlib.redirect_stderr(errors):
+                    local.retire_accepted(fixture.binary, state)
+        self.assertFalse(first.exists())
+        self.assertIn('retiré, durabilité non confirmée', errors.getvalue())
+        self.assertNotIn('conservé', errors.getvalue())
+
+    def test_dual_failure_is_reported_without_any_command(self):
+        """Both causes are shown; an opener argument is a credential and is not."""
+        secret = 'http://127.0.0.1/login?ticket=SECRET'
+        opener = local.subprocess.CalledProcessError(1, ['xdg-open', secret])
+        text = local.refusal_text(BaseExceptionGroup('refusal and cleanup', [opener, ValueError('record damaged')]))
+        self.assertEqual(text, 'commande externe en échec ; record damaged')
+        self.assertEqual(local.refusal_text(RuntimeError('pair refused')), 'pair refused')
+
+    def test_failure_after_replacement_does_not_read_the_record(self):
+        """Once the copy is installed, the refusal handler has nothing to clean."""
+        fixture = self.fixture
+        publish(fixture.root / 'deploy/local-build.json', 'damaged')
+        copy = fixture.binary.with_name('swarm-local.candidate-abcdefgh')
+        with patch.object(local, 'SOURCE', fixture.root):
+            handler = local.discard_on_refusal(copy)
+            self.assertFalse(handler(RuntimeError, RuntimeError('browser failed'), None))
+            copy.write_bytes(b'COPY')
+            with self.assertRaises(BaseExceptionGroup):
+                handler(RuntimeError, RuntimeError('pair refused'), None)
+        self.assertTrue(copy.exists())
 
     def test_undeclared_volume_keeps_local_preparation_and_says_so(self):
         """A public clone without a declared volume still builds in its own cache."""

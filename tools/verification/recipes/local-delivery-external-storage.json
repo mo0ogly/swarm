@@ -66,12 +66,16 @@
         "test_low_local_space_does_not_block_the_cleanup",
         "test_kept_candidate_and_missing_receipt_are_both_reported",
         "test_refused_prepared_restart_leaves_no_temporary_copy",
+        "test_deferred_retirement_ignores_files_already_gone",
+        "test_error_after_removal_never_claims_a_retention",
+        "test_dual_failure_is_reported_without_any_command",
+        "test_failure_after_replacement_does_not_read_the_record",
         "test_undeclared_volume_keeps_local_preparation_and_says_so",
         "test_build_sh_refuses_an_absent_or_bypassed_volume",
         "test_build_sh_keeps_receipts_on_the_volume_and_emits_the_candidate",
         "test_build_sh_without_declaration_keeps_the_local_cache_and_says_so",
         "test_probe_writes_only_in_its_area",
-        "Ran 39 tests",
+        "Ran 43 tests",
         "OK"
       ]
     }

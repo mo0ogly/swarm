@@ -290,7 +290,9 @@ def retire_superseded(source,binary,state):
     if not entries:return []
     storage=delivery_storage_module()
     if state.get('delivery_storage')!='external-v1' and storage.external_required(source,storage.selected_target(source),state):
-        return [dict(previous=entry,candidate=entry.get('artifact') if isinstance(entry,dict) else None,status='retained',reason='superseded-retirement-deferred') for entry in entries]
+        # Files already gone need no deferral, hence no message.
+        named=[(entry,entry.get('artifact') if isinstance(entry,dict) else None) for entry in entries]
+        return [dict(previous=entry,candidate=path,status='retained',reason='superseded-retirement-deferred') for entry,path in named if not isinstance(path,str) or os.path.lexists(path)]
     publish=native_builder(source).profile.publish
     return [row for row in (storage.retire_previous(source,binary,entry,state,publish) for entry in entries) if row is not None]
 
