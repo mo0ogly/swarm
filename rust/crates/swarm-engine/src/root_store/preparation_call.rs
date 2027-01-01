@@ -604,7 +604,7 @@ fn verify_record(db: &Connection, t: &PreparationTurn, raw: &[u8]) -> Result<(),
 }
 
 /// Deployment override is existing emergency policy; no hidden enabled fallback.
-fn deployment_disabled() -> bool {
+pub(super) fn deployment_disabled() -> bool {
     std::env::var_os("SWARM_PREPARATION_DISABLED").is_some_and(|v| v == "1")
 }
 impl RootStore {

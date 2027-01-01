@@ -35,6 +35,7 @@ mod workflow_architecture;
 mod lifecycle_inventory;
 mod mission;
 mod cockpit_read;
+mod observer;
 mod work_budget;
 mod work_resume;
 mod agent_logs;
@@ -481,6 +482,7 @@ impl HttpServiceError {
                 // failures keep their server-error default, and a refusal for the
                 // managed canonical guide source is the typed caller refusal
                 // project-source-memory-managed (also 400 here).
+                _ if observer::caller_status(operation,cause.as_ref()).is_some()=>observer::caller_status(operation,cause.as_ref()).unwrap(),
                 _ if project_profile::caller_invalid(operation,cause.as_ref())=>StatusCode::BAD_REQUEST,
                 // MemoryError family through Mutation(WorkEngineError::Memory(e)):
                 // caller states only; SQL/row/identity corruption stays server error.
@@ -1517,6 +1519,11 @@ impl NativeHttpService {
             "/api/v1/agent-logs/orchestration-signals" => self.orchestration_signals(request),
             "/api/v1/planning/workflow-architecture" => self.workflow_architecture(request),
             "/api/v1/cockpit-read" => self.cockpit_read(request),
+            // The second path sits below `/api/v1/logs`: same right as the logs.
+            "/api/v1/observer" | "/api/v1/logs/observer" => self.observer(request),
+            "/api/v1/observer/advice" | "/api/v1/logs/observer/advice" => self.observer_advice(request, peer_closed),
+            "/api/v1/observer/feedback" | "/api/v1/logs/observer/feedback" => self.observer_feedback(request),
+            "/api/v1/observer/knowledge" => self.observer_knowledge(request),
             "/api/v1/work-budget" => self.work_budget_route(work_budget::Operation::Show,request),
             "/api/v1/work-budget/preview" => self.work_budget_route(work_budget::Operation::Preview,request),
             "/api/v1/work-budget/apply" => self.work_budget_route(work_budget::Operation::Apply,request),

@@ -64,6 +64,37 @@ fn run_probe_io<T: Send>(work: impl FnOnce() -> T + Send) -> Result<T, ProbeExec
     })
 }
 impl NativeHttpService {
+    /// One text call without tool, redirect or retry, on its own joined thread.
+    /// `maximum_seconds` alone bounds the total time; zero is unlimited. A closed
+    /// peer or a server stop cancels the local wait only: the receipt says
+    /// whether the provider may have been contacted.
+    pub(super) fn call_text(
+        &self, request: swarm_api_client::Request, maximum_seconds: u64, observation_ms: u64, peer_closed: &(dyn Fn() -> bool + Sync),
+    ) -> (Result<String, &'static str>, Arc<ProviderProbeReceipt>) {
+        let started = Instant::now();
+        let contact = swarm_api_client::ContactObservation::default();
+        let result=run_probe_io(||{let runtime=tokio::runtime::Builder::new_current_thread().enable_all().build();match runtime{
+          Err(e)=>Err(("api-probe-runtime-failed",Some(Box::new(e) as Box<dyn Error+Send+Sync>))),
+          Ok(runtime)=>runtime.block_on(async {
+            let cancelled=async{loop {if peer_closed() || self.probe_shutdown.load(std::sync::atomic::Ordering::Acquire){break;}tokio::time::sleep(Duration::from_millis(observation_ms)).await;}};
+            let deadline=async{if maximum_seconds==0{std::future::pending::<Result<(),tokio::time::error::Elapsed>>().await}else{tokio::time::timeout(Duration::from_secs(maximum_seconds),std::future::pending::<()>()).await}};
+            tokio::select!{biased;
+              _=cancelled=>Err(("api-probe-cancelled",None)),
+              elapsed=deadline=>match elapsed {Err(e)=>Err(("api-probe-timeout",Some(Box::new(e) as Box<dyn Error+Send+Sync>))),Ok(())=>unreachable!("pending deadline cannot complete")},
+              answer=swarm_api_client::probe(request,&contact)=>answer.map_err(|e|(e.code(),Some(Box::new(e) as Box<dyn Error+Send+Sync>))),
+            }
+          })
+        }}).unwrap_or_else(|cause|Err(("api-probe-execution-failed",Some(Box::new(cause) as Box<dyn Error+Send+Sync>))));
+        let (reply, cause) = match result {
+            Ok(answer) => (Ok(answer.content), None),
+            Err((code, cause)) => (Err(code), cause),
+        };
+        let receipt = Arc::new(ProviderProbeReceipt {
+            contact_may_have_occurred: contact.may_have_occurred(), error: reply.as_ref().err().copied(),
+            latency_ms: started.elapsed().as_millis(), cause,
+        });
+        (reply, receipt)
+    }
     /// Admit strict POST before opening the bound Root. Snapshot current saved
     /// source, wait and transport policies, check/close Root BEFORE any network.
     /// Run the existing cancellable HTTP client without redirect/retry/tool use.
@@ -94,39 +125,14 @@ impl NativeHttpService {
                 .map_err(|e| root("api-connection-probe", e))
         })();
         let prepared = close(prepared, store.close())?;
-        let started = Instant::now();
-        let contact = swarm_api_client::ContactObservation::default();
-        let result=run_probe_io(||{let runtime=tokio::runtime::Builder::new_current_thread().enable_all().build();match runtime{
-          Err(e)=>Err(("api-probe-runtime-failed",Some(Box::new(e) as Box<dyn Error+Send+Sync>))),
-          Ok(runtime)=>runtime.block_on(async {
-            let request=swarm_api_client::Request {base_url:prepared.base_url.clone(),key:prepared.key.clone(),model:prepared.model.clone(),prompt:prepared.prompt.to_owned(),transport:swarm_api_client::Transport::Json,response_max_bytes:prepared.response_max_bytes,event_max_bytes:None,http1_max_headers:prepared.http1_max_headers,http2_max_header_bytes:prepared.http2_max_header_bytes};
-            let cancelled=async{loop {if peer_closed() || self.probe_shutdown.load(std::sync::atomic::Ordering::Acquire){break;}tokio::time::sleep(Duration::from_millis(prepared.observation_ms)).await;}};
-            let deadline=async{if prepared.maximum_seconds==0{std::future::pending::<Result<(),tokio::time::error::Elapsed>>().await}else{tokio::time::timeout(Duration::from_secs(prepared.maximum_seconds),std::future::pending::<()>()).await}};
-            tokio::select!{biased;
-              _=cancelled=>Err(("api-probe-cancelled",None)),
-              elapsed=deadline=>match elapsed {Err(e)=>Err(("api-probe-timeout",Some(Box::new(e) as Box<dyn Error+Send+Sync>))),Ok(())=>unreachable!("pending deadline cannot complete")},
-              answer=swarm_api_client::probe(request,&contact)=>answer.map_err(|e|(e.code(),Some(Box::new(e) as Box<dyn Error+Send+Sync>))),
-            }
-          })
-        }}).unwrap_or_else(|cause|Err(("api-probe-execution-failed",Some(Box::new(cause) as Box<dyn Error+Send+Sync>))));
-        let (text, error, cause) = match result {
-            Ok(answer) => (
-                Some(if prepared.key.is_empty() {
-                    answer.content
-                } else {
-                    answer.content.replace(&prepared.key, "[redacted]")
-                }),
-                None,
-                None,
-            ),
-            Err((code, cause)) => (None, Some(code), cause),
+        let (reply, receipt) = self.call_text(
+            swarm_api_client::Request {base_url:prepared.base_url.clone(),key:prepared.key.clone(),model:prepared.model.clone(),prompt:prepared.prompt.to_owned(),transport:swarm_api_client::Transport::Json,response_max_bytes:prepared.response_max_bytes,event_max_bytes:None,http1_max_headers:prepared.http1_max_headers,http2_max_header_bytes:prepared.http2_max_header_bytes},
+            prepared.maximum_seconds, prepared.observation_ms, peer_closed,
+        );
+        let (text, error) = match reply {
+            Ok(content) => (Some(if prepared.key.is_empty() { content } else { content.replace(&prepared.key, "[redacted]") }), None),
+            Err(code) => (None, Some(code)),
         };
-        let receipt = Arc::new(ProviderProbeReceipt {
-            contact_may_have_occurred: contact.may_have_occurred(),
-            error,
-            latency_ms: started.elapsed().as_millis(),
-            cause,
-        });
         let value = serde_json::json!({"ok":error.is_none(),"text":text,"error":error,"latency_ms":receipt.latency_ms,"provider_contact_may_have_occurred":receipt.contact_may_have_occurred,"source_digest":prepared.source_digest,"settings_revision":prepared.settings_revision,"wait_revision":prepared.wait_revision});
         let bytes = serde_json::to_vec(&value).map_err(|e| E::ProviderProbe {
             primary: Box::new(E::Json(e)),
