@@ -259,6 +259,8 @@ def main():
                     if prepared is not None and prepared != binary:delivery_storage_module().discard_candidate(SOURCE,prepared)
                 except BaseException as cleanup:raise BaseExceptionGroup('Managed candidate refusal and cleanup failed',[primary,cleanup])
                 raise
+        if prepared is not None and prepared != binary:
+            stack.push(discard_on_refusal(prepared))
         # Pair guard: before stopping anything, refuse an engine replacement
         # that would desynchronize the authority assertion pair (2026-10-31
         # incident prevention). The currently running engine image, not the
@@ -371,6 +373,25 @@ def main():
     return 0
 
 
+def discard_on_refusal(prepared):
+    """Build the exit handler that removes a temporary copy after a refusal.
+
+    It covers every failure between the selection and the replacement: assertion
+    pair, stop, occupied port. The candidate named by the delivery record stays,
+    and after the replacement the staged path no longer exists. Both causes
+    survive when the cleanup fails as well.
+    """
+    def handler(_kind, primary, _trace):
+        """Run before the build lock is released; never hide the refusal."""
+        if primary is not None:
+            try:
+                delivery_storage_module().discard_candidate(SOURCE, prepared)
+            except BaseException as cleanup:
+                raise BaseExceptionGroup('Managed candidate refusal and cleanup failed', [primary, cleanup])
+        return False
+    return handler
+
+
 def retire_accepted(binary, selected):
     """Retire superseded candidates after acceptance, never failing the delivery.
 
@@ -388,8 +409,9 @@ def retire_accepted(binary, selected):
             print(f"Avertissement : Ancien candidat conservé : {row['candidate']} ({row['reason']}).", file=sys.stderr)
         elif row["status"] != "retired":
             print(f"Avertissement : Ancien candidat retiré, durabilité non confirmée : {row['candidate']} ({row['reason']}).", file=sys.stderr)
-        if "receipt_error" in row and row["status"] != "retained":
-            print(f"Avertissement : Ancien candidat retiré, reçu final non écrit ({row['receipt_error']}).", file=sys.stderr)
+        if "receipt_error" in row:
+            fate = "conservé" if row["status"] == "retained" else "retiré"
+            print(f"Avertissement : Ancien candidat {fate}, reçu final non écrit ({row['receipt_error']}).", file=sys.stderr)
 
 
 def authority_front(binary, root):

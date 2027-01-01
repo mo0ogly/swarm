@@ -281,11 +281,17 @@ def retire_superseded(source,binary,state):
 
     Call it after the last refusal, under the build lock. The list includes the
     candidates of earlier refused deliveries. delivery_storage.retire_previous
-    keeps any candidate it cannot verify and says why.
+    keeps any candidate it cannot verify and says why, one entry at a time. When an
+    external volume is required but the accepted record is a reused local one,
+    nothing is written or removed: the record keeps its list for the next external
+    delivery.
     """
     entries=state.get('superseded') or []
     if not entries:return []
-    storage=delivery_storage_module();publish=native_builder(source).profile.publish
+    storage=delivery_storage_module()
+    if state.get('delivery_storage')!='external-v1' and storage.external_required(source,storage.selected_target(source),state):
+        return [dict(previous=entry,candidate=entry.get('artifact') if isinstance(entry,dict) else None,status='retained',reason='superseded-retirement-deferred') for entry in entries]
+    publish=native_builder(source).profile.publish
     return [row for row in (storage.retire_previous(source,binary,entry,state,publish) for entry in entries) if row is not None]
 
 

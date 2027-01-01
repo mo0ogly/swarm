@@ -93,16 +93,17 @@ def discard_candidate(source, candidate):
 
 
 @contextlib.contextmanager
-def held(source, path, *, writable=False):
+def held(source, path, *, writable=False, local_reserve=True):
     """Hold the admitted volume and one directory open; yield a recheck.
 
     The descriptors make an ordinary unmount fail while children run. The recheck
     admits the volume again and compares both directories with the held ones, so a
     caller can refuse before publishing. `writable` also requires, each time, write
-    access and the free reserve; leave it off only to read retained receipts. This
+    access and the free reserve; leave it off only to read retained receipts, and
+    turn `local_reserve` off only for work that frees local space. This
     is no protection against a forced or lazy unmount between two checks.
     """
-    mount, path = admitted_evidence(source, path, writable=writable)
+    mount, path = admitted_evidence(source, path, writable=writable, local_reserve=local_reserve)
     descriptors = []
     try:
         for folder in (mount, path):
@@ -110,7 +111,7 @@ def held(source, path, *, writable=False):
 
         def check():
             """Refuse a volume or directory that changed since it was opened."""
-            admitted_evidence(source, path, writable=writable)
+            admitted_evidence(source, path, writable=writable, local_reserve=local_reserve)
             for folder, descriptor in descriptors:
                 if not os.path.samestat(os.fstat(descriptor), folder.stat()):
                     raise ValueError(f'delivery-evidence-changed: {folder}')
@@ -122,12 +123,13 @@ def held(source, path, *, writable=False):
             os.close(descriptor)
 
 
-def admitted_evidence(source, path=None, *, writable=False):
+def admitted_evidence(source, path=None, *, writable=False, local_reserve=True):
     """Resolve the operator volume and validate receipt placement without writes.
 
     Return the configured mount and an existing evidence directory there.
     Missing settings, mount, ACL, identity or reserve refuse. Reading retained
-    receipts checks the device but does not require a free-space reserve.
+    receipts checks the device but does not require a free-space reserve. Writing
+    requires it on the volume and, unless `local_reserve` is off, on local disks.
     """
     policy = json.loads((Path.home()/'.config/swarm/recipe-storage.json').read_bytes())
     if (not isinstance(policy, dict)
@@ -163,7 +165,7 @@ def admitted_evidence(source, path=None, *, writable=False):
         for parent in (path, *path.parents):
             if parent.stat().st_mode & 0o022:
                 raise PermissionError(f'delivery-evidence-ancestor-not-private: {parent}')
-        for p in {Path('/'), source, mount}:
+        for p in {Path('/'), source, mount} if local_reserve else {mount}:
             fs = os.statvfs(p)
             if fs.f_bavail * fs.f_frsize < policy['minimum_free_bytes']:
                 raise OSError(f'delivery-storage-free-reserve: {p}')
@@ -213,9 +215,12 @@ def protected_candidate(source, candidate):
 
 
 def staged_candidate(binary, path):
-    """Tell whether a path is a launcher candidate staged beside this binary."""
-    return (path != binary and path.parent == binary.parent
-            and re.fullmatch(re.escape(binary.name)+r'[.]candidate-[a-z0-9_]{8}', path.name) is not None)
+    """Tell whether a path is a launcher candidate staged beside this binary.
+
+    Both managed names count: bin/swarm and bin/swarm-local share one record.
+    """
+    names = '|'.join(re.escape(name) for name in sorted({binary.name, 'swarm', 'swarm-local'}))
+    return path.parent == binary.parent and re.fullmatch(f'({names})[.]candidate-[a-z0-9_]{{8}}', path.name) is not None
 
 
 def unretired(binary, record):
@@ -243,17 +248,20 @@ def retire_previous(source, binary, previous, current, publish):
     Keep any candidate that is changed, protected, busy or not restorable. For an
     external successor its receipt directory stays open, and is checked again
     before each write and before the removal; an unavailable volume keeps the
-    candidate and writes nothing. Return the outcome, or None when the file is
-    already gone: `status` says whether the file was removed, `reason` why not, and
-    `receipt_error` that only the final receipt is missing.
+    candidate and writes nothing. Return the outcome: `status` says whether the file
+    was removed, `reason` why not, and `receipt_error` that the final receipt is
+    missing. Return None for a file already gone, the current candidate or a path
+    that is no staged candidate of this checkout.
     """
+    if not isinstance(previous, dict) or not isinstance(previous.get('artifact'), str):
+        return {'previous': previous, 'candidate': None, 'status': 'retained', 'reason': 'superseded-entry-invalid'}
     path = Path(previous['artifact'])
     if path == Path(current['artifact']) or not staged_candidate(binary, path) or not os.path.lexists(path):
         return None
     receipts = Path(current['evidence'])
     label = 'superseded-'+path.name.rpartition('-')[2]
     report = {'previous': previous, 'candidate': str(path), 'status': 'retained'}
-    hold = (held(source, receipts, writable=True) if current.get('delivery_storage') == 'external-v1'
+    hold = (held(source, receipts, writable=True, local_reserve=False) if current.get('delivery_storage') == 'external-v1'
             else contextlib.nullcontext(lambda: None))
     with contextlib.ExitStack() as stack:
         try:
@@ -273,7 +281,9 @@ def retire_previous(source, binary, previous, current, publish):
 def _retire(source, path, previous, current, publish, recheck, receipt, report):
     """Verify, record and remove one candidate; describe the result in `report`.
 
-    An error after the removal is an uncertain durability, never a retention.
+    Any error is confined to this candidate. After the removal it is an uncertain
+    durability, never a retention. The lease check comes last, so a reader that
+    arrives during the volume check still keeps the file.
     """
     removed = False
     try:
@@ -312,13 +322,13 @@ def _retire(source, path, previous, current, publish, recheck, receipt, report):
         handler = signal.signal(signal.SIGIO, lambda *_: broken.append(True))
         try:
             fcntl.fcntl(fd, fcntl.F_SETLEASE, fcntl.F_WRLCK)
+            recheck()
             for actual in (os.fstat(fd),path.lstat()):
                 if (actual.st_dev,actual.st_ino,actual.st_size,actual.st_mtime_ns,actual.st_ctime_ns) != identity:
                     raise ValueError('superseded-candidate-changed')
             if (json.loads((source/'deploy/local-build.json').read_bytes()) != current
                     or broken or fcntl.fcntl(fd, fcntl.F_GETLEASE) != fcntl.F_WRLCK):
                 raise ValueError('superseded-candidate-still-in-use')
-            recheck()
             path.unlink()
             removed = True
             parent = os.open(path.parent, os.O_DIRECTORY)
@@ -328,5 +338,6 @@ def _retire(source, path, previous, current, publish, recheck, receipt, report):
             os.close(fd)
             signal.signal(signal.SIGIO, handler)
         report['status'] = 'retired'
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        report.update(status='retirement-durability-unknown' if removed else 'retained', reason=str(error))
+    except Exception as error:
+        report.update(status='retirement-durability-unknown' if removed else 'retained',
+                      reason=str(error) or type(error).__name__)

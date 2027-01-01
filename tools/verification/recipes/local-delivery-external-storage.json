@@ -59,12 +59,19 @@
         "test_unknown_record_schema_keeps_the_external_requirement",
         "test_receipts_are_read_only_below_swarm_evidence",
         "test_retirement_reports_what_really_happened",
+        "test_declaring_a_volume_defers_local_retirement",
+        "test_candidates_of_both_managed_binaries_are_followed",
+        "test_one_damaged_entry_does_not_protect_the_others",
+        "test_reader_arriving_during_the_last_check_keeps_the_candidate",
+        "test_low_local_space_does_not_block_the_cleanup",
+        "test_kept_candidate_and_missing_receipt_are_both_reported",
+        "test_refused_prepared_restart_leaves_no_temporary_copy",
         "test_undeclared_volume_keeps_local_preparation_and_says_so",
         "test_build_sh_refuses_an_absent_or_bypassed_volume",
         "test_build_sh_keeps_receipts_on_the_volume_and_emits_the_candidate",
         "test_build_sh_without_declaration_keeps_the_local_cache_and_says_so",
         "test_probe_writes_only_in_its_area",
-        "Ran 32 tests",
+        "Ran 39 tests",
         "OK"
       ]
     }

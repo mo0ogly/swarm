@@ -64,7 +64,8 @@ class Launcher:
         self.builds = []
         self.probes = []
         self.late_change = False
-        self.writable = True
+        self.writable = self.local_space = True
+        self.on_admission = None
         self.during_build = None
 
     def declare(self):
@@ -135,13 +136,17 @@ class Launcher:
         if saved_target:
             del environment['SWARM_RUST_TARGET_DIR']
 
-        def admitted(_source, path=None, *, writable=False):
+        def admitted(_source, path=None, *, writable=False, local_reserve=True):
             """Stand in for a healthy mounted volume; keep the real placement rule."""
+            if self.on_admission:
+                self.on_admission()
             path = self.volume / 'swarm-evidence' if path is None else Path(path)
             if not path.is_relative_to(self.volume):
                 raise ValueError(f'delivery-evidence-outside-external-volume: {path}')
             if writable and not self.writable:
                 raise PermissionError(f'delivery-evidence-not-writable: {path}')
+            if writable and local_reserve and not self.local_space:
+                raise OSError('delivery-storage-free-reserve: local')
             return self.volume, path
 
         with contextlib.ExitStack() as stack:
@@ -172,7 +177,7 @@ class Launcher:
                               '--install-candidate', str(self.root / 'bin/built'), *extra])
         return out.getvalue(), err.getvalue()
 
-    def launch_build(self, drift=False, mounted=True):
+    def launch_build(self, drift=False, mounted=True, action=('build',)):
         """Run the real `swarm.sh build` caller beside an inert owned server.
 
         Only process ownership and the version observations are doubled. `drift`
@@ -180,11 +185,12 @@ class Launcher:
         """
         seen = ({'binary': {'version': 'v0.0.1-dev.1'}}, sha(self.binary))
         after = (seen[0], 'f' * 64) if drift else seen
-        argv = ['swarm_local.py', 'build', '--root', str(self.home / 'project'), '--binary', str(self.binary)]
+        argv = ['swarm_local.py', *action, '--no-open', '--root', str(self.home / 'project'), '--binary', str(self.binary)]
         with self.doubles(mounted), contextlib.ExitStack() as stack:
             stack.enter_context(patch.object(local, 'SOURCE', self.root))
             stack.enter_context(patch.object(local, 'owned', return_value=True))
             stack.enter_context(patch.object(local, 'owned_running_version', side_effect=[seen, after]))
+            stack.enter_context(patch.object(local, 'require_matching_assertion_pair', side_effect=RuntimeError('pair refused')))
             stack.enter_context(patch.object(local.os, 'umask'))
             stack.enter_context(patch.object(sys, 'argv', argv))
             return local.main()
@@ -653,7 +659,7 @@ class ExternalStorage(unittest.TestCase):
         for case, kept, message in (
                 ('volume', True, 'Ancien candidat conservé'),
                 ('receipt', False, 'Ancien candidat retiré, reçu final non écrit'),
-                ('damaged', True, 'Retrait de l’ancien candidat interrompu')):
+                ('damaged', True, 'Ancien candidat conservé')):
             with self.subTest(case=case), tempfile.TemporaryDirectory(dir=fixture_area()) as area:
                 fixture = Launcher(Path(area))
                 fixture.declare()
@@ -680,7 +686,115 @@ class ExternalStorage(unittest.TestCase):
                 self.assertEqual(first.exists(), kept)
                 self.assertIn(message, errors.getvalue())
                 receipts = list(Path(state['evidence']).glob('superseded-*'))
-                self.assertEqual(len(receipts), {'volume': 0, 'receipt': 1, 'damaged': 0}[case])
+                self.assertEqual(len(receipts), {'volume': 0, 'receipt': 1, 'damaged': 1}[case])
+
+    def test_declaring_a_volume_defers_local_retirement(self):
+        """Reusing a local delivery afterwards writes and removes nothing."""
+        fixture = self.fixture
+        fixture.target = fixture.root / '.cache/rust-build-local'
+        fixture.launch_build(mounted=False)
+        fixture.revision = 1
+        with self.assertRaisesRegex(RuntimeError, 'Active engine image changed'):
+            fixture.launch_build(drift=True, mounted=False)
+        staged, receipts = fixture.staged(), set((fixture.root / '.cache').rglob('*'))
+        fixture.declare()
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            self.assertEqual(fixture.launch_build(mounted=False), 0)
+        self.assertIn('superseded-retirement-deferred', errors.getvalue())
+        self.assertEqual((len(fixture.builds), fixture.staged()), (2, staged))
+        self.assertEqual(set((fixture.root / '.cache').rglob('*')), receipts)
+        fixture.revision, fixture.target = 2, fixture.volume / 'target'
+        fixture.launch_build()
+        self.assertEqual([p.read_bytes() for p in fixture.staged()], [b'IMAGE-2'])
+        self.assertEqual(set((fixture.root / '.cache').rglob('*')), receipts)
+
+    def test_candidates_of_both_managed_binaries_are_followed(self):
+        """Switching between bin/swarm and bin/swarm-local forgets no file."""
+        fixture = self.fixture
+        fixture.declare()
+        fixture.launch_build()
+        fixture.revision = 1
+        with self.assertRaisesRegex(RuntimeError, 'Active engine image changed'):
+            fixture.launch_build(drift=True)
+        other, fixture.binary = fixture.binary, fixture.binary.with_name('swarm')
+        fixture.binary.write_bytes(b'INSTALLED')
+        fixture.revision = 2
+        fixture.launch_build()
+        self.assertEqual([p.read_bytes() for p in fixture.staged()], [b'IMAGE-2'])
+        self.assertEqual((other.read_bytes(), fixture.binary.read_bytes()), (b'INSTALLED',) * 2)
+
+    def test_one_damaged_entry_does_not_protect_the_others(self):
+        """Each superseded candidate gets its own outcome, in any order."""
+        fixture = self.fixture
+        fixture.declare()
+        for fixture.revision in range(3):
+            fixture.prepare(mounted=True)
+        state = fixture.record()
+        damaged, valid = state['superseded']
+        del damaged['binary_sha256']
+        state['superseded'] = [None, {'artifact': 7}, damaged, valid]
+        publish(fixture.root / 'deploy/local-build.json', json.dumps(state))
+        with fixture.doubles(mounted=True):
+            rows = version.retire_superseded(fixture.root, fixture.binary, state)
+        self.assertEqual([row['status'] for row in rows], ['retained'] * 3 + ['retired'])
+        self.assertTrue(Path(damaged['artifact']).exists())
+        self.assertFalse(Path(valid['artifact']).exists())
+
+    def test_reader_arriving_during_the_last_check_keeps_the_candidate(self):
+        """The lease is verified after the volume, immediately before removal."""
+        fixture = self.fixture
+        fixture.declare()
+        first, _ = fixture.prepare(mounted=True)
+        fixture.revision = 1
+        _, state = fixture.prepare(mounted=True)
+        contested = []
+
+        def read():
+            """Try to open the superseded candidate as another reader would."""
+            try:
+                os.close(os.open(first, os.O_RDONLY | os.O_NONBLOCK))
+            except BlockingIOError:
+                contested.append(True)
+
+        with fixture.doubles(mounted=True):
+            fixture.on_admission = read
+            row, = version.retire_superseded(fixture.root, fixture.binary, state)
+        self.assertTrue(contested)
+        self.assertEqual((row['status'], first.exists()), ('retained', True))
+
+    def test_low_local_space_does_not_block_the_cleanup(self):
+        """Retirement frees local space, so it only needs the receipt volume."""
+        fixture = self.fixture
+        fixture.declare()
+        first, _ = fixture.prepare(mounted=True)
+        fixture.revision = 1
+        _, state = fixture.prepare(mounted=True)
+        fixture.local_space = False
+        with fixture.doubles(mounted=True):
+            row, = version.retire_superseded(fixture.root, fixture.binary, state)
+        self.assertEqual((row['status'], first.exists()), ('retired', False))
+
+    def test_kept_candidate_and_missing_receipt_are_both_reported(self):
+        """One fact does not hide the other."""
+        row = {'status': 'retained', 'candidate': 'c', 'reason': 'busy', 'receipt_error': 'disk full'}
+        errors = io.StringIO()
+        with patch.object(local, 'retire_superseded', return_value=[row]), contextlib.redirect_stderr(errors):
+            local.retire_accepted(self.fixture.binary, {})
+        self.assertIn('Ancien candidat conservé : c (busy)', errors.getvalue())
+        self.assertIn('reçu final non écrit (disk full)', errors.getvalue())
+
+    def test_refused_prepared_restart_leaves_no_temporary_copy(self):
+        """A refusal before replacement removes the copy, not the recorded image."""
+        fixture = self.fixture
+        fixture.declare()
+        _, state = fixture.prepare(mounted=True)
+        staged = fixture.staged()
+        for _ in range(2):
+            with self.assertRaisesRegex(RuntimeError, 'pair refused'):
+                fixture.launch_build(action=('restart', '--prepared-build', state['binary_sha256']))
+            self.assertEqual(fixture.staged(), staged)
+        self.assertEqual(fixture.binary.read_bytes(), b'INSTALLED')
 
     def test_undeclared_volume_keeps_local_preparation_and_says_so(self):
         """A public clone without a declared volume still builds in its own cache."""

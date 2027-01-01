@@ -4,6 +4,7 @@
   "inputs": [
     "tools/swarm_local.py",
     "tools/swarm_version.py",
+    "tools/verification/delivery_storage.py",
     "tests/test_local_live_engine_reader.py",
     "tests/test_local_managed_version_gate.py",
     "tests/test_local_pair_guard.py",
