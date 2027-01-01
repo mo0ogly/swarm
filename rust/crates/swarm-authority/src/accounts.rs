@@ -28,7 +28,8 @@ use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use swarm_enrollment_authority::credentials::{self, Parameters, Record};
-use swarm_enrollment_state::{sign_change, Context, Head, Journal};
+use swarm_enrollment_state::{sign_change, sign_change_paired, Context, Head, Journal};
+use swarm_hybrid_signature::SigningKey as HybridSigningKey;
 use swarm_identity_contract::Principal;
 
 /// Issuer of locally held human principals (distinct from `urn:swarm:local`).
@@ -158,10 +159,18 @@ impl std::fmt::Display for Error {
 }
 impl std::error::Error for Error {}
 
+/// Signing mode bound to one [`Accounts`] journal: legacy classical Ed25519
+/// (for existing `accounts.sqlite` preservation) or mandatory hybrid
+/// Ed25519 + ML-DSA-65. No silent conversion or fallback exists between modes.
+pub(crate) enum AccountKey {
+    LegacyClassical(SigningKey),
+    HybridPaired(HybridSigningKey),
+}
+
 /// Registry bound to one journal, its signing key and installation identity.
 pub struct Accounts {
     pub(crate) journal: Journal,
-    pub(crate) key: SigningKey,
+    pub(crate) key: AccountKey,
     pub(crate) project: [u8; 32],
     installation: String,
     /// Serializes this process's journal calls: the journal takes a write
@@ -214,10 +223,31 @@ impl Accounts {
         let _g = self.serial().map_err(|_| swarm_enrollment_state::Error::State)?;
         self.journal.apply(ctx, head, raw)
     }
+    /// Sign one journal proposal using this registry's bound key mode without
+    /// negotiation or fallback (`sign_change_paired` for paired journals,
+    /// `sign_change` only for legacy classical journals).
+    pub(crate) fn sign_journal_change(
+        &self,
+        head: &Head,
+        operation: &str,
+        id: &str,
+        body: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        match &self.key {
+            AccountKey::LegacyClassical(key) => {
+                sign_change(key, self.project, head, operation, id, body).map_err(Error::Journal)
+            }
+            AccountKey::HybridPaired(key) => {
+                sign_change_paired(key, self.project, head, operation, id, body)
+                    .map_err(Error::Journal)
+            }
+        }
+    }
 
-    /// Open (or create) the journal at `path`, verified with the public half
-    /// of `key`. `installation` is the 64-hex installation digest bound into
-    /// every verifier. No account is created. Journal errors stay typed.
+    /// Open (or create) a legacy classical Ed25519 journal at `path`, verified
+    /// with the public half of `key`. `installation` is the 64-hex installation
+    /// digest bound into every verifier. No account is created. Journal errors
+    /// stay typed. Refuses a paired 1984-byte journal with `context`.
     pub fn open(
         ctx: &Context,
         path: &std::path::Path,
@@ -226,7 +256,54 @@ impl Accounts {
         installation: &str,
     ) -> Result<Self, Error> {
         let journal = Journal::open(ctx, path, &key.verifying_key().to_bytes(), project).map_err(Error::Journal)?;
-        Ok(Self { journal, key, project, installation: installation.into(), serial: std::sync::Mutex::new(()) })
+        Ok(Self {
+            journal,
+            key: AccountKey::LegacyClassical(key),
+            project,
+            installation: installation.into(),
+            serial: std::sync::Mutex::new(()),
+        })
+    }
+
+    /// Open (or create) a mandatory hybrid (`Ed25519 + ML-DSA-65`) journal at
+    /// `path`, verified with the complete 1984-byte public half of `key`.
+    ///
+    /// Preconditions: `path` must point to either a new journal path or an
+    /// existing paired journal pinned to the exact same Ed25519 + ML-DSA-65
+    /// public key and `project` digest; `installation` is the 64-hex
+    /// installation digest bound into password verifiers.
+    /// Outputs: an [`Accounts`] registry whose every account, group, and
+    /// personal API key mutation is signed with both Ed25519 and ML-DSA-65 over
+    /// the exact same bytes via `sign_change_paired`.
+    /// Errors: [`Error::Journal`] (`context` on a classical 32-byte journal or
+    /// mismatched key/project, `change` on single-algorithm or tampered
+    /// history, or typed SQLite/IO errors).
+    /// Effects: initializes SQLite WAL tables on a new path; refuses without
+    /// mutating an existing classical or mismatched journal.
+    /// Limits: authenticates local journal history under `key`; does not by
+    /// itself prove witness comparison, OS confinement, or live deployment.
+    pub fn open_paired(
+        ctx: &Context,
+        path: &std::path::Path,
+        key: HybridSigningKey,
+        project: [u8; 32],
+        installation: &str,
+    ) -> Result<Self, Error> {
+        let public = key.verifying_key().to_bytes();
+        let journal = Journal::open_paired(ctx, path, &public, project).map_err(Error::Journal)?;
+        Ok(Self {
+            journal,
+            key: AccountKey::HybridPaired(key),
+            project,
+            installation: installation.into(),
+            serial: std::sync::Mutex::new(()),
+        })
+    }
+
+    /// Return `true` when this registry was opened via [`Accounts::open_paired`]
+    /// with a mandatory Ed25519 + ML-DSA-65 journal key.
+    pub fn is_paired(&self) -> bool {
+        matches!(self.key, AccountKey::HybridPaired(_))
     }
 
     /// Active generations of `subject`, highest generation first, with the head.
@@ -263,10 +340,10 @@ impl Accounts {
             credential,
         })
         .map_err(Error::Body)?;
-        let raw = sign_change(&self.key, self.project, &head, "enroll", &id, &body).map_err(Error::Journal)?;
+        let raw = self.sign_journal_change(&head, "enroll", &id, &body)?;
         head = self.serial_apply(ctx, &head, &raw).map_err(Error::Journal)?;
         for old in stale {
-            let raw = sign_change(&self.key, self.project, &head, "revoke", &old, b"").map_err(Error::Journal)?;
+            let raw = self.sign_journal_change(&head, "revoke", &old, b"")?;
             head = self.serial_apply(ctx, &head, &raw).map_err(Error::Journal)?;
         }
         Ok(head)
@@ -354,7 +431,7 @@ impl Accounts {
             return Err(Error::Refused("account-missing"));
         }
         for (id, _) in current {
-            let raw = sign_change(&self.key, self.project, &head, "revoke", &id, b"").map_err(Error::Journal)?;
+            let raw = self.sign_journal_change(&head, "revoke", &id, b"")?;
             head = self.serial_apply(ctx, &head, &raw).map_err(Error::Journal)?;
         }
         Ok(head)
@@ -482,7 +559,7 @@ impl Accounts {
         self.write_group(ctx, g)?;
         let (mut head, ids) = self.serial_snapshot(ctx).map_err(Error::Journal)?;
         for old in self.stale_group_records(ctx, &head, &ids, old_key) {
-            let raw = sign_change(&self.key, self.project, &head, "revoke", &old, b"").map_err(Error::Journal)?;
+            let raw = self.sign_journal_change(&head, "revoke", &old, b"")?;
             head = self.serial_apply(ctx, &head, &raw).map_err(Error::Journal)?;
         }
         Ok(head)
@@ -519,7 +596,7 @@ impl Accounts {
         }
         let mut head = head;
         for old in stale {
-            let raw = sign_change(&self.key, self.project, &head, "revoke", &old, b"").map_err(Error::Journal)?;
+            let raw = self.sign_journal_change(&head, "revoke", &old, b"")?;
             head = self.serial_apply(ctx, &head, &raw).map_err(Error::Journal)?;
         }
         Ok(head)
@@ -533,10 +610,10 @@ impl Accounts {
         getrandom::fill(&mut nonce).map_err(|_| Error::Entropy)?;
         let id = format!("group/{}/{}", g.key, nonce.iter().map(|b| format!("{b:02x}")).collect::<String>());
         let body = serde_json::to_vec(&GroupBody { schema_version: 1, key: g.key.clone(), label: g.label.clone(), roles: g.roles.clone(), members: g.members.clone() }).map_err(Error::Body)?;
-        let raw = sign_change(&self.key, self.project, &head, "enroll", &id, &body).map_err(Error::Journal)?;
+        let raw = self.sign_journal_change(&head, "enroll", &id, &body)?;
         head = self.serial_apply(ctx, &head, &raw).map_err(Error::Journal)?;
         for old in self.stale_group_records(ctx, &head, &ids, &g.key) {
-            let raw = sign_change(&self.key, self.project, &head, "revoke", &old, b"").map_err(Error::Journal)?;
+            let raw = self.sign_journal_change(&head, "revoke", &old, b"")?;
             head = self.serial_apply(ctx, &head, &raw).map_err(Error::Journal)?;
         }
         Ok(head)
