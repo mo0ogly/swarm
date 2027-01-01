@@ -68,13 +68,20 @@ fi
 command -v docker >/dev/null || fail 'Installez Docker Engine et Docker Compose v2. Voir INSTALL.md.'
 docker info >/dev/null 2>&1 || fail 'Docker est inaccessible. Vérifiez le moteur et vos permissions.'
 docker compose version >/dev/null 2>&1 || fail 'Docker Compose v2 est requis.'
+if [ "$start" = yes ]; then
+    compose_up_help=$(docker compose up --help) || fail 'Impossible de vérifier les options Compose.'
+    printf '%s\n' "$compose_up_help" | grep -Eq '(^|[[:space:]])--wait([[:space:]]|$)' || fail 'Docker Compose doit prendre en charge --wait. Voir INSTALL.md.'
+fi
 mkdir -p -- "$agent_dir"
 agent_dir=$(cd -- "$agent_dir" && pwd -P)
 [ -w "$agent_dir" ] || fail "Dossier agents non accessible en écriture : $agent_dir"
 config_file="$repo_dir/deploy/install.env"
 compose=(docker compose --project-directory "$repo_dir" --env-file "$config_file" -f "$repo_dir/compose.yaml")
-if [ -f "$config_file" ] && [ -n "$("${compose[@]}" ps --status running -q swarm)" ]; then
-    fail 'Swarm Docker fonctionne déjà. Arrêtez les missions et le conteneur avant une mise à jour. Voir INSTALL.md.'
+if [ -f "$config_file" ]; then
+    running_containers=$("${compose[@]}" ps --status running -q swarm) || fail 'Impossible de déterminer l’état de l’installation existante ; aucune mise à jour lancée.'
+    if [ -n "$running_containers" ]; then
+        fail 'Swarm Docker fonctionne déjà. Arrêtez les missions et le conteneur avant une mise à jour. Voir INSTALL.md.'
+    fi
 fi
 # Single-quoted Compose values preserve spaces and dollars. Reject ambiguous input.
 for value in "$project_dir" "$agent_dir"; do
@@ -84,9 +91,11 @@ umask 077
 config_tmp=$(mktemp "$repo_dir/deploy/.install-env.XXXXXXXX")
 trap 'rm -f -- "${config_tmp:-}"' EXIT
 printf "SWARM_PROJECT='%s'\nSWARM_AGENT_HOME='%s'\nSWARM_PORT=%s\nSWARM_UID=%s\nSWARM_GID=%s\n" "$project_dir" "$agent_dir" "$port" "$(id -u)" "$(id -g)" > "$config_tmp"
+# Preserve the previous configuration until the candidate validates and builds.
+compose_candidate=(docker compose --project-directory "$repo_dir" --env-file "$config_tmp" -f "$repo_dir/compose.yaml")
+"${compose_candidate[@]}" config --quiet
+"${compose_candidate[@]}" build
 mv -- "$config_tmp" "$config_file"
-"${compose[@]}" config --quiet
-"${compose[@]}" build
 if [ "$start" = yes ]; then
     if ! "${compose[@]}" up -d --wait; then
         "${compose[@]}" logs --no-color --tail 20 swarm >&2
