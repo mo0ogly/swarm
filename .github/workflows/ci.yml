@@ -103,6 +103,7 @@ jobs:
           if-no-files-found: warn
           include-hidden-files: true
       - run: SWARM_TEST_BINARY="$PWD/bin/swarm" python3 tests/test_swarm_local.py
+      - run: python3 tests/test_swarm_version_external_storage.py
       - run: python3 tests/test_rust_distribution.py
       # Operator /tmp interdiction (2026-10-31): lib tests allocate fixture
       # roots below TMPDIR and refuse the system temp directory

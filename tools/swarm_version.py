@@ -5,6 +5,7 @@ candidate fingerprint only invalidates cache reuse; unused inputs do not advance
 the delivery number. No Go fallback, provider call or external publication.
 Caller holds the build lock and preserves source/target exclusivity.
 """
+import contextlib
 import datetime,hashlib,importlib.util,json,os,re,signal,subprocess,sys,tempfile
 from pathlib import Path
 import urllib.request
@@ -45,6 +46,18 @@ def native_builder(source):
     return module
 
 
+def delivery_storage_module():
+    """Load the maintained external-storage guard; configure needs none.
+
+    Share the module object already imported by the native collector, when any.
+    Import failures propagate: a checkout without the guard prepares nothing.
+    """
+    directory=str(Path(__file__).resolve().parent/'verification')
+    if directory not in sys.path:sys.path.insert(0,directory)
+    import delivery_storage
+    return delivery_storage
+
+
 def source_identity(source,effective=None):
     """Hash candidate/effective bytes plus delivery inputs and actual toolchain.
 
@@ -55,7 +68,7 @@ def source_identity(source,effective=None):
     """
     profile=native_builder(source).profile
     rows=profile.candidates(source) if effective is None else {name:profile.digest(source/name) for name in effective}
-    for name in ['build.sh','tools/swarm_version.py','tools/swarm_local.py','tools/rust-migration/build_native.py','tools/verification/verify_native_profile.py','version_history.json']:
+    for name in ['build.sh','tools/swarm_version.py','tools/swarm_local.py','tools/rust-migration/build_native.py','tools/verification/verify_native_profile.py','tools/verification/delivery_storage.py','version_history.json']:
         rows[name]=profile.digest(source/name)
     commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=source,text=True).strip()
     modified=bool(subprocess.check_output(['git','status','--porcelain','--untracked-files=normal'],cwd=source,text=True))
@@ -205,10 +218,14 @@ def session_request(address,root,path):
     return urllib.request.Request('http://'+address+path,headers={'Cookie':'swarm_session_'+hashlib.sha256(address.encode()).hexdigest()[:12]+'='+token})
 
 
-def verify_candidate(candidate,version,notes,metadata=None):
+def verify_candidate(candidate,version,notes,metadata=None,*,probe_area=None):
     """Probe actual protected Rust metadata in an isolated Root, then drain SIGINT.
 
     Optional metadata binds every declared binary field, not only its version.
+    Callers under an external delivery supply their admitted probe_area; both
+    temporaries stay there. Otherwise both use the qualification work area, so
+    neither can reach the system default temporary directory. The candidate's
+    own TMPDIR, TMP and TEMP point there as well.
     No live datastore/provider is used. Initialization/bootstrap/HTTP/close errors
     refuse qualification, retain the previous server and preserve original causes.
     No global verification watchdog is invented. Per-request timeout only bounds
@@ -220,11 +237,13 @@ def verify_candidate(candidate,version,notes,metadata=None):
     correctly and stopped cleanly on SIGINT.
     """
     print('Vérification isolée du serveur Rust et de sa version…',flush=True)
-    with tempfile.TemporaryDirectory(prefix='swarm-native-delivery-', dir=fixture_area()) as temporary:
+    area=probe_area if probe_area is not None else fixture_area()
+    environment={**os.environ,**dict.fromkeys(('TMPDIR','TMP','TEMP'),str(area))}
+    with tempfile.TemporaryDirectory(prefix='swarm-native-delivery-', dir=area) as temporary:
         root=Path(temporary)
-        subprocess.run([str(candidate),'--root',str(root),'init'],check=True,stdout=subprocess.DEVNULL)
-        with tempfile.TemporaryFile() as errors:
-            app=subprocess.Popen([str(candidate),'--root',str(root),'--json','web','127.0.0.1:0'],stdout=subprocess.PIPE,stderr=errors,text=True)
+        subprocess.run([str(candidate),'--root',str(root),'init'],check=True,stdout=subprocess.DEVNULL,env=environment)
+        with tempfile.TemporaryFile(dir=area) as errors:
+            app=subprocess.Popen([str(candidate),'--root',str(root),'--json','web','127.0.0.1:0'],stdout=subprocess.PIPE,stderr=errors,text=True,env=environment)
             try:
                 first=app.stdout.readline()
                 if not first:raise RuntimeError('Native candidate exited before listener announcement')
@@ -248,6 +267,37 @@ def verify_candidate(candidate,version,notes,metadata=None):
 
 
 def prepare(source,binary,*,installed=None):
+    """Prepare a qualified candidate while holding its external volume, if any.
+
+    See _prepare for the contract. Every descriptor is closed on success and on
+    refusal. The superseded candidate is not removed here: the caller decides,
+    then calls retire_superseded.
+    """
+    with contextlib.ExitStack() as volume:return _prepare(source,binary,installed,volume)
+
+
+def retire_superseded(source,binary,state):
+    """Retire every candidate the accepted record supersedes; return the outcomes.
+
+    Call it after the last refusal, under the build lock. The list includes the
+    candidates of earlier refused deliveries. delivery_storage.retire_previous
+    keeps any candidate it cannot verify and says why, one entry at a time. When an
+    external volume is required but the accepted record is a reused local one,
+    nothing is written or removed: the record keeps its list for the next external
+    delivery.
+    """
+    entries=state.get('superseded') or []
+    if not entries:return []
+    storage=delivery_storage_module()
+    if state.get('delivery_storage')!='external-v1' and storage.external_required(source,storage.selected_target(source),state):
+        # Files already gone need no deferral, hence no message.
+        named=[(entry,entry.get('artifact') if isinstance(entry,dict) else None) for entry in entries]
+        return [dict(previous=entry,candidate=path,status='retained',reason='superseded-retirement-deferred') for entry,path in named if not isinstance(path,str) or os.path.lexists(path)]
+    publish=native_builder(source).profile.publish
+    return [row for row in (storage.retire_previous(source,binary,entry,state,publish) for entry in entries) if row is not None]
+
+
+def _prepare(source,binary,installed,volume):
     """Build/freeze/probe Rust before a live stop; return a staged path and record.
 
     Caller owns the build lock and source/target exclusivity. The optional
@@ -286,6 +336,15 @@ def prepare(source,binary,*,installed=None):
     after a failure. Before state publication the prior record remains; a state
     publish/durability error can have changed that record and proves no rollback.
     Retained evidence and both primary/cleanup causes describe those limits.
+
+    When delivery_storage.external_required says so, admission precedes any build
+    and its refusal leaves no receipt, image or candidate in the checkout. The
+    receipts, then the frozen image and the probe Root, go to the admitted volume,
+    which stays open and is admitted again, for writing, before the record names
+    it. The record also lists the staged candidates it supersedes. Only the
+    adjacent staged candidate is local. A failure removes that candidate unless
+    the record already names it. An unchanged local record stays reusable after
+    a volume is declared, since reuse writes nothing; the next build is external.
     """
     manifest=json.loads((source/'version_history.json').read_text());notes=manifest.get('local_changes')
     valid=isinstance(notes,dict) and isinstance(notes.get('items'),list) and bool(notes['items'])
@@ -346,11 +405,19 @@ def prepare(source,binary,*,installed=None):
                 return artifact,previous
     if installed is not None and override is not None and _parse_canonical_dev(override)==_parse_canonical_dev(installed['version']):
         raise ValueError('SWARM_VERSION equal to the observed installed version is only servable by reusing a qualified cached image whose binary_sha256 equals the observation; refusing to build an equal label for an unknown or different image')
-    settings_path=source/'deploy/local-web.json'
-    settings=json.loads(settings_path.read_text()) if settings_path.exists() else {}
-    target=Path(os.environ.get('SWARM_RUST_TARGET_DIR',settings.get('rust_target_dir',str(source/'.cache/rust-build-local')))).resolve()
-    evidence_base=source/'.cache/local-delivery';evidence_base.mkdir(parents=True,exist_ok=True)
-    evidence=Path(tempfile.mkdtemp(prefix='rust-',dir=evidence_base))
+    storage=delivery_storage_module()
+    target=storage.selected_target(source)
+    # The raw record decides: numbering may ignore an unknown or legacy schema,
+    # which must not turn an external delivery back into a local one.
+    recorded=storage.recorded_delivery(source)
+    external=storage.external_required(source,target,recorded)
+    if external:
+        evidence=storage.create_evidence(source,target)
+        recheck=volume.enter_context(storage.held(source,evidence,writable=True))
+    else:
+        evidence_base=source/'.cache/local-delivery';evidence_base.mkdir(parents=True,exist_ok=True)
+        evidence=Path(tempfile.mkdtemp(prefix='rust-',dir=evidence_base))
+        print('Aucun volume externe déclaré : preuves conservées dans '+str(evidence_base),flush=True)
     prior_effective=previous.get('effective_inputs') if previous else None
     predicted=source_identity(source,prior_effective)[0] if prior_effective and all((source/n).is_file() for n in prior_effective) else 'new-effective-inputs'
     if override is not None:
@@ -360,7 +427,8 @@ def prepare(source,binary,*,installed=None):
     else:
         version=select_version(published,predicted,numbering_previous,installed=installed)
     print('Construction Rust : '+version,flush=True)
-    built=builder.build(source,evidence/'build',target,version)
+    build_result='build'
+    built=builder.build(source,evidence/build_result,target,version)
     actual=json.loads((evidence/'build/profile/after.json').read_text())
     digest,inputs=source_identity(source,actual)
     if any(inputs.get(name)!=value for name,value in actual.items()):
@@ -373,7 +441,8 @@ def prepare(source,binary,*,installed=None):
         selected=select_version(published,digest,numbering_previous,installed=installed)
     if selected!=version:
         version=selected
-        built=builder.build(source,evidence/'corrected-number',target,version)
+        build_result='corrected-number'
+        built=builder.build(source,evidence/build_result,target,version)
         corrected=json.loads((evidence/'corrected-number/profile/after.json').read_text())
         if corrected!=actual:raise RuntimeError('Native effective inputs changed during corrected-number build')
     # Refresh the broad cache key before the final actual-input/control checks.
@@ -385,14 +454,21 @@ def prepare(source,binary,*,installed=None):
     fd,name=tempfile.mkstemp(prefix=binary.name+'.candidate-',dir=binary.parent);os.close(fd);candidate=Path(name)
     try:
         profile.publish(candidate,frozen.read_bytes());candidate.chmod(0o700)
-        verify_candidate(candidate,version,notes)
+        verify_candidate(candidate,version,notes,probe_area=evidence if external else None)
         state=dict(schema_version=2,engine='rust',version=version,source_digest=digest,candidate_digest=candidate_digest,effective_inputs=actual,inputs=inputs,binary_sha256=profile.digest(candidate),artifact=str(candidate),binary=built['metadata'],evidence=str(evidence),prepared_at=datetime.datetime.now(datetime.timezone.utc).isoformat())
-        state_path.parent.mkdir(parents=True,exist_ok=True);profile.publish(state_path,json.dumps(state,indent=2)+'\n')
+        state['build_result']=build_result
+        superseded=storage.unretired(binary,recorded)
+        if superseded:state['superseded']=superseded
+        if external:
+            state.update(delivery_storage='external-v1',source=str(source.resolve()))
+            recheck()
+        state_path.parent.mkdir(parents=True,exist_ok=True)
+        profile.publish(state_path,json.dumps(state,indent=2)+'\n')
         print('Livraison Rust locale préparée : '+version,flush=True)
         return candidate,state
     except BaseException as primary:
         try:
-            candidate.unlink(missing_ok=True)
+            storage.discard_candidate(source,candidate)
         except BaseException as cleanup:
             raise BaseExceptionGroup('Native preparation and candidate cleanup failed', [primary, cleanup])
         raise
@@ -404,6 +480,9 @@ def _read_prepared(source,expected_sha):
     Returns state, builder, image bytes, notes, metadata and effective inventory.
     Missing files propagate FileNotFoundError; incoherence/refusal propagates its
     original error. Caller owns lifecycle/build locks. No probe, provider or write.
+    An external record is read only from swarm-evidence on its admitted volume, by
+    the checkout it names (older records name none), and its image only beside its
+    own profile; a local record keeps its two checkout directories.
     """
     import tarfile
     source=source.resolve()
@@ -412,8 +491,15 @@ def _read_prepared(source,expected_sha):
     if state.get('schema_version')!=2 or state.get('engine')!='rust' or state.get('binary_sha256')!=expected_sha:
         raise ValueError('prepared-build-selection-mismatch')
     evidence=Path(state['evidence']).resolve()
-    if not evidence.is_relative_to(source/'.cache/local-delivery'):raise ValueError('prepared-build-evidence-outside-source')
-    built=json.loads((evidence/'build/result.json').read_bytes())
+    external=state.get('delivery_storage')=='external-v1'
+    step=state.get('build_result','build')
+    if step not in ('build','corrected-number'):raise ValueError('prepared-build-result-path-invalid')
+    if external:
+        mount,_=delivery_storage_module().admitted_evidence(source,evidence)
+        if not evidence.is_relative_to(mount/'swarm-evidence') or state.get('source',str(source))!=str(source):
+            raise ValueError('prepared-build-evidence-outside-source')
+    elif not evidence.is_relative_to(source/'.cache/local-delivery'):raise ValueError('prepared-build-evidence-outside-source')
+    built=json.loads((evidence/step/'result.json').read_bytes())
     profile_path=Path(built['profile']).resolve()
     if not profile_path.is_relative_to(evidence):raise ValueError('prepared-build-profile-outside-evidence')
     checked=json.loads(profile_path.read_bytes())
@@ -423,7 +509,13 @@ def _read_prepared(source,expected_sha):
     if checked.get('native_build_metadata',{}).get('present') is not True or not built.get('metadata_sha256') or checked['native_build_metadata'].get('sha256')!=built['metadata_sha256']:raise ValueError('prepared-build-metadata-record-mismatch')
     builder=native_builder(source);profile=builder.profile
     frozen=Path(built['binary']).resolve()
-    if not frozen.is_relative_to(source/'.cache/rust-migration-binaries') or profile.digest(frozen)!=expected_sha:raise ValueError('prepared-build-artifact-mismatch')
+    if external:
+        expected=evidence/step/'profile'/('swarm-rust-'+expected_sha)
+        if (profile_path!=expected.parent/'result.json' or frozen!=expected
+                or checked.get('binary')!=str(expected) or frozen.stat().st_dev!=evidence.stat().st_dev):
+            raise ValueError('prepared-build-external-artifact-mismatch')
+    elif not frozen.is_relative_to(source/'.cache/rust-migration-binaries'):raise ValueError('prepared-build-artifact-mismatch')
+    if profile.digest(frozen)!=expected_sha:raise ValueError('prepared-build-artifact-mismatch')
     after=json.loads((profile_path.parent/'after.json').read_bytes())
     if state.get('effective_inputs')!=after:raise ValueError('prepared-build-input-record-mismatch')
     archive_path=profile_path.parent/'effective-sources.tar.gz'
@@ -451,14 +543,28 @@ def prepare_recorded(source,binary,expected_sha):
     authorization, global acceptance or a rollback operation. No provider calls.
     Missing/tampered evidence refuses, preserving the current binary and server.
     The returned adjacent temporary is replaced through the normal lifecycle path.
+    Under an external delivery the probe Root uses the admitted writable volume;
+    its refusal precedes staging. The volume stays open during the probe and is
+    admitted again before the selection is returned; a refusal removes this copy.
     """
+    with contextlib.ExitStack() as volume:return _prepare_recorded(source,binary,expected_sha,volume)
+
+
+def _prepare_recorded(source,binary,expected_sha,volume):
+    """Stage and probe the selected image; see prepare_recorded for the contract."""
     state,builder,raw,notes,metadata,after=_read_prepared(source,expected_sha)
+    probe_area=None;recheck=lambda:None
+    storage=delivery_storage_module()
+    if storage.external_required(source,previous=state):
+        _,probe_area=storage.admitted_evidence(source,writable=True)
+        recheck=volume.enter_context(storage.held(source,probe_area,writable=True))
     source=source.resolve();profile=builder.profile
     binary.parent.mkdir(parents=True,exist_ok=True)
     fd,name=tempfile.mkstemp(prefix=binary.name+'.candidate-',dir=binary.parent);os.close(fd);candidate=Path(name)
     try:
         profile.publish(candidate,raw);candidate.chmod(0o700)
-        verify_candidate(candidate,state['version'],notes,metadata)
+        verify_candidate(candidate,state['version'],notes,metadata,probe_area=probe_area)
+        recheck()
         changed=sum(not (source/name).is_file() or profile.digest(source/name)!=sha for name,sha in after.items())
         print('Candidat Rust qualifié sélectionné : '+state['version']+' · SHA256 '+expected_sha,flush=True)
         print('Entrées compilées modifiées depuis ce candidat, non installées : '+str(changed),flush=True)

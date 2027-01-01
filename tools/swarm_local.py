@@ -17,6 +17,7 @@ import time
 import urllib.error
 import urllib.request
 from swarm_version import prepare as prepare_versioned_build, prepare_recorded, require_prepared_not_older, session_request
+from swarm_version import delivery_storage_module, retire_superseded
 
 SOURCE = Path(__file__).resolve().parent.parent
 LOCAL_STARTUP_TIMEOUT = 30
@@ -253,9 +254,13 @@ def main():
                         prepared=None
             except BaseException as primary:
                 try:
-                    if prepared is not None and prepared != binary:prepared.unlink(missing_ok=True)
+                    # A published or reused candidate is named by the delivery
+                    # record: refusing to install it must not break that record.
+                    if prepared is not None and prepared != binary:delivery_storage_module().discard_candidate(SOURCE,prepared)
                 except BaseException as cleanup:raise BaseExceptionGroup('Managed candidate refusal and cleanup failed',[primary,cleanup])
                 raise
+        if prepared is not None and prepared != binary:
+            stack.push(discard_on_refusal(prepared))
         # Pair guard: before stopping anything, refuse an engine replacement
         # that would desynchronize the authority assertion pair (2026-10-31
         # incident prevention). The currently running engine image, not the
@@ -292,6 +297,7 @@ def main():
                 prepared.replace(binary)
             elif running:
                 print("Candidat prêt ; restart l’installera après arrêt du seul serveur géré.")
+            retire_accepted(binary, selected)
             return 0
         if args.action == "open" and not running:
             raise RuntimeError("Serveur absent : ./swarm.sh start")
@@ -348,6 +354,8 @@ def main():
             temporary = state_path.with_suffix(".tmp")
             temporary.write_text(json.dumps(state))
             temporary.replace(state_path)
+        if prepared is not None:
+            retire_accepted(binary, selected)
         try:
             front = authority_front(binary, root)
         except RuntimeError as error:
@@ -363,6 +371,62 @@ def main():
             subprocess.run([opener, url], check=True,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return 0
+
+
+def refusal_text(error):
+    """Describe a refusal, or every cause of a grouped one, for the operator.
+
+    Never include a subprocess command line: an opener argument is a credential.
+    """
+    if isinstance(error, BaseExceptionGroup):
+        return " ; ".join(refusal_text(cause) for cause in error.exceptions)
+    if isinstance(error, subprocess.TimeoutExpired):
+        return "commande externe sans réponse dans le délai"
+    if isinstance(error, subprocess.SubprocessError):
+        return "commande externe en échec"
+    return str(error) or type(error).__name__
+
+
+def discard_on_refusal(prepared):
+    """Build the exit handler that removes a temporary copy after a refusal.
+
+    It covers every failure between the selection and the replacement: assertion
+    pair, stop, occupied port. The candidate named by the delivery record stays.
+    After the replacement the staged path no longer exists: the handler then does
+    nothing, not even reading the record. Both causes survive when the cleanup
+    fails as well.
+    """
+    def handler(_kind, primary, _trace):
+        """Run before the build lock is released; never hide the refusal."""
+        if primary is not None and os.path.lexists(prepared):
+            try:
+                delivery_storage_module().discard_candidate(SOURCE, prepared)
+            except BaseException as cleanup:
+                raise BaseExceptionGroup('Managed candidate refusal and cleanup failed', [primary, cleanup])
+        return False
+    return handler
+
+
+def retire_accepted(binary, selected):
+    """Retire superseded candidates after acceptance, never failing the delivery.
+
+    The new candidate is already installed or ready at this point, and cleanup
+    only concerns extra local files. Whatever goes wrong is therefore reported on
+    stderr, with what really happened to the file, instead of being raised.
+    """
+    try:
+        outcomes = retire_superseded(SOURCE, binary, selected)
+    except Exception as error:
+        print(f"Avertissement : Retrait de l’ancien candidat interrompu ({type(error).__name__} : {error}).", file=sys.stderr)
+        return
+    for row in outcomes:
+        if row["status"] == "retained":
+            print(f"Avertissement : Ancien candidat conservé : {row['candidate']} ({row['reason']}).", file=sys.stderr)
+        elif row["status"] != "retired":
+            print(f"Avertissement : Ancien candidat retiré, durabilité non confirmée : {row['candidate']} ({row['reason']}).", file=sys.stderr)
+        if "receipt_error" in row:
+            fate = "conservé" if row["status"] == "retained" else "retiré"
+            print(f"Avertissement : Ancien candidat {fate}, reçu final non écrit ({row['receipt_error']}).", file=sys.stderr)
 
 
 def authority_front(binary, root):
@@ -1030,7 +1094,6 @@ if __name__ == "__main__":
         if sys.argv[1:2] == ["authority"]:
             sys.exit(authority(sys.argv[2:]))
         sys.exit(main())
-    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
-        # Do not include subprocess command lines: an opener argument is a credential.
-        print("Opération refusée : " + (str(error) if not isinstance(error, subprocess.CalledProcessError) else "commande externe en échec"), file=sys.stderr)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, BaseExceptionGroup) as error:
+        print("Opération refusée : " + refusal_text(error), file=sys.stderr)
         sys.exit(2)

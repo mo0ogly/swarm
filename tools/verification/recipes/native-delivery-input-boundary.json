@@ -3,6 +3,7 @@
   "id": "native-delivery-input-boundary",
   "inputs": [
     "tools/swarm_version.py",
+    "tools/verification/delivery_storage.py",
     "tools/rust-migration/build_native.py",
     "tools/verification/verify_native_profile.py",
     "tests/test_swarm_version.py",
