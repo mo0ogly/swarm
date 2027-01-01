@@ -18,7 +18,7 @@ use crate::accounts::{AccountView, Accounts, Error};
 use crate::policy::Action;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use swarm_enrollment_state::{sign_change, Context};
+use swarm_enrollment_state::Context;
 
 const PREFIX: &str = "sak1-";
 
@@ -99,7 +99,7 @@ impl Accounts {
         let body = KeyBody { schema_version: 1, id: id.clone(), subject: subject.into(), name: name.into(), scope, created: now, expires, digest: digest(&secret) };
         let raw_body = serde_json::to_vec(&body).map_err(Error::Body)?;
         let (head, _) = self.serial_snapshot(ctx).map_err(Error::Journal)?;
-        let raw = sign_change(&self.key, self.project, &head, "enroll", &format!("apikey/{id}"), &raw_body).map_err(Error::Journal)?;
+        let raw = self.sign_journal_change(&head, "enroll", &format!("apikey/{id}"), &raw_body)?;
         self.serial_apply(ctx, &head, &raw).map_err(Error::Journal)?;
         Ok((format!("{PREFIX}{id}.{secret}"), view(&body)))
     }
@@ -117,7 +117,7 @@ impl Accounts {
             return Err(Error::Refused("key-missing"));
         }
         let (head, _) = self.serial_snapshot(ctx).map_err(Error::Journal)?;
-        let raw = sign_change(&self.key, self.project, &head, "revoke", &format!("apikey/{id}"), b"").map_err(Error::Journal)?;
+        let raw = self.sign_journal_change(&head, "revoke", &format!("apikey/{id}"), b"")?;
         self.serial_apply(ctx, &head, &raw).map_err(Error::Journal)?;
         Ok(())
     }

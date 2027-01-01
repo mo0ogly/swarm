@@ -1,0 +1,94 @@
+{
+  "schema_version": 1,
+  "id": "pq-authority-journal-hybrid-r1",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    "rust/crates/swarm-hybrid-signature/Cargo.toml",
+    "rust/crates/swarm-hybrid-signature/src/**/*",
+    "rust/crates/swarm-wire-json/Cargo.toml",
+    "rust/crates/swarm-wire-json/src/**/*",
+    "rust/crates/swarm-identity-contract/Cargo.toml",
+    "rust/crates/swarm-identity-contract/src/**/*",
+    "rust/crates/swarm-linux-identity-channel/Cargo.toml",
+    "rust/crates/swarm-linux-identity-channel/src/**/*",
+    "rust/crates/swarm-enrollment-config/Cargo.toml",
+    "rust/crates/swarm-enrollment-config/src/**/*",
+    "rust/crates/swarm-enrollment-bootstrap/Cargo.toml",
+    "rust/crates/swarm-enrollment-bootstrap/src/**/*",
+    "rust/crates/swarm-enrollment-proof/Cargo.toml",
+    "rust/crates/swarm-enrollment-proof/src/**/*",
+    "rust/crates/swarm-enrollment-state/Cargo.toml",
+    "rust/crates/swarm-enrollment-state/src/**/*",
+    "rust/crates/swarm-enrollment-authority/Cargo.toml",
+    "rust/crates/swarm-enrollment-authority/src/**/*",
+    "rust/crates/swarm-authority/Cargo.toml",
+    "rust/crates/swarm-authority/config/**/*",
+    "rust/crates/swarm-authority/src/**/*",
+    "rust/crates/swarm-authority/tests/accounts.rs",
+    "rust/crates/swarm-authority/tests/accounts_hybrid.rs",
+    "rust/crates/swarm-authority/tests/sessions.rs",
+    "web/swarm-logo.png",
+    "web/favicon.svg",
+    "tests/fixture_area.py",
+    "version_history.json",
+    "docs/plans/actions-confiance/SWARM-AUTHORITY-JOURNAL-HYBRID-R1.md",
+    "docs/en/plans/actions-confiance/SWARM-AUTHORITY-JOURNAL-HYBRID-R1.md",
+    "tools/verification/recipe.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "tools/verification/recipes/pq-authority-journal-hybrid-r1.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "authority-accounts-hybrid",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-authority",
+        "--test",
+        "accounts_hybrid"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test paired_accounts_groups_api_keys_and_sessions_persist_under_mandatory_hybrid ... ok",
+        "test cross_mode_and_degraded_hybrid_signatures_refuse_without_mutation ... ok",
+        "test result: ok. 2 passed; 0 failed; 0 ignored"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "authority-legacy-accounts-and-sessions-regression",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-authority",
+        "--test",
+        "accounts",
+        "--test",
+        "sessions"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test create_verify_change_disable_and_refusals ... ok",
+        "test result: ok. 1 passed; 0 failed; 0 ignored",
+        "test sessions_expire_and_follow_account_state ... ok",
+        "test result: ok. 2 passed; 0 failed; 0 ignored"
+      ],
+      "required_stderr": []
+    }
+  ]
+}
