@@ -46,6 +46,8 @@
       "required_stdout": [
         "test mechanisms::tests::every_extracted_code_has_a_family ... ok",
         "test diagnosis::tests::running_task_without_agent_is_a_contradiction_not_a_wait ... ok",
+        "test diagnosis::tests::unavailable_controls_keep_the_report_and_leave_ready_tasks_unexplained ... ok",
+        "test project::tests::optional_control_failures_are_distinct_from_absent_decisions ... ok",
         "test advice::tests::answer_is_accepted_whole_or_refused_whole ... ok",
         "test scenarios::tests::total_is_the_length_of_the_document ... ok",
         "test knowledge::tests::a_lesson_is_used_only_while_an_administrator_accepts_it ... ok",

@@ -5,7 +5,7 @@
 //! write, each to its own observer document.
 use crate::{
     diagnosis::{
-        diagnose, AgentFacts, DiagnosticFact, MissionFacts, ModuleLink, Observation, Report, Subject, TaskFacts, WaitFact,
+        diagnose, AgentFacts, DiagnosticFact, LaunchFacts, MissionFacts, ModuleLink, Observation, Report, Subject, TaskFacts, WaitFact,
     },
     knowledge::{Change, Feedback, Knowledge, KnowledgeError, LearningCounts, NewFeedback, Rating, Situation},
     logs::{read_logs, LogLine},
@@ -203,6 +203,30 @@ fn refusal_codes(error: &RootStoreError) -> String {
     codes.join(", ")
 }
 
+/// Interpret only the optional control projection after a status refusal.
+/// Its validation failures carry safe codes. Preserve mandatory read, storage,
+/// cleanup and access errors in full. An absent grant is a successful read.
+/// Only the saved consent and control validation codes from mission_controls
+/// are recoverable here. Any other refusal still terminates the report.
+fn recorded_launch(result: Result<(bool, bool), RootStoreError>, planning_paused: bool) -> Result<LaunchFacts, ObserverError> {
+    use swarm_engine::{MissionSupervisionError, WorkEngineError};
+    match result {
+        Ok((paused, authorized)) => Ok(LaunchFacts::Recorded { paused: paused || planning_paused, authorized }),
+        Err(RootStoreError::Mutation(WorkEngineError::Mission(error)))
+            if matches!(
+                error.as_ref(),
+                MissionSupervisionError::Refused(
+                    "mission-consent-sequence-invalid" | "mission-consent-actor-invalid"
+                    | "mission-controls-autonomy-invalid" | "mission-controls-slots-invalid"
+                ) | MissionSupervisionError::Cause { code: "mission-consent-invalid" | "mission-consent-time-invalid", .. }
+            ) =>
+        {
+            Ok(LaunchFacts::Unavailable { planning_paused, code: error.code() })
+        }
+        Err(error) => Err(root(error)),
+    }
+}
+
 /// Collect the recorded facts of one Work and of the latest attempt of each
 /// task. When the engine status refuses, its codes are kept and the records
 /// still answer. A missing Work, a storage failure or an unreadable log is an
@@ -216,6 +240,10 @@ pub fn observe(store: &RootStore, work: &str, with_logs: bool) -> Result<Observa
         Err(error) => (None, Some(refusal_codes(&error))),
     };
     let saved_tasks = saved.tasks.as_deref().unwrap_or_default();
+    let launch = match &status {
+        Some(s) => LaunchFacts::Recorded { paused: s.paused, authorized: s.authorized },
+        None => recorded_launch(store.observer_launch(work), saved.planning.as_ref().is_some_and(|p| p.paused))?,
+    };
     let projected = |id: &str| status.as_ref().and_then(|s| s.tasks.as_deref().unwrap_or_default().iter().find(|t| t.id == id));
     let tasks = saved_tasks
         .iter()
@@ -261,7 +289,7 @@ pub fn observe(store: &RootStore, work: &str, with_logs: bool) -> Result<Observa
             what: s.understanding.what.clone(), next_step: s.understanding.next_step.clone(), actor: s.understanding.actor.clone(),
             situation: s.understanding.situation.clone(), paused: s.paused, authorized: s.authorized,
         }),
-        status_refusal,
+        status_refusal, launch,
         planning_failure: saved.planning.as_ref().map(|p| p.failure.clone()).unwrap_or_default(), tasks, agents,
     })
 }
@@ -273,9 +301,8 @@ fn agent_facts(store: &RootStore, a: &Agent, with_logs: bool, projected: Option<
     let (mut rows, mut partial) = (Vec::new(), false);
     if with_logs {
         rows = store.historical_agent_logs(&a.id, 0).map_err(root)?;
-        // The page after the last possible row is empty but names the oldest one kept.
-        let oldest = store.query_logs(&a.work_id, &a.id, "", "", i64::MAX).map_err(root)?.retained_from;
-        partial = rows.first().is_some_and(|first| first.seq != oldest);
+        let oldest = store.observer_log_start(&a.id).map_err(root)?;
+        partial = rows.first().is_some_and(|first| oldest.is_some_and(|seq| seq < first.seq));
     }
     let logs = read_logs(&rows.into_iter().map(|r| LogLine { seq: r.seq, at: r.at, kind: r.kind, message: r.message }).collect::<Vec<_>>());
     let recorded = a.diagnostic.items.as_ref().is_some_and(|items| !items.is_empty());
@@ -285,7 +312,7 @@ fn agent_facts(store: &RootStore, a: &Agent, with_logs: bool, projected: Option<
         activity: a.activity.clone(), error: receipt_codes(a), started: a.started.clone(), ended: a.ended.clone(),
         errors: a.progress.tool_errors_total.max(diagnostic.observed_errors), repeats: a.progress.tool_repeats_total,
         last_tool: a.progress.last_tool.clone(), pending_tools: a.progress.pending_tools,
-        over_time: a.progress.time_threshold_exceeded, over_tool_time: a.progress.tool_time_threshold_exceeded,
+        stop_kind: a.stop_kind.clone(), over_time: a.progress.time_threshold_exceeded, over_tool_time: a.progress.tool_time_threshold_exceeded,
         limit_reached: diagnostic.limit_reached, limit_reason: diagnostic.limit_reason.clone(),
         diagnostics: diagnostic.items.iter().flatten().map(|d| DiagnosticFact {
             category: d.category.clone(), count: d.count, cause: d.cause.clone(), consequence: d.consequence.clone(), action: d.action.clone(),
@@ -305,4 +332,32 @@ fn receipt_codes(a: &Agent) -> String {
         codes = codes_in(&serde_json::Value::Object(receipt).to_string());
     }
     codes.join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use swarm_engine::{MissionSupervisionError, WorkEngineError};
+
+    #[test]
+    fn optional_control_failures_are_distinct_from_absent_decisions() {
+        let failed = |error| Err(RootStoreError::Mutation(WorkEngineError::Mission(Box::new(error))));
+        let invalid = MissionSupervisionError::Refused("mission-controls-autonomy-invalid");
+        assert!(matches!(recorded_launch(failed(invalid), true),
+            Ok(LaunchFacts::Unavailable { planning_paused: true, code: "mission-controls-autonomy-invalid" })));
+        let malformed = MissionSupervisionError::Cause {
+            code: "mission-consent-invalid", cause: Box::new(std::io::Error::other("private parse detail")),
+        };
+        assert!(matches!(recorded_launch(failed(malformed), false),
+            Ok(LaunchFacts::Unavailable { planning_paused: false, code: "mission-consent-invalid" })));
+        assert!(matches!(recorded_launch(Ok((false, false)), false),
+            Ok(LaunchFacts::Recorded { paused: false, authorized: false })));
+        let unknown = MissionSupervisionError::Refused("other-refusal");
+        assert!(matches!(recorded_launch(failed(unknown), false), Err(ObserverError::Root(_))));
+        let failure = MissionSupervisionError::Cleanup {
+            primary: Box::new(MissionSupervisionError::Refused("mission-controls-autonomy-invalid")),
+            cleanup: Box::new(MissionSupervisionError::Refused("cleanup")),
+        };
+        assert!(matches!(recorded_launch(failed(failure), false), Err(ObserverError::Root(_))));
+    }
 }

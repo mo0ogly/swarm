@@ -50,10 +50,21 @@ Fabrice's request of 30 December 2026: an optional observer, opened on demand, t
 | 2 | Scenario export and import | E3, E8 | verified |
 | 3a | Blockage sheet of a mission and a task | E4, E5 | verified on a test project |
 | 3b | Blockage sheet of an agent and analysis of its logs | E4, E6, E9 | verified on a test project |
-| 4 | Cockpit kiosk: two panes, mechanism drawing, search, keyboard, mobile | E4 to E6, E14 | verified in the browser; not installed |
+| 4 | Cockpit kiosk: two panes, mechanism drawing, search, keyboard, mobile | E4 to E6, E14 | verified in the browser; installed on 1 January 2027 (dev.529) |
 | 5 | AI on demand and reserved model | E7, E10, E11 | verified with a local AI double |
 | 5b | Ratings, lessons and administrator screen | E12, E13 | verified |
-| 6 | Installation, real trial on agreement, RETEX | all | waits for Fabrice's validation |
+| 6 | Installation, real trial on agreement, RETEX | all | installed, and seven real missions explained without AI; trial with a real AI not done |
+| 7 | Defects seen on the real missions: slowness, and recorded causes left "not established" | E4 to E6 | see "Lot 7" |
+
+## Lot 7
+
+Two defects appeared on the real missions, not on the test projects.
+
+- **Slowness.** To know whether a log was complete, the analysis read the whole mission again, once per agent. It now reads a single row. The engine's status computation stays long on a very heavy mission; it is not changed here.
+- **Recorded causes ignored.** `causes.rs` lists the sentences and stop origins written by the engine, with their verdict. A test refuses a sentence the Rust code no longer writes. Sentences of the former Go engine are marked as such.
+- **Reached limit.** It prevails over the agent's other errors, because it ended the attempt.
+- **Limits of the rule.** Only the start of the text counts. A recognized sentence completes a "not established" verdict; it does not replace a settled one. A failure without a recorded cause stays "not established".
+- **Measured on 1 January 2027**, on the seven real missions read without changing them: 76 sheets out of 156 "not established" before, 3 after. The heaviest mission answers in 27 s instead of 95 s, about 23 s of which is the engine's status. The machine load was not identical.
 
 ## Rules
 
