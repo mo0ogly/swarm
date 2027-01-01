@@ -5,7 +5,10 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use std::{collections::HashSet, fmt, sync::Arc};
-use swarm_enrollment_proof::{Challenge, Request, Statement, Verifier};
+use swarm_enrollment_proof::{
+    Challenge, HybridChallenge, HybridStatement, HybridVerifier, Request, Statement, Verifier,
+    PROTOCOL_HYBRID,
+};
 use swarm_enrollment_state::Head;
 use swarm_identity_contract::{digest, name, text, Principal, Scope};
 use swarm_wire_json as wire;
@@ -231,6 +234,25 @@ impl Prepared {
         self.bind(&challenge.request())?;
         Ok(challenge)
     }
+    /// Issue a single-use mandatory hybrid (`Ed25519 + ML-DSA-65`,
+    /// `swarm-enrollment-statement-v2`) challenge bound to this publication
+    /// descriptor's project and request digests.
+    ///
+    /// Errors: [`Error::Proof`] on entropy failure, [`Error::Binding`] if
+    /// project, request digest, or protocol does not match.
+    /// Effects: allocates an unspent in-memory challenge only.
+    pub fn new_challenge_hybrid(
+        &self,
+        verifier: &HybridVerifier,
+    ) -> Result<HybridChallenge, Error> {
+        let challenge = verifier.new_challenge(self.digest).map_err(Error::Proof)?;
+        let request = challenge.request();
+        if request.protocol != PROTOCOL_HYBRID {
+            return Err(Error::Binding);
+        }
+        self.bind(&request)?;
+        Ok(challenge)
+    }
     /// Bind data only; SignResponse/Verify still own envelope cryptography.
     pub fn bind(&self, request: &Request) -> Result<(), Error> {
         let e = self.expected()?;
@@ -251,6 +273,32 @@ impl Prepared {
         }
         let authority =
             super::decode_active(statement, &self.expected()?, at).map_err(Error::Authority)?;
+        let body = super::encode(&authority).map_err(|_| Error::Binding)?;
+        if hash(&body) != p.enrollment.document_digest {
+            return Err(Error::Binding);
+        }
+        Ok(authority)
+    }
+    /// Verify that a mandatory Ed25519 + ML-DSA-65 [`HybridStatement`]
+    /// authenticates the exact active enrollment document bound into this
+    /// publication descriptor within its explicit session window.
+    ///
+    /// Errors: [`Error::Session`] if `at` is zero or outside
+    /// `[session_verified_at, session_expires_at)`, [`Error::Authority`] if
+    /// hybrid enrollment decoding/validity fails, or [`Error::Binding`] if the
+    /// encoded document digest differs from `enrollment.document_digest`.
+    /// Effects: read-only validation; mutates no registry or journal.
+    pub fn check_active_hybrid(
+        &self,
+        statement: &HybridStatement,
+        at: OffsetDateTime,
+    ) -> Result<Document, Error> {
+        let p = self.publication()?;
+        if super::zero(at) || at < p.session_verified_at || at >= p.session_expires_at {
+            return Err(Error::Session);
+        }
+        let authority = super::decode_active_hybrid(statement, &self.expected()?, at)
+            .map_err(Error::Authority)?;
         let body = super::encode(&authority).map_err(|_| Error::Binding)?;
         if hash(&body) != p.enrollment.document_digest {
             return Err(Error::Binding);
