@@ -115,7 +115,29 @@ if (requestedOutput) fs.mkdirSync(output, {mode: 0o700});
     });
 
     const control = name => '[data-authority-log-' + name + ']';
-    const values = () => page.$$eval(control('results') + ' tbody tr', rows => rows.map(row => row.cells[4].textContent));
+    // read() clears the table before awaiting the response. Wait for its
+    // completion signal on success or error, including valid empty pages.
+    const waitForResults = async () => {
+      const ready = await page.waitForFunction(
+        selector => document.querySelector(selector)?.getAttribute('aria-busy') === 'false',
+        {polling: 'mutation', timeout: 10000}, control('results'));
+      await ready.dispose();
+    };
+    // During POST the preceding read can still look idle. Require a new log
+    // request and the end of the save handler, which awaits the refresh even
+    // on a read error. Missing refreshes time out without guessing the message.
+    const waitForSave = async previousReads => {
+      const ready = await page.waitForFunction(
+        (before, save, results) => window.logRequests.length > before &&
+          document.querySelector(save)?.disabled === false &&
+          document.querySelector(results)?.getAttribute('aria-busy') === 'false',
+        {polling: 'mutation', timeout: 10000}, previousReads, control('save'), control('results'));
+      await ready.dispose();
+    };
+    const values = async () => {
+      await waitForResults();
+      return page.$$eval(control('results') + ' tbody tr', rows => rows.map(row => row.cells[4].textContent));
+    };
     const search = control('search');
     const level = control('level');
     const lastRequest = () => page.evaluate(() => window.logRequests.at(-1));
@@ -154,6 +176,9 @@ if (requestedOutput) fs.mkdirSync(output, {mode: 0o700});
     assert.match(await page.$eval(control('filter-source'), button => button.textContent), /Archives conservées/);
     await page.evaluate(() => { window.noArchives = true; });
     await page.click(control('refresh'));
+    await page.waitForFunction(
+      selector => document.querySelector(selector)?.textContent.includes('Aucune archive conservée'),
+      {timeout: 10000}, control('results'));
     assert.match(await page.$eval(control('results'), e => e.textContent), /Aucune archive conservée/);
     await page.evaluate(() => { window.noArchives = false; });
     await page.$eval(control('reset'), button => button.click());
@@ -168,6 +193,7 @@ if (requestedOutput) fs.mkdirSync(output, {mode: 0o700});
     assert.equal((await lastRequest()).snapshot, 'test-snapshot');
     await page.evaluate(() => { window.staleLog = true; });
     await page.click(control('prev-page'));
+    await waitForResults();
     assert.match(await page.$eval(control('status'), e => e.textContent), /authority-log-snapshot-stale/);
     await page.evaluate(() => { window.staleLog = false; });
     await page.type(search, 'draft');
@@ -221,6 +247,7 @@ if (requestedOutput) fs.mkdirSync(output, {mode: 0o700});
 
     await page.evaluate(() => { window.refuseLog = true; });
     await page.$eval(control('refresh'), button => button.click());
+    await waitForResults();
     assert.match(await page.$eval(control('status'), e => e.textContent), /authority-diag-io/);
     assert.deepEqual(await values(), []);
     await page.evaluate(() => { window.refuseLog = false; });
@@ -229,12 +256,16 @@ if (requestedOutput) fs.mkdirSync(output, {mode: 0o700});
 
     await page.click(rotationTab);
     await page.evaluate(() => { window.refuseLog = true; });
+    const beforeRefusal = await page.evaluate(() => window.logRequests.length);
     await page.click(control('save'));
+    await waitForSave(beforeRefusal);
     assert.equal(await page.$eval(control('status'), e => e.checkVisibility()), true);
     assert.match(await page.$eval(control('status'), e => e.textContent), /authority-diag-io/);
     await page.evaluate(() => { window.refuseLog = false; });
     assert.deepEqual(await criteria(), {q: 'archived', level: 'warn'});
+    const beforeRecovery = await page.evaluate(() => window.logRequests.length);
     await page.click(control('save'));
+    await waitForSave(beforeRecovery);
     assert.equal(await page.evaluate(() => window.configRequest.revision), 'fixture-revision-saved');
     await page.click(journalTab);
 
@@ -253,6 +284,7 @@ if (requestedOutput) fs.mkdirSync(output, {mode: 0o700});
     assert.deepEqual(await criteria(), {q: '', level: ''});
     assert.equal(await page.$eval(search, field => field === document.activeElement), true);
     await page.$eval(search, field => { field.value = '<fixture>'; field.form.requestSubmit(); });
+    await waitForResults();
     assert.equal(await page.$$eval(control('results') + ' mark', marks => marks.length), 40);
     assert.equal(await page.$$eval(control('results') + ' fixture', elements => elements.length), 0);
     assert.deepEqual(errors, []);
@@ -277,6 +309,65 @@ if (requestedOutput) fs.mkdirSync(output, {mode: 0o700});
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('dialog[open]'));
     console.log('PASS Admin log shortcut: obstructed pointer refusal and recovered trusted click');
+
+    // A hidden shortcut and a click that never reaches it stay refusals.
+    await page.$eval(control('jump'), button => { button.style.display = 'none'; });
+    await assert.rejects(openAuthorityLogShortcut(page), /pointer is obstructed/);
+    await page.$eval(control('jump'), button => { button.style.display = ''; });
+    await page.evaluate(() => addEventListener('click', event => event.stopImmediatePropagation(), {capture: true, once: true}));
+    await assert.rejects(openAuthorityLogShortcut(page), /did not open dialog: \{"trusted":false,"opened":false,"moved":\{"x":0,"y":0\}\}/);
+    assert.equal(await page.$(control('dialog')), null, 'a refused activation is not retried');
+
+    // Reproduce the late engine settings read of the native page: the real
+    // panel above the shortcut grows when its reads finish. They finish when
+    // the pointer gesture starts, or after 30 frames when the helper waits.
+    // Scroll anchoring is off: it hides the shift in this short document, but
+    // not on the native page, where the growing panel is itself in view.
+    await page.addScriptTag({path: path.join(repo, 'frontend/engine-settings/admin.js')});
+    await page.evaluate(() => {
+      const names = ['task_a', 'quality_a', 'project_a', 'preparation_a', 'planning_a', 'agent_model_a', 'agent_a', 'storage_a', 'web_a'];
+      const values = Object.fromEntries(names.map(name => [name, '1']));
+      const catalog = {
+        schema_version: 1, document_schema_version: 1, supported_document_versions: [1], defaults: values,
+        fields: names.map(name => ({name, label: name, unit: 'count', introduced_schema_version: 1})),
+      };
+      const reads = new Promise(resolve => { window.finishSettingsReads = resolve; });
+      document.documentElement.style.overflowAnchor = 'none';
+      const host = document.createElement('div');
+      host.id = 'native-settings-admin';
+      document.body.prepend(host);
+      SwarmEngineSettingsAdmin.mount(host, {
+        describe: () => reads.then(() => catalog),
+        show: () => reads.then(() => ({schema_version: 1, revision: '1', values, history: []})),
+      }, {translate: text => text});
+      window.shortcutTop = () => document.querySelector('[data-authority-log-jump]').getBoundingClientRect().top + scrollY;
+      window.topBeforeReads = window.shortcutTop();
+      let frames = 0;
+      const wait = () => ++frames < 30 ? requestAnimationFrame(wait) : window.finishSettingsReads();
+      requestAnimationFrame(wait);
+    });
+    const click = page.mouse.click;
+    page.mouse.click = async function (...point) {
+      await page.evaluate(() => window.finishSettingsReads());
+      await page.waitForFunction(() => !document.querySelector('#native-settings-admin [data-action="reload"]').disabled);
+      return click.apply(this, point);
+    };
+    try {
+      await openAuthorityLogShortcut(page);
+    } finally {
+      page.mouse.click = click;
+    }
+    const growth = await page.evaluate(() => ({
+      moved: window.shortcutTop() - window.topBeforeReads,
+      height: document.querySelector('[data-authority-log-jump]').offsetHeight,
+      groups: document.querySelectorAll('#native-settings-admin [data-settings-summary-group]').length,
+    }));
+    assert.equal(growth.groups, 9, 'the real settings panel rendered its groups');
+    assert.ok(growth.moved > growth.height, 'the fixture moves the shortcut away from its first position: ' + JSON.stringify(growth));
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+    await page.$eval('#native-settings-admin', host => { host.remove(); document.documentElement.style.overflowAnchor = ''; });
+    console.log('PASS Admin log shortcut: late settings growth, hidden control and undelivered click');
     await page.setViewport({width: 390, height: 844});
     for (const lang of ['fr', 'en']) {
       await page.evaluate(async lang => {
@@ -288,6 +379,7 @@ if (requestedOutput) fs.mkdirSync(output, {mode: 0o700});
       assert.equal(await page.$eval(control('refresh'), b => b.textContent), lang === 'en' ? 'Refresh' : 'Actualiser');
       assert.equal(await page.$eval(rotationTab, b => b.textContent), lang === 'en' ? 'Rotation and retention' : 'Rotation et rétention');
       await page.$eval(search, field => { field.value = '<long-filter>'.repeat(12); field.form.requestSubmit(); });
+      await waitForResults();
       assert.match(await page.$eval(control('filter-q'), b => b.getAttribute('aria-label')),
         lang === 'en' ? /^Remove filter Search/ : /^Retirer le filtre Recherche/);
       assert.equal(await page.$eval(control('results'), e => e.textContent), lang === 'en' ? 'No matching lines.' : 'Aucune ligne correspondante.');
@@ -296,13 +388,17 @@ if (requestedOutput) fs.mkdirSync(output, {mode: 0o700});
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no viewport overflow');
         assert.ok(await page.$eval(control('filter-q'), b => b.scrollWidth <= b.clientWidth), 'long filter text wraps inside its button');
         await page.$eval(control('filter-q'), b => b.click());
+        await waitForResults();
         assert.ok(await page.$eval(control('results'), display => {
           const region = display.querySelector('[role="region"]');
           const heading = region.querySelector('th');
           return region.scrollWidth > region.clientWidth && getComputedStyle(heading).whiteSpace === 'nowrap';
         }), 'readable columns scroll inside their own region');
         await page.screenshot({path: path.join(output, `logs-${lang}-${theme}-mobile.png`)});
-        if (theme === 'etat') await page.$eval(search, field => { field.value = '<long-filter>'.repeat(12); field.form.requestSubmit(); });
+        if (theme === 'etat') {
+          await page.$eval(search, field => { field.value = '<long-filter>'.repeat(12); field.form.requestSubmit(); });
+          await waitForResults();
+        }
       }
       await page.keyboard.press('Escape');
     }
