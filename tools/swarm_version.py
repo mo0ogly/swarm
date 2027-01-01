@@ -57,21 +57,6 @@ def delivery_storage_module():
     return delivery_storage
 
 
-def external_delivery_required(source,target=None,previous=None):
-    """Tell whether delivery outputs must stay on the operator's external volume.
-
-    True as soon as one fact says so: the operator policy entry exists (even a
-    dangling link, unreadable or malformed document), the Cargo target is outside
-    this checkout, or the preceding record was delivered externally. The caller
-    then uses the guard, which refuses an absent, changed or full volume; there
-    is no local fallback. False only keeps the historical in-checkout cache for a
-    clone whose operator never declared a volume. Reads metadata, writes nothing.
-    """
-    return (os.path.lexists(Path.home()/'.config/swarm/recipe-storage.json')
-            or target is not None and not target.is_relative_to(source.resolve())
-            or bool(previous) and previous.get('delivery_storage')=='external-v1')
-
-
 def source_identity(source,effective=None):
     """Hash candidate/effective bytes plus delivery inputs and actual toolchain.
 
@@ -318,7 +303,7 @@ def prepare(source,binary,*,installed=None):
     publish/durability error can have changed that record and proves no rollback.
     Retained evidence and both primary/cleanup causes describe those limits.
 
-    When external_delivery_required says so, receipts, the frozen image and the
+    When delivery_storage.external_required says so, receipts, the frozen image and the
     probe Root are created on the admitted volume before any build; refusal
     writes nothing in the checkout. Only the adjacent staged candidate is local.
     Once state publication starts, that candidate is never cleaned up, because
@@ -387,7 +372,8 @@ def prepare(source,binary,*,installed=None):
     settings_path=source/'deploy/local-web.json'
     settings=json.loads(settings_path.read_text()) if settings_path.exists() else {}
     target=Path(os.environ.get('SWARM_RUST_TARGET_DIR',settings.get('rust_target_dir',str(source/'.cache/rust-build-local')))).resolve()
-    storage=delivery_storage_module() if external_delivery_required(source,target,previous) else None
+    storage=delivery_storage_module()
+    if not storage.external_required(source,target,previous):storage=None
     if storage is not None:
         evidence=storage.create_evidence(source,target)
     else:
@@ -519,8 +505,9 @@ def prepare_recorded(source,binary,expected_sha):
     """
     state,builder,raw,notes,metadata,after=_read_prepared(source,expected_sha)
     probe_area=None
-    if external_delivery_required(source,previous=state):
-        _,probe_area=delivery_storage_module().admitted_evidence(source,writable=True)
+    storage=delivery_storage_module()
+    if storage.external_required(source,previous=state):
+        _,probe_area=storage.admitted_evidence(source,writable=True)
     source=source.resolve();profile=builder.profile
     binary.parent.mkdir(parents=True,exist_ok=True)
     fd,name=tempfile.mkstemp(prefix=binary.name+'.candidate-',dir=binary.parent);os.close(fd);candidate=Path(name)

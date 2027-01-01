@@ -11,6 +11,22 @@ import subprocess
 import tempfile
 
 
+def external_required(source, target=None, previous=None):
+    """Tell whether delivery outputs must stay on the operator's external volume.
+
+    Shared by swarm.sh and build.sh. True as soon as one fact says so: the
+    operator policy entry exists (even a dangling link, unreadable or malformed
+    document), the Cargo target is outside this checkout, or the preceding
+    record was delivered externally. The caller then uses this guard, which
+    refuses an absent, changed or full volume; there is no local fallback. False
+    only keeps the historical in-checkout cache for a clone whose operator never
+    declared a volume. Reads metadata, writes nothing.
+    """
+    return (os.path.lexists(Path.home()/'.config/swarm/recipe-storage.json')
+            or target is not None and not target.is_relative_to(source.resolve())
+            or bool(previous) and previous.get('delivery_storage') == 'external-v1')
+
+
 def admitted_evidence(source, path=None, *, writable=False):
     """Resolve the operator volume and validate receipt placement without writes.
 

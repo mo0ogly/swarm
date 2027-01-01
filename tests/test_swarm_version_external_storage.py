@@ -4,7 +4,7 @@ The compiler, the isolated probe and, for the healthy cases only, the mounted
 volume are explicit doubles. Refusals run the real admission in
 `delivery_storage.admitted_evidence` against a private HOME whose policy names
 a directory that is not a mount point, so no workstation volume is needed and
-none is touched. This proves placement decisions of `swarm_version`, neither a
+none is touched. This proves placement decisions of `swarm.sh` and `build.sh`, neither a
 native build nor the identity of a real disk.
 """
 from fixture_area import fixture_area
@@ -29,6 +29,9 @@ import delivery_storage
 SPEC = importlib.util.spec_from_file_location('external_version', SOURCE / 'tools/swarm_version.py')
 version = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(version)
+BUILDER_SPEC = importlib.util.spec_from_file_location('external_builder', SOURCE / 'tools/rust-migration/build_native.py')
+builder = importlib.util.module_from_spec(BUILDER_SPEC)
+BUILDER_SPEC.loader.exec_module(builder)
 
 NOTES = {'summary': {'fr': 'Essai', 'en': 'Test'}, 'items': [{'fr': 'Essai', 'en': 'Test'}]}
 
@@ -137,6 +140,16 @@ class Launcher:
         """Run the real preparation under the doubles."""
         with self.doubles(mounted):
             return version.prepare(self.root, self.binary)
+
+    def build_sh(self, *extra, mounted=False, target=None):
+        """Run the `build.sh` entry point for one output path; return its channels."""
+        target = self.target if target is None else target
+        out, err = io.StringIO(), io.StringIO()
+        with self.doubles(mounted), patch.object(builder, 'build', side_effect=self.build):
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                builder.main(['--root', str(self.root), '--target-dir', str(target),
+                              '--install-candidate', str(self.root / 'bin/built'), *extra])
+        return out.getvalue(), err.getvalue()
 
     def untouched(self, test):
         """Require no build, no local receipt, no candidate and the same installed image."""
@@ -293,6 +306,42 @@ class ExternalStorage(unittest.TestCase):
         self.assertNotIn('delivery_storage', state)
         self.assertIn('Aucun volume externe déclaré', output.getvalue())
         self.assertEqual(candidate.read_bytes(), b'IMAGE-0')
+
+    def test_build_sh_refuses_an_absent_or_bypassed_volume(self):
+        """`build.sh` obeys the same rule and leaves no output, receipt or build."""
+        fixture = self.fixture
+        fixture.declare()
+        with self.assertRaisesRegex(FileNotFoundError, 'delivery-storage-mount-unavailable'):
+            fixture.build_sh()
+        with self.assertRaisesRegex(ValueError, 'delivery-target-outside-external-volume'):
+            fixture.build_sh(mounted=True, target=fixture.root / '.cache/rust-build-local')
+        fixture.policy.unlink()
+        with self.assertRaises(FileNotFoundError):
+            fixture.build_sh()
+        fixture.untouched(self)
+
+    def test_build_sh_keeps_receipts_on_the_volume_and_emits_the_candidate(self):
+        """Control after a refusal: external receipts, requested output, no cache."""
+        fixture = self.fixture
+        fixture.declare()
+        with self.assertRaises(FileNotFoundError):
+            fixture.build_sh()
+        output, error = fixture.build_sh(mounted=True)
+        built = json.loads(output)
+        self.assertEqual(len(fixture.builds), 1)
+        self.assertTrue(fixture.builds[0].is_relative_to(fixture.volume / 'swarm-evidence'))
+        self.assertTrue(Path(built['binary']).is_relative_to(fixture.builds[0]))
+        self.assertEqual((fixture.root / 'bin/built').read_bytes(), b'IMAGE-0')
+        self.assertFalse((fixture.root / '.cache').exists())
+        self.assertEqual(error, '')
+
+    def test_build_sh_without_declaration_keeps_the_local_cache_and_says_so(self):
+        """Stdout stays machine-readable: the notice goes to stderr."""
+        fixture = self.fixture
+        output, error = fixture.build_sh(target=fixture.root / '.cache/rust-build-local')
+        self.assertEqual(json.loads(output)['status'], 'VERIFIED_NATIVE_CANDIDATE')
+        self.assertTrue(fixture.builds[0].is_relative_to(fixture.root / '.cache/local-delivery'))
+        self.assertIn('Aucun volume externe déclaré', error)
 
     def test_probe_writes_only_in_its_area(self):
         """Both probe temporaries use the supplied area, never the system default."""

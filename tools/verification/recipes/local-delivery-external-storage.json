@@ -4,6 +4,11 @@
   "inputs": [
     "tools/swarm_version.py",
     "tools/verification/delivery_storage.py",
+    "tools/verification/verify_native_profile.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/native_build_outcome.py",
+    "tools/rust-migration/build_native.py",
+    "build.sh",
     "tests/test_swarm_version_external_storage.py",
     "tests/fixture_area.py",
     "rust/crates/swarm-engine/config/engine-settings.json",
@@ -37,8 +42,11 @@
         "test_selected_build_is_probed_on_the_volume_or_refused",
         "test_published_record_keeps_its_candidate_when_retirement_fails",
         "test_undeclared_volume_keeps_local_preparation_and_says_so",
+        "test_build_sh_refuses_an_absent_or_bypassed_volume",
+        "test_build_sh_keeps_receipts_on_the_volume_and_emits_the_candidate",
+        "test_build_sh_without_declaration_keeps_the_local_cache_and_says_so",
         "test_probe_writes_only_in_its_area",
-        "Ran 12 tests",
+        "Ran 15 tests",
         "OK"
       ]
     }

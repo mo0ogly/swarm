@@ -23,7 +23,7 @@ Pour le garde de paire Authority avant `start`/`restart`, un serveur précédemm
 
 ## Volume externe déclaré par l’opérateur
 
-L’opérateur déclare son volume de preuves dans `~/.config/swarm/recipe-storage.json` : `schema_version` 1, `mountpoint`, `uuid`, `fstype` et `minimum_free_bytes`, sans autre champ. Cette déclaration rend le volume obligatoire pour `swarm_version.py`. Les reçus, l’image figée, le Root de la sonde et son canal d’erreur y sont créés, dans un dossier privé neuf sous `swarm-evidence/`. Seul le candidat prêt à installer reste à côté du binaire local.
+L’opérateur déclare son volume de preuves dans `~/.config/swarm/recipe-storage.json` : `schema_version` 1, `mountpoint`, `uuid`, `fstype` et `minimum_free_bytes`, sans autre champ. Cette déclaration rend le volume obligatoire pour `swarm.sh` et pour `build.sh`, qui partagent la règle `delivery_storage.external_required`. Les reçus, l’image figée, le Root de la sonde et son canal d’erreur y sont créés, dans un dossier privé neuf sous `swarm-evidence/`. Seul le candidat prêt à installer reste à côté du binaire local ; `build.sh SORTIE` écrit aussi le fichier demandé.
 
 | Situation | Décision |
 | --- | --- |
@@ -34,11 +34,11 @@ L’opérateur déclare son volume de preuves dans `~/.config/swarm/recipe-stora
 | Aucune déclaration, mais cible Cargo hors du checkout ou livraison précédente externe | Refus, pas de retour au disque local |
 | Aucune déclaration, cible par défaut, pas de livraison externe antérieure | Cache local `.cache/local-delivery/`, annoncé à l’écran |
 
-La dernière ligne garde `./swarm.sh build` utilisable dans un clone sans volume dédié. Avec un volume déclaré, enregistrer la cible par `tools/verification/build_storage.py`, la désigner par `SWARM_RUST_TARGET_DIR` ou `rust_target_dir`, et fournir les variables externes exigées par le collecteur (`CARGO_HOME`, `TMPDIR`, `TMP`, `TEMP`, `SWARM_PROTECTED_FIXTURE_AREA`).
+La dernière ligne garde `./swarm.sh build`, `make build` et `./install.sh --mode native` utilisables dans un clone sans volume dédié. `build.sh` y annonce le cache local sur la sortie d’erreur ; sa sortie standard reste du JSON. Avec un volume déclaré, enregistrer la cible par `tools/verification/build_storage.py`, la désigner par `SWARM_RUST_TARGET_DIR` ou `rust_target_dir`, et fournir les variables externes exigées par le collecteur (`CARGO_HOME`, `TMPDIR`, `TMP`, `TEMP`, `SWARM_PROTECTED_FIXTURE_AREA`).
 
 L’état `deploy/local-build.json` porte alors `delivery_storage: "external-v1"` et `build_result`, l’étape retenue (`build` ou `corrected-number`). La relecture exige le même volume, et une image placée à côté de son propre profil. Après publication du nouvel état, l’ancien candidat local est retiré seulement si son image externe a la même empreinte et si aucun lecteur ni worktree ne l’utilise ; `superseded-outcome.json` conserve l’issue. Un échec survenu après le début de cette publication ne supprime plus le candidat que l’état peut déjà nommer.
 
-Recette : `tools/verification/recipes/local-delivery-external-storage.json`. Ses refus passent par l’admission réelle ; compilateur, sonde et, pour les cas sains, montage sont des doubles. Elle ne prouve ni une compilation, ni l’identité d’un disque. Limite : `build.sh` et `build_native.py --install-candidate` sans `--output` écrivent encore leurs reçus dans `.cache/local-delivery/`.
+Recette : `tools/verification/recipes/local-delivery-external-storage.json`. Ses refus passent par l’admission réelle ; compilateur, sonde et, pour les cas sains, montage sont des doubles. Elle ne prouve ni une compilation, ni l’identité d’un disque. Limite : `build_native.py --output` garde le dossier choisi explicitement par l’appelant, sans imposer le volume.
 
 ## Décision pure de numérotation
 

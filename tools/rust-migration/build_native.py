@@ -124,8 +124,11 @@ def main(argv=None):
     """Build a frozen native candidate, optionally emit it for canonical build.sh.
 
     --install-candidate names a build output, not a running-service installation.
-    When --output is also provided, receipts are written directly to --output
-    instead of a temporary directory under .cache/local-delivery; overlapping
+    When --output is also provided, receipts are written directly to that
+    explicit choice. Otherwise they use a fresh private directory on the
+    operator's external volume when delivery_storage.external_required says so,
+    with refusal before any build or write, or .cache/local-delivery for a clone
+    without a declared volume; that notice uses stderr, stdout stays JSON. Overlapping
     --output and --install-candidate paths are refused before building.
     Explicit qualification paths remain supported. Build failures precede output
     publication. Publication/chmod/durability errors may leave new output visible;
@@ -143,11 +146,15 @@ def main(argv=None):
             if proof_dir==output or proof_dir in output.parents or output in proof_dir.parents:
                 p.error('--output and --install-candidate must not overlap')
         else:
+            proof_dir=None
+        target=(a.target_dir or Path(os.environ.get('SWARM_RUST_TARGET_DIR',str(root/'.cache/rust-build-local')))).resolve()
+        if proof_dir is None and profile.delivery_storage.external_required(root,target):
+            proof_dir=profile.delivery_storage.create_evidence(root,target)/'build'
+        elif proof_dir is None:
             base=root/'.cache/local-delivery';base.mkdir(parents=True,exist_ok=True)
-            parent=Path(tempfile.mkdtemp(prefix='build-sh-',dir=base))
-            proof_dir=parent/'build'
-        target=a.target_dir or Path(os.environ.get('SWARM_RUST_TARGET_DIR',str(root/'.cache/rust-build-local')))
-        result=build(root,proof_dir,target.resolve(),a.version or os.environ.get('SWARM_VERSION','devel'))
+            proof_dir=Path(tempfile.mkdtemp(prefix='build-sh-',dir=base))/'build'
+            print('Aucun volume externe déclaré : preuves conservées dans '+str(base),file=sys.stderr,flush=True)
+        result=build(root,proof_dir,target,a.version or os.environ.get('SWARM_VERSION','devel'))
         output.parent.mkdir(parents=True,exist_ok=True)
         profile.publish(output,Path(result['binary']).read_bytes());output.chmod(0o700)
     else:
