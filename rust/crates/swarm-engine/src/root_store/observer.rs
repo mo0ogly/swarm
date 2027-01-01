@@ -106,6 +106,25 @@ impl RootStore {
         self.check_observer_share(work)
     }
 
+    /// Sequence of the oldest retained log row of an agent, `None` without any.
+    /// It reads that single row, never the mission: a recorded Work can weigh
+    /// tens of megabytes. Callers confirm the agent and the reader first.
+    pub fn observer_log_start(&self, agent: &str) -> Result<Option<i64>, E> {
+        self.db.query_row("SELECT min(seq) FROM main.agent_logs WHERE agent_id=?1", [agent], |row| row.get(0)).map_err(E::Sql)
+    }
+
+    /// Whether the mission is paused, and whether automatic progress is
+    /// authorized, from the recorded decisions alone. For a mission whose
+    /// status the engine cannot compute. Nothing recorded means neither.
+    pub fn observer_launch(&self, work: &str) -> Result<(bool, bool), E> {
+        let recorded = self.read_mission_controls(work)
+            .map_err(|e| E::Mutation(crate::WorkEngineError::Mission(Box::new(e))))?;
+        let controls = recorded.controls.as_ref();
+        let authorized = recorded.consent.as_ref().is_some_and(|c| c.enabled)
+            && controls.is_some_and(|c| c.autonomy == super::MissionAutonomy::Automatic);
+        Ok((controls.is_some_and(|c| c.paused), authorized))
+    }
+
     /// Resolve an active API connection by its public name (`api-…`) and the
     /// saved limits of AI calls. Reads only; it contacts nobody. A missing
     /// policy or connection refuses: there is no default provider.

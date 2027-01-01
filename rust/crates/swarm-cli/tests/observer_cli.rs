@@ -72,6 +72,22 @@ fn diagnose_explains_task_and_agent_without_changing_the_project() {
     assert_eq!(rows(root.path()), before);
 }
 
+/// Only the recent page of a long log is analysed, and the sheet says so.
+#[test]
+fn a_long_log_is_announced_as_partly_read() {
+    let (root, work) = fixture();
+    let partly = |report: &Value| sheet(report, "ag1")["limits"].to_string().contains("Journal lu en partie");
+    let short = json_of(&call(root.path(), &["observer", "diagnose", &work, "--json"]));
+    assert!(!partly(&short), "a complete log is not partial");
+    let db = rusqlite::Connection::open(root.path().join(".swarm/state.db")).unwrap();
+    for n in 0..400 {
+        db.execute("INSERT INTO agent_logs(agent_id,at,kind,message) VALUES('ag1','2026-12-30T10:01:00Z','output',?1)", [format!("line {n}")]).unwrap();
+    }
+    db.close().unwrap();
+    let long = json_of(&call(root.path(), &["observer", "diagnose", &work, "--json"]));
+    assert!(partly(&long), "{}", sheet(&long, "ag1")["limits"]);
+}
+
 #[test]
 fn unknown_subject_work_and_options_are_refused_without_output() {
     let (root, work) = fixture();

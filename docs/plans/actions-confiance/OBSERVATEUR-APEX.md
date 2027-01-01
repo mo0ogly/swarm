@@ -50,10 +50,21 @@ Demande de Fabrice du 30 décembre 2026 : un observateur facultatif, ouvert à l
 | 2 | Export et import des scénarios | E3, E8 | vérifié |
 | 3a | Fiche de blocage d'une mission et d'une tâche | E4, E5 | vérifié sur projet d'essai |
 | 3b | Fiche de blocage d'un agent et analyse de ses journaux | E4, E6, E9 | vérifié sur projet d'essai |
-| 4 | Kiosque du cockpit : deux volets, schéma du mécanisme, recherche, clavier, mobile | E4 à E6, E14 | vérifié dans le navigateur ; non installé |
+| 4 | Kiosque du cockpit : deux volets, schéma du mécanisme, recherche, clavier, mobile | E4 à E6, E14 | vérifié dans le navigateur ; installé le 1er janvier 2027 (dev.529) |
 | 5 | IA à la demande et modèle réservé | E7, E10, E11 | vérifié avec une IA factice locale |
 | 5b | Avis, leçons et écran administrateur | E12, E13 | vérifié |
-| 6 | Installation, essai réel sur accord, RETEX | toutes | attend la validation de Fabrice |
+| 6 | Installation, essai réel sur accord, RETEX | toutes | installé et sept missions réelles expliquées sans IA ; essai avec une vraie IA non fait |
+| 7 | Défauts vus sur les vraies missions : lenteur et causes enregistrées laissées « non établi » | E4 à E6 | voir « Lot 7 » |
+
+## Lot 7
+
+Deux défauts sont apparus sur les missions réelles, pas sur les projets d'essai.
+
+- **Lenteur.** Pour savoir si un journal était complet, l'analyse relisait la mission entière, une fois par agent. Elle lit maintenant une seule ligne. Le calcul du statut par le moteur reste long sur une mission très lourde ; il n'est pas modifié ici.
+- **Causes enregistrées ignorées.** `causes.rs` liste les phrases et les origines d'arrêt écrites par le moteur, avec leur verdict. Un test refuse une phrase que le code Rust n'écrit plus. Les phrases de l'ancien moteur Go sont marquées comme telles.
+- **Limite atteinte.** Elle passe avant les autres erreurs de l'agent, car c'est elle qui a mis fin à la tentative.
+- **Limites de la règle.** Seul le début du texte compte. Une phrase reconnue complète un verdict « non établi » ; elle ne remplace pas un verdict posé. Un échec sans cause enregistrée reste « non établi ».
+- **Mesure du 1er janvier 2027**, sur les sept missions réelles lues sans les modifier : 76 fiches « non établi » sur 156 avant, 3 après. La mission la plus lourde répond en 27 s au lieu de 95 s, dont environ 23 s pour le statut du moteur. La charge de la machine n'était pas identique.
 
 ## Règles
 

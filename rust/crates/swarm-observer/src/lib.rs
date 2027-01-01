@@ -4,6 +4,7 @@
 //! calls no provider and grants nothing. The rules are pure; only `project`
 //! reads an already opened Root.
 mod advice;
+mod causes;
 mod diagnosis;
 mod knowledge;
 mod logs;
@@ -14,7 +15,7 @@ mod scenarios;
 
 pub use advice::{advice_request, read_advice, Advice, AdviceError, AdviceRequest, Sourced};
 pub use diagnosis::{
-    diagnose, dossier, AgentFacts, DiagnosticFact, Fact, MissionFacts, ModuleLink, Observation, Report, ScenarioLink,
+    diagnose, dossier, AgentFacts, DiagnosticFact, Fact, LaunchFacts, MissionFacts, ModuleLink, Observation, Report, ScenarioLink,
     ScenarioRelation, Sheet, Subject, TaskFacts, WaitFact,
 };
 pub use knowledge::{

@@ -22,6 +22,18 @@ Chaque fiche porte sur la mission, une tâche ou la dernière tentative d'un age
 
 La fiche indique la base de son verdict : état enregistré, nom du code de refus, ou sens habituel du mécanisme. Le premier est le plus solide.
 
+Quand le moteur ne sait pas calculer le statut d'une mission, la fiche utilise ce qui est enregistré :
+
+| Enregistrement | Verdict |
+|---|---|
+| Aucun prérequis ne retient la tâche, mais la mission est en pause ou la suite automatique n'est pas autorisée | Décision humaine attendue |
+| Résultat remis, aucun agent n'y travaille | Décision humaine attendue |
+| Limite atteinte, arrêt demandé, preuves à examiner | Décision humaine attendue |
+| Revue non favorable, arrêt par la garde | Protection voulue |
+| Redémarrage de la machine, dépôt Git illisible, quota du fournisseur | Environnement ou réglage |
+
+Seul le début d'une phrase écrite par le moteur compte. Une phrase inconnue, ou citée plus loin dans un texte, laisse la fiche « non établi ».
+
 ## Agents et journaux
 
 La fiche d'un agent reprend son état, ses erreurs classées par le moteur, ses outils et ses limites. **Analyser le journal de cet agent** y ajoute les codes de refus cités, les messages répétés et les derniers événements. Cette analyse demande le droit « Journaux ». Elle porte sur la page récente du journal ; la fiche le signale quand des événements plus anciens n'ont pas été lus.

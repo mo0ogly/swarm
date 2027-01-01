@@ -5,7 +5,7 @@
 //! write, each to its own observer document.
 use crate::{
     diagnosis::{
-        diagnose, AgentFacts, DiagnosticFact, MissionFacts, ModuleLink, Observation, Report, Subject, TaskFacts, WaitFact,
+        diagnose, AgentFacts, DiagnosticFact, LaunchFacts, MissionFacts, ModuleLink, Observation, Report, Subject, TaskFacts, WaitFact,
     },
     knowledge::{Change, Feedback, Knowledge, KnowledgeError, LearningCounts, NewFeedback, Rating, Situation},
     logs::{read_logs, LogLine},
@@ -216,6 +216,13 @@ pub fn observe(store: &RootStore, work: &str, with_logs: bool) -> Result<Observa
         Err(error) => (None, Some(refusal_codes(&error))),
     };
     let saved_tasks = saved.tasks.as_deref().unwrap_or_default();
+    let launch = match &status {
+        Some(s) => LaunchFacts { paused: s.paused, authorized: s.authorized },
+        None => {
+            let (paused, authorized) = store.observer_launch(work).map_err(root)?;
+            LaunchFacts { paused: paused || saved.planning.as_ref().is_some_and(|p| p.paused), authorized }
+        }
+    };
     let projected = |id: &str| status.as_ref().and_then(|s| s.tasks.as_deref().unwrap_or_default().iter().find(|t| t.id == id));
     let tasks = saved_tasks
         .iter()
@@ -261,7 +268,7 @@ pub fn observe(store: &RootStore, work: &str, with_logs: bool) -> Result<Observa
             what: s.understanding.what.clone(), next_step: s.understanding.next_step.clone(), actor: s.understanding.actor.clone(),
             situation: s.understanding.situation.clone(), paused: s.paused, authorized: s.authorized,
         }),
-        status_refusal,
+        status_refusal, launch,
         planning_failure: saved.planning.as_ref().map(|p| p.failure.clone()).unwrap_or_default(), tasks, agents,
     })
 }
@@ -273,9 +280,8 @@ fn agent_facts(store: &RootStore, a: &Agent, with_logs: bool, projected: Option<
     let (mut rows, mut partial) = (Vec::new(), false);
     if with_logs {
         rows = store.historical_agent_logs(&a.id, 0).map_err(root)?;
-        // The page after the last possible row is empty but names the oldest one kept.
-        let oldest = store.query_logs(&a.work_id, &a.id, "", "", i64::MAX).map_err(root)?.retained_from;
-        partial = rows.first().is_some_and(|first| first.seq != oldest);
+        let oldest = store.observer_log_start(&a.id).map_err(root)?;
+        partial = rows.first().is_some_and(|first| oldest.is_some_and(|seq| seq < first.seq));
     }
     let logs = read_logs(&rows.into_iter().map(|r| LogLine { seq: r.seq, at: r.at, kind: r.kind, message: r.message }).collect::<Vec<_>>());
     let recorded = a.diagnostic.items.as_ref().is_some_and(|items| !items.is_empty());
@@ -285,7 +291,7 @@ fn agent_facts(store: &RootStore, a: &Agent, with_logs: bool, projected: Option<
         activity: a.activity.clone(), error: receipt_codes(a), started: a.started.clone(), ended: a.ended.clone(),
         errors: a.progress.tool_errors_total.max(diagnostic.observed_errors), repeats: a.progress.tool_repeats_total,
         last_tool: a.progress.last_tool.clone(), pending_tools: a.progress.pending_tools,
-        over_time: a.progress.time_threshold_exceeded, over_tool_time: a.progress.tool_time_threshold_exceeded,
+        stop_kind: a.stop_kind.clone(), over_time: a.progress.time_threshold_exceeded, over_tool_time: a.progress.tool_time_threshold_exceeded,
         limit_reached: diagnostic.limit_reached, limit_reason: diagnostic.limit_reason.clone(),
         diagnostics: diagnostic.items.iter().flatten().map(|d| DiagnosticFact {
             category: d.category.clone(), count: d.count, cause: d.cause.clone(), consequence: d.consequence.clone(), action: d.action.clone(),

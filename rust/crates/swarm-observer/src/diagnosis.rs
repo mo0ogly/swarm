@@ -4,6 +4,7 @@
 //! The recorded state decides first; a refusal code refines a blockage; the
 //! usual meaning of a mechanism comes last. Every sheet says what it rests on.
 use crate::{
+    causes::{recorded_cause, stop_cause, Cause},
     knowledge::{LearningCounts, Lesson},
     logs::{short, LogFindings},
     mechanisms::{codes_in, explain_code, Basis, CodeExplanation, Family, MechanismError, Text, Verdict},
@@ -77,6 +78,8 @@ pub struct AgentFacts {
     /// Marks set by the engine against its saved thresholds.
     pub over_time: bool,
     pub over_tool_time: bool,
+    /// Who or what ended the attempt: `operateur`, `garde`… Empty when unknown.
+    pub stop_kind: String,
     pub limit_reached: bool,
     pub limit_reason: String,
     pub diagnostics: Vec<DiagnosticFact>,
@@ -90,6 +93,12 @@ impl AgentFacts {
         matches!(self.status.as_str(), "queued" | "starting" | "running" | "stopping")
     }
 }
+/// Recorded decisions about the next start, known even without a status.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LaunchFacts {
+    pub paused: bool,
+    pub authorized: bool,
+}
 /// Everything read about one mission.
 #[derive(Clone, Debug, Default)]
 pub struct Observation {
@@ -101,6 +110,7 @@ pub struct Observation {
     pub mission: Option<MissionFacts>,
     /// Code by which the engine status itself refused, when it did.
     pub status_refusal: Option<String>,
+    pub launch: LaunchFacts,
     pub planning_failure: String,
     pub tasks: Vec<TaskFacts>,
     /// Latest attempt of each task.
@@ -244,6 +254,25 @@ fn of_category(category: &str) -> (Verdict, &'static str) {
     }
 }
 
+impl Finding {
+    /// Complete an open conclusion with a cause the engine itself recorded. An
+    /// established verdict is never replaced, and the recorded text stays.
+    fn or_cause(mut self, cause: Option<&Cause>) -> Self {
+        if let (Verdict::NotEstablished, Some(cause)) = (self.verdict, cause) {
+            self.verdict = cause.verdict;
+            self.family = Some(cause.family);
+            self.next_step = t(cause.next.0, cause.next.1);
+        }
+        self
+    }
+}
+
+/// Diagnostic that explains a stop: a reached limit ended the attempt, while
+/// the other errors only happened during it. Otherwise the engine's first one.
+fn decisive(all: &[DiagnosticFact]) -> Option<&DiagnosticFact> {
+    all.iter().find(|d| d.category == "limit").or_else(|| all.first())
+}
+
 fn mission_finding(o: &Observation) -> Finding {
     if let Some(m) = &o.mission {
         return Finding {
@@ -266,7 +295,7 @@ fn mission_finding(o: &Observation) -> Finding {
     }
 }
 
-fn task_finding(task: &TaskFacts, agents: &[&AgentFacts]) -> Finding {
+fn task_finding(task: &TaskFacts, agents: &[&AgentFacts], launch: LaunchFacts) -> Finding {
     let active = agents.iter().any(|a| a.active());
     let orphan = Finding {
         verdict: Verdict::ProbableDefect,
@@ -282,7 +311,8 @@ fn task_finding(task: &TaskFacts, agents: &[&AgentFacts]) -> Finding {
     if task.status == "running" && !active {
         return orphan;
     }
-    let last_error = agents.iter().flat_map(|a| &a.diagnostics).next();
+    let last_error = agents.iter().find_map(|a| decisive(&a.diagnostics));
+    let cause = recorded_cause(&task.blocker);
     if !task.situation.is_empty() {
         let mut finding = Finding {
             verdict: of_situation(&task.situation).unwrap_or(Verdict::NotEstablished),
@@ -297,7 +327,7 @@ fn task_finding(task: &TaskFacts, agents: &[&AgentFacts]) -> Finding {
                 (finding.verdict, finding.family) = (verdict, Some(family));
             }
         }
-        return finding;
+        return finding.or_cause(cause);
     }
     let (verdict, what, actor, next) = match task.status.as_str() {
         "accepted" | "waived" | "abandoned" => (
@@ -316,16 +346,28 @@ fn task_finding(task: &TaskFacts, agents: &[&AgentFacts]) -> Finding {
             (verdict, or(&task.blocker, t("La tâche est bloquée sans motif enregistré.", "The task is blocked without a recorded reason.")),
              who(YOU), t("Lire la cause, la corriger, puis demander une reprise.", "Read the cause, fix it, then request a resume."))
         }
+        "submitted" if active => (
+            Verdict::NormalWait, t("Le résultat est remis et un agent y travaille encore.", "The result is delivered and an agent is still working on it."),
+            t("L’agent", "The agent"), t("Attendre la fin de ce travail.", "Wait for this work to end."),
+        ),
         "submitted" => (
-            Verdict::NotEstablished, t("Le résultat est remis et attend un contrôle ou une revue.", "The result is delivered and awaits a check or a review."),
-            who(YOU), t("Ouvrir le résultat pour voir qui doit le contrôler.", "Open the result to see who must check it."),
+            Verdict::HumanDecision, t("Le résultat est remis. Il attend une validation et aucun agent n’y travaille.", "The result is delivered. It awaits validation and no agent is working on it."),
+            who(YOU), t("Ouvrir le résultat, puis lancer la revue ou décider.", "Open the result, then start the review or decide."),
+        ),
+        "todo" if launch.paused => (
+            Verdict::HumanDecision, t("Aucun prérequis ne retient cette tâche, mais la mission est en pause.", "No prerequisite holds this task, but the mission is paused."),
+            who(YOU), t("Reprendre la mission si vous voulez autoriser la suite.", "Resume the mission if you want to allow the next step."),
+        ),
+        "todo" if !launch.authorized => (
+            Verdict::HumanDecision, t("Aucun prérequis ne retient cette tâche, mais la suite automatique n’est pas autorisée.", "No prerequisite holds this task, but automatic progress is not authorized."),
+            who(YOU), t("Lancer la tâche, ou autoriser la suite automatique.", "Start the task, or authorize automatic progress."),
         ),
         _ => (
             Verdict::NotEstablished, t("Les enregistrements ne disent pas pourquoi la tâche ne part pas.", "The records do not say why the task does not start."),
             who(YOU), t("Vérifier la pause, l’autorisation et le budget de la mission.", "Check the mission pause, authorization and budget."),
         ),
     };
-    Finding { verdict, what, actor, next_step: next, family: Some("task") }
+    Finding { verdict, what, actor, next_step: next, family: Some("task") }.or_cause(cause)
 }
 
 fn agent_finding(agent: &AgentFacts) -> Finding {
@@ -353,9 +395,10 @@ fn agent_finding(agent: &AgentFacts) -> Finding {
             t("Le processus de l’agent est terminé. Cela ne valide pas la tâche.", "The agent process has ended. This does not validate the task."),
             SUPERVISOR, t("Voir la fiche de la tâche.", "See the task sheet."), "agent");
     }
-    if let Some(error) = agent.diagnostics.first() {
+    let cause = stop_cause(&agent.stop_kind).or_else(|| recorded_cause(&agent.activity));
+    if let Some(error) = decisive(&agent.diagnostics) {
         let (verdict, family) = of_category(&error.category);
-        return make(verdict, or(&error.cause, t("Cause non enregistrée.", "Cause not recorded.")), YOU, or(&error.action, look()), family);
+        return make(verdict, or(&error.cause, t("Cause non enregistrée.", "Cause not recorded.")), YOU, or(&error.action, look()), family).or_cause(cause);
     }
     if agent.limit_reached {
         return make(Verdict::HumanDecision, or(&agent.limit_reason, t("La limite d’erreurs réglée est atteinte.", "The configured error limit is reached.")),
@@ -366,9 +409,11 @@ fn agent_finding(agent: &AgentFacts) -> Finding {
         Some((code, _)) => t(format!("La tentative s’est arrêtée. Son journal cite « {code} »."), format!("The attempt stopped. Its log quotes \"{code}\".")),
         None => t("La tentative s’est arrêtée sans cause enregistrée.", "The attempt stopped without a recorded cause."),
     };
-    make(Verdict::NotEstablished,
-        or(&agent.error, or(&agent.activity, silent)),
-        YOU, look(), "agent")
+    let what = match cause.and_then(|c| c.what) {
+        Some((fr, en)) => t(fr, en),
+        None => or(&agent.error, or(&agent.activity, silent)),
+    };
+    make(Verdict::NotEstablished, what, YOU, look(), "agent").or_cause(cause)
 }
 
 /// Attach codes, mechanism and scenarios, then settle the verdict.
@@ -466,7 +511,7 @@ pub fn diagnose(o: &Observation, registry: Option<(&ScenarioRegistry, &[u8])>, m
         for wait in &task.waits {
             facts.add("Prérequis attendu", "Awaited prerequisite", &format!("{} · {}", wait.title, wait.reason), &format!("task/{}", wait.task));
         }
-        others.push(sheet(Subject::Task, &task.id, &task.title, task_finding(task, &agents), facts, &[&task.blocker, &task.what], None, document, modules)?);
+        others.push(sheet(Subject::Task, &task.id, &task.title, task_finding(task, &agents, o.launch), facts, &[&task.blocker, &task.what], None, document, modules)?);
     }
     for agent in &o.agents {
         let source = format!("agent/{}", agent.id);
@@ -474,6 +519,7 @@ pub fn diagnose(o: &Observation, registry: Option<(&ScenarioRegistry, &[u8])>, m
         facts.add("État enregistré", "Recorded status", &agent.status, &source);
         facts.add("Dernière activité", "Latest activity", &agent.activity, &source);
         facts.add("Erreur enregistrée", "Recorded error", &agent.error, &source);
+        facts.add("Origine de l’arrêt", "Origin of the stop", &agent.stop_kind, &source);
         for d in &agent.diagnostics {
             facts.add("Erreur classée", "Classified error", &format!("{} ×{} · {} · {}", d.category, d.count, d.cause, d.consequence), &source);
         }
@@ -651,7 +697,7 @@ mod tests {
         assert!(mission.what.fr.contains("ne prouve pas") && !mission.codes[0].places.is_empty());
         assert_eq!(find(&r, "A").verdict, Verdict::NotBlocked);
         assert_eq!(find(&r, "B").verdict, Verdict::NormalWait);
-        assert_eq!(find(&r, "C").verdict, Verdict::NotEstablished);
+        assert_eq!(find(&r, "C").verdict, Verdict::HumanDecision);
         // Blocked subjects come before the finished one.
         assert_eq!(r.sheets.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["w", "B", "C", "A"]);
     }
@@ -684,6 +730,81 @@ mod tests {
         assert_eq!((s.verdict, s.basis), (Verdict::NormalWait, Basis::CodeWording));
         assert!(s.what.fr.contains("agent-storage-busy") && s.what.en.contains("agent-storage-busy"));
         assert!(s.facts.iter().any(|f| f.source == "log/a" && f.value.contains("agent-storage-busy")));
+    }
+
+    fn recorded(status: &str, blocker: &str, launch: LaunchFacts) -> (Verdict, Basis, Option<String>) {
+        let mut one = task("T", status, "");
+        one.blocker = blocker.into();
+        let mut o = observe(vec![one], vec![]);
+        (o.mission, o.launch) = (None, launch);
+        only(o, "T")
+    }
+
+    /// Without an engine status, the recorded decisions say why nothing starts.
+    #[test]
+    fn a_ready_task_is_explained_by_the_pause_or_the_missing_authorization() {
+        let launch = |paused, authorized| LaunchFacts { paused, authorized };
+        for held in [launch(true, true), launch(true, false), launch(false, false)] {
+            assert_eq!(recorded("todo", "", held), (Verdict::HumanDecision, Basis::ObservedState, is("task")), "{held:?}");
+        }
+        // Authorized and not paused: the records do not explain it, and it is said.
+        assert_eq!(recorded("todo", "", launch(false, true)).0, Verdict::NotEstablished);
+    }
+
+    #[test]
+    fn a_delivered_result_waits_for_its_agent_or_for_a_decision() {
+        let mut o = observe(vec![task("T", "submitted", "")], vec![agent("a", "T", "running")]);
+        assert_eq!(only(o.clone(), "T").0, Verdict::NormalWait);
+        o.agents[0].status = "completed".into();
+        assert_eq!(only(o, "T").0, Verdict::HumanDecision);
+    }
+
+    /// Sentences found in real missions. An unknown one, or one merely quoted
+    /// later in a text, establishes nothing.
+    #[test]
+    fn engine_sentences_give_a_verdict_and_other_texts_do_not() {
+        let none = LaunchFacts::default();
+        for (blocker, verdict, family) in [
+            ("Processus terminé ; handoff, preuves et validation requis", Verdict::HumanDecision, "validation"),
+            ("Limite d'appels d'outils atteinte ; fin du processus confirmée ; handoff et validation requis", Verdict::HumanDecision, "agent"),
+            ("Démarrage annulé avant prise en charge ; handoff et validation requis", Verdict::HumanDecision, "agent"),
+            ("revue de fragments non favorable : Preuves supplémentaires nécessaires", Verdict::IntendedProtection, "review"),
+            ("git cat-file : error: object file ./objects/a6/48 is empty", Verdict::EnvironmentOrSetting, "repository"),
+        ] {
+            assert_eq!(recorded("blocked", blocker, none), (verdict, Basis::ObservedState, is(family)), "{blocker}");
+        }
+        for blocker in ["", "motif libre", "l’agent écrit : Limite d'appels d'outils atteinte"] {
+            assert_eq!(recorded("blocked", blocker, none).0, Verdict::NotEstablished, "{blocker}");
+        }
+        // A code after an unknown sentence still decides.
+        assert_eq!(recorded("blocked", "motif : agent-execution-context-stale", none).1, Basis::CodeWording);
+    }
+
+    #[test]
+    fn the_origin_of_a_stop_explains_the_agent() {
+        for (kind, verdict, family) in [
+            ("operateur", Verdict::HumanDecision, "agent"), ("garde", Verdict::IntendedProtection, "agent"),
+            ("delai", Verdict::HumanDecision, "agent"), ("provider_quota", Verdict::EnvironmentOrSetting, "provider"),
+            ("", Verdict::NotEstablished, "agent"), ("inconnu", Verdict::NotEstablished, "agent"),
+        ] {
+            let mut a = agent("a", "T", "interrupted");
+            a.stop_kind = kind.into();
+            let (v, _, f) = only(observe(vec![], vec![a]), "a");
+            assert_eq!((v, f), (verdict, is(family)), "{kind}");
+        }
+        let mut closed = agent("a", "T", "failed");
+        closed.activity = "Clôture opérateur : superviseur disparu au redémarrage ; échec d'origine conservé, tâche non acceptée".into();
+        assert_eq!(only(observe(vec![], vec![closed]), "a").0, Verdict::EnvironmentOrSetting);
+    }
+
+    /// A tool error met on the way does not hide the limit that ended the run.
+    #[test]
+    fn a_reached_limit_prevails_over_an_earlier_tool_error() {
+        let error = |category: &str| DiagnosticFact { category: category.into(), count: 1, cause: category.into(), ..Default::default() };
+        let mut a = agent("a", "T", "interrupted");
+        a.diagnostics = vec![error("tool"), error("check"), error("limit")];
+        let r = diagnose(&observe(vec![], vec![a]), None, &[]).unwrap();
+        assert_eq!((find(&r, "a").verdict, find(&r, "a").what.fr.as_str()), (Verdict::HumanDecision, "limit"));
     }
 
     #[test]

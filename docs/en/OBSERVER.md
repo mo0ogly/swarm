@@ -22,6 +22,18 @@ Each sheet covers the mission, a task or an agent's latest attempt. It answers f
 
 The sheet states the basis of its verdict: recorded state, name of the refusal code, or usual meaning of the mechanism. The first is the strongest.
 
+When the engine cannot compute the status of a mission, the sheet uses what is recorded:
+
+| Record | Verdict |
+|---|---|
+| No prerequisite holds the task, but the mission is paused or automatic progress is not authorized | Human decision expected |
+| Result delivered, no agent is working on it | Human decision expected |
+| Limit reached, stop requested, evidence to examine | Human decision expected |
+| Unfavourable review, stop by the guard | Intended protection |
+| Machine restart, unreadable Git repository, provider quota | Environment or setting |
+
+Only the start of a sentence written by the engine counts. An unknown sentence, or one quoted further on in a text, leaves the sheet "not established".
+
 ## Agents and logs
 
 An agent's sheet shows its state, the errors classified by the engine, its tools and its limits. **Analyse this agent's log** adds the refusal codes quoted, the repeated messages and the latest events. This analysis needs the "Logs" right. It covers the recent page of the log; the sheet says so when older events were not read.
