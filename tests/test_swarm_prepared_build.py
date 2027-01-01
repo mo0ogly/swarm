@@ -36,6 +36,10 @@ def fixture(root):
 
 class PreparedUnit(unittest.TestCase):
     """Check gate failures against a valid synthetic witness, no process exec."""
+    def setUp(self):
+        """Declare no external volume: these synthetic records are local ones."""
+        undeclared=patch.object(Path,'home',return_value=SOURCE/'no-such-home')
+        undeclared.start();self.addCleanup(undeclared.stop)
     def test_valid_copy_preserves_binary_and_pending_sources(self):
         with tempfile.TemporaryDirectory(dir=fixture_area()) as d:
             f=fixture(Path(d));publish(f.root/'version_history.json',{'changed':'pending'})
@@ -82,13 +86,13 @@ class PreparedLifecycle(unittest.TestCase):
     def test_public_prepared_restart_and_tamper_refusal(self):
         with tempfile.TemporaryDirectory(prefix='swarm-prepared-lifecycle-', dir=fixture_area()) as d:
             root=Path(d);source=root/'source';project=root/'project';source.mkdir();project.mkdir()
-            for name in ['tools/swarm_local.py','tools/swarm_version.py','tools/rust-migration/build_native.py','tools/verification/verify_native_profile.py']:
+            for name in ['tools/swarm_local.py','tools/swarm_version.py','tools/rust-migration/build_native.py','tools/verification/verify_native_profile.py','tools/verification/delivery_storage.py','tools/verification/build_storage.py','tools/verification/native_build_outcome.py']:
                 dst=source/name;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(SOURCE/name,dst)
-            state=json.loads(Path(os.environ['SWARM_TEST_BUILD_STATE']).read_bytes());old_evidence=Path(state['evidence']);built=json.loads((old_evidence/'build/result.json').read_bytes());old_profile=Path(built['profile']).parent
+            state=json.loads(Path(os.environ['SWARM_TEST_BUILD_STATE']).read_bytes());old_evidence=Path(state['evidence']);built=json.loads((old_evidence/state.pop('build_result','build')/'result.json').read_bytes());old_profile=Path(built['profile']).parent
             evidence=source/'.cache/local-delivery/retained';profile=evidence/'build/profile';profile.mkdir(parents=True)
             for name in ['result.json','after.json','effective-sources.tar.gz']:shutil.copy2(old_profile/name,profile/name)
             frozen=source/'.cache/rust-migration-binaries/image';frozen.parent.mkdir(parents=True);shutil.copy2(built['binary'],frozen)
-            built.update(binary=str(frozen),profile=str(profile/'result.json'));state['evidence']=str(evidence);publish(evidence/'build/result.json',built);(source/'deploy').mkdir();publish(source/'deploy/local-build.json',state)
+            built.update(binary=str(frozen),profile=str(profile/'result.json'));state['evidence']=str(evidence);state.pop('delivery_storage',None);publish(evidence/'build/result.json',built);(source/'deploy').mkdir();publish(source/'deploy/local-build.json',state)
             # Deliberately incomplete/hot source tree: selected artifact stays exact.
             (source/'version_history.json').write_text('{"pending":true}')
             with socket.socket() as sock:sock.bind(('127.0.0.1',0));address='127.0.0.1:'+str(sock.getsockname()[1])

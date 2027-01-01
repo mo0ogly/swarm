@@ -21,6 +21,25 @@ selection stays unchanged; this check does not qualify use of the persisted
 
 Before `start`/`restart`, the Authority pair guard retains the record of a server previously identified as owned: lost identity refuses instead of falling back to an installation pathname. After a first ownership check, the reader opens its image through `/proc/<pid>/exe`, holds that descriptor across the public `engine-settings show --json` command, then rechecks identity and device/inode. The child inherits the descriptor through `pass_fds` and uses `/proc/self/fd/<fd>`; only the observed mode leaves after close. Acquisition, read and close failures refuse before stop; a secondary close failure retains the primary cause too. Without an owned server, direct callers keep using the current binary, but its absence on an initialized Root now refuses; the never-initialized case retains prior behavior. This Linux/procfs observation is neither confinement, a continuous lease, nor a guarantee against every swap between observations. Existing mode, daemon and protocol policies remain unchanged. Recipe `local-live-engine-reader.json` covers synthetic reader fixtures, the corrected historical refusal and caller version guards; it executes neither a real engine nor a service and does not qualify delivery across checkouts or an installed binary.
 
+## Operator-declared external volume
+
+The operator declares an evidence volume in `~/.config/swarm/recipe-storage.json`: `schema_version` 1, `mountpoint`, `uuid`, `fstype` and `minimum_free_bytes`, with no other field. This declaration makes the volume mandatory for `swarm_version.py`. Receipts, the frozen image, the probe Root and its error channel are created there, in a fresh private directory under `swarm-evidence/`. Only the candidate ready for installation stays next to the local binary.
+
+| Situation | Decision |
+| --- | --- |
+| Volume declared, mounted, identified, private, with its free reserve | Prepare on that volume |
+| Volume absent, replaced, read-only, not private or below the reserve | Refuse before building, nothing in the checkout |
+| Unreadable or invalid declaration, or a dangling link | Refuse; it is never read as absent |
+| Cargo target in the checkout while a volume is declared | Refuse with `delivery-target-outside-external-volume` |
+| No declaration, but a Cargo target outside the checkout or an external preceding delivery | Refuse, no return to the local disk |
+| No declaration, default target, no earlier external delivery | Local `.cache/local-delivery/` cache, announced on screen |
+
+The last row keeps `./swarm.sh build` usable in a clone without a dedicated volume. With a declared volume, register the target with `tools/verification/build_storage.py`, select it through `SWARM_RUST_TARGET_DIR` or `rust_target_dir`, and supply the external variables required by the collector (`CARGO_HOME`, `TMPDIR`, `TMP`, `TEMP`, `SWARM_PROTECTED_FIXTURE_AREA`).
+
+The `deploy/local-build.json` record then carries `delivery_storage: "external-v1"` and `build_result`, the selected step (`build` or `corrected-number`). Reading it back requires the same volume and an image next to its own profile. After the new record is published, the former local candidate is removed only if its external image has the same digest and no reader or worktree uses it; `superseded-outcome.json` keeps the outcome. A failure after that publication starts no longer deletes the candidate the record may already name.
+
+Recipe: `tools/verification/recipes/local-delivery-external-storage.json`. Its refusals go through the real admission; the compiler, the probe and, for healthy cases, the mount are doubles. It proves neither a compilation nor the identity of a disk. Limit: `build.sh` and `build_native.py --install-candidate` without `--output` still write their receipts to `.cache/local-delivery/`.
+
 ## Pure numbering decision
 
 `select_version(published, digest, previous, *, installed=None)` preserves the historical three-argument calculation. The optional `installed` observation is a dedicated dict with exactly `version` (canonical `vM.m.p-dev.N`, no leading zeros) and `binary_sha256` (64 lowercase hex characters). It is calculation input, not evidence: the caller must establish image ownership/freshness, qualify its own history under locks and recheck before replacement. The caller must supply that source's own prior record; the calculation neither constructs nor copies one.

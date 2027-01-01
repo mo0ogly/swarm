@@ -5,6 +5,18 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 spec=importlib.util.spec_from_file_location('cache_version',Path(__file__).resolve().parents[1]/'tools/swarm_version.py');version=importlib.util.module_from_spec(spec);spec.loader.exec_module(version)
+
+
+def setUpModule():
+    """Give these local-delivery cases a HOME that declares no external volume.
+
+    The operator policy of the workstation would otherwise select the external
+    path, which tests/test_swarm_version_external_storage.py covers on its own.
+    """
+    undeclared=patch.object(Path,'home',return_value=Path(__file__).resolve().parent/'no-such-home')
+    undeclared.start();unittest.addModuleCleanup(undeclared.stop)
+
+
 class CacheProof(unittest.TestCase):
     """Exercise prepare's fast path; rebuilding is a sentinel, never Cargo."""
     def exercise(self,missing=False,invalid=False):

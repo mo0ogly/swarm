@@ -19,6 +19,18 @@ def sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+
+
+def setUpModule():
+    """Give these local-delivery cases a HOME that declares no external volume.
+
+    The operator policy of the workstation would otherwise select the external
+    path, which tests/test_swarm_version_external_storage.py covers on its own.
+    """
+    undeclared=patch.object(Path,'home',return_value=Path(__file__).resolve().parent/'no-such-home')
+    undeclared.start();unittest.addModuleCleanup(undeclared.stop)
+
+
 class CandidateBoundary(unittest.TestCase):
     """Mock only compilation/system observations; assert real prepare decisions."""
     def exercise(self,change=None):
@@ -29,7 +41,7 @@ class CandidateBoundary(unittest.TestCase):
         """
         with tempfile.TemporaryDirectory(dir=fixture_area()) as directory:
             root=Path(directory);binary=root/'swarm';publish(binary,b'old artifact')
-            files=['build.sh','tools/swarm_version.py','tools/swarm_local.py','tools/rust-migration/build_native.py','tools/verification/verify_native_profile.py','actual.rs','unused.rs']
+            files=['build.sh','tools/swarm_version.py','tools/swarm_local.py','tools/rust-migration/build_native.py','tools/verification/verify_native_profile.py','tools/verification/delivery_storage.py','actual.rs','unused.rs']
             for name in files:
                 f=root/name;f.parent.mkdir(parents=True,exist_ok=True);publish(f,b'original')
             notes={'summary':{'fr':'Note','en':'Note'},'items':[{'fr':'Note','en':'Note'}]}

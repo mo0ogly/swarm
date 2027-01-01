@@ -21,6 +21,25 @@ réglage `runtime_temporary_directory`, un build ou une installation.
 
 Pour le garde de paire Authority avant `start`/`restart`, un serveur précédemment identifié comme possédé reste associé à son record : une perte d'identité refuse, sans repli sur le chemin d'installation. Le lecteur ouvre son image via `/proc/<pid>/exe` après un premier contrôle de possession, maintient ce descripteur pendant la commande publique `engine-settings show --json`, puis revérifie identité et couple périphérique/inœud. L'enfant reçoit le descripteur par `pass_fds` et utilise `/proc/self/fd/<fd>` ; seul le mode lu ressort après fermeture. Une erreur d'acquisition, de lecture ou de fermeture refuse avant arrêt ; une erreur de fermeture secondaire conserve aussi la cause primaire. Sans serveur possédé, les appels directs gardent la lecture par le binaire courant, mais son absence sur un Root initialisé refuse désormais ; le cas jamais initialisé conserve le comportement antérieur. Cette observation Linux/procfs n'est ni un confinement, ni un bail continu, ni une garantie contre tout échange entre observations. Les politiques existantes de mode, de démon et de protocole restent inchangées. La recette `local-live-engine-reader.json` couvre les fixtures synthétiques du lecteur, le refus historique corrigé et les gardes de version du caller ; elle n'exécute ni le moteur réel, ni un service, et ne qualifie pas une livraison entre checkouts ou un binaire installé.
 
+## Volume externe déclaré par l’opérateur
+
+L’opérateur déclare son volume de preuves dans `~/.config/swarm/recipe-storage.json` : `schema_version` 1, `mountpoint`, `uuid`, `fstype` et `minimum_free_bytes`, sans autre champ. Cette déclaration rend le volume obligatoire pour `swarm_version.py`. Les reçus, l’image figée, le Root de la sonde et son canal d’erreur y sont créés, dans un dossier privé neuf sous `swarm-evidence/`. Seul le candidat prêt à installer reste à côté du binaire local.
+
+| Situation | Décision |
+| --- | --- |
+| Volume déclaré, monté, identifié, privé, avec sa réserve libre | Préparation sur ce volume |
+| Volume absent, remplacé, en lecture seule, non privé ou sous la réserve | Refus avant construction, rien dans le checkout |
+| Déclaration illisible, invalide ou lien pendant | Refus ; elle n’est jamais lue comme absente |
+| Cible Cargo dans le checkout alors qu’un volume est déclaré | Refus `delivery-target-outside-external-volume` |
+| Aucune déclaration, mais cible Cargo hors du checkout ou livraison précédente externe | Refus, pas de retour au disque local |
+| Aucune déclaration, cible par défaut, pas de livraison externe antérieure | Cache local `.cache/local-delivery/`, annoncé à l’écran |
+
+La dernière ligne garde `./swarm.sh build` utilisable dans un clone sans volume dédié. Avec un volume déclaré, enregistrer la cible par `tools/verification/build_storage.py`, la désigner par `SWARM_RUST_TARGET_DIR` ou `rust_target_dir`, et fournir les variables externes exigées par le collecteur (`CARGO_HOME`, `TMPDIR`, `TMP`, `TEMP`, `SWARM_PROTECTED_FIXTURE_AREA`).
+
+L’état `deploy/local-build.json` porte alors `delivery_storage: "external-v1"` et `build_result`, l’étape retenue (`build` ou `corrected-number`). La relecture exige le même volume, et une image placée à côté de son propre profil. Après publication du nouvel état, l’ancien candidat local est retiré seulement si son image externe a la même empreinte et si aucun lecteur ni worktree ne l’utilise ; `superseded-outcome.json` conserve l’issue. Un échec survenu après le début de cette publication ne supprime plus le candidat que l’état peut déjà nommer.
+
+Recette : `tools/verification/recipes/local-delivery-external-storage.json`. Ses refus passent par l’admission réelle ; compilateur, sonde et, pour les cas sains, montage sont des doubles. Elle ne prouve ni une compilation, ni l’identité d’un disque. Limite : `build.sh` et `build_native.py --install-candidate` sans `--output` écrivent encore leurs reçus dans `.cache/local-delivery/`.
+
 ## Décision pure de numérotation
 
 `select_version(published, digest, previous, *, installed=None)` conserve le calcul historique à trois arguments. L'observation facultative `installed` est un dictionnaire dédié portant exactement `version` (forme canonique `vM.m.p-dev.N`, sans zéro de tête) et `binary_sha256` (64 hexadécimaux minuscules). Elle décrit une entrée du calcul, pas une preuve : l'appelant doit encore établir la possession et la fraîcheur de l'image, qualifier son propre historique sous les verrous et revérifier avant remplacement. L'appelant doit fournir l'historique propre à cette source ; le calcul n'en fabrique ni n'en copie.

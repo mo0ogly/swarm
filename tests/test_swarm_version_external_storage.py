@@ -1,0 +1,327 @@
+"""External delivery storage in the local launcher: refusal, control and recovery.
+
+The compiler, the isolated probe and, for the healthy cases only, the mounted
+volume are explicit doubles. Refusals run the real admission in
+`delivery_storage.admitted_evidence` against a private HOME whose policy names
+a directory that is not a mount point, so no workstation volume is needed and
+none is touched. This proves placement decisions of `swarm_version`, neither a
+native build nor the identity of a real disk.
+"""
+from fixture_area import fixture_area
+import contextlib
+import hashlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import tarfile
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+SOURCE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SOURCE / 'tools/verification'))
+import delivery_storage
+
+SPEC = importlib.util.spec_from_file_location('external_version', SOURCE / 'tools/swarm_version.py')
+version = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(version)
+
+NOTES = {'summary': {'fr': 'Essai', 'en': 'Test'}, 'items': [{'fr': 'Essai', 'en': 'Test'}]}
+
+
+def sha(path):
+    """Hash complete fixture bytes."""
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def publish(path, value):
+    """Write fixture text or bytes; IO errors propagate."""
+    Path(path).write_bytes(value.encode() if isinstance(value, str) else value)
+
+
+class Launcher:
+    """One disposable checkout, private HOME and volume directory."""
+
+    def __init__(self, area):
+        """Create the three directories and an installed image that must never change."""
+        self.home, self.volume, self.root = area / 'home', area / 'volume', area / 'checkout'
+        self.policy = self.home / '.config/swarm/recipe-storage.json'
+        self.policy.parent.mkdir(parents=True)
+        (self.volume / 'swarm-evidence').mkdir(parents=True)
+        (self.root / 'deploy').mkdir(parents=True)
+        self.binary = self.root / 'bin/swarm-local'
+        self.binary.parent.mkdir()
+        self.binary.write_bytes(b'INSTALLED')
+        publish(self.root / 'version_history.json', json.dumps({'releases': [], 'local_changes': NOTES}))
+        self.target = self.volume / 'target'
+        self.revision = 0
+        self.builds = []
+        self.probes = []
+
+    def declare(self):
+        """Declare the volume as the operator does; here it is not a mount point."""
+        publish(self.policy, json.dumps({
+            'schema_version': 1, 'mountpoint': str(self.volume), 'uuid': 'fixture',
+            'fstype': 'ext4', 'minimum_free_bytes': 1}))
+
+    def build(self, source, out, target, label):
+        """Write a complete inert qualification where the real builder would."""
+        self.builds.append(out)
+        profile = out / 'profile'
+        profile.mkdir(parents=True)
+        raw = f'IMAGE-{self.revision}'.encode()
+        digest = hashlib.sha256(raw).hexdigest()
+        frozen = delivery_storage.frozen_path(source, profile, digest)
+        frozen.parent.mkdir(parents=True, exist_ok=True)
+        frozen.write_bytes(raw)
+        publish(profile / 'after.json', json.dumps(self.inputs()))
+        archive = profile / 'effective-sources.tar.gz'
+        with tarfile.open(archive, 'w:gz') as bundle:
+            bundle.add(source / 'version_history.json', arcname='version_history.json')
+        metadata = {'version': label}
+        publish(profile / 'result.json', json.dumps({
+            'status': 'VERIFIED_DEFAULT_NATIVE_PROFILE', 'sha256': digest,
+            'binary': str(frozen), 'all_core_features_empty': True, 'all_core_test_false': True,
+            'no_fixture_feature': True, 'actual_dependencies_stable': True,
+            'native_build_metadata': {'present': True, 'sha256': digest},
+            'effective_sources_archived': {'sha256': sha(archive), 'all_members_verified': True}}))
+        built = {'status': 'VERIFIED_NATIVE_CANDIDATE', 'binary': str(frozen), 'sha256': digest,
+                 'profile': str(profile / 'result.json'), 'metadata': metadata, 'metadata_sha256': digest}
+        publish(out / 'result.json', json.dumps(built))
+        return built
+
+    def inputs(self):
+        """Return the only effective input of the inert build."""
+        return {'version_history.json': sha(self.root / 'version_history.json')}
+
+    def identity(self, _source, effective=None):
+        """Return a source identity that changes with the fixture revision."""
+        return ('delivery' if effective == {} else f'source-{self.revision}'), self.inputs()
+
+    def probe(self, candidate, _label, _notes, _metadata=None, *, probe_area=None):
+        """Record where the isolated probe may write; execute nothing."""
+        self.probes.append(probe_area)
+
+    @contextlib.contextmanager
+    def doubles(self, mounted=False):
+        """Install the doubles; `mounted` also replaces the volume observation."""
+        profile = SimpleNamespace(digest=sha, publish=publish)
+        builder = SimpleNamespace(profile=profile, build=self.build, release=lambda _label: True)
+        environment = {k: v for k, v in os.environ.items() if k != 'SWARM_VERSION'}
+        environment.update(HOME=str(self.home), SWARM_RUST_TARGET_DIR=str(self.target))
+
+        def admitted(_source, path=None, *, writable=False):
+            """Stand in for a healthy mounted volume; keep the real placement rule."""
+            path = self.volume / 'swarm-evidence' if path is None else Path(path)
+            if not path.is_relative_to(self.volume):
+                raise ValueError(f'delivery-evidence-outside-external-volume: {path}')
+            return self.volume, path
+
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(patch.dict(os.environ, environment, clear=True))
+            stack.enter_context(patch.object(version, 'native_builder', return_value=builder))
+            stack.enter_context(patch.object(version, 'source_identity', side_effect=self.identity))
+            stack.enter_context(patch.object(version, 'verify_candidate', side_effect=self.probe))
+            # No registered worktree of this repository may influence retirement.
+            stack.enter_context(patch.object(delivery_storage, 'protected_candidate', return_value=False))
+            if mounted:
+                stack.enter_context(patch.object(delivery_storage, 'admitted_evidence', side_effect=admitted))
+            stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+            yield
+
+    def prepare(self, mounted=False):
+        """Run the real preparation under the doubles."""
+        with self.doubles(mounted):
+            return version.prepare(self.root, self.binary)
+
+    def untouched(self, test):
+        """Require no build, no local receipt, no candidate and the same installed image."""
+        test.assertEqual(self.builds, [])
+        test.assertFalse((self.root / '.cache').exists())
+        test.assertFalse((self.root / 'deploy/local-build.json').exists())
+        test.assertEqual([p.name for p in self.binary.parent.iterdir()], [self.binary.name])
+        test.assertEqual(self.binary.read_bytes(), b'INSTALLED')
+
+
+class ExternalStorage(unittest.TestCase):
+    """A declared volume is mandatory; an undeclared one keeps the public launcher usable."""
+
+    def setUp(self):
+        """Allocate one owned fixture per test."""
+        temporary = tempfile.TemporaryDirectory(prefix='external-storage-', dir=fixture_area())
+        self.addCleanup(temporary.cleanup)
+        self.fixture = Launcher(Path(temporary.name))
+
+    def test_declared_but_absent_volume_refuses_before_any_build(self):
+        """The original defect: receipts went to the checkout although a volume was declared."""
+        self.fixture.declare()
+        with self.assertRaisesRegex(FileNotFoundError, 'delivery-storage-mount-unavailable'):
+            self.fixture.prepare()
+        self.fixture.untouched(self)
+
+    def test_unreadable_policy_is_never_read_as_absent(self):
+        """A dangling link or malformed document declares a volume and refuses.
+
+        The Cargo target stays in the checkout, so the declaration alone decides.
+        """
+        self.fixture.target = self.fixture.root / '.cache/rust-build-local'
+        self.fixture.policy.symlink_to(self.fixture.home / 'missing.json')
+        with self.assertRaises(FileNotFoundError):
+            self.fixture.prepare()
+        self.fixture.policy.unlink()
+        publish(self.fixture.policy, '{}')
+        with self.assertRaisesRegex(ValueError, 'delivery-storage-policy-invalid'):
+            self.fixture.prepare()
+        self.fixture.untouched(self)
+
+    def test_local_target_refuses_when_a_volume_is_declared(self):
+        """The default Cargo target in the checkout is not a silent fallback."""
+        self.fixture.declare()
+        self.fixture.target = self.fixture.root / '.cache/rust-build-local'
+        with self.assertRaisesRegex(ValueError, 'delivery-target-outside-external-volume'):
+            self.fixture.prepare(mounted=True)
+        self.fixture.untouched(self)
+
+    def test_external_target_without_policy_refuses(self):
+        """Losing the declaration does not move an external delivery back to the checkout."""
+        with self.assertRaises(FileNotFoundError):
+            self.fixture.prepare()
+        self.fixture.untouched(self)
+
+    def test_healthy_volume_receives_every_output_then_retires_the_predecessor(self):
+        """Control: receipts, image and probe area are external; the checkout gets none."""
+        fixture = self.fixture
+        fixture.declare()
+        first, state = fixture.prepare(mounted=True)
+        evidence = Path(state['evidence'])
+        self.assertEqual(state['delivery_storage'], 'external-v1')
+        self.assertTrue(evidence.is_relative_to(fixture.volume / 'swarm-evidence'))
+        self.assertEqual(fixture.probes, [evidence])
+        self.assertFalse((fixture.root / '.cache').exists())
+        with fixture.doubles(mounted=True):
+            self.assertEqual(version._read_prepared(fixture.root, state['binary_sha256'])[2], b'IMAGE-0')
+        fixture.revision = 1
+        second, _ = fixture.prepare(mounted=True)
+        self.assertFalse(first.exists())
+        self.assertEqual(second.read_bytes(), b'IMAGE-1')
+        self.assertEqual((evidence / 'build/profile' / ('swarm-rust-' + state['binary_sha256'])).read_bytes(), b'IMAGE-0')
+        self.assertEqual(fixture.binary.read_bytes(), b'INSTALLED')
+
+    def test_absent_volume_refuses_then_recovers(self):
+        """The refusal leaves nothing behind that would prevent the next preparation."""
+        self.fixture.declare()
+        with self.assertRaises(FileNotFoundError):
+            self.fixture.prepare()
+        self.fixture.untouched(self)
+        candidate, _ = self.fixture.prepare(mounted=True)
+        self.assertEqual(candidate.read_bytes(), b'IMAGE-0')
+
+    def test_external_receipt_never_falls_back_to_a_local_rebuild(self):
+        """An external predecessor keeps the requirement when the declaration disappears."""
+        fixture = self.fixture
+        fixture.declare()
+        candidate, _ = fixture.prepare(mounted=True)
+        fixture.policy.unlink()
+        fixture.revision = 1
+        fixture.target = fixture.root / '.cache/rust-build-local'
+        with self.assertRaises(FileNotFoundError):
+            fixture.prepare()
+        self.assertEqual(len(fixture.builds), 1)
+        self.assertFalse((fixture.root / '.cache').exists())
+        self.assertEqual(candidate.read_bytes(), b'IMAGE-0')
+
+    def test_moved_external_image_or_receipt_refuses(self):
+        """A recorded image outside its own receipt is refused, after a valid control."""
+        fixture = self.fixture
+        fixture.declare()
+        _, state = fixture.prepare(mounted=True)
+        result = Path(state['evidence']) / 'build/result.json'
+        original = result.read_bytes()
+        record = fixture.root / 'deploy/local-build.json'
+        with fixture.doubles(mounted=True):
+            version._read_prepared(fixture.root, state['binary_sha256'])
+            copy = fixture.root / 'copied-image'
+            copy.write_bytes(b'IMAGE-0')
+            publish(result, json.dumps({**json.loads(original), 'binary': str(copy)}))
+            with self.assertRaisesRegex(ValueError, 'prepared-build-external-artifact-mismatch'):
+                version._read_prepared(fixture.root, state['binary_sha256'])
+            publish(result, original)
+            publish(record, json.dumps({**state, 'build_result': '../elsewhere'}))
+            with self.assertRaisesRegex(ValueError, 'prepared-build-result-path-invalid'):
+                version._read_prepared(fixture.root, state['binary_sha256'])
+            publish(record, json.dumps({**state, 'evidence': str(fixture.root)}))
+            with self.assertRaisesRegex(ValueError, 'delivery-evidence-outside-external-volume'):
+                version._read_prepared(fixture.root, state['binary_sha256'])
+
+    def test_selected_build_is_probed_on_the_volume_or_refused(self):
+        """`--prepared-build` stages nothing when the declared volume is missing."""
+        fixture = self.fixture
+        fixture.declare()
+        _, state = fixture.prepare(mounted=True)
+        staged = sorted(p.name for p in fixture.binary.parent.iterdir())
+        with fixture.doubles():
+            with self.assertRaisesRegex(FileNotFoundError, 'delivery-storage-mount-unavailable'):
+                version.prepare_recorded(fixture.root, fixture.binary, state['binary_sha256'])
+        self.assertEqual(sorted(p.name for p in fixture.binary.parent.iterdir()), staged)
+        with fixture.doubles(mounted=True):
+            version.prepare_recorded(fixture.root, fixture.binary, state['binary_sha256'])
+        self.assertTrue(fixture.probes[-1].is_relative_to(fixture.volume))
+
+    def test_published_record_keeps_its_candidate_when_retirement_fails(self):
+        """A failure after publication cannot delete the image the record names."""
+        fixture = self.fixture
+        fixture.declare()
+        with patch.object(delivery_storage, 'retire_previous', side_effect=OSError('receipt write failed')):
+            with self.assertRaisesRegex(OSError, 'receipt write failed'):
+                fixture.prepare(mounted=True)
+        state = json.loads((fixture.root / 'deploy/local-build.json').read_bytes())
+        self.assertEqual(Path(state['artifact']).read_bytes(), b'IMAGE-0')
+
+    def test_undeclared_volume_keeps_local_preparation_and_says_so(self):
+        """A public clone without a declared volume still builds in its own cache."""
+        fixture = self.fixture
+        fixture.target = fixture.root / '.cache/rust-build-local'
+        output = io.StringIO()
+        with fixture.doubles(), contextlib.redirect_stdout(output):
+            candidate, state = version.prepare(fixture.root, fixture.binary)
+            self.assertEqual(version._read_prepared(fixture.root, state['binary_sha256'])[2], b'IMAGE-0')
+        self.assertTrue(Path(state['evidence']).is_relative_to(fixture.root / '.cache/local-delivery'))
+        self.assertNotIn('delivery_storage', state)
+        self.assertIn('Aucun volume externe déclaré', output.getvalue())
+        self.assertEqual(candidate.read_bytes(), b'IMAGE-0')
+
+    def test_probe_writes_only_in_its_area(self):
+        """Both probe temporaries use the supplied area, never the system default."""
+        area = self.fixture.volume / 'probe'
+        area.mkdir()
+        seen = []
+        real = tempfile.TemporaryFile
+
+        def temporary_file(*args, **kwargs):
+            """Record the requested directory, then allocate normally."""
+            seen.append(kwargs.get('dir'))
+            return real(*args, **kwargs)
+
+        def run(argv, **_kwargs):
+            """Record the disposable Root instead of starting the candidate."""
+            seen.append(Path(argv[2]).parent)
+
+        for supplied, expected in ((area, area), (None, self.fixture.home)):
+            seen.clear()
+            with contextlib.ExitStack() as stack:
+                stack.enter_context(patch.object(version, 'fixture_area', return_value=self.fixture.home))
+                stack.enter_context(patch.object(version.tempfile, 'TemporaryFile', temporary_file))
+                stack.enter_context(patch.object(version.subprocess, 'run', run))
+                stack.enter_context(patch.object(version.subprocess, 'Popen', side_effect=OSError('not started')))
+                stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                with self.assertRaisesRegex(OSError, 'not started'):
+                    version.verify_candidate(Path('candidate'), 'v0.1.1-dev.1', NOTES, probe_area=supplied)
+            self.assertEqual(seen, [expected, expected])
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

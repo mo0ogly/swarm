@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "id": "local-delivery-external-storage",
+  "inputs": [
+    "tools/swarm_version.py",
+    "tools/verification/delivery_storage.py",
+    "tests/test_swarm_version_external_storage.py",
+    "tests/fixture_area.py",
+    "rust/crates/swarm-engine/config/engine-settings.json",
+    "docs/architecture/LOCAL-DELIVERY-CACHE-PROOF.md",
+    "docs/en/LOCAL-DELIVERY-CACHE-PROOF.md",
+    "tools/verification/recipe.py",
+    "tools/verification/recipes/local-delivery-external-storage.json"
+  ],
+  "environment": {
+    "PYTHONDONTWRITEBYTECODE": "1"
+  },
+  "steps": [
+    {
+      "id": "external-storage-refusal-control-recovery",
+      "command": [
+        "python3",
+        "tests/test_swarm_version_external_storage.py",
+        "-v"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [],
+      "required_stderr": [
+        "test_declared_but_absent_volume_refuses_before_any_build",
+        "test_unreadable_policy_is_never_read_as_absent",
+        "test_local_target_refuses_when_a_volume_is_declared",
+        "test_external_target_without_policy_refuses",
+        "test_healthy_volume_receives_every_output_then_retires_the_predecessor",
+        "test_absent_volume_refuses_then_recovers",
+        "test_external_receipt_never_falls_back_to_a_local_rebuild",
+        "test_moved_external_image_or_receipt_refuses",
+        "test_selected_build_is_probed_on_the_volume_or_refused",
+        "test_published_record_keeps_its_candidate_when_retirement_fails",
+        "test_undeclared_volume_keeps_local_preparation_and_says_so",
+        "test_probe_writes_only_in_its_area",
+        "Ran 12 tests",
+        "OK"
+      ]
+    }
+  ]
+}
