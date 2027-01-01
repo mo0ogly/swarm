@@ -175,6 +175,16 @@ def base_record(**overrides):
     record.update(overrides)
     return record
 
+def setUpModule():
+    """Give these local-delivery cases a HOME that declares no external volume.
+
+    The operator policy of the workstation would otherwise select the external
+    path, which tests/test_swarm_version_external_storage.py covers on its own.
+    """
+    undeclared=patch.object(Path,'home',return_value=Path(__file__).resolve().parent/'no-such-home')
+    undeclared.start();unittest.addModuleCleanup(undeclared.stop)
+
+
 class ObservedProducerAdmission(unittest.TestCase):
 
     def setUp(self):
@@ -213,7 +223,7 @@ class ObservedProducerAdmission(unittest.TestCase):
         box = FakeBuilder({} if after_inputs is None else after_inputs, frozen_bytes)
         self.swap('native_builder', lambda source: box)
         self.swap('source_identity', source_identity_double)
-        self.swap('verify_candidate', lambda candidate, label, notes: box.verified.append((str(candidate), label)))
+        self.swap('verify_candidate', lambda candidate, label, notes, *, probe_area: box.verified.append((str(candidate), label)))
         self.swap('_read_prepared', read_prepared_unreachable() if read_prepared is None else read_prepared)
         return box
 

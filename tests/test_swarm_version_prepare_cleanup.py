@@ -22,6 +22,18 @@ from fixture_area import fixture_area
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "tools"))
 import swarm_version as version
 
+
+
+def setUpModule():
+    """Give these local-delivery cases a HOME that declares no external volume.
+
+    The operator policy of the workstation would otherwise select the external
+    path, which tests/test_swarm_version_external_storage.py covers on its own.
+    """
+    undeclared=patch.object(pathlib.Path,'home',return_value=pathlib.Path(__file__).resolve().parent/'no-such-home')
+    undeclared.start();unittest.addModuleCleanup(undeclared.stop)
+
+
 class CleanupCauses(unittest.TestCase):
 
     def exercise(self, primary=None, cleanup=None):

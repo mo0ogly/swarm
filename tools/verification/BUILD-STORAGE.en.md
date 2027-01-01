@@ -92,9 +92,12 @@ For a registered external target, `verify_native_profile.py` requires an explici
 
 The external disk holds evidence, fixtures and temporary compiler caches/outputs
 only. Checkout, `.git`, configuration, mission data, service and installed image
-remain local. `verify_native_profile.py` still freezes/verifies the executable in
-the local `.cache/rust-migration-binaries`; the builder/launcher qualify this
-local copy. No service is installed from the external cache.
+remain local. `verify_native_profile.py` freezes the executable next to its
+receipts: on the volume for an external delivery, in
+`.cache/rust-migration-binaries` for local receipts. The launcher copies the
+verified bytes to the local candidate. No service is installed from the external
+cache. `swarm.sh` and `build.sh` also require the
+[volume declaration](../../docs/en/LOCAL-DELIVERY-CACHE-PROOF.md#operator-declared-external-volume).
 
 The default target remains inside the checkout. An exact external target requires
 a local `.cargo/external-targets.json` registration (unversioned operator file,
