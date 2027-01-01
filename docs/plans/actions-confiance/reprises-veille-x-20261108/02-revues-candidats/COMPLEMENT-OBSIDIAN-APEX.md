@@ -1,26 +1,55 @@
-# Complément Obsidian A2 — remise documentaire APEX r3 (28 décembre 2026)
+# Complément Obsidian A2 — clôture documentaire et archivage (1er janvier 2027)
 
-**État : actualisé en r3 et reporté dans la fiche Obsidian cible le 28 décembre 2026.**
-Ce fichier conserve la trace locale du texte inséré dans la fiche Obsidian
-existante, à la suite de la révision **APEX-A2-DOC r3** de [ANALYSE.md](ANALYSE.md)
-(qui actualise r2 du 25 décembre et r1 du 23 décembre sans réécrire
-l'historique). Aucune nouvelle fiche ni modification du classement global
-(`Accueil.md`, sommaires ou `classement.json`) n'a été créée.
+**État : fil A2 cadrage documentaire (`822d6592-1860-47d8-bec8-ab2c793496e3`) clôturé pour archivage, relève prise par A2-3 (`0a250708-fa01-40d7-985d-bddfd8d1d0db`), notification transmise à `G_swarm_00` / Swarm 00 et traces Obsidian + `FILE-APEX.md` actualisées le 1er janvier 2027.**
+Ce fichier conserve la trace locale des textes insérés dans le coffre Obsidian
+(`Swarm — Intégration et nettoyage du dépôt.md` et `Swarm.md`) sans créer de
+nouvelle fiche ni modifier le classement global (`Accueil.md`, sommaires ou
+`classement.json`).
 
 ## Destination et rattachement vérifié
 
-- Fiche partagée mise à jour : `/home/fpizzi/Documents/Pilotage des projets/Swarm — Intégration et nettoyage du dépôt.md`.
+- Fiches partagées mises à jour :
+  - `/home/fpizzi/Documents/Pilotage des projets/Swarm — Intégration et nettoyage du dépôt.md`
+  - `/home/fpizzi/Documents/Pilotage des projets/Swarm.md` (avis `Pour Swarm 00`)
 - Accès existant relu : `Accueil` → `Organisation/Swarm/Sommaire — Swarm` →
   `Organisation/Swarm/Produit et intégration/Sommaire — Swarm · Produit et intégration`
-  → `Swarm — Intégration et nettoyage du dépôt`. Aucun lien direct ajouté à `Accueil.md`.
+  → ces fiches. Aucun lien direct ajouté à `Accueil.md`.
 - Fiche voisine distincte (non modifiée ici) : `Swarm - Cohérence des mandats 01, 09 et PV2.md`
   (porte le rattachement des plans APEX 01/GI, 09 et PV2).
-- Source canonique : [ANALYSE.md](ANALYSE.md), section « Plan APEX de décision A2 —
-  révision documentaire 3, mise à jour du 28 décembre 2026 ». Historique distinct :
-  [INT-CI-DIAG-01.md](INT-CI-DIAG-01.md).
+- Sources canoniques : [ANALYSE.md](ANALYSE.md) (sections « Clôture et archivage
+  du fil A2 », « Plan APEX A2-3 » et « Plan APEX de décision A2 — r3 ») et
+  [FILE-APEX.md](../../../FILE-APEX.md#gestion-des-conversations-swarm).
+  Historique distinct : [INT-CI-DIAG-01.md](INT-CI-DIAG-01.md).
 - Limite de contrôle Obsidian : `controle-classement.py` non exécuté hors bac à
   sable du dépôt Swarm ; aucune nouvelle fiche créée, liens et rattachement
   existant relus manuellement.
+
+## Clôture et archivage du fil A2 cadrage documentaire (1er janvier 2027)
+
+- **Conversation prête à archiver** : `822d6592-1860-47d8-bec8-ab2c793496e3`
+  (cadrage documentaire A2 `r2` 25 déc. + `r3` 28 déc. terminé).
+- **Commits locaux sur `claude/security-design`** (non poussés, non fusionnés) :
+  - `dcfa4804623574d8427ca61c74a62fa658e0ca18` — checkpoint de préservation des
+    3 fichiers CI v2 (`validation_method.rs`, `validation_method_store.rs`,
+    `project-ci-authority.json`), non raccordé, non adopté (gel/abandon en
+    l'état recommandé par A2-3).
+  - `17a5469f6465d5bc14663d628e286155e1c1e59a` — 7 fichiers documentaires A2
+    (`02-revues-candidats/`).
+- **Relève active** : [Swarm — A2-3](conversation://0a250708-fa01-40d7-985d-bddfd8d1d0db)
+  (`0a250708-fa01-40d7-985d-bddfd8d1d0db`) a produit le `Plan APEX A2-3` du 30
+  décembre dans `ANALYSE.md` (modification non commitée portée par A2-3) et
+  reprend le scénario conditionnel `A2-3-T0..R1` (`NOT TESTED`, soumis à
+  autorisation et admission `SWARM2`).
+- **Suites externes rattachées** : intégration/archivage des commits locaux
+  `claude/security-design` (Swarm 00), preuves historiques GI/CI inaccessibles
+  (Swarm 00 + stockage), suites GI (Swarm 00/01/09 dans
+  `GIETH-REVUE-V1-V2-CADRAGE.md` et `Swarm - Cohérence des mandats 01, 09 et PV2.md`).
+- **Notification Swarm 00** : message direct transmis à
+  [`G_swarm_00`](conversation://6a3b9c32-7b67-4921-b074-710869a9ab62) + avis
+  `Pour Swarm 00` inscrit dans `Swarm.md` (réception/décision de Swarm 00
+  distinctes de l'envoi).
+
+---
 
 ## Texte inséré dans la fiche Obsidian (r3 — 28 décembre 2026)
 

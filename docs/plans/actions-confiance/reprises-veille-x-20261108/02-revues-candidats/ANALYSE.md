@@ -1,5 +1,123 @@
 # Revues et candidat — cadrage repris le 10 novembre 2026
 
+## Plan APEX A2-3 — analyse statique, réconciliation hybride et liaison G_swarm_00 (30 décembre 2026)
+
+Cette section consigne la remise **APEX-A2-3** (fil
+[Swarm — A2-3](conversation://0a250708-fa01-40d7-985d-bddfd8d1d0db)) menée en
+lecture seule puis actualisée le 30 décembre 2026 sur autorisation explicite de
+Fabrice. Les révisions **r3** (28 décembre), **r2** (25 décembre), **r1**
+(23 décembre) et les sections historiques du 10 novembre restent intégralement
+conservées ci-dessous.
+
+**Portée et exclusions :** mise à jour documentaire uniquement ; aucun code
+produit, build, test, recette, opération Git en écriture (commit, merge, push)
+ni sondage SWARM2 exécuté. Les lots déjà clos/fusionnés (`INT-CI-DIAG-01` PR
+#31, `JS-UI-373-03` PR #30, `JS/Version 374`) et les suites GI suivies dans
+[GIETH-REVUE-V1-V2-CADRAGE.md](../../GIETH-REVUE-V1-V2-CADRAGE.md) ne sont ni
+rouverts ni dupliqués.
+
+### 1. Constats statiques sur `origin/main` (`6c3e3855e9`, diff vide jusqu'à `b29b66c3` sur les 6 fichiers A2)
+
+- **Dépendance effective hors inventaire local vs changement autorisé du dispositif (1a)** :
+  - Aucun module `validation_method` v2 n'est présent sur `origin/main`.
+  - Mode `schema_version: 1` : `input_inventory::collect`/`observe`/`observe_with`
+    couvre les fichiers réguliers initiaux du workspace candidat (y compris non
+    déclarés) et ouvre `task review-refresh` (`review_refresh.rs:155-161`).
+  - Mode `schema_version: 2` (`focused`) : n'inventorie pas les fichiers non
+    déclarés (`managed_execution.rs:286`, `_ if focused => BTreeMap::new()`) ;
+    seules les entrées déclarées engagées dans Git sont vérifiées.
+  - **Dépendances hors workspace** (binaire/interpréteur au même chemin absolu,
+    librairies partagées, données externes, valeurs d'env autorisées, IPC/réseau) :
+    non couvertes (`input_inventory.rs:1-3`, `NATIVE-REVIEWER.md:1536-1539`).
+    `source_policy.rs` (`1b2ae02448…`, identique entre `a28bade2` et `6c3e3855` ;
+    l'hash `4e407c296f…` de `r2` correspond au hunk dirty local ajoutant
+    `method_environment_binding`) lie 13 champs et n'inclut pas
+    `agent_environment_allow`. Une altération externe silencieuse et une mise à
+    jour autorisée du dispositif hors workspace sont donc indiscernables sur
+    `origin/main`.
+- **Cohérence `ReviewCandidate::preview` vs `recorded_evidence_for_review_result` (1b)** :
+  - `preview_managed_publication` (`managed_publication.rs:94-99`) et la
+    transaction d'écriture `publish_managed_candidate` (`writer.rs:171,216-229`,
+    seul diff 1 ligne depuis `a28bade2` forçant `acquire_publication_candidate`
+    avec `opinion_only = false`) composent bien `recorded_evidence_for_review_result`
+    avec `candidate.preview` + `verify_cohort` (avant et après IO gate/transition).
+  - **Écart #1** : `writer.rs:28-56` (`current`, appelé par `replay` l.139 et
+    `verify_current_native_review(..., Acceptance)` `native_review_context.rs:698-716`)
+    compose `recorded_evidence_for_review_result` + `control_plan` +
+    `verify_recorded_cohort` + `report`, **sans** appeler `ReviewCandidate::preview`
+    (pas de recontrôle d'`input_inventory` ni de `source_policy::binding` hors
+    `control_plan`).
+  - **Écart #2** : en mode `opinion_only = true` (`reviewer.max_files > 0`
+    dépassé hors `Purpose::Publication`, `review_candidate.rs:162-174`),
+    `managed_execution.rs:287` reprend `expected.clone()` sans rehacher les
+    fichiers non sélectionnés (le recontrôle complet n'intervient qu'à
+    `Purpose::Publication`).
+- **Checkpoint `dcfa4804` (`validation_method_store.rs`)** :
+  - Ne contient **aucune signature asymétrique** ; utilise `sha2::Sha256` aux
+    lignes 9, 22, 96, 127, 211 (plus `file:{:x}` l.160 et appels `hash`/`digest`
+    l.72, 73, 423, 474, 588, 673). Câblage (`lib.rs`, `request.rs`,
+    `root_store.rs`, `planning_control.rs`, `managed_execution.rs`, `biba.rs`,
+    `source_policy.rs::method_environment_binding`, `tests/project_ci_authority.py`)
+    absent de `dcfa4804` (en dirty sur `claude/security-design`).
+  - **Recommandation APEX (Option B à court terme)** : geler/abandonner
+    l'intégration de `dcfa4804` en l'état sur `main` ; ne rouvrir un portage
+    v3 `SHA3-512` (Option A, zéro `sha2`, sans repli) qu'après preuve d'un
+    écart externe sur `origin/main` et coordination avec les résidus `sha2`
+    parents (`89` fichiers `sha2` vs `3` fichiers `sha3` sur `6c3e3855`).
+
+### 2. Scénario discriminant conditionnel `A2-3-T0..R1` (`NOT TESTED`)
+
+| ID | Cas (un seul changement par variante) | Attendu cible / point à mesurer | État |
+| --- | --- | --- | --- |
+| `A2-3-T0` | Témoin positif isolé (`schema_version: 1`, `ext-tool` `E1` hors workspace admis par `validation_allowed_programs`, `deny B / exit 0`, reviewer inerte `R1`) | Contrôles + `R1` valides, `task publish` accepte le témoin. | `NOT TESTED` |
+| `A2-3-V1` | Sur 2e fixture prête (non publiée), mêmes octets locaux, remplacer `E1 → E2` (`allow B / exit 42` observé par harnais) | Cible : refus motivé sans effet ; hypothèse `origin/main` : risque d'acceptation indue (`FAIL` à conserver intact). | `NOT TESTED` |
+| `A2-3-V2` | Modifier une propriété suivie / `control_plan` | Refus motivé (`managed-review-inputs-stale` / `managed-publication-current-controls-changed`), 0 mutation. | `NOT TESTED` |
+| `A2-3-R0` | Restauration `E2 → E1` (ou variante sûre `E3`), `task review-refresh`, nouveaux contrôles / `R2` / publication / rejeu | `R1` et consommation conservés ; vérifier si `review-refresh` refuse `review-refresh-original-still-applicable` (`review_refresh.rs:155-161`). | `NOT TESTED` |
+| `A2-3-V3` | Sur témoin accepté, modifier un champ `source_policy::projection` hors `control_plan` (ou entrée non suivie) ; comparer `preview`/`publish` vs `replay`/`Acceptance` | Mesurer l'écart #1 entre refus `preview` et lecture historique `replay`/`Acceptance`. | `NOT TESTED` |
+| `A2-3-V4` | Avec `reviewer.max_files` dépassé (`opinion_only = true`), altérer un fichier non sélectionné avant `review-preview` puis tenter `publish` | `publish` (`opinion_only = false`) refuse impérativement sans effet ; consigner le comportement `review-preview`. | `NOT TESTED` |
+| `A2-3-R1` | Restaurer le réglage/fichier via nouvelle révision settings (sans toucher à `settings.history` ni SQL) | `source_policy::generation` reste incrémenté (aucune résurrection de `R1` via `preview`) ; originaux intacts. | `NOT TESTED` |
+
+**Préconditions impératives d'exécution (non acquises)** : (1) autorisation
+explicite de Fabrice / Swarm 00 sur un SHA `origin/main` figé ; (2) admission
+stockage **SWARM2** (ext4 `rw`, UUID `569185ea-9043-4407-a987-83c4bb83ac22`,
+contrôle par descripteur ouvert, dossiers privés `0700`, réserves ≥ 10 Gio hôte
+et ≥ 10 Gio externe, sans repli) ; (3) `Root` fixture neuf isolé, `ext-tool` en
+fixture hors workspace, reviewer inerte local, sans watchdog global arbitraire.
+
+### 3. Réconciliation post-quantique hybride obligatoire et liaison `G_swarm_00` (30 décembre 2026)
+
+- **Règle en vigueur (`AGENTS.md`, décision corrigée du 28 décembre 2026)** :
+  **Post-quantique hybride obligatoire (`Ed25519 + ML-DSA-65` sur les mêmes
+  octets, même séparation de domaine, sans repli)** pour toutes les signatures
+  Swarm Rust ; empreintes de contenu évaluées séparément.
+- **État constaté sur les refs Git locales (`origin/main` = `80a667a619`, sans `git fetch`)** :
+  - **Déjà en hybride sur `origin/main`** : `C07` (PR #330 `b37bf8b0`, 28 déc.),
+    `definition_package.rs`, `swarm-authority/src/assertion.rs`.
+  - **Encore en strict `ML-DSA-65` sur `origin/main`**, mais **commité localement
+    en hybride hors `origin/main`** : `Trust` (`public_evidence.rs`), `Hamada`
+    (`late_decision_relay/*`) et `SPIFFE` (`spiffe.rs`) sont portés sur la
+    branche locale `apex/swarm-hybrid-mandatory-pair` (commit
+    `7225130589589a570fa305e36effbaca7dfba2a3`, 30 déc. 20h01, 30 fichiers,
+    worktree `/run/media/fpizzi/SWARM2/swarm-wt-hamada-hybrid`), non poussée et
+    non fusionnée.
+- **Liaison [`G_swarm_00`](conversation://6a3b9c32-7b67-4921-b074-710869a9ab62) —
+  accusé corrélé `A2-3-HYBRID-STATE-20261230 / r1`** (`2026-12-30T19:18:24Z`) :
+  - Propriétaire vérifié de `apex/swarm-hybrid-mandatory-pair` (`72251305`) :
+    le fil [**`_LD 02`**](conversation://f33b5515-3d74-44dc-b6ab-ba9a68ce793a)
+    (5 recettes SWARM2 et revue indépendante en lecture seule lancées à 20h02).
+  - **Consigne anti-doublon** : ne rien dupliquer sur `apex/trust-pq-hybrid-r2`
+    (0 commit au-dessus d'`origin/main` `80a667a6`) avant qualification/PR de
+    `_LD 02` et arbitrage de Swarm 00.
+  - **Statut de transmission** : réception par `G_swarm_00` confirmée ; dépôt
+    pour Swarm 00 (Codex `01a1b540-a5ad-76c2-b0e5-ac4187f04fd4`) effectué ;
+    lecture, réception et décision de Swarm 00 encore en attente.
+- **Revue continue (politiques, docstrings, erreurs)** : mise à jour
+  strictement documentaire ; aucune politique opérateur, constante, fonction ou
+  branche d'erreur produit modifiée ; aucun `version_history.json` ni miroir EN
+  produit requis.
+
+---
+
 ## Plan APEX de décision A2 — révision documentaire 3, mise à jour du 28 décembre 2026
 
 Cette section actualise le plan canonique A2 (**APEX-A2-DOC r3**) à la suite de
@@ -67,6 +185,32 @@ intégralement conservées ci-dessous.
    - Aucun code produit exécuté, aucun build/test/recette, aucun `git push` ni
      fusion `main`. Revue continue (politiques, docstrings, erreurs) : aucune
      interface produit modifiée par cet incrément documentaire.
+
+### Clôture et archivage du fil A2 « cadrage documentaire » (1er janvier 2027)
+
+- **Fil clôturé et prêt à archiver** :
+  [A2 « Revues et candidat » — cadrage documentaire](conversation://822d6592-1860-47d8-bec8-ab2c793496e3)
+  (`822d6592-1860-47d8-bec8-ab2c793496e3`). Résultat acquis : révisions
+  **APEX-A2-DOC r2** (25 déc.) et **r3** (28 déc.), commits isolés
+  `dcfa4804623574d8427ca61c74a62fa658e0ca18` (checkpoint 3 fichiers CI v2, non
+  raccordé, non adopté) et `17a5469f6465d5bc14663d628e286155e1c1e59a` (7
+  fichiers `02-revues-candidats/`) sur `claude/security-design`, trace Obsidian
+  et passation confirmée.
+- **Relève active vérifiée** : la suite technique et documentaire est portée par
+  le fil dédié [Swarm — A2-3](conversation://0a250708-fa01-40d7-985d-bddfd8d1d0db)
+  (`0a250708-fa01-40d7-985d-bddfd8d1d0db`, section `Plan APEX A2-3` du 30
+  décembre ci-dessus), qui gère la modification en cours de ce fichier, le
+  scénario conditionnel `A2-3-T0..R1` (`NOT TESTED`) et la recommandation de
+  gel/abandon en l'état de `dcfa4804`.
+- **Notification et suites externes rattachées** : notification de clôture
+  transmise le 1er janvier 2027 à [`G_swarm_00`](conversation://6a3b9c32-7b67-4921-b074-710869a9ab62)
+  et consignée pour Swarm 00 (`01a1b540-a5ad-76c2-b0e5-ac4187f04fd4`) dans
+  Obsidian (`Swarm.md` et `Swarm — Intégration et nettoyage du dépôt.md`) ainsi
+  que dans [FILE-APEX.md](../../../FILE-APEX.md#gestion-des-conversations-swarm).
+  Les commits locaux sur `claude/security-design` (non poussés, non fusionnés),
+  les preuves historiques GI/CI inaccessibles (Swarm 00 + stockage) et les
+  suites GI (`GIETH-REVUE-V1-V2-CADRAGE.md`, Swarm 00/01/09) gardent leurs
+  propriétaires existants.
 
 ---
 
