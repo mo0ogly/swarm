@@ -380,7 +380,9 @@ def refusal_text(error):
     """
     if isinstance(error, BaseExceptionGroup):
         return " ; ".join(refusal_text(cause) for cause in error.exceptions)
-    if isinstance(error, subprocess.CalledProcessError):
+    if isinstance(error, subprocess.TimeoutExpired):
+        return "commande externe sans réponse dans le délai"
+    if isinstance(error, subprocess.SubprocessError):
         return "commande externe en échec"
     return str(error) or type(error).__name__
 
@@ -1092,6 +1094,6 @@ if __name__ == "__main__":
         if sys.argv[1:2] == ["authority"]:
             sys.exit(authority(sys.argv[2:]))
         sys.exit(main())
-    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, BaseExceptionGroup) as error:
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, BaseExceptionGroup) as error:
         print("Opération refusée : " + refusal_text(error), file=sys.stderr)
         sys.exit(2)

@@ -15,6 +15,7 @@ import io
 import json
 import os
 from pathlib import Path
+import runpy
 import sys
 import tarfile
 import tempfile
@@ -180,8 +181,10 @@ class Launcher:
     def launch_build(self, drift=False, mounted=True, action=('build',), refusal='pair'):
         """Run the real `swarm.sh build` caller beside an inert owned server.
 
-        Only process ownership and the version observations are doubled. `drift`
-        changes the active image between both captures, which must refuse.
+        Process ownership, the version observations, the assertion pair check,
+        the stop and the port probe are doubled. `drift` changes the active image
+        between both captures, which must refuse. `refusal` names the one stage
+        that fails: `pair`, `stop`, or any other value for the occupied port.
         """
         seen = ({'binary': {'version': 'v0.0.1-dev.1'}}, sha(self.binary))
         after = (seen[0], 'f' * 64) if drift else seen
@@ -839,6 +842,23 @@ class ExternalStorage(unittest.TestCase):
         text = local.refusal_text(BaseExceptionGroup('refusal and cleanup', [opener, ValueError('record damaged')]))
         self.assertEqual(text, 'commande externe en échec ; record damaged')
         self.assertEqual(local.refusal_text(RuntimeError('pair refused')), 'pair refused')
+
+    def test_expired_command_is_reported_without_its_arguments(self):
+        """A timeout is refused like any command failure, alone or in a group."""
+        secret = 'http://127.0.0.1/login?ticket=SECRET'
+        expired = local.subprocess.TimeoutExpired(['xdg-open', secret], 3)
+        self.assertEqual(local.refusal_text(expired), 'commande externe sans réponse dans le délai')
+        text = local.refusal_text(BaseExceptionGroup('refusal and cleanup', [expired, ValueError('record damaged')]))
+        self.assertEqual(text, 'commande externe sans réponse dans le délai ; record damaged')
+        # The real entry point: its first external command expires, nothing runs.
+        errors = io.StringIO()
+        argv = ['swarm_local.py', 'authority', 'install', '--admin', 'a', '--display', 'A']
+        with patch.object(local.subprocess, 'run', side_effect=expired), patch.object(sys, 'argv', argv):
+            with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises(SystemExit) as stopped:
+                    runpy.run_path(local.__file__, run_name='__main__')
+        self.assertEqual(stopped.exception.code, 2)
+        self.assertEqual(errors.getvalue(), 'Opération refusée : commande externe sans réponse dans le délai\n')
 
     def test_failure_after_replacement_does_not_read_the_record(self):
         """Once the copy is installed, the refusal handler has nothing to clean."""
