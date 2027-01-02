@@ -47,6 +47,8 @@
     "web/cockpit-native-observer-learning.js",
     "web/cockpit-native-observer.js",
     "web/cockpit-observer.css",
+    "web/cockpit-native-swl.js",
+    "web/cockpit-swl.css",
     "web/cockpit-native-panels.js",
     "web/cockpit-native-pricing.js",
     "web/cockpit-native-quotas.js",

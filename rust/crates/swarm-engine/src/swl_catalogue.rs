@@ -277,6 +277,21 @@ pub fn swl_catalogue_sha256() -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(CATALOGUE))
 }
+/// The whole catalogue as the command and the API publish it: the same document
+/// in both, so neither can describe a module the other does not know.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct SwlListing {
+    pub schema_version: i64,
+    /// Identity of the embedded bytes, not a proof that any recipe passed.
+    pub catalogue_sha256: String,
+    pub modules: Vec<SwlModule>,
+}
+/// Read the embedded catalogue for publication. Pure: no project, setting or
+/// file is opened. Refuses like [`swl_catalogue`] when the embedded bytes are
+/// invalid; it never returns a partial or an empty list instead.
+pub fn swl_listing() -> Result<SwlListing, SwlCatalogueError> {
+    Ok(SwlListing { schema_version: 1, catalogue_sha256: swl_catalogue_sha256(), modules: swl_catalogue()?.modules })
+}
 impl SwlCatalogue {
     /// Find a module by its exact identifier, or refuse `swl-module-unknown`.
     pub fn module(&self, id: &str) -> Result<&SwlModule, SwlCatalogueError> {

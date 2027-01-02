@@ -375,6 +375,7 @@
   resumePanel=SwarmNativeResume.mount();
   logsPanel=SwarmNativeLogs.mount();
   SwarmNativePricing.enable();
+  SwarmSwlCatalogue.mount($('admin'));
   SwarmCockpitQuotas.mount({opener:$('quotas-open'),selectedWork:()=>selected});
   budgetEditor=SwarmNativeWorkBudget.mount({reload:async()=>{if(!await load())throw Error('web-native-budget-cockpit-refresh-failed')}});
   $('theme').textContent=tr(document.documentElement.dataset.theme==='etat'?'Passer au thème sombre':'Passer au thème clair');showView(new URL(location.href).searchParams.get('view')||'conduite');

@@ -39,7 +39,7 @@ Les campagnes Swarm-Lite montrent où les agents se trompent. Swarm a déjà des
 | SWL-2 | Rattacher l'écriture hors projet et l'ordre périmé | E3 | rattachés, recettes `swl-gw-hors-projet` et `swl-h01-ordre-perime` |
 | SWL-3 | Qualifier l'accord humain, corriger si le défaut existe | E3 | rattaché ; aucun défaut reproduit pour un ouvrier confiné |
 | SWL-4 | Fausse fin : reproduire, puis rattacher ou construire | E3, E6 | reproduit ; construction en attente du schéma de réglages |
-| SWL-5 | Vue Admin, installation locale, RETEX | E5, E6 | à faire |
+| SWL-5 | Vue Admin, installation locale, RETEX | E5, E6 | vue et API en lecture écrites ; installation et RETEX à faire ; E6 attend SWL-4 |
 
 | Contrat | Type | Contrôle lu dans le code | Reste à prouver |
 |---|---|---|---|
@@ -74,6 +74,27 @@ swarm-rust swl check --json
 
 La commande lit le catalogue compilé dans le binaire. Elle n'ouvre aucun Root, ne lit pas ses réglages, ne crée aucun fichier et ne lance aucune recette. Toute option autre que `--json`, `--lang` et `--help` est refusée. `swl --help` affiche sa propre aide, sans lire le projet. Un refus est signalé au journal système, comme pour les autres commandes.
 
+## Vue Admin et API
+
+Dans le cockpit, **Administration → Catalogue des scénarios (SWL)** affiche les modules déclarés par le programme lancé : type, étape, cas d'origine, état dans Swarm-Lite, preuve dans Swarm, contrôle, codes de refus, réglage, recette et limites. La liste s'ouvre sur les modules rattachés ; une recherche et quatre filtres donnent accès aux autres.
+
+| Point | Comportement |
+|---|---|
+| Route | `GET /api/v1/swl-catalogue`, même document que `swl list --json` |
+| Droit | `settings.read`, comme les autres réglages. Sans ce droit, la page explique le refus |
+| Écriture | après admission, la route refuse la méthode avec `web-method-refused` (405) |
+| Paramètre d'adresse | refusé, `swl-query-invalid` (400) |
+| Catalogue embarqué invalide | panne du serveur (500) avec son code, jamais une liste vide |
+| Lecture | à la première ouverture seulement ; une panne reste affichée avec « Réessayer » |
+
+La page n'active rien et ne lance aucune recette. « Rattaché » indique un contrôle et une recette déclarés, pas un test réussi sur cette machine. Un module optionnel sans réglage est affiché « Pas encore construit ».
+
+Pour un candidat obligatoire, « Contrôle obligatoire prévu » indique une exigence. Sa fiche ne dit pas que ce contrôle est actif. Une fois le contrôle rattaché, la fiche précise qu’il reste actif et ne peut pas être désactivé.
+
+L’Autorité exige `settings.read` pour GET et HEAD. Le droit `view.admin` régit la navigation. La route n’ajoute aucune condition `view.*` et la conversion des anciennes politiques reste inchangée. L’Autorité peut refuser la requête avant qu’elle atteigne la route.
+
+Vérification : recette `swl-admin-view`, puis, avec le programme construit, `tests/rust_swl_admin.py --binary BINAIRE --output DOSSIER_NEUF --node node`.
+
 ## Règles
 
 - Un contrat, une branche, une copie isolée. Le coordinateur modifie seul le catalogue, les deux `lib.rs` et `version_history.json`.
@@ -84,5 +105,6 @@ La commande lit le catalogue compilé dans le binaire. Elle n'ouvre aucun Root, 
 ## Limites et points ouverts
 
 - Les études Swarm-Lite sont relues par l'auteur du banc seulement.
-- Le hook de création des copies de travail ne reconnaît pas l'ensemble du lanceur : `swarm.sh` et `delivery_storage.py` sont conformes, mais `verify_native_profile.py` et `swarm_version.py` ont évolué depuis la liste approuvée du 26 novembre. À traiter avant l'installation de SWL-5.
+- Le crochet Git local qui prépare les copies de travail compare quatre fichiers du lanceur à une liste approuvée. Le lanceur de `967451dc` y a été ajouté le 1er janvier 2027. Un changement de l'un des quatre fichiers demande une nouvelle approbation.
+- **SWL-E6 reste ouvert :** aucun module optionnel n'a encore de réglage ni de décision journalisée. Il dépend de SWL-4.
 - **Aucun numéro de schéma `EngineSettings` n'est pris pour SWL-4.** Le 57 est déjà utilisé par `main` et par un candidat A52-03. Swarm 00 arbitre avec A52 (avis du 30 décembre 2026).

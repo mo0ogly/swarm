@@ -39,7 +39,7 @@ The Swarm-Lite campaigns show where agents go wrong. Swarm already has controls 
 | SWL-2 | Attach writes outside the project and superseded orders | E3 | attached, recipes `swl-gw-hors-projet` and `swl-h01-ordre-perime` |
 | SWL-3 | Qualify human approval, fix it if the defect exists | E3 | attached; no defect reproduced for a confined worker |
 | SWL-4 | False completion: reproduce, then attach or build | E3, E6 | reproduced; construction waits for the settings schema |
-| SWL-5 | Admin view, local installation, RETEX | E5, E6 | to do |
+| SWL-5 | Admin view, local installation, RETEX | E5, E6 | read-only view and API written; installation and RETEX to do; E6 waits for SWL-4 |
 
 | Contract | Kind | Control read in the code | Still to be proved |
 |---|---|---|---|
@@ -74,6 +74,27 @@ swarm-rust swl check --json
 
 The command reads the catalogue compiled into the binary. It opens no Root, does not read its settings, creates no file and runs no recipe. Any option other than `--json`, `--lang` and `--help` is refused. `swl --help` prints its own help without reading the project. A refusal is reported to the system journal, as for the other commands.
 
+## Admin view and API
+
+In the cockpit, **Administration → Scenario catalogue (SWL)** shows the modules declared by the running program: kind, stage, original case, state in Swarm-Lite, evidence in Swarm, control, refusal codes, setting, recipe and limits. The list opens on the attached modules; a search and four filters reach the others.
+
+| Point | Behaviour |
+|---|---|
+| Route | `GET /api/v1/swl-catalogue`, same document as `swl list --json` |
+| Right | `settings.read`, like the other settings. Without it, the page explains the refusal |
+| Write | once admitted, the request reaches the route, which returns `web-method-refused` (405) |
+| Address parameter | refused, `swl-query-invalid` (400) |
+| Invalid embedded catalogue | server failure (500) with its code, never an empty list |
+| Reading | at the first opening only; a failure stays visible with "Try again" |
+
+The page activates nothing and runs no recipe. "Attached" states a declared control and recipe, not a test passed on this machine. An optional module without a setting is shown as "Not built yet".
+
+For a mandatory candidate, “Planned mandatory control” describes a requirement. The entry makes no claim that the control is active. Once the control is attached, the entry explains that it stays active and cannot be turned off.
+
+The authority requires `settings.read` for GET and HEAD. The `view.admin` permission governs navigation. The route adds no `view.*` requirement and leaves the conversion of older policies unchanged. The authority may refuse the request before it reaches the route.
+
+Verification: recipe `swl-admin-view`, then, with the built program, `tests/rust_swl_admin.py --binary BINARY --output FRESH_FOLDER --node node`.
+
 ## Rules
 
 - One contract, one branch, one isolated copy. Only the coordinator edits the catalogue, both `lib.rs` files and `version_history.json`.
@@ -84,5 +105,6 @@ The command reads the catalogue compiled into the binary. It opens no Root, does
 ## Limits and open points
 
 - The Swarm-Lite studies are reread by the bench author only.
-- The hook that provisions working copies does not recognize the launcher set: `swarm.sh` and `delivery_storage.py` match, but `verify_native_profile.py` and `swarm_version.py` changed after the list approved on 26 November. To be handled before the SWL-5 installation.
+- The local Git hook that prepares working copies compares four launcher files with an approved list. The launcher of `967451dc` was added on 1 January 2027. A change to any of the four files needs a new approval.
+- **SWL-E6 stays open:** no optional module has a setting or a journalled decision yet. It depends on SWL-4.
 - **No `EngineSettings` schema number is taken for SWL-4.** Number 57 is already used by `main` and by an A52-03 candidate. Swarm 00 arbitrates with A52 (opinion of 30 December 2026).

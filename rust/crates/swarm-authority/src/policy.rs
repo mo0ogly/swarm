@@ -188,7 +188,9 @@ pub fn view_family_set(v: &View) -> std::collections::BTreeSet<&'static str> {
 /// self-service `/api/v1/authority/me` subtree is handled before the policy.
 pub const AUTHORITY_PREFIX: &str = "/api/v1/authority";
 
-const SETTINGS: [&str; 8] = [
+const SETTINGS: [&str; 9] = [
+    // Declared SWL_ modules, compiled in: read only, no setting behind it.
+    "/api/v1/swl-catalogue",
     // Which lessons the observer uses, and the model reserved for it.
     "/api/v1/observer/knowledge",
     "/api/v1/native-settings",

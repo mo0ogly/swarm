@@ -233,8 +233,8 @@ mod attempt_evaluations;
 pub use attempt_evaluations::{evaluate_attempt, evaluation_sampled, AttemptEvaluation, EvaluationPolicy};
 mod swl_catalogue;
 pub use swl_catalogue::{
-    swl_catalogue, swl_catalogue_sha256, SwlCatalogue, SwlCatalogueError, SwlControl, SwlKind, SwlLiteEvidence, SwlLiteState,
-    SwlModule, SwlOrigin, SwlStage, SwlSwarmEvidence, SwlSwarmState, SwlText,
+    swl_catalogue, swl_catalogue_sha256, swl_listing, SwlCatalogue, SwlCatalogueError, SwlControl, SwlKind, SwlListing, SwlLiteEvidence,
+    SwlLiteState, SwlModule, SwlOrigin, SwlStage, SwlSwarmEvidence, SwlSwarmState, SwlText,
 };
 mod task_scenarios;
 pub use task_scenarios::{evaluate_scenario, validate_scenario, Expectation, ExpectationResult, ScenarioSpec};
