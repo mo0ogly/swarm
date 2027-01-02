@@ -188,7 +188,10 @@ pub fn view_family_set(v: &View) -> std::collections::BTreeSet<&'static str> {
 /// self-service `/api/v1/authority/me` subtree is handled before the policy.
 pub const AUTHORITY_PREFIX: &str = "/api/v1/authority";
 
-const SETTINGS: [&str; 8] = [
+const SETTINGS: [&str; 9] = [
+    // Returns the SPIFFE federation policy of the engine settings, with the
+    // recorded trust bundles and bindings: read only, same right as settings.
+    "/api/v1/late-decision/spiffe/status",
     // Which lessons the observer uses, and the model reserved for it.
     "/api/v1/observer/knowledge",
     "/api/v1/native-settings",
@@ -221,7 +224,7 @@ const READ_ONLY_POSTS: [&str; 10] = [
 ];
 
 /// Ordinary work mutations (missions, annotations, visits, graphs...).
-const MISSION_WRITES: [&str; 18] = [
+const MISSION_WRITES: [&str; 23] = [
     "/api/v1/action",
     "/api/v1/mission",
     "/api/v1/lifecycle/missions",
@@ -242,7 +245,28 @@ const MISSION_WRITES: [&str; 18] = [
     // A reader's rating: waits for an administrator, changes no mission.
     "/api/v1/observer/feedback",
     "/api/v1/logs/observer/feedback",
+    // Evidence of a refused planning decision, and its handoff to the deputy's
+    // inbox. The reads change nothing, but the holder they check is declared by
+    // the caller: they stay out of reach of a read-only account.
+    "/api/v1/late-decision/superseded/read",
+    "/api/v1/late-decision/superseded/handoff",
+    "/api/v1/late-decision/direct/read",
+    "/api/v1/late-decision/direct/handoff",
+    // One path for previews, admission, replacement, withdrawal and selection:
+    // the action is in the query, which the policy does not see.
+    "/api/v1/project-memory",
 ];
+
+/// Reviewed writes kept on `unclassified.write`, held by `admin` only in the
+/// shipped policy. Checked before the lists above, so a broader prefix added
+/// there later cannot open them.
+///
+/// `revocation/apply` replaces the holder of a scope. The engine checks the
+/// order's signature against public keys sent in the same request, then only
+/// the *name* of the authority: a caller can name a granted authority and sign
+/// with a key of its own. No wider role may hold it until the keys are pinned
+/// on the server side.
+pub const ADMIN_ONLY_WRITES: [&str; 1] = ["/api/v1/late-decision/revocation/apply"];
 const PREPARATIONS: &str = "/api/v1/preparations";
 
 /// `path` is `prefix` or below it (segment boundary, no string prefix match).
@@ -254,8 +278,8 @@ pub fn under(path: &str, prefix: &str) -> bool {
 /// is `accounts.manage` except the audit (`audit.read`). Reads and the
 /// read-only computations (`…/preview`, `…/describe`, `…/estimate`, the
 /// stateless protection functions) take the read permission of their
-/// family; approvals `approvals.approve`; unknown mutations
-/// `unclassified.write`.
+/// family; approvals `approvals.approve`; unknown mutations and the reviewed
+/// [`ADMIN_ONLY_WRITES`] `unclassified.write`.
 pub fn classify_permission(method: &str, path: &str) -> &'static str {
     if under(path, AUTHORITY_PREFIX) {
         return if under(path, "/api/v1/authority/audit") { "audit.read" } else { "accounts.manage" };
@@ -266,6 +290,9 @@ pub fn classify_permission(method: &str, path: &str) -> &'static str {
     let pick = |write: &'static str, reading: &'static str| if read { reading } else { write };
     if !read && APPROVE_PATHS.contains(&path) {
         return "approvals.approve";
+    }
+    if !read && ADMIN_ONLY_WRITES.iter().any(|p| under(path, p)) {
+        return "unclassified.write";
     }
     if SETTINGS.iter().any(|p| under(path, p)) {
         return pick("settings.write", "settings.read");

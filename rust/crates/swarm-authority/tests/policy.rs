@@ -2,7 +2,7 @@
 //! Biba floor, ABAC conditions, policy validation (schema 3 and the 1/2
 //! upgrades), the view catalog and route inventory coverage.
 use std::collections::BTreeMap;
-use swarm_authority::policy::{classify, classify_permission, decide, view_permission, Action, Policy, Subject, VIEWS, BUILTIN_ROLES, CATALOG};
+use swarm_authority::policy::{classify, classify_permission, decide, view_permission, Action, Policy, Subject, ADMIN_ONLY_WRITES, VIEWS, BUILTIN_ROLES, CATALOG};
 
 fn subject<'a>(roles: &'a [String], integrity: i64, attributes: &'a BTreeMap<String, String>) -> Subject<'a> {
     Subject { roles, integrity, attributes }
@@ -250,19 +250,23 @@ fn unknown_mutation_is_unclassified_and_routes_are_reviewed() {
         assert_eq!(classify_permission(method, path), key, "{method} {path}");
     }
     // Every engine API route literal is reviewed: none may fall to the
-    // unclassified default except the GET-only families listed here.
+    // unclassified default except the GET-only families listed here and the
+    // writes deliberately kept for administrators (`ADMIN_ONLY_WRITES`).
     let source = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../swarm-web/src/service.rs")).unwrap();
     let get_only = [
         "/api/v1/activity", "/api/v1/agent-logs", "/api/v1/agent-transcript", "/api/v1/exchanges", "/api/v1/live/agent",
         "/api/v1/live/alerts", "/api/v1/live/dataset", "/api/v1/live/events", "/api/v1/live/fingerprint", "/api/v1/live/overview",
         "/api/v1/live/run", "/api/v1/logs", "/api/v1/logs/observer", "/api/v1/observer", "/api/v1/native-capabilities", "/api/v1/native-session", "/api/v1/native-version",
         "/api/v1/planning-history", "/api/v1/runtime-health", "/api/v1/web-requests/script.js", "/api/v1/logout",
+        "/api/v1/agent-logs/orchestration-signals", "/api/v1/agent-logs/task-actions", "/api/v1/agent-logs/task-review-files",
+        "/api/v1/late-decision/direct", "/api/v1/late-decision/direct/events", "/api/v1/late-decision/metrics",
+        "/api/v1/late-decision/revocation", "/api/v1/late-decision/scope", "/api/v1/late-decision/superseded",
     ];
     let mut unreviewed: Vec<String> = source
         .split('"')
         .skip(1)
         .step_by(2)
-        .filter(|p| p.starts_with("/api/v1/") && !get_only.contains(p) && classify_permission("POST", p) == "unclassified.write")
+        .filter(|p| p.starts_with("/api/v1/") && !get_only.contains(p) && !ADMIN_ONLY_WRITES.contains(p) && classify_permission("POST", p) == "unclassified.write")
         .map(str::to_owned)
         .collect();
     unreviewed.sort();
@@ -292,4 +296,70 @@ fn operator_correction_route_uses_existing_mission_permission() {
  assert_eq!(classify_permission("POST", "/api/v1/task-corrections"), "missions.write");
  assert_eq!(classify_permission("GET", "/api/v1/task-corrections"), "cockpit.read");
  assert_eq!(classify_permission("POST", "/api/v1/task-corrections-forged"), "unclassified.write");
+}
+
+/// Who may send each late-decision, project-memory and task-journal request
+/// under the shipped policy. Every role is at I3, so a refusal is always the
+/// missing right, never the integrity floor.
+#[test]
+fn late_decision_memory_and_task_journals_by_role() {
+    const ALL: [&str; 4] = ["viewer", "operator", "approver", "admin"];
+    const OPERATE: [&str; 2] = ["operator", "admin"];
+    let p = Policy::installation().unwrap();
+    let none = BTreeMap::new();
+    let check = |method: &str, path: &str, key: &str, holders: &[&str]| {
+        assert_eq!(classify_permission(method, path), key, "{method} {path}");
+        for role in ALL {
+            let roles = vec![role.to_owned()];
+            let d = decide(&p, &subject(&roles, 3, &none), method, path);
+            let expected = if holders.contains(&role) { "policy-granted" } else { "policy-no-grant" };
+            assert_eq!((d.allowed, d.reason), (holders.contains(&role), expected), "{role} {method} {path}");
+        }
+    };
+    // Read-only routes: everyone reads, and a write reaches administrators
+    // only (the engine then answers 405).
+    for path in [
+        "/api/v1/agent-logs/orchestration-signals", "/api/v1/agent-logs/task-actions", "/api/v1/agent-logs/task-review-files",
+        "/api/v1/late-decision/direct", "/api/v1/late-decision/direct/events", "/api/v1/late-decision/metrics",
+        "/api/v1/late-decision/revocation", "/api/v1/late-decision/scope", "/api/v1/late-decision/superseded",
+    ] {
+        check("GET", path, "cockpit.read", &ALL);
+        check("HEAD", path, "cockpit.read", &ALL);
+        check("POST", path, "unclassified.write", &["admin"]);
+    }
+    // Engine settings content: same right as the settings themselves.
+    check("GET", "/api/v1/late-decision/spiffe/status", "settings.read", &OPERATE);
+    check("POST", "/api/v1/late-decision/spiffe/status", "settings.write", &["admin"]);
+    // Ordinary mission work, never a read-only account.
+    for path in [
+        "/api/v1/late-decision/superseded/read", "/api/v1/late-decision/superseded/handoff",
+        "/api/v1/late-decision/direct/read", "/api/v1/late-decision/direct/handoff", "/api/v1/project-memory",
+    ] {
+        check("POST", path, "missions.write", &OPERATE);
+        let operator = vec!["operator".to_owned()];
+        let d = decide(&p, &subject(&operator, 1, &none), "POST", path);
+        assert_eq!((d.allowed, d.reason), (false, "policy-integrity-floor"), "I1 operator {path}");
+    }
+    check("GET", "/api/v1/project-memory", "cockpit.read", &ALL);
+    // A neighbouring name earns nothing.
+    check("POST", "/api/v1/project-memory-forged", "unclassified.write", &["admin"]);
+    check("POST", "/api/v1/late-decision/new", "unclassified.write", &["admin"]);
+}
+
+/// A signed revocation order carries its own public keys: only administrators
+/// may send one, whatever mission or approval right another role holds.
+#[test]
+fn revocation_orders_stay_reserved_to_administrators() {
+    let path = "/api/v1/late-decision/revocation/apply";
+    assert!(ADMIN_ONLY_WRITES.contains(&path));
+    assert_eq!(classify_permission("POST", path), "unclassified.write");
+    let p = Policy::decode(&doc("", r#",{"role":"operator","permissions":["cockpit.read","missions.write","approvals.approve","settings.write"]}"#)).unwrap();
+    let none = BTreeMap::new();
+    let operator = vec!["operator".to_owned()];
+    assert!(decide(&p, &subject(&operator, 3, &none), "POST", "/api/v1/mission").allowed, "witness");
+    let d = decide(&p, &subject(&operator, 3, &none), "POST", path);
+    assert_eq!((d.allowed, d.permission, d.reason), (false, "unclassified.write", "policy-no-grant"));
+    assert!(decide(&p, &subject(&["admin".to_owned()], 3, &none), "POST", path).allowed);
+    let d = decide(&p, &subject(&["admin".to_owned()], 2, &none), "POST", path);
+    assert_eq!((d.allowed, d.reason), (false, "policy-integrity-floor"));
 }

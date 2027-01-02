@@ -263,6 +263,8 @@ jobs:
           python3 tests/rust_trust_governance.py --binary bin/swarm --output "$output/flow"
       - name: Check configured worker admission and extractive summary scope
         run: TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-engine --test agent_launch
+      - name: Check access rights of every engine route, by role
+        run: TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-authority --test policy
       - name: Check operator correction CLI, API and access policy
         run: |
           TMPDIR="$SWARM_RUNNER_TMPDIR" cargo test --manifest-path rust/Cargo.toml --locked -p swarm-cli --test task_correct -- --nocapture

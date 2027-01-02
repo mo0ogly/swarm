@@ -418,3 +418,35 @@ replaced by the **access means** (browser or API key) and a short **user agent**
 - Limits: the run exercises its own isolated engine+daemon pair under
   `.swarm-fixtures/` (never the mission database); the recipe does not
   modify the installed daemon's real configuration.
+
+## Rights of the routes added since (2 January 2027)
+
+Sixteen routes of `swarm-web/src/service.rs` had no explicit right: the test
+`unknown_mutation_is_unclassified_and_routes_are_reviewed` failed, and CI did not
+run it. The daemon only sees the method and the path, never the `?action=…`
+query. Roles of the shipped policy, with a sufficient integrity level:
+
+| Route (`/api/v1/…`) | Engine methods | Right before | Right after | Effect by role |
+|---|---|---|---|---|
+| `agent-logs/orchestration-signals`, `agent-logs/task-actions`, `agent-logs/task-review-files` | GET, HEAD | `cockpit.read` + `view.logs` | unchanged | none |
+| `late-decision/superseded`, `…/direct`, `…/direct/events`, `…/scope`, `…/metrics`, `…/revocation` | GET, HEAD | `cockpit.read` | unchanged | none |
+| `late-decision/spiffe/status` | GET, HEAD | `cockpit.read` | `settings.read` | **removed** from `viewer` and `approver` |
+| `late-decision/superseded/read`, `…/direct/read` | POST, no effect | `unclassified.write` | `missions.write` | **opened** to `operator` |
+| `late-decision/superseded/handoff`, `…/direct/handoff` | POST, writes the inbox | `unclassified.write` | `missions.write` | **opened** to `operator` |
+| `project-memory` | GET, HEAD: catalogue; POST: previews, admission, replacement, withdrawal, selection | `cockpit.read` / `unclassified.write` | `cockpit.read` / `missions.write` | writes **opened** to `operator` |
+| `late-decision/revocation/apply` | POST, changes the holder of a scope | `unclassified.write` | `unclassified.write`, on purpose (`ADMIN_ONLY_WRITES`) | none |
+
+- `spiffe/status` returns the SPIFFE policy of the engine settings: same right as
+  the settings.
+- The two `…/read` routes are not opened to read-only accounts: the engine's
+  guard compares a holder **declared by the caller**.
+- `revocation/apply` stays with the administrator: the signature is checked with
+  the public keys sent in the request, then only the **name** of the authority is
+  compared with the scope's grants. To be reconsidered once the keys are pinned
+  on the server side.
+- A custom role follows its rights: one holding `missions.write` gains the five
+  opened writes; one holding only `unclassified.write` loses them.
+- Limit: an unclassified read still needs `cockpit.read` only, and the test only
+  reports writes without a right.
+- Evidence: `tests/policy.rs` (role by role), run by CI, and the recipe
+  `tools/verification/recipes/authority-route-rights.json`.

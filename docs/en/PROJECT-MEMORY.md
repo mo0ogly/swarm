@@ -162,6 +162,8 @@ Use `GET /api/v1/project-memory?q=text` or
 `POST /api/v1/project-memory?action=OPERATION`. HTTP writes use the existing
 authenticated session and origin/CSRF checks. CLI, HTTP and Go share validation.
 No new role authority is granted by these operations.
+Behind the authority daemon, the catalogue needs `cockpit.read` and every POST,
+previews included, `missions.write`: the daemon does not see the requested action.
 
 Admission payload fields are `schema_version: 1`, `event_id`, `expected_revision`,
 `work`, lesson `id`, `source_retex`, `kind`, `body`, `conditions` and `reason`.
