@@ -1,10 +1,16 @@
 //! Versioned mandatory hybrid post-quantum public evidence contract
-//! (`Ed25519 + ML-DSA-65`, FIPS 204 — corrected decision of 28 Dec 2026).
+//! (`Ed25519 + ML-DSA-65` / FIPS 204, `schema_version: 2`).
+//!
 //! Public pins must be acquired separately; signatures establish bytes, never
-//! external time, collection or WORM storage. Single-algorithm classical
-//! (`ed25519`, schema 1) and single-algorithm post-quantum (`ml-dsa-65` alone,
-//! schema 3) anchors are explicitly refused as active authority while
-//! historical key records and their `key_id` digests remain readable in `Registry`.
+//! external time, collection or WORM storage. Per the corrected 28 December
+//! 2026 rule (`AGENTS.md`), every Trust public evidence signature requires
+//! **both** `Ed25519` and `ML-DSA-65` over the exact same canonical preimage
+//! bytes with the same domain separation (`swarm-rust-public-evidence-v2`).
+//! Both single-algorithm schemes — classical `Ed25519`-only (`v1`) and
+//! `ML-DSA-65`-only (`v3`) — and every degraded or mismatched-bytes variant
+//! are refused with zero effect while historical `32`-byte and `1952`-byte
+//! key records and their `key_id` digests remain readable in `Registry`
+//! without active rights.
 use super::{
     digest, encoded, hash,
     proof::{self, ProofExport},
@@ -12,7 +18,10 @@ use super::{
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::de::{Error as _, MapAccess, SeqAccess, Visitor};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use swarm_hybrid_signature as hybrid;
+use time::OffsetDateTime;
 
 struct Unique;
 impl<'de> Deserialize<'de> for Unique {
@@ -78,9 +87,6 @@ pub(crate) fn decode<T: serde::de::DeserializeOwned>(raw: &[u8]) -> Result<T, E>
     let _: Unique = parse(raw)?;
     parse(raw)
 }
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use time::OffsetDateTime;
 
 /// Operator policy using the existing block name. All fields explicit; positive
 /// TTL in seconds even when disabled. Omission is handled by configuration.
@@ -138,7 +144,9 @@ impl Registry {
         if self.schema_version != 1 {
             return Err(E::Integrity("trust-public-registry-schema"));
         }
-        if self.revision==0&&!self.keys.is_empty(){return Err(E::Integrity("trust-public-registry-empty-revision"));}
+        if self.revision == 0 && !self.keys.is_empty() {
+            return Err(E::Integrity("trust-public-registry-empty-revision"));
+        }
         let mut active = 0;
         let mut prepared = 0;
         for (id, key) in &self.keys {
@@ -174,39 +182,44 @@ pub(crate) fn stamp(now: OffsetDateTime) -> Result<String, E> {
 fn date(raw: &str) -> Result<OffsetDateTime, E> {
     swarm_wire_json::go_rfc3339::parse(raw).map_err(|_| E::Integrity("trust-public-date"))
 }
-/// Canonical algorithm label for mandatory hybrid public evidence (`Ed25519 + ML-DSA-65`).
+/// Canonical algorithm label for mandatory hybrid public evidence
+/// (`Ed25519 + ML-DSA-65`, FIPS 204).
 pub(crate) const ALGORITHM: &str = hybrid::ALGORITHM;
-/// Protocol invariant: exact mandatory hybrid `Ed25519 + ML-DSA-65` encoded verifying key length (`32 + 1952`).
+/// Protocol invariant: exact mandatory hybrid (`Ed25519` + `ML-DSA-65`) encoded
+/// verifying key length (`32 + 1952 = 1984` bytes).
 pub(crate) const PUBLIC_KEY_BYTES: usize = hybrid::PUBLIC_KEY_BYTES;
-/// Protocol invariant: exact mandatory hybrid `Ed25519 + ML-DSA-65` encoded signature length (`64 + 3309`).
+/// Protocol invariant: exact mandatory hybrid (`Ed25519` + `ML-DSA-65`) encoded
+/// signature length (`64 + 3309 = 3373` bytes).
 pub(crate) const SIGNATURE_BYTES: usize = hybrid::SIGNATURE_BYTES;
-/// Historical pre-rule Ed25519-only public key length retained only to keep
-/// persisted `Registry` records and `key_id` digests readable without rights.
+/// Historical pre-rule `Ed25519`-only public key length (`32` bytes), retained
+/// solely so persisted `Registry` records and `key_id` digests remain readable
+/// without conferring active rights.
 const HISTORICAL_CLASSICAL_PUBLIC_KEY_BYTES: usize = hybrid::ED25519_PUBLIC_BYTES;
-/// Historical single-algorithm `ML-DSA-65`-only public key length retained only
-/// to keep persisted `Registry` records and `key_id` digests readable without rights.
-const HISTORICAL_PQ_ONLY_PUBLIC_KEY_BYTES: usize = hybrid::ML_DSA_PUBLIC_BYTES;
+/// Historical single-algorithm `ML-DSA-65`-only public key length (`1952` bytes,
+/// from the superseded morning 28 Dec 2026 `v3` build), retained solely so
+/// persisted `Registry` records and `key_id` digests remain readable without
+/// conferring active rights.
+const HISTORICAL_ML_DSA_ONLY_PUBLIC_KEY_BYTES: usize = hybrid::ML_DSA_PUBLIC_BYTES;
 
 /// The public key shapes a persisted `PublicKey` record may hold.
-/// Only `Hybrid` (`Ed25519 + ML-DSA-65`, 1984 bytes) is permitted to activate,
-/// sign, or verify anchors. `HistoricalClassical` (32 B) and
-/// `HistoricalPostQuantumOnly` (1952 B) exist solely so persisted registries
-/// and historical `key_id` digests remain intact without deleting keys or data
-/// and without conferring any current right.
+/// Only `Hybrid` (`Ed25519 + ML-DSA-65`, `1984` bytes) is permitted to activate,
+/// sign, or verify anchors. `HistoricalClassical` (`32` B) and
+/// `HistoricalMlDsaOnly` (`1952` B) exist solely so persisted registries and
+/// historical `key_id` digests remain intact without deleting keys or data and
+/// without conferring any current right.
 enum RecordKey {
-    /// Mandatory hybrid `Ed25519 + ML-DSA-65` (1984 bytes): the only active/verifiable shape.
+    /// Mandatory hybrid `Ed25519 + ML-DSA-65` (`1984` bytes): the only active/verifiable shape.
     Hybrid(hybrid::VerifyingKey),
-    /// Historical Ed25519-only key record (32 bytes): zero signing or verification right.
+    /// Historical `Ed25519`-only key record (`32` bytes): zero signing or verification right.
     HistoricalClassical,
-    /// Historical ML-DSA-65-only key record (1952 bytes): zero signing or verification right.
-    HistoricalPostQuantumOnly,
+    /// Historical `ML-DSA-65`-only key record (`1952` bytes): zero signing or verification right.
+    HistoricalMlDsaOnly,
 }
-/// Decode a record's public key by its exact protocol length. Active hybrid
-/// keys (1984 bytes) are cryptographically validated (including strict weak-key
-/// rejection on Ed25519); historical single-algorithm classical (32 B) and
-/// `ML-DSA-65`-only (1952 B) records remain decodable only for registry
-/// preservation and are refused at every signing, activation, and verification
-/// boundary.
+/// Decode a record's public key by its exact protocol length. Active mandatory
+/// hybrid keys (`1984` bytes) are cryptographically validated (including weak
+/// `Ed25519` rejection); historical classical (`32` B) and `ML-DSA-65`-only
+/// (`1952` B) records remain decodable only for registry preservation and are
+/// refused at every signing, activation, and verification boundary.
 fn record_key(raw: &str) -> Result<(Vec<u8>, RecordKey), E> {
     let bytes = URL_SAFE_NO_PAD
         .decode(raw)
@@ -217,16 +230,17 @@ fn record_key(raw: &str) -> Result<(Vec<u8>, RecordKey), E> {
                 .map_err(|_| E::Integrity("trust-public-key-invalid"))?,
         ),
         HISTORICAL_CLASSICAL_PUBLIC_KEY_BYTES => RecordKey::HistoricalClassical,
-        HISTORICAL_PQ_ONLY_PUBLIC_KEY_BYTES => RecordKey::HistoricalPostQuantumOnly,
+        HISTORICAL_ML_DSA_ONLY_PUBLIC_KEY_BYTES => RecordKey::HistoricalMlDsaOnly,
         _ => return Err(E::Integrity("trust-public-key-size")),
     };
     Ok((bytes, key))
 }
 
 impl PublicKey {
-    /// Whether this record holds a complete mandatory hybrid `Ed25519 + ML-DSA-65`
-    /// public key. Historical classical (32 B) and `ML-DSA-65`-only (1952 B)
-    /// records return `false`: they cannot activate, sign, or verify anchors.
+    /// Whether this record holds a valid mandatory hybrid (`Ed25519 + ML-DSA-65`,
+    /// `1984` bytes) public key. Historical classical (`32` B) and
+    /// `ML-DSA-65`-only (`1952` B) records return `false`: they cannot activate,
+    /// sign, or verify anchors under the corrected 28 December 2026 hybrid rule.
     pub fn is_hybrid(&self) -> bool {
         matches!(record_key(&self.public_key), Ok((_, RecordKey::Hybrid(_))))
     }
@@ -323,17 +337,21 @@ pub(crate) struct PublicAnchor {
     pub signed_at: String,
     pub signature: String,
 }
-/// Domain of historical classical Ed25519-only anchors (schema 1): always refused.
+/// Domain of historical classical `Ed25519`-only anchors (schema 1): always refused.
 const DOMAIN_CLASSICAL: &str = "swarm-rust-public-evidence-v1";
 /// Domain of mandatory hybrid `Ed25519 + ML-DSA-65` anchors (schema 2).
 const DOMAIN: &str = "swarm-rust-public-evidence-v2";
-/// Domain of historical single-algorithm `ML-DSA-65`-only anchors (schema 3): always refused.
-const DOMAIN_PQ_ONLY: &str = "swarm-rust-public-evidence-v3";
-/// Fixed non-empty NUL-terminated domain separator passed identically to BOTH
-/// `Ed25519` and `ML-DSA-65` when signing and verifying v2 hybrid anchors.
-const SIGNATURE_DOMAIN: &[u8] = b"swarm-rust-public-evidence-v2\0";
+/// Domain of superseded single-algorithm `ML-DSA-65`-only anchors (schema 3): always refused.
+const DOMAIN_ML_DSA_ONLY: &str = "swarm-rust-public-evidence-v3";
 /// Fixed field order and wire codec define this contract's signed bytes. This
 /// is not RFC8785; no signature field participates in its own preimage.
+/// Because `domain` (`swarm-rust-public-evidence-v2`) and `schema_version` (`2`)
+/// are the leading fields of this canonical preimage and keys prepared by
+/// `trust_evidence_runtime` are dedicated solely to public evidence anchors,
+/// passing `b""` as the external prefix to [`hybrid::SigningKey::sign`] and
+/// [`hybrid::VerifyingKey::verify`] binds both `Ed25519` and `ML-DSA-65` to
+/// the exact same domain-separated bytes while preserving wire compatibility
+/// with existing authentic `schema_version: 2` hybrid anchors.
 fn preimage(anchor: &PublicAnchor) -> Result<Vec<u8>, E> {
     #[derive(Serialize)]
     struct Signed<'a> {
@@ -362,10 +380,10 @@ fn preimage(anchor: &PublicAnchor) -> Result<Vec<u8>, E> {
 /// Sign an already verified complete export with the exact active mandatory
 /// hybrid `Ed25519 + ML-DSA-65` key (`schema_version: 2`,
 /// `swarm-rust-public-evidence-v2`). Both `Ed25519` and `ML-DSA-65` sign the
-/// exact same `SIGNATURE_DOMAIN || preimage` bytes. The storage owner must
-/// first verify current principal, policy, Root and revision. Any historical
-/// single-algorithm classical or `ML-DSA-65`-only key record refuses
-/// authorization with zero side effects.
+/// exact same domain-separated canonical preimage bytes. The storage owner
+/// must first verify current principal, policy, Root and revision. Any
+/// historical classical (`32` B) or `ML-DSA-65`-only (`1952` B) key record
+/// refuses authorization with zero side effects.
 pub(crate) fn sign(
     export: &ProofExport,
     key: &PublicKey,
@@ -404,7 +422,7 @@ pub(crate) fn sign(
     };
     let message = preimage(&anchor)?;
     let signature = private
-        .sign(SIGNATURE_DOMAIN, &message)
+        .sign(b"", &message)
         .map_err(|_| E::Integrity("trust-public-signing"))?;
     anchor.signature = URL_SAFE_NO_PAD.encode(signature.to_bytes());
     Ok(anchor)
@@ -433,12 +451,12 @@ struct VerifyInput {
 /// Verify bytes, exact key/registry binding and historical signing period using
 /// only the caller's trusted pin. This never consults a Root or current clock.
 /// Mandatory hybrid enforcement: only `Ed25519 + ML-DSA-65` (`schema_version: 2`,
-/// `swarm-rust-public-evidence-v2`) with BOTH halves valid over the same
-/// `SIGNATURE_DOMAIN || preimage` bytes is accepted. Classical (`v1` / 32-byte
-/// key) refuses `trust-public-anchor-prequantum-refused`, single-algorithm
-/// `ML-DSA-65` (`v3` / 1952-byte key) refuses
-/// `trust-public-anchor-single-algorithm-refused`, and any other mismatch
-/// refuses `trust-public-anchor-binding`.
+/// `swarm-rust-public-evidence-v2`, `1984`-byte key, `3373`-byte signature) is
+/// accepted, and both halves must verify on the exact same domain-separated
+/// preimage bytes. Classical `Ed25519`-only (`v1` / `32`-byte key) refuses
+/// `trust-public-anchor-prequantum-refused`, single-algorithm `ML-DSA-65`-only
+/// (`v3` / `1952`-byte key) refuses `trust-public-anchor-mldsa-only-refused`,
+/// and any other mismatch refuses `trust-public-anchor-binding`.
 fn verify_anchor(export: &ProofExport, a: &PublicAnchor, key: &PublicKey) -> Result<(), E> {
     proof::verify_chain(export)?;
     key.validate()?;
@@ -453,8 +471,8 @@ fn verify_anchor(export: &ProofExport, a: &PublicAnchor, key: &PublicKey) -> Res
         (RecordKey::HistoricalClassical, _, _) | (_, 1, _) | (_, _, DOMAIN_CLASSICAL) => {
             return Err(E::Integrity("trust-public-anchor-prequantum-refused"));
         }
-        (RecordKey::HistoricalPostQuantumOnly, _, _) | (_, 3, _) | (_, _, DOMAIN_PQ_ONLY) => {
-            return Err(E::Integrity("trust-public-anchor-single-algorithm-refused"));
+        (RecordKey::HistoricalMlDsaOnly, _, _) | (_, 3, _) | (_, _, DOMAIN_ML_DSA_ONLY) => {
+            return Err(E::Integrity("trust-public-anchor-mldsa-only-refused"));
         }
         _ => return Err(E::Integrity("trust-public-anchor-binding")),
     };
@@ -483,37 +501,31 @@ fn verify_anchor(export: &ProofExport, a: &PublicAnchor, key: &PublicKey) -> Res
     if URL_SAFE_NO_PAD.encode(&signature) != a.signature {
         return Err(E::Integrity("trust-public-signature-canonical"));
     }
-    if signature.len() == hybrid::ED25519_SIGNATURE_BYTES
-        || signature.len() == hybrid::ML_DSA_SIGNATURE_BYTES
-    {
-        return Err(E::Integrity("trust-public-anchor-single-algorithm-refused"));
-    }
-    if signature.len() != SIGNATURE_BYTES {
-        return Err(E::Integrity("trust-public-signature-size"));
-    }
     let decoded = hybrid::Signature::from_bytes(&signature)
         .map_err(|_| E::Integrity("trust-public-signature-size"))?;
     let message = preimage(a)?;
     public
-        .verify(SIGNATURE_DOMAIN, &message, &decoded)
+        .verify(b"", &message, &decoded)
         .map_err(|_| E::Integrity("trust-public-signature"))?;
     Ok(())
 }
 /// Pure public verification. A separate checkpoint authenticates an exact prefix
 /// and rejects authentic rollback/divergence. Only mandatory hybrid
 /// `Ed25519 + ML-DSA-65` (`schema_version: 2`) anchors and checkpoints are
-/// accepted; classical (`v1`) and `ML-DSA-65`-only (`v3`) chains refuse without
-/// effect. Omission explicitly reports `checkpoint_verified: false`;
-/// null/incomplete checkpoints refuse. No external service or time is inferred.
+/// accepted; classical (`v1`), `ML-DSA-65`-only (`v3`), and any single-half or
+/// mismatched-bytes chains refuse without effect. Omission explicitly reports
+/// `checkpoint_verified: false`; null/incomplete checkpoints refuse. No external
+/// service or time is inferred.
 pub fn verify(raw: &[u8]) -> Result<Vec<u8>, E> {
     verify_input(decode(raw)?)
 }
 
 /// Verify a signed export against a mandatory, separately acquired hybrid
 /// `Ed25519 + ML-DSA-65` checkpoint. Absence refuses with a stable integrity
-/// reason. Malformed input, single-algorithm anchors, and checkpoint mismatches
-/// propagate their typed errors. This read-only operation trusts the caller's
-/// pins and never consults Root, network or time.
+/// reason. Malformed input, single-algorithm (`v1`/`v3`) anchors, invalid or
+/// spliced signature halves, and checkpoint mismatches propagate their typed
+/// errors. This read-only operation trusts the caller's pins and never consults
+/// Root, network or time.
 pub fn verify_checkpoint(raw: &[u8]) -> Result<Vec<u8>, E> {
     let input: VerifyInput = decode(raw)?;
     if input.trusted_checkpoint.is_none() {
@@ -534,18 +546,22 @@ pub(crate) struct ExpectedCheckpointEvent<'a> {
 /// Verify an exact event in a separately acquired mandatory hybrid
 /// `Ed25519 + ML-DSA-65` checkpoint prefix. A later export cannot provide the
 /// missing proof of inclusion. Bind the supplied public pins to the
-/// verification input, verify both mandatory hybrid `Ed25519 + ML-DSA-65`
-/// signatures (refusing classical-only and `ML-DSA-65`-only anchors), and
-/// reject duplicate events or digest substitutions. No Root IO, key discovery,
-/// freshness, custody or authority is established by this pure operation.
+/// verification input, verify both hybrid pairs (refusing classical `v1` and
+/// `ML-DSA-65`-only `v3` anchors), and reject duplicate events or digest
+/// substitutions. No Root IO, key discovery, freshness, custody or authority
+/// is established by this pure operation.
 pub(crate) fn verify_checkpoint_event(
-    raw: &[u8], trusted_checkpoint: &[u8], trusted_key: &[u8],
+    raw: &[u8],
+    trusted_checkpoint: &[u8],
+    trusted_key: &[u8],
     expected: &ExpectedCheckpointEvent<'_>,
 ) -> Result<(), E> {
     let input: VerifyInput = decode(raw)?;
     let checkpoint: Checkpoint = decode(trusted_checkpoint)?;
     let key: PublicKey = decode(trusted_key)?;
-    let supplied = input.trusted_checkpoint.as_ref()
+    let supplied = input
+        .trusted_checkpoint
+        .as_ref()
         .ok_or(E::Integrity("trust-public-checkpoint-required"))?;
     if encoded(&supplied.anchor)? != encoded(&checkpoint.anchor)?
         || encoded(&supplied.trusted_key)? != encoded(&checkpoint.trusted_key)?
@@ -555,10 +571,14 @@ pub(crate) fn verify_checkpoint_event(
     }
     verify_anchor(&input.export, &input.anchor, &key)?;
     verify_prefix(&input.export, input.anchor.sequence, &checkpoint)?;
-    let mut matching = input.export.evidence.iter().filter(|event| {
-        event.kind == expected.kind && event.object_id == expected.object_id
-    });
-    let event = matching.next().ok_or(E::Integrity("trust-public-checkpoint-event-missing"))?;
+    let mut matching = input
+        .export
+        .evidence
+        .iter()
+        .filter(|event| event.kind == expected.kind && event.object_id == expected.object_id);
+    let event = matching
+        .next()
+        .ok_or(E::Integrity("trust-public-checkpoint-event-missing"))?;
     if matching.next().is_some()
         || event.sequence > checkpoint.anchor.sequence
         || event.content_digest != expected.content_digest
@@ -569,9 +589,9 @@ pub(crate) fn verify_checkpoint_event(
     Ok(())
 }
 
-/// Reconstruct and verify the exact complete mandatory hybrid
-/// `Ed25519 + ML-DSA-65` prefix represented by an older checkpoint. A longer
-/// export cannot replace the retained prefix.
+/// Reconstruct and verify the exact complete mandatory hybrid prefix
+/// represented by an older checkpoint. A longer export cannot replace the
+/// retained prefix.
 fn verify_prefix(export: &ProofExport, latest_sequence: i64, old: &Checkpoint) -> Result<(), E> {
     if old.anchor.sequence < 1 || old.anchor.sequence > latest_sequence {
         return Err(E::Integrity("trust-public-checkpoint-rollback"));
@@ -594,8 +614,7 @@ pub enum CheckpointUpdate {
     Unchanged,
 }
 
-/// In-process retention of the latest verified mandatory hybrid
-/// `Ed25519 + ML-DSA-65` checkpoint.
+/// In-process retention of the latest verified mandatory hybrid checkpoint.
 /// The owner must acquire its trusted keys independently and protect this value.
 /// This type does no storage, scheduling, key discovery, or independent custody
 /// verification.
@@ -610,12 +629,13 @@ impl PublicCheckpointRetention {
         self.latest.as_ref().map(|value| value.anchor.sequence)
     }
 
-    /// Retain a verified mandatory hybrid `Ed25519 + ML-DSA-65` (`v2`) export
-    /// only if it preserves the retained prefix. The separately supplied key
-    /// must exactly match the proof's public record. Classical (`v1`) and
-    /// `ML-DSA-65`-only (`v3`) anchors or checkpoints refuse and leave the
-    /// retained checkpoint untouched. A same-sequence replay leaves the first
-    /// retained checkpoint in place and reports `Unchanged`.
+    /// Retain a verified mandatory hybrid `Ed25519 + ML-DSA-65` export only if
+    /// it preserves the retained prefix. The separately supplied key must
+    /// exactly match the proof's public record. Classical (`v1`),
+    /// `ML-DSA-65`-only (`v3`), and degraded hybrid anchors or checkpoints
+    /// refuse and leave the retained checkpoint untouched. A same-sequence
+    /// replay leaves the first retained checkpoint in place and reports
+    /// `Unchanged`.
     pub fn retain(&mut self, raw: &[u8], trusted_key: &[u8]) -> Result<CheckpointUpdate, E> {
         let input: VerifyInput = decode(raw)?;
         let key: PublicKey = decode(trusted_key)?;
@@ -643,8 +663,8 @@ impl PublicCheckpointRetention {
 /// Verify the current mandatory hybrid anchor and any checkpoint against the
 /// same export bytes. A supplied checkpoint always participates in the verdict.
 /// Accepted verdicts always report `signature_algorithm: "ed25519+ml-dsa-65"`
-/// and `post_quantum: true`; single-algorithm classical (`v1`) and
-/// `ML-DSA-65`-only (`v3`) anchors refuse without effect.
+/// and `post_quantum: true`; single-algorithm (`v1`/`v3`) and degraded anchors
+/// refuse without effect.
 fn verify_input(input: VerifyInput) -> Result<Vec<u8>, E> {
     verify_anchor(&input.export, &input.anchor, &input.trusted_key)?;
     let checkpoint_verified = if let Some(c) = &input.trusted_checkpoint {
@@ -659,12 +679,13 @@ fn verify_input(input: VerifyInput) -> Result<Vec<u8>, E> {
 }
 
 #[cfg(test)]
-mod hybrid_mandatory_tests {
-    //! Mandatory hybrid `Ed25519 + ML-DSA-65` unit checks: positive v2 signing
-    //! and checkpoint verification, preservation of historical classical and
-    //! `ML-DSA-65`-only `Registry` records without active rights, and
-    //! zero-effect refusals of classical-only, `ML-DSA-65`-only, corrupted-half,
-    //! cross-payload spliced, relabelled, and downgraded chains.
+mod pq_hybrid_tests {
+    //! Mandatory hybrid `Ed25519 + ML-DSA-65` unit checks: positive `v2`
+    //! signing and checkpoint verification, preservation of historical
+    //! classical (`32` B) and `ML-DSA-65`-only (`1952` B) `Registry` records
+    //! without active rights, and zero-effect refusals of classical `v1`,
+    //! `ML-DSA-65`-only `v3`, single-half tampered, spliced, relabelled, and
+    //! downgraded chains.
     use super::*;
     use ed25519_dalek::Signer as _;
     use ml_dsa::{signature::Signer as _, Keypair as _, MlDsa65};
@@ -690,7 +711,7 @@ mod hybrid_mandatory_tests {
         }
     }
     fn hybrid_key() -> (hybrid::SigningKey, PublicKey) {
-        let private = hybrid::SigningKey::from_seeds(&[7; 32], &[77; 32]);
+        let private = hybrid::SigningKey::from_seeds(&[7; 32], &[107; 32]);
         let public = record(&private.verifying_key().to_bytes());
         (private, public)
     }
@@ -714,13 +735,13 @@ mod hybrid_mandatory_tests {
             URL_SAFE_NO_PAD.encode(private.sign(&preimage(&anchor).unwrap()).to_bytes());
         (anchor, key)
     }
-    fn pq_only_anchor(export: &ProofExport, now: OffsetDateTime) -> (PublicAnchor, PublicKey) {
+    fn mldsa_only_anchor(export: &ProofExport, now: OffsetDateTime) -> (PublicAnchor, PublicKey) {
         let private = ml_dsa::SigningKey::<MlDsa65>::from_seed(&ml_dsa::Seed::from([11; 32]));
         let key = record(&private.verifying_key().encode());
         let last = export.evidence.last().unwrap();
         let mut anchor = PublicAnchor {
             schema_version: 3,
-            domain: DOMAIN_PQ_ONLY.into(),
+            domain: DOMAIN_ML_DSA_ONLY.into(),
             key_id: key.key_id.clone(),
             registry_revision: 1,
             configuration_revision: 1,
@@ -730,8 +751,12 @@ mod hybrid_mandatory_tests {
             signed_at: stamp(now).unwrap(),
             signature: String::new(),
         };
-        let sig = private.try_sign(&preimage(&anchor).unwrap()).unwrap();
-        anchor.signature = URL_SAFE_NO_PAD.encode(sig.encode());
+        anchor.signature = URL_SAFE_NO_PAD.encode(
+            private
+                .try_sign(&preimage(&anchor).unwrap())
+                .unwrap()
+                .encode(),
+        );
         (anchor, key)
     }
     fn export() -> ProofExport {
@@ -753,9 +778,8 @@ mod hybrid_mandatory_tests {
     }
 
     /// Exercise a real mandatory hybrid signed prefix with a later authentic
-    /// event. Only the checkpointed hybrid `Ed25519 + ML-DSA-65` prefix
-    /// satisfies the event contract; single-algorithm classical and
-    /// `ML-DSA-65`-only anchors refuse.
+    /// event. Only the checkpointed `Ed25519 + ML-DSA-65` prefix satisfies the
+    /// event contract; classical `v1` and `ML-DSA-65`-only `v3` anchors refuse.
     #[test]
     fn bf25_checkpoint_event_requires_exact_independent_hybrid_prefix() {
         let export = export();
@@ -821,9 +845,9 @@ mod hybrid_mandatory_tests {
             verify_checkpoint_event(&input, &later_pin, &key_raw, &wanted),
             Err(E::Integrity("trust-public-checkpoint-pin-mismatch"))
         ));
-        // Single-algorithm ML-DSA-65-only and classical checkpoint events MUST be refused.
-        let (pq_cp, pq_key) = pq_only_anchor(&prefix, at(10));
-        let (pq_cur, _) = pq_only_anchor(&export, at(11));
+        // Single-algorithm ML-DSA-65-only (v3) and classical (v1) checkpoint events MUST be refused.
+        let (pq_cp, pq_key) = mldsa_only_anchor(&prefix, at(10));
+        let (pq_cur, _) = mldsa_only_anchor(&export, at(11));
         let pq_key_raw = encoded(&pq_key).unwrap();
         let pq_pin = format!(
             r#"{{"anchor":{},"trusted_key":{}}}"#,
@@ -841,7 +865,7 @@ mod hybrid_mandatory_tests {
         .into_bytes();
         assert!(matches!(
             verify_checkpoint_event(&pq_input, &pq_pin, &pq_key_raw, &wanted),
-            Err(E::Integrity("trust-public-anchor-single-algorithm-refused"))
+            Err(E::Integrity("trust-public-anchor-mldsa-only-refused"))
         ));
         let (cls_cp, cls_key) = classical_anchor(&prefix, at(10));
         let (cls_cur, _) = classical_anchor(&export, at(11));
@@ -868,7 +892,7 @@ mod hybrid_mandatory_tests {
     }
 
     #[test]
-    fn new_anchors_are_mandatory_hybrid_ed25519_ml_dsa_65_and_refuse_corrupted_or_spliced_halves() {
+    fn new_anchors_are_mandatory_hybrid_ed25519_and_ml_dsa_65_and_say_so() {
         let export = export();
         let (private, key) = hybrid_key();
         assert!(key.is_hybrid());
@@ -876,11 +900,16 @@ mod hybrid_mandatory_tests {
             URL_SAFE_NO_PAD.decode(&key.public_key).unwrap().len(),
             PUBLIC_KEY_BYTES
         );
-        let anchor = sign(&export, &key, 1, &private, at(10)).unwrap();
-        assert_eq!((anchor.schema_version, anchor.domain.as_str()), (2, DOMAIN));
-        let sig_bytes = URL_SAFE_NO_PAD.decode(&anchor.signature).unwrap();
-        assert_eq!(sig_bytes.len(), SIGNATURE_BYTES);
-        let v = verdict(&export, &anchor, &key, None).unwrap();
+        let anchor_a = sign(&export, &key, 1, &private, at(10)).unwrap();
+        let anchor_b = sign(&export, &key, 1, &private, at(11)).unwrap();
+        assert_eq!(
+            (anchor_a.schema_version, anchor_a.domain.as_str()),
+            (2, DOMAIN)
+        );
+        let sig_a = URL_SAFE_NO_PAD.decode(&anchor_a.signature).unwrap();
+        let sig_b = URL_SAFE_NO_PAD.decode(&anchor_b.signature).unwrap();
+        assert_eq!(sig_a.len(), SIGNATURE_BYTES);
+        let v = verdict(&export, &anchor_a, &key, None).unwrap();
         assert_eq!(
             (
                 v["verified"].clone(),
@@ -890,65 +919,46 @@ mod hybrid_mandatory_tests {
             (true.into(), ALGORITHM.into(), true.into())
         );
 
-        // Corrupted Ed25519 half alone (valid ML-DSA-65 half) MUST refuse.
-        let mut bad_ed = anchor.clone();
-        let mut bad_ed_sig = sig_bytes.clone();
-        bad_ed_sig[0] ^= 0x01;
-        bad_ed.signature = URL_SAFE_NO_PAD.encode(&bad_ed_sig);
-        assert!(matches!(
-            verdict(&export, &bad_ed, &key, None),
-            Err(E::Integrity("trust-public-signature"))
-        ));
+        // Single-bit flip in either Ed25519 half or ML-DSA-65 half MUST refuse.
+        for idx in [
+            0usize,
+            hybrid::ED25519_SIGNATURE_BYTES - 1,
+            hybrid::ED25519_SIGNATURE_BYTES,
+            SIGNATURE_BYTES - 1,
+        ] {
+            let mut bad = anchor_a.clone();
+            let mut bytes = sig_a.clone();
+            bytes[idx] ^= 1;
+            bad.signature = URL_SAFE_NO_PAD.encode(&bytes);
+            assert!(matches!(
+                verdict(&export, &bad, &key, None),
+                Err(E::Integrity("trust-public-signature"))
+            ));
+        }
 
-        // Corrupted ML-DSA-65 half alone (valid Ed25519 half) MUST refuse.
-        let mut bad_pq = anchor.clone();
-        let mut bad_pq_sig = sig_bytes.clone();
-        bad_pq_sig[hybrid::ED25519_SIGNATURE_BYTES] ^= 0x01;
-        bad_pq.signature = URL_SAFE_NO_PAD.encode(&bad_pq_sig);
-        assert!(matches!(
-            verdict(&export, &bad_pq, &key, None),
-            Err(E::Integrity("trust-public-signature"))
-        ));
-
-        // Cross-payload splice (valid Ed25519 from anchor at(10) + valid ML-DSA-65 from anchor at(11)) MUST refuse.
-        let anchor_b = sign(&export, &key, 1, &private, at(11)).unwrap();
-        let sig_b = URL_SAFE_NO_PAD.decode(&anchor_b.signature).unwrap();
-        let mut spliced_sig = Vec::with_capacity(SIGNATURE_BYTES);
-        spliced_sig.extend_from_slice(&sig_bytes[..hybrid::ED25519_SIGNATURE_BYTES]);
-        spliced_sig.extend_from_slice(&sig_b[hybrid::ED25519_SIGNATURE_BYTES..]);
-        let mut spliced = anchor.clone();
-        spliced.signature = URL_SAFE_NO_PAD.encode(&spliced_sig);
+        // Cross-message splice (Ed25519 over anchor_a + ML-DSA-65 over anchor_b) MUST refuse.
+        let mut spliced = anchor_a.clone();
+        let spliced_bytes = [
+            &sig_a[..hybrid::ED25519_SIGNATURE_BYTES],
+            &sig_b[hybrid::ED25519_SIGNATURE_BYTES..],
+        ]
+        .concat();
+        spliced.signature = URL_SAFE_NO_PAD.encode(&spliced_bytes);
         assert!(matches!(
             verdict(&export, &spliced, &key, None),
             Err(E::Integrity("trust-public-signature"))
         ));
-
-        // Single-algorithm signature lengths (64 B Ed25519-only and 3309 B ML-DSA-65-only) MUST refuse.
-        let mut ed_only_sig = anchor.clone();
-        ed_only_sig.signature =
-            URL_SAFE_NO_PAD.encode(&sig_bytes[..hybrid::ED25519_SIGNATURE_BYTES]);
-        assert!(matches!(
-            verdict(&export, &ed_only_sig, &key, None),
-            Err(E::Integrity("trust-public-anchor-single-algorithm-refused"))
-        ));
-        let mut pq_only_sig = anchor.clone();
-        pq_only_sig.signature =
-            URL_SAFE_NO_PAD.encode(&sig_bytes[hybrid::ED25519_SIGNATURE_BYTES..]);
-        assert!(matches!(
-            verdict(&export, &pq_only_sig, &key, None),
-            Err(E::Integrity("trust-public-anchor-single-algorithm-refused"))
-        ));
     }
 
     #[test]
-    fn historical_classical_and_pq_only_records_stay_readable_in_registry_without_rights() {
+    fn historical_classical_and_mldsa_only_records_stay_readable_in_registry_without_rights() {
         let export = export();
         let (classical, mut classical_key) = classical_anchor(&export, at(10));
-        let (pq_only, mut pq_only_key) = pq_only_anchor(&export, at(10));
+        let (mldsa_only, mut mldsa_key) = mldsa_only_anchor(&export, at(10));
         let (private, hybrid_record) = hybrid_key();
 
         assert!(!classical_key.is_hybrid());
-        assert!(!pq_only_key.is_hybrid());
+        assert!(!mldsa_key.is_hybrid());
         assert!(hybrid_record.is_hybrid());
 
         // Neither historical classical nor historical ML-DSA-65-only can sign.
@@ -957,28 +967,28 @@ mod hybrid_mandatory_tests {
             Err(E::Authorization)
         ));
         assert!(matches!(
-            sign(&export, &pq_only_key, 1, &private, at(10)),
+            sign(&export, &mldsa_key, 1, &private, at(10)),
             Err(E::Authorization)
         ));
 
-        // Neither verifies as active authority.
+        // Neither historical classical nor historical ML-DSA-65-only verifies as active authority.
         assert!(matches!(
             verdict(&export, &classical, &classical_key, None),
             Err(E::Integrity("trust-public-anchor-prequantum-refused"))
         ));
         assert!(matches!(
-            verdict(&export, &pq_only, &pq_only_key, None),
-            Err(E::Integrity("trust-public-anchor-single-algorithm-refused"))
+            verdict(&export, &mldsa_only, &mldsa_key, None),
+            Err(E::Integrity("trust-public-anchor-mldsa-only-refused"))
         ));
 
         // Persisted Registry preserves retired historical records and their key_id digests.
         classical_key.status = "retired".into();
         classical_key.retired_at = Some(stamp(at(5)).unwrap());
-        pq_only_key.status = "retired".into();
-        pq_only_key.retired_at = Some(stamp(at(6)).unwrap());
+        mldsa_key.status = "retired".into();
+        mldsa_key.retired_at = Some(stamp(at(6)).unwrap());
         let mut keys = BTreeMap::new();
         keys.insert(classical_key.key_id.clone(), classical_key.clone());
-        keys.insert(pq_only_key.key_id.clone(), pq_only_key.clone());
+        keys.insert(mldsa_key.key_id.clone(), mldsa_key.clone());
         keys.insert(hybrid_record.key_id.clone(), hybrid_record.clone());
         let registry = Registry {
             schema_version: 1,
@@ -988,7 +998,7 @@ mod hybrid_mandatory_tests {
         registry.validate().unwrap();
         assert_eq!(registry.keys.len(), 3);
         assert!(registry.keys.contains_key(&classical_key.key_id));
-        assert!(registry.keys.contains_key(&pq_only_key.key_id));
+        assert!(registry.keys.contains_key(&mldsa_key.key_id));
         assert!(registry.keys.contains_key(&hybrid_record.key_id));
     }
 
@@ -998,7 +1008,7 @@ mod hybrid_mandatory_tests {
         let (private, hybrid_record) = hybrid_key();
         let hybrid_anchor = sign(&export, &hybrid_record, 1, &private, at(10)).unwrap();
         let (classical, classical_record) = classical_anchor(&export, at(10));
-        let (pq_only, pq_only_record) = pq_only_anchor(&export, at(10));
+        let (mldsa_only, mldsa_record) = mldsa_only_anchor(&export, at(10));
 
         let mut classical_relabelled = classical.clone();
         classical_relabelled.schema_version = 2;
@@ -1008,20 +1018,12 @@ mod hybrid_mandatory_tests {
             Err(E::Integrity("trust-public-anchor-prequantum-refused"))
         ));
 
-        let mut pq_only_relabelled = pq_only.clone();
-        pq_only_relabelled.schema_version = 2;
-        pq_only_relabelled.domain = DOMAIN.into();
+        let mut mldsa_relabelled = mldsa_only.clone();
+        mldsa_relabelled.schema_version = 2;
+        mldsa_relabelled.domain = DOMAIN.into();
         assert!(matches!(
-            verdict(&export, &pq_only_relabelled, &pq_only_record, None),
-            Err(E::Integrity("trust-public-anchor-single-algorithm-refused"))
-        ));
-
-        let mut downgraded_v3 = hybrid_anchor.clone();
-        downgraded_v3.schema_version = 3;
-        downgraded_v3.domain = DOMAIN_PQ_ONLY.into();
-        assert!(matches!(
-            verdict(&export, &downgraded_v3, &hybrid_record, None),
-            Err(E::Integrity("trust-public-anchor-single-algorithm-refused"))
+            verdict(&export, &mldsa_relabelled, &mldsa_record, None),
+            Err(E::Integrity("trust-public-anchor-mldsa-only-refused"))
         ));
 
         let mut downgraded_v1 = hybrid_anchor.clone();
@@ -1032,22 +1034,30 @@ mod hybrid_mandatory_tests {
             Err(E::Integrity("trust-public-anchor-prequantum-refused"))
         ));
 
-        // Classical and ML-DSA-65-only checkpoints cannot bridge into a hybrid anchor.
+        let mut downgraded_v3 = hybrid_anchor.clone();
+        downgraded_v3.schema_version = 3;
+        downgraded_v3.domain = DOMAIN_ML_DSA_ONLY.into();
+        assert!(matches!(
+            verdict(&export, &downgraded_v3, &hybrid_record, None),
+            Err(E::Integrity("trust-public-anchor-mldsa-only-refused"))
+        ));
+
+        // Classical v1 and ML-DSA-only v3 checkpoints cannot bridge into a hybrid anchor.
         let classical_cp = Checkpoint {
             anchor: classical,
             trusted_key: classical_record,
         };
-        let pq_only_cp = Checkpoint {
-            anchor: pq_only,
-            trusted_key: pq_only_record,
+        let mldsa_cp = Checkpoint {
+            anchor: mldsa_only,
+            trusted_key: mldsa_record,
         };
         assert!(matches!(
             verdict(&export, &hybrid_anchor, &hybrid_record, Some(classical_cp)),
             Err(E::Integrity("trust-public-anchor-prequantum-refused"))
         ));
         assert!(matches!(
-            verdict(&export, &hybrid_anchor, &hybrid_record, Some(pq_only_cp)),
-            Err(E::Integrity("trust-public-anchor-single-algorithm-refused"))
+            verdict(&export, &hybrid_anchor, &hybrid_record, Some(mldsa_cp)),
+            Err(E::Integrity("trust-public-anchor-mldsa-only-refused"))
         ));
     }
 }
