@@ -448,6 +448,33 @@ fn hamada_http_capabilities_auth_csrf_and_embedded_asset_identity() {
     service.close().unwrap();
 }
 
+/// The access policy lists these routes as read-only, so a write on them needs
+/// no right of its own. That holds only while the engine refuses every write:
+/// each one answers 405 here, for a caller the session and CSRF gates accept.
+#[test]
+fn read_only_routes_refuse_every_write() {
+    let f = WebFixture::new("read-only-routes-");
+    let service = NativeHttpService::open(&f.root, f.authority()).unwrap();
+    for path in [
+        "/api/v1/agent-logs/orchestration-signals",
+        "/api/v1/agent-logs/task-actions",
+        "/api/v1/agent-logs/task-review-files",
+        "/api/v1/late-decision/direct",
+        "/api/v1/late-decision/direct/events",
+        "/api/v1/late-decision/metrics",
+        "/api/v1/late-decision/revocation",
+        "/api/v1/late-decision/scope",
+        "/api/v1/late-decision/spiffe/status",
+        "/api/v1/late-decision/superseded",
+    ] {
+        for method in ["POST", "PUT", "PATCH", "DELETE"] {
+            let reply = service.handle(f.request(method, path, b"{}".to_vec())).unwrap();
+            assert_eq!(reply.response.status(), StatusCode::METHOD_NOT_ALLOWED, "{method} {path}");
+        }
+    }
+    service.close().unwrap();
+}
+
 #[test]
 fn hamada_http_superseded_list_read_and_non_closing_handoff() {
     let f = WebFixture::new("hamada-http-sup-");

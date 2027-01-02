@@ -170,6 +170,8 @@ L’API locale authentifiée expose `GET /api/v1/project-memory?q=texte` et
 `POST /api/v1/project-memory?action=OPERATION`. Les écritures HTTP suivent la
 session et le contrôle d’origine/CSRF existants. Les opérations de mémoire
 partagent la validation Go avec la CLI ; elles ne créent pas de nouveau rôle.
+Derrière le démon d'autorité, le catalogue demande `cockpit.read` et tout POST,
+aperçus compris, `missions.write` : le démon ne voit pas l'action demandée.
 
 Exemple d’admission, avec les identifiants et révision réellement lus dans le
 projet :

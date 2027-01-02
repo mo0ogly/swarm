@@ -429,3 +429,35 @@ et l'**agent utilisateur** court.
 - Limites : le run exerce sa propre paire moteur+démon isolée sous
   `.swarm-fixtures/` (jamais la base mission) ; la configuration réelle du
   démon installé n'est pas modifiée par la recette.
+
+## Droits des routes ajoutées depuis (2 janvier 2027)
+
+Seize routes de `swarm-web/src/service.rs` n'avaient pas de droit explicite : le
+test `unknown_mutation_is_unclassified_and_routes_are_reviewed` échouait, et la
+CI ne le jouait pas. Le démon ne voit que la méthode et le chemin, jamais la
+requête `?action=…`. Rôles de la politique livrée, niveau d'intégrité suffisant :
+
+| Route (`/api/v1/…`) | Méthodes du moteur | Droit avant | Droit après | Effet par rôle |
+|---|---|---|---|---|
+| `agent-logs/orchestration-signals`, `agent-logs/task-actions`, `agent-logs/task-review-files` | GET, HEAD | `cockpit.read` + `view.logs` | inchangé | aucun |
+| `late-decision/superseded`, `…/direct`, `…/direct/events`, `…/scope`, `…/metrics`, `…/revocation` | GET, HEAD | `cockpit.read` | inchangé | aucun |
+| `late-decision/spiffe/status` | GET, HEAD | `cockpit.read` | `settings.read` | **retiré** à `viewer` et `approver` |
+| `late-decision/superseded/read`, `…/direct/read` | POST, sans effet | `unclassified.write` | `missions.write` | **ouvert** à `operator` |
+| `late-decision/superseded/handoff`, `…/direct/handoff` | POST, écrit la boîte de réception | `unclassified.write` | `missions.write` | **ouvert** à `operator` |
+| `project-memory` | GET, HEAD : catalogue ; POST : aperçus, admission, remplacement, retrait, sélection | `cockpit.read` / `unclassified.write` | `cockpit.read` / `missions.write` | écriture **ouverte** à `operator` |
+| `late-decision/revocation/apply` | POST, change le titulaire d'une portée | `unclassified.write` | `unclassified.write`, par choix (`ADMIN_ONLY_WRITES`) | aucun |
+
+- `spiffe/status` renvoie la politique SPIFFE des réglages du moteur : même droit
+  que les réglages.
+- Les deux lectures `…/read` ne sont pas ouvertes aux comptes de lecture : la
+  garde du moteur compare un titulaire **déclaré par l'appelant**.
+- `revocation/apply` reste à l'administrateur : la signature est vérifiée avec
+  les clés publiques jointes à la requête, puis seul le **nom** de l'autorité est
+  comparé aux habilitations de la portée. À revoir quand les clés seront
+  épinglées côté serveur.
+- Un rôle personnalisé suit ses droits : celui qui a `missions.write` gagne les
+  cinq écritures ouvertes ; celui qui n'a que `unclassified.write` les perd.
+- Limite : une lecture non classée demande toujours `cockpit.read` seul, et le
+  test ne signale que les écritures sans droit.
+- Preuve : `tests/policy.rs` (rôle par rôle), joué par la CI, et recette
+  `tools/verification/recipes/authority-route-rights.json`.
