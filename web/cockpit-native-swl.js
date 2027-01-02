@@ -60,7 +60,8 @@
    try{view=validate(await read('/api/v1/swl-catalogue',{}));status.textContent='';render()}
    catch(error){
     view=null;status.textContent='';
-    const denied=error.status===403;
+    // Only the policy refusal is about rights: a lost session is an outage here.
+    const denied=error.code==='authority-policy-denied';
     body.replaceChildren(node('p',denied?tr('Lecture réservée aux personnes qui peuvent consulter les réglages du moteur.'):tr('Catalogue indisponible : ')+problem(error),denied?'notice info':'notice alert'));
     if(!denied){const again=button('Réessayer',()=>{status.tabIndex=-1;status.focus();load()});body.append(again)}
    }finally{pending=false}

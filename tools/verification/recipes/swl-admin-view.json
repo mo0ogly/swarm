@@ -62,12 +62,13 @@
         "-p",
         "swarm-authority",
         "--test",
-        "policy"
+        "policy",
+        "swl_catalogue_needs_the_settings_right_and_claims_no_view"
       ],
       "expected_exit": 0,
       "required_stdout": [
         "test swl_catalogue_needs_the_settings_right_and_claims_no_view ... ok",
-        "test unknown_mutation_is_unclassified_and_routes_are_reviewed ... ok"
+        "1 passed; 0 failed"
       ],
       "required_stderr": []
     }

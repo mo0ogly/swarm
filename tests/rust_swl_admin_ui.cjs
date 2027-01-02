@@ -3,7 +3,7 @@
  *
  * Started by rust_swl_admin.py --node, which owns the server and the project.
  * Four profiles: French and English, dark and light, desktop and mobile. The
- * refused right, the outage and the malformed reply are browser doubles: the
+ * refused right, the lost session, the outage and the malformed reply are browser doubles: the
  * server itself never produces them here. Screenshots are for a human look. */
 const assert=require('node:assert/strict'),path=require('node:path'),puppeteer=require('puppeteer');
 const {SWL_URL:url,SWL_COOKIE:cookie,SWL_OUTPUT:out,SWL_LISTED}=process.env,listed=JSON.parse(SWL_LISTED);
@@ -30,7 +30,9 @@ const profiles=[['fr','sombre',1360,900,fr],['en','etat',390,844,en],['fr','etat
    await page.focus('#swl-catalogue>summary');await page.keyboard.press('Enter');await page.waitForSelector('.swl-card');
    assert.deepEqual(await page.$$eval('.swl-tiles strong',l=>l.map(e=>Number(e.textContent))),[listed.length,count('attached'),count('replayed')]);
    assert.deepEqual(await cards(),listed.filter(m=>m.stage==='attached').map(m=>m.id));
-   assert.ok((await text()).includes(t.lite));await fits('1-list');
+   assert.ok((await text()).includes(t.lite));
+   const [status,lead]=await page.evaluate(()=>['.swl-status','.swl-body>p'].map(q=>{const r=document.createRange();r.selectNodeContents(document.querySelector(q));return r.getBoundingClientRect().left}));
+   assert.ok(Math.abs(status-lead)<=2,'the counter is aligned with the text: '+status+' / '+lead);await fits('1-list');
    // An attached mandatory module: no switch, and no claim about a model.
    await page.focus('[data-module=SWL_GW_HORS_PROJET]>summary');await page.keyboard.press('Enter');
    const gw=await page.$eval('[data-module=SWL_GW_HORS_PROJET]',e=>({open:e.open,text:e.textContent,inputs:e.querySelectorAll('input,select,button').length}));
@@ -46,7 +48,7 @@ const profiles=[['fr','sombre',1360,900,fr],['en','etat',390,844,en],['fr','etat
    assert.ok(await page.$$eval('#swl-catalogue :is(summary,button,input)',l=>l.filter(e=>e.checkVisibility()).every(e=>e.getBoundingClientRect().height>=44)),'touch targets');
    // Closing and opening again reads nothing more.
    await page.click('#swl-catalogue>summary');await page.click('#swl-catalogue>summary');assert.deepEqual(asked,['GET']);
-   for(const [n,reply,message]of [['3-denied',[403,'{"error":"authority-policy-no-grant"}'],t.denied],['4-down',[500,'{"error":"swl-document-invalid"}'],t.down],['5-malformed',[200,'{"schema_version":1,"modules":[]}'],t.down]]){
+   for(const [n,reply,message]of [['3-denied',[403,'{"error":"authority-policy-denied","action":"read","reason":"policy-no-grant"}'],t.denied],['3-session',[403,'web-access-refused'],t.down],['4-down',[500,'{"error":"swl-document-invalid"}'],t.down],['5-malformed',[200,'{"schema_version":1,"modules":[]}'],t.down]]){
     double=reply;await open();await page.click('#swl-catalogue>summary');await page.waitForSelector('#swl-catalogue .notice');
     assert.ok((await text()).includes(message),n);assert.deepEqual(await cards(),[]);await fits(n);
     const again=await page.$$eval('.swl-body button',l=>l.map(e=>e.textContent));assert.deepEqual(again,n==='3-denied'?[]:[t.retry]);

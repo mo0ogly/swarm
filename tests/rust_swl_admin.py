@@ -59,7 +59,7 @@ def run(binary, output, node):
         assert call(ROUTE, 200, method='HEAD') == b''
         assert b'web-method-refused' in call(ROUTE, 405, method='POST', body=b'{}')
         assert b'swl-query-invalid' in call(ROUTE + '?stage=attached', 400)
-        call(ROUTE, 401, session=False)
+        assert call(ROUTE, 403, session=False) == b'web-access-refused'
         checks.append('writes-parameters-and-missing-session-are-refused')
         if node:
             environment = {**os.environ, 'SWL_URL': 'http://' + server.address, 'SWL_COOKIE': server.cookie, 'SWL_OUTPUT': str(output),

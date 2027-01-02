@@ -1,7 +1,7 @@
 /* SWL_ catalogue in Administration: tokens only, both themes. */
 .swl-catalogue .swl-body{display:grid;gap:14px}
 .swl-catalogue :is(.swl-body p,.swl-status,dl,dd,ul){margin:0}
-.swl-catalogue .swl-status{min-height:1.5em;color:var(--wattson-texte-discret);font-size:13px}
+.swl-catalogue .swl-status{min-height:1.5em;padding:10px 15px 0;color:var(--wattson-texte-discret);font-size:13px}
 .swl-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));padding:0;border-block:1px solid var(--wattson-ligne);list-style:none}
 .swl-tiles li{display:grid;padding:12px 16px 12px 0}
 .swl-tiles strong{font:600 26px/1.2 Georgia,serif;color:var(--wattson-titre)}
