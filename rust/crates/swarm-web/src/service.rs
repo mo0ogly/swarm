@@ -36,6 +36,7 @@ mod lifecycle_inventory;
 mod mission;
 mod cockpit_read;
 mod observer;
+mod swl;
 mod work_budget;
 mod work_resume;
 mod agent_logs;
@@ -167,6 +168,9 @@ pub enum HttpServiceError {
     /// Typed `SWARM-APEX-HAMADA-R1` relay, revocation, or metrics failure.
     #[cfg(target_os = "linux")]
     LateDecision(Box<swarm_engine::LateDecisionError>),
+    /// The SWL_ catalogue compiled into this binary is invalid: a server fault,
+    /// never an empty catalogue nor a fault of the reader. Cause retained.
+    SwlCatalogue(Box<swarm_engine::SwlCatalogueError>),
     /// Structured 409 Conflict JSON body (e.g. durable R4 revocation conflict)
     /// preserved alongside the typed conflict code without mutating mandate state.
     #[cfg(target_os = "linux")]
@@ -269,6 +273,7 @@ impl HttpServiceError {
             Self::Protection(e) => e.code(),
             Self::Projection(_) | Self::Json(_) => "web-document-invalid",
             Self::ResponseJson(_) => "web-response-encoding",
+            Self::SwlCatalogue(e) => e.code(),
             Self::Model(_) => "web-model-encoding",
             Self::Request(_) => "web-request-encoding",
             Self::Root { cause, .. } => cause.code(),
@@ -668,6 +673,7 @@ impl HttpServiceError {
                 _ => StatusCode::INTERNAL_SERVER_ERROR,
             },
             Self::ResponseJson(_) | Self::HeaderEncoding(_)
+            | Self::SwlCatalogue(_)
             | Self::Model(_)
             | Self::Request(_)
             | Self::Close { .. }
@@ -709,6 +715,7 @@ impl Error for HttpServiceError {
             Self::Protection(e) => Some(e),
             Self::Projection(e) => Some(e),
             Self::Json(e) | Self::ResponseJson(e) => Some(e),
+            Self::SwlCatalogue(e) => Some(e.as_ref()),
             Self::LoginEncoding(e) => Some(e),
             Self::HeaderEncoding(e) => Some(e),
             Self::Model(e) => Some(e),
@@ -1524,6 +1531,7 @@ impl NativeHttpService {
             "/api/v1/observer/advice" | "/api/v1/logs/observer/advice" => self.observer_advice(request, peer_closed),
             "/api/v1/observer/feedback" | "/api/v1/logs/observer/feedback" => self.observer_feedback(request),
             "/api/v1/observer/knowledge" => self.observer_knowledge(request),
+            "/api/v1/swl-catalogue" => swl::catalogue(request),
             "/api/v1/work-budget" => self.work_budget_route(work_budget::Operation::Show,request),
             "/api/v1/work-budget/preview" => self.work_budget_route(work_budget::Operation::Preview,request),
             "/api/v1/work-budget/apply" => self.work_budget_route(work_budget::Operation::Apply,request),

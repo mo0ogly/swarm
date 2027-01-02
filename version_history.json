@@ -7,6 +7,10 @@
     },
     "items": [
       {
+        "fr": "Administration : nouveau catalogue des scénarios (SWL), en lecture seule. Il montre pour chaque scénario repris de Swarm-Lite son type, son étape, son contrôle, ses codes de refus, ses preuves et ses limites, avec recherche et filtres. La route `GET /api/v1/swl-catalogue` rend le même document que `swarm-rust swl list --json` et demande le droit de consulter les réglages. Rien n’est activé et aucun test n’est lancé depuis cette page.",
+        "en": "Administration: new read-only scenario catalogue (SWL). For each scenario carried over from Swarm-Lite it shows the kind, stage, control, refusal codes, evidence and limits, with a search and filters. The route `GET /api/v1/swl-catalogue` returns the same document as `swarm-rust swl list --json` and needs the right to read the settings. This page activates nothing and runs no test."
+      },
+      {
         "fr": "Observateur : sur une grosse mission, l’analyse ne relit plus la mission entière pour chaque agent. Davantage de causes enregistrées reçoivent un verdict : tâche jamais lancée, résultat à valider, limite atteinte, arrêt demandé, redémarrage, revue non favorable. Une cause inconnue reste « non établi ».",
         "en": "Observer: on a large mission, the analysis no longer reads the whole mission again for each agent. More recorded causes receive a verdict: task never started, result to validate, limit reached, stop requested, restart, unfavourable review. An unknown cause stays \"not established\"."
       },

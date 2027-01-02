@@ -20,6 +20,8 @@
     "web/cockpit-native-observer-kit.js",
     "web/cockpit-native-observer-learning.js",
     "web/cockpit-observer.css",
+    "web/cockpit-native-swl.js",
+    "web/cockpit-swl.css",
     "tests/rust_observer.py",
     "tests/rust_observer_ui.cjs",
     "tools/verification/build_storage.py",

@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "id": "swl-admin-view",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/*/Cargo.toml",
+    "rust/crates/*/build.rs",
+    "rust/crates/*/src/**/*",
+    "rust/crates/*/config/*.json",
+    "rust/crates/swarm-authority/tests/policy.rs",
+    "version_history.json",
+    "locales/en.json",
+    "scripts/i18n/build.cjs",
+    "web/**/*",
+    "frontend/engine-settings/*",
+    "tests/rust_swl_admin.py",
+    "tests/rust_swl_admin_ui.cjs",
+    "docs/plans/actions-confiance/SWL-SERIE-APEX-INDEX.md",
+    "docs/en/plans/actions-confiance/SWL-SERIES-APEX-INDEX.md",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tools/verification/recipe.py",
+    "tools/verification/recipes/swl-admin-view.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "swl-route",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-web",
+        "--lib",
+        "service::swl::"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test service::swl::tests::read_returns_every_declared_module_and_its_evidence ... ok",
+        "test service::swl::tests::writes_and_parameters_are_refused ... ok",
+        "test service::swl::tests::an_invalid_catalogue_is_a_server_failure_with_its_cause ... ok",
+        "3 passed; 0 failed"
+      ],
+      "required_stderr": []
+    },
+    {
+      "id": "swl-right",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-authority",
+        "--test",
+        "policy"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test swl_catalogue_needs_the_settings_right_and_claims_no_view ... ok",
+        "test unknown_mutation_is_unclassified_and_routes_are_reviewed ... ok"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

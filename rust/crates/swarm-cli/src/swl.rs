@@ -3,7 +3,7 @@ use crate::{json_bytes, write_output, Arguments, CliError};
 use serde::Serialize;
 use serde_json::json;
 use std::io::Write;
-use swarm_engine::{swl_catalogue, swl_catalogue_sha256, SwlLiteState, SwlModule, SwlStage, SwlSwarmState};
+use swarm_engine::{swl_catalogue, swl_catalogue_sha256, swl_listing, SwlLiteState, SwlModule, SwlStage, SwlSwarmState};
 
 /// Wire word of a closed enumeration, as it appears in the catalogue.
 fn wire(value: impl Serialize) -> Result<String, CliError> {
@@ -72,7 +72,7 @@ pub(crate) fn execute(a: &Arguments, out: &mut dyn Write) -> Result<u8, CliError
     let catalogue = swl_catalogue().map_err(refused)?;
     let english = a.language == "en";
     let bytes = match words.as_slice() {
-        ["list"] if a.json => json_bytes(&json!({"schema_version": 1, "catalogue_sha256": swl_catalogue_sha256(), "modules": catalogue.modules})).map_err(CliError::Output)?,
+        ["list"] if a.json => json_bytes(&swl_listing().map_err(refused)?).map_err(CliError::Output)?,
         ["list"] => {
             let mut text = String::new();
             for m in &catalogue.modules {

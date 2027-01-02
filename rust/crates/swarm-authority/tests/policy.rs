@@ -286,6 +286,23 @@ fn observer_log_analysis_requires_the_log_view() {
     assert_eq!(classify_permission("POST", "/api/v1/observer/knowledge"), "settings.write");
 }
 
+/// The SWL_ catalogue is Admin content behind the settings right. It claims no
+/// view: converting an older policy must not hand Administration to a reader.
+#[test]
+fn swl_catalogue_needs_the_settings_right_and_claims_no_view() {
+    assert_eq!(classify_permission("GET", "/api/v1/swl-catalogue"), "settings.read");
+    assert_eq!(classify_permission("POST", "/api/v1/swl-catalogue"), "settings.write");
+    assert_eq!(view_permission("/api/v1/swl-catalogue"), None);
+    let (shipped, none) = (Policy::installation().unwrap(), BTreeMap::new());
+    for (role, allowed) in [("viewer", false), ("approver", false), ("operator", true), ("admin", true)] {
+        let groups = vec![role.to_owned()];
+        let reads_settings = decide(&shipped, &subject(&groups, 3, &none), "GET", "/api/v1/native-settings").allowed;
+        let d = decide(&shipped, &subject(&groups, 3, &none), "GET", "/api/v1/swl-catalogue");
+        assert_eq!(d.allowed, reads_settings, "{role}: same right as the settings");
+        assert_eq!(d.allowed, allowed, "{role}: {d:?}");
+    }
+}
+
 /// Corrections use ordinary mission mutation rights, never the unknown-route grant.
 #[test]
 fn operator_correction_route_uses_existing_mission_permission() {
