@@ -8,8 +8,8 @@
 const assert=require('node:assert/strict'),path=require('node:path'),puppeteer=require('puppeteer');
 const {SWL_URL:url,SWL_COOKIE:cookie,SWL_OUTPUT:out,SWL_LISTED}=process.env,listed=JSON.parse(SWL_LISTED);
 const count=stage=>listed.filter(m=>m.stage===stage).length;
-const fr={title:'Catalogue des scénarios (SWL)',shown:'scénarios affichés',lite:'Une mesure faite dans Swarm-Lite ne prouve rien pour Swarm.',untested:'n’est pas mesuré',always:'ne se désactive pas',unbuilt:'Pas encore construit.',denied:'Lecture réservée',down:'Catalogue indisponible',retry:'Réessayer'};
-const en={title:'Scenario catalogue (SWL)',shown:'scenarios shown',lite:'A measure made in Swarm-Lite proves nothing for Swarm.',untested:'is not measured',always:'cannot be turned off',unbuilt:'Not built yet.',denied:'Only people who can read',down:'Catalogue unavailable',retry:'Try again'};
+const fr={title:'Catalogue des scénarios (SWL)',shown:'scénarios affichés',lite:'Une mesure faite dans Swarm-Lite ne prouve rien pour Swarm.',untested:'n’est pas mesuré',always:'ne se désactive pas',planned:'Contrôle obligatoire prévu',active:'toujours actif',unbuilt:'Pas encore construit.',denied:'Lecture réservée',down:'Catalogue indisponible',retry:'Réessayer'};
+const en={title:'Scenario catalogue (SWL)',shown:'scenarios shown',lite:'A measure made in Swarm-Lite proves nothing for Swarm.',untested:'is not measured',always:'cannot be turned off',planned:'Planned mandatory control',active:'always on',unbuilt:'Not built yet.',denied:'Only people who can read',down:'Catalogue unavailable',retry:'Try again'};
 const profiles=[['fr','sombre',1360,900,fr],['en','etat',390,844,en],['fr','etat',320,740,fr],['en','sombre',1024,800,en]];
 (async()=>{
  const browser=await puppeteer.launch({headless:true,executablePath:process.env.CHROME_BIN||'/opt/google/chrome/chrome',args:['--no-sandbox'],userDataDir:path.join(out,'browser')});
@@ -41,6 +41,9 @@ const profiles=[['fr','sombre',1360,900,fr],['en','etat',390,844,en],['fr','etat
    assert.ok(gw.open&&gw.text.includes(t.untested)&&gw.text.includes(t.always)&&gw.text.includes('agent-execution-workspace-witness-required'));assert.equal(gw.inputs,0);await fits('2-module');
    await page.click('[data-filter=all]');assert.deepEqual(await cards(),listed.map(m=>m.id));
    assert.equal(await page.$eval('[data-filter=all]',e=>e.getAttribute('aria-pressed')),'true');
+   // The catalogue includes a mandatory candidate with no attached control.
+   const planned=await page.$eval('[data-module=SWL_P002_SECOND_ENVOI]',e=>e.textContent);
+   assert.ok(planned.includes(t.planned)&&!planned.includes(t.active)&&!planned.includes(t.always));
    // Search ignores accents and case, and reaches refusal codes.
    await page.type('.swl-search input','SWL_P109_FAUSSE');assert.deepEqual(await cards(),['SWL_P109_FAUSSE_FIN']);
    assert.ok((await page.$eval('.swl-card',e=>e.textContent)).includes(t.unbuilt));assert.ok((await page.$eval('.swl-status',e=>e.textContent)).startsWith('1 / '+listed.length));

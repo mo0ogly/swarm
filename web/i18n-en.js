@@ -7808,6 +7808,7 @@ globalThis.SwarmEnglish = {
   "Lecture réservée aux personnes qui peuvent consulter les réglages du moteur.": "Only people who can read the engine settings can see this.",
   "État dans Swarm-Lite": "State in Swarm-Lite",
   "Non décidé": "Undecided",
+  "Contrôle obligatoire prévu": "Planned mandatory control",
   "Obligatoire, toujours actif": "Mandatory, always on",
   "Optionnel": "Optional",
   "Pas encore construit.": "Not built yet.",

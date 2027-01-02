@@ -82,14 +82,16 @@ In the cockpit, **Administration → Scenario catalogue (SWL)** shows the module
 |---|---|
 | Route | `GET /api/v1/swl-catalogue`, same document as `swl list --json` |
 | Right | `settings.read`, like the other settings. Without it, the page explains the refusal |
-| Write | refused, `web-method-refused` (405) |
+| Write | once admitted, the request reaches the route, which returns `web-method-refused` (405) |
 | Address parameter | refused, `swl-query-invalid` (400) |
 | Invalid embedded catalogue | server failure (500) with its code, never an empty list |
 | Reading | at the first opening only; a failure stays visible with "Try again" |
 
 The page activates nothing and runs no recipe. "Attached" states a declared control and recipe, not a test passed on this machine. An optional module without a setting is shown as "Not built yet".
 
-The route depends on no `view.*` view: converting older policies would otherwise give the Administration page to every role that reads the cockpit.
+For a mandatory candidate, “Planned mandatory control” describes a requirement. The entry makes no claim that the control is active. Once the control is attached, the entry explains that it stays active and cannot be turned off.
+
+The authority requires `settings.read` for GET and HEAD. The `view.admin` permission governs navigation. The route adds no `view.*` requirement and leaves the conversion of older policies unchanged. The authority may refuse the request before it reaches the route.
 
 Verification: recipe `swl-admin-view`, then, with the built program, `tests/rust_swl_admin.py --binary BINARY --output FRESH_FOLDER --node node`.
 

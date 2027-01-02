@@ -82,14 +82,16 @@ Dans le cockpit, **Administration → Catalogue des scénarios (SWL)** affiche l
 |---|---|
 | Route | `GET /api/v1/swl-catalogue`, même document que `swl list --json` |
 | Droit | `settings.read`, comme les autres réglages. Sans ce droit, la page explique le refus |
-| Écriture | refusée, `web-method-refused` (405) |
+| Écriture | après admission, la route refuse la méthode avec `web-method-refused` (405) |
 | Paramètre d'adresse | refusé, `swl-query-invalid` (400) |
 | Catalogue embarqué invalide | panne du serveur (500) avec son code, jamais une liste vide |
 | Lecture | à la première ouverture seulement ; une panne reste affichée avec « Réessayer » |
 
 La page n'active rien et ne lance aucune recette. « Rattaché » indique un contrôle et une recette déclarés, pas un test réussi sur cette machine. Un module optionnel sans réglage est affiché « Pas encore construit ».
 
-La route ne dépend d'aucune vue `view.*` : la conversion des anciennes politiques donnerait sinon la page Administration à tout rôle qui lit le cockpit.
+Pour un candidat obligatoire, « Contrôle obligatoire prévu » indique une exigence. Sa fiche ne dit pas que ce contrôle est actif. Une fois le contrôle rattaché, la fiche précise qu’il reste actif et ne peut pas être désactivé.
+
+L’Autorité exige `settings.read` pour GET et HEAD. Le droit `view.admin` régit la navigation. La route n’ajoute aucune condition `view.*` et la conversion des anciennes politiques reste inchangée. L’Autorité peut refuser la requête avant qu’elle atteigne la route.
 
 Vérification : recette `swl-admin-view`, puis, avec le programme construit, `tests/rust_swl_admin.py --binary BINAIRE --output DOSSIER_NEUF --node node`.
 

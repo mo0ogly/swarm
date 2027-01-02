@@ -27,8 +27,15 @@
   none:()=>tr('Aucune preuve.'),
   tested:()=>tr('Recette sans modèle. L’effet sur un modèle n’est pas mesuré.'),
   replayed:m=>tr('Rejoué avec un modèle. Reçu : ')+(m.swarm.receipt||'')};
- /** An optional module without a setting cannot be tuned yet: say so. */
- const setting=m=>m.setting||(m.kind==='mandatory'?tr('Aucun : ce contrôle ne se désactive pas.'):m.kind==='optional'?tr('Pas encore construit.'):tr('Aucun'));
+ /** The candidate stage makes a mandatory control a requirement for later attachment. */
+ const planned=m=>m.kind==='mandatory'&&m.stage==='candidate';
+ /** Report the declared setting without suggesting a candidate is active. */
+ function setting(m){
+  if(m.setting)return m.setting;
+  if(m.kind==='optional')return tr('Pas encore construit.');
+  if(m.kind==='mandatory'&&!planned(m))return tr('Aucun : ce contrôle ne se désactive pas.');
+  return tr('Aucun');
+ }
 
  /** One module, closed: its name and stage. Opened: control, evidence, limits. */
  function card(m){
@@ -36,7 +43,7 @@
   const stage=node('span',tr(STAGES[m.stage]),'observer-badge '+(m.stage==='candidate'?'swl-candidate':'tone-info'));
   summary.append(node('span',pick(m.title),'swl-title'),stage,node('code',m.id));
   const fact=(name,value,code)=>{const dd=node('dd');for(const text of [value].flat())dd.append(node(code?'code':'p',text));facts.append(node('dt',tr(name)),dd)};
-  fact('Type',tr(KINDS[m.kind]));
+  fact('Type',planned(m)?tr('Contrôle obligatoire prévu'):tr(KINDS[m.kind]));
   fact('Cas d’origine dans Swarm-Lite',m.origin.case+(m.origin.anomaly?' · '+m.origin.anomaly:''));
   fact('État dans Swarm-Lite',LITE[m.lite.state](m));
   fact('Preuve dans Swarm',SWARM[m.swarm.state](m));
