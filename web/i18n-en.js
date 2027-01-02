@@ -7546,7 +7546,7 @@ globalThis.SwarmEnglish = {
   "Lecture des refus post-relais refusée.": "Post-relay refusal list refused.",
   "Lecture réservée au titulaire actif vérifié par la barrière de bail.": "Read restricted to the active holder verified by the lease fence.",
   "Lecture seule du magasin de relais (ne crée aucun fichier).": "Read-only relay store lookup (creates no files).",
-  "Les refus tardifs natifs appliquent la barrière de bail du planificateur (sans signature cryptographique) ; les révocations signées et les métriques s’appuient sur le magasin de relais local post-quantique strict (ML-DSA-65). Aucune clôture n’est appliquée depuis cet écran.": "Native late refusals enforce the planner lease fence (without cryptographic signatures); signed revocations and metrics use the strict post-quantum local relay store (ML-DSA-65). No scope closure is applied from this screen.",
+  "Les refus tardifs natifs appliquent la barrière de bail du planificateur (sans signature cryptographique) ; les révocations signées et les métriques s’appuient sur le magasin de relais local hybride obligatoire (Ed25519 + ML-DSA-65). Aucune clôture n’est appliquée depuis cet écran.": "Native late refusals enforce the planner lease fence (without cryptographic signatures); signed revocations and metrics use the mandatory hybrid local relay store (Ed25519 + ML-DSA-65). No scope closure is applied from this screen.",
   "Lire la pièce vérifiée": "Read verified piece",
   "Livraison initiale": "Initial delivery",
   "Magasin de relais non initialisé : aucune métrique calculée.": "Relay store not initialized: no metrics computed.",

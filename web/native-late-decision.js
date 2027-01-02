@@ -51,7 +51,7 @@
   const card=el('article',undefined,'engine-settings-admin');
   card.dataset.lateDecisionAdmin='';
   const heading=el('h3','Décisions tardives, révocation et relais');
-  const intro=el('p','Les refus tardifs natifs appliquent la barrière de bail du planificateur (sans signature cryptographique) ; les révocations signées et les métriques s’appuient sur le magasin de relais local post-quantique strict (ML-DSA-65). Aucune clôture n’est appliquée depuis cet écran.');
+  const intro=el('p','Les refus tardifs natifs appliquent la barrière de bail du planificateur (sans signature cryptographique) ; les révocations signées et les métriques s’appuient sur le magasin de relais local hybride obligatoire (Ed25519 + ML-DSA-65). Aucune clôture n’est appliquée depuis cet écran.');
 
   // 1. Superseded native planning refusals (metadata only).
   const listSection=el('section');

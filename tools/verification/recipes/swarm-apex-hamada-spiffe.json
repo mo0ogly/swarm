@@ -6,6 +6,7 @@
     "rust/Cargo.lock",
     ".cargo/config.toml",
     ".cargo/storage-policy.json",
+    "rust/crates/swarm-hybrid-signature/**/*",
     "rust/crates/swarm-identity-contract/**/*",
     "rust/crates/swarm-wire-json/**/*",
     "rust/crates/swarm-engine/Cargo.toml",
@@ -80,8 +81,8 @@
       ],
       "expected_exit": 0,
       "required_stdout": [
-        "hamada_spiffe_strict_pq_x509_svid_mandate_refusal_and_post_expiry_audit",
-        "hamada_spiffe_strict_pq_jwt_svid_and_r4_revocation_order",
+        "hamada_spiffe_hybrid_x509_svid_mandate_refusal_and_post_expiry_audit",
+        "hamada_spiffe_hybrid_jwt_svid_and_r4_revocation_order",
         "hamada_spiffe_sqlite_v2_to_v3_additive_migration_and_readonly_compat",
         "hamada_spiffe_workload_api_grpc_uds_streaming_and_security_guards",
         "4 passed; 0 failed"

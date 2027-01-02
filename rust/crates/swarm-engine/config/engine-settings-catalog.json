@@ -1543,10 +1543,10 @@
   },
   {
    "name": "spiffe_federation_enabled",
-   "label": "Fédération SPIFFE — activation (post-quantique strict ML-DSA-65)",
+   "label": "Fédération SPIFFE — activation (hybride obligatoire Ed25519 + ML-DSA-65)",
    "unit": "choice",
    "nullable": false,
-   "help": "Active ou désactive l’authentification fédérée SPIFFE/SVID post-quantique stricte ML-DSA-65 (FIPS 204), sans pré-quantique ni hybride Ed25519. Désactivée par défaut (fail-closed) ; ne confère aucun droit métier de clôture, lecture ou révocation sans mandat actif.",
+   "help": "Active ou désactive l’authentification fédérée SPIFFE/SVID hybride obligatoire Ed25519 + ML-DSA-65 (FIPS 204), vérifiant les deux signatures sur les mêmes octets avec séparation de domaine et refusant tout mono-algorithme Ed25519 seul ou ML-DSA-65 seul. Désactivée par défaut (fail-closed) ; ne confère aucun droit métier de clôture, lecture ou révocation sans mandat actif.",
    "introduced_schema_version": 57,
    "choices": [
     {

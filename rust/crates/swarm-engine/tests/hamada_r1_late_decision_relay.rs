@@ -2,9 +2,9 @@
 //! (lots A1, A2, A3, and A4).
 //!
 //! Covers:
-//! - A1: Local pinned strict post-quantum cryptographic identity (`ML-DSA-65`),
+//! - A1: Local pinned mandatory hybrid cryptographic identity (`Ed25519 + ML-DSA-65`),
 //!   separation between SHA3-512 content digest, authorship, freshness, and
-//!   current scope closure authority (aligned with strict post-quantum SPIFFE `_LD 11`).
+//!   current scope closure authority (aligned with mandatory hybrid SPIFFE `_LD 11`).
 //! - A2: Valid control closure, accepted replay (zero duplicate business effect),
 //!   durable post-relay refusal persisted outside any rolled-back closure
 //!   transaction, repeated presentation of refused proposal (`ReplayRefused`),
@@ -41,7 +41,7 @@ use swarm_engine::{
     REVOCATION_ORDER_SCHEMA_VERSION,
 };
 use swarm_engine::{
-    PinnedPrincipalKeyWire, PqSigningKey as SigningKey, SignedRevocationOrderWire,
+    HybridSigningKey as SigningKey, PinnedPrincipalKeyWire, SignedRevocationOrderWire,
 };
 
 /// Independent external business recipient ledger kept completely outside the
@@ -84,7 +84,7 @@ impl BusinessRecipient for IndependentRecipientLedger {
 }
 
 /// Independent deputy inbox simulator supporting:
-/// - normal delivery + signed strict `ML-DSA-65` receipt,
+/// - normal delivery + signed mandatory hybrid `Ed25519 + ML-DSA-65` receipt,
 /// - drop BEFORE deputy receives the piece (resume must deliver once),
 /// - drop AFTER deputy receives the piece before receipt reaches engine
 ///   (reconciliation must recover the existing receipt with zero duplicate delivery).
@@ -158,7 +158,7 @@ impl DeputyInboxWitness for SimulatedDeputyInbox {
 }
 
 fn key(seed: u8) -> SigningKey {
-    SigningKey::from_seed(&[seed; 32])
+    SigningKey::from_master_seed(&[seed; 32])
 }
 
 fn setup_registry() -> (LocalIdentityRegistry, SigningKey, SigningKey, SigningKey) {
@@ -287,7 +287,7 @@ fn hamada_a1_local_identity_digest_signature_freshness_and_authority_separation(
     ));
     assert_eq!(recipient.closure_count("work-a1", "scope-1"), 0);
 
-    // 3. Valid strict ML-DSA-65 signature from known local principal WITHOUT authority -> refused
+    // 3. Valid mandatory hybrid Ed25519+ML-DSA-65 signature from known local principal WITHOUT authority -> refused
     //    (verified identity != business right to close).
     let p_unauthorized = make_proposal(
         "prop-a1-unauth",
@@ -1738,7 +1738,7 @@ fn hamada_r4_revocation_order_duplicate_policy_conflict_authority_and_late_propo
         assert_eq!(version, LATE_DECISION_STORE_SCHEMA_VERSION);
     }
 
-    // 1. Setup local strict ML-DSA-65 identities: old holder, deputy, outsider, and dedicated revocation authority.
+    // 1. Setup local mandatory hybrid Ed25519+ML-DSA-65 identities: old holder, deputy, outsider, and dedicated revocation authority.
     let (mut registry, old_key, deputy_key, outsider_key) = setup_registry();
     let authority_key = key(55);
     let second_deputy_key = key(66);
@@ -2237,31 +2237,31 @@ fn hamada_r4_revocation_order_duplicate_policy_conflict_authority_and_late_propo
 }
 
 #[test]
-fn hamada_strict_pq_refuses_classical_hybrid_and_degraded_chains_without_effect() {
+fn hamada_hybrid_mandatory_refuses_single_alg_corrupted_half_and_spliced_chains() {
     let tmp = tempfile::tempdir().expect("isolated temp dir");
     let path = db_path(&tmp);
     let (mut registry, old_key, deputy_key, _outsider_key) = setup_registry();
     let authority_key = key(77);
     registry
         .register(
-            LocalPrincipalIdentity::new("rev-auth-pq", authority_key.verifying_key()).unwrap(),
+            LocalPrincipalIdentity::new("rev-auth-hyb", authority_key.verifying_key()).unwrap(),
         )
         .unwrap();
 
     let mut store = LateDecisionRelayStore::open(&path).unwrap();
     let mut recipient = IndependentRecipientLedger::default();
     store
-        .register_scope("work-pq", "scope-pq", "holder-old", 1, 1, true)
+        .register_scope("work-hyb", "scope-hyb", "holder-old", 1, 1, true)
         .unwrap();
     store
-        .grant_revocation_authority("work-pq", "scope-pq", "rev-auth-pq", "2026-12-28T10:00:00Z")
+        .grant_revocation_authority("work-hyb", "scope-hyb", "rev-auth-hyb", "2026-12-28T10:00:00Z")
         .unwrap();
 
-    // 1. Wire key refusal: classical Ed25519 (32 B), hybrid ed25519+ml-dsa-65 (1984 B),
+    // 1. Wire key refusal: classical Ed25519-only (32 B), ML-DSA-65-only (1952 B),
     //    and degraded/truncated keys MUST all refuse with zero state change.
     for (label, raw_key, expected_code) in [
-        ("classical-ed25519-32b", vec![0x11u8; 32], "local-pq-hybrid-or-classical-refused"),
-        ("hybrid-ed25519-mldsa65-1984b", vec![0x22u8; 1984], "local-pq-hybrid-or-classical-refused"),
+        ("classical-ed25519-32b", vec![0x11u8; 32], "local-hybrid-single-algorithm-refused"),
+        ("ml-dsa-65-only-1952b", vec![0x22u8; 1952], "local-hybrid-single-algorithm-refused"),
         ("degraded-truncated-1000b", vec![0x33u8; 1000], "identity-key-invalid"),
     ] {
         let wire = PinnedPrincipalKeyWire {
@@ -2275,13 +2275,15 @@ fn hamada_strict_pq_refuses_classical_hybrid_and_degraded_chains_without_effect(
         );
     }
 
-    // 2. Proposal refusal: classical (64 B), hybrid (3373 B), and degraded/truncated (512 B)
-    //    signatures MUST be refused with ZERO business closure and ZERO piece handover.
-    let evidence = b"pq-strict-evidence-bytes";
+    // 2. Proposal refusal: classical-only (64 B), ML-DSA-65-only (3309 B),
+    //    corrupted Ed25519 half alone, corrupted ML-DSA-65 half alone,
+    //    cross-payload spliced halves, and truncated (512 B) signatures MUST
+    //    all be refused with ZERO business closure and ZERO piece handover.
+    let evidence = b"hybrid-mandatory-evidence-bytes";
     let base_prop = make_proposal(
-        "prop-pq-base",
-        "work-pq",
-        "scope-pq",
+        "prop-hyb-base",
+        "work-hyb",
+        "scope-hyb",
         "holder-old",
         1,
         1,
@@ -2289,9 +2291,66 @@ fn hamada_strict_pq_refuses_classical_hybrid_and_degraded_chains_without_effect(
         "2026-12-28T12:00:00Z",
         &old_key,
     );
+    let prop_other = make_proposal(
+        "prop-hyb-other",
+        "work-hyb",
+        "scope-hyb",
+        "holder-old",
+        1,
+        1,
+        evidence,
+        "2026-12-28T12:05:00Z",
+        &old_key,
+    );
+    let valid_for_ed_flip = make_proposal(
+        "prop-ed-corrupted",
+        "work-hyb",
+        "scope-hyb",
+        "holder-old",
+        1,
+        1,
+        evidence,
+        "2026-12-28T12:00:00Z",
+        &old_key,
+    );
+    let mut ed_flipped_sig = valid_for_ed_flip.signature_bytes.clone();
+    ed_flipped_sig[0] ^= 0x01;
+
+    let valid_for_pq_flip = make_proposal(
+        "prop-pq-corrupted",
+        "work-hyb",
+        "scope-hyb",
+        "holder-old",
+        1,
+        1,
+        evidence,
+        "2026-12-28T12:00:00Z",
+        &old_key,
+    );
+    let mut pq_flipped_sig = valid_for_pq_flip.signature_bytes.clone();
+    pq_flipped_sig[64] ^= 0x01;
+
+    let valid_for_splice = make_proposal(
+        "prop-spliced",
+        "work-hyb",
+        "scope-hyb",
+        "holder-old",
+        1,
+        1,
+        evidence,
+        "2026-12-28T12:00:00Z",
+        &old_key,
+    );
+    let mut spliced_sig = Vec::with_capacity(3373);
+    spliced_sig.extend_from_slice(&valid_for_splice.signature_bytes[..64]);
+    spliced_sig.extend_from_slice(&prop_other.signature_bytes[64..]);
+
     for (prop_id, sig_bytes, expected_reason) in [
-        ("prop-classical-64b", vec![0x44u8; 64], RefusalReason::PreQuantumOrHybridRefused),
-        ("prop-hybrid-3373b", vec![0x55u8; 3373], RefusalReason::PreQuantumOrHybridRefused),
+        ("prop-classical-64b", vec![0x44u8; 64], RefusalReason::SingleAlgorithmRefused),
+        ("prop-mldsa-only-3309b", vec![0x55u8; 3309], RefusalReason::SingleAlgorithmRefused),
+        ("prop-ed-corrupted", ed_flipped_sig, RefusalReason::SignatureInvalid),
+        ("prop-pq-corrupted", pq_flipped_sig, RefusalReason::SignatureInvalid),
+        ("prop-spliced", spliced_sig, RefusalReason::SignatureInvalid),
         ("prop-degraded-512b", vec![0x66u8; 512], RefusalReason::SignatureInvalid),
     ] {
         let mut bad_prop = base_prop.clone();
@@ -2317,38 +2376,59 @@ fn hamada_strict_pq_refuses_classical_hybrid_and_degraded_chains_without_effect(
             }
         );
     }
-    assert_eq!(recipient.closure_count("work-pq", "scope-pq"), 0);
+    assert_eq!(recipient.closure_count("work-hyb", "scope-hyb"), 0);
     assert_eq!(
-        store.scope_mandate("work-pq", "scope-pq").unwrap().unwrap().state,
+        store.scope_mandate("work-hyb", "scope-hyb").unwrap().unwrap().state,
         ScopeState::Open
     );
 
-    // 3. Revocation order wire & store refusal: classical (64 B), hybrid (3373 B),
+    // 3. Revocation order wire & store refusal: classical-only (64 B), ML-DSA-65-only (3309 B),
+    //    corrupted Ed25519 half alone, corrupted ML-DSA-65 half alone, cross-order splice,
     //    and degraded (256 B) signatures refuse with ZERO generation advance and
     //    WITHOUT reserving order_id.
     let rev_env = RevocationOrderEnvelope {
         schema_version: REVOCATION_ORDER_SCHEMA_VERSION,
-        order_id: "rev-pq-strict-1".into(),
-        work_id: "work-pq".into(),
-        scope_id: "scope-pq".into(),
-        authority_principal_id: "rev-auth-pq".into(),
-        policy_version: "policy-pq-v1".into(),
+        order_id: "rev-hyb-mandatory-1".into(),
+        work_id: "work-hyb".into(),
+        scope_id: "scope-hyb".into(),
+        authority_principal_id: "rev-auth-hyb".into(),
+        policy_version: "policy-hyb-v1".into(),
         expected_current_generation: 1,
         deputy_principal_id: "deputy-new".into(),
         deputy_can_close: true,
         extra_authorized_readers: vec![],
         issued_at: "2026-12-28T10:02:00Z".into(),
     };
+    let valid_rev = SignedRevocationOrder::sign(rev_env.clone(), &authority_key).unwrap();
+    let mut rev_env_b = rev_env.clone();
+    rev_env_b.policy_version = "policy-hyb-v2".into();
+    let valid_rev_b = SignedRevocationOrder::sign(rev_env_b, &authority_key).unwrap();
+
+    let mut rev_ed_bad = valid_rev.signature_bytes.clone();
+    rev_ed_bad[0] ^= 0x01;
+    let mut rev_pq_bad = valid_rev.signature_bytes.clone();
+    rev_pq_bad[64] ^= 0x01;
+    let mut rev_spliced = Vec::with_capacity(3373);
+    rev_spliced.extend_from_slice(&valid_rev.signature_bytes[..64]);
+    rev_spliced.extend_from_slice(&valid_rev_b.signature_bytes[64..]);
+
     for (sig_bytes, expected_wire_code, expected_store_code) in [
-        (vec![0x77u8; 64], "local-pq-hybrid-or-classical-refused", "local-pq-hybrid-or-classical-refused"),
-        (vec![0x88u8; 3373], "local-pq-hybrid-or-classical-refused", "local-pq-hybrid-or-classical-refused"),
-        (vec![0x99u8; 256], "revocation-signature-length-invalid", "revocation-signature-malformed"),
+        (vec![0x77u8; 64], Some("local-hybrid-single-algorithm-refused"), "local-hybrid-single-algorithm-refused"),
+        (vec![0x88u8; 3309], Some("local-hybrid-single-algorithm-refused"), "local-hybrid-single-algorithm-refused"),
+        (rev_ed_bad, None, "revocation-signature-invalid"),
+        (rev_pq_bad, None, "revocation-signature-invalid"),
+        (rev_spliced, None, "revocation-signature-invalid"),
+        (vec![0x99u8; 256], Some("revocation-signature-length-invalid"), "revocation-signature-malformed"),
     ] {
         let wire = SignedRevocationOrderWire {
             envelope: rev_env.clone(),
             signature_base64: base64::engine::general_purpose::STANDARD.encode(&sig_bytes),
         };
-        assert_eq!(wire.to_signed().unwrap_err().code(), expected_wire_code);
+        if let Some(wire_code) = expected_wire_code {
+            assert_eq!(wire.to_signed().unwrap_err().code(), wire_code);
+        } else {
+            assert!(wire.to_signed().is_ok());
+        }
         let direct = SignedRevocationOrder {
             envelope: rev_env.clone(),
             signature_bytes: sig_bytes,
@@ -2361,16 +2441,16 @@ fn hamada_strict_pq_refuses_classical_hybrid_and_degraded_chains_without_effect(
             expected_store_code
         );
     }
-    assert!(store.revocation_order("rev-pq-strict-1").unwrap().is_none());
+    assert!(store.revocation_order("rev-hyb-mandatory-1").unwrap().is_none());
     assert_eq!(
-        store.scope_mandate("work-pq", "scope-pq").unwrap().unwrap().generation,
+        store.scope_mandate("work-hyb", "scope-hyb").unwrap().unwrap().generation,
         1
     );
 
-    // 4. Positive strict ML-DSA-65 path: apply revocation, preserve single post-relay piece,
-    //    then verify classical/hybrid read & receipt attempts are refused with zero effect
-    //    while strict ML-DSA-65 read & receipt succeed.
-    let valid_rev = SignedRevocationOrder::sign(rev_env, &authority_key).unwrap();
+    // 4. Positive mandatory hybrid Ed25519 + ML-DSA-65 path: apply revocation,
+    //    preserve single post-relay piece, verify single-algorithm and corrupted-half
+    //    read & receipt attempts are refused with zero effect while valid hybrid
+    //    read & receipt succeed.
     assert!(matches!(
         store
             .apply_revocation_order(&valid_rev, "2026-12-28T10:02:10Z", &registry)
@@ -2379,9 +2459,9 @@ fn hamada_strict_pq_refuses_classical_hybrid_and_degraded_chains_without_effect(
     ));
 
     let late_prop = make_proposal(
-        "prop-pq-late",
-        "work-pq",
-        "scope-pq",
+        "prop-hyb-late",
+        "work-hyb",
+        "scope-hyb",
         "holder-old",
         1,
         1,
@@ -2407,69 +2487,87 @@ fn hamada_strict_pq_refuses_classical_hybrid_and_degraded_chains_without_effect(
         other => panic!("expected StaleGeneration with preserved piece, got {other:?}"),
     };
 
-    // Classical & hybrid read requests MUST be refused (and audited) with zero disclosure.
+    // Single-algorithm & corrupted-half read requests MUST be refused with zero disclosure.
     let read_env = EvidenceReadEnvelope {
         piece_id: piece_id.clone(),
-        work_id: "work-pq".into(),
-        scope_id: "scope-pq".into(),
+        work_id: "work-hyb".into(),
+        scope_id: "scope-hyb".into(),
         reader_principal_id: "deputy-new".into(),
         requested_at: "2026-12-28T10:03:10Z".into(),
     };
-    for bad_sig in [vec![0xaa; 64], vec![0xbb; 3373]] {
+    let ok_read = SignedReadRequest::sign(read_env.clone(), &deputy_key).unwrap();
+    let mut read_ed_bad = ok_read.signature_bytes.clone();
+    read_ed_bad[0] ^= 0x01;
+    let mut read_pq_bad = ok_read.signature_bytes.clone();
+    read_pq_bad[64] ^= 0x01;
+    for (bad_sig, expected_code) in [
+        (vec![0xaa; 64], "local-hybrid-single-algorithm-refused"),
+        (vec![0xbb; 3309], "local-hybrid-single-algorithm-refused"),
+        (read_ed_bad, "read-request-signature-invalid"),
+        (read_pq_bad, "read-request-signature-invalid"),
+    ] {
         let bad_read = SignedReadRequest {
             envelope: read_env.clone(),
             signature_bytes: bad_sig,
         };
         assert_eq!(
             store.read_evidence_piece(&bad_read, &registry).unwrap_err().code(),
-            "local-pq-hybrid-or-classical-refused"
+            expected_code
         );
     }
-    let ok_read = SignedReadRequest::sign(read_env, &deputy_key).unwrap();
     assert_eq!(
         store.read_evidence_piece(&ok_read, &registry).unwrap().evidence_bytes,
         evidence
     );
 
-    // Classical & hybrid deputy receipts MUST be refused without advancing delivery_state.
+    // Single-algorithm & corrupted-half deputy receipts MUST be refused without advancing delivery_state.
     store
         .begin_handover_delivery(&piece_id, "deputy-new", "2026-12-28T10:03:20Z")
         .unwrap();
     let rec = store.evidence_piece(&piece_id).unwrap().unwrap();
     let rcpt_env = DeputyReceiptEnvelope {
-        receipt_id: "rcpt-pq-1".into(),
+        receipt_id: "rcpt-hyb-1".into(),
         piece_id: piece_id.clone(),
-        work_id: "work-pq".into(),
-        scope_id: "scope-pq".into(),
+        work_id: "work-hyb".into(),
+        scope_id: "scope-hyb".into(),
         relay_generation: rec.relay_generation,
         evidence_digest: rec.evidence_digest,
         deputy_principal_id: "deputy-new".into(),
         received_at: "2026-12-28T10:03:30Z".into(),
     };
-    for bad_sig in [vec![0xcc; 64], vec![0xdd; 3373]] {
+    let ok_rcpt = SignedDeputyReceipt::sign(rcpt_env.clone(), &deputy_key).unwrap();
+    let mut rcpt_ed_bad = ok_rcpt.signature_bytes.clone();
+    rcpt_ed_bad[0] ^= 0x01;
+    let mut rcpt_pq_bad = ok_rcpt.signature_bytes.clone();
+    rcpt_pq_bad[64] ^= 0x01;
+    for (bad_sig, expected_code) in [
+        (vec![0xcc; 64], "local-hybrid-single-algorithm-refused"),
+        (vec![0xdd; 3309], "local-hybrid-single-algorithm-refused"),
+        (rcpt_ed_bad, "receipt-signature-invalid"),
+        (rcpt_pq_bad, "receipt-signature-invalid"),
+    ] {
         let bad_rcpt = SignedDeputyReceipt {
             envelope: rcpt_env.clone(),
             signature_bytes: bad_sig,
         };
         assert_eq!(
             store.confirm_deputy_receipt(&bad_rcpt, &registry).unwrap_err().code(),
-            "local-pq-hybrid-or-classical-refused"
+            expected_code
         );
     }
     assert_eq!(
         store.evidence_piece(&piece_id).unwrap().unwrap().delivery_state,
         HandoverDeliveryState::InFlight
     );
-    let ok_rcpt = SignedDeputyReceipt::sign(rcpt_env, &deputy_key).unwrap();
     let verified = store.confirm_deputy_receipt(&ok_rcpt, &registry).unwrap();
     assert_eq!(verified.delivery_state, HandoverDeliveryState::ReceiptVerified);
 
-    // A4 metrics: PreQuantumOrHybridRefused proposals are counted as non-stale refusals
-    // (never inflating distinct_stale).
+    // A4 metrics: SingleAlgorithmRefused and SignatureInvalid proposals are counted
+    // as non-stale refusals (never inflating distinct_stale).
     let metrics = store
         .compute_window_metrics("2026-12-28T10:00:00Z", "2026-12-28T11:00:00Z")
         .unwrap();
-    assert_eq!(metrics.stale_proposals.distinct_evaluated, 4);
+    assert_eq!(metrics.stale_proposals.distinct_evaluated, 7);
     assert_eq!(metrics.stale_proposals.distinct_stale, 1);
-    assert_eq!(metrics.stale_proposals.distinct_non_stale_refusals, 3);
+    assert_eq!(metrics.stale_proposals.distinct_non_stale_refusals, 6);
 }
