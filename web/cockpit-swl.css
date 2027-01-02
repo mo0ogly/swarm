@@ -16,7 +16,7 @@
 .swl-catalogue .swl-card summary{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;min-height:44px;padding:10px 14px}
 .swl-card summary::before{content:"▸";color:var(--wattson-texte-discret)}
 .swl-card[open] summary::before{content:"▾"}
-.swl-card .swl-title{flex:1 1 240px}
+.swl-card .swl-title{flex:1 1 150px}
 .swl-card summary code{flex-basis:100%;color:var(--wattson-texte-discret);font-size:12px;font-weight:400}
 .swl-card .swl-candidate{background:var(--wattson-piste);color:var(--wattson-texte)}
 .swl-card dl{display:grid;grid-template-columns:minmax(150px,220px) minmax(0,1fr);gap:8px 16px;padding:12px 14px 16px;border-top:1px solid var(--wattson-ligne)}

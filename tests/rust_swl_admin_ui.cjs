@@ -32,6 +32,8 @@ const profiles=[['fr','sombre',1360,900,fr],['en','etat',390,844,en],['fr','etat
    assert.deepEqual(await cards(),listed.filter(m=>m.stage==='attached').map(m=>m.id));
    assert.ok((await text()).includes(t.lite));
    const [status,lead]=await page.evaluate(()=>['.swl-status','.swl-body>p'].map(q=>{const r=document.createRange();r.selectNodeContents(document.querySelector(q));return r.getBoundingClientRect().left}));
+   // The marker and the title share the first line of every card, even at 320 px.
+   assert.ok(await page.$$eval('.swl-card>summary',l=>l.every(s=>s.querySelector('.swl-title').getBoundingClientRect().top-s.getBoundingClientRect().top<20)),'marker beside the title');
    assert.ok(Math.abs(status-lead)<=2,'the counter is aligned with the text: '+status+' / '+lead);await fits('1-list');
    // An attached mandatory module: no switch, and no claim about a model.
    await page.focus('[data-module=SWL_GW_HORS_PROJET]>summary');await page.keyboard.press('Enter');
