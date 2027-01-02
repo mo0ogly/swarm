@@ -143,6 +143,12 @@ if (requestedOutput) fs.mkdirSync(output, {mode: 0o700});
     const lastRequest = () => page.evaluate(() => window.logRequests.at(-1));
     const criteria = async () => { const {q, level} = await lastRequest(); return {q, level}; };
     await page.keyboard.press('Enter');
+    // openLog() shows the dialog before it mounts the controls. Wait for the
+    // results panel or an opening error, independently of the button under test.
+    const opened = await page.waitForSelector(
+      `${control('dialog')}[open] :is(${control('results')}, ${control('status')}.alert)`,
+      {timeout: 10000});
+    await opened.dispose();
     assert.ok(await page.$(control('refresh')), 'application log has a dedicated refresh command');
     await page.waitForFunction(() => document.querySelector('[data-authority-log-results] tbody'));
     assert.equal(await page.evaluate(() => document.activeElement.id), 'authority-application-log-title');
