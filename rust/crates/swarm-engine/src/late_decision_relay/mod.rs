@@ -3,12 +3,15 @@
 //! (`SWARM-APEX-HAMADA-R1` lots A1–A4 and `P1-08-Hamada-R4`).
 //!
 //! # Scope and explicit limits
-//! - **A1 (Local identity & mandate — strict post-quantum `ML-DSA-65`)**: uses
-//!   pinned local `ML-DSA-65` (FIPS 204) signatures and `swarm-identity-contract`
-//!   local principals (zero `Ed25519`, zero hybrid fallback). Classical and hybrid
-//!   keys/signatures are refused with zero effect. A valid content digest
-//!   (`SHA3-512`) never proves authorship; a valid signature never grants closure,
-//!   revocation, or read authority without an active grant.
+//! - **A1 (Local identity & mandate — mandatory hybrid `Ed25519 + ML-DSA-65`)**:
+//!   uses pinned local `Ed25519 + ML-DSA-65` (FIPS 204) hybrid signatures and
+//!   `swarm-identity-contract` local principals (zero single-algorithm
+//!   negotiation or fallback). Single-algorithm classical (`Ed25519`-only) and
+//!   post-quantum (`ML-DSA-65`-only) keys/signatures, as well as any missing,
+//!   invalid, or cross-payload spliced half, are refused with zero effect. A
+//!   valid content digest (`SHA3-512`) never proves authorship; a valid
+//!   signature never grants closure, revocation, or read authority without an
+//!   active grant.
 //! - **A2 (Durable refusal, replay & conflict)**: persists refused proposals
 //!   outside any rolled-back closure transaction, distinguishing valid acceptance,
 //!   accepted replay, refused replay, and payload conflict under a recorded ID.
@@ -46,14 +49,14 @@ pub const LATE_DECISION_RELAY_DB_NAME: &str = "late-decision-relay.sqlite3";
 
 pub use identity::{
     build_registry_from_wire, is_valid_sha3_512_hex, sha3_512_hex, DecisionProposalEnvelope,
-    DeputyReceiptEnvelope, EvidenceReadEnvelope, LocalIdentityRegistry, LocalPrincipalIdentity,
-    PinnedPrincipalKeyWire, PqSigningKey, PqVerifyingKey, ProposalAction, ProposalAuthFailure,
-    RevocationOrderEnvelope, SignedDecisionProposal, SignedDeputyReceipt, SignedReadRequest,
-    SignedRevocationOrder, SignedRevocationOrderWire, VerifiedAuthorship, AUTH_SCHEME_LOCAL_PQ,
-    LOCAL_PRINCIPAL_ISSUER, ML_DSA_65_PUBLIC_KEY_BYTES, ML_DSA_65_SIGNATURE_BYTES,
-    PROPOSAL_ENVELOPE_SCHEMA_VERSION, PROPOSAL_SIGNATURE_DOMAIN, READ_REQUEST_SIGNATURE_DOMAIN,
-    RECEIPT_SIGNATURE_DOMAIN, REVOCATION_ORDER_SCHEMA_VERSION, REVOCATION_ORDER_SIGNATURE_DOMAIN,
-    SHA3_512_HEX_LEN,
+    DeputyReceiptEnvelope, EvidenceReadEnvelope, HybridSigningKey, HybridVerifyingKey,
+    LocalIdentityRegistry, LocalPrincipalIdentity, PinnedPrincipalKeyWire, ProposalAction,
+    ProposalAuthFailure, RevocationOrderEnvelope, SignedDecisionProposal, SignedDeputyReceipt,
+    SignedReadRequest, SignedRevocationOrder, SignedRevocationOrderWire, VerifiedAuthorship,
+    AUTH_SCHEME_LOCAL_HYBRID, HYBRID_PUBLIC_KEY_BYTES, HYBRID_SIGNATURE_BYTES,
+    LOCAL_PRINCIPAL_ISSUER, PROPOSAL_ENVELOPE_SCHEMA_VERSION, PROPOSAL_SIGNATURE_DOMAIN,
+    READ_REQUEST_SIGNATURE_DOMAIN, RECEIPT_SIGNATURE_DOMAIN, REVOCATION_ORDER_SCHEMA_VERSION,
+    REVOCATION_ORDER_SIGNATURE_DOMAIN, SHA3_512_HEX_LEN,
 };
 pub use metrics::{
     ClockAnomalyHandover, HamadaWindowMetrics, RelayReceiptMetrics, StaleProposalMetrics,
@@ -62,10 +65,12 @@ pub use metrics::{
 pub use spiffe::{
     verify_federated_proposal, verify_federated_read, verify_federated_receipt,
     verify_federated_revocation, verify_presented_svid, FederatedIdentityRegistry,
-    JwtSvidAlgorithm, PqSignedDecisionProposal, PqSignedDeputyReceipt, PqSignedReadRequest,
-    PqSignedRevocationOrder, PresentedSvid, SpiffeJwkKey, SpiffePrincipalBinding,
-    SpiffePrincipalBindingWire, SpiffeTrustBundle, SvidKind, VerifiedFederatedAuthorship,
-    VerifiedSvidClaims, AUTH_SCHEME_SPIFFE_PQ, OID_ML_DSA_65,
+    HybridSignedDecisionProposal, HybridSignedDeputyReceipt, HybridSignedReadRequest,
+    HybridSignedRevocationOrder, JwtSvidAlgorithm, PresentedSvid, SpiffeJwkKey,
+    SpiffePrincipalBinding, SpiffePrincipalBindingWire, SpiffeTrustBundle, SvidKind,
+    VerifiedFederatedAuthorship, VerifiedSvidClaims, AUTH_SCHEME_SPIFFE_HYBRID,
+    OID_HYBRID_ED25519_ML_DSA_65, SPIFFE_JWT_SVID_SIGNATURE_DOMAIN,
+    SPIFFE_X509_SVID_SIGNATURE_DOMAIN,
 };
 pub use spiffe_workload_api::{
     SpiffeWorkloadApiClient, WorkloadApiConfig, WorkloadJwtBundlesResponse, WorkloadJwtSvid,
@@ -94,8 +99,9 @@ pub enum LateDecisionError {
     Timestamp(&'static str, swarm_wire_json::go_rfc3339::GoTimestampError),
     /// Deterministic JSON encoding failure preserving `serde_json::Error`.
     Encode(&'static str, serde_json::Error),
-    /// Strict post-quantum `ML-DSA-65` signature or key refusal (including
-    /// explicit rejection of classical `Ed25519` or hybrid `ed25519+ml-dsa-65`).
+    /// Mandatory hybrid `Ed25519 + ML-DSA-65` signature or key refusal
+    /// (including explicit rejection of single-algorithm `Ed25519`-only or
+    /// `ML-DSA-65`-only keys and signatures).
     Signature(&'static str),
     /// Federated SPIFFE / SVID or Workload API validation/transport refusal.
     Spiffe(&'static str),
@@ -269,9 +275,9 @@ pub fn validate_metrics_window(
 /// Errors: returns [`LateDecisionError::PlanningFenceRefused`] preserving the
 /// exact underlying [`crate::AgentLaunchError`] as `Error::source()`.
 /// Limits: `planning_decision::fence` checks declared holder/generation/revision/
-/// deadline only and authenticates no cryptographic identity; strict post-quantum
-/// `ML-DSA-65` signature and current mandate authority are enforced separately by
-/// [`LateDecisionRelayStore::submit_proposal`].
+/// deadline only and authenticates no cryptographic identity; mandatory hybrid
+/// `Ed25519 + ML-DSA-65` signature and current mandate authority are enforced
+/// separately by [`LateDecisionRelayStore::submit_proposal`].
 pub fn observe_work_planning_fence(
     work: &crate::Work,
     request: &crate::PlanningRequest,

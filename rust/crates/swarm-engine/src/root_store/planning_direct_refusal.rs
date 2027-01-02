@@ -1,6 +1,6 @@
 //! Durable post-relay refusal conservation for the direct `planning.decide`
-//! path (`_LD 12` / `SWARM-APEX-HAMADA-R1` Lot D1, SQLite schema 38, strict
-//! post-quantum `SHA3-512` + `ML-DSA-65` relay bridge).
+//! path (`_LD 12` / `SWARM-APEX-HAMADA-R1` Lot D1, SQLite schema 38, `SHA3-512`
+//! + mandatory hybrid `Ed25519 + ML-DSA-65` relay bridge).
 //!
 //! # Security and isolation boundaries
 //! - Persists post-relay `stale_lease` / `revision_conflict` refusals on direct
@@ -23,7 +23,7 @@
 //!   `revision_conflict` refusal and zero `Work` mutation are always preserved.
 //! - **Declared vs cryptographic authority**: `PlanningRequest` carries only a
 //!   declared `holder` (`native-planning-fence`). Cryptographic authorship and
-//!   signed deputy receipts remain strictly `ML-DSA-65` via
+//!   signed deputy receipts remain mandatory hybrid `Ed25519 + ML-DSA-65` via
 //!   [`RootStore::bridge_direct_superseded_planning_refusal_to_relay`].
 //! - **Accepted crash window**: because `WorkEngine::execute_external` rolls
 //!   back the refused mutation transaction before this post-rollback write runs,
@@ -80,8 +80,8 @@ impl DirectSupersededPlanningRefusalDisposition {
 ///
 /// Stored outside `Work` / `events` so late direct proposals never mutate or
 /// close a relayed scope while preserving one immutable logical evidence
-/// artifact for authorized deputy inspection, handoff, or `ML-DSA-65` relay
-/// bridging.
+/// artifact for authorized deputy inspection, handoff, or mandatory hybrid
+/// `Ed25519 + ML-DSA-65` relay bridging.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DirectSupersededPlanningRefusalRecord {
     /// Refused `PlanningRequest.event_id` (unique primary key).
@@ -1058,8 +1058,8 @@ impl RootStore {
     }
 
     /// Bridge a verified direct `planning.decide` superseded-refusal artifact
-    /// into a [`crate::LateDecisionRelayStore`] using strict post-quantum
-    /// `ML-DSA-65` signatures (`_LD 12`, A1/A2/A3/A4).
+    /// into a [`crate::LateDecisionRelayStore`] using mandatory hybrid
+    /// `Ed25519 + ML-DSA-65` signatures (`_LD 12`, A1/A2/A3/A4).
     ///
     /// Preconditions: `event_id` exists in `direct_planning_superseded_refusals`,
     /// its disk artifact passes full `SHA3-512` and schema verification under

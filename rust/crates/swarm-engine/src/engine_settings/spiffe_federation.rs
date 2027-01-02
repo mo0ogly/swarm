@@ -13,8 +13,8 @@ use std::collections::BTreeSet;
 /// Effective persisted SPIFFE federation and Workload API operator policy.
 ///
 /// Pure configuration data; enabling federation never grants scope closure,
-/// revocation, or evidence-read rights without a verified strict `ML-DSA-65`
-/// federated proof and an active scope mandate.
+/// revocation, or evidence-read rights without a verified mandatory hybrid
+/// `Ed25519 + ML-DSA-65` federated proof and an active scope mandate.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct SpiffeFederationPolicy {
     /// Whether federated SPIFFE/SVID authentication is enabled for this Root.

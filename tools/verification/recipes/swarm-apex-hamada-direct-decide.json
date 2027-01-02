@@ -6,6 +6,7 @@
     "rust/Cargo.lock",
     ".cargo/config.toml",
     ".cargo/storage-policy.json",
+    "rust/crates/swarm-hybrid-signature/**/*",
     "rust/crates/swarm-identity-contract/**/*",
     "rust/crates/swarm-wire-json/**/*",
     "rust/crates/swarm-engine/Cargo.toml",
@@ -58,7 +59,7 @@
         "ld12_direct_planning_decide_non_post_relay_refusals_excluded",
         "ld12_direct_superseded_refusal_access_control_and_tamper_fence_before_disk",
         "ld12_direct_superseded_refusal_handoff_idempotent_and_zero_closure",
-        "ld12_direct_superseded_refusal_bridges_to_relay_strict_ml_dsa_65",
+        "ld12_direct_superseded_refusal_bridges_to_relay_mandatory_hybrid",
         "ld12_review_regressions_concurrent_v37_upgrade_handoff_conflict_and_report_limit_cleanup",
         "7 passed; 0 failed"
       ],

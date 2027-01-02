@@ -6,6 +6,7 @@
     "rust/Cargo.lock",
     ".cargo/config.toml",
     ".cargo/storage-policy.json",
+    "rust/crates/swarm-hybrid-signature/**/*",
     "rust/crates/swarm-identity-contract/**/*",
     "rust/crates/swarm-wire-json/**/*",
     "rust/crates/swarm-engine/Cargo.toml",
@@ -55,7 +56,7 @@
         "hamada_a4_window_metrics_undefined_ratio_distinct_counts_unreceipted_and_clock_anomalies",
         "hamada_review_regressions_deputy_isolation_outsider_nonstale_subms_skew_and_safe_open",
         "hamada_r4_revocation_order_duplicate_policy_conflict_authority_and_late_proposal",
-        "hamada_strict_pq_refuses_classical_hybrid_and_degraded_chains_without_effect",
+        "hamada_hybrid_mandatory_refuses_single_alg_corrupted_half_and_spliced_chains",
         "8 passed; 0 failed"
       ],
       "required_stderr": []

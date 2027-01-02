@@ -20,7 +20,7 @@ use std::{
 };
 use swarm_engine::{
     encode_planning_request, encode_request,
-    late_decision_relay::{PqSigningKey, REVOCATION_ORDER_SCHEMA_VERSION},
+    late_decision_relay::{HybridSigningKey, REVOCATION_ORDER_SCHEMA_VERSION},
     LateDecisionRelayOpenMode, LocalPrincipalIdentity, PinnedPrincipalKeyWire, PlanningRequest,
     Request as WorkRequest, RevocationOrderEnvelope, RootStore, SignedRevocationOrder,
     SignedRevocationOrderWire, SupervisorIdentity, SystemEnvironment, Work, WorkEnvironment,
@@ -632,8 +632,8 @@ fn hamada_http_r4_revocation_apply_duplicate_200_vs_policy_conflict_409_and_scop
     assert!(!relay_path.exists());
 
     // 2. Invalid signature on POST revocation/apply refuses 400 BEFORE creating relay DB.
-    let auth_key = PqSigningKey::from_seed(&[31u8; 32]);
-    let other_key = PqSigningKey::from_seed(&[51u8; 32]);
+    let auth_key = HybridSigningKey::from_master_seed(&[31u8; 32]);
+    let other_key = HybridSigningKey::from_master_seed(&[51u8; 32]);
     let auth_id = LocalPrincipalIdentity::new("rev-auth", auth_key.verifying_key()).unwrap();
     let other_id = LocalPrincipalIdentity::new("ungranted-auth", other_key.verifying_key()).unwrap();
     let auth_wire = PinnedPrincipalKeyWire::from_identity(&auth_id);
@@ -858,45 +858,47 @@ fn hamada_http_a4_metrics_and_symlink_safety_status_500() {
     assert_eq!(init_m.response.status(), StatusCode::OK);
     let jm: Value = serde_json::from_slice(init_m.response.body()).unwrap();
     assert_eq!(jm["relay_initialized"], true);
-    assert_eq!(jm["authority"], "local-ml-dsa-65-strict");
+    assert_eq!(jm["authority"], "local-hybrid-ed25519-ml-dsa-65");
     assert_eq!(jm["metrics"]["stale_proposals"]["distinct_evaluated"], 0);
     assert!(jm["metrics"]["stale_proposals"]["stale_ratio"].is_null());
 
-    // Strict PQ guard on HTTP POST /api/v1/late-decision/revocation/apply:
-    // classical Ed25519 (32 B key / 64 B sig), hybrid ed25519+ml-dsa-65 (1984 B key / 3373 B sig),
-    // and degraded chains — including valid 1952 B ML-DSA-65 keys paired with bad signatures —
+    // Mandatory hybrid guard on HTTP POST /api/v1/late-decision/revocation/apply:
+    // classical Ed25519-only (32 B key / 64 B sig), ML-DSA-65-only (1952 B key / 3309 B sig),
+    // and degraded chains — including valid 1984 B hybrid keys paired with bad signatures —
     // MUST return 400 Bad Request with exact refusal codes and zero state mutation.
     {
         use base64::Engine as _;
-        let valid_pq_key = PqSigningKey::from_seed(&[42u8; 32]).verifying_key().to_bytes();
+        let valid_hybrid_key = HybridSigningKey::from_master_seed(&[42u8; 32])
+            .verifying_key()
+            .to_bytes();
         for (label, key_bytes, sig_bytes, expected_code) in [
             (
                 "classical-ed25519-key",
                 vec![0x11u8; 32],
                 vec![0x22u8; 64],
-                "local-pq-hybrid-or-classical-refused",
+                "local-hybrid-single-algorithm-refused",
             ),
             (
-                "hybrid-ed25519-mldsa65-key",
-                vec![0x33u8; 1984],
-                vec![0x44u8; 3373],
-                "local-pq-hybrid-or-classical-refused",
+                "mldsa65-only-key",
+                vec![0x33u8; 1952],
+                vec![0x44u8; 3309],
+                "local-hybrid-single-algorithm-refused",
             ),
             (
-                "valid-pq-key-classical-sig",
-                valid_pq_key.clone(),
+                "valid-hybrid-key-classical-sig",
+                valid_hybrid_key.clone(),
                 vec![0x22u8; 64],
-                "local-pq-hybrid-or-classical-refused",
+                "local-hybrid-single-algorithm-refused",
             ),
             (
-                "valid-pq-key-hybrid-sig",
-                valid_pq_key.clone(),
-                vec![0x44u8; 3373],
-                "local-pq-hybrid-or-classical-refused",
+                "valid-hybrid-key-mldsa65-only-sig",
+                valid_hybrid_key.clone(),
+                vec![0x44u8; 3309],
+                "local-hybrid-single-algorithm-refused",
             ),
             (
-                "valid-pq-key-degraded-sig",
-                valid_pq_key,
+                "valid-hybrid-key-degraded-sig",
+                valid_hybrid_key,
                 vec![0x55u8; 256],
                 "revocation-signature-length-invalid",
             ),
@@ -933,7 +935,7 @@ fn hamada_http_a4_metrics_and_symlink_safety_status_500() {
             let rj: Value = serde_json::from_slice(reply.response.body()).unwrap();
             assert_eq!(
                 rj["error"], expected_code,
-                "expected strict PQ refusal code {expected_code} for {label}, got {rj}"
+                "expected mandatory hybrid refusal code {expected_code} for {label}, got {rj}"
             );
         }
     }

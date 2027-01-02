@@ -769,7 +769,7 @@ fn ld12_direct_superseded_refusal_handoff_idempotent_and_zero_closure() {
 }
 
 #[test]
-fn ld12_direct_superseded_refusal_bridges_to_relay_strict_ml_dsa_65() {
+fn ld12_direct_superseded_refusal_bridges_to_relay_mandatory_hybrid() {
     struct CountingRecipient {
         closures: usize,
     }
@@ -813,7 +813,7 @@ fn ld12_direct_superseded_refusal_bridges_to_relay_strict_ml_dsa_65() {
         generation: 1,
         input_events: Some(vec![inbox_event_id]),
         operations: Some(vec![]),
-        reason: "Late proposal bridged with strict ML-DSA-65".into(),
+        reason: "Late proposal bridged with mandatory hybrid Ed25519+ML-DSA-65".into(),
         ..Default::default()
     };
     assert_eq!(
@@ -836,10 +836,10 @@ fn ld12_direct_superseded_refusal_bridges_to_relay_strict_ml_dsa_65() {
         .pop()
         .unwrap();
 
-    // Strict post-quantum ML-DSA-65 keys (zero Ed25519).
-    let old_key = swarm_engine::PqSigningKey::from_seed(&[11u8; 32]);
-    let deputy_key = swarm_engine::PqSigningKey::from_seed(&[22u8; 32]);
-    let auth_key = swarm_engine::PqSigningKey::from_seed(&[55u8; 32]);
+    // Mandatory hybrid Ed25519 + ML-DSA-65 keys (corrected decision of 28 Dec 2026).
+    let old_key = swarm_engine::HybridSigningKey::from_master_seed(&[11u8; 32]);
+    let deputy_key = swarm_engine::HybridSigningKey::from_master_seed(&[22u8; 32]);
+    let auth_key = swarm_engine::HybridSigningKey::from_master_seed(&[55u8; 32]);
     let mut registry = LocalIdentityRegistry::new();
     registry
         .register(
@@ -896,7 +896,7 @@ fn ld12_direct_superseded_refusal_bridges_to_relay_strict_ml_dsa_65() {
     assert_eq!(lag_err.code(), "planning-superseded-relay-mandate-not-superseded");
     assert_eq!(recipient.closures, 0);
 
-    // 2. Apply strict ML-DSA-65 R4 revocation order transferring to owner-deputy gen 2.
+    // 2. Apply mandatory hybrid Ed25519+ML-DSA-65 R4 revocation order transferring to owner-deputy gen 2.
     let rev_order = SignedRevocationOrder::sign(
         RevocationOrderEnvelope {
             schema_version: REVOCATION_ORDER_SCHEMA_VERSION,
