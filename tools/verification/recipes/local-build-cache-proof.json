@@ -3,12 +3,18 @@
   "id": "local-build-cache-proof",
   "inputs": [
     "tools/swarm_version.py",
+    "tools/verification/delivery_storage.py",
     "tools/swarm_local.py",
     "tools/rust-migration/build_native.py",
     "tools/verification/verify_native_profile.py",
     "tests/test_swarm_cache_proof.py",
     "tests/test_swarm_prepared_build.py",
-    "tests/test_swarm_version_candidate_race.py"
+    "tests/test_swarm_version_candidate_race.py",
+    "tests/fixture_area.py",
+    "tests/rust_agent_model_route.py",
+    "tools/verification/build_storage.py",
+    "tools/verification/native_build_outcome.py",
+    "rust/crates/swarm-engine/config/engine-settings.json"
   ],
   "environment": {
     "SWARM_TEST_BUILD_STATE": "deploy/local-build.json"

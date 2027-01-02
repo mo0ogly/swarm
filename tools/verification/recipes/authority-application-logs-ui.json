@@ -6,6 +6,7 @@
     "web/wattson_themes.css",
     "web/swarm-design.css",
     "frontend/engine-settings/admin.css",
+    "frontend/engine-settings/admin.js",
     "web/i18n-en.js",
     "locales/en.json",
     "locales/trust-actions-en.json",
@@ -30,7 +31,7 @@
       "id": "browser-log-controls",
       "command": ["node", "tests/authority_app_logs_ui.cjs"],
       "expected_exit": 0,
-      "required_stdout": ["PASS Admin application logs: keyboard tabs, literal highlights, applied filter chips, empty archives, stale snapshot resume", "SCREENSHOTS ", "PASS Admin log shortcut: obstructed pointer refusal and recovered trusted click"],
+      "required_stdout": ["PASS Admin application logs: keyboard tabs, literal highlights, applied filter chips, empty archives, stale snapshot resume", "SCREENSHOTS ", "PASS Admin log shortcut: obstructed pointer refusal and recovered trusted click", "PASS Admin log shortcut: late settings growth, hidden control and undelivered click"],
       "required_stderr": []
     },
     {

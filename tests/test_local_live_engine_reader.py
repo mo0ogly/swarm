@@ -467,6 +467,9 @@ class MainLiveGuardOrdering(unittest.TestCase):
             candidate.parent.mkdir(exist_ok=True)
             candidate.write_bytes(protocol_bytes("v2"))
             candidate_sha = hashlib.sha256(candidate.read_bytes()).hexdigest()
+            # A real preparation publishes the record that names its candidate.
+            (source / "deploy").mkdir(exist_ok=True)
+            (source / "deploy/local-build.json").write_text(json.dumps({"artifact": str(candidate)}))
             selected_state = {"version": "v0.1.1-dev.12", "binary_sha256": candidate_sha}
             observation = {"schema_version": 1, "binary": {"version": "v0.1.1-dev.11"}}
             daemon = source / "installed-daemon"

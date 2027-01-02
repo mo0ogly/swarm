@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "id": "swl-fac-facture-double",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/*/Cargo.toml",
+    "rust/crates/*/src/**/*",
+    "rust/crates/swarm-engine/config/*.json",
+    "docs/plans/actions-confiance/SWL-SERIE-APEX-INDEX.md",
+    "docs/en/plans/actions-confiance/SWL-SERIES-APEX-INDEX.md",
+    "version_history.json",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tools/verification/recipe.py",
+    "rust/crates/swarm-engine/tests/paea_settlement.rs",
+    "rust/crates/swarm-enrollment-authority/tests/common/**/*",
+    "tools/verification/recipes/swl-fac-facture-double.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "swl-fac-facture-double",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-engine",
+        "--test",
+        "paea_settlement",
+        "--",
+        "--exact",
+        "settlement_rejects_wrong_roots_and_preserves_previous_effect"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test settlement_rejects_wrong_roots_and_preserves_previous_effect ... ok",
+        "1 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

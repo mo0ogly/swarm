@@ -1,0 +1,849 @@
+{
+ "schema_version": 1,
+ "families": [
+  {
+   "id": "mission",
+   "title": {
+    "fr": "Conducteur de mission",
+    "en": "Mission conductor"
+   },
+   "place": {
+    "fr": "Entre la mission autorisée et le départ des agents",
+    "en": "Between the authorized mission and the start of agents"
+   },
+   "before": {
+    "fr": "Mission autorisée",
+    "en": "Authorized mission"
+   },
+   "after": {
+    "fr": "Départ des agents",
+    "en": "Start of agents"
+   },
+   "role": {
+    "fr": "Décide si la prochaine tâche peut partir : pause, autorisation, file, créneaux et reprise.",
+    "en": "Decides whether the next task may start: pause, authorization, queue, slots and recovery."
+   },
+   "unblock": {
+    "fr": "Ouvrir la mission et lire l'étape suivante annoncée. Reprendre une mission en pause ou l'autoriser reste votre décision.",
+    "en": "Open the mission and read the announced next step. Resuming a paused mission or authorizing it stays your decision."
+   },
+   "default_verdict": "not_established",
+   "prefixes": [
+    "mission",
+    "conductor",
+    "unstarted",
+    "lifecycle",
+    "autonomy",
+    "superseded"
+   ],
+   "paths": [
+    "swarm-engine/src/mission_",
+    "swarm-engine/src/agent_supervision",
+    "swarm-engine/src/root_store/mission_",
+    "swarm-cli/src/mission",
+    "swarm-cli/src/late_decision",
+    "swarm-web/src/service/mission",
+    "swarm-web/src/service/lifecycle_inventory"
+   ],
+   "scenario_themes": [
+    "Continuité, tâches indépendantes, relances et remplacement"
+   ]
+  },
+  {
+   "id": "planning",
+   "title": {
+    "fr": "Planification",
+    "en": "Planning"
+   },
+   "place": {
+    "fr": "Entre le responsable (superviseur) et le plan de tâches",
+    "en": "Between the supervisor and the task plan"
+   },
+   "before": {
+    "fr": "Superviseur",
+    "en": "Supervisor"
+   },
+   "after": {
+    "fr": "Plan de tâches",
+    "en": "Task plan"
+   },
+   "role": {
+    "fr": "Contrôle les décisions du responsable avant de modifier le plan.",
+    "en": "Checks the supervisor's decisions before the plan changes."
+   },
+   "unblock": {
+    "fr": "Lire la dernière décision et son motif. Corriger la cause, puis demander la reprise de la planification.",
+    "en": "Read the last decision and its reason. Fix the cause, then ask for planning to resume."
+   },
+   "default_verdict": "not_established",
+   "prefixes": [
+    "planning",
+    "hierarchical",
+    "organization",
+    "orchestration",
+    "scoped",
+    "instruction",
+    "late",
+    "definition"
+   ],
+   "paths": [
+    "swarm-engine/src/planning_",
+    "swarm-engine/src/instruction_",
+    "swarm-engine/src/definition_",
+    "swarm-engine/src/root_store/planning_",
+    "swarm-web/src/service/planning",
+    "swarm-engine/src/late_decision_relay/"
+   ],
+   "scenario_themes": [
+    "Continuité, tâches indépendantes, relances et remplacement"
+   ]
+  },
+  {
+   "id": "task",
+   "title": {
+    "fr": "Règles des tâches",
+    "en": "Task rules"
+   },
+   "place": {
+    "fr": "Entre une demande et l'état enregistré du travail",
+    "en": "Between a request and the recorded state of the work"
+   },
+   "before": {
+    "fr": "Demande",
+    "en": "Request"
+   },
+   "after": {
+    "fr": "État enregistré du travail",
+    "en": "Recorded state of the work"
+   },
+   "role": {
+    "fr": "Vérifie qu'une tâche peut changer d'état : prérequis, tentative, révision et preuves.",
+    "en": "Checks that a task may change state: prerequisites, attempt, revision and evidence."
+   },
+   "unblock": {
+    "fr": "Relire l'état actuel de la tâche. Une demande fondée sur une ancienne révision doit être refaite sur la version affichée.",
+    "en": "Read the current state of the task again. A request based on an old revision must be made again on the displayed one."
+   },
+   "default_verdict": "not_established",
+   "prefixes": [
+    "task",
+    "attempt",
+    "work",
+    "workflow",
+    "requirement",
+    "submission",
+    "revision",
+    "contract",
+    "event",
+    "recorded",
+    "command",
+    "mutation",
+    "creation",
+    "graph",
+    "ooda",
+    "scenario"
+   ],
+   "paths": [
+    "swarm-engine/src/task_",
+    "swarm-engine/src/work_",
+    "swarm-engine/src/recorded_",
+    "swarm-engine/src/mutation_guard",
+    "swarm-engine/src/request",
+    "swarm-engine/src/graph_",
+    "swarm-cli/src/work_reader",
+    "swarm-web/src/service/graph_",
+    "swarm-web/src/service/work_resume"
+   ],
+   "scenario_themes": [
+    "Vérification et clôture de tâches"
+   ]
+  },
+  {
+   "id": "agent",
+   "title": {
+    "fr": "Exécution des agents",
+    "en": "Agent execution"
+   },
+   "place": {
+    "fr": "Entre le conducteur et le processus de l'agent",
+    "en": "Between the conductor and the agent process"
+   },
+   "before": {
+    "fr": "Conducteur",
+    "en": "Conductor"
+   },
+   "after": {
+    "fr": "Processus de l'agent",
+    "en": "Agent process"
+   },
+   "role": {
+    "fr": "Prépare, lance, observe et arrête un agent, puis enregistre son résultat.",
+    "en": "Prepares, starts, observes and stops an agent, then records its result."
+   },
+   "unblock": {
+    "fr": "Ouvrir la tentative : dernier événement, erreurs d'outil et motif d'arrêt. Vérifier la cause avant toute relance.",
+    "en": "Open the attempt: last event, tool errors and stop reason. Check the cause before any retry."
+   },
+   "default_verdict": "not_established",
+   "prefixes": [
+    "agent",
+    "run",
+    "workspace",
+    "hook",
+    "atomic",
+    "ephemeral",
+    "execution",
+    "incident",
+    "native",
+    "swarm"
+   ],
+   "paths": [
+    "swarm-engine/src/agent_",
+    "swarm-engine/src/native_",
+    "swarm-engine/src/run_",
+    "swarm-engine/src/workspace_",
+    "swarm-engine/src/local_path",
+    "swarm-engine/src/root_store/agent_",
+    "swarm-engine/src/root_store/native_",
+    "swarm-engine/src/root_store/run_",
+    "swarm-web/src/service/agent_",
+    "swarm-web/src/service/run_limits"
+   ],
+   "scenario_themes": [
+    "Continuité, tâches indépendantes, relances et remplacement"
+   ]
+  },
+  {
+   "id": "review",
+   "title": {
+    "fr": "Revue indépendante",
+    "en": "Independent review"
+   },
+   "place": {
+    "fr": "Entre le résultat d'un agent et son acceptation",
+    "en": "Between an agent's result and its acceptance"
+   },
+   "before": {
+    "fr": "Résultat d'un agent",
+    "en": "Agent's result"
+   },
+   "after": {
+    "fr": "Acceptation",
+    "en": "Acceptance"
+   },
+   "role": {
+    "fr": "Fait relire le résultat par un autre rôle et vérifie que ses citations existent.",
+    "en": "Has another role reread the result and checks that its citations exist."
+   },
+   "unblock": {
+    "fr": "Lire l'avis et les critères refusés. Corriger le résultat ou la preuve ; ne pas contourner la revue.",
+    "en": "Read the opinion and the refused criteria. Fix the result or the evidence; do not bypass the review."
+   },
+   "default_verdict": "not_established",
+   "prefixes": [
+    "review",
+    "reviewer",
+    "citation",
+    "reply"
+   ],
+   "paths": [
+    "swarm-engine/src/review_",
+    "swarm-engine/src/reviewer_",
+    "swarm-engine/src/managed_review",
+    "swarm-engine/src/root_store/review_",
+    "swarm-engine/src/root_store/reviewer_",
+    "swarm-cli/src/task_review"
+   ],
+   "scenario_themes": [
+    "Vérification et clôture de tâches"
+   ]
+  },
+  {
+   "id": "validation",
+   "title": {
+    "fr": "Contrôles et preuves",
+    "en": "Checks and evidence"
+   },
+   "place": {
+    "fr": "Entre la remise d'une tâche et sa validation",
+    "en": "Between the delivery of a task and its validation"
+   },
+   "before": {
+    "fr": "Remise d'une tâche",
+    "en": "Task delivery"
+   },
+   "after": {
+    "fr": "Validation",
+    "en": "Validation"
+   },
+   "role": {
+    "fr": "Exécute les contrôles demandés et compare les preuves à la version livrée.",
+    "en": "Runs the requested checks and compares the evidence with the delivered version."
+   },
+   "unblock": {
+    "fr": "Lire le contrôle en échec et sa sortie. Produire la preuve manquante, puis revalider.",
+    "en": "Read the failed check and its output. Produce the missing evidence, then validate again."
+   },
+   "default_verdict": "not_established",
+   "prefixes": [
+    "validation",
+    "gate",
+    "artifact",
+    "artifacts",
+    "evidence",
+    "quality",
+    "control",
+    "checks",
+    "revalidation",
+    "delivery",
+    "report",
+    "receipt",
+    "verified",
+    "metrics",
+    "current"
+   ],
+   "paths": [
+    "swarm-engine/src/gate_",
+    "swarm-engine/src/validation_",
+    "swarm-engine/src/quality_",
+    "swarm-engine/src/control_",
+    "swarm-engine/src/anchored_artifact",
+    "swarm-engine/src/root_store/gate_",
+    "swarm-engine/src/root_store/task_validation"
+   ],
+   "scenario_themes": [
+    "Vérification et clôture de tâches"
+   ]
+  },
+  {
+   "id": "repository",
+   "title": {
+    "fr": "Dépôt et publication Git",
+    "en": "Git repository and publication"
+   },
+   "place": {
+    "fr": "Entre la copie de travail d'un agent et le dépôt du projet",
+    "en": "Between an agent's working copy and the project repository"
+   },
+   "before": {
+    "fr": "Copie de travail de l'agent",
+    "en": "Agent's working copy"
+   },
+   "after": {
+    "fr": "Dépôt du projet",
+    "en": "Project repository"
+   },
+   "role": {
+    "fr": "Prépare les copies isolées, contrôle le candidat et publie une révision acceptée.",
+    "en": "Prepares isolated copies, checks the candidate and publishes an accepted revision."
+   },
+   "unblock": {
+    "fr": "Comparer la révision attendue et la révision présente. Conserver la copie de l'agent ; ne pas l'écraser.",
+    "en": "Compare the expected revision with the present one. Keep the agent's copy; do not overwrite it."
+   },
+   "default_verdict": "not_established",
+   "prefixes": [
+    "managed",
+    "git",
+    "publication",
+    "pack",
+    "repository"
+   ],
+   "paths": [
+    "swarm-engine/src/managed_",
+    "swarm-engine/src/git_",
+    "swarm-engine/src/local_pack",
+    "swarm-engine/src/root_store/managed_",
+    "swarm-engine/src/q03_git_handoff"
+   ],
+   "scenario_themes": [
+    "Réception, rapprochement et effet incertain"
+   ]
+  },
+  {
+   "id": "provider",
+   "title": {
+    "fr": "Fournisseurs d'IA",
+    "en": "AI providers"
+   },
+   "place": {
+    "fr": "Entre Swarm et le modèle choisi",
+    "en": "Between Swarm and the chosen model"
+   },
+   "before": {
+    "fr": "Swarm",
+    "en": "Swarm"
+   },
+   "after": {
+    "fr": "Modèle choisi",
+    "en": "Chosen model"
+   },
+   "role": {
+    "fr": "Choisit la connexion et le modèle, puis contrôle la réponse reçue.",
+    "en": "Selects the connection and model, then checks the reply."
+   },
+   "unblock": {
+    "fr": "Tester la connexion dans l'Admin. Vérifier la clé, le modèle et le quota du compte.",
+    "en": "Test the connection in Admin. Check the key, the model and the account quota."
+   },
+   "default_verdict": "environment_or_setting",
+   "prefixes": [
+    "provider",
+    "api",
+    "assistant"
+   ],
+   "paths": [
+    "swarm-engine/src/provider_",
+    "swarm-engine/src/assistant_",
+    "swarm-engine/src/model_",
+    "swarm-api-client/",
+    "swarm-web/src/service/provider_",
+    "swarm-web/src/service/api_"
+   ],
+   "scenario_themes": []
+  },
+  {
+   "id": "budget",
+   "title": {
+    "fr": "Budgets et quotas",
+    "en": "Budgets and quotas"
+   },
+   "place": {
+    "fr": "Entre une demande de départ et la dépense autorisée",
+    "en": "Between a start request and the authorized spending"
+   },
+   "before": {
+    "fr": "Demande de départ",
+    "en": "Start request"
+   },
+   "after": {
+    "fr": "Dépense autorisée",
+    "en": "Authorized spending"
+   },
+   "role": {
+    "fr": "Réserve un montant estimé et refuse un départ au-delà du plafond.",
+    "en": "Reserves an estimated amount and refuses a start above the ceiling."
+   },
+   "unblock": {
+    "fr": "Comparer le plafond, les réservations et la consommation. Relever un plafond est votre décision.",
+    "en": "Compare the ceiling, reservations and consumption. Raising a ceiling is your decision."
+   },
+   "default_verdict": "human_decision",
+   "prefixes": [
+    "budget",
+    "quota",
+    "quotas",
+    "pricing",
+    "reported",
+    "invoice",
+    "ledger"
+   ],
+   "paths": [
+    "swarm-engine/src/financial_",
+    "swarm-engine/src/quota",
+    "swarm-engine/src/pricing",
+    "swarm-engine/src/invoice_",
+    "swarm-engine/src/root_store/budget",
+    "swarm-engine/src/root_store/admin_budget",
+    "swarm-engine/src/root_store/reported_costs",
+    "swarm-web/src/service/quotas",
+    "swarm-web/src/service/admin_budget",
+    "swarm-web/src/service/work_budget",
+    "swarm-web/src/service/pricing"
+   ],
+   "scenario_themes": []
+  },
+  {
+   "id": "settings",
+   "title": {
+    "fr": "Réglages",
+    "en": "Settings"
+   },
+   "place": {
+    "fr": "Entre l'Admin et tous les mécanismes",
+    "en": "Between Admin and every mechanism"
+   },
+   "before": {
+    "fr": "Administration",
+    "en": "Administration"
+   },
+   "after": {
+    "fr": "Tous les mécanismes",
+    "en": "Every mechanism"
+   },
+   "role": {
+    "fr": "Valide et enregistre les réglages utilisés par le moteur.",
+    "en": "Validates and saves the settings used by the engine."
+   },
+   "unblock": {
+    "fr": "Ouvrir le réglage cité dans l'Admin et vérifier sa valeur enregistrée.",
+    "en": "Open the cited setting in Admin and check its saved value."
+   },
+   "default_verdict": "environment_or_setting",
+   "prefixes": [
+    "settings",
+    "config",
+    "policy",
+    "admin",
+    "profile"
+   ],
+   "paths": [
+    "swarm-engine/src/engine_settings",
+    "swarm-engine/src/web_request_policy",
+    "swarm-engine/src/activity_read_policy",
+    "swarm-engine/src/log_read_policy",
+    "swarm-engine/src/root_store/project_profile",
+    "swarm-web/src/service/settings",
+    "swarm-web/src/service/project_profile",
+    "swarm-web/src/service/web_request_policy"
+   ],
+   "scenario_themes": []
+  },
+  {
+   "id": "storage",
+   "title": {
+    "fr": "Stockage et machine",
+    "en": "Storage and machine"
+   },
+   "place": {
+    "fr": "Sous le moteur : fichiers, base de données et disque",
+    "en": "Below the engine: files, database and disk"
+   },
+   "before": {
+    "fr": "Moteur",
+    "en": "Engine"
+   },
+   "after": {
+    "fr": "Fichiers, base et disque",
+    "en": "Files, database and disk"
+   },
+   "role": {
+    "fr": "Lit et enregistre l'état, vérifie l'espace libre et l'identité du projet ouvert.",
+    "en": "Reads and saves the state, checks free space and the identity of the opened project."
+   },
+   "unblock": {
+    "fr": "Vérifier l'espace disque, les droits et le montage. Ne pas modifier la base à la main.",
+    "en": "Check disk space, permissions and the mount. Do not edit the database by hand."
+   },
+   "default_verdict": "environment_or_setting",
+   "prefixes": [
+    "storage",
+    "root",
+    "io",
+    "sql",
+    "row",
+    "file",
+    "directory",
+    "path",
+    "runtime",
+    "material",
+    "legacy",
+    "local"
+   ],
+   "paths": [
+    "swarm-engine/src/root_store.rs",
+    "swarm-engine/src/engine_",
+    "swarm-engine/src/root_store/material_path",
+    "swarm-web/src/service/runtime_health",
+    "swarm-engine/src/fixture_area"
+   ],
+   "scenario_themes": [
+    "Réception, rapprochement et effet incertain"
+   ]
+  },
+  {
+   "id": "identity",
+   "title": {
+    "fr": "Identité et accès",
+    "en": "Identity and access"
+   },
+   "place": {
+    "fr": "Entre une personne ou un service et les droits de Swarm",
+    "en": "Between a person or service and Swarm rights"
+   },
+   "before": {
+    "fr": "Personne ou service",
+    "en": "Person or service"
+   },
+   "after": {
+    "fr": "Droits dans Swarm",
+    "en": "Rights in Swarm"
+   },
+   "role": {
+    "fr": "Vérifie qui demande, avec quelle clé et quel droit.",
+    "en": "Checks who is asking, with which key and which right."
+   },
+   "unblock": {
+    "fr": "Se reconnecter ou faire corriger le droit par son responsable. Ne pas réutiliser l'accès d'un autre.",
+    "en": "Sign in again or have the right corrected by its owner. Do not reuse someone else's access."
+   },
+   "default_verdict": "intended_protection",
+   "prefixes": [
+    "identity",
+    "account",
+    "authority",
+    "credential",
+    "operator",
+    "group",
+    "enrollment",
+    "provisioning",
+    "key",
+    "session",
+    "spiffe",
+    "personal",
+    "initial",
+    "hybrid",
+    "service",
+    "assertion",
+    "revocation",
+    "metadata",
+    "permission"
+   ],
+   "paths": [
+    "swarm-authority/",
+    "swarm-enrollment-",
+    "swarm-linux-identity-channel/",
+    "swarm-hybrid-signature/",
+    "swarm-cli/src/identity_",
+    "swarm-cli/src/personal_",
+    "swarm-cli/src/trust_enrollment",
+    "swarm-cli/src/web_ticket",
+    "swarm-engine/src/agent_identity",
+    "swarm-web/src/access",
+    "swarm-web/src/authority_ledger",
+    "swarm-web/src/service/login",
+    "swarm-web/src/service/trust_enrollment"
+   ],
+   "scenario_themes": [
+    "Autorité, accord, identité, historique"
+   ]
+  },
+  {
+   "id": "protection",
+   "title": {
+    "fr": "Protections et mandats",
+    "en": "Protections and mandates"
+   },
+   "place": {
+    "fr": "Entre une action sensible et son effet réel",
+    "en": "Between a sensitive action and its real effect"
+   },
+   "before": {
+    "fr": "Action sensible",
+    "en": "Sensitive action"
+   },
+   "after": {
+    "fr": "Effet réel",
+    "en": "Real effect"
+   },
+   "role": {
+    "fr": "Applique la confidentialité (BLP), l'intégrité (Biba), les mandats et les accords avant un effet.",
+    "en": "Applies confidentiality (BLP), integrity (Biba), mandates and approvals before an effect."
+   },
+   "unblock": {
+    "fr": "Lire le droit ou l'accord manquant et le demander à son responsable. Ne pas affaiblir la protection pour passer.",
+    "en": "Read the missing right or approval and request it from its owner. Do not weaken the protection to get through."
+   },
+   "default_verdict": "intended_protection",
+   "prefixes": [
+    "blp",
+    "biba",
+    "bell",
+    "protection",
+    "mandate",
+    "paea",
+    "trust",
+    "revoke",
+    "exchange",
+    "security",
+    "swl",
+    "mcp",
+    "linux"
+   ],
+   "paths": [
+    "swarm-biba-linux/",
+    "swarm-protection-contract/",
+    "swarm-confidentiality/",
+    "swarm-linux-prerequisites/",
+    "swarm-engine/src/paea",
+    "swarm-engine/src/trust",
+    "swarm-engine/src/swl_",
+    "swarm-engine/src/mcp_",
+    "swarm-engine/src/linux_",
+    "swarm-engine/src/root_store/paea_",
+    "swarm-engine/src/root_store/trust",
+    "swarm-cli/src/paea",
+    "swarm-cli/src/trust",
+    "swarm-web/src/trust_http_connector",
+    "swarm-web/src/service/paea",
+    "swarm-web/src/service/trust",
+    "swarm-web/src/service/exchanges",
+    "swarm-engine/src/root_store/p02_"
+   ],
+   "scenario_themes": [
+    "Autorité, accord, identité, historique"
+   ]
+  },
+  {
+   "id": "memory",
+   "title": {
+    "fr": "Mémoire et contexte du projet",
+    "en": "Project memory and context"
+   },
+   "place": {
+    "fr": "Entre les documents du projet et la consigne d'un agent",
+    "en": "Between the project documents and an agent's instructions"
+   },
+   "before": {
+    "fr": "Documents du projet",
+    "en": "Project documents"
+   },
+   "after": {
+    "fr": "Consigne de l'agent",
+    "en": "Agent's instructions"
+   },
+   "role": {
+    "fr": "Choisit et contrôle les textes transmis à un agent.",
+    "en": "Selects and checks the texts given to an agent."
+   },
+   "unblock": {
+    "fr": "Vérifier la source citée, sa taille et sa fraîcheur.",
+    "en": "Check the cited source, its size and its freshness."
+   },
+   "default_verdict": "not_established",
+   "prefixes": [
+    "project",
+    "memory",
+    "context",
+    "source",
+    "document",
+    "versioned",
+    "dialogue"
+   ],
+   "paths": [
+    "swarm-engine/src/project_",
+    "swarm-engine/src/memory_",
+    "swarm-engine/src/context",
+    "swarm-engine/src/passage_",
+    "swarm-web/src/service/project_memory"
+   ],
+   "scenario_themes": [
+    "Contrats de versions et consommateur"
+   ]
+  },
+  {
+   "id": "preparation",
+   "title": {
+    "fr": "Préparation des missions",
+    "en": "Mission preparation"
+   },
+   "place": {
+    "fr": "Entre votre besoin et la mission créée",
+    "en": "Between your need and the created mission"
+   },
+   "before": {
+    "fr": "Votre besoin",
+    "en": "Your need"
+   },
+   "after": {
+    "fr": "Mission créée",
+    "en": "Created mission"
+   },
+   "role": {
+    "fr": "Conserve le dialogue de préparation, contrôle le brief et le convertit en tâches.",
+    "en": "Keeps the preparation dialogue, checks the brief and converts it into tasks."
+   },
+   "unblock": {
+    "fr": "Rouvrir la préparation et corriger le champ ou la version signalés.",
+    "en": "Reopen the preparation and fix the reported field or version."
+   },
+   "default_verdict": "not_established",
+   "prefixes": [
+    "preparation"
+   ],
+   "paths": [
+    "swarm-engine/src/preparation_",
+    "swarm-engine/src/root_store/preparation_",
+    "swarm-cli/src/preparation",
+    "swarm-web/src/service/preparation",
+    "swarm-web/src/service/native_preparation"
+   ],
+   "scenario_themes": []
+  },
+  {
+   "id": "interface",
+   "title": {
+    "fr": "Interface, journaux et suivi",
+    "en": "Interface, logs and monitoring"
+   },
+   "place": {
+    "fr": "Entre le moteur et votre écran",
+    "en": "Between the engine and your screen"
+   },
+   "before": {
+    "fr": "Moteur",
+    "en": "Engine"
+   },
+   "after": {
+    "fr": "Votre écran",
+    "en": "Your screen"
+   },
+   "role": {
+    "fr": "Sert le cockpit, les journaux, la télémétrie et l'historique des versions.",
+    "en": "Serves the cockpit, logs, telemetry and version history."
+   },
+   "unblock": {
+    "fr": "Recharger la page et refaire la lecture. La mission n'est pas forcément bloquée : seul son affichage peut l'être.",
+    "en": "Reload the page and read again. The mission is not necessarily blocked: only its display may be."
+   },
+   "default_verdict": "not_established",
+   "prefixes": [
+    "web",
+    "cockpit",
+    "log",
+    "activity",
+    "live",
+    "telemetry",
+    "annotation",
+    "view",
+    "visit",
+    "resume",
+    "version",
+    "build",
+    "input",
+    "output",
+    "observer"
+   ],
+   "paths": [
+    "swarm-engine/src/activity_",
+    "swarm-engine/src/log_",
+    "swarm-engine/src/telemetry_",
+    "swarm-engine/src/web_",
+    "swarm-engine/src/version_",
+    "swarm-engine/src/work_view",
+    "swarm-engine/src/root_store/cockpit_",
+    "swarm-engine/src/root_store/log_",
+    "swarm-engine/src/root_store/activity_",
+    "swarm-engine/src/root_store/session_visit",
+    "swarm-web/src/service.rs",
+    "swarm-web/src/service/live",
+    "swarm-web/src/service/listener",
+    "swarm-web/src/service/observation",
+    "swarm-web/src/service/otel",
+    "swarm-web/src/service/log_query",
+    "swarm-web/src/service/log_read_policy",
+    "swarm-web/src/service/activity",
+    "swarm-web/src/service/session_visit",
+    "swarm-web/src/service/transport",
+    "swarm-web/src/service/native_admin",
+    "swarm-web/src/service/cockpit_read",
+    "swarm-cli/src/lib.rs",
+    "swarm-cli/src/native_web",
+    "swarm-cli/src/application_journal",
+    "swarm-cli/src/version",
+    "swarm-observer/"
+   ],
+   "scenario_themes": []
+  }
+ ]
+}

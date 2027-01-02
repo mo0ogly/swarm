@@ -255,7 +255,7 @@ fn unknown_mutation_is_unclassified_and_routes_are_reviewed() {
     let get_only = [
         "/api/v1/activity", "/api/v1/agent-logs", "/api/v1/agent-transcript", "/api/v1/exchanges", "/api/v1/live/agent",
         "/api/v1/live/alerts", "/api/v1/live/dataset", "/api/v1/live/events", "/api/v1/live/fingerprint", "/api/v1/live/overview",
-        "/api/v1/live/run", "/api/v1/logs", "/api/v1/native-capabilities", "/api/v1/native-session", "/api/v1/native-version",
+        "/api/v1/live/run", "/api/v1/logs", "/api/v1/logs/observer", "/api/v1/observer", "/api/v1/native-capabilities", "/api/v1/native-session", "/api/v1/native-version",
         "/api/v1/planning-history", "/api/v1/runtime-health", "/api/v1/web-requests/script.js", "/api/v1/logout",
     ];
     let mut unreviewed: Vec<String> = source
@@ -268,6 +268,22 @@ fn unknown_mutation_is_unclassified_and_routes_are_reviewed() {
     unreviewed.sort();
     unreviewed.dedup();
     assert!(unreviewed.is_empty(), "engine routes without explicit permission: {unreviewed:?}");
+}
+
+/// The observer sheet follows the cockpit; its log analysis needs the log view.
+#[test]
+fn observer_log_analysis_requires_the_log_view() {
+    assert_eq!(classify_permission("GET", "/api/v1/observer"), "cockpit.read");
+    assert_eq!(view_permission("/api/v1/observer"), None);
+    assert_eq!(view_permission("/api/v1/logs/observer"), Some("view.logs"));
+    for path in ["/api/v1/observer/advice", "/api/v1/logs/observer/advice", "/api/v1/observer/feedback", "/api/v1/logs/observer/feedback"] {
+        assert_eq!(classify_permission("POST", path), "missions.write", "{path}");
+    }
+    assert_eq!(view_permission("/api/v1/logs/observer/advice"), Some("view.logs"));
+    assert_eq!(view_permission("/api/v1/logs/observer/feedback"), Some("view.logs"));
+    // Rating is open to operators; deciding what is learned is not.
+    assert_eq!(classify_permission("GET", "/api/v1/observer/knowledge"), "settings.read");
+    assert_eq!(classify_permission("POST", "/api/v1/observer/knowledge"), "settings.write");
 }
 
 /// Corrections use ordinary mission mutation rights, never the unknown-route grant.

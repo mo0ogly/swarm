@@ -96,7 +96,7 @@ class NativeOutcomeRetention(unittest.TestCase):
     def test_install_candidate_honors_explicit_output_and_refuses_overlap(self):
         """Passing --output with --install-candidate persists receipts at --output.
 
-        Without --output, .cache/local-delivery remains the default for build.sh.
+        Without --output or a declared volume, build.sh defaults to .cache/local-delivery.
         Overlapping --output and --install-candidate paths refuse before build().
         """
         import io
@@ -113,9 +113,9 @@ class NativeOutcomeRetention(unittest.TestCase):
             self.assertTrue((explicit_out/'result.json').is_file());self.assertEqual(candidate.read_bytes(),b'inert-candidate-bytes')
             self.assertEqual(candidate.stat().st_mode&0o777,0o700);self.assertFalse((root/'.cache/local-delivery').exists())
             payload=json.loads(out_buf.getvalue());self.assertEqual(payload['profile'],str(explicit_out.resolve()/'profile/result.json'))
-            # Default build.sh path (no --output) continues using .cache/local-delivery/build-sh-*/build.
+            # Without a declared volume, build.sh keeps .cache/local-delivery/build-sh-*/build.
             default_candidate=root/'default-candidate-bin'
-            with patch.object(builder,'build',side_effect=fake_build),patch('sys.stdout',new_callable=io.StringIO):
+            with patch.object(builder,'build',side_effect=fake_build),patch('sys.stdout',new_callable=io.StringIO),patch('sys.stderr',new_callable=io.StringIO),patch.object(Path,'home',return_value=root/'no-such-home'):
                 builder.main(['--root',str(root),'--target-dir',str(target),'--version','devel','--install-candidate',str(default_candidate)])
             self.assertEqual(len(calls),2);self.assertEqual(calls[1][1].parent.parent,(root/'.cache/local-delivery').resolve());self.assertEqual(default_candidate.read_bytes(),b'inert-candidate-bytes')
             # Overlapping paths (identical, child, or parent) refuse with exit 2 and never call build().

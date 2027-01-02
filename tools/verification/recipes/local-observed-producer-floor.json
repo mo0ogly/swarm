@@ -3,6 +3,7 @@
   "id": "local-observed-producer-floor",
   "inputs": [
     "tools/swarm_version.py",
+    "tools/verification/delivery_storage.py",
     "tests/test_swarm_version_observed_producer.py",
     "tests/test_swarm_version_prepare_cleanup.py",
     "tests/fixture_area.py",

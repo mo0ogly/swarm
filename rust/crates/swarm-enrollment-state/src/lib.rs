@@ -30,7 +30,7 @@ use std::{
         Arc, RwLock,
     },
 };
-use swarm_enrollment_proof::{sign_response, Request};
+use swarm_enrollment_proof::{sign_response, sign_response_hybrid, Request, PROTOCOL_HYBRID};
 use swarm_identity_contract::digest;
 use swarm_wire_json as wire;
 const PROTOCOL: &str = "swarm-enrollment-change-v1";
@@ -749,6 +749,50 @@ impl Journal {
             })
             .map_err(|_| Error::Reply)?;
             sign_response(&request, &payload, key).map_err(Error::Proof)
+        })
+    }
+
+    /// Sign an active journal record response with mandatory Ed25519 + ML-DSA-65
+    /// (`swarm-enrollment-statement-v2`) for a paired journal opened with
+    /// [`Journal::open_paired`].
+    ///
+    /// Preconditions: this journal must be pinned to a full hybrid public key
+    /// (`PUBLIC_KEY_BYTES`), `key.verifying_key().to_bytes()` must match that
+    /// pinned key, `request.project_digest` must match this journal's project,
+    /// and `request.protocol` must equal `swarm-enrollment-statement-v2`.
+    /// Errors: [`Error::Context`] for classical journals, key mismatch, or
+    /// project mismatch; [`Error::Proof`] for malformed/non-v2 challenge
+    /// requests; [`Error::Head`], [`Error::Missing`], [`Error::Revoked`],
+    /// [`Error::Reply`], or storage errors from [`Journal::with_active`].
+    /// Effects: takes a `BEGIN IMMEDIATE` SQLite reservation via `with_active`
+    /// without mutating rows; can return [`Error::Busy`] against concurrent writers.
+    /// Limits: proves active state at `expected` head only; does not establish
+    /// freshness after subsequent revocations or runtime authorization.
+    pub fn sign_active_paired(
+        &self,
+        ctx: &Context,
+        expected: &Head,
+        id: &str,
+        request: Request,
+        key: &swarm_hybrid_signature::SigningKey,
+    ) -> Result<Vec<u8>, Error> {
+        if self.key.len() != swarm_hybrid_signature::PUBLIC_KEY_BYTES
+            || key.verifying_key().to_bytes().as_slice() != self.key.as_slice()
+            || request.project_digest != self.project
+        {
+            return Err(Error::Context);
+        }
+        if request.protocol != PROTOCOL_HYBRID {
+            return Err(Error::Proof(swarm_enrollment_proof::Error::Challenge));
+        }
+        self.with_active(ctx, expected, id, |record| {
+            let payload = wire::encode(&ActiveReply {
+                schema_version: ACTIVE_REPLY_SCHEMA,
+                head: expected.clone(),
+                record,
+            })
+            .map_err(|_| Error::Reply)?;
+            sign_response_hybrid(&request, &payload, key).map_err(Error::Proof)
         })
     }
 }

@@ -550,6 +550,7 @@ fn h05_02_last_use_checks_operation_resource_revision_and_delegation() {
         matches!(bridge_toctou_err, BridgeError::MandateUnavailable { ref reason } if reason == "mandat révoqué"),
         "{bridge_toctou_err:?}"
     );
+    assert_eq!(bridge_toctou_err.code(), "trust-bridge-mandate-unavailable");
     // Unauthorized bearer through bridge classifies as EffectUnauthorized (not AdmissionRefused).
     let bridge_unauth_err = bridge
         .commit_approved_at_revision(&h.service, &h.authority, SESSION, REQUESTER, "ev-b-unauth", &act_b_id, 1)
@@ -566,6 +567,7 @@ fn h05_02_last_use_checks_operation_resource_revision_and_delegation() {
         matches!(bridge_err, BridgeError::MandateUnavailable { ref reason } if reason == "mandat révoqué"),
         "{bridge_err:?}"
     );
+    assert_eq!(bridge_err.code(), "trust-bridge-mandate-unavailable");
     assert_eq!(
         std::fs::read(h.root().join(".swarm/trust-actions.json")).unwrap(),
         snap_after_revoke
@@ -956,6 +958,7 @@ fn h05_04_withdrawn_b_blocked_while_independent_c_completes_and_persists() {
         matches!(res_b, BridgeError::MandateUnavailable { ref reason } if reason == "mandat révoqué"),
         "{res_b:?}"
     );
+    assert_eq!(res_b.code(), "trust-bridge-mandate-unavailable");
     assert_eq!(
         res_c,
         BridgeOutcome::Committed {

@@ -73,7 +73,9 @@ fn review_evidence_rereads_report_artifacts_and_context_with_recovery() {
     ] {
         check_review_evidence(&f.0, &w, "task", Some(&limits)).unwrap();
         fs::write(f.0.join(file), b"Changed").unwrap();
-        assert!(check_review_evidence(&f.0, &w, "task", Some(&limits)).is_err());
+        let stale = check_review_evidence(&f.0, &w, "task", Some(&limits)).unwrap_err();
+        let reason = if file == "report.md" { "review-report-stale" } else { "review-artifact-stale" };
+        assert_eq!(stale.reason(), reason);
         assert_eq!(fs::read(f.0.join(file)).unwrap(), b"Changed");
         fs::write(f.0.join(file), body).unwrap();
         check_review_evidence(&f.0, &w, "task", Some(&limits)).unwrap();
@@ -125,7 +127,11 @@ fn review_evidence_requires_attempt_contract_reviewer_and_complete_policy() {
                 Some(&limits)
             },
         );
-        assert!(result.is_err(), "{fault}");
+        let refused = result.err().unwrap_or_else(|| panic!("{fault} accepted"));
+        // A review given for another attempt or contract proves nothing here.
+        if matches!(fault, "attempt" | "criteria") {
+            assert_eq!(refused.reason(), "review-attempt-or-contract-stale", "{fault}");
+        }
         check_review_evidence(&f.0, &w, "task", Some(&limits)).unwrap();
     }
     let mut manual = w.clone();

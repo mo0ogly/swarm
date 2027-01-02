@@ -188,7 +188,9 @@ pub fn view_family_set(v: &View) -> std::collections::BTreeSet<&'static str> {
 /// self-service `/api/v1/authority/me` subtree is handled before the policy.
 pub const AUTHORITY_PREFIX: &str = "/api/v1/authority";
 
-const SETTINGS: [&str; 7] = [
+const SETTINGS: [&str; 8] = [
+    // Which lessons the observer uses, and the model reserved for it.
+    "/api/v1/observer/knowledge",
     "/api/v1/native-settings",
     "/api/v1/activity-policy",
     "/api/v1/graph-performance",
@@ -219,7 +221,7 @@ const READ_ONLY_POSTS: [&str; 10] = [
 ];
 
 /// Ordinary work mutations (missions, annotations, visits, graphs...).
-const MISSION_WRITES: [&str; 14] = [
+const MISSION_WRITES: [&str; 18] = [
     "/api/v1/action",
     "/api/v1/mission",
     "/api/v1/lifecycle/missions",
@@ -234,6 +236,12 @@ const MISSION_WRITES: [&str; 14] = [
     "/api/v1/paea/git-call",
     "/api/v1/graph-batch",
     "/api/v1/task-corrections",
+    // Sends mission facts to an AI and reserves budget; changes no mission.
+    "/api/v1/observer/advice",
+    "/api/v1/logs/observer/advice",
+    // A reader's rating: waits for an administrator, changes no mission.
+    "/api/v1/observer/feedback",
+    "/api/v1/logs/observer/feedback",
 ];
 const PREPARATIONS: &str = "/api/v1/preparations";
 

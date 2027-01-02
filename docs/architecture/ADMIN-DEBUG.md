@@ -391,10 +391,10 @@ commandes, le clavier, les refus, la reprise, les réponses obsolètes et les
 deux langues et thèmes sur mobile. Les vérifications HTTP des fichiers
 conservés s’exécutent avec un moteur et un démon de fixture via
 `tests/authority_app_logs_http_ui.cjs MOTEUR DÉMON SORTIE_NEUVE`.
-La recette attend les capacités natives protégées avant d’ouvrir l’interface Admin. Après navigation dans l’audit, le contrôle du journal centre le raccourci, vérifie la cible réelle du pointeur et exige un clic navigateur authentique ainsi que l’ouverture synchrone du dialogue. Une obstruction est un refus explicite, sans attente indéfinie. La fixture Chromium couvre l’obstruction et la reprise.
+La recette attend les capacités natives protégées avant d’ouvrir l’interface Admin. Les « Réglages du moteur » se trouvent au-dessus du raccourci des journaux et s’agrandissent à la fin de leur lecture, ce qui déplace le raccourci de plusieurs centaines de pixels. Après navigation dans l’audit, le contrôle attend donc la fin de cette lecture, signalée par les boutons **Recharger** du panneau, puis centre le raccourci et attend la même position sur deux images consécutives. Il vérifie ensuite la cible réelle du pointeur et exige un clic navigateur authentique ainsi que l’ouverture synchrone du dialogue. Le clic n’est jamais retenté. Un raccourci masqué ou couvert et un clic sans ouverture sont des refus explicites ; ce dernier indique le déplacement observé. La lecture des réglages et la stabilisation du raccourci disposent chacune de 10 secondes, même si la recette HTTP désactive le délai de la page. Si l’une de ces attentes expire, le contrôle échoue avant le clic. La fixture Chromium couvre l’obstruction, le raccourci masqué, le clic non reçu et la lecture tardive avec le vrai panneau de réglages.
 
 Le contrôle GitHub Actions **Check authority log rotation and history through Admin**
-exécute les tests ciblés puis le parcours authentifié avec le moteur de distribution
+exécute les tests ciblés, la fixture Chromium, puis le parcours authentifié avec le moteur de distribution
 et le démon de production compilé en release. Il conserve les empreintes des deux
 binaires et le rapport des assertions.
 

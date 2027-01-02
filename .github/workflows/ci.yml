@@ -103,6 +103,7 @@ jobs:
           if-no-files-found: warn
           include-hidden-files: true
       - run: SWARM_TEST_BINARY="$PWD/bin/swarm" python3 tests/test_swarm_local.py
+      - run: python3 tests/test_swarm_version_external_storage.py
       - run: python3 tests/test_rust_distribution.py
       # Operator /tmp interdiction (2026-10-31): lib tests allocate fixture
       # roots below TMPDIR and refuse the system temp directory
@@ -243,6 +244,7 @@ jobs:
           export SWARM_LOGS_FIXTURE_TMP="$(mktemp -d "$SWARM_RUNNER_TMPDIR/authority-logs.XXXXXXXX")"
           cargo test --manifest-path rust/Cargo.toml --locked -p swarm-authority --lib diag::rotation_tests
           cargo build --release --manifest-path rust/Cargo.toml --locked -p swarm-authority --bin swarm-authority --target-dir rust/target
+          node tests/authority_app_logs_ui.cjs
           mkdir -p .cache/ci-authority-logs
           sha256sum bin/swarm rust/target/release/swarm-authority > .cache/ci-authority-logs/binaries.sha256
           node tests/authority_app_logs_http_ui.cjs bin/swarm rust/target/release/swarm-authority .cache/ci-authority-logs/browser

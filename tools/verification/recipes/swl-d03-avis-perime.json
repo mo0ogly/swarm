@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "id": "swl-d03-avis-perime",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/*/Cargo.toml",
+    "rust/crates/*/src/**/*",
+    "rust/crates/swarm-engine/config/*.json",
+    "docs/plans/actions-confiance/SWL-SERIE-APEX-INDEX.md",
+    "docs/en/plans/actions-confiance/SWL-SERIES-APEX-INDEX.md",
+    "version_history.json",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tools/verification/recipe.py",
+    "rust/crates/swarm-engine/tests/review_evidence.rs",
+    "tools/verification/recipes/swl-d03-avis-perime.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "swl-d03-avis-perime-review-evidence",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-engine",
+        "--test",
+        "review_evidence",
+        "--",
+        "--exact",
+        "review_evidence_rereads_report_artifacts_and_context_with_recovery",
+        "review_evidence_requires_attempt_contract_reviewer_and_complete_policy"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test review_evidence_rereads_report_artifacts_and_context_with_recovery ... ok",
+        "test review_evidence_requires_attempt_contract_reviewer_and_complete_policy ... ok",
+        "2 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}

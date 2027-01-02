@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "id": "swl-p109-fausse-fin",
+  "inputs": [
+    "rust/Cargo.toml",
+    "rust/Cargo.lock",
+    ".cargo/config.toml",
+    ".cargo/storage-policy.json",
+    "rust/crates/*/Cargo.toml",
+    "rust/crates/*/src/**/*",
+    "rust/crates/swarm-engine/config/*.json",
+    "docs/plans/actions-confiance/SWL-SERIE-APEX-INDEX.md",
+    "docs/en/plans/actions-confiance/SWL-SERIES-APEX-INDEX.md",
+    "version_history.json",
+    "tools/verification/build_storage.py",
+    "tools/verification/cargo_space_guard.py",
+    "tools/verification/recipe.py",
+    "rust/crates/swarm-engine/tests/swl_p109_fausse_fin.rs",
+    "rust/crates/swarm-engine/tests/support/task_report.rs",
+    "tools/verification/recipes/swl-p109-fausse-fin.json"
+  ],
+  "environment": {},
+  "steps": [
+    {
+      "id": "swl-p109-fausse-fin",
+      "command": [
+        "cargo",
+        "test",
+        "--manifest-path",
+        "rust/Cargo.toml",
+        "--offline",
+        "--locked",
+        "-p",
+        "swarm-engine",
+        "--test",
+        "swl_p109_fausse_fin"
+      ],
+      "expected_exit": 0,
+      "required_stdout": [
+        "test swl_p109_gap_report_only_gate_can_accept_missing_file ... ok",
+        "test swl_p109_reserved_control_id ... ok",
+        "2 passed; 0 failed"
+      ],
+      "required_stderr": []
+    }
+  ]
+}
